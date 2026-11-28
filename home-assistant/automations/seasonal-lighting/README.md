@@ -74,8 +74,15 @@ weekday trigger is unchanged. `automation.light_livingroom_specific_time_suspend
 turns them off at 01:00. The basement wreath (`Basement_Wreath`, 192.168.50.152, entry
 `01M8367HV4TR5XS24BPH8WZNS2`; `light.basement_wreath`, `select.basement_wreath_mode`) was
 added November 23, 2026 and follows the same 06:00/01:00 schedule. These indoor automations are live-only; their configs are not mirrored
-here. Decorations on the dining room Zooz power strip are a separate story,
-[#947](https://work.haynesnetwork.com/projects/haynes-engineering/work_packages/947).
+here.
+
+The decorations on Plug 1 of the dining room Zooz power strip
+(`switch.downstairs_dining_room_power_strip_1`) follow the same 06:00/01:00 schedule. Tom asked for this on
+November 28, 2026 ([story #947](https://work.haynesnetwork.com/projects/haynes-engineering/work_packages/947)).
+Last season's pair was re-enabled rather than duplicated:
+`automation.switch_dining_room_at_specific_time_spread_holiday_cheer` (CH1 on at 06:00) and
+`automation.switch_dining_room_at_specific_time_suspend_holiday_cheer` (CH1 off at 01:00). They touch
+only CH1. The Halloween CH1 mirror automation stays off, and the other channels are unchanged.
 
 ## Palettes and schedule
 
