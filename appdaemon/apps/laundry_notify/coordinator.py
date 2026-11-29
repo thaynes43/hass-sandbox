@@ -11,7 +11,10 @@ Rules (Tom, 2026-11-27):
   the dryer is free, so a washer-only push has no value then.
 - Dryer finishes while the washer is running: send "Dryer complete" right away
   (``dryer_first_policy: notify_now``, the default) so it can be emptied, or hold
-  for one combined push (``wait_for_washer``).
+  for one combined push (``wait_for_washer``). Under ``notify_now`` the dryer
+  push is still held when the washer is due within ``dryer_wait_minutes``
+  (default 10; Tom, 2026-11-28, after two pushes 62 s apart): one combined push
+  when the washer ends, or a fallback "Dryer complete" if it overruns.
 - Only one machine running: that machine's own notification.
 - Washer reminder: if the washer is still sitting in ``end`` a configurable time
   after a notification that told someone it was done, send a reminder that the
@@ -84,6 +87,7 @@ def normalize(state: Optional[str]) -> Optional[str]:
 @dataclass
 class LaundryCoordinator:
     dryer_first_policy: str = POLICY_NOTIFY_NOW
+    dryer_wait_minutes: float = 10.0
     last_state: dict = field(default_factory=lambda: {WASHER: None, DRYER: None})
     holding_washer: bool = False  # washer done, waiting for the dryer
     holding_dryer: bool = False  # dryer done, waiting for the washer (wait policy)
@@ -113,7 +117,15 @@ class LaundryCoordinator:
         )
 
     # ------------------------------------------------------------------ updates
-    def update(self, machine: str, new_state: Optional[str]) -> list[Action]:
+    def update(
+        self,
+        machine: str,
+        new_state: Optional[str],
+        washer_minutes_left: Optional[float] = None,
+    ) -> list[Action]:
+        """Apply a state change. ``washer_minutes_left`` is the washer's own
+        estimate of time to finish (None when unknown); it decides the short
+        dryer hold under ``notify_now``."""
         if machine not in (WASHER, DRYER):
             raise ValueError(f"unknown machine {machine!r}")
         new = normalize(new_state)
@@ -126,7 +138,7 @@ class LaundryCoordinator:
 
         if machine == WASHER:
             return self._washer_changed(old, new)
-        return self._dryer_changed(old, new)
+        return self._dryer_changed(old, new, washer_minutes_left)
 
     def _other_active(self, machine: str) -> bool:
         other = DRYER if machine == WASHER else WASHER
@@ -159,7 +171,16 @@ class LaundryCoordinator:
             actions.append(Action("notify", DRYER_COMPLETE))
         return actions
 
-    def _dryer_changed(self, old: Optional[str], new: str) -> list[Action]:
+    def _washer_due_soon(self, minutes_left: Optional[float]) -> bool:
+        return (
+            self.dryer_wait_minutes > 0
+            and minutes_left is not None
+            and minutes_left <= self.dryer_wait_minutes
+        )
+
+    def _dryer_changed(
+        self, old: Optional[str], new: str, washer_minutes_left: Optional[float] = None
+    ) -> list[Action]:
         actions: list[Action] = []
 
         # Dryer left "end": it was emptied (or a new cycle started).
@@ -175,6 +196,11 @@ class LaundryCoordinator:
                 actions += self._notify_with_washer(BOTH_COMPLETE)
             elif self._other_active(DRYER) and self.dryer_first_policy == POLICY_WAIT_FOR_WASHER:
                 self.holding_dryer = True
+            elif self._other_active(DRYER) and self._washer_due_soon(washer_minutes_left):
+                # Washer is nearly done: one combined push beats two a minute
+                # apart. The fallback timer sends the dryer push if it overruns.
+                self.holding_dryer = True
+                actions.append(Action("arm_dryer_fallback"))
             else:
                 actions.append(Action("notify", DRYER_COMPLETE))
         elif stopped and self.holding_washer:
@@ -190,6 +216,13 @@ class LaundryCoordinator:
             self.reminder_armed = True
             actions.append(Action("arm_reminder"))
         return actions
+
+    def dryer_fallback_due(self) -> list[Action]:
+        """Called when the short dryer hold runs out before the washer ends."""
+        if not self.holding_dryer:
+            return []
+        self.holding_dryer = False
+        return [Action("notify", DRYER_COMPLETE)]
 
     # ------------------------------------------------------------------ reminder
     def reminder_due(self) -> list[Action]:

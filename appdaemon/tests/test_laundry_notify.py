@@ -143,6 +143,46 @@ class TestDryerFinishesWhileWasherRuns:
         run(co, (D, "end"))
         assert notes(run(co, (W, "power_off"))) == [c.DRYER_COMPLETE]
 
+    def test_washer_due_soon_holds_dryer_for_one_push(self):
+        # 2026-11-28: dryer ended 62 s before the washer -> two pushes. Now one.
+        co = LaundryCoordinator()
+        co.seed("spinning", "cooling")
+        assert co.update(D, "end", washer_minutes_left=1) == [Action("arm_dryer_fallback")]
+        assert co.holding_dryer
+        assert run(co, (W, "end")) == [Action("notify", c.BOTH_COMPLETE), Action("arm_reminder")]
+
+    def test_washer_far_off_still_notifies_dryer_now(self):
+        co = LaundryCoordinator()
+        co.seed("running", "cooling")
+        assert notes(co.update(D, "end", washer_minutes_left=25)) == [c.DRYER_COMPLETE]
+        assert not co.holding_dryer
+
+    def test_unknown_washer_time_notifies_dryer_now(self):
+        co = LaundryCoordinator()
+        co.seed("running", "cooling")
+        assert notes(co.update(D, "end", washer_minutes_left=None)) == [c.DRYER_COMPLETE]
+
+    def test_zero_wait_disables_short_hold(self):
+        co = LaundryCoordinator(dryer_wait_minutes=0)
+        co.seed("spinning", "cooling")
+        assert notes(co.update(D, "end", washer_minutes_left=0)) == [c.DRYER_COMPLETE]
+
+    def test_short_hold_fallback_sends_dryer(self):
+        co = LaundryCoordinator()
+        co.seed("spinning", "cooling")
+        co.update(D, "end", washer_minutes_left=5)
+        assert co.dryer_fallback_due() == [Action("notify", c.DRYER_COMPLETE)]
+        assert notes(run(co, (W, "end"))) == [c.WASHER_COMPLETE]
+        assert co.dryer_fallback_due() == []
+
+    def test_short_hold_dryer_emptied_then_washer_is_plain(self):
+        co = LaundryCoordinator()
+        co.seed("spinning", "cooling")
+        co.update(D, "end", washer_minutes_left=5)
+        run(co, (D, "power_off"))
+        assert not co.holding_dryer
+        assert notes(run(co, (W, "end"))) == [c.WASHER_COMPLETE]
+
     def test_bad_policy_rejected(self):
         with pytest.raises(ValueError):
             LaundryCoordinator(dryer_first_policy="sometimes")
@@ -229,7 +269,7 @@ class FakeApp(LaundryNotify):
         return self._clock
 
     def get_state(self, entity, attribute=None):
-        st = self._states[entity]
+        st = self._states.get(entity, {"state": "unknown"})
         if attribute == "last_changed":
             return st.get("last_changed")
         return st["state"]
@@ -424,3 +464,60 @@ class TestRestart:
         assert secs == 90 * 60  # original reminder kept
         app2.change(D, DE, "cooling", "end")
         assert titles(app2) == ["Dryer complete"] * 2
+
+
+RE = "sensor.washer_remaining_time"
+
+
+class TestShortDryerHold:
+    def _app(self, minutes_left=1.0):
+        app = make_app(washer="spinning", dryer="cooling")
+        app._states[RE] = {"state": (NOW + dt.timedelta(minutes=minutes_left)).isoformat()}
+        return app
+
+    def test_real_2026_11_28_sequence_sends_one_push(self):
+        app = self._app(minutes_left=1.0)
+        app.change(D, DE, "cooling", "end")
+        assert app.calls == []
+        assert json.loads(STATE_FILE.read_text())["dryer_hold_until"]
+        app.change(W, WE, "spinning", "end")
+        assert titles(app) == ["Washer & dryer complete"] * 2
+        # Fallback cancelled; only the washer reminder timer is left.
+        (_, (cb, secs)), = app.timers.items()
+        assert secs == 7200
+        saved = json.loads(STATE_FILE.read_text())
+        assert not saved.get("dryer_hold_until") and saved["washer_end"]
+
+    def test_fallback_sends_dryer_when_washer_overruns(self):
+        app = self._app(minutes_left=8)
+        app.change(D, DE, "cooling", "end")
+        (_, (cb, secs)), = app.timers.items()
+        assert secs == 15 * 60
+        app.fire_only_timer()
+        assert titles(app) == ["Dryer complete"] * 2
+        app.change(W, WE, "spinning", "end")
+        assert titles(app)[-1] == "Washer complete"
+
+    def test_washer_far_off_notifies_dryer_now(self):
+        app = self._app(minutes_left=30)
+        app.change(D, DE, "cooling", "end")
+        assert titles(app) == ["Dryer complete"] * 2
+        assert app.timers == {}
+
+    def test_restart_during_short_hold_keeps_it(self):
+        app = self._app(minutes_left=2)
+        app.change(D, DE, "cooling", "end")
+        app2 = make_app(washer="spinning", dryer="end", now=NOW + dt.timedelta(minutes=1))
+        assert app2._coord.holding_dryer
+        (_, (cb, secs)), = app2.timers.items()
+        assert secs == 14 * 60
+        app2.change(W, WE, "spinning", "end")
+        assert titles(app2) == ["Washer & dryer complete"] * 2
+
+    def test_restart_after_dryer_push_is_not_a_hold(self):
+        app = self._app(minutes_left=30)
+        app.change(D, DE, "cooling", "end")
+        app2 = make_app(washer="spinning", dryer="end")
+        assert not app2._coord.holding_dryer
+        app2.change(W, WE, "spinning", "end")
+        assert titles(app2) == ["Washer complete"] * 2
