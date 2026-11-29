@@ -20,6 +20,8 @@ Seasonal palettes change its color, not its photocell schedule or power-on polic
 | `midnight.yaml` | `automation.light_front_yard_at_specific_time_turn_off_ambient_lighting` | Enabled; core lights and lanterns only; lamp post excluded |
 | `get-jolly.yaml` | `automation.light_front_yard_sun_sets_during_christmas_get_jolly` | **Enabled November 22, 2026, and live**; fall and Christmas Colors now yield |
 | `twinkly-midnight.yaml` | `automation.light_front_yard_at_specific_time_turn_off_twinkly` | Enabled November 22, 2026; midnight off for the 7 outdoor Twinkly lights |
+| `dining-room-holiday-cheer-on.yaml` | `automation.switch_dining_room_at_specific_time_spread_holiday_cheer` | Enabled November 28, 2026; dining room Zooz CH1 on at 06:00 |
+| `dining-room-holiday-cheer-off.yaml` | `automation.switch_dining_room_at_specific_time_suspend_holiday_cheer` | Enabled November 28, 2026; dining room Zooz CH1 off at 01:00 |
 
 ## Get Jolly, 2026 (current)
 
@@ -82,7 +84,9 @@ November 28, 2026 ([story #947](https://work.haynesnetwork.com/projects/haynes-e
 Last season's pair was re-enabled rather than duplicated:
 `automation.switch_dining_room_at_specific_time_spread_holiday_cheer` (CH1 on at 06:00) and
 `automation.switch_dining_room_at_specific_time_suspend_holiday_cheer` (CH1 off at 01:00). They touch
-only CH1. The Halloween CH1 mirror automation stays off, and the other channels are unchanged.
+only CH1. The Halloween CH1 mirror automation stays off, and the other channels are unchanged. Both
+ran on their own schedule on November 29, 2026: CH1 went off at 01:00:00 and on at 06:00:00, matching each
+automation's `last_triggered`. Unlike the Twinkly Holiday Cheer automations, these two are mirrored here.
 
 ## Palettes and schedule
 

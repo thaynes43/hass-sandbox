@@ -1,0 +1,14 @@
+id: '1766349657721'
+alias: '[Switch] : [Dining Room] : [At Specific Time] : [Suspend Holiday Cheer]'
+description: Dining room Zooz strip CH1 (Plug 1) decorations off at 01:00, with the indoor Twinkly Holiday Cheer schedule (2026-11-28, Tom).
+triggers:
+- trigger: time
+  at: 01:00:00
+conditions: []
+actions:
+- action: switch.turn_off
+  metadata: {}
+  data: {}
+  target:
+    entity_id: switch.downstairs_dining_room_power_strip_1
+mode: single
