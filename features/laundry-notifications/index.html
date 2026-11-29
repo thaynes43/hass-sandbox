@@ -1064,6 +1064,10 @@
 <td><strong>Dryer complete</strong> right away, so it can be emptied. <strong>Washer complete</strong> follows later</td>
 </tr>
 <tr>
+<td>The dryer finishes and the washer is less than 10 minutes from done</td>
+<td>Nothing yet. One <strong>Washer &amp; dryer complete</strong> when the washer finishes (or <strong>Dryer complete</strong> after 15 minutes if the washer runs long)</td>
+</tr>
+<tr>
 <td>The washer has been sitting full for 2 hours after its notification</td>
 <td><strong>Washer still needs switching</strong></td>
 </tr>
@@ -1084,6 +1088,7 @@
 <li>Wi-Fi drop-outs (the machines going <code>unavailable</code> mid-cycle) are ignored, so a blip doesn't fake a finish or cut one short.</li>
 <li>Restarts don't double up: the reminder's state is saved, so a Home Assistant restart doesn't send it again, and a combined push that was waiting is still sent.</li>
 <li>The reminder delay and the dryer-first behavior are config settings.</li>
+<li>On November 28 the dryer finished 62 seconds before the washer and sent two pushes a minute apart. The app now checks the washer's own finish-time estimate when the dryer ends, and waits if the washer is nearly done.</li>
 </ul>
 <h2 id="related">Related</h2>
 <ul>
