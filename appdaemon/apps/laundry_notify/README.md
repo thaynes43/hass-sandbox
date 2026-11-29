@@ -76,13 +76,13 @@ laundry_notify:
 | `dryer_wait_minutes` | `10` | `notify_now`: hold the dryer push when the washer is due within this many minutes; fallback after this + 5. `0` disables |
 | `washer_reminder_minutes` | `120` | Minutes after the washer push before the reminder |
 | `notification_url` | `""` | Optional Companion App deep link |
-| `state_file` | `<config_dir>/laundry_notify_state.json` | Reminder episode saved across restarts |
+| `state_file` | `<config_dir>/laundry_notify_state.json` | Reminder episode and pending dryer hold saved across restarts |
 
 Pushes use tag `laundry_washer` (washer, combined and reminder: each replaces the last) or `laundry_dryer`, grouped under `laundry`.
 
 ## Upstream / downstream
 
-- Upstream: LG ThinQ integration (washer, dryer devices).
+- Upstream: LG ThinQ integration (washer, dryer devices; `sensor.washer_remaining_time` for the dryer hold).
 - Downstream: none.
 
 ## Manual setup
