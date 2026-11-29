@@ -1741,4 +1741,8 @@ laundry_notify:
     - notify.mobile_app_kellies_iphone_air
   # Dryer finishes while the washer still runs: notify_now (Tom's pick) or wait_for_washer.
   dryer_first_policy: notify_now
+  # notify_now: hold the dryer push if the washer is due within this many
+  # minutes, for one combined push (Tom, 2026-11-28). 0 disables.
+  washer_remaining_entity: sensor.washer_remaining_time
+  dryer_wait_minutes: 10
   washer_reminder_minutes: 120

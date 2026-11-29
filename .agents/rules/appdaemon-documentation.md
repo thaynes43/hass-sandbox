@@ -154,7 +154,7 @@ detection_summary_app
 
 calendar_from_schedule_app (standalone — reads YAML, writes to HA calendar)
 
-laundry_notify (standalone — reads LG ThinQ washer/dryer status sensors, sends mobile_app pushes)
+laundry_notify (standalone — reads LG ThinQ washer/dryer status sensors and the washer remaining-time sensor, sends mobile_app pushes)
 
 school_lunch_app (no app dependencies — fetches school menus, publishes sensor.school_lunch_menu)
   ├─ providers/school_menu: client (School Nutrition and Fitness API)

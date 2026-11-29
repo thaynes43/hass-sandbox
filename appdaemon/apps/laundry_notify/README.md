@@ -4,7 +4,7 @@ Push notifications when the washer and dryer finish, combined into one when that
 
 ## How it works
 
-The app watches the LG ThinQ status sensors (`sensor.washer_current_status`, `sensor.dryer_current_status`). A machine **finishes** when its status goes from an active state (`running`, `rinsing`, `spinning`, `cooling`, `pause`, …) to `end`. The dryer's `wrinkle_care` tumble counts as `end`. `unavailable`/`unknown` are ignored, so a cloud blip mid-cycle does not hide the finish and a reconnect does not fake one.
+The app watches the LG ThinQ status sensors (`sensor.washer_current_status`, `sensor.dryer_current_status`), and reads the washer's finish-time estimate (`sensor.washer_remaining_time`, a timestamp) when the dryer ends. An unknown estimate means no short hold; an estimate already in the past counts as 0 minutes left, since LG updates it late. A machine **finishes** when its status goes from an active state (`running`, `rinsing`, `spinning`, `cooling`, `pause`, …) to `end`. The dryer's `wrinkle_care` tumble counts as `end`. `unavailable`/`unknown` are ignored, so a cloud blip mid-cycle does not hide the finish and a reconnect does not fake one.
 
 | What happens | Notification |
 |---|---|
@@ -13,6 +13,7 @@ The app watches the LG ThinQ status sensors (`sensor.washer_current_status`, `se
 | …and the dryer is cancelled instead of finishing | **Washer complete** at that moment |
 | …and the washer is emptied before the dryer finishes | the dryer then sends a plain **Dryer complete** |
 | Dryer finishes while the washer runs | **Dryer complete** right away (`dryer_first_policy: notify_now`, Tom's pick on 2026-11-27), so it can be emptied. With `wait_for_washer` it is held for one combined push |
+| …and the washer is due within `dryer_wait_minutes` (10) | nothing yet; one **Washer & dryer complete** when the washer ends. If the washer hasn't ended 15 min (`dryer_wait_minutes` + 5) after the dryer, **Dryer complete** is sent then. Tom, 2026-11-28, after the dryer ended 62 s before the washer and sent two pushes |
 | Dryer finishes, washer idle | **Dryer complete** |
 
 ### Wet-clothes reminder
@@ -28,6 +29,15 @@ The reminder episode (when the washer finished, when the reminder is due, whethe
 - a reminder that was already sent is not sent again;
 - a pending one keeps its original due time;
 - one that fell due during the downtime is sent on start.
+
+A short dryer hold is saved there too (`dryer_hold_until`), and settled once both sensors report a real state:
+
+- dryer still in `end`, washer still running: held again, and the fallback keeps its original deadline;
+- washer finished while AppDaemon was down: the combined push is sent then;
+- washer stopped without finishing: **Dryer complete** is sent;
+- dryer emptied: the hold is dropped.
+
+Without that entry, a dryer in `end` with the washer running is treated as already notified.
 
 The file lives in the pod's emptyDir, so a pod restart loses it. The app then falls back to `last_changed` and skips a reminder whose time has passed. If AppDaemon starts while a machine is `unavailable` and it comes back as `end`, that finish is not reported, because the app never saw it running. A washer that comes back sitting in `end` still gets its saved reminder.
 
@@ -51,6 +61,8 @@ laundry_notify:
   notify_services:
     - notify.mobile_app_toms_iphone_15_pro
   dryer_first_policy: notify_now
+  washer_remaining_entity: sensor.washer_remaining_time
+  dryer_wait_minutes: 10
   washer_reminder_minutes: 120
 ```
 
@@ -60,15 +72,17 @@ laundry_notify:
 | `dryer_status_entity` | `sensor.dryer_current_status` | Dryer status sensor |
 | `notify_services` | Tom's two phones + Kellie's | `notify.mobile_app_*` services |
 | `dryer_first_policy` | `notify_now` | `notify_now` or `wait_for_washer` |
+| `washer_remaining_entity` | `sensor.washer_remaining_time` | Washer finish-time timestamp |
+| `dryer_wait_minutes` | `10` | `notify_now`: hold the dryer push when the washer is due within this many minutes; fallback after this + 5. `0` disables |
 | `washer_reminder_minutes` | `120` | Minutes after the washer push before the reminder |
 | `notification_url` | `""` | Optional Companion App deep link |
-| `state_file` | `<config_dir>/laundry_notify_state.json` | Reminder episode saved across restarts |
+| `state_file` | `<config_dir>/laundry_notify_state.json` | Reminder episode and pending dryer hold saved across restarts |
 
 Pushes use tag `laundry_washer` (washer, combined and reminder: each replaces the last) or `laundry_dryer`, grouped under `laundry`.
 
 ## Upstream / downstream
 
-- Upstream: LG ThinQ integration (washer, dryer devices).
+- Upstream: LG ThinQ integration (washer, dryer devices; `sensor.washer_remaining_time` for the dryer hold).
 - Downstream: none.
 
 ## Manual setup

@@ -10,6 +10,7 @@ The washer and dryer tell your phone when they're done, but only when you can ac
 | Only the dryer was running | **Dryer complete** |
 | The washer finishes while the dryer is still going | Nothing yet. One **Washer & dryer complete** when the dryer is done |
 | The dryer finishes while the washer is still going | **Dryer complete** right away, so it can be emptied. **Washer complete** follows later |
+| The dryer finishes and the washer is less than 10 minutes from done | Nothing yet. One **Washer & dryer complete** when the washer finishes (or **Dryer complete** after 15 minutes if the washer runs long) |
 | The washer has been sitting full for 2 hours after its notification | **Washer still needs switching** |
 
 ## Knowing the washer was opened
@@ -31,6 +32,7 @@ LG ThinQ dryer status  ─┘     ├─ decides: notify now, hold, or combine
 - Wi-Fi drop-outs (the machines going `unavailable` mid-cycle) are ignored, so a blip doesn't fake a finish or cut one short.
 - Restarts don't double up: the reminder's state is saved, so a Home Assistant restart doesn't send it again, and a combined push that was waiting is still sent.
 - The reminder delay and the dryer-first behavior are config settings.
+- On November 28 the dryer finished 62 seconds before the washer and sent two pushes a minute apart. The app now checks the washer's own finish-time estimate when the dryer ends, and waits if the washer is nearly done.
 
 ## Related
 
