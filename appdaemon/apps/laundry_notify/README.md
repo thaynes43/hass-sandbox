@@ -30,7 +30,14 @@ The reminder episode (when the washer finished, when the reminder is due, whethe
 - a pending one keeps its original due time;
 - one that fell due during the downtime is sent on start.
 
-A short dryer hold is saved there too (`dryer_hold_until`). After a restart it is kept only if the dryer is still in `end` and the washer still runs, and the fallback keeps its original deadline. Without that entry a dryer in `end` with the washer running is treated as already notified.
+A short dryer hold is saved there too (`dryer_hold_until`), and settled once both sensors report a real state:
+
+- dryer still in `end`, washer still running: held again, and the fallback keeps its original deadline;
+- washer finished while AppDaemon was down: the combined push is sent then;
+- washer stopped without finishing: **Dryer complete** is sent;
+- dryer emptied: the hold is dropped.
+
+Without that entry, a dryer in `end` with the washer running is treated as already notified.
 
 The file lives in the pod's emptyDir, so a pod restart loses it. The app then falls back to `last_changed` and skips a reminder whose time has passed. If AppDaemon starts while a machine is `unavailable` and it comes back as `end`, that finish is not reported, because the app never saw it running. A washer that comes back sitting in `end` still gets its saved reminder.
 

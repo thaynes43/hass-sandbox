@@ -96,6 +96,7 @@ class LaundryNotify(hass.Hass):
         self._remaining_entity = str(self._arg("washer_remaining_entity") or "")
         self._dryer_wait_minutes = float(self._arg("dryer_wait_minutes"))
         self._dryer_fallback_handle = None
+        self._dryer_hold_pending = False
 
         self._coord = LaundryCoordinator(
             dryer_first_policy=str(self._arg("dryer_first_policy")),
@@ -111,7 +112,6 @@ class LaundryNotify(hass.Hass):
         if saved.get("washer_end"):
             self._washer_end_time = self._parse_time(saved.get("washer_end"))
         self._drop_hold_if_already_notified()
-        self._restore_dryer_hold(saved)
 
         washer_now = self._coord.last_state.get(WASHER)
         if washer_now is not None and washer_now != "end":
@@ -120,6 +120,7 @@ class LaundryNotify(hass.Hass):
             self._save_episode({})
         elif self._coord.restore_reminder():
             self._restore_reminder(saved)
+        self._resolve_saved_dryer_hold()
 
         self.listen_state(self._on_status, self._washer_entity, machine=WASHER)
         self.listen_state(self._on_status, self._dryer_entity, machine=DRYER)
@@ -169,22 +170,36 @@ class LaundryNotify(hass.Hass):
             data = {**data, "dryer_hold_until": held}
         self._save(data)
 
-    def _restore_dryer_hold(self, saved: dict) -> None:
-        """Rebuild a short dryer hold (notify_now) that was pending at restart.
+    def _resolve_saved_dryer_hold(self) -> None:
+        """Settle a short dryer hold (notify_now) that was pending at a re-init.
 
-        seed() can't tell a held dryer push from one already sent, so the
-        saved deadline decides. It only applies while the dryer still sits in
-        "end" and the washer still runs; otherwise it is dropped.
+        seed() can't tell a held dryer push from one already sent, so the saved
+        deadline decides. Settled once both sensors report a real state; while
+        either is unavailable (HA still starting) the hold stays pending:
+        - dryer in "end", washer running: hold again, fallback keeps its deadline;
+        - dryer in "end", washer in "end" (it finished while we were down): the
+          held push never went out, so send the combined one now;
+        - dryer in "end", washer stopped without finishing: send the dryer push;
+        - dryer left "end": it was emptied; drop the hold.
         """
-        until = self._parse_time(saved.get("dryer_hold_until"))
-        if until is None:
+        self._dryer_hold_pending = False
+        until = self._parse_time((self._saved or {}).get("dryer_hold_until"))
+        if until is None or self._coord.holding_dryer:
             return
-        last = self._coord.last_state
-        if last.get(DRYER) == "end" and is_active(last.get(WASHER)) and not self._coord.holding_dryer:
+        washer = self._coord.last_state.get(WASHER)
+        dryer = self._coord.last_state.get(DRYER)
+        if washer is None or dryer is None:
+            self._dryer_hold_pending = True
+            return
+        if dryer == "end" and is_active(washer):
             self._coord.holding_dryer = True
             self._schedule_dryer_fallback(max(1.0, (until - self._now()).total_seconds()), persist=False)
-        elif not self._coord.holding_dryer:
-            self._update_saved(dryer_hold_until=None)
+            return
+        self._update_saved(dryer_hold_until=None)
+        if dryer == "end":
+            kind = BOTH_COMPLETE if washer == "end" else DRYER_COMPLETE
+            self.log(f"Held dryer push settled after restart: {kind}", level="INFO")
+            self._send(kind)
 
     def _drop_hold_if_already_notified(self) -> None:
         """A rebuilt washer hold is wrong if this load's push already went out.
@@ -205,7 +220,6 @@ class LaundryNotify(hass.Hass):
         already went out. Without a saved episode (first run, pod restart) fall
         back to last_changed and skip a reminder whose time has passed.
         """
-        self._saved = saved
         if saved.get("washer_end"):
             self._washer_end_time = self._parse_time(saved.get("washer_end"))
             if saved.get("reminder_sent"):
@@ -274,7 +288,10 @@ class LaundryNotify(hass.Hass):
             level="INFO" if actions else "DEBUG",
         )
         self._apply(actions)
-        self._end_dryer_hold_if_released()
+        if self._dryer_hold_pending:
+            self._resolve_saved_dryer_hold()
+        else:
+            self._end_dryer_hold_if_released()
 
     def _on_reminder(self, kwargs) -> None:
         self._reminder_handle = None

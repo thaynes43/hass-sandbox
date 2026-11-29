@@ -476,6 +476,20 @@ class TestShortDryerHold:
         return app
 
     def test_real_2026_11_28_sequence_sends_one_push(self):
+        # HA history: dryer end 20:12:26 (washer due ~0 min), dryer emptied
+        # (power_off) 20:12:57, washer end 20:13:28. Was two pushes; now one.
+        app = self._app(minutes_left=0)
+        app.change(D, DE, "cooling", "end")
+        assert app.calls == []
+        app.change(D, DE, "end", "power_off")
+        assert app.calls == []
+        app.change(W, WE, "spinning", "end")
+        assert titles(app) == ["Washer complete"] * 2
+        (_, (cb, secs)), = app.timers.items()
+        assert secs == 7200
+        assert not json.loads(STATE_FILE.read_text()).get("dryer_hold_until")
+
+    def test_dryer_not_emptied_sends_combined(self):
         app = self._app(minutes_left=1.0)
         app.change(D, DE, "cooling", "end")
         assert app.calls == []
@@ -521,3 +535,49 @@ class TestShortDryerHold:
         assert not app2._coord.holding_dryer
         app2.change(W, WE, "spinning", "end")
         assert titles(app2) == ["Washer complete"] * 2
+
+    def test_restart_with_sensors_unavailable_keeps_hold_until_back(self):
+        app = self._app(minutes_left=2)
+        app.change(D, DE, "cooling", "end")
+        app2 = make_app(washer="unavailable", dryer="unavailable", now=NOW + dt.timedelta(minutes=1))
+        assert json.loads(STATE_FILE.read_text())["dryer_hold_until"]
+        app2.change(D, DE, "unavailable", "end")
+        app2.change(W, WE, "unavailable", "spinning")
+        assert app2._coord.holding_dryer and app2.calls == []
+        app2.change(W, WE, "spinning", "end")
+        assert titles(app2) == ["Washer & dryer complete"] * 2
+
+    def test_washer_finished_while_down_sends_held_combined(self):
+        app = self._app(minutes_left=2)
+        app.change(D, DE, "cooling", "end")
+        app2 = make_app(washer="end", dryer="end", last_changed=(NOW + dt.timedelta(minutes=2)).isoformat(),
+                        now=NOW + dt.timedelta(minutes=5))
+        assert titles(app2) == ["Washer & dryer complete"] * 2
+        assert not json.loads(STATE_FILE.read_text()).get("dryer_hold_until")
+        # Reminder armed from the washer's finish time.
+        (_, (cb, secs)), = app2.timers.items()
+        assert secs == 7200 - 3 * 60
+        app3 = make_app(washer="end", dryer="end", last_changed=(NOW + dt.timedelta(minutes=2)).isoformat(),
+                        now=NOW + dt.timedelta(minutes=6))
+        assert app3.calls == []
+
+    def test_washer_cancelled_while_down_sends_dryer(self):
+        app = self._app(minutes_left=2)
+        app.change(D, DE, "cooling", "end")
+        app2 = make_app(washer="power_off", dryer="end")
+        assert titles(app2) == ["Dryer complete"] * 2
+
+    def test_dryer_emptied_while_down_drops_hold(self):
+        app = self._app(minutes_left=2)
+        app.change(D, DE, "cooling", "end")
+        app2 = make_app(washer="spinning", dryer="power_off")
+        assert app2.calls == [] and app2.timers == {}
+        assert not json.loads(STATE_FILE.read_text()).get("dryer_hold_until")
+
+    def test_cleared_hold_is_not_written_back_by_reminder_restore(self):
+        # Reviewer finding 3: _restore_reminder must not resurrect the key.
+        app = self._app(minutes_left=2)
+        app.change(D, DE, "cooling", "end")
+        make_app(washer="end", dryer="end", last_changed=NOW.isoformat(), now=NOW + dt.timedelta(minutes=5))
+        assert not json.loads(STATE_FILE.read_text()).get("dryer_hold_until")
+
