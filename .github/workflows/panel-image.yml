@@ -1,0 +1,50 @@
+name: Panel Image
+
+# Builds the connected Panel runtime image and smoke-tests it in isolation.
+# Part A of OP1029: no push, no publish, no registry login, no secrets.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "panel/**"
+      - ".github/workflows/panel-image.yml"
+  push:
+    branches: [main]
+    paths:
+      - "panel/**"
+      - ".github/workflows/panel-image.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: panel-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the Panel release
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(<panel/VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::panel/VERSION is not semver"; exit 1; }
+          echo "tag=$version" >> "$GITHUB_OUTPUT"
+      - name: Build the image locally (not pushed)
+        env:
+          DOCKER_BUILDKIT: "1"
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          nice -n 19 docker build --pull -f panel/docker/Dockerfile -t "panel-runtime:${TAG}" .
+          docker image inspect "panel-runtime:${TAG}" --format 'size={{.Size}} user={{.Config.User}}' >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test in isolation
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: panel/docker/smoke.sh "panel-runtime:${TAG}"
