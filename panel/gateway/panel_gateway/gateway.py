@@ -145,11 +145,13 @@ class Gateway:
         if isinstance(admitted, int):
             return await ws.close(code=admitted)  # before accept: the handshake is refused
         identity, profile = admitted
-        await ws.accept()
+        # Reserve capacity before yielding. An unaccepted session has no view
+        # and contributes nothing to the upstream scope.
         session = Session(self, ws, identity, profile)
         self._sessions.add(session)
-        self.upstream.add_listener(session)
         try:
+            await ws.accept()
+            self.upstream.add_listener(session)
             await session.run()
         finally:
             self.upstream.remove_listener(session)

@@ -796,3 +796,39 @@ async def test_telemetry_validated_capped_and_rate_limited(
         tel = h.gateway.metrics()["telemetry"]
         assert tel["tapMs"] == {"count": 1, "sum": 120.0, "max": 120.0}
         assert "reason=telemetry_" in caplog.text
+
+
+@pytest.mark.parametrize("other", [SESSION_A, SESSION_RO])
+@async_test
+async def test_pending_upgrade_reserves_capacity_until_cancelled(other: str) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    from fastapi import WebSocket
+
+    from panel_gateway.protocol import CLOSE_BUSY
+
+    # Test the per-display cap and the global cap independently.
+    async with Harness(max_sessions=2 if other == SESSION_A else 1, max_sessions_per_display=1) as h:
+        started = asyncio.Event()
+
+        async def held_accept() -> None:
+            started.set()
+            await asyncio.Event().wait()
+
+        pending = Mock(spec=WebSocket)
+        pending.headers = {"origin": ORIGIN}
+        pending.cookies = {"panel_session": SESSION_A}
+        pending.accept = AsyncMock(side_effect=held_accept)
+        task = asyncio.create_task(h.gateway.handle(pending))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            second = await h.client(token=other, view=None)
+            assert not second.accepted and second.close_code == CLOSE_BUSY
+            assert not h.gateway.scope()
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert h.gateway.session_count == 0
+        assert (await h.client(token=other)).accepted
