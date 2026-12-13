@@ -109,12 +109,15 @@ limit in characters and in UTF-8 bytes, up to 4096.
      JSON `true` or `false`.
   7. HA is available.
   8. The snapshot came from the current HA connection (upstream generation).
+  9. The view's scope is initialised: the snapshot was sent `available:true`
+     and HA has sent the first event for every entity the view reads.
 
-  Failing checks 1–6 or 8 returns `rejected`; HA being down returns `error`. In both
+  Failing checks 1–6 or 8 returns `rejected`; HA being down or check 9 returns `error`. In both
   cases no service is called. A command that passes is queued (at most 8 per
   session) and dispatched one at a time. At dispatch the gateway checks the
-  epoch, the profile, HA availability and the upstream generation again, and
-  the upstream refuses a call bound to an earlier generation before sending it. This is how a command delayed
+  epoch, the profile, HA availability, the upstream generation and the view's
+  scope again, and the upstream refuses a call bound to an earlier generation,
+  or to an entity whose first event it has not received, before sending it. This is how a command delayed
   behind an in-flight one becomes `rejected` after navigation. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
@@ -122,9 +125,12 @@ limit in characters and in UTF-8 bytes, up to 4096.
   within 3 s and on the same HA connection, a state event for the target
   entity received after the call was sent (it may arrive before the ACK). When
   the call's result carries an HA context, only an event with that context
-  counts. The authoritative state must then match the action's confirmation
-  rule. The ACK alone, the cached state, or a change made by another context
-  never confirms, so a no-op command (lamp already on, `on:true`) ends in
+  counts. The state HA reported with that event must then match the action's
+  confirmation rule; it is never combined with a later value from another
+  actor. Without a context, any event after the call counts, each judged on its
+  own reported state. Each entity keeps its last 8 events, so a correlated event
+  pushed out by later traffic does not confirm. The ACK alone, the cached state,
+  or a change made by another context never confirms, so a no-op command (lamp already on, `on:true`) ends in
   `error`. An HA failure or a lost connection during
   dispatch is `error`. Commands are dropped on disconnect and never replayed.
 - **Command errors versus protocol errors.** A malformed command with a valid
@@ -153,7 +159,11 @@ limit in characters and in UTF-8 bytes, up to 4096.
   starts a new upstream generation. Each display gets `available:true`, then a
   fresh snapshot of its current view under a new epoch, reusing the `requestId`
   of the `hello` or `view` that opened the view. Commands carrying a
-  pre-restart epoch are rejected.
+  pre-restart epoch are rejected. A snapshot reports `available:true` only once
+  HA has sent the first event for that view's scope. A view opened while the
+  scope is still moving, including one changed during the reconnect handshake,
+  gets `available:false` and no diffs, and its fresh snapshot follows as soon as
+  the scope is subscribed.
 - **Telemetry.** Allowed fields are `tapMs`, `longTaskMs`, `longTaskCount`,
   `heapBytes`, `reconnectCount` and `reconnectMs`. Values must be finite
   numbers within fixed ranges, and at most one report is accepted per 10 s.

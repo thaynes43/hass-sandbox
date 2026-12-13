@@ -95,7 +95,8 @@ class Upstream:
         # Each ready upstream connection is a new generation; state and commands are bound to it.
         self.generation = 0
         self._obs_seq = 0
-        self._observations: dict[str, deque[tuple[int, str | None]]] = {}
+        # Per entity, the last few observations: (sequence, HA context, state HA reported with it).
+        self._observations: dict[str, deque[tuple[int, str | None, str | None]]] = {}
 
     def add_listener(self, listener: UpstreamListener) -> None:
         self._listeners.add(listener)
@@ -135,6 +136,8 @@ class Upstream:
             raise UpstreamError("unavailable")
         if generation != self.generation:
             raise UpstreamError("stale_generation")
+        if call.entity_id not in self.subscribed:
+            raise UpstreamError("scope_not_ready")  # HA has not sent the target's first event yet
         msg = {
             "type": "call_service",
             "domain": call.domain,
@@ -149,18 +152,29 @@ class Upstream:
         context = _context_id(result.get("context")) if isinstance(result, dict) else None
         return Dispatch(generation=generation, mark=mark, context_id=context)
 
-    def observed(self, entity_id: str, dispatch: Dispatch) -> bool:
-        """True once HA reported ``entity_id`` after ``dispatch`` was sent, on the same connection.
+    def scope_ready(self, entities: frozenset[str]) -> bool:
+        """True when HA is available and has sent the first event for every entity in ``entities``.
 
-        When HA returned a context for the call, only an observation carrying that
-        context counts; a change by any other actor does not confirm the command.
+        Until then the cache holds nothing authoritative for them on this connection.
+        """
+        return self.available and self._conn is not None and entities <= self.subscribed
+
+    def correlated_states(self, entity_id: str, dispatch: Dispatch) -> list[str | None]:
+        """States HA reported for ``entity_id`` with observations correlated to ``dispatch``.
+
+        An observation counts when it arrived after the call was sent, on the same
+        connection, and, when HA returned a context for the call, carries that context.
+        Each entry is the state recorded with that observation, never the current
+        cache, so a later change by another actor cannot lend a match to the command.
+        ``None`` means the observation carried no usable state.
         """
         if dispatch.generation != self.generation or not self.available:
-            return False
-        for seq, context in self._observations.get(entity_id, ()):
-            if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id):
-                return True
-        return False
+            return []
+        return [
+            state
+            for seq, context, state in self._observations.get(entity_id, ())
+            if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id)
+        ]
 
     # -- internals -------------------------------------------------------------------
 
@@ -377,30 +391,32 @@ class Upstream:
         if isinstance(added, dict):
             for eid, data in added.items():
                 if eid in scope and eid in self.entity_ids and isinstance(data, dict):
-                    self._store(eid, data.get("s"))
-                    self._observe(eid, data.get("c"))
+                    self._observe(eid, data.get("c"), self._store(eid, data.get("s")))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
                 plus = data.get("+") if isinstance(data, dict) else None
                 if eid in scope and eid in self.entity_ids and isinstance(plus, dict):
-                    if "s" in plus:
-                        self._store(eid, plus.get("s"))
-                    self._observe(eid, plus.get("c"))
+                    # An attribute-only change leaves the state as it was when HA reported it.
+                    state = self._store(eid, plus.get("s")) if "s" in plus else self.states.get(eid)
+                    self._observe(eid, plus.get("c"), state)
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
 
-    def _observe(self, eid: str, context: object) -> None:
+    def _observe(self, eid: str, context: object, state: str | None) -> None:
         self._obs_seq += 1
         ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
-        ring.append((self._obs_seq, _context_id(context)))
+        ring.append((self._obs_seq, _context_id(context), state))
 
-    def _store(self, eid: str, state: object) -> None:
+    def _store(self, eid: str, state: object) -> str | None:
+        """Cache a valid reported state and return it; an invalid one is ignored (``None``)."""
         if isinstance(state, str) and len(state) <= _MAX_STATE_LEN:
             self.states[eid] = state
+            return state
+        return None
 
     def _set_available(self, available: bool) -> None:
         if available == self.available:

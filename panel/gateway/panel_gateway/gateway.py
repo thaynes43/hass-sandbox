@@ -194,6 +194,7 @@ class Session:
         self.request_id: str | None = None
         self.epoch: int | None = None
         self.generation: int | None = None  # upstream generation the current snapshot came from
+        self.ready = False  # the current snapshot was taken with this view's scope initialised
         self.seq = 0
         self.model: dict[str, Any] = {}
         self._send_lock = asyncio.Lock()
@@ -341,6 +342,11 @@ class Session:
         else:
             raise p.ProtocolError("unexpected_hello")
 
+    def _scope_ready(self) -> bool:
+        """HA has sent the first event for every entity the current view reads, on this connection."""
+        assert self.view_id is not None
+        return self.gw.upstream.scope_ready(self.gw.config.policy.view_entities(self.view_id))
+
     def _view_allowed(self, view_id: str) -> bool:
         return p.valid_view_id(view_id) and view_id in self.gw.config.policy.views and view_id in self.profile.views
 
@@ -355,11 +361,16 @@ class Session:
             await self._snapshot()
 
     async def _snapshot(self) -> None:
-        """Send a snapshot of the current view under a new epoch. Caller holds the send lock."""
+        """Send a snapshot of the current view under a new epoch. Caller holds the send lock.
+
+        It reports ``available`` only once HA has initialised this view's scope; until
+        then commands under its epoch are refused and a fresh snapshot follows when ready.
+        """
         assert self.view_id is not None and self.request_id is not None
         upstream = self.gw.upstream
         self.epoch = self.gw.next_epoch()
         self.generation = upstream.generation
+        self.ready = self._scope_ready()
         self.seq = 0
         self.model = self.gw.config.policy.project(self.view_id, upstream.states)
         await self._send(
@@ -367,24 +378,25 @@ class Session:
                 self.request_id,
                 self.view_id,
                 self.epoch,
-                upstream.available,
+                self.ready,
                 self.model,
             )
         )
 
     async def _resync_if_new_generation(self) -> bool:
-        """After HA recovers, replace the pre-restart snapshot instead of diffing onto it."""
+        """Replace a pre-restart or not-yet-initialised snapshot once the view's scope is ready."""
         async with self._send_lock:
-            upstream = self.gw.upstream
-            if self.view_id is None or not upstream.available or self.generation == upstream.generation:
+            if self.view_id is None or not self._scope_ready():
+                return False
+            if self.ready and self.generation == self.gw.upstream.generation:
                 return False
             await self._snapshot()
             return True
 
     async def _emit_diff(self) -> None:
         async with self._send_lock:
-            if self.view_id is None or self.epoch is None:
-                return
+            if self.view_id is None or self.epoch is None or not self.ready:
+                return  # never diff onto a snapshot taken before the scope was initialised
             new = self.gw.config.policy.project(self.view_id, self.gw.upstream.states)
             changes = {k: v for k, v in new.items() if self.model.get(k) != v or k not in self.model}
             removed = sorted(k for k in self.model if k not in new)
@@ -459,6 +471,8 @@ class Session:
                 "stale_generation",
                 "rejected",
             )  # snapshot predates the current HA connection
+        if not self.ready or not self._scope_ready():
+            return "scope_not_ready", "error"  # HA has not sent this view's first event yet
         return None, "accepted"
 
     async def _dispatcher(self) -> None:
@@ -492,6 +506,9 @@ class Session:
         if item.generation != self.gw.upstream.generation or item.generation != self.generation:
             self.deny("stale_generation_at_dispatch")
             return await self._send(p.result(item.request_id, "rejected"))
+        if not self._scope_ready():
+            self.deny("scope_not_ready_at_dispatch")
+            return await self._send(p.result(item.request_id, "error"))
         try:
             call = item.action.service_call(item.args)
             dispatch = await self.gw.upstream.call_service(call, item.generation)
@@ -513,10 +530,13 @@ class Session:
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
-            if upstream.observed(entity_id, dispatch) and item.action.confirm(
-                item.args, feature.value(upstream.states)
-            ):
-                return await self._send(p.result(item.request_id, "confirmed"))
+            for state in upstream.correlated_states(entity_id, dispatch):
+                # Judge the state HA reported with this observation, not whatever is cached now.
+                states = {k: v for k, v in upstream.states.items() if k != entity_id}
+                if state is not None:
+                    states[entity_id] = state
+                if item.action.confirm(item.args, feature.value(states)):
+                    return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()
             if remaining <= 0:
                 break

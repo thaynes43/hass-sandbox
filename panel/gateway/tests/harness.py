@@ -11,6 +11,7 @@ from typing import Any, Self
 from panel_gateway.config import DisplayIdentity, GatewayConfig, Limits, token_digest
 from panel_gateway.fixture import fixture_policy
 from panel_gateway.gateway import Gateway
+from panel_gateway.policy import Policy
 from panel_gateway.server import create_app
 from tests.fakes import SYNTHETIC_HA_TOKEN, FakeClock, MockHA, PanelClient
 
@@ -20,9 +21,9 @@ SESSION_RO = "synthetic-session-display-ro"
 SESSION_GHOST = "synthetic-session-no-profile"
 
 
-def make_config(**limits: Any) -> GatewayConfig:
+def make_config(policy: Policy | None = None, **limits: Any) -> GatewayConfig:
     return GatewayConfig(
-        policy=fixture_policy(),
+        policy=policy or fixture_policy(),
         displays={
             token_digest(SESSION_A): DisplayIdentity("display-a", "everyday"),
             token_digest(SESSION_RO): DisplayIdentity("display-ro", "readonly"),
@@ -44,10 +45,10 @@ def async_test(fn: Callable[..., Coroutine[Any, Any, None]]) -> Callable[..., No
 
 
 class Harness:
-    def __init__(self, states: dict[str, str] | None = None, **limits: Any) -> None:
+    def __init__(self, states: dict[str, str] | None = None, policy: Policy | None = None, **limits: Any) -> None:
         self.clock = FakeClock()
         self.ha = MockHA(states)
-        self.config = make_config(**limits)
+        self.config = make_config(policy, **limits)
         self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7))
         self.app = create_app(self.gateway)
         self.clients: list[PanelClient] = []

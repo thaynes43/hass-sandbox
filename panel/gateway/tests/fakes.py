@@ -110,7 +110,11 @@ class MockHA:
         self.service_calls: list[dict[str, Any]] = []
         self.event_before_ack = False
         self.fail_send_on_call: BaseException | None = None
+        self.ack_context: str | None = None  # next ACK's context id, so a test can forge events with it
+        self.ack_has_context = True  # False: the ACK result carries no context (contextless fallback)
+        self.hold_sub_events = False  # hold each subscription's initial event until released
         self._held: list[tuple[MockHAConnection, dict[str, Any]]] = []
+        self._held_sub_events: list[tuple[MockHAConnection, int]] = []
         self._ctx = itertools.count(1)
         self.contexts: dict[str, str] = {e: self.new_context() for e in self.states}
 
@@ -156,16 +160,10 @@ class MockHA:
                 return
             conn.subs[mid] = list(ids)
             conn.push({"id": mid, "type": "result", "success": True, "result": None})
-            added = {
-                e: {
-                    "s": s,
-                    "a": {"friendly_name": "x"},
-                    "c": self.contexts.get(e, "ctx-0"),
-                }
-                for e, s in self.states.items()
-                if e in ids
-            }
-            conn.push({"id": mid, "type": "event", "event": {"a": added}})
+            if self.hold_sub_events:
+                self._held_sub_events.append((conn, mid))
+            else:
+                self._initial_event(conn, mid)
         elif kind == "unsubscribe_events":
             sub = msg.get("subscription")
             self.unsubscribes.append(sub)  # type: ignore[arg-type]
@@ -180,13 +178,35 @@ class MockHA:
         else:
             conn.push({"id": mid, "type": "result", "success": False})
 
+    def _initial_event(self, conn: MockHAConnection, mid: int) -> None:
+        ids = conn.subs.get(mid)
+        if conn.closed or ids is None:
+            return  # the subscription ended before HA got round to its first event
+        added = {
+            e: {
+                "s": s,
+                "a": {"friendly_name": "x"},
+                "c": self.contexts.get(e, "ctx-0"),
+            }
+            for e, s in self.states.items()
+            if e in ids
+        }
+        conn.push({"id": mid, "type": "event", "event": {"a": added}})
+
+    def release_sub_events(self) -> None:
+        """Send the held initial events (current state); ``hold_sub_events`` keeps holding new ones."""
+        held, self._held_sub_events = self._held_sub_events, []
+        for conn, mid in held:
+            self._initial_event(conn, mid)
+
     def _ack(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
-        context = self.new_context()
+        context = self.ack_context or self.new_context()
+        self.ack_context = None
         ack = {
             "id": msg["id"],
             "type": "result",
             "success": True,
-            "result": {"context": {"id": context}},
+            "result": {"context": {"id": context}} if self.ack_has_context else {},
         }
         if not self.event_before_ack:
             conn.push(ack)
