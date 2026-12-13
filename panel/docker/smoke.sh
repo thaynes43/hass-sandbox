@@ -28,7 +28,7 @@ print("ok: nonroot, client dist present, no test or fixture content")
 PY
 
 echo "== negative: no private runtime inputs"
-if docker run --rm "${isolated[@]}" "$image" >"$work/missing.log" 2>&1; then
+if timeout 30 docker run --rm --name "$name" "${isolated[@]}" "$image" >"$work/missing.log" 2>&1; then
   echo "::error::runtime started without configuration"; exit 1
 fi
 grep -q 'PANEL_ORIGIN is required' "$work/missing.log"
@@ -133,7 +133,8 @@ async def verify():
             await ws.send(json.dumps({"type": "result", "id": mid, "success": True}))
             event = {"type": "event", "id": mid}
             await ws.send(json.dumps({**event, "event": {"a": {entity: {"s": "12"}}}}))
-            await received.wait()
+            # Server shutdown waits for the handler even if the display times out.
+            await asyncio.wait_for(received.wait(), timeout=10)
             await ws.send(json.dumps({**event, "event": {"c": {entity: {"+": {"s": "13"}}}}}))
             sent.set()
 
