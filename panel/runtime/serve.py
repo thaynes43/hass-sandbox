@@ -41,7 +41,8 @@ _IMMUTABLE = {**_NO_STORE, "Cache-Control": "public, max-age=31536000, immutable
 _ACTIVATION_HEADERS = {
     **_NO_STORE,
     "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-    "Referrer-Policy": "no-referrer",
+    # A no-referrer form submits Origin: null in Chromium. Keep same-origin validation.
+    "Referrer-Policy": "same-origin",
 }
 _ACTIVATION_FORM = """<!doctype html>
 <html lang="en">
@@ -208,7 +209,12 @@ def create_app() -> FastAPI:
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
 
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-    async def index() -> FileResponse:
+    async def index(request: Request) -> Response:
+        # Upgrade rejection hides close codes from browsers. Guide new displays
+        # to activation before loading the client or starting a retry loop.
+        token = request.cookies.get(SESSION_COOKIE, "")
+        if len(token) != 43 or token_digest(token) not in config.displays:
+            return RedirectResponse("/activate", status_code=303, headers=_NO_STORE)
         return _file_response(dist / "index.html", "text/html")
 
     @app.api_route("/version.json", methods=["GET", "HEAD"], include_in_schema=False)

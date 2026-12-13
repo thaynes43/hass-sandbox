@@ -77,6 +77,10 @@ def test_static_routes_and_cache_headers(config: Path) -> None:
     (config / "assets" / "source.js").write_text("unhashed")
     (config / "assets" / "escape-AbCd_9-x.js").symlink_to(config.parent / "displays.json")
     client = TestClient(create_app(), base_url=ORIGIN)
+    anonymous = client.get("/", follow_redirects=False)
+    assert anonymous.status_code == 303 and anonymous.headers["location"] == "/activate"
+    assert client.get("/activate").headers["referrer-policy"] == "same-origin"
+    client.cookies.set("panel_session", DISPLAY_TOKEN)
     index = client.get("/")
     assert "Panel test" in index.text
     assert index.headers["cache-control"] == "no-store"

@@ -120,13 +120,15 @@ class ConnectedFeature(FeatureSpec):
     season: str | None = None
     summary_source: bool = False
 
-    def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any]:
+    def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
+        if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
+            return None  # Gate and selection are inputs, never display items.
         state = states.get(self.entity)
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
-        if state is not None and attributes is not None:
-            reported = attributes.get(self.entity, {})
+        if state is not None:
+            reported = (attributes or {}).get(self.entity, {})
             for key in sorted(self.attributes & ATTRIBUTE_KEYS):
                 if key in reported:
                     value = attribute_value(reported[key])
@@ -135,13 +137,16 @@ class ConnectedFeature(FeatureSpec):
             if self.summary_source:
                 # School visibility and selection are existing HA inputs, never inferred from a name.
                 selected = states.get(self.selection) if self.selection else None
-                if self.season and states.get(self.season) != "on":
+                if self.group in ("lunch", "schedule") and (not self.season or states.get(self.season) != "on"):
                     state = None
                     attrs.clear()
                 elif state not in ("error", "failed", "stale"):
                     text = summary(self.group, reported, selection=selected, now=datetime.now(UTC))
                     if text:
                         state = text
+                    elif self.group in ("lunch", "schedule"):
+                        state = None
+                        attrs.clear()
         return {"label": self.label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
 
 
@@ -217,7 +222,7 @@ def load_policy(data: object) -> Policy:
                 season = seasons[0] if len(seasons) == 1 and feature.group in ("lunch", "schedule") else None
                 feature = replace(
                     feature, summary_source=True, selection=selection, season=season,
-                    attributes=feature.attributes | KEYS[feature.group],
+                    attributes=feature.attributes | KEYS[feature.group] | ({"days", "cycle"} if feature.group == "schedule" else set()),
                 )
             if feature.key in features:
                 raise PolicyError("duplicate_id")
@@ -239,7 +244,7 @@ def project_view(
 ) -> dict[str, Any]:
     """The view's flat model from HA states and attributes, exactly as the gateway sends it.
 
-    Every declared feature is present; a missing, unavailable or unknown entity has
+    School guard inputs stay on the server. A missing, unavailable or unknown entity has
     ``state: None`` and no attributes. Only the feature's allowlisted attribute keys
     with bounded scalar values appear.
     """

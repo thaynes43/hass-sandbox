@@ -92,6 +92,7 @@ def _lunch_date(cutoff: object, now: datetime | None) -> date:
 
 
 def _menu(school: Mapping[str, object], target: date) -> str:
+    notice = ""
     items: Sequence[object] | None = None
     for raw_day in _array(school.get("days"), 128):
         day = _object(raw_day)
@@ -101,7 +102,8 @@ def _menu(school: Mapping[str, object], target: date) -> str:
         if date(year, month, number) == target:
             if items is not None:
                 raise _InvalidField
-            items = _array(day.get("items"), 64)
+            items = _array(day.get("items", []), 64)
+            notice = _plain(day.get("notice"), optional=True)
 
     options: list[str] = []
     included: list[str] = []
@@ -116,7 +118,7 @@ def _menu(school: Mapping[str, object], target: date) -> str:
         else:
             raise _InvalidField
     if not options:
-        return ""
+        return notice
     menu = ", ".join(options)
     return f"{menu} with {', '.join(included)}" if included else menu
 
@@ -154,7 +156,7 @@ def _lunch(
     return f"{target.isoformat()} · {' · '.join(parts)}" if parts else ""
 
 
-def _schedule_row(value: object) -> str:
+def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     if value is None:
         return ""
     row = _object(value)
@@ -163,7 +165,14 @@ def _schedule_row(value: object) -> str:
         raise _InvalidField
     note = _plain(row.get("note"), optional=True)
     names: list[str] = []
-    for raw_class in _array(row.get("classes", []), 32):
+    # AppDaemon publishes class lists separately from its today/next summaries.
+    stamp = row.get("date")
+    days = _object(attrs.get("days", {}))
+    by_date = _object(days.get(stamp, {})) if isinstance(stamp, str) else {}
+    classes = by_date.get("classes") or row.get("classes") or []
+    if not classes and day is not None:
+        classes = _object(attrs.get("cycle", {})).get(str(day), [])
+    for raw_class in _array(classes, 32):
         school_class = _object(raw_class)
         hidden = school_class.get("hidden")
         if hidden is True or hidden == "true":
@@ -194,7 +203,7 @@ def summary(
 ) -> str | None:
     """Return bounded display text for a known group with usable source attributes."""
     keys = KEYS.get(group)
-    if keys is None or not keys.issubset(attrs):
+    if keys is None or (group != "schedule" and not keys.issubset(attrs)):
         return None
     try:
         match group:
@@ -206,8 +215,8 @@ def summary(
                 text = _lunch(attrs, selection, now)
             case "schedule":
                 rows = (
-                    _schedule_row(attrs.get("today")),
-                    _schedule_row(attrs.get("next")),
+                    _schedule_row(attrs.get("today"), attrs),
+                    _schedule_row(attrs.get("next"), attrs),
                 )
                 text = " · ".join(row for row in rows if row)
             case _:

@@ -253,3 +253,18 @@ def test_schedule_uses_only_supplied_dates_days_notes_and_visible_class_names() 
 )
 def test_schedule_rejects_malformed_rows(today: dict[str, object]) -> None:
     assert summary("schedule", {"today": today, "next": None}) is None
+
+
+def test_notice_only_lunch_day() -> None:
+    day = {"year": 2025, "month": 6, "day": 27, "items": [], "notice": "Bring lunch"}
+    attrs = {
+        "schools": [{"name": "West", "days": [day]}],
+        "show_tomorrow_after": "12:00:00",
+    }
+    result = summary(
+        "lunch",
+        attrs,
+        selection='["West"]',
+        now=datetime.fromisoformat("2025-06-27T12:00:00+00:00"),
+    )
+    assert result and "Bring lunch" in result
