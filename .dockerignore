@@ -33,6 +33,9 @@ _state
 # Home Assistant YAML (not used in AppDaemon image)
 home-assistant
 
+# Wall panel workspace
+panel/
+
 # Documentation site
 docs
 mkdocs.yml

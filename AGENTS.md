@@ -112,6 +112,12 @@ appdaemon/
 - Never expose secrets to frontend code, events, or state.
 - `secrets.yaml` and `.env` stay uncommitted.
 
+## Panel
+
+- Start with `panel/README.md` and the architecture decision it links to.
+- Use `panel/VERSION` for Panel releases. The root `VERSION` belongs to AppDaemon.
+- Keep one side per pull request. Keep Panel changes out of `appdaemon/`.
+
 ## Home Assistant MCP guidance
 
 This repo often uses the Home Assistant MCP server for live HA work, but only when needed.
