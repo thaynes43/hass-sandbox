@@ -1,0 +1,279 @@
+"""Deterministic test doubles: fake clock, in-process mock HA, ASGI WebSocket driver.
+
+Everything here is synthetic and in-process. Nothing opens a network socket.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import heapq
+import itertools
+import json
+from collections.abc import Awaitable, Callable
+from typing import Any
+from urllib.parse import urlsplit
+
+SYNTHETIC_HA_TOKEN = "synthetic-test-token"  # noqa: S105 - obvious test placeholder
+
+
+async def settle(rounds: int = 60) -> None:
+    for _ in range(rounds):
+        await asyncio.sleep(0)
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self._now = 0.0
+        self._seq = itertools.count()
+        self._sleepers: list[tuple[float, int, asyncio.Future[None]]] = []
+
+    def now(self) -> float:
+        return self._now
+
+    async def sleep(self, seconds: float) -> None:
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._sleepers, (self._now + max(0.0, seconds), next(self._seq), fut))
+        await fut
+
+    async def advance(self, seconds: float) -> None:
+        target = self._now + seconds
+        await settle()
+        while self._sleepers and self._sleepers[0][0] <= target:
+            when, _, fut = heapq.heappop(self._sleepers)
+            self._now = max(self._now, when)
+            if not fut.done():
+                fut.set_result(None)
+            await settle()
+        self._now = target
+        await settle()
+
+
+class MockHAConnection:
+    """One client connection to the mock HA websocket (text frames)."""
+
+    def __init__(self, ha: MockHA) -> None:
+        self.ha = ha
+        self.outbox: asyncio.Queue[str | None] = asyncio.Queue()
+        self.closed = False
+        self.authed = False
+        self.subscription_id: int | None = None
+        self.outbox.put_nowait(json.dumps({"type": "auth_required", "ha_version": "mock"}))
+
+    def push(self, msg: dict[str, Any]) -> None:
+        if not self.closed:
+            self.outbox.put_nowait(json.dumps(msg))
+
+    async def send(self, text: str) -> None:
+        if self.closed:
+            raise ConnectionError("closed")
+        self.ha.received.append(json.loads(text))
+        self.ha.handle(self, json.loads(text))
+
+    async def recv(self) -> str:
+        item = await self.outbox.get()
+        if item is None:
+            raise ConnectionError("closed")
+        return item
+
+    async def close(self) -> None:
+        self.drop()
+
+    def drop(self) -> None:
+        if not self.closed:
+            self.closed = True
+            self.outbox.put_nowait(None)
+            if self in self.ha.connections:
+                self.ha.connections.remove(self)
+
+
+class MockHA:
+    """Synthetic HA-compatible websocket at /api/websocket with a test-only identity."""
+
+    def __init__(self, states: dict[str, str] | None = None) -> None:
+        self.states: dict[str, str] = dict(states or {"light.fixture_lamp": "off"})
+        self.up = True
+        self.stall = False
+        self.answer_pings = True
+        self.hold_acks = False
+        self.apply_service_calls = True
+        self.connections: list[MockHAConnection] = []
+        self.connect_attempts = 0
+        self.connected_paths: list[str] = []
+        self.received: list[dict[str, Any]] = []
+        self.subscriptions: list[list[str] | None] = []
+        self.service_calls: list[dict[str, Any]] = []
+        self._held: list[tuple[MockHAConnection, dict[str, Any]]] = []
+
+    # Transport interface used by the gateway.
+    async def connect(self, url: str) -> MockHAConnection:
+        self.connect_attempts += 1
+        path = urlsplit(url).path
+        self.connected_paths.append(path)
+        if not self.up or path != "/api/websocket":
+            raise ConnectionError("refused")
+        conn = MockHAConnection(self)
+        if self.stall:
+            conn.outbox = asyncio.Queue()  # never says auth_required
+        self.connections.append(conn)
+        return conn
+
+    def handle(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
+        kind = msg.get("type")
+        if not conn.authed:
+            if kind == "auth" and msg.get("access_token") == SYNTHETIC_HA_TOKEN:
+                conn.authed = True
+                conn.push({"type": "auth_ok", "ha_version": "mock"})
+            else:
+                conn.push({"type": "auth_invalid", "message": "bad"})
+                conn.drop()
+            return
+        mid = msg.get("id")
+        if kind == "ping":
+            if self.answer_pings:
+                conn.push({"id": mid, "type": "pong"})
+        elif kind == "subscribe_entities":
+            ids = msg.get("entity_ids")
+            self.subscriptions.append(ids)
+            if not isinstance(ids, list):
+                conn.push({"id": mid, "type": "result", "success": False})
+                return
+            conn.subscription_id = mid
+            conn.push({"id": mid, "type": "result", "success": True, "result": None})
+            added = {e: {"s": s, "a": {"friendly_name": "x"}} for e, s in self.states.items() if e in ids}
+            conn.push({"id": mid, "type": "event", "event": {"a": added}})
+        elif kind == "call_service":
+            self.service_calls.append(msg)
+            if self.hold_acks:
+                self._held.append((conn, msg))
+            else:
+                self._ack(conn, msg)
+        else:
+            conn.push({"id": mid, "type": "result", "success": False})
+
+    def _ack(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
+        conn.push({"id": msg["id"], "type": "result", "success": True, "result": {}})
+        if self.apply_service_calls:
+            entity = msg["target"]["entity_id"]
+            self.set_state(entity, "on" if msg["service"] == "turn_on" else "off")
+
+    def release_acks(self) -> None:
+        held, self._held = self._held, []
+        for conn, msg in held:
+            if not conn.closed:
+                self._ack(conn, msg)
+
+    def set_state(self, entity_id: str, state: str) -> None:
+        self.states[entity_id] = state
+        for conn in list(self.connections):
+            if conn.subscription_id is not None:
+                conn.push(
+                    {
+                        "id": conn.subscription_id,
+                        "type": "event",
+                        "event": {"c": {entity_id: {"+": {"s": state}}}},
+                    }
+                )
+
+    def push_raw_event(self, event: dict[str, Any]) -> None:
+        for conn in list(self.connections):
+            if conn.subscription_id is not None:
+                conn.push({"id": conn.subscription_id, "type": "event", "event": event})
+
+    def go_down(self) -> None:
+        self.up = False
+        for conn in list(self.connections):
+            conn.drop()
+
+
+class PanelClient:
+    """Drives the gateway ASGI app's /ws route in the same event loop."""
+
+    def __init__(self, app: Callable[..., Awaitable[None]], headers: dict[str, str]) -> None:
+        self.app = app
+        self.headers = headers
+        self.to_app: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.from_app: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.task: asyncio.Task[None] | None = None
+        self.close_code: int | None = None
+        self.accepted = False
+
+    async def connect(self) -> bool:
+        scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0"},
+            "scheme": "ws",
+            "path": "/ws",
+            "raw_path": b"/ws",
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(k.lower().encode(), v.encode()) for k, v in self.headers.items()],
+            "client": ("127.0.0.1", 50000),
+            "server": ("testserver", 80),
+            "subprotocols": [],
+            "state": {},
+        }
+        self.task = asyncio.ensure_future(self.app(scope, self.to_app.get, self.from_app.put))
+        await self.to_app.put({"type": "websocket.connect"})
+        await settle()
+        msg = await self.from_app.get()
+        if msg["type"] == "websocket.accept":
+            self.accepted = True
+            return True
+        self.close_code = msg.get("code")
+        return False
+
+    async def send(self, obj: Any) -> None:
+        await self.send_text(json.dumps(obj))
+        await settle()
+
+    async def send_text(self, text: str) -> None:
+        await self.to_app.put({"type": "websocket.receive", "text": text})
+
+    def drain(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        while not self.from_app.empty():
+            msg = self.from_app.get_nowait()
+            if msg["type"] == "websocket.send":
+                out.append(json.loads(msg["text"]))
+            elif msg["type"] == "websocket.close":
+                self.close_code = msg.get("code", 1000)
+        return out
+
+    async def disconnect(self) -> None:
+        await self.to_app.put({"type": "websocket.disconnect", "code": 1001})
+        await settle()
+
+
+async def asgi_get(app: Callable[..., Awaitable[None]], path: str) -> tuple[int, Any]:
+    sent: list[dict[str, Any]] = []
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [],
+        "client": ("127.0.0.1", 50000),
+        "server": ("testserver", 80),
+        "state": {},
+    }
+    done = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal done
+        if done:
+            await asyncio.Event().wait()
+        done = True
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(msg: dict[str, Any]) -> None:
+        sent.append(msg)
+
+    await app(scope, receive, send)
+    status = next(m["status"] for m in sent if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return status, json.loads(body) if body else None
