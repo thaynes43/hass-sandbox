@@ -16,7 +16,7 @@ trap cleanup EXIT
 isolated=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges)
 
 echo "== image contents"
-docker run --rm "${isolated[@]}" --entrypoint python "$image" - <<'PY'
+docker run -i --rm "${isolated[@]}" --entrypoint python "$image" - <<'PY'
 import os, pathlib
 assert os.getuid() == 65532 and os.getgid() == 65532, "image must run as 65532:65532"
 app = pathlib.Path("/app")
@@ -64,7 +64,7 @@ docker run -d --name "$name" "${isolated[@]}" \
   -e PANEL_DISPLAYS_FILE=/run/panel/displays.json \
   "$image" >/dev/null
 
-docker exec -e RELEASE="$release" "$name" python - <<'PY'
+docker exec -i -e RELEASE="$release" "$name" python - <<'PY'
 import http.client, json, os, re, time
 
 def get(path):
