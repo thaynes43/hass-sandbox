@@ -119,6 +119,28 @@ const classRects = () => {
   return out;
 };
 
+// Stands in for an ICU build whose numeric dates come out in another order, with other punctuation
+// or without padding. Only date-only formatters change. Time formatters are left alone.
+const icu = cfg => {
+  const proto = Intl.DateTimeFormat.prototype;
+  const realParts = proto.formatToParts, realFormat = Object.getOwnPropertyDescriptor(proto, 'format').get;
+  const dateOnly = f => { const o = f.resolvedOptions(); return !!o.day && !o.hour; };
+  const parts = (f, date) => {
+    const real = Object.fromEntries(realParts.call(f, date).filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
+    const out = [];
+    cfg.order.forEach((type, i) => {
+      if (i) out.push({ type: 'literal', value: cfg.gap });
+      out.push({ type, value: cfg.pad ? real[type] : String(Number(real[type])) });
+    });
+    return out;
+  };
+  proto.formatToParts = function (date) { return dateOnly(this) ? parts(this, date) : realParts.call(this, date); };
+  Object.defineProperty(proto, 'format', { configurable: true, get() {
+    const f = this, real = realFormat.call(f);
+    return date => dateOnly(f) ? parts(f, date).map(p => p.value).join('') : real(date);
+  } });
+};
+
 (async () => {
   console.log(`target  ${FILE}\nsha256  ${digest}\nout     ${OUT}\n`);
   const browser = await chromium.launch({ headless: true, args: ['--mute-audio', '--disable-background-networking', '--no-first-run'] });
@@ -479,9 +501,42 @@ const classRects = () => {
         /Not saved/.test(await run.page.locator('[data-action=arrange]').innerText()), JSON.stringify(after));
       await viewAudit(run.page, label + ' home after Done');
       if (label === 'storage access refused') await shot(run.page, 'day-storage-refused');
+      // An order that could not be stored lasts for the page: Reset fixtures and a profile change keep it, one per profile.
+      const held = async () => {
+        const s = await state(run.page), c = (await order(run.page)).cards;
+        return { photosFirst: c.indexOf('photos') < c.indexOf('movies'), accessFirst: c.indexOf('access') < c.indexOf('climate'), saved: s.layoutSaved,
+          chip: /Not saved/.test(await run.page.locator('[data-action=arrange]').innerText()), kitchen: /Kitchen · Demo/.test(await run.page.locator('[data-action=review]').innerText()) };
+      };
+      const options = async action => { await tap(run.page, '[data-action=review]'); await tap(run.page, `[data-action="${action}"]`); return held(); };
+      const second = { photosFirst: true, accessFirst: false, saved: 'false', chip: true, kitchen: false };
+      const kitchen = { photosFirst: false, accessFirst: true, saved: 'false', chip: true, kitchen: true };
+      let got = await options('reset');
+      check(`${label}: Reset fixtures keeps the unsaved order and its Not saved flag`, eq(got, second) && (await state(run.page)).layoutSource === 'unavailable', JSON.stringify(got));
+      got = await options('panel:1');
+      check(`${label}: the Kitchen profile starts on its own preset`, eq(got, { photosFirst: false, accessFirst: false, saved: 'true', chip: false, kitchen: true }), JSON.stringify(got));
+      await tap(run.page, '[data-action=arrange]');
+      await tap(run.page, '[data-card=climate]');
+      await tap(run.page, '[data-card=access]');
+      await tap(run.page, '[data-arrange=done]');
+      got = await held();
+      check(`${label}: Kitchen takes its own unsaved order`, eq(got, kitchen), JSON.stringify(got));
+      got = await options('panel:0');
+      check(`${label}: switching back to Second display returns its unsaved order, not Kitchen's`, eq(got, second), JSON.stringify(got));
+      await tap(run.page, '[data-action=arrange]');
+      const draft = (await order(run.page)).cards;
+      check(`${label}: Arrange reopens on the unsaved order and says it lasts until reload`, draft.indexOf('photos') < draft.indexOf('movies') &&
+        /can’t save, so changes last until reload/.test(await run.page.locator('#arrange-status').innerText()));
+      await tap(run.page, '[data-arrange=cancel]');
+      got = await options('panel:1');
+      check(`${label}: switching to Kitchen again returns Kitchen's unsaved order`, eq(got, kitchen), JSON.stringify(got));
+      got = await options('reset');
+      check(`${label}: Reset fixtures from Kitchen returns to Second display with its unsaved order`, eq(got, second), JSON.stringify(got));
+      await viewAudit(run.page, label + ' home after Reset and a profile round trip');
       await run.page.reload(); await settle(run.page);
       const again = (await order(run.page)).cards;
       check(`${label}: reload returns the preset`, again.indexOf('movies') < again.indexOf('photos'));
+      const fresh = { photosFirst: false, accessFirst: false, saved: 'true', chip: false };
+      check(`${label}: after reload neither profile holds an unsaved order`, eq(await held(), { ...fresh, kitchen: false }) && eq(await options('panel:1'), { ...fresh, kitchen: true }));
       check(`${label}: no sound or network attempt`, eq(await run.page.evaluate(() => [window.__probe.audio, window.__probe.net, window.__probe.csp.length]), [0, 0, 0]));
       await run.context.close();
     });
@@ -514,6 +569,34 @@ const classRects = () => {
     check('calendar days hold in a Tokyo browser', /Tuesday · Dec 8[\s\S]*Choir rehearsal\s*8:30 pm/.test(text) && !/Wednesday/.test(text), text.replace(/\s+/g, ' '));
     await run.context.close();
   });
+
+  // ---------------------------------------------------------------- other ICU date output
+  for (const [label, cfg, timezoneId, sample] of [
+    ['day. month. year unpadded', { order: ['day', 'month', 'year'], gap: '. ', pad: false }, 'UTC', '8. 12. 2026'],
+    ['month/day/year', { order: ['month', 'day', 'year'], gap: '/', pad: true }, 'Asia/Tokyo', '12/08/2026'],
+    ['year/month/day unpadded', { order: ['year', 'month', 'day'], gap: '/', pad: false }, 'Pacific/Auckland', '2026/12/8']]) {
+    await section('date output ' + label, async () => {
+      const before = errors.length;
+      const run = await open(`(${icu})(${JSON.stringify(cfg)})`, { width: 1920, height: 1080 }, timezoneId);
+      await run.page.goto(PAGE); await settle(run.page);
+      const formatted = await run.page.evaluate(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date('2026-12-09T01:30:00Z')));
+      check(`date output ${label}: the browser formats the New York day as ${sample}`, formatted === sample, formatted);
+      const agenda = () => run.page.evaluate(() => ({ days: [...document.querySelectorAll('.agenda .day')].map(d => d.dataset.day), text: document.querySelector('.agenda').innerText.replace(/\s+/g, ' ') }));
+      const b = await agenda();
+      check(`date output ${label}: calendar B keeps ISO day keys and 8:30 pm New York on Tuesday`, eq(b.days, ['2026-12-07', '2026-12-08']) &&
+        /Monday · Dec 7 .*Library pickup 3:30 pm Tuesday · Dec 8 .*Recycling All day .*Piano lesson 4:00 pm .*Choir rehearsal 8:30 pm/.test(b.text) && !/Wednesday/.test(b.text), JSON.stringify(b));
+      await tap(run.page, '[data-action=review]');
+      await tap(run.page, '[data-action="cal:2"]');
+      const c = await agenda();
+      check(`date output ${label}: calendar C keeps the date-only entry on Wednesday · Dec 9`, eq(c.days, ['2026-12-07', '2026-12-09']) &&
+        /Wednesday · Dec 9 .*Recycling All day .*Soccer practice 3:00 pm/.test(c.text), JSON.stringify(c));
+      await tap(run.page, '[data-action="open:Calendar"]');
+      const diary = await run.page.evaluate(() => [...document.querySelectorAll('.diary .day')].map(d => d.dataset.day));
+      check(`date output ${label}: the Calendar detail lists the same days with no error`, eq(diary, ['2026-12-07', '2026-12-09']) && await run.page.locator('.diary .event').count() === 3 && errors.length === before,
+        JSON.stringify(diary) + ' ' + errors.slice(before).join(' | '));
+      await run.context.close();
+    });
+  }
 
   // ---------------------------------------------------------------- geometry against the reviewed reference
   if (REFERENCE) await section('reference geometry', async () => {

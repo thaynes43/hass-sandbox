@@ -17,8 +17,14 @@ is unchanged). Differences from that source:
 - The order is stored by stable ID in `localStorage`, one record per display
   profile (`op1106.panel-trial.layout.v1.<profile>.everyday`). A record is
   validated on every read. An unreadable one is discarded for the preset. With
-  storage refused or failing, the order holds until reload and the Arrange chip
-  reads "Not saved".
+  storage refused or failing, the order set with Done holds until reload and the
+  Arrange chip reads "Not saved". It is kept in memory per profile, so Reset
+  fixtures and switching to the other profile and back do not drop it, and the
+  two profiles stay separate. A reload returns to what storage holds.
+- Calendar day keys are `yyyy-mm-dd` for New York, built from the named parts of
+  `formatToParts`. No formatted date string is parsed, so an ICU build that
+  orders, punctuates or pads dates differently gives the same days. A date-only
+  entry keeps the day it names.
 - A permanent DEMO band fills the 24 px lower inset, outside the redrawn frame.
 - Other viewport sizes scale the whole 1920 × 1080 stage to fit.
 - No inline style attributes or event handlers, so a host may serve it under a
@@ -28,7 +34,7 @@ is unchanged). Differences from that source:
 
 ## Artifact
 
-`sha256 0511b53fc91703b955d22c0dcd670f9117e1f9d65366d9e2214c5ffc51f116de  index.html`
+`sha256 d04a5f7850782c103501ff4a53f7f1b311eb2d3c2c59b63a9fb5b487b943ca91  index.html`
 (also in `index.html.sha256`, which the test checks).
 
 ## Test

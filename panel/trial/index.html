@@ -413,7 +413,14 @@ const notices = [
 ];
 const songs = ['Amber Coast','After the Rain','The Long Way'];
 const zone = {timeZone:'America/New_York'};
-const localDay = new Intl.DateTimeFormat('en-CA',{...zone,year:'numeric',month:'2-digit',day:'2-digit'});
+// The New York day as yyyy-mm-dd, built from named parts. A formatted string is never parsed,
+// so the order, punctuation and padding an ICU build chooses cannot change the key.
+const dayParts = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn',{...zone,year:'numeric',month:'2-digit',day:'2-digit'});
+function localDay(date) {
+  const part = {};
+  for (const {type,value} of dayParts.formatToParts(date)) part[type] = value;
+  return [[part.year,4],[part.month,2],[part.day,2]].map(([value,width])=>String(value).padStart(width,'0')).join('-');
+}
 const localTime = new Intl.DateTimeFormat('en-US',{...zone,hour:'numeric',minute:'2-digit'});
 const week = [
   ['2026-12-07T20:30:00Z','Library pickup'], ['2026-12-08','Recycling'],
@@ -462,6 +469,8 @@ function validate(data) {
 }
 // source is preset, saved, recovered (unreadable record replaced) or unavailable (no storage).
 let store = {layout:copy(PRESET), source:'preset', unsaved:false};
+// Orders committed with Done that could not be stored, by display profile. They last for the page.
+const unsaved = {};
 let arr = null;
 const view = () => arr ? arr.draft : store.layout;
 const storeKey = () => STORE_PREFIX+panelIds[m.panel]+'.'+LAYOUT_ID;
@@ -469,6 +478,8 @@ function storage() {
   try { return window.localStorage || null; } catch { return null; }
 }
 function loadLayout() {
+  const kept = unsaved[panelIds[m.panel]];
+  if (kept) { store = kept; return; }
   store = {layout:copy(PRESET), source:'preset', unsaved:false};
   const area = storage();
   if (!area) { store.source = 'unavailable'; return; }
@@ -484,6 +495,7 @@ function loadLayout() {
 function saveLayout(layout) {
   store.layout = layout;
   store.unsaved = true;
+  unsaved[panelIds[m.panel]] = store;
   const area = storage();
   if (!area) { store.source = 'unavailable'; return; }
   const text = JSON.stringify({v:STORE_VERSION, layout:LAYOUT_ID, ...layout});
@@ -492,6 +504,7 @@ function saveLayout(layout) {
     if (area.getItem(storeKey())!==text) throw new Error('not stored');
     store.unsaved = false;
     store.source = 'saved';
+    delete unsaved[panelIds[m.panel]];
   } catch { store.source = 'unavailable'; }
 }
 function arrangeNote() {
@@ -616,7 +629,7 @@ function notice() {
 function ordered(events) {
   return events.map(([start,title])=>{
     const date = start.length===10 ? null : new Date(start);
-    return {title, day:date?localDay.format(date):start, time:date?localTime.format(date).toLowerCase():'All day',
+    return {title, day:date?localDay(date):start, time:date?localTime.format(date).toLowerCase():'All day',
       stamp:date?+date:0};
   }).sort((a,b)=>a.day.localeCompare(b.day)||a.stamp-b.stamp);
 }
