@@ -117,7 +117,10 @@ header .chip { background:var(--surface) }
 .art { display:block; stroke:none; fill:currentColor; width:100%; height:100% }
 .notice .art { position:absolute; z-index:-1; bottom:0; right:0; width:538px }
 .lower { height:448px }
-.agenda { display:block; height:448px; padding:20px 24px }
+.agenda { display:flex; flex-direction:column; height:448px; padding:20px 24px }
+.dates,.diary { overflow-y:auto; min-height:0 }
+.agenda > div { width:100% }
+.diary { flex:1 }
 .day { margin:21px 0 8px; font:var(--label); color:var(--primary) }
 .day svg { width:24px; height:24px }
 .event { height:59px; gap:14px }
@@ -324,7 +327,16 @@ const notices = [
   ['Recycling day','Collection tomorrow morning']
 ];
 const songs = ['Amber Coast','After the Rain','The Long Way'];
+const zone = {timeZone:'America/New_York'};
+const localDay = new Intl.DateTimeFormat('en-CA',{...zone,year:'numeric',month:'2-digit',day:'2-digit'});
+const localTime = new Intl.DateTimeFormat('en-US',{...zone,hour:'numeric',minute:'2-digit'});
+const week = [
+  ['2026-12-07T20:30:00Z','Library pickup'], ['2026-12-08','Recycling'],
+  ['2026-12-08T21:00:00Z','Piano lesson'], ['2026-12-09T01:30:00Z','Choir rehearsal'],
+  ['2026-12-09T20:00:00Z','Soccer practice']
+];
 const initial = {
+  events:week,
   dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
@@ -337,7 +349,7 @@ function header(title) {
   return `<header>
     ${title ? `<h1>${title}</h1>` : `
       <div class="row"><span class="clock">${m.dark?'8:24':'7:42'}</span>
-        <div><h2>Monday</h2><span class="muted">October 19</span></div></div>
+        <div><h2>Monday</h2><span class="muted">December 7</span></div></div>
       <div class="row forecast">
         <div class="row today">${icon(m.dark?'moon':'sun')}<div><strong>${m.dark?'54':'58'}°</strong><p class="label">${m.dark?'Clear':'Sunny'}</p></div></div>
         ${forecast.map(([day,glyph,hi,lo])=>`<div class="row">${icon(glyph)}<div><p class="label">${day}</p>${hi} <span class="muted">${lo}</span></div></div>`).join('')}
@@ -379,17 +391,30 @@ function notice() {
     </div>`} </section>`;
 }
 
-function agenda() {
-  const days = [
-    ['Today','sun','64°', [['Library pickup','3:30 pm'],['Soccer practice','5:00 pm']]],
-    ['Tomorrow','cloud','62°', [['Recycling','All day'],['Piano lesson','4:00 pm']]]
-  ];
+function ordered(events) {
+  return events.map(([start,title])=>{
+    const date = start.length===10 ? null : new Date(start);
+    return {title, day:date?localDay.format(date):start, time:date?localTime.format(date).toLowerCase():'All day',
+      stamp:date?+date:0};
+  }).sort((a,b)=>a.day.localeCompare(b.day)||a.stamp-b.stamp);
+}
+function agenda(full=false) {
+  const all = ordered(m.events);
+  const rows = full ? all : all.filter((e,i)=>i<3 || e.day===all[2].day);
+  const days = [...new Set(rows.map(e=>e.day))];
+  const list = days.map(day=>{
+    const i = Number(day.slice(-2))-7;
+    const name = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i];
+    const [glyph,temp] = [['sun',64],['cloud',62],['rain',56],['sun',64],['sun',60],['rain',50],['cloud',53]][i];
+    return `<div class="line day" data-day="${day}">${name} · Dec ${i+7}<span class="row">${icon(glyph)}${temp}°</span></div>`+
+      rows.filter(e=>e.day===day).map(e=>`<div class="row event">${e.title}<small>${e.time}</small></div>`).join('');
+  }).join('');
+  if (full) return `<div class="card diary"><p class="label">Dec 7–13 · Month and event management</p>${list}</div>`;
+  const busy = days.length*53+rows.length*59>376;
   return `<button class="card agenda" data-action="open:Calendar">
     <div class="line">${heading('calendar','Upcoming events')}${icon('next')}</div>
-    ${days.map(([day,glyph,temp,events])=>`
-      <div class="line day">${day}<span class="row">${icon(glyph)}${temp}</span></div>
-      ${events.map(([title,time])=>`<div class="row event">${title}<small>${time}</small></div>`).join('')}
-    `).join('')}</button>`;
+    <div class="dates">${list}</div>
+    ${busy?'<div class="label muted">Scroll for more ↓</div>':''}</button>`;
 }
 function player() {
   return `<section class="card stack player">
@@ -523,10 +548,10 @@ function subview() {
   return `<section class="sheet stack">
     <div class="line">${button('home','Back to home','back','chip','Home')}<p class="muted label">${area?'Area':'Detail'} preview</p></div>
     <h1>${m.detail}</h1>
-    <div class="card list">${lines.map(line=>`<p class="row">${line}</p>`).join('')}</div>
+    ${m.detail==="Calendar"?agenda(true):`<div class="card list">${lines.map(line=>`<p class="row">${line}</p>`).join('')}</div>
     ${m.detail==='Kitchen & Dining'?`<div class="card">${slider()}</div>`:''}
     ${m.detail==='Shed'?`<div class="card">${toggle()}</div>`:''}
-    <p class="muted">Fixture only · Route contents shown for review</p>
+    <p class="muted">Fixture only · Route contents shown for review</p>`}
   </section>`;
 }
 function sample() {
@@ -605,7 +630,7 @@ function review() {
         ${group('Timer snapshot','count',['Countdown','1 row','2 rows','3 · Ringing','Paused only','Ringing only'],snapshotIndex())}
         ${group('Notification artwork','art',artwork,m.art)}
         <p>Choose a snapshot to return to the sample. A ringing snapshot plays one soft demo chime in Kitchen mode. The other panel is silent.</p>
-        <div class="row">${pill('ring','Ring on current view','button')}${pill('reset','Reset fixtures')}</div>
+        <div class="row">${pill('ring','Ring on current view','button')}${pill('busy','Busy calendar')}${pill('reset','Reset fixtures')}</div>
         <p class="muted">All values are local examples. No connected devices.</p>
       </section>
       <section class="sheet stack review">
@@ -717,6 +742,7 @@ function dispatch(command) {
     case 'sound': playSound=true; break;
     case 'panel': m.panel=i; m.screen='sample'; break;
     case 'art': m.art=i; m.screen='sample'; m.detail=''; break;
+    case 'busy': m.events=week.concat(['Walk','Lunch','Practice'].map((title,i)=>['2026-12-08T1'+(5+i)+':00:00Z',title])); m.screen='sample'; m.detail=''; break;
     case 'reset': Object.assign(m,initial); loadSnapshot(2); break;
     case 'stop': case 'cancel': case 'add': return timerAction(action,i);
     case 'switch':

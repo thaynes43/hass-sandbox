@@ -76,6 +76,42 @@ async function verify(page) {
   await page.goto(pathToFileURL(file).href);
   assert.equal(await page.locator('svg.sprite').count(), 1);
   await shot('day');
+  // A and B use the same out-of-order input, except for Tuesday's late rehearsal.
+  const fixtures = [
+    ['2026-12-09T20:00:00Z','Wednesday only'], ['2026-12-08T21:00:00Z','Afternoon'],
+    ['2026-12-07T20:30:00Z','Monday only'], ['2026-12-08T14:00:00Z','Morning']
+  ];
+  const setEvents = events => page.evaluate(events=>{ m.events=events; draw(); },events);
+  const titles = () => page.locator('.event').evaluateAll(rows=>rows.map(el=>el.firstChild.data));
+  const expected = ['Monday only','Morning','Afternoon'];
+  for (const late of [false,true]) {
+    if (late) {
+      fixtures.push(['2026-12-09T01:30:00Z','Late rehearsal']);
+      expected.push('Late rehearsal');
+    }
+    await setEvents(fixtures);
+    assert.deepEqual(await titles(),expected);
+    assert.deepEqual(await page.locator('.day').evaluateAll(days=>days.map(el=>el.dataset.day)),['2026-12-07','2026-12-08']);
+    if (late) assert.equal(await page.locator('.event small').last().textContent(),'8:30 pm');
+    await tap('open:Calendar');
+    assert.deepEqual(await titles(),[...expected,'Wednesday only']);
+    await tap('home');
+  }
+  // C must keep Wednesday even though midnight UTC is Tuesday here.
+  await setEvents([['2026-12-09','All-day trip']]);
+  assert.equal(await page.locator('.day').getAttribute('data-day'),'2026-12-09');
+  assert.equal(await page.locator('.event small').textContent(),'All day');
+  await review('busy');
+  assert.equal((await titles()).length,7);
+  await shot('calendar-overflow');
+  await fixedRegions();
+  await page.locator('.dates').evaluate(el=>el.scrollTop=el.scrollHeight);
+  assert.ok(await page.locator('.dates').evaluate(el=>el.scrollTop>0 && el.lastChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1));
+  await tap('open:Calendar');
+  assert.equal((await titles()).at(-1),'Soccer practice');
+  await shot('calendar-detail');
+  await review('reset');
+
   await tap('review');
   await inspect('review');
   await tap('state:0');
@@ -208,7 +244,7 @@ async function verify(page) {
   try {
     console.log('Desktop Chromium',browser.version());
     await verify(await browser.newPage({
-      viewport:{width:1920,height:1080}, deviceScaleFactor:1, offline:true,
+      timezoneId:'UTC', viewport:{width:1920,height:1080}, deviceScaleFactor:1, offline:true,
       hasTouch:true, reducedMotion:'reduce'
     }));
   } finally {

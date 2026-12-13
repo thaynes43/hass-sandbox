@@ -10,6 +10,8 @@ OP1033 · Proposed Material 3 roles for a 1920 × 1080 display at 1×. All examp
 
 **Q-01 · Tom's visual ruling pending** — Are the type sizes, day and night contrast, and control treatments suitable for the wall? The proposed baseline keeps all twelve areas on one rail, with 64 px minimum targets and amber reserved for attention. The compositions are review examples. Implementation and acceptance remain separate.
 
+**Q-02 · Calendar overflow, pending** — Should a busy final day scroll inside the card or open through a “+N more” row? The [busy fixture](png/calendar-overflow.png) shows scrolling for review. Tap the card to see [the full week’s entries](png/calendar-detail.png).
+
 ## Colour
 
 A neutral canvas separates white cards by day and dark slate cards by night. Pine marks an actionable selection. Warm amber draws attention to a finished timer. An icon and a verb always carry that message too. The CSS custom properties in the specimen are the machine-readable palette.
@@ -89,7 +91,7 @@ The OP1043 inventory and linked-view addendum govern names and behavior. The sam
 | H4–7 | Two garage states with individual Close, Stop, Open and camera in detail. Locks retain aggregate status, the mudroom exception, four individual locks, slider status and the backend's pending/error path. CCTV leads to nine tiles. Climate keeps current and target for both floors, humidity, four modes and four motion readings per zone. |
 | H8–9 | The countdown opens its editor when no slot is active, paused or ringing. Otherwise render up to three ordered rows. +1 extends a snapshot, Cancel needs a second tap within three seconds, and Stop removes only the ringing slot. The one relay owns writes, finish times, expiry and voice behavior. No browser countdown or inferred expiry. |
 | H10–11 | In-season lunch and rotation schedule keep their own space. Lunch switches to tomorrow after noon. Week, month and school selection are panel functions. The configured school list stays upstream. Retain last menus and partial schedule results on failure. |
-| H12–13 | Vestaboard preview and configuration destination with hold for more-info in the source. Calendar includes per-day weather, seven local days, a compact target of four events and the entire final day even if it exceeds four. Month and event management remain in detail. The sample has exactly four events. |
+| H12–13 | Vestaboard preview and configuration destination with hold for more-info in the source. Calendar includes per-day weather, seven local days, a target of three events in time order and every remaining event on the third event’s local day. Later days stay in detail. Four was the observed baseline. Date-only entries keep their calendar date. Timed entries use America/New_York, including after UTC midnight. Month and event management remain in detail. |
 | H14–16 | Movies keeps detail, refresh, preference, dismiss and undo. Photos keeps filter, selection, transport and interval controls. Health keeps checker details, recheck, repairs, mutes, history, notes and a 180 s stale heartbeat. |
 | H17 | All twelve subviews appear in deployed order, including Kitchen & Dining. Each opens its own inventory preview. Shed uses the deployed e-bike. Front Yard retains 19 picture positions. Primary alone includes an area thermostat. |
 
@@ -106,7 +108,7 @@ Music Assistant, CCTV, Vestaboard and Movies point to Wall Display in the source
 | Timer card and subview | Only the chosen snapshot occupies the slot. A timer action updates the slot. Cancel confirmation uses a short UI timeout. A user-requested ringing snapshot synthesizes one C6–E6–G6 cue in Kitchen mode, independent of the selected area. No repeating alarm. A blocked audio device exposes a sound action. |
 | Sheet and review controls | Render the selected state only. The range and switch update in place. No hidden destination views, shimmer or animated shadows. |
 
-For reproduction use Node with Playwright and its Chromium browser available locally. From this directory run `nice -n 19 node verify.cjs` or append `--capture` to regenerate the 14 PNGs. Captures use the host's system fonts. The check uses one offline touch-enabled desktop Chromium tab at 1× with reduced motion and muted output. It checks both themes, bounded controls, every sheet state, the route previews, timer markup and geometry, oscillator starts, blocked audio and notification interactions.
+For reproduction use Node with Playwright and its Chromium browser available locally. From this directory run `nice -n 19 node verify.cjs` or append `--capture` to regenerate the review PNGs. Captures use the host's system fonts. The check uses one offline touch-enabled desktop Chromium tab at 1× with reduced motion and muted output. It checks both themes, bounded controls, every sheet state, the route previews, timer markup and geometry, oscillator starts, blocked audio and notification interactions.
 
 **Local evidence only.** Desktop Chromium 155 passed. Both profile fixtures render identical rows for 0–3 timers. The slot stays at (968, 136), lunch at (968, 432) and the rail at (32, 936), including during ringing. Only Kitchen starts notes on Home and on the subview. Paused-only and ringing-only both suppress countdown. Slow art persists while the message advances. Missing and failed art retain text, navigation, pause and dismiss.
 
