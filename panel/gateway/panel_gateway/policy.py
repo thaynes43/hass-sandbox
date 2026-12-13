@@ -13,7 +13,7 @@ from typing import Any, Literal
 ArgKind = Literal["bool"]
 Model = dict[str, Any]
 AttributeValue = str | int | float | bool
-Attributes = Mapping[str, Mapping[str, AttributeValue]]
+Attributes = Mapping[str, Mapping[str, object]]
 
 
 class PolicyError(Exception):

@@ -117,6 +117,16 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy panel_gateway tests
       - run: uv run --locked pytest
+      - name: Validate the connected runtime and view compiler
+        working-directory: .
+        env:
+          PYTHONPATH: panel/gateway
+          MYPYPATH: panel/gateway
+        run: |
+          set -euo pipefail
+          nice -n 19 panel/gateway/.venv/bin/ruff check panel/bindings panel/runtime
+          nice -n 19 panel/gateway/.venv/bin/mypy --strict --explicit-package-bases panel/runtime/serve.py
+          nice -n 19 panel/gateway/.venv/bin/python -m pytest -q panel/bindings panel/runtime/tests
 
   fixture:
     needs: changes

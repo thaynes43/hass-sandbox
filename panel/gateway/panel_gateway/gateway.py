@@ -206,6 +206,7 @@ class Session:
         self._state_changed = asyncio.Event()
         self._probes: OrderedDict[str, None] = OrderedDict()
         self._probe_ids = itertools.count(1)
+        self._last_refresh_minute = int(gw.clock.now() // 60)
         self._last_echo = gw.clock.now()
         self._last_telemetry: float | None = None
         self._inbound = TokenBucket(gw.clock, limits.inbound_burst, limits.inbound_per_second)
@@ -444,6 +445,16 @@ class Session:
                 self.deny("heartbeat_timeout")
                 return await self.close(p.CLOSE_TIMEOUT)
             await self._probe()
+            # A menu can roll over even if its source posts no event at the daily cutoff.
+            if self.view_id == "home" and self._clock_refresh_due():
+                self._wake.set()
+
+    def _clock_refresh_due(self) -> bool:
+        minute = int(self.gw.clock.now() // 60)
+        if minute == self._last_refresh_minute:
+            return False
+        self._last_refresh_minute = minute
+        return True
 
     # -- commands --------------------------------------------------------------------
 

@@ -41,6 +41,21 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def upstream_value(key: str, raw: object) -> object:
+    """Retain one bounded JSON value only for a declared Home summary field."""
+    if key in {"active_countdown", "schools", "notifications", "today", "next"}:
+        if not isinstance(raw, (dict, list)):
+            return None
+        try:
+            size = len(json.dumps(raw, allow_nan=False, separators=(",", ":")))
+        except (ValueError, TypeError, RecursionError):
+            return None
+        if size > 65536:
+            return None
+        return raw
+    return attribute_value(raw)
+
+
 class UpstreamError(Exception):
     pass
 
@@ -96,9 +111,9 @@ class Upstream:
         self._rng = rng
         self._limits = limits
         self.states: dict[str, str] = {}
-        # Per entity, only the allowlisted attribute keys, each a bounded scalar.
+        # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
-        self.attributes: dict[str, dict[str, AttributeValue]] = {}
+        self.attributes: dict[str, dict[str, object]] = {}
         self.available = False
         self.reconnects = 0
         self.failed_attempts = 0
@@ -535,7 +550,7 @@ class Upstream:
         attrs = self.attributes.setdefault(eid, {})
         for key in allowed:
             if key in delta:
-                value = attribute_value(delta[key])
+                value = upstream_value(key, delta[key])
                 if value is None:
                     attrs.pop(key, None)
                 else:

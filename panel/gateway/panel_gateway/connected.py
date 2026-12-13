@@ -16,7 +16,8 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any
 
 from panel_gateway.policy import (
@@ -28,7 +29,8 @@ from panel_gateway.policy import (
     Profile,
     ViewSpec,
 )
-from panel_gateway.upstream import attribute_value
+from panel_gateway.summaries import KEYS, summary
+from panel_gateway.upstream import attribute_value, upstream_value
 
 PROFILE_ID = "everyday"
 
@@ -114,6 +116,9 @@ class ConnectedFeature(FeatureSpec):
     label: str = ""
     group: str = ""
     kind: str = ""
+    selection: str | None = None
+    season: str | None = None
+    summary_source: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any]:
         state = states.get(self.entity)
@@ -122,11 +127,21 @@ class ConnectedFeature(FeatureSpec):
             state = None  # unavailable or loading is never rendered as a reading
         if state is not None and attributes is not None:
             reported = attributes.get(self.entity, {})
-            for key in sorted(self.attributes):
+            for key in sorted(self.attributes & ATTRIBUTE_KEYS):
                 if key in reported:
                     value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
+            if self.summary_source:
+                # School visibility and selection are existing HA inputs, never inferred from a name.
+                selected = states.get(self.selection) if self.selection else None
+                if self.season and states.get(self.season) != "on":
+                    state = None
+                    attrs.clear()
+                elif state not in ("error", "failed", "stale"):
+                    text = summary(self.group, reported, selection=selected, now=datetime.now(UTC))
+                    if text:
+                        state = text
         return {"label": self.label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
 
 
@@ -193,8 +208,17 @@ def load_policy(data: object) -> Policy:
         if not isinstance(items, list) or not items or len(items) > MAX_ITEMS_PER_VIEW:
             raise PolicyError("view_items")
         keys: list[str] = []
-        for item in items:
-            feature = _feature(view_id, item)
+        declared = [_feature(view_id, item) for item in items]
+        selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
+        seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
+        for feature in declared:
+            if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
+                selection = selectors[0] if len(selectors) == 1 and feature.group == "lunch" else None
+                season = seasons[0] if len(seasons) == 1 and feature.group in ("lunch", "schedule") else None
+                feature = replace(
+                    feature, summary_source=True, selection=selection, season=season,
+                    attributes=feature.attributes | KEYS[feature.group],
+                )
             if feature.key in features:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature
@@ -221,8 +245,8 @@ def project_view(
     """
     if view_id not in policy.views:
         raise PolicyError("unknown_view")
-    clean: dict[str, dict[str, AttributeValue]] = {}
-    for entity, attrs in attributes.items():
-        kept = {k: v for k, v in ((k, attribute_value(raw)) for k, raw in attrs.items()) if v is not None}
-        clean[entity] = kept
+    clean: dict[str, dict[str, object]] = {}
+    for entity, allowed in policy.entity_attributes.items():
+        data = attributes.get(entity, {})
+        clean[entity] = {k: v for k in allowed if k in data and (v := upstream_value(k, data[k])) is not None}
     return policy.project(view_id, states, clean)
