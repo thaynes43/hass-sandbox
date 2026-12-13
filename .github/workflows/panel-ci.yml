@@ -118,8 +118,117 @@ jobs:
       - run: uv run --locked mypy panel_gateway tests
       - run: uv run --locked pytest
 
+  budget:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    env:
+      RAYON_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: panel/client/.node-version
+          package-manager-cache: false
+      - name: Test the synthetic WebSocket and seeded budget violations
+        run: |
+          npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
+          nice -n 19 node --test --test-concurrency=1 panel/tools/*.test.mjs
+      - name: Build the browser input
+        run: |
+          npm --prefix panel/client ci --no-audit --no-fund
+          nice -n 19 npm --prefix panel/client run build
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+      - name: Prepare locked gateway dependencies for offline integration
+        working-directory: panel/gateway
+        run: nice -n 19 uv sync --locked
+      - name: Install pinned Chromium and secret scanner
+        run: |
+          nice -n 19 panel/tools/node_modules/.bin/playwright install --with-deps --only-shell chromium
+          GOMAXPROCS=2 GOBIN="$RUNNER_TEMP" nice -n 19 go install -p 1 github.com/zricethezav/gitleaks/v8@v8.24.3
+      - name: Measure the scaffold and integrated fixture in loopback-only namespaces
+        id: browser
+        run: |
+          set -euo pipefail
+          run_browser() {
+            sudo unshare --net bash -euc '
+              ip link set lo up
+              owner=$1 home=$2 path=$3
+              shift 3
+              exec runuser -u "$owner" -- env -i HOME="$home" PATH="$path" PANEL_BUDGET_CI=1 \
+                nice -n 19 node panel/tools/browser-budget.mjs "$@"
+            ' bash "$(id -un)" "$HOME" "$PATH" "$@"
+          }
+          rc=0
+          run_browser scaffold panel/client/dist "$RUNNER_TEMP/panel-budget-scaffold.json" || rc=1
+          run_browser integrated panel/client/dist "$RUNNER_TEMP/panel-budget-full.json" \
+            "$RUNNER_TEMP/panel-budget-runtime.log" || rc=1
+          exit "$rc"
+      - name: Scan Panel source, bundle and fixture runtime logs
+        if: ${{ !cancelled() && steps.browser.outcome != 'skipped' }}
+        run: |
+          set -euo pipefail
+          source_dir=$(mktemp -d "$RUNNER_TEMP/panel-source.XXXXXX")
+          git archive HEAD panel .github/workflows/panel-ci.yml | tar -x -C "$source_dir"
+          targets=0
+          findings=0
+          failed=0
+          for target in "$source_dir" panel/client/dist "$RUNNER_TEMP/panel-budget-runtime.log"; do
+            if [[ ! -e "$target" ]]; then
+              failed=1
+              continue
+            fi
+            rc=0
+            nice -n 19 "$RUNNER_TEMP/gitleaks" dir --redact=100 --exit-code=17 "$target" >/dev/null 2>&1 || rc=$?
+            case "$rc" in
+              0) targets=$((targets + 1)) ;;
+              17) targets=$((targets + 1)); findings=$((findings + 1)) ;;
+              *) failed=1 ;;
+            esac
+          done
+          rm -f "$RUNNER_TEMP/panel-budget-runtime.log"
+          report="$RUNNER_TEMP/panel-budget-full.json"
+          if [[ -f "$report" ]]; then
+            jq --argjson targets "$targets" --argjson findings "$findings" \
+              '.metrics += {secretScanTargets: $targets, secretFindings: $findings}' "$report" > "$report.tmp"
+            mv "$report.tmp" "$report"
+          fi
+          if (( failed || findings )); then
+            echo "::error::Panel secret scan incomplete or findings detected (scanned=$targets, affected targets=$findings)"
+            exit 1
+          fi
+      - name: Publish and enforce integrated fixture budgets
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/panel-budget-full.json"
+          if [[ ! -f "$report" ]]; then
+            printf '{}\n' > "$report"
+          fi
+          {
+            echo '### Panel scaffold observations (smoke only)'
+            if [[ -f "$RUNNER_TEMP/panel-budget-scaffold.json" ]]; then
+              jq -c '.metrics' "$RUNNER_TEMP/panel-budget-scaffold.json"
+            else
+              echo 'Scaffold observations missing.'
+            fi
+            echo
+            echo '### Integrated fixture budget results (provisional)'
+            printf '%s\n' '```text'
+            rc=0
+            nice -n 19 node panel/tools/budget.mjs "$report" 2>&1 || rc=$?
+            printf '%s\n' '```'
+            exit "$rc"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   panel:
-    needs: [changes, client, gateway]
+    needs: [changes, client, gateway, budget]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -130,14 +239,15 @@ jobs:
           SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
           CLIENT: ${{ needs.client.result }}
           GATEWAY: ${{ needs.gateway.result }}
+          BUDGET: ${{ needs.budget.result }}
         run: |
           set -euo pipefail
-          case "$CHANGES:$SHOULD_RUN:$CLIENT:$GATEWAY" in
-            success:true:success:success|success:false:skipped:skipped)
+          case "$CHANGES:$SHOULD_RUN:$CLIENT:$GATEWAY:$BUDGET" in
+            success:true:success:success:success|success:false:skipped:skipped:skipped)
               exit 0
               ;;
             *)
-              echo "::error::Unexpected Panel CI results (changes=$CHANGES, should_run=$SHOULD_RUN, client=$CLIENT, gateway=$GATEWAY)"
+              echo "::error::Unexpected Panel CI results (changes=$CHANGES, should_run=$SHOULD_RUN, client=$CLIENT, gateway=$GATEWAY, budget=$BUDGET)"
               exit 1
               ;;
           esac

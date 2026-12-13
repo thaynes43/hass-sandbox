@@ -41,13 +41,19 @@ export async function startMockHa({ synthetic, token, port = 0 } = {}) {
     return { id: String(++sequence).padStart(26, '0'), parent_id: null, user_id: null }
   }
 
+  let lampContext = context()
+  let changedAt = Date.now() / 1000
+
   function setLamp(on, eventContext = context()) {
     if (on === lampOn) return
     lampOn = on
+    lampContext = eventContext
+    changedAt = Date.now() / 1000
     for (const [socket, subscriptions] of clients) {
       for (const id of subscriptions) {
         send(socket, {
-          id, type: 'event', event: { c: { [entityId]: { '+': { s: on ? 'on' : 'off', c: eventContext } } } },
+          id, type: 'event',
+          event: { c: { [entityId]: { '+': { s: on ? 'on' : 'off', c: lampContext.id, lc: changedAt } } } },
         })
       }
     }
@@ -114,10 +120,9 @@ export async function startMockHa({ synthetic, token, port = 0 } = {}) {
           subscriptions.push([entityId])
           active.add(id)
           result()
-          const now = Date.now() / 1000
           send(socket, {
             id, type: 'event',
-            event: { a: { [entityId]: { s: lampOn ? 'on' : 'off', a: {}, c: context(), lc: now, lu: now } } },
+            event: { a: { [entityId]: { s: lampOn ? 'on' : 'off', a: {}, c: lampContext.id, lc: changedAt } } },
           })
           return
         }
@@ -166,7 +171,11 @@ export async function startMockHa({ synthetic, token, port = 0 } = {}) {
       if (kind === 'drop') socket.terminate()
       else socket.close(1012, 'fixture restart')
     }
-    if (kind === 'restart') lampOn = fixture.model.lamp.on
+    if (kind === 'restart') {
+      lampOn = fixture.model.lamp.on
+      lampContext = context()
+      changedAt = Date.now() / 1000
+    }
     return new Promise((resolve) => {
       returnFromFault = resolve
       faultTimer = setTimeout(() => {
@@ -206,6 +215,7 @@ export async function startMockHa({ synthetic, token, port = 0 } = {}) {
     drop: (durationMs = 60_000) => fault('drop', durationMs),
     restart: (durationMs = 1000) => fault('restart', durationMs),
     async close() {
+      if (closed) return
       closed = true
       clearTimeout(faultTimer)
       returnFromFault?.(null)

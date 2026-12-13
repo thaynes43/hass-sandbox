@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 import { fixture, startMockHa } from './mock-ha.mjs'
@@ -43,6 +44,33 @@ test('requires explicit synthetic mode and identity', async () => {
   await assert.rejects(startMockHa({ synthetic: true }), /ephemeral synthetic identity/)
 })
 
+test('shared Panel fixture correlates views, snapshots, epochs and lamp commands', () => {
+  const wire = JSON.parse(readFileSync(new URL('../fixtures/panel-wire.json', import.meta.url)))
+  assert.equal(wire.path, '/ws')
+  const requests = wire.navigation.filter(({ type }) => ['hello', 'view'].includes(type))
+  const snapshots = wire.navigation.filter(({ type }) => type === 'snapshot')
+  assert.deepEqual(requests.map(({ viewId }) => viewId), fixture.views)
+  assert.deepEqual(snapshots.map(({ requestId, viewId }) => ({ requestId, viewId })),
+    requests.map(({ requestId, viewId }) => ({ requestId, viewId })))
+  assert.equal(requests[0].version, 1)
+  for (const [index, snapshot] of snapshots.entries()) {
+    assert.equal(snapshot.epoch, index + 1)
+    assert.equal(snapshot.seq, 0)
+    assert.equal(snapshot.schemaVersion, 1)
+    assert.deepEqual(snapshot.model, fixture.model)
+  }
+  const [stale, rejection, command, acceptance, diff, confirmation] = wire.command
+  assert.equal(stale.epoch, snapshots.at(-2).epoch)
+  assert.deepEqual(rejection, { type: 'result', requestId: stale.requestId, status: 'rejected' })
+  assert.equal(command.epoch, snapshots.at(-1).epoch)
+  assert.equal(command.actionId, fixture.actionId)
+  assert.deepEqual(acceptance, { type: 'result', requestId: command.requestId, status: 'accepted' })
+  assert.deepEqual(diff, { type: 'diff', epoch: command.epoch, seq: 1,
+    changes: { lamp: { on: command.args.on } }, removed: [] })
+  assert.deepEqual(confirmation, { type: 'result', requestId: command.requestId, status: 'confirmed' })
+  assert.deepEqual(wire.liveness[0], wire.liveness[1])
+})
+
 test('scoped HA authentication, changes, command confirmation and recovery', { timeout: 5000 }, async (t) => {
   const token = randomUUID()
   const mock = await startMockHa({ synthetic: true, token })
@@ -71,7 +99,10 @@ test('scoped HA authentication, changes, command confirmation and recovery', { t
   const change = await client.next()
   assert.equal(ack.success, true)
   assert.equal(change.id, 5)
-  assert.deepEqual(change.event.c[fixture.entityId]['+'], { s: 'on', c: ack.result.context })
+  const additions = change.event.c[fixture.entityId]['+']
+  assert.equal(additions.s, 'on')
+  assert.equal(additions.c, ack.result.context.id)
+  assert.ok(Number.isFinite(additions.lc))
 
   assert.equal(await mock.burst({ durationMs: 80 }), 4)
   for (const state of ['off', 'on', 'off', 'on']) {
