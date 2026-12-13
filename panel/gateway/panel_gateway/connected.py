@@ -229,6 +229,12 @@ def load_policy(data: object) -> Policy:
             features[feature.key] = feature
             keys.append(feature.key)
         views[view_id] = ViewSpec(view_id, tuple(keys))
+    private_inputs = {
+        f.entity for f in features.values()
+        if f.group == "lunch" and f.kind in ("input_text", "binary_sensor")
+    }
+    if any(f.entity in private_inputs and f.group != "lunch" for f in features.values()):
+        raise PolicyError("private_input")
     entity_ids = {f.entity for f in features.values()}
     if any(f.label in entity_ids for f in features.values()):
         raise PolicyError("item_label")

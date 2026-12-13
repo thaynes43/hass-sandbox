@@ -268,3 +268,17 @@ def test_notice_only_lunch_day() -> None:
         now=datetime.fromisoformat("2025-06-27T12:00:00+00:00"),
     )
     assert result and "Bring lunch" in result
+
+
+def test_menu_keeps_notice_alongside_options() -> None:
+    day = {
+        "year": 2025, "month": 6, "day": 27, "notice": "Early release",
+        "items": [{"role": "option", "name": "Pasta"}],
+    }
+    result = summary(
+        "lunch",
+        {"schools": [{"name": "West", "days": [day]}], "show_tomorrow_after": "12:00:00"},
+        selection='["West"]',
+        now=datetime.fromisoformat("2025-06-27T12:00:00+00:00"),
+    )
+    assert result and "Early release — Pasta" in result

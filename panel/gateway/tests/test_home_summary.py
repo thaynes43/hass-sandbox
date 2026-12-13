@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from panel_gateway.connected import load_policy, project_view
+from panel_gateway.policy import PolicyError
 from tests.harness import Harness, async_test, of_type
 from tests.test_connected import TEMP, binding
 
@@ -139,3 +142,19 @@ def test_school_visibility_requires_one_positive_season_and_hides_selection() ->
         assert model["lunch"]["state"] is None
         if not visible:
             assert model["rotation"]["state"] is None
+
+
+@pytest.mark.parametrize("alias_view", ["home", "rooms/shed"])
+def test_school_inputs_cannot_be_rebound_as_display_rows(alias_view: str) -> None:
+    data = _config()
+    data["views"][alias_view].append(
+        {
+            "id": "alias",
+            "group": "weather" if alias_view == "home" else "sensors",
+            "label": "Alias",
+            "entity": PICKER,
+            "attributes": [],
+        }
+    )
+    with pytest.raises(PolicyError, match="private_input"):
+        load_policy(data)

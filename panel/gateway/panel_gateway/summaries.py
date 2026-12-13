@@ -120,7 +120,9 @@ def _menu(school: Mapping[str, object], target: date) -> str:
     if not options:
         return notice
     menu = ", ".join(options)
-    return f"{menu} with {', '.join(included)}" if included else menu
+    if included:
+        menu += f" with {', '.join(included)}"
+    return f"{notice} — {menu}" if notice else menu
 
 
 def _lunch(
