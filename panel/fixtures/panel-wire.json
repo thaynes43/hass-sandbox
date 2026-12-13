@@ -1,0 +1,24 @@
+{
+  "path": "/ws",
+  "navigation": [
+    {"type": "hello", "version": 1, "viewId": "home", "requestId": "home-1"},
+    {"type": "snapshot", "requestId": "home-1", "viewId": "home", "epoch": 1, "seq": 0, "available": true, "model": {"lamp": {"on": false}}, "schemaVersion": 1},
+    {"type": "view", "viewId": "rooms", "requestId": "rooms-1"},
+    {"type": "view", "viewId": "rooms/kitchen", "requestId": "kitchen-1"},
+    {"type": "snapshot", "requestId": "rooms-1", "viewId": "rooms", "epoch": 2, "seq": 0, "available": true, "model": {}, "schemaVersion": 1},
+    {"type": "snapshot", "requestId": "kitchen-1", "viewId": "rooms/kitchen", "epoch": 3, "seq": 0, "available": true, "model": {"lamp": {"on": false}}, "schemaVersion": 1}
+  ],
+  "command": [
+    {"type": "command", "requestId": "stale-1", "epoch": 2, "actionId": "lamp.set", "args": {"on": true}},
+    {"type": "result", "requestId": "stale-1", "status": "rejected"},
+    {"type": "command", "requestId": "lamp-1", "epoch": 3, "actionId": "lamp.set", "args": {"on": true}},
+    {"type": "result", "requestId": "lamp-1", "status": "accepted"},
+    {"type": "diff", "epoch": 3, "seq": 1, "changes": {"lamp": {"on": true}}, "removed": []},
+    {"type": "result", "requestId": "lamp-1", "status": "confirmed"}
+  ],
+  "liveness": [
+    {"type": "heartbeat", "id": "probe-1", "available": true},
+    {"type": "heartbeat", "id": "probe-1", "available": true},
+    {"type": "telemetry", "metrics": {"tapMs": 32}}
+  ]
+}

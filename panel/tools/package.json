@@ -1,0 +1,11 @@
+{
+  "name": "panel-fixture-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ws": "8.21.0"
+  },
+  "devDependencies": {
+    "playwright": "1.51.1"
+  }
+}
