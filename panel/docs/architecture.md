@@ -20,7 +20,8 @@ performance, permissions and rollback still need their own evidence.
 
 On 13 December 2026 Tom approved Everyday as the starting layout for the
 adjustable MVP, lifting the visual build hold only (OP1012 notes 11410 and
-11687, OP1033 visual reference). OP1013 Q02 still governs feature selection.
+11687, OP1033 visual reference). The feature list remains provisional pending
+OP1013 Q02.
 The proposed fixture set is Home and room navigation, everyday controls,
 clock and weather, calendar, timers, Family Countdown, notifications, school
 lunch and schedule, and read-only security and climate status. Home uses
@@ -30,7 +31,7 @@ remote commands and backend ports are deferred under the current proposal.
 `door_notify`, `laundry_notify`, `zigbee_ota`, `assist_exposure_guard`,
 `calendar_from_schedule_app` and `detection_summary` capture are outside the
 current Panel scope.
-OP316 and OP1033 are outside this story's change scope.
+The fixture preview is in [GitHub PR #316](https://github.com/thaynes43/hass-sandbox/pull/316).
 
 The shell renders an ordered list of stable slot IDs from a versioned Everyday
 layout definition. A slot references a registered feature and view by stable
@@ -62,8 +63,15 @@ an explicit entity list derived from enabled modules and authorized active
 views. It rebuilds this subscription on scope changes or reconnection and
 projects only the model fields each display is permitted to see. The client
 connects to the gateway on the same origin. Gateway health and diagnostics
-expose sanitized availability and timing. Fixture mode uses synthetic data and
-simulated intents, with no live HA connection or external side effects.
+expose sanitized availability and timing. The OP1025 shell reports bounded
+numeric aggregates to the gateway from a fixed diagnostics allowlist. Include
+tap timing, long-task duration and count, heap size where available, and
+reconnect count and duration. The gateway validates fixed fields and caps
+numeric ranges, sample count, payload size and report rate. Exclude raw
+events, free-form text, URLs, entity IDs and user or device identifiers from
+telemetry payloads.
+Fixture mode uses synthetic data and simulated intents, with no live HA
+connection or external side effects.
 
 ## Panel protocol
 
@@ -74,11 +82,11 @@ typed payloads.
 
 | Message | Contract |
 | --- | --- |
-| `hello` | Client offers the protocol major and initial view ID. Gateway checks the version and the profile's allowed view set and rejects an unsupported session before sending state. |
-| `view` | Client requests a registered view ID. After authorization the gateway starts a new stream epoch for that view. Re-request the active ID to resync. |
-| `snapshot` | Gateway sends the complete authorized view model and availability for the active view with its schema versions, epoch and sequence. Client replaces its model on first connect, a view change or resync. |
+| `hello` | Client offers the protocol major, initial view ID and request ID. Gateway checks the version and the profile's allowed view set and rejects an unsupported session before sending state. |
+| `view` | Client sends a new request ID for every navigation or resync, even when requesting the same view. After authorization the gateway starts a new stream epoch. |
+| `snapshot` | Gateway echoes the request ID and view ID with the complete authorized model, availability, schema versions, epoch and sequence. The client accepts only a snapshot matching its latest view or resync request (including the initial view in `hello`) on the current connection. Earlier requests and older epochs cannot replace the active model. |
 | `diff` | Gateway sends typed replacements or removals keyed by stable view-model IDs, with epoch and next sequence. Client applies only the contiguous sequence for its active epoch. A gap requests a fresh snapshot. |
-| `command` | Client submits a unique request ID, active epoch, action ID and typed arguments. Gateway validates the request and resolves the fixed target and service or relay server-side. |
+| `command` | Client submits a unique request ID, active epoch, action ID and typed arguments. The gateway must reject stale epochs at dispatch, before invoking any service or relay. It validates the request and resolves the fixed target server-side. |
 | `result` | Gateway correlates acceptance, rejection, error or confirmed outcome by request ID. For a state-changing action, confirmation requires authoritative post-dispatch state matching its declared rule. |
 | `heartbeat` | Gateway sends a liveness probe with upstream availability. Client echoes its probe ID so both sides can detect loss independently of state traffic. |
 
@@ -87,20 +95,35 @@ until confirmation. On rejection, error, disconnect or a three-second
 confirmation timeout, clear pending, show feedback and return to the last
 authoritative value. Later HA state can still update that value. Deduplicate
 request IDs per display and never replay commands after reconnect. Disable
-controls whenever the session or upstream is known unavailable or before a
-fresh snapshot. Show the stale banner within ten seconds of lost liveness.
-Reconnect with jittered exponential backoff from one to thirty seconds. Retry
-immediately on return to the network or wake when disconnected. Replace stale
-state with a fresh snapshot before re-enabling controls.
+controls whenever the session or upstream is known unavailable or while
+awaiting a snapshot for the latest view or resync request. Show the stale
+banner within ten seconds of lost liveness.
+The gateway retries its HA connection and the client retries its gateway
+connection on bounded timers. Cap backoff, including jitter, at two seconds
+between attempts and time out stalled attempts. Keep retrying without a browser
+network event. Retry immediately when notified of link return or wake. On HA
+restart, the gateway rebuilds the subscription and signals recovery so the
+connected client can request a resync. Apply a fresh authoritative snapshot
+within ten seconds of HA answering (OP1024 and OP1013 R10). After a 60-second
+network drop, apply a fresh authoritative snapshot within five seconds of link
+return, even without a browser network event. R10 also requires the first tap
+after sleep to work within two seconds. Keep controls disabled until the
+current authorized snapshot arrives, including when a recovery deadline is
+missed.
+
+Protocol contract tests cover rapid navigation, delayed snapshots and obsolete
+commands, proving that only the latest requested view activates and that
+rejected commands produce zero side effects. Fault drills verify the snapshot
+deadlines after an HA restart and a network drop without a browser event.
 
 ## Coexistence, permission and rollback
 
 - **Adapter first.** Read what AppDaemon already publishes through HA and map
   it to the feature schema. Current automation and dashboards keep running.
-- **Native later.** Run the candidate logic in read-only shadow on equivalent
-  inputs and compare normalized models with the adapter. The adapter serves
-  the display during comparison. An approved per-feature flag selects the
-  read source after review and can restore the adapter independently.
+- **Native later.** Under OP1051, compare normalized native and adapter models
+  on equivalent inputs for at least seven clean days with all side effects
+  disabled in shadow. The adapter serves the display until Tom approves the
+  per-feature source switch. The flag can restore the adapter independently.
 - **One writer per resource.** The current stack retains write ownership of
   resources such as the Vestaboard and repair actions. A source flag never
   transfers write authority. Separately approved cutover must fence and verify
@@ -117,17 +140,23 @@ state with a fresh snapshot before re-enabling controls.
   panel's own identity. Keep credentials out of client assets, URLs and logs.
 - **Separate approvals.** OP1013 Q03 covers the exact live action allowlist,
   Q04 deployment, and Q05 the HA identity. Each needs Tom's separate approval.
-  An on-device probe or Web Mode change has its own approval under Q06 and
-  the relevant device story. The static, silent fixture trial runs offline,
-  with local assets and fixture state. It uses neither a live command path nor
-  HA identity. The authenticated pilot requires the live approvals above.
-- **Reversible releases.** OP1029 owns the separately approved LAN-only
-  deployment. Serve immutable client assets per version and an uncached index.
-  The client checks for updates and reloads when idle. Roll back by repointing
-  the index to a protocol-compatible prior release. OP1076 owns the second
-  display pilot and timed restoration of its original Web Mode address in
-  under five minutes. Disable panel live actions during rollback. The kitchen
-  display stays on the current dashboard.
+  Q06 separately covers the approved device and window for a probe or Web
+  Mode change.
+- **Static fixture trial.** OP1106 packages the immutable, silent,
+  offline-capable fixture with local assets and no HA identity, command
+  path or telemetry reporting. Loading it on the display still requires
+  OP1108's isolated LAN hosting approval under Q04. OP1110 follows with the
+  Q06-approved second-display trial after the applicable OP1014 and OP1015
+  device gates pass. Require rollback readiness and timed restoration of the
+  original Web Mode address in under five minutes.
+- **Authenticated pilot.** OP1029 owns the separately approved LAN-only
+  deployment under Q04 and Q05. OP1076 owns the second-display pilot under
+  Q06 and needs Q03 approval before any live control. Serve immutable client
+  assets per version and an uncached index. The client checks for updates and
+  reloads when idle. Roll back by disabling panel live actions, repointing the
+  index to a protocol-compatible prior release as needed, and restoring the
+  original Web Mode address in under five minutes in the pilot drill. The
+  kitchen display stays on the current dashboard.
 
 ## Workspace and CI (OP1023)
 
@@ -162,10 +191,13 @@ published data (OP1012 note 11410).
 ## Device budgets and acceptance (OP1017)
 
 OP1022 extends OP1017 with the chosen stack and integration contract. OP1013's
-R1–R14 remain provisional. OP1027 owns fixture gates with Chromium 134,
-provisional 6× throttling, seeded breaches and reconnect faults. OP1015 part B
-measures the second display's empty-page floor (E0) and existing dashboard
-baseline (E1). OP1016 is the optional comparison. OP1017 uses those results to
+R1–R14 remain provisional. The overall provisional R1 first-load limits are
+60 kB gzip for initial JS, 15 kB gzip for CSS and 150 kB total transfer.
+The component share remains open until allocated with OP1026. OP1027 owns
+fixture gates with Chromium 134, provisional 6× throttling, seeded breaches
+and reconnect faults. OP1015 part B measures the second display's empty-page
+floor (E0) and existing dashboard baseline (E1). OP1016 is the optional
+comparison. OP1017 uses those results to
 fix each budget's number, method and CI, device or firmware gate, records any
 remaining provisional rule, sets the calibrated throttle factor and CSS list,
 and records the March 2027 legacy-build deadline and what watches it. Recheck
