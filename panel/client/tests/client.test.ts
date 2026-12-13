@@ -439,6 +439,12 @@ test('the header clock is local h:mm on a twelve-hour face with no AM or PM', ()
   assert.equal(clockFace(new Date(2031, 0, 6, 23, 59).getTime()), '11:59')
 })
 
+test('a notification with a status flag and message shows the message on Home', () => {
+  const notice = entry({ group: 'notifications', kind: 'sensor', state: 'on', attributes: { message: 'Delivery' } })
+  assert.equal(describe(notice, NOW).value, 'Delivery')
+  assert.equal(describe({ ...notice, state: null }, NOW).value, 'Unavailable')
+})
+
 test('a text sensor in lunch, schedule, countdown or notifications reads in its own words', () => {
   const text = 'Made-up line one, then a second clause that runs on. '.repeat(4).trim()
   assert.ok(text.length > 150 && text.length <= 220)

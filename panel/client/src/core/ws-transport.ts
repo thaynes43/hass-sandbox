@@ -15,8 +15,21 @@ export function createWsConnect(path = '/ws'): Connect {
     socket.addEventListener('message', (event) => {
       if (typeof event.data === 'string') handlers.onMessage(event.data)
     })
-    socket.addEventListener('close', (event) => handlers.onClose(event.code))
-    socket.addEventListener('error', () => handlers.onClose())
+    // A failed upgrade fires error before close and masks HTTP status as 1006.
+    // The close event owns retries. Only a confirmed refusal clears held readings.
+    socket.addEventListener('close', async ({ code }) => {
+      if (code === 1006) {
+        try {
+          const response = await fetch('/session', {
+            method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(1500),
+          })
+          if (response.status === 401) return handlers.onClose(4401)
+        } catch {
+          // Network loss leaves identity unknown. Session generations ignore late probes.
+        }
+      }
+      handlers.onClose(code)
+    })
     return {
       send: (text) => socket.send(text),
       close: () => socket.close(),

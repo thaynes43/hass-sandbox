@@ -71,7 +71,9 @@ Diagnostics are in the header.
 first failure, "The panel cannot reach the house" after it, and "This display
 is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
 Retries continue in every state. A refused HTTP upgrade reaches a browser as
-close code 1006, which reads as offline. While values are on screen but may be
+close code 1006. The client checks `HEAD /session` on that failure. A 401
+clears held readings. An unreachable server leaves the stale warning in place.
+An unsigned first visit opens the activation form. While values are on screen but may be
 old, the header says so and the last values stay: while reconnecting, while
 Home Assistant is not answering, and while a full model is awaited after it
 answers again. The notice shows in Arrange too, beside the Arrange bar. A

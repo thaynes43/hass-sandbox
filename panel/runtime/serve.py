@@ -208,12 +208,19 @@ def create_app() -> FastAPI:
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
 
+    def recognized(request: Request) -> bool:
+        token = request.cookies.get(SESSION_COOKIE, "")
+        return len(token) == 43 and token_digest(token) in config.displays
+
+    @app.head("/session")
+    async def session_status(request: Request) -> Response:
+        return Response(status_code=204 if recognized(request) else 401, headers=_NO_STORE)
+
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     async def index(request: Request) -> Response:
         # Upgrade rejection hides close codes from browsers. Guide new displays
         # to activation before loading the client or starting a retry loop.
-        token = request.cookies.get(SESSION_COOKIE, "")
-        if len(token) != 43 or token_digest(token) not in config.displays:
+        if not recognized(request):
             return RedirectResponse("/activate", status_code=303, headers=_NO_STORE)
         return _file_response(dist / "index.html", "text/html")
 

@@ -272,7 +272,10 @@ export function describe(entry: Entry, now: number): Reading {
   const plain = words(state)
   if (isNote(entry)) {
     // The text is shown as written. A blank one says so instead of leaving a gap.
-    const text = state.trim()
+    const status = state.trim()
+    const text = entry.group === 'notifications' && message && /^(on|active|ok|ready|)$/i.test(status)
+      ? message
+      : status
     const number = numeric(text)
     return {
       title: label,

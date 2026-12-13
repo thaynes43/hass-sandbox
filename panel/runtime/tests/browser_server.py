@@ -180,6 +180,10 @@ async def main() -> None:
                     flush=True,
                 )
                 while (cmd := await asyncio.to_thread(input)) != "finish":
+                    if cmd == "disconnect":
+                        # Drop the display connection like a gateway restart, keeping the listener up.
+                        for connection in tuple(server.server_state.connections):
+                            connection.shutdown()
                     if cmd in ("outage", "resume"):
                         outage = cmd == "outage"
                     if cmd == "outage":
