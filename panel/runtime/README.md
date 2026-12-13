@@ -1,0 +1,47 @@
+# Connected Panel runtime
+
+Build the connected client in `panel/client`. Use Python 3.12, the locked
+production gateway dependencies from `panel/gateway/uv.lock`, and the ASGI
+server pinned in `requirements.txt`. Install the ASGI server into the same
+environment as the gateway. Run from the repository root with that environment.
+
+```sh
+PYTHONPATH=panel/gateway python -m uvicorn panel.runtime.serve:create_app \
+  --factory --host 0.0.0.0 --port 8000 --workers 1 \
+  --ws websockets-sansio --ws-max-size 4096 --no-access-log
+```
+
+Set these values explicitly in the deployment environment.
+
+| Variable | Value |
+| --- | --- |
+| `PANEL_ORIGIN` | The browser's exact HTTPS origin, without a trailing slash or an explicit default port. |
+| `PANEL_HA_URL` | HA's `ws://` or `wss://` URI ending in `/api/websocket`. |
+| `PANEL_HA_TOKEN` | HA credential injected privately. The gateway reads it at upstream connection time. |
+| `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
+| `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each lowercase SHA-256 token digest to a unique display ID. All displays use the `everyday` profile. |
+| `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
+
+Mount the client build and the two configuration files read-only, with both
+private files outside the client directory. Serve this app through the LAN HTTPS
+ingress at the configured origin, including the WebSocket upgrade at `/ws`.
+Keep the ASGI listener private and route probes to `/healthz`. Use one worker so
+the runtime owns one HA connection. Restart to apply bindings or display digest
+changes. The HA credential stays on the server.
+
+Generate a unique `secrets.token_urlsafe(32)` token for each display in the
+operator's trusted environment. Store only its SHA-256 digest in the display
+file and deliver the token through a private operator channel. Open `/activate`
+on that display and enter the token, or use trusted provisioning to set its
+host-only `panel_session` cookie. Activation submits the token in a same-origin
+POST and sets a Secure, HttpOnly, SameSite=Strict cookie valid for one year.
+To revoke a token, remove its digest and restart the runtime. Keep body and
+header logging disabled on the activation route at the ingress.
+
+Run the runtime tests from the repository root with the gateway development
+environment active. The tests create temporary synthetic configuration and
+use a fake HA WebSocket on loopback.
+
+```sh
+PYTHONPATH=panel/gateway nice -n 19 python -m pytest -q panel/runtime/tests
+```

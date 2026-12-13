@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from panel_gateway.config import ConfigError, token_digest
+from starlette.websockets import WebSocketDisconnect
+from websockets.asyncio.server import ServerConnection, serve
+
+from panel.runtime.serve import create_app
+
+ORIGIN = "https://panel.test"
+SOCKET = "wss://panel.test/ws"
+DISPLAY_TOKEN = "d" * 43
+HA_TOKEN = "synthetic-runtime-ha-credential"
+ENTITY = "sensor.synthetic_temperature"
+VIEWS = (
+    "home",
+    "rooms/shed",
+    "rooms/front-yard",
+    "rooms/back-yard",
+    "rooms/driveway-garage",
+    "rooms/entrance",
+    "rooms/kitchen-dining",
+    "rooms/living-room",
+    "rooms/study-foyer",
+    "rooms/primary",
+    "rooms/cloffice",
+    "rooms/kids-bedrooms",
+    "rooms/bed-bath-beyond",
+)
+
+
+@pytest.fixture
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    dist = tmp_path / "dist"
+    assets = dist / "assets"
+    assets.mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>Panel test</title>")
+    (dist / "version.json").write_text('{"version":"test"}')
+    (assets / "index-AbCd_9-x.js").write_text("export {};\n")
+    bindings = tmp_path / "bindings.json"
+    bindings.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "views": {
+                    view: [
+                        {
+                            "id": f"item_{i:03}",
+                            "entity": ENTITY,
+                            "label": "Temperature",
+                            "group": "weather" if view == "home" else "sensors",
+                            "attributes": ["unit_of_measurement"],
+                        }
+                    ]
+                    for i, view in enumerate(VIEWS)
+                },
+            }
+        )
+    )
+    displays = tmp_path / "displays.json"
+    displays.write_text(json.dumps({token_digest(DISPLAY_TOKEN): "test-display"}))
+    monkeypatch.setenv("PANEL_ORIGIN", ORIGIN)
+    monkeypatch.setenv("PANEL_HA_URL", "ws://127.0.0.1:1/api/websocket")
+    monkeypatch.setenv("PANEL_HA_TOKEN", HA_TOKEN)
+    monkeypatch.setenv("PANEL_DIST_DIR", str(dist))
+    monkeypatch.setenv("PANEL_BINDINGS_FILE", str(bindings))
+    monkeypatch.setenv("PANEL_DISPLAYS_FILE", str(displays))
+    return dist
+
+
+def test_static_routes_and_cache_headers(config: Path) -> None:
+    (config / "assets" / "source.js").write_text("unhashed")
+    (config / "assets" / "escape-AbCd_9-x.js").symlink_to(config.parent / "displays.json")
+    client = TestClient(create_app(), base_url=ORIGIN)
+    index = client.get("/")
+    assert "Panel test" in index.text
+    assert index.headers["cache-control"] == "no-store"
+    version = client.get("/version.json")
+    assert version.json() == {"version": "test"}
+    assert version.headers["cache-control"] == "no-store"
+    asset = client.get("/assets/index-AbCd_9-x.js")
+    assert asset.text == "export {};\n"
+    assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert client.head("/assets/index-AbCd_9-x.js").content == b""
+    for path in (
+        "/rooms/shed",
+        "/index.html",
+        "/version.json/",
+        "/metrics",
+        "/docs",
+        "/assets/source.js",
+        "/assets/escape-AbCd_9-x.js",
+        "/assets/%2e%2e%2fversion.json",
+        "/assets/unknown-AbCd_9-x.js",
+        "/bindings.json",
+        "/displays.json",
+    ):
+        assert client.get(path).status_code == 404, path
+
+
+@pytest.mark.parametrize("origin", ["", "http://panel.test", f"{ORIGIN}/", f"{ORIGIN}:443", f"{ORIGIN}:99999"])
+def test_requires_explicit_canonical_https_origin(
+    config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    origin: str,
+) -> None:
+    monkeypatch.setenv("PANEL_ORIGIN", origin)
+    with pytest.raises(ConfigError):
+        create_app()
+
+
+def test_private_files_stay_outside_the_client_mount(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_DISPLAYS_FILE", str(config / "version.json"))
+    with pytest.raises(ConfigError, match="private file outside"):
+        create_app()
+
+
+def test_ha_token_is_resolved_at_connection_time(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PANEL_HA_TOKEN")
+    client = TestClient(create_app(), base_url=ORIGIN)
+    response = client.get("/healthz")
+    assert response.status_code == 503
+    assert response.json() == {"status": "degraded", "upstream": "unavailable"}
+
+
+def test_activation_requires_exact_origin_and_provisioned_token(config: Path) -> None:
+    client = TestClient(create_app(), base_url=ORIGIN, follow_redirects=False)
+    form = client.get("/activate")
+    assert form.status_code == 200
+    assert form.headers["cache-control"] == "no-store"
+    assert 'type="password"' in form.text
+    for headers in ([], [("Origin", "https://other.test")], [("Origin", ORIGIN)] * 2):
+        response = client.post("/activate", data={"token": DISPLAY_TOKEN}, headers=headers)
+        assert response.status_code == 403
+        assert "set-cookie" not in response.headers
+    for payload in ({"token": "x" * 43}, {"token": DISPLAY_TOKEN, "extra": "x"}, {"token": "x" * 4096}):
+        response = client.post("/activate", data=payload, headers={"Origin": ORIGIN})
+        assert response.status_code == 403
+        assert "set-cookie" not in response.headers
+        assert payload["token"] not in response.text
+    response = client.get(f"/activate?token={DISPLAY_TOKEN}")
+    assert response.status_code == 200
+    assert DISPLAY_TOKEN not in response.text
+    assert not client.cookies
+
+
+def test_activated_browser_uses_read_only_gateway_over_loopback(
+    config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    subscriptions: list[list[str]] = []
+    sent_types: list[str] = []
+
+    async def synthetic_ha(websocket: ServerConnection) -> None:
+        assert websocket.request is not None and websocket.request.path == "/api/websocket"
+        await websocket.send('{"type":"auth_required"}')
+        assert json.loads(await websocket.recv()) == {"type": "auth", "access_token": HA_TOKEN}
+        await websocket.send('{"type":"auth_ok"}')
+        async for frame in websocket:
+            request = json.loads(frame)
+            kind = request["type"]
+            sent_types.append(kind)
+            if kind == "ping":
+                await websocket.send(json.dumps({"type": "pong", "id": request["id"]}))
+                continue
+            await websocket.send(json.dumps({"type": "result", "id": request["id"], "success": True}))
+            if kind == "subscribe_entities":
+                subscriptions.append(request["entity_ids"])
+                await websocket.send(
+                    json.dumps(
+                        {
+                            "type": "event",
+                            "id": request["id"],
+                            "event": {"a": {ENTITY: {"s": "21", "a": {"unit_of_measurement": "°C"}}}},
+                        }
+                    )
+                )
+
+    def display() -> None:
+        with TestClient(create_app(), base_url=ORIGIN, follow_redirects=False) as client:
+            with (
+                pytest.raises(WebSocketDisconnect) as unauthenticated,
+                client.websocket_connect(SOCKET, headers={"Origin": ORIGIN}),
+            ):
+                pass
+            assert unauthenticated.value.code == 4401
+
+            activated = client.post("/activate", data={"token": DISPLAY_TOKEN}, headers={"Origin": ORIGIN})
+            assert activated.status_code == 303
+            assert activated.headers["location"] == "/"
+            assert activated.headers["cache-control"] == "no-store"
+            cookie = activated.headers["set-cookie"]
+            assert cookie.startswith("panel_session=")
+            assert all(flag in cookie for flag in ("Secure", "HttpOnly", "SameSite=strict", "Path=/"))
+            assert "Domain=" not in cookie
+            assert not activated.content
+
+            with (
+                pytest.raises(WebSocketDisconnect) as forbidden,
+                client.websocket_connect(SOCKET, headers={"Origin": "https://other.test"}),
+            ):
+                pass
+            assert forbidden.value.code == 4403
+
+            with client.websocket_connect(SOCKET, headers={"Origin": ORIGIN}) as websocket:
+                websocket.send_json({"type": "hello", "version": 1, "viewId": "home", "requestId": "hello"})
+                for _ in range(6):
+                    message = websocket.receive_json()
+                    if message["type"] == "snapshot" and message["available"]:
+                        break
+                else:
+                    pytest.fail("did not receive an available connected snapshot")
+                assert message["model"] == {
+                    "item_000": {
+                        "attributes": {"unit_of_measurement": "°C"},
+                        "group": "weather",
+                        "kind": "sensor",
+                        "label": "Temperature",
+                        "state": "21",
+                    }
+                }
+                assert client.get("/healthz").status_code == 200
+                websocket.send_json(
+                    {
+                        "type": "command",
+                        "requestId": "write",
+                        "epoch": message["epoch"],
+                        "actionId": "lamp.set",
+                        "args": {"on": True},
+                    }
+                )
+                assert websocket.receive_json() == {"type": "result", "requestId": "write", "status": "rejected"}
+
+    async def exercise() -> None:
+        async with serve(synthetic_ha, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            monkeypatch.setenv("PANEL_HA_URL", f"ws://127.0.0.1:{port}/api/websocket")
+            await asyncio.to_thread(display)
+
+    asyncio.run(exercise())
+    assert subscriptions == [[ENTITY]]
+    assert "call_service" not in sent_types
