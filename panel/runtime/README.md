@@ -31,8 +31,9 @@ changes. The HA credential stays on the server.
 
 Generate a unique `secrets.token_urlsafe(32)` token for each display in the
 operator's trusted environment. Store only its SHA-256 digest in the display
-file and deliver the token through a private operator channel. Open `/activate`
-on that display and enter the token, or use trusted provisioning to set its
+file and deliver the token through a private operator channel. Open `/` on
+that display. New displays go to `/activate`. Use the form to enter the token,
+or use trusted provisioning to set its
 host-only `panel_session` cookie. Activation submits the token in a same-origin
 POST and sets a Secure, HttpOnly, SameSite=Strict cookie valid for one year.
 To revoke a token, remove its digest and restart the runtime. Keep body and
@@ -44,4 +45,19 @@ use a fake HA WebSocket on loopback.
 
 ```sh
 PYTHONPATH=panel/gateway nice -n 19 python -m pytest -q panel/runtime/tests
+```
+
+The connected browser test starts two loopback servers with temporary test
+identities and a short-lived TLS certificate. It drives the built client
+through activation, all routes, a changed reading, lost upstream connectivity
+during layout editing, recovery, layout persistence and sign-out. It uses
+OpenSSL and the Chromium version pinned by the tools lockfile. Run from the
+repository root after building the client.
+
+```sh
+uv sync --directory panel/gateway --locked
+uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
+npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
+nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 80 nice -n 19 node panel/runtime/tests/connected.cjs
 ```

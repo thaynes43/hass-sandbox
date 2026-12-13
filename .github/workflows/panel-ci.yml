@@ -162,6 +162,22 @@ jobs:
           grep -Eq '^browser Chromium 134[.]' "$RUNNER_TEMP/trial.log"
           nice -n 19 node panel/probe/check.cjs
           nice -n 19 node panel/probe/smoke.cjs
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+      - name: Test the connected production build against a loopback HA protocol server
+        timeout-minutes: 3
+        env:
+          RAYON_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          nice -n 19 uv sync --directory panel/gateway --locked --no-dev
+          nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
+          nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
+          nice -n 19 npm --prefix panel/client run build
+          timeout 80 nice -n 19 node panel/runtime/tests/connected.cjs
 
   panel:
     needs: [changes, client, gateway, fixture]

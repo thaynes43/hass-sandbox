@@ -39,3 +39,9 @@ If a view changes, prepare and inspect a new inventory, check its mappings
 and retain the previous version privately for rollback. Missing states
 stay unavailable. An entity name match does not prove access under the
 dedicated gateway account.
+
+The Home lunch group uses one binary sensor to permit school information
+and one text helper to select schools. Both stay inside the gateway. Binding
+either helper again under a different group fails validation. An absent or
+ambiguous season signal suppresses both school summaries. Lunch also needs a
+valid selection and menu for the requested date in America/New_York.
