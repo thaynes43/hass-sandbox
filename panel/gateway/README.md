@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `fixture.py` | Synthetic fixture policy shared with OP1025 and OP1027. |
+| `connected.py` | Connected read-only policy (OP1119): `load_policy(data)` validates the private binding supplied at runtime from outside the repo; `project_view(policy, view_id, states, attributes)` is the same projection the gateway sends, for an independent HA inventory audit. |
 | `config.py` | Explicit configuration, limits and token digests. |
 | `protocol.py` | Strict wire parsing, server message builders and close codes. |
 | `upstream.py` | The single HA WebSocket: authentication, explicit `subscribe_entities`, ping liveness, backoff and recovery. |
@@ -212,6 +213,32 @@ action `lamp.set` with arguments `{on:boolean}` calls `light.turn_on` or
 | --- | --- | --- |
 | `everyday` | all three | `lamp.set` |
 | `readonly` | `home` | none |
+
+### Connected read-only policy (OP1119)
+
+`load_policy` accepts exactly `{"version":1,"views":{...}}` with all 13 views
+(`home` and `rooms/<slug>` for shed, front-yard, back-yard, driveway-garage,
+entrance, kitchen-dining, living-room, study-foyer, primary, cloffice,
+kids-bedrooms, bed-bath-beyond), each a non-empty list (at most 128) of exactly
+`{id, entity, label, group, attributes}`. IDs match `^[a-z][a-z0-9_]{0,39}$` and are
+unique across views; one entity may appear under different IDs. Entities follow
+Home Assistant's entity ID rule and `kind` is the domain. Labels are plain text up
+to 80 characters (punctuation, emoji, spaces) with no control, bidi-override, HTML
+or URL content and never an entity ID. Groups and attribute keys come from the
+fixed home, room and attribute allowlists. There is one profile, `everyday`, and
+no actions, so every command is rejected and no service is ever called. Errors
+carry a fixed reason only; the binding and state values never reach a log.
+
+Each model value is `{label, group, kind, state, attributes}`. Every declared item
+stays in the model: a missing, `unavailable` or `unknown` entity has `state:null`
+and `attributes:{}`. Attributes are only the item's bound keys with bounded scalar
+values (strings up to 255, finite numbers, booleans).
+
+The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
+state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
+(removed attribute keys), `r` removes. It keeps only allowlisted entities in scope
+and their allowlisted attribute keys; an invalid state or attribute value drops the
+cached one rather than keep it stale. A reconnect replaces both from the first `a`.
 
 ## Tests and smoke
 

@@ -12,6 +12,8 @@ from typing import Any, Literal
 
 ArgKind = Literal["bool"]
 Model = dict[str, Any]
+AttributeValue = str | int | float | bool
+Attributes = Mapping[str, Mapping[str, AttributeValue]]
 
 
 class PolicyError(Exception):
@@ -55,8 +57,9 @@ class FeatureSpec:
     entities: frozenset[str]
     project: Callable[[Mapping[str, str]], Any]
     actions: tuple[ActionSpec, ...] = ()
+    attributes: frozenset[str] = frozenset()  # HA attribute keys this feature may read
 
-    def value(self, states: Mapping[str, str]) -> Any:
+    def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> Any:
         return self.project({e: states[e] for e in self.entities if e in states})
 
 
@@ -106,6 +109,15 @@ class Policy:
         return frozenset(e for f in self.features.values() for e in f.entities)
 
     @property
+    def entity_attributes(self) -> Mapping[str, frozenset[str]]:
+        """Per entity, the attribute keys some feature reads: all the upstream may keep."""
+        keys: dict[str, frozenset[str]] = {}
+        for feature in self.features.values():
+            for entity in feature.entities:
+                keys[entity] = keys.get(entity, frozenset()) | feature.attributes
+        return keys
+
+    @property
     def allowed_calls(self) -> frozenset[ServiceCall]:
         return frozenset(c for a in self.actions.values() for c in a.allowed_calls)
 
@@ -115,10 +127,10 @@ class Policy:
             return frozenset()
         return frozenset(e for key in view.features for e in self.features[key].entities)
 
-    def project(self, view_id: str, states: Mapping[str, str]) -> Model:
+    def project(self, view_id: str, states: Mapping[str, str], attributes: Attributes | None = None) -> Model:
         model: Model = {}
         for key in self.views[view_id].features:
-            value = self.features[key].value(states)
+            value = self.features[key].value(states, attributes)
             if value is not None:
                 model[key] = value
         return model

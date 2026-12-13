@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import random
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -14,7 +15,7 @@ from typing import Any, Protocol
 
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
-from panel_gateway.policy import PolicyError, ServiceCall
+from panel_gateway.policy import AttributeValue, PolicyError, ServiceCall
 from panel_gateway.transport import Connection, Transport
 
 log = logging.getLogger("panel_gateway.upstream")
@@ -23,6 +24,21 @@ _MAX_STATE_LEN = 255
 _MAX_CONTEXT_LEN = 64
 _OBSERVATIONS_PER_ENTITY = 8
 _NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
+_MAX_ATTRIBUTE_STR = 255
+_MAX_ATTRIBUTE_NUMBER = 1e15
+
+
+def attribute_value(value: object) -> AttributeValue | None:
+    """A bounded scalar HA attribute value, or ``None`` when it is not one we pass on."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value if abs(value) <= _MAX_ATTRIBUTE_NUMBER else None
+    if isinstance(value, float):
+        return value if math.isfinite(value) and abs(value) <= _MAX_ATTRIBUTE_NUMBER else None
+    if isinstance(value, str) and len(value) <= _MAX_ATTRIBUTE_STR:
+        return value
+    return None
 
 
 class UpstreamError(Exception):
@@ -69,6 +85,7 @@ class Upstream:
         clock: Clock,
         rng: random.Random,
         limits: Limits,
+        attribute_keys: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         self._transport = transport
         self._url = url
@@ -79,6 +96,9 @@ class Upstream:
         self._rng = rng
         self._limits = limits
         self.states: dict[str, str] = {}
+        # Per entity, only the allowlisted attribute keys, each a bounded scalar.
+        self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
+        self.attributes: dict[str, dict[str, AttributeValue]] = {}
         self.available = False
         self.reconnects = 0
         self.failed_attempts = 0
@@ -243,6 +263,7 @@ class Upstream:
             self._sub_id = None
             self.subscribed = frozenset()
             self.states.clear()
+            self.attributes.clear()
             self._observations.clear()
             if self.desired:
                 await self._subscribe_inline(conn, self.desired)
@@ -349,6 +370,7 @@ class Upstream:
             self._sub_id = None  # events for the old subscription are ignored from here on
             self.subscribed = frozenset()
             self.states.clear()
+            self.attributes.clear()
         if old is not None:
             reply = await self._request(
                 conn,
@@ -453,31 +475,70 @@ class Upstream:
 
     def _replace(self, event: dict[str, Any]) -> None:
         self.states.clear()
+        self.attributes.clear()
         self._apply(event)
 
     def _apply(self, event: dict[str, Any]) -> None:
+        """Apply one compact ``subscribe_entities`` event: ``a`` adds, ``c`` changes, ``r`` removes.
+
+        ``a`` replaces an entity's state and attributes. ``c`` carries ``+`` (new state,
+        context and changed attributes) and ``-`` (removed attribute keys). Only allowlisted
+        entities in the current scope and their allowlisted attribute keys are kept; an
+        invalid state drops the cached one, so it reads as missing rather than stale.
+        """
         scope = self.subscribed | self.desired
         seen: list[tuple[str, object, str | None]] = []
         added = event.get("a")
         if isinstance(added, dict):
             for eid, data in added.items():
                 if eid in scope and eid in self.entity_ids and isinstance(data, dict):
-                    seen.append((eid, data.get("c"), self._store(eid, data.get("s"))))
+                    state = self._store(eid, data.get("s"))
+                    self.attributes.pop(eid, None)
+                    if state is not None:
+                        self._merge_attributes(eid, data.get("a"))
+                    seen.append((eid, data.get("c"), state))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
-                plus = data.get("+") if isinstance(data, dict) else None
-                if eid in scope and eid in self.entity_ids and isinstance(plus, dict):
-                    # An attribute-only change leaves the state as it was when HA reported it.
-                    state = self._store(eid, plus.get("s")) if "s" in plus else self.states.get(eid)
-                    seen.append((eid, plus.get("c"), state))
+                if eid not in scope or eid not in self.entity_ids or not isinstance(data, dict):
+                    continue
+                plus, minus = data.get("+"), data.get("-")
+                if isinstance(minus, dict) and isinstance(minus.get("a"), list):
+                    attrs = self.attributes.get(eid)
+                    for key in minus["a"]:
+                        if attrs is not None and isinstance(key, str):
+                            attrs.pop(key, None)
+                if not isinstance(plus, dict):
+                    continue
+                # An attribute-only change leaves the state as it was when HA reported it.
+                state = self._store(eid, plus.get("s")) if "s" in plus else self.states.get(eid)
+                if state is None:
+                    self.attributes.pop(eid, None)
+                else:
+                    self._merge_attributes(eid, plus.get("a"))
+                seen.append((eid, plus.get("c"), state))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
+                    self.attributes.pop(eid, None)
         if seen:
             self._observe(seen)
+
+    def _merge_attributes(self, eid: str, delta: object) -> None:
+        """Merge allowlisted attribute keys; an invalid value drops the key rather than keep it stale."""
+        allowed = self._attribute_keys.get(eid)
+        if not allowed or not isinstance(delta, dict):
+            return
+        attrs = self.attributes.setdefault(eid, {})
+        for key in allowed:
+            if key in delta:
+                value = attribute_value(delta[key])
+                if value is None:
+                    attrs.pop(key, None)
+                else:
+                    attrs[key] = value
 
     def _observe(self, seen: list[tuple[str, object, str | None]]) -> None:
         """Record each observation with one consistent copy of the states after its event.
@@ -503,6 +564,7 @@ class Upstream:
         if isinstance(state, str) and len(state) <= _MAX_STATE_LEN:
             self.states[eid] = state
             return state
+        self.states.pop(eid, None)  # an invalid report is not a usable state: never keep a stale one
         return None
 
     def _set_available(self, available: bool) -> None:

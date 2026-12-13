@@ -118,6 +118,7 @@ class MockHA:
         self._held: list[tuple[MockHAConnection, dict[str, Any]]] = []
         self._held_sub_events: list[tuple[MockHAConnection, int]] = []
         self._ctx = itertools.count(1)
+        self.attributes: dict[str, dict[str, Any]] = {}  # initial-event attributes per entity
         self.contexts: dict[str, str] = {e: self.new_context() for e in self.states}
 
     def new_context(self) -> str:
@@ -191,7 +192,7 @@ class MockHA:
         added = {
             e: {
                 "s": s,
-                "a": {"friendly_name": "x"},
+                "a": {"friendly_name": "x", **self.attributes.get(e, {})},
                 "c": self.contexts.get(e, "ctx-0"),
             }
             for e, s in self.states.items()

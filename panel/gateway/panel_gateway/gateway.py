@@ -70,6 +70,7 @@ class Gateway:
             token=config.ha_token,
             entity_ids=config.policy.entity_ids,  # allowlist; the live scope follows active views
             allowed_calls=config.policy.allowed_calls,
+            attribute_keys=config.policy.entity_attributes,
             clock=self.clock,
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
@@ -372,7 +373,7 @@ class Session:
         self.generation = upstream.generation
         self.ready = self._scope_ready()
         self.seq = 0
-        self.model = self.gw.config.policy.project(self.view_id, upstream.states)
+        self.model = self.gw.config.policy.project(self.view_id, upstream.states, upstream.attributes)
         await self._send(
             p.snapshot(
                 self.request_id,
@@ -409,7 +410,7 @@ class Session:
                 return  # never diff onto a snapshot taken before the scope was initialised
             if self.generation != self.gw.upstream.generation or not self._scope_ready():
                 return  # nor from a cache this snapshot's scope and generation do not cover
-            new = self.gw.config.policy.project(self.view_id, self.gw.upstream.states)
+            new = self.gw.config.policy.project(self.view_id, self.gw.upstream.states, self.gw.upstream.attributes)
             changes = {k: v for k, v in new.items() if self.model.get(k) != v or k not in self.model}
             removed = sorted(k for k in self.model if k not in new)
             if not changes and not removed:
