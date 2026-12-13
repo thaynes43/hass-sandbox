@@ -1,0 +1,24 @@
+{
+  "name": "panel-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint . --max-warnings=0",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "node --test --test-concurrency=1",
+    "build": "vite build",
+    "check:bundle": "node scripts/check-bundle.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "24.19.5",
+    "eslint": "10.17.0",
+    "eslint-plugin-svelte": "3.24.1",
+    "svelte": "5.61.0",
+    "svelte-check": "4.8.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vite": "8.4.2"
+  }
+}

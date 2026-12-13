@@ -1,0 +1,143 @@
+name: Panel CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - "panel/**"
+      - ".github/workflows/panel-ci.yml"
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.paths.outputs.should_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for Panel changes
+        id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          paths=(panel/ .github/workflows/panel-ci.yml)
+          case "$EVENT_NAME" in
+            pull_request)
+              : "${BASE_REF:?Missing pull request base ref}"
+              changed=$(git diff --name-only "origin/${BASE_REF}...HEAD" -- "${paths[@]}")
+              ;;
+            push)
+              : "${PUSH_BEFORE:?Missing push before SHA}"
+              if [[ "$PUSH_BEFORE" == 0000000000000000000000000000000000000000 ]]; then
+                changed=forced
+              else
+                # Covers the entire push, including pushes of more than one commit.
+                changed=$(git diff --name-only "$PUSH_BEFORE" HEAD -- "${paths[@]}")
+              fi
+              ;;
+            merge_group)
+              : "${QUEUE_BASE:?Missing merge group base SHA}"
+              changed=$(git diff --name-only "$QUEUE_BASE" HEAD -- "${paths[@]}")
+              ;;
+            workflow_dispatch)
+              changed=forced
+              ;;
+            *)
+              echo "::error::Unsupported event: $EVENT_NAME"
+              exit 1
+              ;;
+          esac
+
+          if [[ -n "$changed" ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "No Panel changes detected. Client and gateway checks skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  client:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RAYON_NUM_THREADS: "1"
+    defaults:
+      run:
+        working-directory: panel/client
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: panel/client/.node-version
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npm run check:bundle
+
+  gateway:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RAYON_NUM_THREADS: "1"
+    defaults:
+      run:
+        working-directory: panel/gateway
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked mypy panel_gateway tests
+      - run: uv run --locked pytest
+
+  panel:
+    needs: [changes, client, gateway]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check Panel CI results
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
+          CLIENT: ${{ needs.client.result }}
+          GATEWAY: ${{ needs.gateway.result }}
+        run: |
+          set -euo pipefail
+          case "$CHANGES:$SHOULD_RUN:$CLIENT:$GATEWAY" in
+            success:true:success:success|success:false:skipped:skipped)
+              exit 0
+              ;;
+            *)
+              echo "::error::Unexpected Panel CI results (changes=$CHANGES, should_run=$SHOULD_RUN, client=$CLIENT, gateway=$GATEWAY)"
+              exit 1
+              ;;
+          esac
