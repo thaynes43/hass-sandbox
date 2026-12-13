@@ -7,7 +7,15 @@ import logging
 
 import pytest
 
-from tests.harness import ORIGIN, SESSION_A, SESSION_GHOST, SESSION_RO, Harness, async_test, of_type
+from tests.harness import (
+    ORIGIN,
+    SESSION_A,
+    SESSION_GHOST,
+    SESSION_RO,
+    Harness,
+    async_test,
+    of_type,
+)
 
 
 def lamp_calls(h: Harness) -> list[dict[str, object]]:
@@ -179,12 +187,19 @@ async def test_diff_sequence_and_removal() -> None:
         c = await h.client()
         (snap,) = c.drain()
         h.ha.set_state("light.fixture_lamp", "on")
+        await h.clock.advance(0)
         h.ha.set_state("light.fixture_lamp", "unavailable")
         await h.clock.advance(0)
         d1, d2 = of_type(c.drain(), "diff")
         assert (d1["seq"], d1["changes"], d1["removed"]) == (1, {"lamp": {"on": True}}, [])
         assert (d2["seq"], d2["changes"], d2["removed"]) == (2, {}, ["lamp"])
         assert d1["epoch"] == d2["epoch"] == snap["epoch"]
+        # Bursts coalesce: only the latest authoritative state is sent.
+        h.ha.set_state("light.fixture_lamp", "off")
+        h.ha.set_state("light.fixture_lamp", "on")
+        await h.clock.advance(0)
+        (d3,) = of_type(c.drain(), "diff")
+        assert (d3["seq"], d3["changes"], d3["removed"]) == (3, {"lamp": {"on": True}}, [])
 
 
 @async_test
@@ -469,15 +484,15 @@ async def test_reconnect_drill_recovers_within_ten_seconds() -> None:
         (hb,) = of_type(c.drain(), "heartbeat")
         assert hb["available"] is False
         h.ha.states["light.fixture_lamp"] = "on"  # changes while HA is restarting
-        await h.clock.advance(20)
+        for m in await h.tick(c, 20):
+            assert m["type"] == "heartbeat" and m["available"] is False
         assert h.ha.connect_attempts > 2
         h.ha.up = True
         answered_at = h.clock.now()
         model = dict(snap["model"])
         recovered_at = None
         while h.clock.now() - answered_at <= 10 and recovered_at is None:
-            await h.clock.advance(0.25)
-            for m in c.drain():
+            for m in await h.tick(c, 0.25, step=0.25):
                 if m["type"] == "diff":
                     assert m["epoch"] == snap["epoch"]
                     model.update(m["changes"])
@@ -514,11 +529,11 @@ async def test_telemetry_validated_capped_and_rate_limited(caplog: pytest.LogCap
         c.drain()
         await c.send({"type": "telemetry", "metrics": {"tapMs": 120, "reconnectCount": 1}})
         await c.send({"type": "telemetry", "metrics": {"tapMs": 50}})  # too soon: dropped
-        await h.clock.advance(10)
+        assert await h.tick(c, 10) == []
         await c.send({"type": "telemetry", "metrics": {"url": 1}})  # unknown field: dropped
-        await h.clock.advance(10)
+        assert await h.tick(c, 10) == []
         await c.send({"type": "telemetry", "metrics": {"tapMs": 10**9}})  # out of range: dropped
-        await h.clock.advance(10)
+        assert await h.tick(c, 10) == []
         await c.send({"type": "telemetry", "metrics": {"longTaskMs": "slow"}})
         assert c.drain() == []
         assert c.close_code is None

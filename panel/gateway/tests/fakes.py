@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-SYNTHETIC_HA_TOKEN = "synthetic-test-token"  # noqa: S105 - obvious test placeholder
+SYNTHETIC_HA_TOKEN = "synthetic-test-token"  # obvious test placeholder
 
 
 async def settle(rounds: int = 60) -> None:

@@ -6,12 +6,12 @@ import asyncio
 import functools
 import random
 from collections.abc import Callable, Coroutine
-from typing import Any
+from typing import Any, Self
 
-from panel_gateway.app import create_app
 from panel_gateway.config import DisplayIdentity, GatewayConfig, Limits, token_digest
 from panel_gateway.fixture import fixture_policy
 from panel_gateway.gateway import Gateway
+from panel_gateway.server import create_app
 from tests.fakes import SYNTHETIC_HA_TOKEN, FakeClock, MockHA, PanelClient
 
 ORIGIN = "http://panel.test"
@@ -52,7 +52,7 @@ class Harness:
         self.app = create_app(self.gateway)
         self.clients: list[PanelClient] = []
 
-    async def __aenter__(self) -> Harness:
+    async def __aenter__(self) -> Self:
         await self.gateway.start()
         await self.clock.advance(0)
         assert self.gateway.upstream.available
@@ -82,6 +82,23 @@ class Harness:
         if await client.connect() and view is not None:
             await client.send({"type": "hello", "version": 1, "viewId": view, "requestId": request_id})
         return client
+
+
+    async def tick(self, client: PanelClient, seconds: float, step: float = 1.0) -> list[dict[str, Any]]:
+        """Advance fake time like a live display: echo every heartbeat, return everything else."""
+        out: list[dict[str, Any]] = []
+        elapsed = 0.0
+        while elapsed < seconds - 1e-9:
+            await self.clock.advance(min(step, seconds - elapsed))
+            elapsed += step
+            for m in client.drain():
+                if m["type"] == "heartbeat":
+                    await client.send(m)
+                    if m["available"] is False or step < 1.0:
+                        out.append(m)  # availability changes are part of the contract
+                else:
+                    out.append(m)
+        return out
 
 
 def of_type(msgs: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:

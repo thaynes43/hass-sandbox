@@ -1,0 +1,90 @@
+"""Explicit gateway configuration. Nothing here has a usable default."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from panel_gateway.policy import Policy
+
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_ORIGIN = re.compile(r"^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def token_digest(token: str) -> str:
+    """SHA-256 of a display session token; configuration stores only digests."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def env_token(name: str) -> Callable[[], str]:
+    """Read the HA credential from the named environment variable at connect time."""
+    if not _ENV_NAME.match(name):
+        raise ConfigError("invalid env var name")
+
+    def read() -> str:
+        value = os.environ.get(name, "")
+        if not value:
+            raise ConfigError("HA credential env var is empty")
+        return value
+
+    return read
+
+
+@dataclass(frozen=True)
+class DisplayIdentity:
+    display_id: str
+    profile_id: str
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_message_bytes: int = 4096
+    max_sessions: int = 16
+    max_sessions_per_display: int = 2
+    hello_timeout: float = 5.0
+    heartbeat_interval: float = 5.0
+    heartbeat_timeout: float = 15.0
+    inbound_burst: int = 40
+    inbound_per_second: float = 20.0
+    command_burst: int = 5
+    command_per_second: float = 2.0
+    command_queue: int = 8
+    dedup_per_display: int = 256
+    service_timeout: float = 5.0
+    confirm_timeout: float = 3.0
+    telemetry_min_interval: float = 10.0
+    attempt_timeout: float = 5.0
+    ping_interval: float = 5.0
+    ping_timeout: float = 5.0
+    backoff_cap: float = 2.0
+    max_upstream_message_bytes: int = 1 << 20
+
+
+@dataclass(frozen=True)
+class GatewayConfig:
+    policy: Policy
+    displays: Mapping[str, DisplayIdentity]
+    allowed_origins: frozenset[str]
+    ha_url: str
+    ha_token: Callable[[], str]
+    limits: Limits = field(default_factory=Limits)
+
+    def __post_init__(self) -> None:
+        url = urlsplit(self.ha_url)
+        if url.scheme not in ("ws", "wss") or url.path != "/api/websocket":
+            raise ConfigError("ha_url must be ws(s)://host/api/websocket")
+        if url.username or url.password or url.query or url.fragment:
+            raise ConfigError("ha_url must not carry credentials or parameters")
+        if not self.allowed_origins or not all(_ORIGIN.match(o) for o in self.allowed_origins):
+            raise ConfigError("allowed_origins must list exact origins")
+        if not self.displays or not all(_HEX64.match(d) for d in self.displays):
+            raise ConfigError("displays must be keyed by session token digests")

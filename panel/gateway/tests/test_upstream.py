@@ -50,7 +50,7 @@ async def test_auth_and_explicit_subscription() -> None:
 @async_test
 async def test_bad_token_never_available() -> None:
     clock, ha = FakeClock(), MockHA()
-    up = make(ha, clock, token="synthetic-wrong")  # noqa: S106
+    up = make(ha, clock, token="synthetic-wrong")
     await up.start()
     await clock.advance(5)
     assert not up.available
@@ -81,7 +81,7 @@ async def test_missing_pong_drops_and_reconnects() -> None:
     await up.start()
     await clock.advance(0)
     ha.answer_pings = False
-    await clock.advance(10.1)  # ping interval 5 s + pong timeout 5 s
+    await clock.advance(10.5)  # ping 5 s + pong timeout 5 s + backoff <= 0.25 s
     assert ha.connect_attempts >= 2
     ha.answer_pings = True
     await clock.advance(2.5)
