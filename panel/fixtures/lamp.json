@@ -1,0 +1,7 @@
+{
+  "entityId": "light.fixture_lamp",
+  "views": ["home", "rooms", "rooms/kitchen"],
+  "model": {"lamp": {"on": false}},
+  "actionId": "lamp.set",
+  "burst": {"changesPerSecond": 50, "durationMs": 60000}
+}

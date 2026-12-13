@@ -67,7 +67,7 @@ jobs:
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "No Panel changes detected. Client and gateway checks skipped." >> "$GITHUB_STEP_SUMMARY"
+            echo "No Panel changes detected. Client, gateway and fixture checks skipped." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   client:
@@ -118,8 +118,43 @@ jobs:
       - run: uv run --locked mypy panel_gateway tests
       - run: uv run --locked pytest
 
+  fixture:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: panel/client/.node-version
+          package-manager-cache: false
+      - name: Test synthetic protocol, burst receipt and seeded budget violations
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          echo 'Integrated Panel browser budgets pending the final client, gateway and fixture adapter.' >> "$GITHUB_STEP_SUMMARY"
+          nice -n 19 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
+          report="$RUNNER_TEMP/panel-fixture-unit.tap"
+          nice -n 19 node --test --test-concurrency=1 --test-reporter=tap \
+            panel/tools/{mock-ha,budget}.test.mjs | tee "$report"
+          grep -Fxq '# skipped 0' "$report"
+          grep -Fxq '# todo 0' "$report"
+      - name: Exercise the display trial and diagnostic page in Chromium 134
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
+          nice -n 19 node panel/trial/tests/op1106-offline.cjs | tee "$RUNNER_TEMP/trial.log"
+          grep -Eq '^browser Chromium 134[.]' "$RUNNER_TEMP/trial.log"
+          nice -n 19 node panel/probe/check.cjs
+          nice -n 19 node panel/probe/smoke.cjs
+
   panel:
-    needs: [changes, client, gateway]
+    needs: [changes, client, gateway, fixture]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -130,14 +165,15 @@ jobs:
           SHOULD_RUN: ${{ needs.changes.outputs.should_run }}
           CLIENT: ${{ needs.client.result }}
           GATEWAY: ${{ needs.gateway.result }}
+          FIXTURE: ${{ needs.fixture.result }}
         run: |
           set -euo pipefail
-          case "$CHANGES:$SHOULD_RUN:$CLIENT:$GATEWAY" in
-            success:true:success:success|success:false:skipped:skipped)
+          case "$CHANGES:$SHOULD_RUN:$CLIENT:$GATEWAY:$FIXTURE" in
+            success:true:success:success:success|success:false:skipped:skipped:skipped)
               exit 0
               ;;
             *)
-              echo "::error::Unexpected Panel CI results (changes=$CHANGES, should_run=$SHOULD_RUN, client=$CLIENT, gateway=$GATEWAY)"
+              echo "::error::Unexpected Panel CI results (changes=$CHANGES, should_run=$SHOULD_RUN, client=$CLIENT, gateway=$GATEWAY, fixture=$FIXTURE)"
               exit 1
               ;;
           esac
