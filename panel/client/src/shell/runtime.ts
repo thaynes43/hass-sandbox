@@ -1,0 +1,213 @@
+/// <reference types="vite/client" />
+import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
+import { resolveRoute, type Route } from '../core/router.ts'
+import { PanelSession } from '../core/session.ts'
+import { writable } from '../core/store.ts'
+import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
+import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
+import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
+import { createWsConnect } from '../core/ws-transport.ts'
+
+/**
+ * Browser wiring for the shell. Everything with behavior worth testing lives
+ * in ../core and is covered under Node; this file only connects it to the page.
+ * The only data source is the same-origin gateway. There is no other.
+ */
+
+/** Version of this build, written by vite.config.ts. The same value goes into `version.json`. */
+declare const __PANEL_VERSION__: string
+
+// The gateway resolves the real display identity from its session. Browser
+// storage is already per display, so one fixed key is enough on the client.
+const DISPLAY_ID = 'this-display'
+
+function storage(): StorageLike | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+export const route = writable<Route>(resolveRoute(window.location.hash))
+export const slotOrder = writable(loadOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT))
+export const moduleFaults = writable(0)
+export const faultDrill = writable(false)
+export const lastReport = writable<Metrics>({})
+
+export const telemetry = new TelemetryCollector()
+
+export const session = new PanelSession({
+  connect: createWsConnect(),
+  initialViewId: route.get().viewId ?? undefined,
+  onReconnect: (ms) => telemetry.recordReconnect(ms),
+})
+
+/** The entries of the last authoritative model, read once per model change. */
+export const view = writable<ViewData>(EMPTY_VIEW)
+/** The local clock. It moves once a minute, or once a second while a timer on screen is running. */
+export const now = writable(Date.now())
+
+let pendingCount = 0
+let seenModel: unknown = null
+let seenViewId: string | null = null
+let everySecond = false
+let clockTimer: ReturnType<typeof setTimeout> | null = null
+const entryCache: EntryCache = new WeakMap()
+
+function tick(): void {
+  if (clockTimer !== null) clearTimeout(clockTimer)
+  const time = Date.now()
+  now.set(time)
+  const step = everySecond ? 1000 : 60_000
+  clockTimer = setTimeout(tick, step - (time % step) + 20)
+}
+
+session.state.subscribe((state) => {
+  pendingCount = state.pendingActions.length
+  if (state.model === seenModel && state.viewId === seenViewId) return
+  seenModel = state.model
+  seenViewId = state.viewId
+  const next = readView(state.viewId, state.model, entryCache)
+  view.set(next)
+  // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
+  if (state.denied && detail.get() !== null) detail.set(null)
+  const counting = next.entries.some(isCountingDown)
+  if (counting !== everySecond) {
+    everySecond = counting
+    if (clockTimer !== null) tick()
+  }
+})
+
+export const version = new VersionWatcher({
+  current: __PANEL_VERSION__,
+  reloadedFor: reloadTargetFrom(window.location.search),
+  reloadAttempts: reloadAttemptsFrom(window.location.search),
+  async fetchVersion() {
+    const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store' })
+    return response.ok ? parseVersion(await response.json()) : null
+  },
+  reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
+  isBusy: () => pendingCount > 0,
+})
+
+export function noteFault(): void {
+  moduleFaults.set(moduleFaults.get() + 1)
+}
+
+/** What the detail sheet shows: one group of the view on screen, or one entry of it. */
+export interface DetailTarget {
+  title: string
+  group?: string
+  key?: string
+}
+export const detail = writable<DetailTarget | null>(null)
+
+// Arrange mode. Only the order of the movable Home groups changes, and it is
+// saved on every change. Undo steps back through this visit's changes.
+export interface ArrangeState {
+  on: boolean
+  picked: string | null
+  undo: readonly (readonly string[])[]
+}
+export const arrange = writable<ArrangeState>({ on: false, picked: null, undo: [] })
+
+function setOrder(order: readonly string[], undo: ArrangeState['undo']): void {
+  saveOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT, order)
+  slotOrder.set([...order])
+  arrange.set({ on: true, picked: null, undo })
+}
+
+export function toggleArrange(): void {
+  detail.set(null)
+  arrange.set({ on: !arrange.get().on, picked: null, undo: [] })
+}
+
+/** First tap picks a group, the second swaps the two places. Tapping the picked one lets go. */
+export function pickGroup(groupId: string): void {
+  const state = arrange.get()
+  const order = slotOrder.get()
+  if (!state.on || !order.includes(groupId)) return
+  if (state.picked === null || state.picked === groupId) {
+    arrange.set({ ...state, picked: state.picked === groupId ? null : groupId })
+    return
+  }
+  setOrder(swapSlots(order, state.picked, groupId), [...state.undo, order])
+}
+
+export function undoArrange(): void {
+  const { on, undo } = arrange.get()
+  const last = undo.at(-1)
+  if (on && last) setOrder(last, undo.slice(0, -1))
+}
+
+/** Back to the default order. While arranging, Undo brings the previous order back. */
+export function resetLayout(): void {
+  const state = arrange.get()
+  const order = slotOrder.get()
+  const defaults = resetOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT)
+  slotOrder.set(defaults)
+  if (state.on) arrange.set({ on: true, picked: null, undo: defaults.join() === order.join() ? state.undo : [...state.undo, order] })
+}
+
+// Event Timing's threshold is missing from the DOM typings in use.
+type ObserverInit = PerformanceObserverInit & { durationThreshold?: number }
+
+function observe(type: string, record: (entry: PerformanceEntry) => void, init: ObserverInit = {}): void {
+  try {
+    new PerformanceObserver((list) => list.getEntries().forEach(record)).observe({ type, buffered: true, ...init })
+  } catch {
+    // The entry type is not supported by this engine.
+  }
+}
+
+function report(): void {
+  const memory = (performance as Performance & { memory?: { usedJSHeapSize?: unknown } }).memory
+  if (typeof memory?.usedJSHeapSize === 'number') telemetry.recordHeap(memory.usedJSHeapSize)
+  const metrics = telemetry.snapshot()
+  // Diagnostics keeps the full aggregates. The session sends only the gateway's fields.
+  if (telemetry.flush((clean) => session.sendTelemetry(clean))) lastReport.set(metrics)
+  setTimeout(report, MIN_REPORT_INTERVAL_MS)
+}
+
+let started = false
+
+export function startRuntime(): void {
+  if (started) return
+  started = true
+
+  window.addEventListener('hashchange', () => {
+    const next = resolveRoute(window.location.hash)
+    detail.set(null)
+    if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+    route.set(next)
+    if (next.viewId !== null) session.setView(next.viewId)
+  })
+
+  // Link return and wake retry at once. The session also retries on its own timers.
+  window.addEventListener('online', () => session.wake())
+  window.addEventListener('pageshow', () => session.wake())
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      session.wake()
+      tick()
+    }
+  })
+
+  window.addEventListener('pointerdown', () => version.noteActivity(), { capture: true, passive: true })
+
+  // The default threshold of 104 ms would hide every tap inside the budget.
+  observe(
+    'event',
+    (entry) => {
+      if (entry.name === 'pointerup' || entry.name === 'click') telemetry.recordTap(entry.duration)
+    },
+    { durationThreshold: 16 },
+  )
+  observe('longtask', (entry) => telemetry.recordLongTask(entry.duration))
+
+  tick()
+  session.start()
+  version.start()
+  setTimeout(report, MIN_REPORT_INTERVAL_MS)
+}

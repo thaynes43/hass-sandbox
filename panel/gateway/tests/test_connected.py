@@ -1,0 +1,305 @@
+"""Connected read-only policy (OP1119/OP1120): validation, projection and gateway integration.
+
+Every binding here is synthetic: invented entity IDs and labels, no household data.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+from typing import Any
+
+import pytest
+
+from panel_gateway import connected
+from panel_gateway.connected import VIEW_IDS, load_policy, project_view
+from panel_gateway.policy import PolicyError
+from tests.harness import Harness, async_test, of_type
+
+TEMP = "sensor.synthetic_temp"
+LIGHT = "light.synthetic_lamp"
+GHOST = "sensor.synthetic_missing"
+
+
+def _item(fid: str, entity: str, group: str, attributes: list[str] | None = None, label: str = "Item") -> dict[str, Any]:
+    return {"id": fid, "entity": entity, "label": label, "group": group, "attributes": attributes or []}
+
+
+def binding() -> dict[str, Any]:
+    views: dict[str, list[dict[str, Any]]] = {
+        "home": [
+            _item("item_001", TEMP, "weather", ["unit_of_measurement", "temperature"], "Outside 🌡️ temp."),
+            _item("item_002", GHOST, "health", [], "Missing one"),
+        ]
+    }
+    for n, view_id in enumerate(VIEW_IDS[1:], start=10):
+        views[view_id] = [_item(f"item_{n:03d}", LIGHT, "lights", ["brightness"], "Lamp, #1 (main)")]
+    return {"version": 1, "views": views}
+
+
+# --- load_policy ----------------------------------------------------------------------
+
+
+def test_valid_binding_builds_a_read_only_everyday_policy() -> None:
+    policy = load_policy(binding())
+    assert tuple(policy.views) == VIEW_IDS and len(VIEW_IDS) == 13
+    assert set(policy.profiles) == {"everyday"} and policy.profiles["everyday"].views == frozenset(VIEW_IDS)
+    assert policy.actions == {} and policy.allowed_calls == frozenset()
+    assert policy.entity_ids == {TEMP, GHOST, LIGHT}
+    assert policy.entity_attributes[TEMP] == {"unit_of_measurement", "temperature"}
+    assert policy.views["home"].features == ("item_001", "item_002")
+
+
+def test_same_entity_in_different_views_with_different_ids() -> None:
+    policy = load_policy(binding())
+    assert len({policy.views[v].features[0] for v in VIEW_IDS[1:]}) == 12
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["A", "Driveway & Garage", "Bed, Bath, & Beyond", "Kids’ room — 2nd!", "👨‍👩‍👧 family", "x" * 80, "two  words"],
+)
+def test_plain_labels_with_punctuation_emoji_and_spaces_are_accepted(label: str) -> None:
+    data = binding()
+    data["views"]["home"][0]["label"] = label
+    assert load_policy(data).features["item_001"].label == label  # type: ignore[attr-defined]
+
+
+def _mutations() -> list[tuple[str, Any]]:
+    return [
+        ("not_dict", lambda d: []),
+        ("extra_top", lambda d: {**d, "extra": 1}),
+        ("version_bool", lambda d: {**d, "version": True}),
+        ("version_2", lambda d: {**d, "version": 2}),
+        ("missing_view", lambda d: (d["views"].pop("rooms/shed"), d)[1]),
+        ("extra_view", lambda d: (d["views"].__setitem__("rooms/attic", d["views"]["rooms/shed"]), d)[1]),
+        ("empty_view", lambda d: (d["views"].__setitem__("rooms/primary", []), d)[1]),
+        ("view_not_list", lambda d: (d["views"].__setitem__("home", {}), d)[1]),
+        ("too_many", lambda d: (d["views"].__setitem__("home", [_item(f"x{i}", TEMP, "weather") for i in range(129)]), d)[1]),
+        ("extra_item_key", lambda d: (d["views"]["home"][0].__setitem__("icon", "x"), d)[1]),
+        ("missing_item_key", lambda d: (d["views"]["home"][0].pop("group"), d)[1]),
+        ("dup_id_across_views", lambda d: (d["views"]["rooms/shed"][0].__setitem__("id", "item_001"), d)[1]),
+        ("bad_id_upper", lambda d: (d["views"]["home"][0].__setitem__("id", "Item_1"), d)[1]),
+        ("bad_id_long", lambda d: (d["views"]["home"][0].__setitem__("id", "a" * 41), d)[1]),
+        ("bad_id_digit", lambda d: (d["views"]["home"][0].__setitem__("id", "1item"), d)[1]),
+        ("entity_no_dot", lambda d: (d["views"]["home"][0].__setitem__("entity", "sensortemp"), d)[1]),
+        ("entity_upper", lambda d: (d["views"]["home"][0].__setitem__("entity", "Sensor.temp"), d)[1]),
+        ("entity_double_us", lambda d: (d["views"]["home"][0].__setitem__("entity", "sensor.a__b"), d)[1]),
+        ("entity_two_dots", lambda d: (d["views"]["home"][0].__setitem__("entity", "sensor.a.b"), d)[1]),
+        ("entity_not_str", lambda d: (d["views"]["home"][0].__setitem__("entity", 5), d)[1]),
+        ("label_long", lambda d: (d["views"]["home"][0].__setitem__("label", "x" * 81), d)[1]),
+        ("label_blank", lambda d: (d["views"]["home"][0].__setitem__("label", "   "), d)[1]),
+        ("label_newline", lambda d: (d["views"]["home"][0].__setitem__("label", "a\nb"), d)[1]),
+        ("label_bidi", lambda d: (d["views"]["home"][0].__setitem__("label", "a" + chr(0x202E) + "b"), d)[1]),
+        ("label_html", lambda d: (d["views"]["home"][0].__setitem__("label", "<b>hi</b>"), d)[1]),
+        ("label_url", lambda d: (d["views"]["home"][0].__setitem__("label", "https://x.test"), d)[1]),
+        ("label_entity", lambda d: (d["views"]["home"][0].__setitem__("label", LIGHT), d)[1]),
+        ("home_room_group", lambda d: (d["views"]["home"][0].__setitem__("group", "lights"), d)[1]),
+        ("room_home_group", lambda d: (d["views"]["rooms/shed"][0].__setitem__("group", "weather"), d)[1]),
+        ("attr_unknown", lambda d: (d["views"]["home"][0].__setitem__("attributes", ["friendly_name"]), d)[1]),
+        ("attr_dup", lambda d: (d["views"]["home"][0].__setitem__("attributes", ["humidity", "humidity"]), d)[1]),
+        ("attr_not_list", lambda d: (d["views"]["home"][0].__setitem__("attributes", "humidity"), d)[1]),
+    ]
+
+
+@pytest.mark.parametrize(("name", "mutate"), _mutations(), ids=[m[0] for m in _mutations()])
+def test_bad_binding_is_rejected_without_echoing_it(name: str, mutate: Any, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+    data = mutate(copy.deepcopy(binding()))
+    with pytest.raises(PolicyError) as info:
+        load_policy(data)
+    message = str(info.value)
+    assert message.isidentifier()  # a fixed reason, never a value from the binding
+    assert info.value.__cause__ is None and info.value.__context__ is None
+    assert caplog.records == []
+
+
+# --- project_view ---------------------------------------------------------------------
+
+
+def test_projection_keeps_every_item_and_only_allowlisted_scalar_attributes() -> None:
+    policy = load_policy(binding())
+    attrs = {
+        TEMP: {
+            "temperature": 21.5,
+            "unit_of_measurement": "°C",
+            "friendly_name": "private name",
+            "humidity": 40,  # allowlisted globally, not bound to this item
+        }
+    }
+    model = project_view(policy, "home", {TEMP: "21.5"}, attrs)
+    assert model == {
+        "item_001": {
+            "label": "Outside 🌡️ temp.",
+            "group": "weather",
+            "kind": "sensor",
+            "state": "21.5",
+            "attributes": {"temperature": 21.5, "unit_of_measurement": "°C"},
+        },
+        "item_002": {"label": "Missing one", "group": "health", "kind": "sensor", "state": None, "attributes": {}},
+    }
+
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+def test_unavailable_or_unknown_is_null_with_no_attributes(state: str) -> None:
+    policy = load_policy(binding())
+    model = project_view(policy, "rooms/shed", {LIGHT: state}, {LIGHT: {"brightness": 200}})
+    assert model["item_010"]["state"] is None and model["item_010"]["attributes"] == {}
+
+
+def test_unbounded_or_nested_attribute_values_are_dropped() -> None:
+    policy = load_policy(binding())
+    for bad in [float("nan"), float("inf"), 10**16, {"x": 1}, [1], None, "x" * 256]:
+        model = project_view(policy, "rooms/shed", {LIGHT: "on"}, {LIGHT: {"brightness": bad}})
+        assert model["item_010"]["attributes"] == {}
+    model = project_view(policy, "rooms/shed", {LIGHT: "on"}, {LIGHT: {"brightness": True}})
+    assert model["item_010"]["attributes"] == {"brightness": True}
+
+
+def test_projection_rejects_unknown_view() -> None:
+    with pytest.raises(PolicyError):
+        project_view(load_policy(binding()), "rooms", {}, {})
+
+
+def test_no_entity_ids_reach_the_model() -> None:
+    policy = load_policy(binding())
+    for view_id in VIEW_IDS:
+        text = repr(project_view(policy, view_id, {TEMP: "1", LIGHT: "on"}, {}))
+        assert "synthetic_" not in text
+
+
+def test_module_constants_match_the_contract() -> None:
+    assert len(connected.HOME_GROUPS) == 16 and len(connected.ROOM_GROUPS) == 9
+    assert len(connected.ATTRIBUTE_KEYS) == 19
+
+
+# --- gateway integration --------------------------------------------------------------
+
+
+def _harness() -> Harness:
+    h = Harness(states={TEMP: "20", LIGHT: "on"}, policy=load_policy(binding()))
+    h.ha.attributes = {TEMP: {"temperature": 20, "unit_of_measurement": "°C", "secret_attr": "x"}, LIGHT: {"brightness": 128}}
+    return h
+
+
+@async_test
+async def test_gateway_snapshot_matches_project_view_and_subscribes_only_the_view() -> None:
+    async with _harness() as h:
+        c = await h.client(view="home")
+        (snap,) = c.drain()
+        assert snap["available"] is True
+        assert h.ha.subscriptions[-1] == sorted([GHOST, TEMP])  # home only, never all of HA
+        expected = project_view(
+            h.config.policy,
+            "home",
+            {TEMP: "20"},
+            {TEMP: {"temperature": 20, "unit_of_measurement": "°C", "secret_attr": "x"}},
+        )
+        assert snap["model"] == expected
+        assert snap["model"]["item_002"]["state"] is None  # missing entity stays, as null
+        assert "secret_attr" not in repr(snap) and "synthetic_" not in repr(snap)
+
+
+@async_test
+async def test_gateway_ingests_compact_changes_attribute_deltas_and_removals() -> None:
+    async with _harness() as h:
+        c = await h.client(view="home")
+        c.drain()
+        h.ha.push_raw_event({"c": {TEMP: {"+": {"a": {"temperature": 21, "secret_attr": "y"}, "c": "ctx-x"}}}})
+        await h.clock.advance(0)
+        (d1,) = of_type(c.drain(), "diff")
+        assert d1["changes"]["item_001"]["attributes"] == {"temperature": 21, "unit_of_measurement": "°C"}
+        assert d1["changes"]["item_001"]["state"] == "20"
+        h.ha.push_raw_event({"c": {TEMP: {"-": {"a": ["unit_of_measurement"]}}}})
+        await h.clock.advance(0)
+        (d2,) = of_type(c.drain(), "diff")
+        assert d2["changes"]["item_001"]["attributes"] == {"temperature": 21}
+        h.ha.push_raw_event({"c": {TEMP: {"+": {"s": "unavailable", "c": {"id": "ctx-y"}}}}})
+        await h.clock.advance(0)
+        (d3,) = of_type(c.drain(), "diff")
+        assert d3["changes"]["item_001"]["state"] is None and d3["changes"]["item_001"]["attributes"] == {}
+        h.ha.push_raw_event({"a": {TEMP: {"s": "22", "a": {"temperature": 22}, "c": "ctx-z"}}})
+        await h.clock.advance(0)
+        (d4,) = of_type(c.drain(), "diff")
+        assert d4["changes"]["item_001"]["state"] == "22"
+        assert d4["changes"]["item_001"]["attributes"] == {"temperature": 22}  # `a` replaces attributes
+        h.ha.push_raw_event({"c": {TEMP: {"+": {"s": 5}}}})  # invalid state: reads as missing
+        await h.clock.advance(0)
+        (d5,) = of_type(c.drain(), "diff")
+        assert d5["changes"]["item_001"]["state"] is None
+        h.ha.push_raw_event({"a": {TEMP: {"s": "23", "a": {"temperature": 23}}}})
+        await h.clock.advance(0)
+        assert of_type(c.drain(), "diff")[-1]["changes"]["item_001"]["state"] == "23"
+        h.ha.push_raw_event({"r": [TEMP]})
+        await h.clock.advance(0)
+        diffs = of_type(c.drain(), "diff")
+        assert diffs[-1]["changes"]["item_001"] == {
+            "label": "Outside 🌡️ temp.",
+            "group": "weather",
+            "kind": "sensor",
+            "state": None,
+            "attributes": {},
+        }
+        assert diffs[-1]["removed"] == []  # the item stays in the model
+
+
+@async_test
+async def test_gateway_ignores_malformed_compact_events_and_out_of_scope_entities() -> None:
+    async with _harness() as h:
+        c = await h.client(view="home")
+        c.drain()
+        events: list[dict[str, Any]] = [
+            {"c": {TEMP: "bad"}},
+            {"c": {TEMP: {"+": "bad"}}},
+            {"c": {TEMP: {"-": {"a": "temperature"}}}},
+            {"a": {TEMP: "bad"}},
+            {"r": "bad"},
+            {"c": {LIGHT: {"+": {"s": "off"}}}},  # not in the home scope
+            {"a": {"sensor.not_declared": {"s": "1"}}},
+        ]
+        for event in events:
+            h.ha.push_raw_event(event)
+        await h.clock.advance(0)
+        assert of_type(c.drain(), "diff") == []
+        assert "sensor.not_declared" not in h.gateway.upstream.states
+
+
+@async_test
+async def test_gateway_reconnect_replaces_state_and_attributes() -> None:
+    async with _harness() as h:
+        c = await h.client(view="home")
+        c.drain()
+        h.ha.go_down()
+        await h.tick(c, 1)
+        h.ha.states[TEMP] = "25"
+        h.ha.attributes[TEMP] = {"temperature": 25}
+        h.ha.up = True
+        out = await h.tick(c, 4)
+        snaps = [s for s in of_type(out, "snapshot") if s["available"]]
+        assert snaps[-1]["model"]["item_001"]["state"] == "25"
+        assert snaps[-1]["model"]["item_001"]["attributes"] == {"temperature": 25}
+
+
+@async_test
+async def test_gateway_rejects_every_command_on_the_read_only_policy() -> None:
+    async with _harness() as h:
+        c = await h.client(view="rooms/shed")
+        (snap,) = c.drain()
+        assert snap["model"]["item_010"]["attributes"] == {"brightness": 128}
+        await c.send(
+            {"type": "command", "requestId": "c1", "epoch": snap["epoch"], "actionId": "lamp.set", "args": {"on": True}}
+        )
+        assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "rejected"}]
+        assert h.ha.service_calls == []
+
+
+@async_test
+async def test_read_only_updates_do_not_retain_command_history() -> None:
+    async with _harness() as h:
+        client = await h.client(view="home")
+        client.drain()
+        h.ha.push_raw_event({"c": {TEMP: {"+": {"s": "21", "c": "change"}}}})
+        await h.clock.advance(0)
+        (delta,) = of_type(client.drain(), "diff")
+        assert delta["changes"]["item_001"]["state"] == "21"
+        assert not h.gateway.upstream._observations

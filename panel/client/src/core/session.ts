@@ -1,0 +1,651 @@
+import {
+  HELLO_VIEW_ID,
+  PROTOCOL_VERSION,
+  parseServerMessage,
+  type ClientMessage,
+  type DiffMessage,
+  type HeartbeatMessage,
+  type Model,
+  type ResultMessage,
+  type SnapshotMessage,
+} from './protocol.ts'
+import { writable, type Readable } from './store.ts'
+import { toWireMetrics } from './telemetry.ts'
+
+export interface Socket {
+  send(text: string): void
+  close(): void
+}
+
+export interface SocketHandlers {
+  onOpen(): void
+  onMessage(text: string): void
+  /** `code` is the WebSocket close code, when the transport learned one. */
+  onClose(code?: number): void
+}
+
+/** Opens one connection attempt. The transport reports back through the handlers. */
+export type Connect = (handlers: SocketHandlers) => Socket
+
+export interface Timings {
+  /** First retry delay. Doubles per failed attempt up to the cap. */
+  backoffBaseMs: number
+  /** Upper bound for the delay between attempts, jitter included. */
+  backoffCapMs: number
+  /**
+   * A connect, or a view request, that yields no snapshot in this time is abandoned.
+   * It is also how long the client waits for the recovery snapshot after upstream
+   * returns before it asks for one itself.
+   */
+  attemptTimeoutMs: number
+  /** No valid inbound frame for this long means liveness is lost. */
+  livenessTimeoutMs: number
+  /** A command with no terminal result in this time reverts. */
+  commandTimeoutMs: number
+  /** How long command feedback stays up. */
+  feedbackMs: number
+}
+
+export const DEFAULT_TIMINGS: Timings = {
+  backoffBaseMs: 250,
+  backoffCapMs: 2000,
+  attemptTimeoutMs: 5000,
+  livenessTimeoutMs: 8000,
+  commandTimeoutMs: 3000,
+  feedbackMs: 5000,
+}
+
+/**
+ * Close codes that mean the gateway refused this display rather than the link
+ * failing: policy violation (1008) and the application codes for no session
+ * (4401) and not allowed (4403).
+ */
+export const DENIED_CLOSE_CODES: readonly number[] = [1008, 4401, 4403]
+
+export type Phase = 'connecting' | 'syncing' | 'live' | 'offline'
+export type FeedbackReason = 'rejected' | 'error' | 'timeout' | 'disconnected' | 'unavailable'
+
+export interface Feedback {
+  id: number
+  actionId: string
+  reason: FeedbackReason
+}
+
+export interface SessionStats {
+  reconnects: number
+  lastReconnectMs: number | null
+  resyncs: number
+  dropped: number
+}
+
+export interface SessionState {
+  phase: Phase
+  /** The view the shell asked for last. */
+  requestedViewId: string
+  /** The view the model belongs to. It trails `requestedViewId` until its snapshot lands. */
+  viewId: string | null
+  epoch: number | null
+  seq: number
+  /** Last authoritative model. Kept while stale so the display is not blanked, and dropped on a refusal. */
+  model: Model | null
+  /**
+   * The model with optimistic values of commands still in flight laid over it.
+   * Once a command ends, however it ends, this is the model again.
+   */
+  display: Model | null
+  /** Upstream availability as last reported by the gateway. */
+  available: boolean
+  /** Liveness to the gateway is lost, so the model may be out of date. */
+  stale: boolean
+  /**
+   * The gateway closed the last connection with a refusal code and no snapshot
+   * has been accepted since. Retries continue, so it clears by itself.
+   */
+  denied: boolean
+  controlsEnabled: boolean
+  pendingActions: readonly string[]
+  feedback: Feedback | null
+  stats: SessionStats
+}
+
+export interface SessionOptions {
+  connect: Connect
+  initialViewId?: string
+  newRequestId?: () => string
+  random?: () => number
+  now?: () => number
+  onReconnect?: (durationMs: number) => void
+  timings?: Partial<Timings>
+}
+
+interface PendingCommand {
+  requestId: string
+  actionId: string
+  epoch: number
+  status: 'pending' | 'accepted'
+  overlay: Model
+  timer: ReturnType<typeof setTimeout>
+}
+
+type Timer = ReturnType<typeof setTimeout> | null
+
+function randomRequestId(): string {
+  // getRandomValues also works on plain-HTTP LAN origins, unlike randomUUID.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+/**
+ * Owns the display's single gateway connection: the snapshot and epoch rules,
+ * guarded reconnect, liveness and the command pending state. It has no DOM or
+ * framework dependency so the same code runs in the browser and in tests.
+ */
+export class PanelSession {
+  readonly state: Readable<SessionState>
+
+  private readonly store
+  private readonly connect: Connect
+  private readonly timings: Timings
+  private readonly newRequestId: () => string
+  private readonly random: () => number
+  private readonly now: () => number
+  private readonly onReconnect: (durationMs: number) => void
+
+  private started = false
+  /** Bumped per attempt. Callbacks from any earlier socket compare unequal and are ignored. */
+  private generation = 0
+  /** True from the start of an attempt until that connection is dropped. */
+  private attempting = false
+  private socket: Socket | null = null
+  private open = false
+
+  private requestedViewId: string
+  /**
+   * ID of the latest `hello` or `view` sent on this connection. It stays set
+   * after its snapshot lands, because the gateway reuses it for the recovery
+   * snapshot it sends under a newer epoch when upstream comes back.
+   */
+  private latestRequestId: string | null = null
+  /** True from a `hello` or `view` until the snapshot answering it is accepted. */
+  private awaitingSnapshot = false
+  /**
+   * Upstream was reported unavailable since the last authoritative snapshot.
+   * Controls stay disabled until a newer snapshot replaces the model: a
+   * heartbeat saying upstream is back does not make the old epoch usable.
+   */
+  private recovering = false
+  /** Highest epoch accepted on the current connection. */
+  private epochFloor = 0
+  private viewId: string | null = null
+  private epoch: number | null = null
+  private seq = 0
+  private model: Model | null = null
+  private available = false
+  private stale = false
+  private denied = false
+  private lastInboundAt = 0
+  private downSince: number | null
+  private failedAttempts = 0
+
+  private readonly pending = new Map<string, PendingCommand>()
+  private feedback: Feedback | null = null
+  private feedbackId = 0
+  private readonly stats: SessionStats = { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 }
+
+  private retryTimer: Timer = null
+  private syncTimer: Timer = null
+  private recoveryTimer: Timer = null
+  private livenessTimer: Timer = null
+  private feedbackTimer: Timer = null
+
+  constructor(options: SessionOptions) {
+    this.connect = options.connect
+    this.timings = { ...DEFAULT_TIMINGS, ...options.timings }
+    this.newRequestId = options.newRequestId ?? randomRequestId
+    this.random = options.random ?? Math.random
+    this.now = options.now ?? Date.now
+    this.onReconnect = options.onReconnect ?? (() => {})
+    this.requestedViewId = options.initialViewId ?? HELLO_VIEW_ID
+    this.downSince = null
+    this.store = writable(this.snapshotState())
+    this.state = this.store
+  }
+
+  start(): void {
+    if (this.started) return
+    this.started = true
+    this.connectNow()
+  }
+
+  stop(): void {
+    this.started = false
+    this.retryTimer = cancel(this.retryTimer)
+    this.feedbackTimer = cancel(this.feedbackTimer)
+    this.dropConnection()
+    this.retryTimer = cancel(this.retryTimer)
+  }
+
+  /** Requests a view. Navigating to the view that is already current sends nothing. */
+  setView(viewId: string): void {
+    if (viewId === this.requestedViewId) return
+    this.requestedViewId = viewId
+    if (this.open) this.requestView()
+    else this.publish()
+  }
+
+  /** Call on link return, page show or wake. Safe to call at any time. */
+  wake(): void {
+    if (!this.started) return
+    if (!this.attempting) {
+      this.failedAttempts = 0
+      this.connectNow()
+    } else if (this.open && this.now() - this.lastInboundAt >= this.timings.livenessTimeoutMs) {
+      // Timers are suspended during sleep, so the watchdog may not have fired yet.
+      this.dropConnection()
+      this.failedAttempts = 0
+      this.connectNow()
+    }
+  }
+
+  /**
+   * Submits a typed intent. `overlay` holds the top-level model keys to show
+   * optimistically while the command is in flight. Returns the request ID, or
+   * null when controls are disabled or the action is already pending. A refused
+   * command is not queued and nothing is ever replayed.
+   */
+  command(actionId: string, args: Model, overlay: Model = {}): string | null {
+    if (!this.controlsEnabled() || this.epoch === null) return null
+    for (const entry of this.pending.values()) {
+      if (entry.actionId === actionId) return null
+    }
+    const requestId = this.newRequestId()
+    const timer = setTimeout(() => this.onCommandDeadline(requestId), this.timings.commandTimeoutMs)
+    this.pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
+    this.send({ type: 'command', requestId, epoch: this.epoch, actionId, args })
+    this.publish()
+    return requestId
+  }
+
+  /**
+   * Sends one telemetry report. This is the wire boundary: whatever is passed
+   * in, only the gateway's allowlisted fields leave (see `toWireMetrics`).
+   * Returns false, sending nothing, unless the session is live and at least one
+   * field is valid.
+   */
+  sendTelemetry(metrics: unknown): boolean {
+    if (!this.open || this.currentPhase() !== 'live') return false
+    const wire = toWireMetrics(metrics)
+    if (wire === null) return false
+    this.send({ type: 'telemetry', metrics: wire })
+    return this.open
+  }
+
+  dismissFeedback(): void {
+    this.feedbackTimer = cancel(this.feedbackTimer)
+    this.feedback = null
+    this.publish()
+  }
+
+  // Connection lifecycle
+
+  private connectNow(): void {
+    if (!this.started || this.attempting) return
+    this.retryTimer = cancel(this.retryTimer)
+    const generation = ++this.generation
+    this.attempting = true
+    this.open = false
+    if (this.downSince === null) this.downSince = this.now()
+    this.armSyncDeadline()
+    this.publish()
+
+    const current = () => generation === this.generation && this.attempting
+    let socket: Socket
+    try {
+      socket = this.connect({
+        onOpen: () => current() && this.handleOpen(),
+        onMessage: (text) => current() && this.handleMessage(text),
+        onClose: (code) => current() && this.dropConnection(code),
+      })
+    } catch {
+      if (current()) this.dropConnection()
+      return
+    }
+    if (current()) this.socket = socket
+    else closeQuietly(socket)
+  }
+
+  private handleOpen(): void {
+    if (this.open) return
+    this.open = true
+    this.epochFloor = 0
+    this.recovering = false
+    this.lastInboundAt = this.now()
+    this.armLiveness()
+    const requestId = this.newRequestId()
+    this.latestRequestId = requestId
+    this.awaitingSnapshot = true
+    this.send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId })
+    if (this.open && this.requestedViewId !== HELLO_VIEW_ID) this.requestView()
+    else this.publish()
+  }
+
+  private requestView(): void {
+    const requestId = this.newRequestId()
+    this.latestRequestId = requestId
+    this.awaitingSnapshot = true
+    // The answer to this request is the authoritative snapshot being waited for.
+    this.recoveryTimer = cancel(this.recoveryTimer)
+    this.armSyncDeadline()
+    this.send({ type: 'view', viewId: this.requestedViewId, requestId })
+    this.publish()
+  }
+
+  private dropConnection(closeCode?: number): void {
+    if (!this.attempting) return
+    // Only a close that carries a code says anything about being refused.
+    if (closeCode !== undefined) this.denied = DENIED_CLOSE_CODES.includes(closeCode)
+    // A refused display is signed out: what the last identity was shown is not kept for the next viewer.
+    if (this.denied) {
+      this.model = null
+      this.viewId = null
+    }
+    this.attempting = false
+    this.open = false
+    const socket = this.socket
+    this.socket = null
+    closeQuietly(socket)
+    this.syncTimer = cancel(this.syncTimer)
+    this.recoveryTimer = cancel(this.recoveryTimer)
+    this.livenessTimer = cancel(this.livenessTimer)
+    this.latestRequestId = null
+    this.awaitingSnapshot = false
+    this.recovering = false
+    this.epoch = null
+    this.stale = true
+    if (this.downSince === null) this.downSince = this.now()
+
+    this.cancelPending('disconnected')
+
+    this.publish()
+    this.scheduleRetry()
+  }
+
+  /**
+   * Ends commands whose outcome can no longer be learned, with feedback for the
+   * first one. Nothing is re-sent.
+   */
+  private cancelPending(reason: FeedbackReason): void {
+    let failed: PendingCommand | null = null
+    for (const entry of [...this.pending.values()]) {
+      clearTimeout(entry.timer)
+      this.pending.delete(entry.requestId)
+      failed ??= entry
+    }
+    if (failed) this.showFeedback(failed.actionId, reason)
+  }
+
+  private scheduleRetry(): void {
+    if (!this.started || this.retryTimer !== null) return
+    const { backoffBaseMs, backoffCapMs } = this.timings
+    const ceiling = Math.min(backoffCapMs, backoffBaseMs * 2 ** Math.min(this.failedAttempts, 16))
+    this.failedAttempts += 1
+    // Jitter only ever shortens the wait, so the cap holds with jitter included.
+    const delay = ceiling * (0.5 + 0.5 * Math.min(1, Math.max(0, this.random())))
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.connectNow()
+    }, delay)
+  }
+
+  private armSyncDeadline(): void {
+    this.syncTimer = cancel(this.syncTimer)
+    this.syncTimer = setTimeout(() => {
+      this.syncTimer = null
+      this.dropConnection()
+    }, this.timings.attemptTimeoutMs)
+  }
+
+  /**
+   * Upstream is back but the snapshot the gateway sends on recovery has not
+   * arrived. Rather than leave controls disabled for good, ask for the view
+   * once; that request is then covered by the ordinary sync deadline.
+   */
+  private armRecoveryDeadline(): void {
+    if (this.recoveryTimer !== null) return
+    this.recoveryTimer = setTimeout(() => {
+      this.recoveryTimer = null
+      if (!this.open || !this.recovering || this.awaitingSnapshot) return
+      this.stats.resyncs += 1
+      this.requestView()
+    }, this.timings.attemptTimeoutMs)
+  }
+
+  private armLiveness(): void {
+    this.livenessTimer = cancel(this.livenessTimer)
+    this.livenessTimer = setTimeout(() => {
+      this.livenessTimer = null
+      this.dropConnection()
+    }, this.timings.livenessTimeoutMs)
+  }
+
+  private send(message: ClientMessage): void {
+    try {
+      if (!this.socket) throw new Error('no socket')
+      this.socket.send(JSON.stringify(message))
+    } catch {
+      this.dropConnection()
+    }
+  }
+
+  // Inbound frames
+
+  private handleMessage(text: string): void {
+    if (!this.open) return
+    const message = parseServerMessage(text)
+    if (!message) {
+      this.drop()
+      return
+    }
+    this.lastInboundAt = this.now()
+    this.armLiveness()
+    switch (message.type) {
+      case 'snapshot':
+        this.onSnapshot(message)
+        break
+      case 'diff':
+        this.onDiff(message)
+        break
+      case 'result':
+        this.onResult(message)
+        break
+      case 'heartbeat':
+        this.onHeartbeat(message)
+        break
+    }
+  }
+
+  private onHeartbeat(message: HeartbeatMessage): void {
+    this.available = message.available
+    if (!message.available) {
+      // The epoch in hand is from before the outage. Only a newer snapshot
+      // re-enables controls, however many heartbeats report upstream back.
+      this.recovering = true
+      this.recoveryTimer = cancel(this.recoveryTimer)
+      this.cancelPending('unavailable')
+    } else if (this.recovering && !this.awaitingSnapshot) {
+      this.armRecoveryDeadline()
+    }
+    this.send(message)
+    this.publish()
+  }
+
+  private onSnapshot(message: SnapshotMessage): void {
+    // One rule covers the first snapshot and every recovery snapshot: it must
+    // answer the latest request on this connection, for the view now wanted,
+    // under an epoch newer than any accepted here. A snapshot for an earlier
+    // request (navigated away), a replay or an older epoch is only dropped: it
+    // never replaces the model, and it never triggers a resync or a reconnect.
+    if (
+      message.requestId !== this.latestRequestId ||
+      message.viewId !== this.requestedViewId ||
+      message.epoch <= this.epochFloor
+    ) {
+      this.drop()
+      return
+    }
+    this.awaitingSnapshot = false
+    this.syncTimer = cancel(this.syncTimer)
+    this.recoveryTimer = cancel(this.recoveryTimer)
+    // A snapshot taken while upstream is down is not one to send commands on.
+    this.recovering = !message.available
+    this.epochFloor = message.epoch
+    this.epoch = message.epoch
+    this.seq = 0
+    this.viewId = message.viewId
+    this.model = message.model
+    this.available = message.available
+    this.stale = false
+    this.denied = false
+    this.failedAttempts = 0
+    if (this.downSince !== null) {
+      const duration = Math.max(0, this.now() - this.downSince)
+      this.downSince = null
+      // The first connection of a page load is a load, not a reconnect.
+      if (this.generation > 1) {
+        this.stats.reconnects += 1
+        this.stats.lastReconnectMs = duration
+        this.onReconnect(duration)
+      }
+    }
+    this.publish()
+  }
+
+  private onDiff(message: DiffMessage): void {
+    if (this.awaitingSnapshot || this.epoch === null || message.epoch !== this.epoch) {
+      this.drop()
+      return
+    }
+    if (message.seq <= this.seq) {
+      this.drop()
+      return
+    }
+    if (message.seq !== this.seq + 1) {
+      this.stats.resyncs += 1
+      this.requestView()
+      return
+    }
+    const next: Model = { ...this.model, ...message.changes }
+    for (const key of message.removed) delete next[key]
+    this.model = next
+    this.seq = message.seq
+    this.publish()
+  }
+
+  private onResult(message: ResultMessage): void {
+    const entry = this.pending.get(message.requestId)
+    if (!entry) {
+      this.drop()
+      return
+    }
+    switch (message.status) {
+      case 'accepted':
+        entry.status = 'accepted'
+        break
+      case 'confirmed':
+        // A confirmation says the value was observed at some point after
+        // dispatch. It can arrive after the value was changed back elsewhere,
+        // and the gateway may have merged both changes into no diff at all. So
+        // it only ends the command: the optimistic value goes, and the latest
+        // model, which the diffs keep current, is what is shown and tapped next.
+        clearTimeout(entry.timer)
+        this.pending.delete(entry.requestId)
+        break
+      case 'rejected':
+      case 'error':
+        clearTimeout(entry.timer)
+        this.pending.delete(entry.requestId)
+        this.showFeedback(entry.actionId, message.status)
+        break
+    }
+    this.publish()
+  }
+
+  private onCommandDeadline(requestId: string): void {
+    const entry = this.pending.get(requestId)
+    if (!entry) return
+    this.pending.delete(requestId)
+    this.showFeedback(entry.actionId, 'timeout')
+    this.publish()
+  }
+
+  private showFeedback(actionId: string, reason: FeedbackReason): void {
+    this.feedbackTimer = cancel(this.feedbackTimer)
+    this.feedback = { id: ++this.feedbackId, actionId, reason }
+    this.feedbackTimer = setTimeout(() => {
+      this.feedbackTimer = null
+      this.feedback = null
+      this.publish()
+    }, this.timings.feedbackMs)
+  }
+
+  private drop(): void {
+    this.stats.dropped += 1
+    this.publish()
+  }
+
+  // Derived state
+
+  private currentPhase(): Phase {
+    if (!this.attempting) return this.started ? 'offline' : 'connecting'
+    if (!this.open) return 'connecting'
+    if (this.awaitingSnapshot || this.epoch === null) return 'syncing'
+    // Upstream is back and the snapshot that replaces the pre-outage one is due.
+    return this.recovering && this.available ? 'syncing' : 'live'
+  }
+
+  private controlsEnabled(): boolean {
+    return this.currentPhase() === 'live' && this.available && !this.stale && !this.recovering
+  }
+
+  private snapshotState(): SessionState {
+    let display = this.model
+    const pendingActions: string[] = []
+    for (const entry of this.pending.values()) {
+      pendingActions.push(entry.actionId)
+      if (display && entry.epoch === this.epoch) display = { ...display, ...entry.overlay }
+    }
+    return {
+      phase: this.currentPhase(),
+      requestedViewId: this.requestedViewId,
+      viewId: this.viewId,
+      epoch: this.epoch,
+      seq: this.seq,
+      model: this.model,
+      display,
+      available: this.available,
+      stale: this.stale,
+      denied: this.denied,
+      controlsEnabled: this.controlsEnabled(),
+      pendingActions,
+      feedback: this.feedback,
+      stats: { ...this.stats },
+    }
+  }
+
+  private publish(): void {
+    this.store.set(this.snapshotState())
+  }
+}
+
+function cancel(timer: Timer): null {
+  if (timer !== null) clearTimeout(timer)
+  return null
+}
+
+function closeQuietly(socket: Socket | null): void {
+  try {
+    socket?.close()
+  } catch {
+    // A socket that cannot close is already gone.
+  }
+}

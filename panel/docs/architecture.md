@@ -22,6 +22,14 @@ On 13 December 2026 Tom approved Everyday as the starting layout for the
 adjustable MVP, lifting the visual build hold only (OP1012 notes 11410 and
 11687, OP1033 visual reference). The feature list remains provisional pending
 OP1013 Q02.
+
+On 13 December 2026 Tom specified that the panel must use real Home Assistant
+data. The connected build (OP1119) supersedes the static trial as the pilot
+candidate. It fails closed without private configuration. The gateway uses
+existing AppDaemon outputs during migration. A test double runs only in
+isolated tests. The separate approvals for identity, installation and device
+commands still apply.
+
 The proposed fixture set is Home and room navigation, everyday controls,
 clock and weather, calendar, timers, Family Countdown, notifications, school
 lunch and schedule, and read-only security and climate status. Home uses

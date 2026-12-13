@@ -1,0 +1,230 @@
+"""Project compact panel text from the nested attributes used by the HA cards."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime, time, timedelta
+from html import unescape
+from zoneinfo import ZoneInfo
+
+KEYS: dict[str, frozenset[str]] = {
+    "countdown": frozenset({"active_countdown"}),
+    "notifications": frozenset({"notifications", "active_index"}),
+    "lunch": frozenset({"schools", "show_tomorrow_after"}),
+    "schedule": frozenset({"today", "next"}),
+}
+
+_SCHOOL_ZONE = ZoneInfo("America/New_York")
+_SUMMARY_LIMIT = 200
+_TEXT_LIMIT = 1024
+_MAX_SCHOOLS = 32
+_CUTOFF = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}")
+_UNSAFE_TEXT = re.compile(
+    r"[<>]|//|(?<!\w)/[a-z0-9]|\b(?:https?|ftp|file|javascript|vbscript|data|mailto|tel|sms|blob|about|wss?):"
+    r"|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+class _InvalidField(ValueError):
+    """An attribute used by the summary is missing, malformed or unsafe."""
+
+
+def _object(value: object) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise _InvalidField
+    return value
+
+
+def _array(value: object, limit: int) -> Sequence[object]:
+    if not isinstance(value, list) or len(value) > limit:
+        raise _InvalidField
+    return value
+
+
+def _plain(value: object, *, optional: bool = False) -> str:
+    if value is None and optional:
+        return ""
+    if not isinstance(value, str) or len(value) > _TEXT_LIMIT:
+        raise _InvalidField
+    if value and (
+        not value.isprintable()
+        or _UNSAFE_TEXT.search(value)
+        or unescape(value) != value
+    ):
+        raise _InvalidField
+    cleaned = value.strip()
+    if not cleaned and not optional:
+        raise _InvalidField
+    return cleaned
+
+
+def _countdown(attrs: Mapping[str, object]) -> str:
+    active = _object(attrs.get("active_countdown"))
+    title = _plain(active.get("title"))
+    remaining = _plain(active.get("countdown_text"))
+    return f"{title} — {remaining}"
+
+
+def _notification(attrs: Mapping[str, object]) -> str:
+    notifications = _array(attrs.get("notifications"), 128)
+    index = attrs.get("active_index")
+    if type(index) is not int or not 0 <= index < len(notifications):
+        raise _InvalidField
+    return _plain(_object(notifications[index]).get("text"))
+
+
+def _lunch_date(cutoff: object, now: datetime | None) -> date:
+    if not isinstance(cutoff, str) or len(cutoff) != 8 or not _CUTOFF.fullmatch(cutoff):
+        raise _InvalidField
+    if now is None or now.utcoffset() is None:
+        raise _InvalidField
+    local = now.astimezone(_SCHOOL_ZONE)
+    cutoff_time = time.fromisoformat(cutoff)
+    weekday = local.weekday()
+    if weekday >= 5:
+        return local.date() + timedelta(days=7 - weekday)
+    if local.time() >= cutoff_time:
+        return local.date() + timedelta(days=3 if weekday == 4 else 1)
+    return local.date()
+
+
+def _menu(school: Mapping[str, object], target: date) -> str:
+    notice = ""
+    items: Sequence[object] | None = None
+    for raw_day in _array(school.get("days"), 128):
+        day = _object(raw_day)
+        year, month, number = day.get("year"), day.get("month"), day.get("day")
+        if type(year) is not int or type(month) is not int or type(number) is not int:
+            raise _InvalidField
+        if date(year, month, number) == target:
+            if items is not None:
+                raise _InvalidField
+            items = _array(day.get("items", []), 64)
+            notice = _plain(day.get("notice"), optional=True)
+
+    options: list[str] = []
+    included: list[str] = []
+    for raw_item in items or ():
+        item = _object(raw_item)
+        role = item.get("role")
+        name = _plain(item.get("name"))
+        if role == "option":
+            options.append(name)
+        elif role == "includes":
+            included.append(name)
+        else:
+            raise _InvalidField
+    if not options:
+        return notice
+    menu = ", ".join(options)
+    if included:
+        menu += f" with {', '.join(included)}"
+    return f"{notice} — {menu}" if notice else menu
+
+
+def _lunch(
+    attrs: Mapping[str, object], selection: str | None, now: datetime | None
+) -> str:
+    if not isinstance(selection, str) or len(selection) > 2048:
+        raise _InvalidField
+    selected: set[str] = set()
+    for name in _array(json.loads(selection), _MAX_SCHOOLS):
+        cleaned = _plain(name)
+        if name != cleaned:
+            raise _InvalidField
+        selected.add(cleaned)
+    if not selected:
+        return ""
+
+    target = _lunch_date(attrs.get("show_tomorrow_after"), now)
+    parts: list[str] = []
+    seen: set[str] = set()
+    for raw_school in _array(attrs.get("schools"), _MAX_SCHOOLS):
+        school = _object(raw_school)
+        name = school.get("name")
+        if not isinstance(name, str) or len(name) > _TEXT_LIMIT:
+            raise _InvalidField
+        if name not in selected:
+            continue
+        if name in seen:
+            raise _InvalidField
+        seen.add(name)
+        menu = _menu(school, target)
+        if menu:
+            parts.append(f"{name} — {menu}")
+    return f"{target.isoformat()} · {' · '.join(parts)}" if parts else ""
+
+
+def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
+    if value is None:
+        return ""
+    row = _object(value)
+    day = row.get("day")
+    if day is not None and (type(day) is not int or not 1 <= day <= 999):
+        raise _InvalidField
+    note = _plain(row.get("note"), optional=True)
+    names: list[str] = []
+    # AppDaemon publishes class lists separately from its today/next summaries.
+    stamp = row.get("date")
+    days = _object(attrs.get("days", {}))
+    by_date = _object(days.get(stamp, {})) if isinstance(stamp, str) else {}
+    classes = by_date.get("classes") or row.get("classes") or []
+    if not classes and day is not None:
+        classes = _object(attrs.get("cycle", {})).get(str(day), [])
+    for raw_class in _array(classes, 32):
+        school_class = _object(raw_class)
+        hidden = school_class.get("hidden")
+        if hidden is True or hidden == "true":
+            continue
+        short = _plain(school_class.get("short"), optional=True)
+        names.append(short or _plain(school_class.get("course")))
+
+    raw_date = row.get("date")
+    if raw_date in (None, "") and day is None and not names:
+        return note
+    if not isinstance(raw_date, str) or len(raw_date) != 10:
+        raise _InvalidField
+    parsed_date = date.fromisoformat(raw_date)
+    if raw_date != parsed_date.isoformat():
+        raise _InvalidField
+    if day is None and not names and not note:
+        return ""
+    heading = f"{raw_date} Day {day}" if day is not None else raw_date
+    return " — ".join(part for part in (heading, ", ".join(names), note) if part)
+
+
+def summary(
+    group: str,
+    attrs: Mapping[str, object],
+    *,
+    selection: str | None = None,
+    now: datetime | None = None,
+) -> str | None:
+    """Return bounded display text for a known group with usable source attributes."""
+    keys = KEYS.get(group)
+    if keys is None or (group != "schedule" and not keys.issubset(attrs)):
+        return None
+    try:
+        match group:
+            case "countdown":
+                text = _countdown(attrs)
+            case "notifications":
+                text = _notification(attrs)
+            case "lunch":
+                text = _lunch(attrs, selection, now)
+            case "schedule":
+                rows = (
+                    _schedule_row(attrs.get("today"), attrs),
+                    _schedule_row(attrs.get("next"), attrs),
+                )
+                text = " · ".join(row for row in rows if row)
+            case _:
+                return None
+    except (ValueError, OverflowError, RecursionError):
+        return None
+    if len(text) > _SUMMARY_LIMIT:
+        return text[: _SUMMARY_LIMIT - 1].rstrip() + "…"
+    return text or None

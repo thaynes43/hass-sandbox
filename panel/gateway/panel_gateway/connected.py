@@ -1,0 +1,263 @@
+"""Connected read-only policy (OP1119): the private binding of views to HA entities.
+
+The binding is supplied at runtime from outside the repository. Its shape is exactly::
+
+    {"version": 1, "views": {"home": [item, ...], "rooms/shed": [...], ...}}
+
+with all 13 views present and non-empty, and each item exactly
+``{"id", "entity", "label", "group", "attributes"}``. The model is flat: each key
+is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
+There are no actions. Errors carry a fixed reason only, never configuration or
+state values, so nothing private reaches a log.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any
+
+from panel_gateway.policy import (
+    Attributes,
+    AttributeValue,
+    FeatureSpec,
+    Policy,
+    PolicyError,
+    Profile,
+    ViewSpec,
+)
+from panel_gateway.summaries import KEYS, summary
+from panel_gateway.upstream import attribute_value, upstream_value
+
+PROFILE_ID = "everyday"
+
+ROOM_SLUGS: tuple[str, ...] = (
+    "shed",
+    "front-yard",
+    "back-yard",
+    "driveway-garage",
+    "entrance",
+    "kitchen-dining",
+    "living-room",
+    "study-foyer",
+    "primary",
+    "cloffice",
+    "kids-bedrooms",
+    "bed-bath-beyond",
+)
+VIEW_IDS: tuple[str, ...] = ("home", *(f"rooms/{slug}" for slug in ROOM_SLUGS))
+
+HOME_GROUPS = frozenset(
+    {
+        "weather",
+        "music",
+        "notifications",
+        "garage",
+        "locks",
+        "cameras",
+        "climate",
+        "countdown",
+        "timers",
+        "lunch",
+        "schedule",
+        "board",
+        "calendar",
+        "movies",
+        "photos",
+        "health",
+    }
+)
+ROOM_GROUPS = frozenset({"lights", "switches", "climate", "sensors", "covers", "media", "doors", "fans", "scenes"})
+ATTRIBUTE_KEYS = frozenset(
+    {
+        "unit_of_measurement",
+        "temperature",
+        "current_temperature",
+        "current_humidity",
+        "humidity",
+        "brightness",
+        "percentage",
+        "current_position",
+        "media_title",
+        "media_artist",
+        "volume_level",
+        "message",
+        "start_time",
+        "end_time",
+        "remaining",
+        "finishes_at",
+        "duration",
+        "device_class",
+        "hvac_action",
+    }
+)
+
+MAX_ITEMS_PER_VIEW = 128
+MAX_LABEL_LEN = 80
+MAX_ENTITY_LEN = 255
+_ITEM_KEYS = frozenset({"id", "entity", "label", "group", "attributes"})
+_FEATURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+# Home Assistant's own entity ID rule: lowercase domain and object ID, no leading,
+# trailing or doubled underscores.
+_ENTITY_ID = re.compile(r"^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$")
+_NO_STATE = frozenset({"unavailable", "unknown"})
+_HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
+_BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+
+
+@dataclass(frozen=True)
+class ConnectedFeature(FeatureSpec):
+    """One read-only display item: one HA entity, its label, group and attribute keys."""
+
+    entity: str = ""
+    label: str = ""
+    group: str = ""
+    kind: str = ""
+    selection: str | None = None
+    season: str | None = None
+    summary_source: bool = False
+
+    def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
+        if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
+            return None  # Gate and selection are inputs, never display items.
+        state = states.get(self.entity)
+        attrs: dict[str, AttributeValue] = {}
+        if not isinstance(state, str) or state in _NO_STATE:
+            state = None  # unavailable or loading is never rendered as a reading
+        if state is not None:
+            reported = (attributes or {}).get(self.entity, {})
+            for key in sorted(self.attributes & ATTRIBUTE_KEYS):
+                if key in reported:
+                    value = attribute_value(reported[key])
+                    if value is not None:
+                        attrs[key] = value
+            if self.summary_source:
+                # School visibility and selection are existing HA inputs, never inferred from a name.
+                selected = states.get(self.selection) if self.selection else None
+                if self.group in ("lunch", "schedule") and (not self.season or states.get(self.season) != "on"):
+                    state = None
+                    attrs.clear()
+                elif state not in ("error", "failed", "stale"):
+                    text = summary(self.group, reported, selection=selected, now=datetime.now(UTC))
+                    if text:
+                        state = text
+                    elif self.group in ("lunch", "schedule"):
+                        state = None
+                        attrs.clear()
+        return {"label": self.label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
+
+
+def _no_project(states: Mapping[str, str]) -> None:
+    return None  # ConnectedFeature.value replaces the generic projection
+
+
+def _valid_label(label: object) -> bool:
+    if not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_LEN:
+        return False
+    if _HTML_OR_URL.search(label):
+        return False
+    for ch in label:
+        if unicodedata.category(ch) in ("Cc", "Cs", "Co", "Cn", "Zl", "Zp") or ch in _BIDI_CONTROLS:
+            return False
+    return True
+
+
+def _feature(view_id: str, item: object) -> ConnectedFeature:
+    if not isinstance(item, dict) or set(item) != _ITEM_KEYS:
+        raise PolicyError("item_shape")
+    feature_id, entity, label, group, attributes = (item[k] for k in ("id", "entity", "label", "group", "attributes"))
+    if not isinstance(feature_id, str) or not _FEATURE_ID.match(feature_id):
+        raise PolicyError("item_id")
+    if not isinstance(entity, str) or len(entity) > MAX_ENTITY_LEN or not _ENTITY_ID.match(entity):
+        raise PolicyError("item_entity")
+    if not _valid_label(label) or label == entity:
+        raise PolicyError("item_label")
+    groups = HOME_GROUPS if view_id == "home" else ROOM_GROUPS
+    if not isinstance(group, str) or group not in groups:
+        raise PolicyError("item_group")
+    if (
+        not isinstance(attributes, list)
+        or not all(isinstance(a, str) and a in ATTRIBUTE_KEYS for a in attributes)
+        or len(set(attributes)) != len(attributes)
+    ):
+        raise PolicyError("item_attributes")
+    return ConnectedFeature(
+        key=feature_id,
+        entities=frozenset({entity}),
+        project=_no_project,
+        attributes=frozenset(attributes),
+        entity=entity,
+        label=label,
+        group=group,
+        kind=entity.split(".", 1)[0],
+    )
+
+
+def load_policy(data: object) -> Policy:
+    """Validate the private binding and build the read-only policy; reject anything else."""
+    if not isinstance(data, dict) or set(data) != {"version", "views"}:
+        raise PolicyError("policy_shape")
+    version = data["version"]
+    if type(version) is not int or version != 1:
+        raise PolicyError("policy_version")
+    views_data = data["views"]
+    if not isinstance(views_data, dict) or set(views_data) != set(VIEW_IDS):
+        raise PolicyError("policy_views")
+    features: dict[str, ConnectedFeature] = {}
+    views: dict[str, ViewSpec] = {}
+    for view_id in VIEW_IDS:
+        items = views_data[view_id]
+        if not isinstance(items, list) or not items or len(items) > MAX_ITEMS_PER_VIEW:
+            raise PolicyError("view_items")
+        keys: list[str] = []
+        declared = [_feature(view_id, item) for item in items]
+        selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
+        seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
+        for feature in declared:
+            if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
+                selection = selectors[0] if len(selectors) == 1 and feature.group == "lunch" else None
+                season = seasons[0] if len(seasons) == 1 and feature.group in ("lunch", "schedule") else None
+                feature = replace(
+                    feature, summary_source=True, selection=selection, season=season,
+                    attributes=feature.attributes | KEYS[feature.group] | ({"days", "cycle"} if feature.group == "schedule" else set()),
+                )
+            if feature.key in features:
+                raise PolicyError("duplicate_id")
+            features[feature.key] = feature
+            keys.append(feature.key)
+        views[view_id] = ViewSpec(view_id, tuple(keys))
+    private_inputs = {
+        f.entity for f in features.values()
+        if f.group == "lunch" and f.kind in ("input_text", "binary_sensor")
+    }
+    if any(f.entity in private_inputs and f.group != "lunch" for f in features.values()):
+        raise PolicyError("private_input")
+    entity_ids = {f.entity for f in features.values()}
+    if any(f.label in entity_ids for f in features.values()):
+        raise PolicyError("item_label")
+    profiles = {PROFILE_ID: Profile(PROFILE_ID, frozenset(views))}
+    return Policy(features=features, views=views, profiles=profiles)
+
+
+def project_view(
+    policy: Policy,
+    view_id: str,
+    states: Mapping[str, str],
+    attributes: Mapping[str, Mapping[str, object]],
+) -> dict[str, Any]:
+    """The view's flat model from HA states and attributes, exactly as the gateway sends it.
+
+    School guard inputs stay on the server. A missing, unavailable or unknown entity has
+    ``state: None`` and no attributes. Only the feature's allowlisted attribute keys
+    with bounded scalar values appear.
+    """
+    if view_id not in policy.views:
+        raise PolicyError("unknown_view")
+    clean: dict[str, dict[str, object]] = {}
+    for entity, allowed in policy.entity_attributes.items():
+        data = attributes.get(entity, {})
+        clean[entity] = {k: v for k in allowed if k in data and (v := upstream_value(k, data[k])) is not None}
+    return policy.project(view_id, states, clean)
