@@ -1,0 +1,566 @@
+"""Gateway core: admission, per-display sessions, epochs, commands and telemetry."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import itertools
+import json
+import logging
+import random
+from collections import OrderedDict
+from dataclasses import dataclass
+from typing import Any
+
+from starlette.websockets import WebSocket
+
+from panel_gateway import protocol as p
+from panel_gateway.clock import Clock, MonotonicClock, wait_for
+from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
+from panel_gateway.policy import ActionSpec, PolicyError, Profile
+from panel_gateway.transport import Transport
+from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
+
+log = logging.getLogger("panel_gateway")
+
+SESSION_COOKIE = "panel_session"
+_MAX_TOKEN_LEN = 256
+
+
+class TokenBucket:
+    def __init__(self, clock: Clock, burst: int, per_second: float) -> None:
+        self._clock = clock
+        self._burst = float(burst)
+        self._rate = per_second
+        self._tokens = float(burst)
+        self._at = clock.now()
+
+    def take(self) -> bool:
+        now = self._clock.now()
+        self._tokens = min(self._burst, self._tokens + (now - self._at) * self._rate)
+        self._at = now
+        if self._tokens >= 1.0:
+            self._tokens -= 1.0
+            return True
+        return False
+
+
+@dataclass
+class _Queued:
+    request_id: str
+    epoch: int
+    generation: int
+    action: ActionSpec
+    args: Any
+
+
+class Gateway:
+    def __init__(
+        self,
+        config: GatewayConfig,
+        transport: Transport,
+        clock: Clock | None = None,
+        rng: random.Random | None = None,
+    ) -> None:
+        self.config = config
+        self.clock: Clock = clock or MonotonicClock()
+        self.upstream = Upstream(
+            transport=transport,
+            url=config.ha_url,
+            token=config.ha_token,
+            entity_ids=config.policy.entity_ids,  # allowlist; the live scope follows active views
+            allowed_calls=config.policy.allowed_calls,
+            attribute_keys=config.policy.entity_attributes,
+            clock=self.clock,
+            rng=rng or random.Random(),  # jitter only, not security
+            limits=config.limits,
+        )
+        self._epochs = itertools.count(1)
+        self._sessions: set[Session] = set()
+        self._seen: dict[str, OrderedDict[str, None]] = {}
+        self.denials: dict[str, int] = {}
+        self.telemetry: dict[str, dict[str, float]] = {
+            name: {"count": 0, "sum": 0.0, "max": 0.0} for name in p.TELEMETRY_FIELDS
+        }
+
+    async def start(self) -> None:
+        await self.upstream.start()
+
+    async def stop(self) -> None:
+        await self.upstream.stop()
+
+    @property
+    def session_count(self) -> int:
+        return len(self._sessions)
+
+    def scope(self) -> frozenset[str]:
+        """Entities the authorised, active views of connected displays need right now."""
+        policy = self.config.policy
+        return frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
+
+    async def refresh_scope(self) -> None:
+        await self.upstream.set_scope(self.scope())
+
+    def next_epoch(self) -> int:
+        return next(self._epochs)
+
+    def deny(self, reason: str, display: str = "-") -> None:
+        self.denials[reason] = self.denials.get(reason, 0) + 1
+        log.warning("deny reason=%s display=%s", reason, display)
+
+    def first_use(self, display_id: str, request_id: str) -> bool:
+        """Record a command request ID for this display; False if it was already used."""
+        seen = self._seen.setdefault(display_id, OrderedDict())
+        if request_id in seen:
+            return False
+        seen[request_id] = None
+        while len(seen) > self.config.limits.dedup_per_display:
+            seen.popitem(last=False)
+        return True
+
+    def record_telemetry(self, metrics: dict[str, float]) -> None:
+        for name, value in metrics.items():
+            agg = self.telemetry[name]
+            agg["count"] += 1
+            agg["sum"] += value
+            agg["max"] = max(agg["max"], value)
+
+    def health(self) -> tuple[int, dict[str, str]]:
+        if self.upstream.available:
+            return 200, {"status": "ok", "upstream": "available"}
+        return 503, {"status": "degraded", "upstream": "unavailable"}
+
+    def metrics(self) -> dict[str, Any]:
+        return {
+            "sessions": len(self._sessions),
+            "upstreamAvailable": self.upstream.available,
+            "upstreamReconnects": self.upstream.reconnects,
+            "upstreamFailedAttempts": self.upstream.failed_attempts,
+            "denials": dict(self.denials),
+            "telemetry": {k: dict(v) for k, v in self.telemetry.items()},
+        }
+
+    async def handle(self, ws: WebSocket) -> None:
+        admitted = self._admit(ws)
+        if isinstance(admitted, int):
+            return await ws.close(code=admitted)  # before accept: the handshake is refused
+        identity, profile = admitted
+        await ws.accept()
+        session = Session(self, ws, identity, profile)
+        self._sessions.add(session)
+        self.upstream.add_listener(session)
+        try:
+            await session.run()
+        finally:
+            self.upstream.remove_listener(session)
+            self._sessions.discard(session)
+            with contextlib.suppress(Exception):
+                await self.refresh_scope()  # release this display's scope
+
+    def _admit(self, ws: WebSocket) -> tuple[DisplayIdentity, Profile] | int:
+        origin = ws.headers.get("origin")
+        if origin is None or origin not in self.config.allowed_origins:
+            self.deny("origin")
+            return p.CLOSE_FORBIDDEN
+        token = ws.cookies.get(SESSION_COOKIE)
+        identity = None
+        if token and len(token) <= _MAX_TOKEN_LEN:
+            identity = self.config.displays.get(token_digest(token))
+        if identity is None:
+            self.deny("identity")
+            return p.CLOSE_UNAUTHENTICATED
+        profile = self.config.policy.profiles.get(identity.profile_id)
+        if profile is None:
+            self.deny("profile", identity.display_id)
+            return p.CLOSE_FORBIDDEN
+        limits = self.config.limits
+        same = sum(1 for s in self._sessions if s.identity.display_id == identity.display_id)
+        if len(self._sessions) >= limits.max_sessions or same >= limits.max_sessions_per_display:
+            self.deny("session_limit", identity.display_id)
+            return p.CLOSE_BUSY
+        return identity, profile
+
+
+class Session:
+    """One authenticated display connection."""
+
+    def __init__(self, gw: Gateway, ws: WebSocket, identity: DisplayIdentity, profile: Profile) -> None:
+        self.gw = gw
+        self.ws = ws
+        self.identity = identity
+        self.profile = profile
+        limits = gw.config.limits
+        self.limits = limits
+        self.view_id: str | None = None
+        self.request_id: str | None = None
+        self.epoch: int | None = None
+        self.generation: int | None = None  # upstream generation the current snapshot came from
+        self.ready = False  # the current snapshot was taken with this view's scope initialised
+        self.seq = 0
+        self.model: dict[str, Any] = {}
+        self._send_lock = asyncio.Lock()
+        self._done = asyncio.Event()
+        self._closed = False
+        self._wake = asyncio.Event()
+        self._availability_changed = False
+        self._state_changed = asyncio.Event()
+        self._probes: OrderedDict[str, None] = OrderedDict()
+        self._probe_ids = itertools.count(1)
+        self._last_echo = gw.clock.now()
+        self._last_telemetry: float | None = None
+        self._inbound = TokenBucket(gw.clock, limits.inbound_burst, limits.inbound_per_second)
+        self._commands = TokenBucket(gw.clock, limits.command_burst, limits.command_per_second)
+        self._queue: asyncio.Queue[_Queued] = asyncio.Queue(maxsize=limits.command_queue)
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    # -- upstream callbacks (synchronous) --------------------------------------------
+
+    def upstream_changed(self) -> None:
+        self._state_changed.set()
+        self._state_changed = asyncio.Event()
+        self._wake.set()
+
+    def upstream_availability(self, available: bool) -> None:
+        self._availability_changed = True
+        self.upstream_changed()
+
+    # -- lifecycle -------------------------------------------------------------------
+
+    def _spawn(self, coro: Any) -> None:
+        task: asyncio.Task[None] = asyncio.ensure_future(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def run(self) -> None:
+        reader = asyncio.ensure_future(self._reader())
+        done_wait = asyncio.ensure_future(self._done.wait())
+        try:
+            await asyncio.wait({reader, done_wait}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            self._closed = True
+            for task in [reader, done_wait, *self._tasks]:
+                task.cancel()
+            for task in [reader, done_wait, *list(self._tasks)]:
+                with contextlib.suppress(BaseException):
+                    await task
+
+    async def close(self, code: int) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        with contextlib.suppress(Exception):
+            await self.ws.close(code=code)
+        self._done.set()
+
+    async def _send(self, msg: dict[str, Any]) -> None:
+        if self._closed:
+            return
+        try:
+            await self.ws.send_text(json.dumps(msg, separators=(",", ":")))
+        except Exception:  # noqa: BLE001 - peer gone
+            self._closed = True
+            self._done.set()
+
+    def deny(self, reason: str) -> None:
+        self.gw.deny(reason, self.identity.display_id)
+
+    # -- inbound ---------------------------------------------------------------------
+
+    async def _receive_text(self) -> str | None:
+        msg = await self.ws.receive()
+        if msg["type"] == "websocket.disconnect":
+            return None
+        text = msg.get("text")
+        if text is None:
+            raise p.ProtocolError("binary")
+        assert isinstance(text, str)
+        return text
+
+    async def _reader(self) -> None:
+        try:
+            try:
+                first = await wait_for(self.gw.clock, self._receive_text(), self.limits.hello_timeout)
+            except TimeoutError:
+                self.deny("hello_timeout")
+                return await self.close(p.CLOSE_TIMEOUT)
+            if first is None:
+                return
+            hello = p.parse(first, self.limits.max_message_bytes)
+            if not isinstance(hello, p.Hello):
+                raise p.ProtocolError("hello_required")
+            if not self._view_allowed(hello.view_id):
+                self.deny("view_not_allowed")
+                return await self.close(p.CLOSE_FORBIDDEN)
+            await self._activate(hello.view_id, hello.request_id)
+            self._spawn(self._heartbeat())
+            self._spawn(self._pump())
+            self._spawn(self._dispatcher())
+            while not self._closed:
+                text = await self._receive_text()
+                if text is None:
+                    return
+                if not self._inbound.take():
+                    self.deny("rate")
+                    return await self.close(p.CLOSE_RATE)
+                try:
+                    await self._handle(text)
+                except p.ProtocolError as exc:
+                    if exc.request_id is None:
+                        raise
+                    # A malformed command with a valid request ID is answered, not fatal.
+                    self.deny(f"command_{exc.reason}")
+                    await self._send(p.result(exc.request_id, "rejected"))
+        except p.ProtocolError as exc:
+            self.deny(exc.reason)
+            await self.close(exc.code)
+        finally:
+            self._done.set()
+
+    async def _handle(self, text: str) -> None:
+        try:
+            msg = p.parse(text, self.limits.max_message_bytes)
+        except p.TelemetryError as exc:
+            self.deny(exc.reason)
+            return
+        if isinstance(msg, p.View):
+            if not self._view_allowed(msg.view_id):
+                self.deny("view_not_allowed")
+                return await self.close(p.CLOSE_FORBIDDEN)
+            await self._activate(msg.view_id, msg.request_id)
+        elif isinstance(msg, p.HeartbeatEcho):
+            if msg.probe_id in self._probes:
+                self._probes.pop(msg.probe_id)
+                self._last_echo = self.gw.clock.now()
+        elif isinstance(msg, p.Command):
+            await self._command(msg)
+        elif isinstance(msg, p.Telemetry):
+            now = self.gw.clock.now()
+            if self._last_telemetry is not None and now - self._last_telemetry < self.limits.telemetry_min_interval:
+                self.deny("telemetry_rate")
+                return
+            self._last_telemetry = now
+            self.gw.record_telemetry(msg.metrics)
+        else:
+            raise p.ProtocolError("unexpected_hello")
+
+    def _scope_ready(self) -> bool:
+        """HA has sent the first event for every entity the current view reads, on this connection."""
+        assert self.view_id is not None
+        return self.gw.upstream.scope_ready(self.gw.config.policy.view_entities(self.view_id))
+
+    def _view_allowed(self, view_id: str) -> bool:
+        return p.valid_view_id(view_id) and view_id in self.gw.config.policy.views and view_id in self.profile.views
+
+    # -- state stream ----------------------------------------------------------------
+
+    async def _activate(self, view_id: str, request_id: str) -> None:
+        async with self._send_lock:
+            self.view_id = view_id
+            self.request_id = request_id
+            self.epoch = None  # no command is valid while the scope moves
+            await self.gw.refresh_scope()
+            await self._snapshot()
+
+    async def _snapshot(self) -> None:
+        """Send a snapshot of the current view under a new epoch. Caller holds the send lock.
+
+        It reports ``available`` only once HA has initialised this view's scope; until
+        then commands under its epoch are refused and a fresh snapshot follows when ready.
+        """
+        assert self.view_id is not None and self.request_id is not None
+        upstream = self.gw.upstream
+        self.epoch = self.gw.next_epoch()
+        self.generation = upstream.generation
+        self.ready = self._scope_ready()
+        self.seq = 0
+        self.model = self.gw.config.policy.project(self.view_id, upstream.states, upstream.attributes)
+        await self._send(
+            p.snapshot(
+                self.request_id,
+                self.view_id,
+                self.epoch,
+                self.ready,
+                self.model,
+            )
+        )
+
+    async def _resync_if_new_generation(self) -> bool:
+        """Publish a readiness change with a fresh snapshot.
+
+        A pre-restart or not-yet-initialised snapshot is replaced once the view's scope
+        is ready. A ready snapshot whose scope stops being initialised while HA stays
+        available is replaced by an ``available:false`` one, so readiness is never
+        advertised for an uninitialised subscription. During an outage the heartbeat
+        reports it and the next generation resyncs.
+        """
+        async with self._send_lock:
+            if self.view_id is None:
+                return False
+            if not self._scope_ready():
+                if not (self.ready and self.gw.upstream.available):
+                    return False
+            elif self.ready and self.generation == self.gw.upstream.generation:
+                return False
+            await self._snapshot()
+            return True
+
+    async def _emit_diff(self) -> None:
+        async with self._send_lock:
+            if self.view_id is None or self.epoch is None or not self.ready:
+                return  # never diff onto a snapshot taken before the scope was initialised
+            if self.generation != self.gw.upstream.generation or not self._scope_ready():
+                return  # nor from a cache this snapshot's scope and generation do not cover
+            new = self.gw.config.policy.project(self.view_id, self.gw.upstream.states, self.gw.upstream.attributes)
+            changes = {k: v for k, v in new.items() if self.model.get(k) != v or k not in self.model}
+            removed = sorted(k for k in self.model if k not in new)
+            if not changes and not removed:
+                return
+            self.model = new
+            self.seq += 1
+            await self._send(p.diff(self.epoch, self.seq, changes, removed))
+
+    async def _pump(self) -> None:
+        while not self._closed:
+            await self._wake.wait()
+            self._wake.clear()
+            if self._availability_changed:
+                self._availability_changed = False
+                await self._probe()
+            if not await self._resync_if_new_generation():
+                await self._emit_diff()
+
+    async def _probe(self) -> None:
+        probe_id = f"hb-{next(self._probe_ids)}"
+        self._probes[probe_id] = None
+        while len(self._probes) > 8:
+            self._probes.popitem(last=False)
+        await self._send(p.heartbeat(probe_id, self.gw.upstream.available))
+
+    async def _heartbeat(self) -> None:
+        clock = self.gw.clock
+        while not self._closed:
+            await clock.sleep(self.limits.heartbeat_interval)
+            if clock.now() - self._last_echo >= self.limits.heartbeat_timeout:
+                self.deny("heartbeat_timeout")
+                return await self.close(p.CLOSE_TIMEOUT)
+            await self._probe()
+
+    # -- commands --------------------------------------------------------------------
+
+    async def _command(self, cmd: p.Command) -> None:
+        reason, status = self._check_command(cmd)
+        if reason is not None:
+            self.deny(reason)
+            return await self._send(p.result(cmd.request_id, status))
+        action = self.gw.config.policy.actions[cmd.action_id]
+        assert self.generation is not None
+        try:
+            self._queue.put_nowait(_Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args))
+        except asyncio.QueueFull:
+            self.deny("command_queue_full")
+            await self._send(p.result(cmd.request_id, "rejected"))
+
+    def _check_command(self, cmd: p.Command) -> tuple[str | None, str]:
+        if not self.gw.first_use(self.identity.display_id, cmd.request_id):
+            return "duplicate_request", "rejected"
+        if not self._commands.take():
+            return "command_rate", "rejected"
+        if cmd.epoch != self.epoch:
+            return "stale_epoch", "rejected"
+        action = self.gw.config.policy.actions.get(cmd.action_id)
+        if action is None or cmd.action_id not in self.profile.actions:
+            return "action_not_allowed", "rejected"
+        assert self.view_id is not None
+        if action.feature not in self.gw.config.policy.views[self.view_id].features:
+            return "action_not_in_view", "rejected"
+        try:
+            action.validate_args(cmd.args)
+            call = action.service_call(cmd.args)
+        except PolicyError as exc:
+            return str(exc), "rejected"
+        if not self.gw.upstream.available:
+            return "upstream_unavailable", "error"
+        if self.generation != self.gw.upstream.generation:
+            return (
+                "stale_generation",
+                "rejected",
+            )  # snapshot predates the current HA connection
+        if not self.ready or not self._scope_ready():
+            return "scope_not_ready", "error"  # HA has not sent this view's first event yet
+        if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id):
+            return "target_unavailable", "rejected"  # never shown as controllable, or HA lacks it
+        return None, "accepted"
+
+    async def _dispatcher(self) -> None:
+        while not self._closed:
+            item = await self._queue.get()
+            try:
+                await self._dispatch(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one command never ends the session
+                log.info(
+                    "command error kind=%s display=%s",
+                    type(exc).__name__,
+                    self.identity.display_id,
+                )
+                await self._send(p.result(item.request_id, "error"))
+
+    async def _dispatch(self, item: _Queued) -> None:
+        # Re-check policy and connection state at dispatch, before any service call.
+        if self._closed:
+            return
+        if item.epoch != self.epoch:
+            self.deny("stale_epoch_at_dispatch")
+            return await self._send(p.result(item.request_id, "rejected"))
+        if item.action.action_id not in self.profile.actions:
+            self.deny("action_not_allowed")
+            return await self._send(p.result(item.request_id, "rejected"))
+        if not self.gw.upstream.available:
+            self.deny("upstream_unavailable")
+            return await self._send(p.result(item.request_id, "error"))
+        if item.generation != self.gw.upstream.generation or item.generation != self.generation:
+            self.deny("stale_generation_at_dispatch")
+            return await self._send(p.result(item.request_id, "rejected"))
+        if not self._scope_ready():
+            self.deny("scope_not_ready_at_dispatch")
+            return await self._send(p.result(item.request_id, "error"))
+        try:
+            call = item.action.service_call(item.args)
+            if not self.gw.upstream.controllable(call.entity_id):
+                self.deny("target_unavailable_at_dispatch")
+                return await self._send(p.result(item.request_id, "rejected"))
+            dispatch = await self.gw.upstream.call_service(call, item.generation)
+        except PolicyError as exc:
+            self.deny(str(exc))
+            return await self._send(p.result(item.request_id, "rejected"))
+        except UpstreamError as exc:
+            log.info("command error kind=%s display=%s", exc, self.identity.display_id)
+            return await self._send(p.result(item.request_id, "error"))
+        await self._send(p.result(item.request_id, "accepted"))
+        self._spawn(self._confirm(item, call.entity_id, dispatch))
+
+    async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
+        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
+        clock = self.gw.clock
+        upstream = self.gw.upstream
+        feature = self.gw.config.policy.features[item.action.feature]
+        deadline = clock.now() + self.limits.confirm_timeout
+        while not self._closed:
+            if upstream.generation != dispatch.generation:
+                break  # HA reconnected: nothing on the new connection proves this command
+            for states in upstream.correlated_states(entity_id, dispatch):
+                # Judge the states HA held at this observation, never a mix with the cache now.
+                if item.action.confirm(item.args, feature.value(states)):
+                    return await self._send(p.result(item.request_id, "confirmed"))
+            remaining = deadline - clock.now()
+            if remaining <= 0:
+                break
+            changed = self._state_changed
+            with contextlib.suppress(TimeoutError):
+                await wait_for(clock, changed.wait(), remaining)
+        log.info(
+            "command error kind=confirmation_timeout display=%s",
+            self.identity.display_id,
+        )
+        await self._send(p.result(item.request_id, "error"))
