@@ -255,7 +255,7 @@ export class PanelSession {
     this.publish()
 
     const current = () => generation === this.generation && this.attempting
-    let socket: Socket | null = null
+    let socket: Socket
     try {
       socket = this.connect({
         onOpen: () => current() && this.handleOpen(),

@@ -79,7 +79,7 @@ export class VersionWatcher {
   }
 
   private async poll(): Promise<void> {
-    let version: string | null = null
+    let version: string | null
     try {
       version = await this.options.fetchVersion()
     } catch {

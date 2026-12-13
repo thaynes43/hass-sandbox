@@ -1,0 +1,290 @@
+/*
+ * Material 3 role tokens and the Everyday feel from the Panel 2.1 design study
+ * (OP1033). Flat fills only: no shadow, blur, filter or translucency, and the
+ * only transitions are the press scale and the switch thumb.
+ */
+:root {
+  color-scheme: light dark;
+  --canvas: #eff1eb;
+  --surface: #ffffff;
+  --high: #e4eae4;
+  --ink: #192d29;
+  --muted: #4f635f;
+  --line: #d5dfd9;
+  --primary: #006958;
+  --on-primary: #ffffff;
+  --selected: #bcefe0;
+  --on-selected: #004d40;
+  --attention: #ffda93;
+  --on-attention: #593300;
+  --error: #ffdad6;
+  --on-error: #861c19;
+  --font: Roboto, Arial, system-ui, sans-serif;
+  --display: 600 76px/84px var(--font);
+  --headline: 600 48px/56px var(--font);
+  --title: 600 26px/32px var(--font);
+  --body: 400 22px/28px var(--font);
+  --label: 600 20px/24px var(--font);
+  --control: 16px;
+  --card: 28px;
+  --pill: 999px;
+  --tap: 64px;
+  --press: 90ms;
+  --slide: 140ms;
+  --gap: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #101817;
+    --surface: #1c2726;
+    --high: #2c3a38;
+    --ink: #ecf2ed;
+    --muted: #b4c5bf;
+    --line: #40504c;
+    --primary: #81d9c3;
+    --on-primary: #00382e;
+    --selected: #174d42;
+    --on-selected: #aff5df;
+    --attention: #7b4709;
+    --on-attention: #ffe6be;
+    --error: #652929;
+    --on-error: #ffdad6;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+  font: var(--body);
+  font-variant-numeric: tabular-nums;
+}
+
+h1,
+h2,
+p,
+dl,
+dd {
+  margin: 0;
+}
+
+h1 {
+  font: var(--headline);
+  letter-spacing: -1.5px;
+}
+
+h2,
+.title {
+  font: var(--title);
+  letter-spacing: -0.5px;
+}
+
+.label {
+  font: var(--label);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+
+button {
+  margin: 0;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  min-height: var(--tap);
+  min-width: var(--tap);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--press) ease-out;
+}
+
+button:active:enabled {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: -5px;
+}
+
+.frame {
+  display: grid;
+  grid-template-rows: 88px minmax(0, 1fr) 120px;
+  gap: 16px;
+  height: 100%;
+  padding: 24px 32px;
+}
+
+main {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.line,
+.switch,
+.banner,
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.line,
+.switch {
+  justify-content: space-between;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--gap);
+  align-items: start;
+}
+
+.clock {
+  font: var(--display);
+  letter-spacing: -4px;
+  margin-right: 12px;
+}
+
+.card {
+  padding: 24px;
+  background: var(--surface);
+  border-radius: var(--card);
+  min-width: 0;
+  min-height: 136px;
+}
+
+.tile,
+.switch {
+  width: 100%;
+}
+
+.banner {
+  min-height: var(--tap);
+  padding: 16px 20px;
+  border-radius: var(--control);
+  font: var(--label);
+}
+
+.chip {
+  justify-content: center;
+  min-height: var(--tap);
+  padding: 0 20px;
+  border-radius: var(--pill);
+  background: var(--high);
+  font: var(--label);
+  white-space: nowrap;
+}
+
+.warn {
+  background: var(--attention);
+  color: var(--on-attention);
+}
+
+.fail {
+  background: var(--error);
+  color: var(--on-error);
+}
+
+.track {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: 78px;
+  height: 44px;
+  padding: 6px;
+  background: var(--muted);
+  border-radius: var(--pill);
+}
+
+.track::before {
+  content: '';
+  width: 32px;
+  height: 32px;
+  background: var(--surface);
+  border-radius: 50%;
+  transition: transform var(--slide) ease;
+}
+
+[aria-checked='true'] .track {
+  background: var(--primary);
+}
+
+[aria-checked='true'] .track::before {
+  transform: translateX(34px);
+  background: var(--on-primary);
+}
+
+.switch:disabled .track {
+  background: var(--line);
+}
+
+.rail {
+  display: flex;
+  gap: var(--gap);
+  padding: 12px;
+  background: var(--high);
+  border-radius: var(--card);
+}
+
+.rail a {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: var(--tap);
+  border-radius: var(--control);
+}
+
+.rail a[aria-current] {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 24px;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .track::before {
+    transition: none;
+  }
+}
