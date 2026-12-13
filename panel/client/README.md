@@ -1,36 +1,93 @@
-# Panel client shell (OP1025)
+# Panel client (OP1025, OP1119, OP1121)
 
-Svelte 5, strict TypeScript and Vite, built for `chrome134`. The shell owns
-routing, connection state, command feedback, layout order, version reload and
-telemetry. It follows the [architecture decision](../docs/architecture.md).
-Everything shown at this stage is synthetic fixture content.
+Svelte 5, strict TypeScript and Vite, built for `chrome134`. It follows the
+[architecture decision](../docs/architecture.md). The client is read-only and
+has one data source: the gateway on the origin that served the page. It shows
+the gateway's view model and nothing else. There is no built-in content, no
+stand-in data source and no fallback: a view with no data says that it is
+connecting, offline or not signed in.
 
 ## Layout of the code
 
 | Path | Holds |
 | --- | --- |
-| `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `fixture-gateway`, `ws-transport`, `layout`, `modules`, `router`, `telemetry`, `version`, `store`. |
-| `src/shell/` | Browser wiring (`runtime.ts`), the module registry and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
-| `src/views/` | Fixture views for Home, rooms, feature routes and diagnostics. |
-| `src/styles/app.css` | Material 3 role tokens and the Everyday feel from the Panel 2.1 study. |
-| `src/lib/ui/` | Reserved for the component story (OP1026). The shell does not write there. |
+| `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `modules`, `router`, `telemetry`, `version`, `store`. |
+| `src/shell/` | Browser wiring (`runtime.ts`), the module registry, the icon set and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
+| `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane and diagnostics. |
+| `src/styles/app.css` | Material 3 role tokens and the Everyday layout from the Panel 2.1 study, light and dark. |
+| `tests/` | Unit tests. `tests/fixture-gateway.ts` is the in-memory fixture of the wire protocol. It exists only for tests and is not part of any build. |
 
 Routes are hash routes, so any static host can serve the build: `#/` Home,
-`#/rooms`, `#/rooms/kitchen`, `#/features/calendar`, `#/features/timers` and
-`#/diagnostics`. Route, slot and feature IDs are stable and independent of
-labels and filenames. Home renders `EVERYDAY_LAYOUT` in this display's saved
-order. Slot order is the only thing the client stores (`localStorage`,
-key `panel.layout.<display>.<layout>`).
+`#/rooms/<slug>` for each of the twelve rooms, and `#/diagnostics`. Anything
+else lands on Home.
+
+## Views and the view model
+
+The gateway view IDs are exactly `home` and `rooms/<slug>`, with the slugs
+`shed`, `front-yard`, `back-yard`, `driveway-garage`, `entrance`,
+`kitchen-dining`, `living-room`, `study-foyer`, `primary`, `cloffice`,
+`kids-bedrooms` and `bed-bath-beyond`. Home and each room are separate views:
+navigation sends `view` and the room shows only once its own snapshot lands.
+
+A view's model is flat. Each top-level key is an opaque ID matching
+`^[a-z][a-z0-9_]{0,39}$` and each value is
+`{label, group, kind, state, attributes}`. `src/core/view-model.ts` checks
+every entry field by field. On Home `group` must be one of the sixteen Home
+groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
+`media`, `doors`, `fans`, `scenes`. Only the nineteen allowlisted attribute keys
+with string, finite number or boolean values are kept. An entry that fails a
+check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
+never replaced by a default. Entries are shown in key order.
+
+`describe` turns an entry into words from its own `state` and `attributes`
+only, plus the local clock for times. `state: null`, `unavailable` and
+`unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
+"Closed" or "Clear". An attribute that was not sent is not shown. A running
+timer counts down from the `finishes_at` the gateway sent; the clock then moves
+once a second, and otherwise once a minute.
+
+**Home** is the Everyday layout: a wide area of nine places, a lane that keeps
+its place (Timers, Lunch, Schedule) and a free lane of four. Each of the
+sixteen groups is one card that lists as many lines as fit and then says how
+many more there are. A tap opens the group's detail sheet in the same area,
+with every entry, every attribute sent and a Back button. **Arrange** swaps two
+movable cards between places (tap one, then the other). A swap never resizes a
+place. Undo steps back through the changes of this visit, Reset restores the
+default, and every change is saved at once. The order is the only thing the
+client stores (`localStorage`, key `panel.layout.<display>.everyday`), as a
+list of stable group IDs. Timers, Lunch and Schedule are not in the order.
+
+**Rooms** show their groups as banks in four columns that scroll when a room is
+dense. A tap on a line opens that entry's detail, a tap on a bank heading the
+group's. The rail with the twelve rooms is always on screen, and Home and
+Diagnostics are in the header.
+
+**Link states.** A view with no data shows one pane: "Connecting" until the
+first failure, "The panel cannot reach the house" after it, and "This display
+is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
+Retries continue in every state. A refused HTTP upgrade reaches a browser as
+close code 1006, which reads as offline. While values are on screen but may be
+old, the header says so and the last values stay.
+
+**Selectors for browser tests** (`data-testid`):
+
+| Selector | Element |
+| --- | --- |
+| `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
+| `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
+| `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `12`, or `fixed`). |
+| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). |
+| `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
+| `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
+| `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
+| `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
 
 ## Data source
 
-The build variable `VITE_PANEL_TRANSPORT` selects the transport.
-
-- Unset (default): the in-memory fixture gateway in `src/core/fixture-gateway.ts`.
-  It opens no socket. The only requests are the page's own assets and
-  `version.json`.
-- `ws`: one WebSocket to `/ws` on the origin that served the page. The address
-  comes from `location`. No origin, host, token or identity is compiled in.
+One WebSocket to `/ws` on the origin that served the page. The address comes
+from `location`. No origin, host, token or identity is compiled in, and there
+is no build variable that selects another source. The only other requests are
+the page's own assets and `version.json`.
 
 ## Wire behavior
 
@@ -98,7 +155,7 @@ reports a value seen at some point after dispatch, so it can arrive before the
 `diff` that carries that value, after a later `diff` that changed the value
 back elsewhere, or with both changes merged into no `diff` at all. In each
 case the model is whatever the accepted diffs have made it, and `confirmed`
-only ends the command. The fixture happens to send the `diff` first and
+only ends the command. The test fixture happens to send the `diff` first and
 `confirmed` second; nothing relies on that. Optimistic values are shown only
 for the epoch they were sent in.
 
@@ -112,11 +169,9 @@ and replace an open socket whose liveness is overdue. One socket exists at a
 time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
-**Fixture gateway.** Views `home`, `rooms` and `rooms/kitchen`, model
-`{"lamp":{"on":boolean}}`, action `lamp.set` with `{"on":boolean}`. It answers
-`accepted`, then a `diff` and `confirmed` 150 ms later, sends a heartbeat every
-4 s, rejects a stale epoch, unknown action or bad arguments, ignores a repeated
-request ID and sends no snapshot for a view outside the fixture set.
+**Commands are not used.** This client sends no `command` frame: no view calls
+the session's command API, and a test holds that. The rules above describe the
+session code that is kept for a later story.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
@@ -188,30 +243,21 @@ starts a browser or reads the clock.
 
 ## Browser smoke
 
-Not run by the shell story. From `panel/client` after `npm run build`, serve
-`dist/` with `npx vite preview --host 127.0.0.1 --port 4173` and open
-`http://127.0.0.1:4173/` at 1920 × 1080.
+Not run by the client story: it needs the gateway. Serve the build from the
+gateway's origin and open it at 1920 × 1080.
 
-1. Home shows five tiles and no banner after load. The Network tab shows at
-   most ten requests, all same origin, and no WebSocket.
-2. Tap the lamp: it reads "Turning on" at once, then "On".
-3. Use the rail: Rooms, then Kitchen. The lamp is still on. Calendar and
-   Timers show placeholders.
-4. Diagnostics, "Seed a module fault": the drill becomes a fault tile, the
+1. With no gateway the page shows "Connecting", then "The panel cannot reach
+   the house". No card, room or value appears. All requests are same origin.
+2. With the gateway: Home shows sixteen cards, the clock and date are the local
+   ones, and the rail shows twelve rooms.
+3. Tap a card: its detail opens in place with every entry. Back returns.
+4. Arrange: tap two movable cards and they swap. Timers, Lunch and Schedule
+   say "Stays here". Undo, Reset and a reload keep or restore the order.
+5. Tap each room on the rail: its own groups appear, a dense room scrolls, and
+   a line opens its detail.
+6. Stop the gateway: the header says "Reconnecting" and the last values stay.
+7. Diagnostics, "Seed a module fault": the drill becomes a fault tile, the
    rest of the page and the rail still work, and "Module faults" counts up.
-   Clear the seed, then "Try again" restores it.
-5. Reload on `#/rooms/kitchen`: it opens on Kitchen.
-6. Diagnostics shows the same "Version" and "Served version". Edit
-   `dist/version.json` to another valid value and reload the page: "Served
-   version" changes at once and "Update ready" shows. With no touch for 60 s
-   the address gains `?panelVersion=<that value>&panelReload=1` and the page
-   loads again. The edited value never matches the build, so it retries with
-   `panelReload=2`, `3` and `4` after 2, 4 and 8 idle minutes and then stops.
-   While tapping it does not reload at all.
-7. Diagnostics, "Sent to gateway" (after the first report, 60 s) lists only
-   `tapMs`, `longTaskMs`, `longTaskCount`, `heapBytes`, `reconnectCount` and
-   `reconnectMs`.
-
-Stale banner, reconnect, upstream recovery and rejected commands need a
-gateway that can fail.
-They are covered by the unit tests here and by the OP1027 fixture gates.
+8. Edit `dist/version.json` to another valid value: "Update ready" shows, and
+   with no touch for 60 s the page reads the file again and loads
+   `?panelVersion=<that value>&panelReload=1`.

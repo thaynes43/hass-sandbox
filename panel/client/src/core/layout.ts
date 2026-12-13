@@ -1,33 +1,47 @@
 /**
- * Everyday layout and per-display ordering. Slot IDs are stable: they never
+ * Everyday layout and per-display ordering. A slot is a fixed place on Home
+ * with a fixed size. Slot IDs are the gateway's stable group IDs: they never
  * derive from a label, a position or a component filename, and they key both
- * the mounted view instance and the stored preference.
+ * the mounted card and the stored preference. The order says which group sits
+ * in which movable place; a swap never resizes a place.
  */
 export interface SlotDefinition {
-  /** Stable slot ID. */
+  /** Stable group ID. */
   id: string
-  /** Stable feature ID the slot mounts. */
-  featureId: string
   label: string
-  /** Twelve-column span on the wall display. */
-  span: number
 }
 
 export interface LayoutDefinition {
   id: string
   version: number
+  /** Movable groups, in default order. Place `n` on Home shows the `n`th of the order. */
   slots: readonly SlotDefinition[]
+  /** Groups that always keep their place and are never part of the order. */
+  fixed: readonly SlotDefinition[]
 }
 
 export const EVERYDAY_LAYOUT: LayoutDefinition = {
   id: 'everyday',
-  version: 1,
+  version: 2,
   slots: [
-    { id: 'home.lamp', featureId: 'fixture.lamp', label: 'Fixture lamp', span: 6 },
-    { id: 'home.rooms', featureId: 'fixture.summary', label: 'Rooms', span: 3 },
-    { id: 'home.calendar', featureId: 'fixture.summary', label: 'Calendar', span: 3 },
-    { id: 'home.timers', featureId: 'fixture.summary', label: 'Timers', span: 3 },
-    { id: 'home.status', featureId: 'fixture.summary', label: 'Panel status', span: 3 },
+    { id: 'notifications', label: 'Notifications' },
+    { id: 'weather', label: 'Weather' },
+    { id: 'countdown', label: 'Countdown' },
+    { id: 'calendar', label: 'Calendar' },
+    { id: 'music', label: 'Music' },
+    { id: 'movies', label: 'Movies' },
+    { id: 'photos', label: 'Photos' },
+    { id: 'garage', label: 'Garage' },
+    { id: 'locks', label: 'Locks' },
+    { id: 'climate', label: 'Climate' },
+    { id: 'cameras', label: 'Cameras' },
+    { id: 'health', label: 'Health' },
+    { id: 'board', label: 'Board' },
+  ],
+  fixed: [
+    { id: 'timers', label: 'Timers' },
+    { id: 'lunch', label: 'Lunch' },
+    { id: 'schedule', label: 'Schedule' },
   ],
 }
 
@@ -112,5 +126,16 @@ export function moveSlot(order: readonly string[], slotId: string, delta: number
   const to = Math.min(next.length - 1, Math.max(0, from + delta))
   next.splice(from, 1)
   next.splice(to, 0, slotId)
+  return next
+}
+
+/** Exchanges two groups' places. Unknown or equal IDs change nothing. */
+export function swapSlots(order: readonly string[], first: string, second: string): string[] {
+  const next = [...order]
+  const a = next.indexOf(first)
+  const b = next.indexOf(second)
+  if (a < 0 || b < 0 || a === b) return next
+  next[a] = second
+  next[b] = first
   return next
 }

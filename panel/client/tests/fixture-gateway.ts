@@ -1,5 +1,5 @@
-import { isModel, PROTOCOL_VERSION, SCHEMA_VERSION, type Model } from './protocol.ts'
-import type { Connect } from './session.ts'
+import { isModel, PROTOCOL_VERSION, SCHEMA_VERSION, type Model } from '../src/core/protocol.ts'
+import type { Connect } from '../src/core/session.ts'
 
 /**
  * In-memory stand-in for the gateway, speaking the fixture wire contract. All

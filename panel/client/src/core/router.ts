@@ -1,32 +1,44 @@
-export type RouteKind = 'home' | 'rooms' | 'room' | 'feature' | 'diagnostics'
+export type RouteKind = 'home' | 'room' | 'diagnostics'
 
 export interface Route {
-  /** Stable route ID. */
+  /** Stable route ID. For Home and the rooms it is also the gateway view ID. */
   id: string
   /** Hash path without the leading `#/`. */
   path: string
   label: string
   kind: RouteKind
-  /**
-   * Gateway view the route streams. The fixture contract defines only `home`,
-   * `rooms` and `rooms/kitchen`, so routes without a gateway view keep the
-   * session on its current stream and render local fixture content.
-   */
+  /** Gateway view the route streams, or null for a route that only shows local state. */
   viewId: string | null
-  /** Shown on the navigation rail. */
-  nav: boolean
+  /** Room slug, on room routes. */
+  slug: string | null
 }
 
-export const ROUTES: readonly Route[] = [
-  { id: 'home', path: '', label: 'Home', kind: 'home', viewId: 'home', nav: true },
-  { id: 'rooms', path: 'rooms', label: 'Rooms', kind: 'rooms', viewId: 'rooms', nav: true },
-  { id: 'room.kitchen', path: 'rooms/kitchen', label: 'Kitchen', kind: 'room', viewId: 'rooms/kitchen', nav: false },
-  { id: 'feature.calendar', path: 'features/calendar', label: 'Calendar', kind: 'feature', viewId: null, nav: true },
-  { id: 'feature.timers', path: 'features/timers', label: 'Timers', kind: 'feature', viewId: null, nav: true },
-  { id: 'diagnostics', path: 'diagnostics', label: 'Diagnostics', kind: 'diagnostics', viewId: null, nav: true },
+/** The twelve areas, in rail order. Slugs are the gateway's and never change with a label. */
+export const ROOMS: readonly (readonly [slug: string, label: string])[] = [
+  ['shed', 'Shed'],
+  ['front-yard', 'Front Yard'],
+  ['back-yard', 'Back Yard'],
+  ['driveway-garage', 'Driveway & Garage'],
+  ['entrance', 'Entrance'],
+  ['kitchen-dining', 'Kitchen & Dining'],
+  ['living-room', 'Living Room'],
+  ['study-foyer', 'Study & Foyer'],
+  ['primary', 'Primary'],
+  ['cloffice', 'Cloffice'],
+  ['kids-bedrooms', 'Kids Bedrooms'],
+  ['bed-bath-beyond', 'Bed, Bath, & Beyond'],
 ]
 
-const HOME = ROUTES[0]
+const HOME: Route = { id: 'home', path: '', label: 'Home', kind: 'home', viewId: 'home', slug: null }
+
+export const ROUTES: readonly Route[] = [
+  HOME,
+  ...ROOMS.map(([slug, label]): Route => {
+    const id = `rooms/${slug}`
+    return { id, path: id, label, kind: 'room', viewId: id, slug }
+  }),
+  { id: 'diagnostics', path: 'diagnostics', label: 'Diagnostics', kind: 'diagnostics', viewId: null, slug: null },
+]
 
 /** Resolves a location hash. Anything unknown lands on Home. */
 export function resolveRoute(hash: string): Route {

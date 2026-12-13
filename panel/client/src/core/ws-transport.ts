@@ -15,7 +15,7 @@ export function createWsConnect(path = '/ws'): Connect {
     socket.addEventListener('message', (event) => {
       if (typeof event.data === 'string') handlers.onMessage(event.data)
     })
-    socket.addEventListener('close', () => handlers.onClose())
+    socket.addEventListener('close', (event) => handlers.onClose(event.code))
     socket.addEventListener('error', () => handlers.onClose())
     return {
       send: (text) => socket.send(text),

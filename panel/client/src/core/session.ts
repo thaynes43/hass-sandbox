@@ -20,7 +20,8 @@ export interface Socket {
 export interface SocketHandlers {
   onOpen(): void
   onMessage(text: string): void
-  onClose(): void
+  /** `code` is the WebSocket close code, when the transport learned one. */
+  onClose(code?: number): void
 }
 
 /** Opens one connection attempt. The transport reports back through the handlers. */
@@ -53,6 +54,13 @@ export const DEFAULT_TIMINGS: Timings = {
   commandTimeoutMs: 3000,
   feedbackMs: 5000,
 }
+
+/**
+ * Close codes that mean the gateway refused this display rather than the link
+ * failing: policy violation (1008) and the application codes for no session
+ * (4401) and not allowed (4403).
+ */
+export const DENIED_CLOSE_CODES: readonly number[] = [1008, 4401, 4403]
 
 export type Phase = 'connecting' | 'syncing' | 'live' | 'offline'
 export type FeedbackReason = 'rejected' | 'error' | 'timeout' | 'disconnected' | 'unavailable'
@@ -89,6 +97,11 @@ export interface SessionState {
   available: boolean
   /** Liveness to the gateway is lost, so the model may be out of date. */
   stale: boolean
+  /**
+   * The gateway closed the last connection with a refusal code and no snapshot
+   * has been accepted since. Retries continue, so it clears by itself.
+   */
+  denied: boolean
   controlsEnabled: boolean
   pendingActions: readonly string[]
   feedback: Feedback | null
@@ -169,6 +182,7 @@ export class PanelSession {
   private model: Model | null = null
   private available = false
   private stale = false
+  private denied = false
   private lastInboundAt = 0
   private downSince: number | null
   private failedAttempts = 0
@@ -290,7 +304,7 @@ export class PanelSession {
       socket = this.connect({
         onOpen: () => current() && this.handleOpen(),
         onMessage: (text) => current() && this.handleMessage(text),
-        onClose: () => current() && this.dropConnection(),
+        onClose: (code) => current() && this.dropConnection(code),
       })
     } catch {
       if (current()) this.dropConnection()
@@ -326,8 +340,10 @@ export class PanelSession {
     this.publish()
   }
 
-  private dropConnection(): void {
+  private dropConnection(closeCode?: number): void {
     if (!this.attempting) return
+    // Only a close that carries a code says anything about being refused.
+    if (closeCode !== undefined) this.denied = DENIED_CLOSE_CODES.includes(closeCode)
     this.attempting = false
     this.open = false
     const socket = this.socket
@@ -484,6 +500,7 @@ export class PanelSession {
     this.model = message.model
     this.available = message.available
     this.stale = false
+    this.denied = false
     this.failedAttempts = 0
     if (this.downSince !== null) {
       const duration = Math.max(0, this.now() - this.downSince)
@@ -602,6 +619,7 @@ export class PanelSession {
       display,
       available: this.available,
       stale: this.stale,
+      denied: this.denied,
       controlsEnabled: this.controlsEnabled(),
       pendingActions,
       feedback: this.feedback,

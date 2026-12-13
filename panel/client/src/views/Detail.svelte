@@ -1,0 +1,46 @@
+<script lang="ts">
+  import { attributeRows, describe } from '../core/view-model.ts'
+  import Icon from '../shell/Icon.svelte'
+  import { detail, now, view } from '../shell/runtime.ts'
+
+  // The sheet reads the live view, so it keeps up with diffs while it is open.
+  const entries = $derived.by(() => {
+    const target = $detail
+    if (!target) return []
+    if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
+    return $view.byGroup[target.group ?? ''] ?? []
+  })
+</script>
+
+<div class="detail" data-testid="detail">
+  <div class="line">
+    <button type="button" class="chip" data-testid="back" onclick={() => detail.set(null)}>
+      <Icon name="back" />Back
+    </button>
+    <h1 class="grow ell">{$detail?.title}</h1>
+    <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
+  </div>
+  <div class="sheets" class:single={entries.length < 2}>
+    {#each entries as entry (entry.key)}
+      {@const reading = describe(entry, $now)}
+      <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
+        <h2>{entry.label}</h2>
+        <p class="big">{reading.value}</p>
+        {#if reading.title !== entry.label}
+          <p>{reading.title}</p>
+        {/if}
+        {#if reading.detail}
+          <p class="muted">{reading.detail}</p>
+        {/if}
+        <dl class="facts">
+          {#each attributeRows(entry, $now) as [name, value] (name)}
+            <dt class="muted">{name}</dt>
+            <dd>{value}</dd>
+          {/each}
+        </dl>
+      </article>
+    {:else}
+      <p class="card muted">This is no longer reported.</p>
+    {/each}
+  </div>
+</div>

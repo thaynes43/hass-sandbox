@@ -9,8 +9,8 @@
     resetLayout,
     session,
     slotOrder,
-    transport,
     version,
+    view,
   } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
@@ -20,12 +20,14 @@
 
   // Sanitized state only: no addresses, entity IDs or identifiers are shown or kept.
   const rows = $derived([
-    ['Data source', transport === 'ws' ? 'Gateway' : 'Fixture (in memory)'],
+    ['Data source', 'Gateway, same origin'],
     ['Connection', $live.phase],
+    ['Signed in', $live.denied ? 'No' : 'Yes'],
     ['Upstream available', $live.available ? 'Yes' : 'No'],
     ['Stale', $live.stale ? 'Yes' : 'No'],
-    ['Controls', $live.controlsEnabled ? 'Enabled' : 'Disabled'],
+    ['Commands', 'None. This build only reads.'],
     ['View', $live.viewId ?? 'None'],
+    ['Entries shown and skipped', `${$view.entries.length} / ${$view.skipped}`],
     ['Epoch and sequence', `${$live.epoch ?? 'None'} / ${$live.seq}`],
     ['Reconnects', `${$live.stats.reconnects}`],
     ['Last reconnect', $live.stats.lastReconnectMs === null ? 'None' : `${$live.stats.lastReconnectMs} ms`],
@@ -41,7 +43,7 @@
   ])
 </script>
 
-<section class="grid" data-view={slotId} aria-label="Diagnostics">
+<section class="grid scroll" data-view={slotId} data-testid="panel-diagnostics" aria-label="Diagnostics">
   <div class="card stack" style:grid-column="span 8">
     <h1>Diagnostics</h1>
     <dl class="facts">
@@ -52,7 +54,7 @@
     </dl>
   </div>
   <div class="stack" style:grid-column="span 4">
-    <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={featureLoader('fixture.fault-drill')} />
+    <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={featureLoader('diagnostics.fault-drill')} />
     <button type="button" class="chip" data-testid="seed-fault" onclick={() => faultDrill.set(!$faultDrill)}>
       {$faultDrill ? 'Clear seeded fault' : 'Seed a module fault'}
     </button>

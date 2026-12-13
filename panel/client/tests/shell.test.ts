@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { createFixtureGateway } from '../src/core/fixture-gateway.ts'
+import { createFixtureGateway } from './fixture-gateway.ts'
 import {
   EVERYDAY_LAYOUT,
   layoutKey,
@@ -64,14 +64,17 @@ test('server frames are validated field by field', () => {
 test('routes resolve from the hash and unknown paths fall back to Home', () => {
   assert.equal(resolveRoute('').id, 'home')
   assert.equal(resolveRoute('#/').viewId, 'home')
-  assert.equal(resolveRoute('#/rooms').viewId, 'rooms')
-  assert.equal(resolveRoute('#/rooms/kitchen').viewId, 'rooms/kitchen')
+  assert.equal(resolveRoute('#/rooms/kitchen-dining').viewId, 'rooms/kitchen-dining')
+  assert.equal(resolveRoute('#/rooms/kitchen-dining/').slug, 'kitchen-dining')
+  // There is no room list view and no view outside the twelve rooms.
+  assert.equal(resolveRoute('#/rooms').id, 'home')
   assert.equal(resolveRoute('#/rooms/attic').id, 'home')
-  assert.equal(resolveRoute('#/features/calendar').kind, 'feature')
-  assert.equal(resolveRoute('#/features/calendar').viewId, null)
+  assert.equal(resolveRoute('#/features/calendar').id, 'home')
   assert.equal(resolveRoute('#/diagnostics').kind, 'diagnostics')
+  assert.equal(resolveRoute('#/diagnostics').viewId, null)
   assert.equal(resolveRoute('#/%E0%A4%A').id, 'home')
-  assert.equal(hrefFor('room.kitchen'), '#/rooms/kitchen')
+  assert.equal(hrefFor('rooms/shed'), '#/rooms/shed')
+  assert.equal(hrefFor('nowhere'), '#/')
   assert.equal(new Set(ROUTES.map((route) => route.id)).size, ROUTES.length)
   for (const route of ROUTES) assert.equal(resolveRoute(hrefFor(route.id)).id, route.id)
 })

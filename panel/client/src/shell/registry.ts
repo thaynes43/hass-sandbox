@@ -1,25 +1,31 @@
 import type { Component } from 'svelte'
 import type { RouteKind } from '../core/router.ts'
+import GroupCard from '../views/GroupCard.svelte'
 import Home from '../views/Home.svelte'
+import Room from '../views/Room.svelte'
+import RoomBank from '../views/RoomBank.svelte'
 
 /** Every module receives the stable ID of the slot it is mounted in. */
 export type ModuleComponent = Component<{ slotId: string }>
 export type ModuleLoader = () => Promise<{ default: ModuleComponent }>
 
-/** Home is the first paint, so it ships in the entry chunk. Other routes load on demand. */
+const ready = (component: ModuleComponent): ModuleLoader => () => Promise.resolve({ default: component })
+
+/**
+ * Home and the rooms are what the display is for, so they ship in the entry
+ * chunk and never wait on a second request. Diagnostics loads on demand.
+ */
 export const ROUTE_MODULES: Record<RouteKind, ModuleLoader> = {
-  home: () => Promise.resolve({ default: Home }),
-  rooms: () => import('../views/Rooms.svelte'),
-  room: () => import('../views/Room.svelte'),
-  feature: () => import('../views/Feature.svelte'),
+  home: ready(Home),
+  room: ready(Room),
   diagnostics: () => import('../views/Diagnostics.svelte'),
 }
 
 /** Slot features, by stable feature ID. Each has its own loader and its own boundary. */
 export const FEATURE_MODULES: Record<string, ModuleLoader> = {
-  'fixture.lamp': () => import('../views/LampTile.svelte'),
-  'fixture.summary': () => import('../views/SummaryTile.svelte'),
-  'fixture.fault-drill': () => import('../views/FaultDrill.svelte'),
+  'home.group': ready(GroupCard),
+  'room.group': ready(RoomBank),
+  'diagnostics.fault-drill': () => import('../views/FaultDrill.svelte'),
 }
 
 export function featureLoader(featureId: string): ModuleLoader {
