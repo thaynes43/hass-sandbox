@@ -116,10 +116,15 @@ test('scoped HA authentication, changes, command confirmation and recovery', { t
   assert.deepEqual(await client.next(), { id: 9, type: 'pong' })
 
   const disconnected = once(client.socket, 'close')
+  // Keep the simulated outage active until the handshake actually fails.
+  // A slow runner may take longer than the entire simulated outage.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const linkReturn = mock.drop(100)
   assert.equal((await disconnected)[0], 1006)
   const rejected = new WebSocket(mock.url)
   assert.match((await once(rejected, 'error'))[0].message, /503/)
+  t.mock.timers.tick(100)
+  t.mock.timers.reset()
   assert.ok(Number.isFinite(await linkReturn))
   client = await login(mock.url, token)
   assert.equal(await subscribe(client, 1), 'on')

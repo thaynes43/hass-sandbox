@@ -1,7 +1,7 @@
 # OP1027 synthetic fixture and budget checks
 
-OP1022 defines the Panel protocol. The fixtures in this directory exercise
-OP1024 and OP1025 without a Home Assistant account or any household records.
+OP1022 defines the Panel protocol. These fixtures supply inputs for
+OP1024 and OP1025 integration without a Home Assistant account or household records.
 
 ## Lightweight checks
 
