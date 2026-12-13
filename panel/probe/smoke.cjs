@@ -15,11 +15,15 @@ const fileUrl = pathToFileURL(source).href;
 const expectedTitle = "Wall Panel E0 Diagnostic · OP1015";
 
 async function waitForText(page, id, expected, timeout = 5000) {
-  await page.waitForFunction(
-    ([elementId, pattern]) => new RegExp(pattern).test(document.getElementById(elementId).textContent),
-    [id, expected.source],
-    { timeout, polling: 200 }
-  );
+  const output = page.locator("#" + id);
+  const deadline = performance.now() + timeout;
+  let text = "";
+  for (let remaining = timeout; remaining > 0; remaining = deadline - performance.now()) {
+    text = (await output.textContent({ timeout: remaining })) ?? "";
+    if (expected.test(text)) return;
+    await delay(Math.max(0, Math.min(200, deadline - performance.now())));
+  }
+  assert.match(text, expected, "#" + id + " did not show the expected output within " + timeout + " ms");
 }
 
 async function testPage(browser, url, test) {
