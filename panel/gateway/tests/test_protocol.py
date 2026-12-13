@@ -6,7 +6,13 @@ import json
 import logging
 
 import pytest
+from websockets.exceptions import ConnectionClosed
 
+from panel_gateway.fixture import LAMP_SET
+from panel_gateway.gateway import Session, _Queued
+from panel_gateway.policy import ServiceCall
+from panel_gateway.upstream import UpstreamError
+from tests.fakes import PanelClient
 from tests.harness import (
     ORIGIN,
     SESSION_A,
@@ -36,7 +42,11 @@ def lamp_calls(h: Harness) -> list[dict[str, object]]:
     ],
 )
 def test_handshake_fails_closed(
-    token: str | None, origin: str | None, code: int, reason: str, caplog: pytest.LogCaptureFixture
+    token: str | None,
+    origin: str | None,
+    code: int,
+    reason: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     @async_test
     async def run() -> None:
@@ -78,9 +88,15 @@ async def test_hello_snapshot_wire_shape() -> None:
         ({"type": "hello", "version": True, "viewId": "home", "requestId": "r"}, 4400),
         ({"type": "hello", "version": 1, "viewId": "garage", "requestId": "r"}, 4403),
         ({"type": "hello", "version": 1, "viewId": "home"}, 4400),
-        ({"type": "hello", "version": 1, "viewId": "home", "requestId": "r", "x": 1}, 4400),
+        (
+            {"type": "hello", "version": 1, "viewId": "home", "requestId": "r", "x": 1},
+            4400,
+        ),
         ({"type": "view", "viewId": "home", "requestId": "r"}, 4400),
-        ({"type": "hello", "version": 1, "viewId": "home", "requestId": "has space"}, 4400),
+        (
+            {"type": "hello", "version": 1, "viewId": "home", "requestId": "has space"},
+            4400,
+        ),
     ],
 )
 def test_bad_hello_closes_before_state(hello: dict[str, object], code: int) -> None:
@@ -168,7 +184,13 @@ async def test_rapid_navigation_only_latest_epoch_streams() -> None:
         h.ha.set_state("light.fixture_lamp", "on")
         await h.clock.advance(0)
         (d,) = of_type(c.drain(), "diff")
-        assert d == {"type": "diff", "epoch": s2["epoch"], "seq": 1, "changes": {"lamp": {"on": True}}, "removed": []}
+        assert d == {
+            "type": "diff",
+            "epoch": s2["epoch"],
+            "seq": 1,
+            "changes": {"lamp": {"on": True}},
+            "removed": [],
+        }
 
 
 @async_test
@@ -191,7 +213,11 @@ async def test_diff_sequence_and_removal() -> None:
         h.ha.set_state("light.fixture_lamp", "unavailable")
         await h.clock.advance(0)
         d1, d2 = of_type(c.drain(), "diff")
-        assert (d1["seq"], d1["changes"], d1["removed"]) == (1, {"lamp": {"on": True}}, [])
+        assert (d1["seq"], d1["changes"], d1["removed"]) == (
+            1,
+            {"lamp": {"on": True}},
+            [],
+        )
         assert (d2["seq"], d2["changes"], d2["removed"]) == (2, {}, ["lamp"])
         assert d1["epoch"] == d2["epoch"] == snap["epoch"]
         # Bursts coalesce: only the latest authoritative state is sent.
@@ -199,7 +225,11 @@ async def test_diff_sequence_and_removal() -> None:
         h.ha.set_state("light.fixture_lamp", "on")
         await h.clock.advance(0)
         (d3,) = of_type(c.drain(), "diff")
-        assert (d3["seq"], d3["changes"], d3["removed"]) == (3, {"lamp": {"on": True}}, [])
+        assert (d3["seq"], d3["changes"], d3["removed"]) == (
+            3,
+            {"lamp": {"on": True}},
+            [],
+        )
 
 
 @async_test
@@ -218,7 +248,13 @@ async def test_upstream_ignores_unlisted_entities() -> None:
 
 
 def command(epoch: int, request_id: str = "c1", on: object = True, action: str = "lamp.set") -> dict[str, object]:
-    return {"type": "command", "requestId": request_id, "epoch": epoch, "actionId": action, "args": {"on": on}}
+    return {
+        "type": "command",
+        "requestId": request_id,
+        "epoch": epoch,
+        "actionId": action,
+        "args": {"on": on},
+    }
 
 
 @async_test
@@ -282,7 +318,11 @@ def test_invalid_commands_rejected_without_side_effects(
             caplog.set_level(logging.INFO, "panel_gateway")
             c = await h.client()
             (snap,) = c.drain()
-            msg = command(snap["epoch"], on=bad.get("on", True), action=str(bad.get("action", "lamp.set")))
+            msg = command(
+                snap["epoch"],
+                on=bad.get("on", True),
+                action=str(bad.get("action", "lamp.set")),
+            )
             if "args" in bad:
                 msg["args"] = bad["args"]
             if "epoch" in bad:
@@ -297,7 +337,9 @@ def test_invalid_commands_rejected_without_side_effects(
 
 
 @async_test
-async def test_unlisted_action_logged_with_reason(caplog: pytest.LogCaptureFixture) -> None:
+async def test_unlisted_action_logged_with_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     async with Harness() as h:
         caplog.set_level(logging.INFO, "panel_gateway")
         c = await h.client()
@@ -475,7 +517,7 @@ async def test_heartbeat_echo_keeps_session_and_loss_closes() -> None:
 
 
 @async_test
-async def test_reconnect_drill_recovers_within_ten_seconds() -> None:
+async def test_reconnect_drill_fresh_snapshot_within_ten_seconds() -> None:
     async with Harness() as h:
         c = await h.client()
         (snap,) = c.drain()
@@ -489,23 +531,235 @@ async def test_reconnect_drill_recovers_within_ten_seconds() -> None:
         assert h.ha.connect_attempts > 2
         h.ha.up = True
         answered_at = h.clock.now()
-        model = dict(snap["model"])
-        recovered_at = None
-        while h.clock.now() - answered_at <= 10 and recovered_at is None:
+        fresh = None
+        while h.clock.now() - answered_at <= 10 and fresh is None:
             for m in await h.tick(c, 0.25, step=0.25):
-                if m["type"] == "diff":
-                    assert m["epoch"] == snap["epoch"]
-                    model.update(m["changes"])
-                if m["type"] == "heartbeat" and m["available"]:
-                    recovered_at = h.clock.now()
-        assert recovered_at is not None and recovered_at - answered_at <= 10
-        assert model == {"lamp": {"on": True}}
+                assert m["type"] != "diff"  # never a diff onto the pre-restart snapshot
+                if m["type"] == "snapshot":
+                    fresh = (h.clock.now(), m)
+        assert fresh is not None
+        at, resync = fresh
+        assert at - answered_at <= 10
+        assert resync == {
+            "type": "snapshot",
+            "requestId": "r-hello",  # the server-initiated resync answers the current view request
+            "viewId": "home",
+            "epoch": resync["epoch"],
+            "seq": 0,
+            "available": True,
+            "model": {"lamp": {"on": True}},
+            "schemaVersion": 1,
+        }
+        assert resync["epoch"] > snap["epoch"]
         assert h.ha.subscriptions == [["light.fixture_lamp"], ["light.fixture_lamp"]]
-        await c.send({"type": "view", "viewId": "home", "requestId": "r-resync"})
-        (resync,) = of_type(c.drain(), "snapshot")
-        assert resync["available"] is True and resync["model"] == {"lamp": {"on": True}}
+        await c.send(command(snap["epoch"], "c-old", False))
+        assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c-old", "status": "rejected"}]
+        assert h.ha.service_calls == []
         await c.send(command(resync["epoch"], "c-after", False))
-        assert {"type": "result", "requestId": "c-after", "status": "confirmed"} in of_type(c.drain(), "result")
+        assert {
+            "type": "result",
+            "requestId": "c-after",
+            "status": "confirmed",
+        } in of_type(c.drain(), "result")
+
+
+async def _restart_ha(h: Harness, c: PanelClient) -> None:
+    h.ha.go_down()
+    await h.clock.advance(0)
+    await h.tick(c, 3)
+    h.ha.up = True
+    await h.tick(c, 3)
+    assert h.gateway.upstream.available and h.gateway.upstream.generation == 2
+
+
+@async_test
+async def test_pre_restart_epoch_rejected_before_fresh_snapshot(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "panel_gateway")
+
+    async def not_yet(self: Session) -> bool:
+        return False  # hold the window between HA recovery and the fresh snapshot open
+
+    async with Harness() as h:
+        c = await h.client()
+        (snap,) = c.drain()
+        monkeypatch.setattr(Session, "_resync_if_new_generation", not_yet)
+        await _restart_ha(h, c)
+        assert of_type(c.drain(), "snapshot") == []
+        await c.send(command(snap["epoch"]))
+        assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "rejected"}]
+        assert "reason=stale_generation" in caplog.text
+        assert h.ha.service_calls == []
+
+
+@async_test
+async def test_queued_command_from_old_generation_rejected_at_dispatch(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, "panel_gateway")
+    async with Harness() as h:
+        c = await h.client()
+        (snap,) = c.drain()
+        (session,) = h.gateway._sessions
+        await _restart_ha(h, c)
+        item = _Queued("c-q", snap["epoch"], 1, LAMP_SET, {"on": True})
+        session.epoch = snap["epoch"]  # even a matching epoch cannot carry an old generation
+        await session._dispatch(item)
+        assert {"type": "result", "requestId": "c-q", "status": "rejected"} in of_type(c.drain(), "result")
+        assert "reason=stale_generation_at_dispatch" in caplog.text
+        assert h.ha.service_calls == []
+        with pytest.raises(UpstreamError):
+            await h.gateway.upstream.call_service(ServiceCall("light", "turn_on", "light.fixture_lamp"), 1)
+        assert h.ha.service_calls == []
+
+
+# --- confirmation needs a post-dispatch observation -----------------------------------
+
+
+@async_test
+async def test_ack_without_observation_is_not_confirmed() -> None:
+    async with Harness(states={"light.fixture_lamp": "on"}) as h:
+        c = await h.client()
+        (snap,) = c.drain()
+        assert snap["model"] == {"lamp": {"on": True}}
+        await c.send(command(snap["epoch"], on=True))  # already on: HA acks, no state event
+        assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "accepted"}]
+        assert len(h.ha.service_calls) == 1
+        await h.clock.advance(3.1)
+        assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "error"}]
+
+
+@async_test
+async def test_change_by_another_context_does_not_confirm() -> None:
+    async with Harness() as h:
+        h.ha.apply_service_calls = False
+        c = await h.client()
+        (snap,) = c.drain()
+        await c.send(command(snap["epoch"], on=True))
+        h.ha.set_state("light.fixture_lamp", "on")  # someone else's change, its own context
+        await h.clock.advance(0)
+        msgs = c.drain()
+        assert of_type(msgs, "diff")[0]["changes"] == {"lamp": {"on": True}}
+        assert of_type(msgs, "result") == [{"type": "result", "requestId": "c1", "status": "accepted"}]
+        await h.clock.advance(3.1)
+        assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "error"}]
+
+
+@async_test
+async def test_observation_before_ack_still_confirms() -> None:
+    async with Harness() as h:
+        h.ha.event_before_ack = True
+        c = await h.client()
+        (snap,) = c.drain()
+        await c.send(command(snap["epoch"], on=True))
+        assert of_type(c.drain(), "result") == [
+            {"type": "result", "requestId": "c1", "status": "accepted"},
+            {"type": "result", "requestId": "c1", "status": "confirmed"},
+        ]
+
+
+# --- subscription scope follows authorised active views -------------------------------
+
+
+@async_test
+async def test_no_subscription_without_views_or_for_empty_views() -> None:
+    async with Harness() as h:
+        assert h.ha.subscriptions == []
+        c = await h.client(view="rooms")
+        (snap,) = c.drain()
+        assert snap["model"] == {} and snap["available"] is True
+        assert h.ha.subscriptions == [] and h.ha.active_scopes() == []
+        assert "light.fixture_lamp" not in h.gateway.upstream.states
+
+
+@async_test
+async def test_scope_follows_navigation_and_disconnect() -> None:
+    async with Harness() as h:
+        c = await h.client(view="rooms")
+        c.drain()
+        await c.send({"type": "view", "viewId": "rooms/kitchen", "requestId": "r1"})
+        (s1,) = of_type(c.drain(), "snapshot")
+        assert s1["model"] == {"lamp": {"on": False}}
+        assert h.ha.active_scopes() == [["light.fixture_lamp"]]
+        await c.send({"type": "view", "viewId": "rooms", "requestId": "r2"})
+        c.drain()
+        assert h.ha.active_scopes() == [] and len(h.ha.unsubscribes) == 1
+        assert h.gateway.upstream.states == {}
+        h.ha.set_state("light.fixture_lamp", "on")
+        await h.clock.advance(0)
+        assert of_type(c.drain(), "diff") == []
+        await c.send({"type": "view", "viewId": "home", "requestId": "r3"})
+        (s3,) = of_type(c.drain(), "snapshot")
+        assert s3["model"] == {"lamp": {"on": True}}
+        await c.disconnect()
+        await h.clock.advance(0)
+        assert h.ha.active_scopes() == []
+        assert all(ids for ids in h.ha.subscriptions)  # never an empty or unfiltered subscribe
+
+
+@async_test
+async def test_scope_is_shared_and_released_with_last_display() -> None:
+    async with Harness() as h:
+        a = await h.client(view="home")
+        b = await h.client(token=SESSION_RO, view="home")
+        a.drain(), b.drain()
+        assert h.ha.active_scopes() == [["light.fixture_lamp"]]
+        await a.disconnect()
+        await h.clock.advance(0)
+        assert h.ha.active_scopes() == [["light.fixture_lamp"]]
+        await b.disconnect()
+        await h.clock.advance(0)
+        assert h.ha.active_scopes() == []
+
+
+@async_test
+async def test_upstream_reconnect_subscribes_only_current_scope() -> None:
+    async with Harness() as h:
+        c = await h.client(view="home")
+        c.drain()
+        h.ha.go_down()
+        await h.clock.advance(0)
+        await c.send({"type": "view", "viewId": "rooms", "requestId": "r1"})  # scope shrinks while down
+        await h.tick(c, 3)
+        h.ha.up = True
+        await h.tick(c, 3)
+        assert h.gateway.upstream.available
+        assert h.ha.subscriptions == [["light.fixture_lamp"]]  # nothing re-subscribed for the old scope
+        assert h.ha.active_scopes() == []
+
+
+# --- native socket closure during a service send --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [ConnectionError("closed"), ConnectionClosed(None, None)],
+    ids=["translated", "native-websockets"],
+)
+def test_socket_closed_during_send_is_error_and_session_survives(
+    exc: BaseException,
+) -> None:
+    @async_test
+    async def run() -> None:
+        async with Harness() as h:
+            c = await h.client()
+            (snap,) = c.drain()
+            h.ha.fail_send_on_call = exc
+            await c.send(command(snap["epoch"], "c1", True))
+            await h.clock.advance(0)
+            assert {"type": "result", "requestId": "c1", "status": "error"} in of_type(c.drain(), "result")
+            assert c.close_code is None
+            msgs = await h.tick(c, 5, step=0.25)
+            (fresh,) = of_type(msgs, "snapshot")
+            await c.send(command(fresh["epoch"], "c2", True))  # the dispatcher is still running
+            assert {
+                "type": "result",
+                "requestId": "c2",
+                "status": "confirmed",
+            } in of_type(c.drain(), "result")
+
+    run()
 
 
 @async_test
@@ -522,7 +776,9 @@ async def test_snapshot_while_unavailable_reports_unavailable() -> None:
 
 
 @async_test
-async def test_telemetry_validated_capped_and_rate_limited(caplog: pytest.LogCaptureFixture) -> None:
+async def test_telemetry_validated_capped_and_rate_limited(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     async with Harness() as h:
         caplog.set_level(logging.INFO, "panel_gateway")
         c = await h.client()

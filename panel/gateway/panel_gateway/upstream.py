@@ -7,7 +7,9 @@ import contextlib
 import json
 import logging
 import random
+from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from panel_gateway.clock import Clock, wait_for
@@ -18,6 +20,8 @@ from panel_gateway.transport import Connection, Transport
 log = logging.getLogger("panel_gateway.upstream")
 
 _MAX_STATE_LEN = 255
+_MAX_CONTEXT_LEN = 64
+_OBSERVATIONS_PER_ENTITY = 8
 
 
 class UpstreamError(Exception):
@@ -28,6 +32,23 @@ class UpstreamListener(Protocol):
     def upstream_changed(self) -> None: ...
 
     def upstream_availability(self, available: bool) -> None: ...
+
+
+@dataclass(frozen=True)
+class Dispatch:
+    """A service call HA acknowledged: what a confirmation must be correlated with."""
+
+    generation: int
+    mark: int  # observation counter before the call was sent
+    context_id: str | None  # HA's context for the call, when the result carries one
+
+
+def _context_id(value: object) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("id")
+    if isinstance(value, str) and 0 < len(value) <= _MAX_CONTEXT_LEN:
+        return value
+    return None
 
 
 def backoff_delay(attempt: int, rng: random.Random, cap: float) -> float:
@@ -51,7 +72,7 @@ class Upstream:
         self._transport = transport
         self._url = url
         self._token = token
-        self.entity_ids = entity_ids
+        self.entity_ids = entity_ids  # the allowlist: the most that may ever be subscribed
         self._allowed_calls = allowed_calls
         self._clock = clock
         self._rng = rng
@@ -64,8 +85,17 @@ class Upstream:
         self._conn: Connection | None = None
         self._next_id = 1
         self._sub_id: int | None = None
+        self._sub_ready: asyncio.Future[None] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._task: asyncio.Task[None] | None = None
+        # Subscription scope: what active views need now, and what HA was last asked for.
+        self.desired: frozenset[str] = frozenset()
+        self.subscribed: frozenset[str] = frozenset()
+        self._scope_lock = asyncio.Lock()
+        # Each ready upstream connection is a new generation; state and commands are bound to it.
+        self.generation = 0
+        self._obs_seq = 0
+        self._observations: dict[str, deque[tuple[int, str | None]]] = {}
 
     def add_listener(self, listener: UpstreamListener) -> None:
         self._listeners.add(listener)
@@ -84,21 +114,53 @@ class Upstream:
                 await self._task
             self._task = None
 
-    async def call_service(self, call: ServiceCall) -> None:
+    async def set_scope(self, entities: frozenset[str]) -> None:
+        """Subscribe exactly ``entities`` (within the allowlist); an empty scope subscribes nothing."""
+        self.desired = entities & self.entity_ids
+        conn = self._conn
+        if conn is None or not self.available:
+            return  # the next connection subscribes the desired scope
+        try:
+            await self._sync_scope(conn)
+        except (UpstreamError, ConnectionError) as exc:
+            log.info("upstream scope sync failed kind=%s", exc)
+            with contextlib.suppress(Exception):
+                await conn.close()  # fail closed: reconnect subscribes the desired scope afresh
+
+    async def call_service(self, call: ServiceCall, generation: int) -> Dispatch:
         if call not in self._allowed_calls or call.entity_id not in self.entity_ids:
             raise PolicyError("service_not_allowed")
         conn = self._conn
         if conn is None or not self.available:
             raise UpstreamError("unavailable")
+        if generation != self.generation:
+            raise UpstreamError("stale_generation")
         msg = {
             "type": "call_service",
             "domain": call.domain,
             "service": call.service,
             "target": {"entity_id": call.entity_id},
         }
+        mark = self._obs_seq
         reply = await self._request(conn, msg, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
+        result = reply.get("result")
+        context = _context_id(result.get("context")) if isinstance(result, dict) else None
+        return Dispatch(generation=generation, mark=mark, context_id=context)
+
+    def observed(self, entity_id: str, dispatch: Dispatch) -> bool:
+        """True once HA reported ``entity_id`` after ``dispatch`` was sent, on the same connection.
+
+        When HA returned a context for the call, only an observation carrying that
+        context counts; a change by any other actor does not confirm the command.
+        """
+        if dispatch.generation != self.generation or not self.available:
+            return False
+        for seq, context in self._observations.get(entity_id, ()):
+            if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id):
+                return True
+        return False
 
     # -- internals -------------------------------------------------------------------
 
@@ -107,8 +169,14 @@ class Upstream:
         self._next_id += 1
         return mid
 
-    async def _request(self, conn: Connection, msg: dict[str, Any], timeout: float) -> dict[str, Any]:
-        mid = self._id()
+    async def _request(
+        self,
+        conn: Connection,
+        msg: dict[str, Any],
+        timeout: float,
+        mid: int | None = None,
+    ) -> dict[str, Any]:
+        mid = self._id() if mid is None else mid
         fut: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
         self._pending[mid] = fut
         try:
@@ -116,7 +184,7 @@ class Upstream:
             return await wait_for(self._clock, fut, timeout)
         except TimeoutError:
             raise UpstreamError("timeout") from None
-        except ConnectionError:
+        except OSError:  # ConnectionError included: the socket closed during send or wait
             raise UpstreamError("disconnected") from None
         finally:
             self._pending.pop(mid, None)
@@ -139,25 +207,87 @@ class Upstream:
             if (await self._recv(conn)).get("type") != "auth_ok":
                 raise UpstreamError("auth")
             self._next_id = 1
-            self._sub_id = self._id()
-            await conn.send(
-                json.dumps({"id": self._sub_id, "type": "subscribe_entities", "entity_ids": sorted(self.entity_ids)})
-            )
-            while True:
-                msg = await self._recv(conn)
-                if msg.get("id") != self._sub_id:
-                    continue
-                if msg.get("type") == "result" and msg.get("success") is not True:
-                    raise UpstreamError("subscribe")
-                event = msg.get("event")
-                if msg.get("type") == "event" and isinstance(event, dict) and isinstance(event.get("a"), dict):
-                    self.states.clear()  # the initial event is the fresh authoritative state
-                    self._apply(event)
-                    return conn
+            self._sub_id = None
+            self.subscribed = frozenset()
+            self.states.clear()
+            self._observations.clear()
+            if self.desired:
+                await self._subscribe_inline(conn, self.desired)
+            return conn
         except BaseException:
             with contextlib.suppress(Exception):
                 await conn.close()
             raise
+
+    async def _subscribe_inline(self, conn: Connection, scope: frozenset[str]) -> None:
+        """Subscribe during the handshake, before the reader runs; return after the first event."""
+        sub_id = self._id()
+        await conn.send(
+            json.dumps(
+                {
+                    "id": sub_id,
+                    "type": "subscribe_entities",
+                    "entity_ids": sorted(scope),
+                }
+            )
+        )
+        while True:
+            msg = await self._recv(conn)
+            if msg.get("id") != sub_id:
+                continue
+            if msg.get("type") == "result" and msg.get("success") is not True:
+                raise UpstreamError("subscribe")
+            event = msg.get("event")
+            if msg.get("type") == "event" and isinstance(event, dict) and isinstance(event.get("a"), dict):
+                self._sub_id = sub_id
+                self.subscribed = scope
+                self._replace(event)
+                return
+
+    async def _sync_scope(self, conn: Connection) -> None:
+        """Move the live subscription to the desired scope. Serialised; runs with the reader."""
+        async with self._scope_lock:
+            scope = self.desired
+            if scope == self.subscribed or conn is not self._conn:
+                return
+            old = self._sub_id
+            self._sub_id = None  # events for the old subscription are ignored from here on
+            self.subscribed = frozenset()
+            if old is not None:
+                reply = await self._request(
+                    conn,
+                    {"type": "unsubscribe_events", "subscription": old},
+                    self._limits.service_timeout,
+                )
+                if reply.get("success") is not True:
+                    raise UpstreamError("unsubscribe")
+            for eid in [e for e in self.states if e not in scope]:
+                del self.states[eid]
+            if scope:
+                ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+                self._sub_ready = ready
+                sub_id = self._id()
+                self._sub_id = sub_id
+                try:
+                    reply = await self._request(
+                        conn,
+                        {"type": "subscribe_entities", "entity_ids": sorted(scope)},
+                        self._limits.service_timeout,
+                        mid=sub_id,
+                    )
+                    if reply.get("success") is not True:
+                        raise UpstreamError("subscribe")
+                    await wait_for(self._clock, ready, self._limits.service_timeout)
+                except TimeoutError:
+                    raise UpstreamError("subscribe_timeout") from None
+                finally:
+                    self._sub_ready = None
+                self.subscribed = scope
+            self._notify()
+
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener.upstream_changed()
 
     async def _run(self) -> None:
         attempt = 0
@@ -174,6 +304,7 @@ class Upstream:
                 continue
             attempt = 0
             self._conn = conn
+            self.generation += 1
             self._set_available(True)
             try:
                 await self._serve(conn)
@@ -183,6 +314,8 @@ class Upstream:
                 log.info("upstream lost kind=%s", type(exc).__name__)
             finally:
                 self._conn = None
+                self._sub_id = None
+                self.subscribed = frozenset()
                 for fut in self._pending.values():
                     if not fut.done():
                         fut.set_exception(ConnectionError("upstream lost"))
@@ -196,13 +329,15 @@ class Upstream:
     async def _serve(self, conn: Connection) -> None:
         reader = asyncio.ensure_future(self._reader(conn))
         pinger = asyncio.ensure_future(self._pinger(conn))
+        # The scope may have changed while connecting; converge once the reader runs.
+        sync = asyncio.ensure_future(self.set_scope(self.desired))
         try:
             done, _ = await asyncio.wait({reader, pinger}, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
             raise UpstreamError("ended")
         finally:
-            for task in (reader, pinger):
+            for task in (reader, pinger, sync):
                 task.cancel()
                 with contextlib.suppress(BaseException):
                     await task
@@ -212,10 +347,14 @@ class Upstream:
             msg = await self._recv(conn)
             mid = msg.get("id")
             kind = msg.get("type")
-            if kind == "event" and mid == self._sub_id and isinstance(msg.get("event"), dict):
-                self._apply(msg["event"])
-                for listener in list(self._listeners):
-                    listener.upstream_changed()
+            if kind == "event" and mid is not None and mid == self._sub_id and isinstance(msg.get("event"), dict):
+                ready = self._sub_ready
+                if ready is not None and not ready.done():
+                    self._replace(msg["event"])  # the first event is the fresh authoritative state
+                    ready.set_result(None)
+                else:
+                    self._apply(msg["event"])
+                self._notify()
             elif kind in ("result", "pong") and isinstance(mid, int) and mid in self._pending:
                 fut = self._pending[mid]
                 if not fut.done():
@@ -228,23 +367,36 @@ class Upstream:
             if reply.get("type") != "pong":
                 raise UpstreamError("ping")
 
+    def _replace(self, event: dict[str, Any]) -> None:
+        self.states.clear()
+        self._apply(event)
+
     def _apply(self, event: dict[str, Any]) -> None:
+        scope = self.subscribed | self.desired
         added = event.get("a")
         if isinstance(added, dict):
             for eid, data in added.items():
-                if eid in self.entity_ids and isinstance(data, dict):
+                if eid in scope and eid in self.entity_ids and isinstance(data, dict):
                     self._store(eid, data.get("s"))
+                    self._observe(eid, data.get("c"))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
                 plus = data.get("+") if isinstance(data, dict) else None
-                if eid in self.entity_ids and isinstance(plus, dict) and "s" in plus:
-                    self._store(eid, plus.get("s"))
+                if eid in scope and eid in self.entity_ids and isinstance(plus, dict):
+                    if "s" in plus:
+                        self._store(eid, plus.get("s"))
+                    self._observe(eid, plus.get("c"))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
+
+    def _observe(self, eid: str, context: object) -> None:
+        self._obs_seq += 1
+        ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
+        ring.append((self._obs_seq, _context_id(context)))
 
     def _store(self, eid: str, state: object) -> None:
         if isinstance(state, str) and len(state) <= _MAX_STATE_LEN:

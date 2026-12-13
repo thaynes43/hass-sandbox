@@ -56,7 +56,7 @@ class MockHAConnection:
         self.outbox: asyncio.Queue[str | None] = asyncio.Queue()
         self.closed = False
         self.authed = False
-        self.subscription_id: int | None = None
+        self.subs: dict[int, list[str]] = {}  # active subscription id -> entity filter
         self.outbox.put_nowait(json.dumps({"type": "auth_required", "ha_version": "mock"}))
 
     def push(self, msg: dict[str, Any]) -> None:
@@ -66,6 +66,11 @@ class MockHAConnection:
     async def send(self, text: str) -> None:
         if self.closed:
             raise ConnectionError("closed")
+        fail = self.ha.fail_send_on_call
+        if fail is not None and json.loads(text).get("type") == "call_service":
+            self.ha.fail_send_on_call = None
+            self.drop()
+            raise fail
         self.ha.received.append(json.loads(text))
         self.ha.handle(self, json.loads(text))
 
@@ -101,8 +106,20 @@ class MockHA:
         self.connected_paths: list[str] = []
         self.received: list[dict[str, Any]] = []
         self.subscriptions: list[list[str] | None] = []
+        self.unsubscribes: list[int] = []
         self.service_calls: list[dict[str, Any]] = []
+        self.event_before_ack = False
+        self.fail_send_on_call: BaseException | None = None
         self._held: list[tuple[MockHAConnection, dict[str, Any]]] = []
+        self._ctx = itertools.count(1)
+        self.contexts: dict[str, str] = {e: self.new_context() for e in self.states}
+
+    def new_context(self) -> str:
+        return f"ctx-{next(self._ctx):06d}"
+
+    def active_scopes(self) -> list[list[str]]:
+        """Entity filters of every subscription still open on a live connection."""
+        return [ids for conn in self.connections for ids in conn.subs.values()]
 
     # Transport interface used by the gateway.
     async def connect(self, url: str) -> MockHAConnection:
@@ -134,13 +151,26 @@ class MockHA:
         elif kind == "subscribe_entities":
             ids = msg.get("entity_ids")
             self.subscriptions.append(ids)
-            if not isinstance(ids, list):
+            if not isinstance(ids, list) or not ids or not isinstance(mid, int):  # empty means "all" in HA
                 conn.push({"id": mid, "type": "result", "success": False})
                 return
-            conn.subscription_id = mid
+            conn.subs[mid] = list(ids)
             conn.push({"id": mid, "type": "result", "success": True, "result": None})
-            added = {e: {"s": s, "a": {"friendly_name": "x"}} for e, s in self.states.items() if e in ids}
+            added = {
+                e: {
+                    "s": s,
+                    "a": {"friendly_name": "x"},
+                    "c": self.contexts.get(e, "ctx-0"),
+                }
+                for e, s in self.states.items()
+                if e in ids
+            }
             conn.push({"id": mid, "type": "event", "event": {"a": added}})
+        elif kind == "unsubscribe_events":
+            sub = msg.get("subscription")
+            self.unsubscribes.append(sub)  # type: ignore[arg-type]
+            ok = isinstance(sub, int) and conn.subs.pop(sub, None) is not None
+            conn.push({"id": mid, "type": "result", "success": ok})
         elif kind == "call_service":
             self.service_calls.append(msg)
             if self.hold_acks:
@@ -151,10 +181,20 @@ class MockHA:
             conn.push({"id": mid, "type": "result", "success": False})
 
     def _ack(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
-        conn.push({"id": msg["id"], "type": "result", "success": True, "result": {}})
+        context = self.new_context()
+        ack = {
+            "id": msg["id"],
+            "type": "result",
+            "success": True,
+            "result": {"context": {"id": context}},
+        }
+        if not self.event_before_ack:
+            conn.push(ack)
         if self.apply_service_calls:
             entity = msg["target"]["entity_id"]
-            self.set_state(entity, "on" if msg["service"] == "turn_on" else "off")
+            self.set_state(entity, "on" if msg["service"] == "turn_on" else "off", context)
+        if self.event_before_ack:
+            conn.push(ack)
 
     def release_acks(self) -> None:
         held, self._held = self._held, []
@@ -162,22 +202,28 @@ class MockHA:
             if not conn.closed:
                 self._ack(conn, msg)
 
-    def set_state(self, entity_id: str, state: str) -> None:
+    def set_state(self, entity_id: str, state: str, context: str | None = None) -> None:
+        """Like HA: no state_changed event when the state does not change."""
+        if self.states.get(entity_id) == state:
+            return
         self.states[entity_id] = state
+        self.contexts[entity_id] = context or self.new_context()
+        change = {"+": {"s": state, "c": self.contexts[entity_id]}}
         for conn in list(self.connections):
-            if conn.subscription_id is not None:
-                conn.push(
-                    {
-                        "id": conn.subscription_id,
-                        "type": "event",
-                        "event": {"c": {entity_id: {"+": {"s": state}}}},
-                    }
-                )
+            for sub_id, ids in list(conn.subs.items()):
+                if entity_id in ids:
+                    conn.push(
+                        {
+                            "id": sub_id,
+                            "type": "event",
+                            "event": {"c": {entity_id: change}},
+                        }
+                    )
 
     def push_raw_event(self, event: dict[str, Any]) -> None:
         for conn in list(self.connections):
-            if conn.subscription_id is not None:
-                conn.push({"id": conn.subscription_id, "type": "event", "event": event})
+            for sub_id in list(conn.subs):
+                conn.push({"id": sub_id, "type": "event", "event": event})
 
     def go_down(self) -> None:
         self.up = False

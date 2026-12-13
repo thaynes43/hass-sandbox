@@ -109,6 +109,12 @@ class Policy:
     def allowed_calls(self) -> frozenset[ServiceCall]:
         return frozenset(c for a in self.actions.values() for c in a.allowed_calls)
 
+    def view_entities(self, view_id: str) -> frozenset[str]:
+        view = self.views.get(view_id)
+        if view is None:
+            return frozenset()
+        return frozenset(e for key in view.features for e in self.features[key].entities)
+
     def project(self, view_id: str, states: Mapping[str, str]) -> Model:
         model: Model = {}
         for key in self.views[view_id].features:

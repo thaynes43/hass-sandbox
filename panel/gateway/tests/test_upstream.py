@@ -37,6 +37,7 @@ def test_backoff_capped_at_two_seconds_including_jitter() -> None:
 async def test_auth_and_explicit_subscription() -> None:
     clock, ha = FakeClock(), MockHA()
     up = make(ha, clock)
+    await up.set_scope(frozenset({"light.fixture_lamp", "light.not_allowlisted"}))
     await up.start()
     await clock.advance(0)
     assert up.available
@@ -96,9 +97,9 @@ async def test_service_allowlist_enforced_before_send() -> None:
     await up.start()
     await clock.advance(0)
     with pytest.raises(PolicyError):
-        await up.call_service(ServiceCall("light", "turn_on", "light.ambient"))
+        await up.call_service(ServiceCall("light", "turn_on", "light.ambient"), up.generation)
     with pytest.raises(PolicyError):
-        await up.call_service(ServiceCall("homeassistant", "restart", "light.fixture_lamp"))
+        await up.call_service(ServiceCall("homeassistant", "restart", "light.fixture_lamp"), up.generation)
     assert ha.service_calls == []
     await up.stop()
 
@@ -117,4 +118,7 @@ async def test_health_and_metrics_are_sanitized() -> None:
         h.ha.go_down()
         await h.clock.advance(0)
         status, body = await asgi_get(h.app, "/healthz")
-        assert (status, body) == (503, {"status": "degraded", "upstream": "unavailable"})
+        assert (status, body) == (
+            503,
+            {"status": "degraded", "upstream": "unavailable"},
+        )

@@ -19,7 +19,7 @@ from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.policy import ActionSpec, PolicyError, Profile
 from panel_gateway.transport import Transport
-from panel_gateway.upstream import Upstream, UpstreamError
+from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 
 log = logging.getLogger("panel_gateway")
 
@@ -49,6 +49,7 @@ class TokenBucket:
 class _Queued:
     request_id: str
     epoch: int
+    generation: int
     action: ActionSpec
     args: Any
 
@@ -67,7 +68,7 @@ class Gateway:
             transport=transport,
             url=config.ha_url,
             token=config.ha_token,
-            entity_ids=config.policy.entity_ids,
+            entity_ids=config.policy.entity_ids,  # allowlist; the live scope follows active views
             allowed_calls=config.policy.allowed_calls,
             clock=self.clock,
             rng=rng or random.Random(),  # jitter only, not security
@@ -90,6 +91,14 @@ class Gateway:
     @property
     def session_count(self) -> int:
         return len(self._sessions)
+
+    def scope(self) -> frozenset[str]:
+        """Entities the authorised, active views of connected displays need right now."""
+        policy = self.config.policy
+        return frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
+
+    async def refresh_scope(self) -> None:
+        await self.upstream.set_scope(self.scope())
 
     def next_epoch(self) -> int:
         return next(self._epochs)
@@ -144,6 +153,8 @@ class Gateway:
         finally:
             self.upstream.remove_listener(session)
             self._sessions.discard(session)
+            with contextlib.suppress(Exception):
+                await self.refresh_scope()  # release this display's scope
 
     def _admit(self, ws: WebSocket) -> tuple[DisplayIdentity, Profile] | int:
         origin = ws.headers.get("origin")
@@ -180,7 +191,9 @@ class Session:
         limits = gw.config.limits
         self.limits = limits
         self.view_id: str | None = None
+        self.request_id: str | None = None
         self.epoch: int | None = None
+        self.generation: int | None = None  # upstream generation the current snapshot came from
         self.seq = 0
         self.model: dict[str, Any] = {}
         self._send_lock = asyncio.Lock()
@@ -336,10 +349,37 @@ class Session:
     async def _activate(self, view_id: str, request_id: str) -> None:
         async with self._send_lock:
             self.view_id = view_id
-            self.epoch = self.gw.next_epoch()
-            self.seq = 0
-            self.model = self.gw.config.policy.project(view_id, self.gw.upstream.states)
-            await self._send(p.snapshot(request_id, view_id, self.epoch, self.gw.upstream.available, self.model))
+            self.request_id = request_id
+            self.epoch = None  # no command is valid while the scope moves
+            await self.gw.refresh_scope()
+            await self._snapshot()
+
+    async def _snapshot(self) -> None:
+        """Send a snapshot of the current view under a new epoch. Caller holds the send lock."""
+        assert self.view_id is not None and self.request_id is not None
+        upstream = self.gw.upstream
+        self.epoch = self.gw.next_epoch()
+        self.generation = upstream.generation
+        self.seq = 0
+        self.model = self.gw.config.policy.project(self.view_id, upstream.states)
+        await self._send(
+            p.snapshot(
+                self.request_id,
+                self.view_id,
+                self.epoch,
+                upstream.available,
+                self.model,
+            )
+        )
+
+    async def _resync_if_new_generation(self) -> bool:
+        """After HA recovers, replace the pre-restart snapshot instead of diffing onto it."""
+        async with self._send_lock:
+            upstream = self.gw.upstream
+            if self.view_id is None or not upstream.available or self.generation == upstream.generation:
+                return False
+            await self._snapshot()
+            return True
 
     async def _emit_diff(self) -> None:
         async with self._send_lock:
@@ -361,7 +401,8 @@ class Session:
             if self._availability_changed:
                 self._availability_changed = False
                 await self._probe()
-            await self._emit_diff()
+            if not await self._resync_if_new_generation():
+                await self._emit_diff()
 
     async def _probe(self) -> None:
         probe_id = f"hb-{next(self._probe_ids)}"
@@ -387,8 +428,9 @@ class Session:
             self.deny(reason)
             return await self._send(p.result(cmd.request_id, status))
         action = self.gw.config.policy.actions[cmd.action_id]
+        assert self.generation is not None
         try:
-            self._queue.put_nowait(_Queued(cmd.request_id, cmd.epoch, action, cmd.args))
+            self._queue.put_nowait(_Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args))
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
@@ -412,12 +454,27 @@ class Session:
             return str(exc), "rejected"
         if not self.gw.upstream.available:
             return "upstream_unavailable", "error"
+        if self.generation != self.gw.upstream.generation:
+            return (
+                "stale_generation",
+                "rejected",
+            )  # snapshot predates the current HA connection
         return None, "accepted"
 
     async def _dispatcher(self) -> None:
         while not self._closed:
             item = await self._queue.get()
-            await self._dispatch(item)
+            try:
+                await self._dispatch(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one command never ends the session
+                log.info(
+                    "command error kind=%s display=%s",
+                    type(exc).__name__,
+                    self.identity.display_id,
+                )
+                await self._send(p.result(item.request_id, "error"))
 
     async def _dispatch(self, item: _Queued) -> None:
         # Re-check policy and connection state at dispatch, before any service call.
@@ -432,9 +489,12 @@ class Session:
         if not self.gw.upstream.available:
             self.deny("upstream_unavailable")
             return await self._send(p.result(item.request_id, "error"))
+        if item.generation != self.gw.upstream.generation or item.generation != self.generation:
+            self.deny("stale_generation_at_dispatch")
+            return await self._send(p.result(item.request_id, "rejected"))
         try:
             call = item.action.service_call(item.args)
-            await self.gw.upstream.call_service(call)
+            dispatch = await self.gw.upstream.call_service(call, item.generation)
         except PolicyError as exc:
             self.deny(str(exc))
             return await self._send(p.result(item.request_id, "rejected"))
@@ -442,14 +502,20 @@ class Session:
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
             return await self._send(p.result(item.request_id, "error"))
         await self._send(p.result(item.request_id, "accepted"))
-        self._spawn(self._confirm(item))
+        self._spawn(self._confirm(item, call.entity_id, dispatch))
 
-    async def _confirm(self, item: _Queued) -> None:
+    async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
+        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
         clock = self.gw.clock
+        upstream = self.gw.upstream
         feature = self.gw.config.policy.features[item.action.feature]
         deadline = clock.now() + self.limits.confirm_timeout
         while not self._closed:
-            if self.gw.upstream.available and item.action.confirm(item.args, feature.value(self.gw.upstream.states)):
+            if upstream.generation != dispatch.generation:
+                break  # HA reconnected: nothing on the new connection proves this command
+            if upstream.observed(entity_id, dispatch) and item.action.confirm(
+                item.args, feature.value(upstream.states)
+            ):
                 return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()
             if remaining <= 0:
@@ -457,5 +523,8 @@ class Session:
             changed = self._state_changed
             with contextlib.suppress(TimeoutError):
                 await wait_for(clock, changed.wait(), remaining)
-        log.info("command error kind=confirmation_timeout display=%s", self.identity.display_id)
+        log.info(
+            "command error kind=confirmation_timeout display=%s",
+            self.identity.display_id,
+        )
         await self._send(p.result(item.request_id, "error"))

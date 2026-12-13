@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed
 
 
 class Connection(Protocol):
@@ -20,14 +21,22 @@ class Transport(Protocol):
 
 
 class _WsConnection:
+    """Adapts websockets; a native socket closure surfaces as ``ConnectionError``."""
+
     def __init__(self, ws: ClientConnection) -> None:
         self._ws = ws
 
     async def send(self, text: str) -> None:
-        await self._ws.send(text)
+        try:
+            await self._ws.send(text)
+        except ConnectionClosed as exc:
+            raise ConnectionError("upstream closed") from exc
 
     async def recv(self) -> str:
-        frame = await self._ws.recv()
+        try:
+            frame = await self._ws.recv()
+        except ConnectionClosed as exc:
+            raise ConnectionError("upstream closed") from exc
         if not isinstance(frame, str):
             raise ConnectionError("binary frame from upstream")
         return frame
@@ -44,5 +53,10 @@ class WebSocketsTransport:
         self._open_timeout = open_timeout
 
     async def connect(self, url: str) -> Connection:
-        ws = await connect(url, max_size=self._max_size, open_timeout=self._open_timeout, ping_interval=None)
+        ws = await connect(
+            url,
+            max_size=self._max_size,
+            open_timeout=self._open_timeout,
+            ping_interval=None,
+        )
         return _WsConnection(ws)
