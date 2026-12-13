@@ -46,25 +46,51 @@ unknown `type` or fails a field check is dropped and counted (Diagnostics,
 | `{"type":"view","viewId","requestId"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. |
 | `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. |
 | `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
-| `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session. |
+| `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session, and only with the six gateway fields listed under Telemetry. |
 
 **Gateway to client**
 
 | Frame | Accepted when |
 | --- | --- |
-| `snapshot` | `requestId` equals the latest `hello` or `view` request on this connection, `viewId` equals the requested view, `epoch` is a positive integer above every epoch already accepted on this connection, `seq` is `0`, `schemaVersion` is `1`, `model` is an object and `available` is boolean. It replaces the whole model. Anything else is dropped, so an earlier request or older epoch never replaces the model. Epochs may start again on a new connection. |
+| `snapshot` | `requestId` equals the latest `hello` or `view` sent on this connection, `viewId` equals the requested view, `epoch` is a positive integer above every epoch already accepted on this connection, `seq` is `0`, `schemaVersion` is `1`, `model` is an object and `available` is boolean. It replaces the whole model and starts a new epoch. The same request ID is accepted again under a strictly newer epoch: that is the gateway's recovery snapshot. Anything else is dropped and counted, with no resync and no reconnect: an earlier request (a view navigated away from), a replay, an equal or older epoch, or a view other than the one requested. Epochs may start again on a new connection. |
 | `diff` | A snapshot is active (none outstanding) and `epoch` equals the active epoch. `seq == last + 1` applies: each key in `changes` replaces that top-level model key and each name in `removed` deletes one. `seq <= last` is dropped. `seq > last + 1` is a gap: the client sends `view` for the same view and ignores diffs until its snapshot arrives. |
 | `result` | `requestId` matches a command still in flight. `accepted` keeps it pending. `confirmed` ends pending. `rejected` and `error` end pending with feedback. Results for unknown or finished requests are dropped. |
-| `heartbeat` | Always. Sets upstream availability and is echoed. |
+| `heartbeat` | Always. Sets upstream availability and is echoed. `available:false` disables controls and cancels pending commands. `available:true` alone never re-enables controls. |
 
 **Controls** are enabled only when the socket is open, the snapshot for the
-latest request has been accepted, the gateway reports upstream available and
-liveness is not lost. A refused tap sends nothing.
+latest request has been accepted, the gateway reports upstream available,
+liveness is not lost, and no outage has been reported since that snapshot. A
+refused tap sends nothing.
+
+**Upstream recovery.** The gateway reports a lost Home Assistant with a
+heartbeat `available:false`, then `available:true`, then a snapshot of the
+current view under a new epoch that reuses the request ID of the `hello` or
+`view` that opened the view. A short outage may arrive as `available:true` and
+the snapshot only. The client:
+
+1. On `available:false`: disables controls, keeps the last model on screen and
+   cancels every unconfirmed command with the feedback "Home Assistant is
+   unavailable. Change not confirmed." Nothing is re-sent. A later `result` for
+   a cancelled command is dropped.
+2. On `available:true`: keeps controls disabled and shows "Connecting." The
+   epoch in hand predates the outage, and the gateway rejects commands on it.
+3. On the recovery snapshot: replaces the model, adopts the new epoch and
+   enables controls. A snapshot whose own `available` is `false` leaves them
+   disabled until the next one.
+
+If no snapshot follows `available:true` within five seconds, the client sends
+one `view` for the current view. That request then has the usual five seconds
+before the connection is replaced. Navigation during recovery sends its own
+`view`, whose snapshot is the one that counts; the recovery snapshot of the
+view left behind is dropped.
 
 **Commands.** The tap sets pending and shows the optimistic value. One
-command per action ID may be in flight. On `rejected`, `error`, disconnect or
-three seconds without `confirmed`, pending clears, feedback shows for five
-seconds and the display returns to the last authoritative value. After
+command per action ID may be in flight. On `rejected`, `error`, disconnect,
+upstream unavailable or three seconds without `confirmed`, pending clears,
+feedback shows for five seconds and the display returns to the last
+authoritative value. The feedback for a missing confirmation, a lost
+connection and an outage says "Change not confirmed": the command may have
+reached the device, so the client does not claim that nothing changed. After
 `confirmed` the value stays until a diff or snapshot covers it. Optimistic
 values are shown only for the epoch they were sent in.
 
@@ -84,16 +110,45 @@ stays on screen with controls disabled.
 4 s, rejects a stale epoch, unknown action or bad arguments, ignores a repeated
 request ID and sends no snapshot for a view outside the fixture set.
 
-**Telemetry.** Only these integers are sent, each clamped to a fixed range:
-`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`, `longTaskMaxMs`,
-`longTaskTotalMs`, `heapUsedBytes` (where the engine exposes it),
-`reconnectCount`, `reconnectMaxMs`, `reconnectTotalMs`. Tap samples are capped
-at 256. No text, URL, entity ID or identifier is collected.
+**Telemetry.** The collector keeps ten integer aggregates on the device for
+Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
+`longTaskMaxMs`, `longTaskTotalMs`, `heapUsedBytes`, `reconnectCount`,
+`reconnectMaxMs`, `reconnectTotalMs`). They never go on the wire under those
+names. `metrics` holds only the gateway's allowlist (`TELEMETRY_FIELDS` in
+`panel/gateway/panel_gateway/protocol.py`), mapped in `toWireMetrics` and
+applied by the session to whatever it is asked to send:
 
-**Version reload.** The build writes `version.json` (`{"version":"<release>+<digest>"}`).
-The client reads it at load as its baseline and every five minutes after. A
-different value reloads the page once there has been no touch for 60 s and no
-command is pending.
+| Wire field | Range | Source aggregate | Sent when |
+| --- | --- | --- | --- |
+| `tapMs` | 0 to 60000 | `tapP95Ms`, the 95th percentile tap to paint | `tapCount` is above 0 |
+| `longTaskMs` | 0 to 60000 | `longTaskMaxMs`, the longest long task | `longTaskCount` is above 0 |
+| `longTaskCount` | 0 to 10000 | `longTaskCount` | always |
+| `heapBytes` | 0 to 8589934592 | `heapUsedBytes`, the last reading | the engine exposes it |
+| `reconnectCount` | 0 to 10000 | `reconnectCount` | always |
+| `reconnectMs` | 0 to 600000 | `reconnectMaxMs`, the longest reconnect | `reconnectCount` is above 0 |
+
+Each duration is the window's p95 (taps) or maximum (long tasks, reconnects),
+never a total. A source that is absent, not a number, not finite or negative
+is rejected: the field is left out, not defaulted. A value above the range is
+sent as the range's maximum. Values are integers. No other key is ever sent,
+and a report with no valid field is not sent. The gateway drops a whole report
+for one unknown key or out-of-range value, so the tests pin the exact JSON
+keys and both ends of every range. Tap samples are capped at 256. No text,
+URL, entity ID or identifier is collected.
+
+**Version reload.** The build computes one version,
+`<release>+<digest of the build inputs>`, compiles it into the client and writes
+it to `version.json`. The running client compares its own compiled version with
+the served file at load and every five minutes. The first fetch is never the
+baseline, so an old build that was cached or in flight during a deploy sees
+the new version on its first read. If the file cannot be read, nothing happens
+and it is read again at the next poll. A different served version shows
+"Update ready" and loads the new build once there has been no touch for 60 s
+and no command is pending. The load keeps the hash route and adds
+`?panelVersion=<served version>`, which makes it a fresh document request and
+tells the next page what it was reloaded for. A page that still does not match
+that version is not reloaded for it again, so a cached shell cannot loop; a
+later, different version allows one more. Nothing is stored for this.
 
 ## Checks
 
@@ -126,8 +181,16 @@ Not run by the shell story. From `panel/client` after `npm run build`, serve
    rest of the page and the rail still work, and "Module faults" counts up.
    Clear the seed, then "Try again" restores it.
 5. Reload on `#/rooms/kitchen`: it opens on Kitchen.
-6. Edit `dist/version.json` to another value. With no touch, the page reloads
-   within about six minutes; while tapping it does not.
+6. Diagnostics shows the same "Version" and "Served version". Edit
+   `dist/version.json` to another valid value and reload the page: "Served
+   version" changes at once and "Update ready" shows. With no touch for 60 s
+   the address gains `?panelVersion=<that value>` and the page loads again
+   once; it does not load a second time for the same value. While tapping it
+   does not reload at all.
+7. Diagnostics, "Sent to gateway" (after the first report, 60 s) lists only
+   `tapMs`, `longTaskMs`, `longTaskCount`, `heapBytes`, `reconnectCount` and
+   `reconnectMs`.
 
-Stale banner, reconnect and rejected commands need a gateway that can fail.
+Stale banner, reconnect, upstream recovery and rejected commands need a
+gateway that can fail.
 They are covered by the unit tests here and by the OP1027 fixture gates.

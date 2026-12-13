@@ -1,7 +1,10 @@
+import { TELEMETRY_WIRE_LIMITS, type TelemetryWireField, type TelemetryWireMetrics } from './protocol.ts'
+
 /**
- * On-device telemetry. Only the fixed numeric aggregates below ever leave the
- * client: no raw events, free text, URLs, entity IDs, user or device
- * identifiers. Every value is a finite integer clamped to its range.
+ * On-device telemetry. The collector keeps the fixed numeric aggregates below
+ * for Diagnostics: no raw events, free text, URLs, entity IDs, user or device
+ * identifiers. Every value is a finite integer clamped to its range. Only the
+ * six gateway fields derived from them by `toWireMetrics` leave the client.
  */
 export const METRIC_LIMITS = {
   tapCount: 10_000,
@@ -34,6 +37,62 @@ export function sanitizeMetrics(input: unknown): Metrics {
     clean[name] = Math.min(METRIC_LIMITS[name], Math.max(0, Math.round(value)))
   }
   return clean
+}
+
+/**
+ * Which aggregate feeds each gateway field. `when` names the count that must be
+ * above zero for the value to mean anything: with no tap in the window there is
+ * no tap latency to report, and a zero would drag the gateway's sums down.
+ */
+const WIRE_SOURCES: Record<TelemetryWireField, { from: MetricName; when?: MetricName }> = {
+  tapMs: { from: 'tapP95Ms', when: 'tapCount' },
+  longTaskMs: { from: 'longTaskMaxMs', when: 'longTaskCount' },
+  longTaskCount: { from: 'longTaskCount' },
+  heapBytes: { from: 'heapUsedBytes' },
+  reconnectCount: { from: 'reconnectCount' },
+  reconnectMs: { from: 'reconnectMaxMs', when: 'reconnectCount' },
+}
+
+function validMetric(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/**
+ * Maps the collector's aggregates onto the gateway's telemetry fields. This is
+ * the only shape that goes on the wire:
+ *
+ * | Wire field | Source | Meaning |
+ * | --- | --- | --- |
+ * | `tapMs` | `tapP95Ms` | 95th percentile tap to paint, when `tapCount > 0` |
+ * | `longTaskMs` | `longTaskMaxMs` | longest long task, when `longTaskCount > 0` |
+ * | `longTaskCount` | `longTaskCount` | long tasks in the window |
+ * | `heapBytes` | `heapUsedBytes` | last heap reading, where the engine has one |
+ * | `reconnectCount` | `reconnectCount` | reconnects in the window |
+ * | `reconnectMs` | `reconnectMaxMs` | longest reconnect, when `reconnectCount > 0` |
+ *
+ * A source that is absent, not a number, not finite or negative is rejected:
+ * its field is left out, never defaulted. A value above the gateway's maximum
+ * is sent as that maximum. Values are integers. No other key can be produced,
+ * whatever `input` holds. Returns null when no field is valid, so nothing is
+ * sent.
+ */
+export function toWireMetrics(input: unknown): TelemetryWireMetrics | null {
+  if (typeof input !== 'object' || input === null) return null
+  const source = input as Record<string, unknown>
+  const wire: TelemetryWireMetrics = {}
+  let fields = 0
+  for (const field of Object.keys(TELEMETRY_WIRE_LIMITS) as TelemetryWireField[]) {
+    const { from, when } = WIRE_SOURCES[field]
+    const value = source[from]
+    if (!validMetric(value)) continue
+    if (when !== undefined) {
+      const count = source[when]
+      if (!validMetric(count) || count < 1) continue
+    }
+    wire[field] = Math.min(TELEMETRY_WIRE_LIMITS[field], Math.round(value))
+    fields += 1
+  }
+  return fields > 0 ? wire : null
 }
 
 function usable(value: number): boolean {
@@ -113,8 +172,9 @@ export class TelemetryCollector {
   /**
    * Hands one report to `send` at most once per interval. The window resets
    * only when `send` accepts the report, so nothing is lost while offline.
+   * `send` receives the full aggregates; the session maps them to wire fields.
    */
-  flush(send: (metrics: Record<string, number>) => boolean): boolean {
+  flush(send: (metrics: Metrics) => boolean): boolean {
     const now = this.now()
     if (now - this.lastReportAt < this.minIntervalMs) return false
     if (!send(this.snapshot())) return false

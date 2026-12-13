@@ -10,8 +10,10 @@
   const FEEDBACK = {
     rejected: 'That was not allowed.',
     error: 'That did not work.',
-    timeout: 'No confirmation. Nothing changed.',
-    disconnected: 'Connection lost. Nothing changed.',
+    // The command may have reached the device, so these never claim nothing changed.
+    timeout: 'Change not confirmed.',
+    disconnected: 'Connection lost. Change not confirmed.',
+    unavailable: 'Home Assistant is unavailable. Change not confirmed.',
   }
 
   const status = $derived(

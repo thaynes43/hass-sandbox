@@ -1,5 +1,6 @@
 <script lang="ts">
   import ModuleSlot from '../shell/ModuleSlot.svelte'
+  import { toWireMetrics } from '../core/telemetry.ts'
   import { featureLoader } from '../shell/registry.ts'
   import {
     faultDrill,
@@ -31,10 +32,12 @@
     ['Resyncs', `${$live.stats.resyncs}`],
     ['Dropped frames', `${$live.stats.dropped}`],
     ['Module faults', `${$moduleFaults}`],
-    ['Version', $versionState.current ?? 'Unknown'],
+    ['Version', $versionState.current],
+    ['Served version', $versionState.served ?? 'Unknown'],
     ['Update waiting for idle', $versionState.updateAvailable ? 'Yes' : 'No'],
     ['Layout order', $slotOrder.join(', ')],
     ['Last telemetry report', JSON.stringify($lastReport)],
+    ['Sent to gateway', JSON.stringify(toWireMetrics($lastReport) ?? {})],
   ])
 </script>
 

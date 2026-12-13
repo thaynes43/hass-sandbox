@@ -4,11 +4,13 @@ import {
   parseServerMessage,
   type ClientMessage,
   type DiffMessage,
+  type HeartbeatMessage,
   type Model,
   type ResultMessage,
   type SnapshotMessage,
 } from './protocol.ts'
 import { writable, type Readable } from './store.ts'
+import { toWireMetrics } from './telemetry.ts'
 
 export interface Socket {
   send(text: string): void
@@ -29,7 +31,11 @@ export interface Timings {
   backoffBaseMs: number
   /** Upper bound for the delay between attempts, jitter included. */
   backoffCapMs: number
-  /** A connect, or a view request, that yields no snapshot in this time is abandoned. */
+  /**
+   * A connect, or a view request, that yields no snapshot in this time is abandoned.
+   * It is also how long the client waits for the recovery snapshot after upstream
+   * returns before it asks for one itself.
+   */
   attemptTimeoutMs: number
   /** No valid inbound frame for this long means liveness is lost. */
   livenessTimeoutMs: number
@@ -49,7 +55,7 @@ export const DEFAULT_TIMINGS: Timings = {
 }
 
 export type Phase = 'connecting' | 'syncing' | 'live' | 'offline'
-export type FeedbackReason = 'rejected' | 'error' | 'timeout' | 'disconnected'
+export type FeedbackReason = 'rejected' | 'error' | 'timeout' | 'disconnected' | 'unavailable'
 
 export interface Feedback {
   id: number
@@ -138,7 +144,20 @@ export class PanelSession {
   private open = false
 
   private requestedViewId: string
-  private awaitingRequestId: string | null = null
+  /**
+   * ID of the latest `hello` or `view` sent on this connection. It stays set
+   * after its snapshot lands, because the gateway reuses it for the recovery
+   * snapshot it sends under a newer epoch when upstream comes back.
+   */
+  private latestRequestId: string | null = null
+  /** True from a `hello` or `view` until the snapshot answering it is accepted. */
+  private awaitingSnapshot = false
+  /**
+   * Upstream was reported unavailable since the last authoritative snapshot.
+   * Controls stay disabled until a newer snapshot replaces the model: a
+   * heartbeat saying upstream is back does not make the old epoch usable.
+   */
+  private recovering = false
   /** Highest epoch accepted on the current connection. */
   private epochFloor = 0
   private viewId: string | null = null
@@ -158,6 +177,7 @@ export class PanelSession {
 
   private retryTimer: Timer = null
   private syncTimer: Timer = null
+  private recoveryTimer: Timer = null
   private livenessTimer: Timer = null
   private feedbackTimer: Timer = null
 
@@ -229,10 +249,17 @@ export class PanelSession {
     return requestId
   }
 
-  /** Sends an already sanitized telemetry report. Dropped unless the session is live. */
-  sendTelemetry(metrics: Record<string, number>): boolean {
+  /**
+   * Sends one telemetry report. This is the wire boundary: whatever is passed
+   * in, only the gateway's allowlisted fields leave (see `toWireMetrics`).
+   * Returns false, sending nothing, unless the session is live and at least one
+   * field is valid.
+   */
+  sendTelemetry(metrics: unknown): boolean {
     if (!this.open || this.currentPhase() !== 'live') return false
-    this.send({ type: 'telemetry', metrics })
+    const wire = toWireMetrics(metrics)
+    if (wire === null) return false
+    this.send({ type: 'telemetry', metrics: wire })
     return this.open
   }
 
@@ -274,10 +301,12 @@ export class PanelSession {
     if (this.open) return
     this.open = true
     this.epochFloor = 0
+    this.recovering = false
     this.lastInboundAt = this.now()
     this.armLiveness()
     const requestId = this.newRequestId()
-    this.awaitingRequestId = requestId
+    this.latestRequestId = requestId
+    this.awaitingSnapshot = true
     this.send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId })
     if (this.open && this.requestedViewId !== HELLO_VIEW_ID) this.requestView()
     else this.publish()
@@ -285,7 +314,10 @@ export class PanelSession {
 
   private requestView(): void {
     const requestId = this.newRequestId()
-    this.awaitingRequestId = requestId
+    this.latestRequestId = requestId
+    this.awaitingSnapshot = true
+    // The answer to this request is the authoritative snapshot being waited for.
+    this.recoveryTimer = cancel(this.recoveryTimer)
     this.armSyncDeadline()
     this.send({ type: 'view', viewId: this.requestedViewId, requestId })
     this.publish()
@@ -299,22 +331,35 @@ export class PanelSession {
     this.socket = null
     closeQuietly(socket)
     this.syncTimer = cancel(this.syncTimer)
+    this.recoveryTimer = cancel(this.recoveryTimer)
     this.livenessTimer = cancel(this.livenessTimer)
-    this.awaitingRequestId = null
+    this.latestRequestId = null
+    this.awaitingSnapshot = false
+    this.recovering = false
     this.epoch = null
     this.stale = true
     if (this.downSince === null) this.downSince = this.now()
 
-    let failed: PendingCommand | null = null
-    for (const entry of this.pending.values()) {
-      clearTimeout(entry.timer)
-      if (entry.status !== 'confirmed') failed ??= entry
-    }
-    this.pending.clear()
-    if (failed) this.showFeedback(failed.actionId, 'disconnected')
+    this.cancelPending('disconnected', true)
 
     this.publish()
     this.scheduleRetry()
+  }
+
+  /**
+   * Ends commands whose outcome can no longer be learned, with feedback for the
+   * first one. Nothing is re-sent. A confirmed value survives an upstream
+   * outage (the gateway observed it) but not a lost connection.
+   */
+  private cancelPending(reason: FeedbackReason, includeConfirmed: boolean): void {
+    let failed: PendingCommand | null = null
+    for (const entry of [...this.pending.values()]) {
+      if (entry.status === 'confirmed' && !includeConfirmed) continue
+      clearTimeout(entry.timer)
+      this.pending.delete(entry.requestId)
+      if (entry.status !== 'confirmed') failed ??= entry
+    }
+    if (failed) this.showFeedback(failed.actionId, reason)
   }
 
   private scheduleRetry(): void {
@@ -335,6 +380,21 @@ export class PanelSession {
     this.syncTimer = setTimeout(() => {
       this.syncTimer = null
       this.dropConnection()
+    }, this.timings.attemptTimeoutMs)
+  }
+
+  /**
+   * Upstream is back but the snapshot the gateway sends on recovery has not
+   * arrived. Rather than leave controls disabled for good, ask for the view
+   * once; that request is then covered by the ordinary sync deadline.
+   */
+  private armRecoveryDeadline(): void {
+    if (this.recoveryTimer !== null) return
+    this.recoveryTimer = setTimeout(() => {
+      this.recoveryTimer = null
+      if (!this.open || !this.recovering || this.awaitingSnapshot) return
+      this.stats.resyncs += 1
+      this.requestView()
     }, this.timings.attemptTimeoutMs)
   }
 
@@ -377,24 +437,45 @@ export class PanelSession {
         this.onResult(message)
         break
       case 'heartbeat':
-        this.available = message.available
-        this.send(message)
-        this.publish()
+        this.onHeartbeat(message)
         break
     }
   }
 
+  private onHeartbeat(message: HeartbeatMessage): void {
+    this.available = message.available
+    if (!message.available) {
+      // The epoch in hand is from before the outage. Only a newer snapshot
+      // re-enables controls, however many heartbeats report upstream back.
+      this.recovering = true
+      this.recoveryTimer = cancel(this.recoveryTimer)
+      this.cancelPending('unavailable', false)
+    } else if (this.recovering && !this.awaitingSnapshot) {
+      this.armRecoveryDeadline()
+    }
+    this.send(message)
+    this.publish()
+  }
+
   private onSnapshot(message: SnapshotMessage): void {
+    // One rule covers the first snapshot and every recovery snapshot: it must
+    // answer the latest request on this connection, for the view now wanted,
+    // under an epoch newer than any accepted here. A snapshot for an earlier
+    // request (navigated away), a replay or an older epoch is only dropped: it
+    // never replaces the model, and it never triggers a resync or a reconnect.
     if (
-      message.requestId !== this.awaitingRequestId ||
+      message.requestId !== this.latestRequestId ||
       message.viewId !== this.requestedViewId ||
       message.epoch <= this.epochFloor
     ) {
       this.drop()
       return
     }
-    this.awaitingRequestId = null
+    this.awaitingSnapshot = false
     this.syncTimer = cancel(this.syncTimer)
+    this.recoveryTimer = cancel(this.recoveryTimer)
+    // A snapshot taken while upstream is down is not one to send commands on.
+    this.recovering = !message.available
     this.epochFloor = message.epoch
     this.epoch = message.epoch
     this.seq = 0
@@ -418,7 +499,7 @@ export class PanelSession {
   }
 
   private onDiff(message: DiffMessage): void {
-    if (this.awaitingRequestId !== null || this.epoch === null || message.epoch !== this.epoch) {
+    if (this.awaitingSnapshot || this.epoch === null || message.epoch !== this.epoch) {
       this.drop()
       return
     }
@@ -501,11 +582,13 @@ export class PanelSession {
   private currentPhase(): Phase {
     if (!this.attempting) return this.started ? 'offline' : 'connecting'
     if (!this.open) return 'connecting'
-    return this.awaitingRequestId === null && this.epoch !== null ? 'live' : 'syncing'
+    if (this.awaitingSnapshot || this.epoch === null) return 'syncing'
+    // Upstream is back and the snapshot that replaces the pre-outage one is due.
+    return this.recovering && this.available ? 'syncing' : 'live'
   }
 
   private controlsEnabled(): boolean {
-    return this.currentPhase() === 'live' && this.available && !this.stale
+    return this.currentPhase() === 'live' && this.available && !this.stale && !this.recovering
   }
 
   private snapshotState(): SessionState {

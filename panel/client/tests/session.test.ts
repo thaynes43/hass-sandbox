@@ -157,8 +157,216 @@ test('heartbeat is echoed unchanged and carries upstream availability', () => {
   assert.equal(state().controlsEnabled, false)
   assert.equal(state().stale, false)
 
+  // Upstream coming back does not make the pre-outage epoch usable again.
   net.last.push({ type: 'heartbeat', id: 'h3', available: true })
+  assert.deepEqual(net.last.sent.at(-1), { type: 'heartbeat', id: 'h3', available: true })
+  assert.equal(state().available, true)
+  assert.equal(state().controlsEnabled, false)
+})
+
+// The gateway's recovery sequence (panel/gateway at f7ec213, "Recovery"): a probe
+// with available:false, a probe with available:true, then a snapshot of the
+// current view under a new epoch that reuses the requestId of the hello or view
+// that opened the view.
+
+test('recovery: the snapshot reusing the hello requestId under a newer epoch replaces the model', () => {
+  const { net, session, state } = live()
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  assert.equal(state().phase, 'live')
+  assert.equal(state().controlsEnabled, false)
+  assert.equal(session.command('lamp.set', { on: true }, lampOn), null)
+
+  net.last.push({ type: 'heartbeat', id: 'hb-2', available: true })
+  assert.equal(state().available, true)
+  assert.equal(state().phase, 'syncing')
+  assert.equal(state().controlsEnabled, false)
+  assert.equal(session.command('lamp.set', { on: true }, lampOn), null)
+  assert.equal(state().epoch, 1)
+
+  net.last.push(snapshot('r1', 'home', 2, true))
+  const s = state()
+  assert.equal(s.phase, 'live')
+  assert.equal(s.epoch, 2)
+  assert.equal(s.seq, 0)
+  assert.deepEqual(s.model, lampOn)
+  assert.equal(s.controlsEnabled, true)
+  assert.equal(s.stats.dropped, 0)
+
+  // The next command carries the new epoch, and diffs continue on it only.
+  session.command('lamp.set', { on: false }, lampOff)
+  assert.equal(net.last.sent.at(-1)?.epoch, 2)
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOff, removed: [] })
+  assert.deepEqual(state().model, lampOn)
+  net.last.push({ type: 'diff', epoch: 2, seq: 1, changes: lampOff, removed: [] })
+  assert.deepEqual(state().model, lampOff)
+
+  // No request, resync or reconnect was needed, and none follows.
+  mock.timers.tick(4000)
+  assert.equal(net.sockets.length, 1)
+  assert.deepEqual(
+    net.last.sent.map((frame) => frame.type),
+    ['hello', 'heartbeat', 'heartbeat', 'command'],
+  )
+})
+
+test('recovery: a snapshot with no preceding unavailable probe is accepted on a newer epoch only', () => {
+  const { net, state } = live()
+  // The gateway coalesces a short outage into one available:true probe.
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: true })
+  net.last.push(snapshot('r1', 'home', 5, true))
+  assert.equal(state().epoch, 5)
+  assert.deepEqual(state().model, lampOn)
   assert.equal(state().controlsEnabled, true)
+
+  // A replay, an earlier epoch and another request's ID are all dropped.
+  net.last.push(snapshot('r1', 'home', 5, false))
+  net.last.push(snapshot('r1', 'home', 4, false))
+  net.last.push(snapshot('r0', 'home', 6, false))
+  net.last.push(snapshot('r1', 'rooms', 6, false))
+  assert.equal(state().epoch, 5)
+  assert.deepEqual(state().model, lampOn)
+  assert.equal(state().stats.dropped, 4)
+  assert.equal(state().phase, 'live')
+  assert.equal(net.sockets.length, 1)
+  assert.equal(net.last.sent.filter((frame) => frame.type === 'view').length, 0)
+})
+
+test('recovery: the view request ID is the one reused after navigation, and the hello ID is obsolete', () => {
+  const { net, session, state } = live()
+  session.setView('rooms/kitchen')
+  net.last.push(snapshot('r2', 'rooms/kitchen', 2))
+  assert.equal(state().controlsEnabled, true)
+
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  net.last.push({ type: 'heartbeat', id: 'hb-2', available: true })
+  // A recovery snapshot for the view that was navigated away from.
+  net.last.push(snapshot('r1', 'home', 3, true))
+  assert.equal(state().epoch, 2)
+  assert.equal(state().viewId, 'rooms/kitchen')
+  assert.equal(state().controlsEnabled, false)
+
+  net.last.push(snapshot('r2', 'rooms/kitchen', 4, true))
+  assert.equal(state().epoch, 4)
+  assert.equal(state().viewId, 'rooms/kitchen')
+  assert.deepEqual(state().model, lampOn)
+  assert.equal(state().controlsEnabled, true)
+})
+
+test('recovery during rapid navigation: only the latest request activates, with no resync or reconnect', () => {
+  const { net, session, state } = live()
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  session.setView('rooms')
+  net.last.push({ type: 'heartbeat', id: 'hb-2', available: true })
+  session.setView('rooms/kitchen')
+  session.setView('home')
+
+  // The recovery snapshot of the first view, then answers to superseded requests.
+  net.last.push(snapshot('r1', 'home', 2, true))
+  net.last.push(snapshot('r2', 'rooms', 3, true))
+  net.last.push(snapshot('r3', 'rooms/kitchen', 4, true))
+  assert.equal(state().phase, 'syncing')
+  assert.equal(state().epoch, 1)
+  assert.deepEqual(state().model, lampOff)
+  assert.equal(state().controlsEnabled, false)
+
+  net.last.push(snapshot('r4', 'home', 5, true))
+  assert.equal(state().phase, 'live')
+  assert.equal(state().epoch, 5)
+  assert.equal(state().controlsEnabled, true)
+
+  mock.timers.tick(4000)
+  net.last.push({ type: 'heartbeat', id: 'hb-3', available: true })
+  mock.timers.tick(4000)
+  assert.equal(net.sockets.length, 1)
+  assert.equal(net.last.closed, false)
+  assert.deepEqual(
+    net.last.sent.filter((frame) => frame.type === 'view').map((frame) => frame.requestId),
+    ['r2', 'r3', 'r4'],
+  )
+  assert.equal(state().stats.resyncs, 0)
+  assert.equal(state().stats.reconnects, 0)
+})
+
+test('recovery: a snapshot taken while upstream is down waits for the next one', () => {
+  const { net, state } = boot()
+  net.last.open()
+  net.last.push(snapshot('r1', 'home', 1, false, false))
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: true })
+  assert.equal(state().controlsEnabled, false)
+  net.last.push(snapshot('r1', 'home', 2, true, true))
+  assert.equal(state().controlsEnabled, true)
+  assert.equal(state().epoch, 2)
+})
+
+test('recovery: if the snapshot never comes the view is requested once, then the connection is replaced', () => {
+  const { net, state } = live()
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  net.last.push({ type: 'heartbeat', id: 'hb-2', available: true })
+  mock.timers.tick(4000)
+  net.last.push({ type: 'heartbeat', id: 'hb-3', available: true })
+  mock.timers.tick(999)
+  assert.equal(net.last.sent.filter((frame) => frame.type === 'view').length, 0)
+  mock.timers.tick(1)
+  assert.deepEqual(net.last.sent.at(-1), { type: 'view', viewId: 'home', requestId: 'r2' })
+  assert.equal(state().stats.resyncs, 1)
+  assert.equal(state().controlsEnabled, false)
+
+  // The late recovery snapshot carries the superseded ID and is dropped.
+  net.last.push(snapshot('r1', 'home', 2, true))
+  assert.equal(state().epoch, 1)
+  net.last.push(snapshot('r2', 'home', 3, true))
+  assert.equal(state().epoch, 3)
+  assert.equal(state().controlsEnabled, true)
+  assert.equal(net.sockets.length, 1)
+
+  // Unanswered, the same request falls to the ordinary sync deadline: one reconnect.
+  net.last.push({ type: 'heartbeat', id: 'hb-4', available: false })
+  net.last.push({ type: 'heartbeat', id: 'hb-5', available: true })
+  // Heartbeats keep liveness up throughout, so only the two deadlines can act.
+  for (let i = 0; i < 10 && !net.sockets[0].closed; i += 1) {
+    mock.timers.tick(1000)
+    if (!net.sockets[0].closed) net.last.push({ type: 'heartbeat', id: `hb-${6 + i}`, available: true })
+  }
+  assert.equal(net.sockets[0].closed, true)
+  assert.equal(net.last.sent.filter((frame) => frame.type === 'view').length, 2)
+  mock.timers.tick(250)
+  assert.equal(net.sockets.length, 2)
+})
+
+test('upstream unavailable cancels pending commands with feedback and never replays them', () => {
+  const { net, session, state } = live()
+  session.command('lamp.set', { on: true }, lampOn)
+  net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+  assert.deepEqual(state().display, lampOn)
+
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  assert.deepEqual(state().pendingActions, [])
+  assert.deepEqual(state().display, lampOff)
+  assert.equal(state().feedback?.reason, 'unavailable')
+  assert.equal(state().feedback?.actionId, 'lamp.set')
+
+  // The gateway's own verdict for the cancelled command changes nothing, and its timer is gone.
+  net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
+  assert.deepEqual(state().display, lampOff)
+  mock.timers.tick(3000)
+  assert.equal(state().feedback?.reason, 'unavailable')
+
+  net.last.push({ type: 'heartbeat', id: 'hb-2', available: true })
+  net.last.push(snapshot('r1', 'home', 2))
+  assert.equal(state().controlsEnabled, true)
+  assert.equal(net.last.sent.filter((frame) => frame.type === 'command').length, 1)
+  // The action is free again on the new epoch.
+  assert.equal(session.command('lamp.set', { on: true }, lampOn), 'r3')
+  assert.equal(net.last.sent.at(-1)?.epoch, 2)
+})
+
+test('a value the gateway confirmed stays on screen through an outage until a snapshot covers it', () => {
+  const { net, session, state } = live()
+  session.command('lamp.set', { on: true }, lampOn)
+  net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
+  net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  assert.deepEqual(state().display, lampOn)
+  assert.equal(state().feedback, null)
 })
 
 test('a snapshot that reports upstream unavailable keeps controls disabled', () => {
@@ -396,11 +604,27 @@ test('malformed and unknown frames are counted and change nothing', () => {
 
 test('telemetry is sent only on a live session', () => {
   const { net, session } = boot()
-  assert.equal(session.sendTelemetry({ tapCount: 1 }), false)
+  const report = { tapCount: 3, tapP95Ms: 40, tapMaxMs: 90, longTaskCount: 0, reconnectCount: 0, url: 'x' }
+  assert.equal(session.sendTelemetry(report), false)
   net.last.open()
   net.last.push(snapshot('r1', 'home', 1))
-  assert.equal(session.sendTelemetry({ tapCount: 1 }), true)
-  assert.deepEqual(net.last.sent.at(-1), { type: 'telemetry', metrics: { tapCount: 1 } })
+  assert.equal(session.sendTelemetry(report), true)
+  // Only gateway fields cross the wire, whatever the caller passes.
+  assert.deepEqual(net.last.sent.at(-1), {
+    type: 'telemetry',
+    metrics: { tapMs: 40, longTaskCount: 0, reconnectCount: 0 },
+  })
+
+  // A report with no valid field is not sent at all.
+  const frames = net.last.sent.length
+  assert.equal(session.sendTelemetry({ tapCount: 1, url: 'x' }), false)
+  assert.equal(session.sendTelemetry(null), false)
+  assert.equal(net.last.sent.length, frames)
+
+  // Not while the pre-outage epoch is waiting to be replaced either.
+  net.last.push({ type: 'heartbeat', id: 'h1', available: false })
+  net.last.push({ type: 'heartbeat', id: 'h2', available: true })
+  assert.equal(session.sendTelemetry(report), false)
 })
 
 test('stop closes the socket and cancels every timer', () => {

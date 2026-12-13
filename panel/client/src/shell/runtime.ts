@@ -5,13 +5,16 @@ import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
-import { VersionWatcher, parseVersion } from '../core/version.ts'
+import { VersionWatcher, parseVersion, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
 /**
  * Browser wiring for the shell. Everything with behavior worth testing lives
  * in ../core and is covered under Node; this file only connects it to the page.
  */
+
+/** Version of this build, written by vite.config.ts. The same value goes into `version.json`. */
+declare const __PANEL_VERSION__: string
 
 /** `ws` talks to the same-origin gateway. Anything else is the in-memory fixture. */
 export const transport: 'ws' | 'fixture' = import.meta.env.VITE_PANEL_TRANSPORT === 'ws' ? 'ws' : 'fixture'
@@ -46,11 +49,13 @@ let pendingCount = 0
 session.state.subscribe((state) => (pendingCount = state.pendingActions.length))
 
 export const version = new VersionWatcher({
+  current: __PANEL_VERSION__,
+  reloadedFor: reloadTargetFrom(window.location.search),
   async fetchVersion() {
     const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store' })
     return response.ok ? parseVersion(await response.json()) : null
   },
-  reload: () => window.location.reload(),
+  reload: (target) => window.location.replace(reloadUrl(window.location.href, target)),
   isBusy: () => pendingCount > 0,
 })
 
@@ -77,6 +82,7 @@ function report(): void {
   const memory = (performance as Performance & { memory?: { usedJSHeapSize?: unknown } }).memory
   if (typeof memory?.usedJSHeapSize === 'number') telemetry.recordHeap(memory.usedJSHeapSize)
   const metrics = telemetry.snapshot()
+  // Diagnostics keeps the full aggregates. The session sends only the gateway's fields.
   if (telemetry.flush((clean) => session.sendTelemetry(clean))) lastReport.set(metrics)
   setTimeout(report, MIN_REPORT_INTERVAL_MS)
 }

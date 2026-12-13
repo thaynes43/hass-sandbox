@@ -11,11 +11,11 @@ import {
   saveOrder,
 } from '../src/core/layout.ts'
 import { createModuleSlot } from '../src/core/modules.ts'
-import { parseServerMessage } from '../src/core/protocol.ts'
+import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.ts'
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
 import { PanelSession } from '../src/core/session.ts'
-import { TelemetryCollector, sanitizeMetrics } from '../src/core/telemetry.ts'
-import { VersionWatcher, parseVersion } from '../src/core/version.ts'
+import { TelemetryCollector, sanitizeMetrics, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
+import { VersionWatcher, parseVersion, reloadTargetFrom, reloadUrl } from '../src/core/version.ts'
 import { flush, read } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -185,8 +185,8 @@ test('telemetry keeps only allowlisted, finite, bounded integers', () => {
 
 test('the collector aggregates bounded samples and rate-limits reports', () => {
   const telemetry = new TelemetryCollector()
-  const sent: Record<string, number>[] = []
-  const send = (metrics: Record<string, number>) => {
+  const sent: Metrics[] = []
+  const send = (metrics: Metrics) => {
     sent.push(metrics)
     return true
   }
@@ -211,6 +211,11 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
     reconnectTotalMs: 400,
   })
   for (const value of Object.values(sent[0])) assert.equal(Number.isInteger(value), true)
+  // What the session puts on the wire for that report.
+  assert.equal(
+    JSON.stringify(toWireMetrics(sent[0])),
+    '{"tapMs":95,"longTaskMs":120,"longTaskCount":2,"heapBytes":20000000,"reconnectCount":1,"reconnectMs":400}',
+  )
 
   telemetry.recordTap(10)
   assert.equal(telemetry.flush(send), false)
@@ -227,18 +232,196 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
   assert.equal(JSON.stringify(telemetry.snapshot()).length < 400, true)
 })
 
+// Telemetry wire contract. The allowlist is the gateway's TELEMETRY_FIELDS
+// (panel/gateway/panel_gateway/protocol.py at f7ec213), copied here so a drift
+// on either side fails a test: the gateway drops a whole report for one unknown
+// key or one out-of-range value.
+
+const GATEWAY_TELEMETRY_FIELDS: Record<string, [number, number]> = {
+  tapMs: [0, 60_000],
+  longTaskMs: [0, 60_000],
+  longTaskCount: [0, 10_000],
+  heapBytes: [0, 8 * 1024 ** 3],
+  reconnectCount: [0, 10_000],
+  reconnectMs: [0, 600_000],
+}
+
+/** The gateway's own acceptance rule for a telemetry `metrics` object. */
+function gatewayAccepts(metrics: unknown): boolean {
+  if (typeof metrics !== 'object' || metrics === null || Array.isArray(metrics)) return false
+  return Object.entries(metrics).every(([name, value]) => {
+    const bounds = GATEWAY_TELEMETRY_FIELDS[name]
+    return bounds !== undefined && typeof value === 'number' && Number.isFinite(value) && bounds[0] <= value && value <= bounds[1]
+  })
+}
+
+test('the wire limits are exactly the gateway allowlist', () => {
+  assert.deepEqual(
+    Object.entries(TELEMETRY_WIRE_LIMITS),
+    Object.entries(GATEWAY_TELEMETRY_FIELDS).map(([name, [, max]]) => [name, max]),
+  )
+})
+
+test('telemetry maps aggregates to the six gateway fields and nothing else', () => {
+  const full = {
+    tapCount: 12,
+    tapP95Ms: 48,
+    tapMaxMs: 300,
+    longTaskCount: 3,
+    longTaskMaxMs: 140,
+    longTaskTotalMs: 320,
+    heapUsedBytes: 31_000_000,
+    reconnectCount: 2,
+    reconnectMaxMs: 900,
+    reconnectTotalMs: 1300,
+  }
+  // tapMs is the p95, the durations are the maxima, and counts pass through.
+  assert.equal(
+    JSON.stringify({ type: 'telemetry', metrics: toWireMetrics(full) }),
+    '{"type":"telemetry","metrics":{"tapMs":48,"longTaskMs":140,"longTaskCount":3,"heapBytes":31000000,"reconnectCount":2,"reconnectMs":900}}',
+  )
+  assert.equal(gatewayAccepts(toWireMetrics(full)), true)
+  // The old client shape is what the gateway refused.
+  assert.equal(gatewayAccepts(full), false)
+
+  // Extra and hostile keys never reach the wire, including wire names passed straight in.
+  const noisy = { ...full, tapMs: 1, heapBytes: 1, url: 'http://example.invalid/', entityId: 'light.fixture_lamp', __proto__: { x: 1 } }
+  assert.deepEqual(toWireMetrics(noisy), toWireMetrics(full))
+})
+
+test('telemetry rejects absent and invalid metrics instead of defaulting them', () => {
+  // An idle window: counts are real zeros, durations and heap are absent.
+  assert.deepEqual(toWireMetrics(new TelemetryCollector().snapshot()), { longTaskCount: 0, reconnectCount: 0 })
+  // A duration without its count is absent too.
+  assert.deepEqual(toWireMetrics({ tapP95Ms: 40, longTaskMaxMs: 90, reconnectMaxMs: 10 }), null)
+  assert.deepEqual(toWireMetrics({ tapCount: 0, tapP95Ms: 40, longTaskCount: 1, longTaskMaxMs: 90 }), {
+    longTaskMs: 90,
+    longTaskCount: 1,
+  })
+
+  const invalid = {
+    tapCount: 1,
+    tapP95Ms: Number.NaN,
+    longTaskCount: -1,
+    longTaskMaxMs: 50,
+    heapUsedBytes: '12',
+    reconnectCount: Number.POSITIVE_INFINITY,
+    reconnectMaxMs: 10,
+  }
+  assert.equal(toWireMetrics(invalid), null)
+  for (const input of [null, undefined, 'tapMs', 7, [], {}]) assert.equal(toWireMetrics(input), null)
+})
+
+test('telemetry values sit inside the gateway limits at both ends', () => {
+  const at = (value: number) =>
+    toWireMetrics({
+      tapCount: 1,
+      tapP95Ms: value,
+      longTaskCount: value,
+      longTaskMaxMs: value,
+      heapUsedBytes: value,
+      reconnectCount: value,
+      reconnectMaxMs: value,
+    })
+  assert.deepEqual(at(1), { tapMs: 1, longTaskMs: 1, longTaskCount: 1, heapBytes: 1, reconnectCount: 1, reconnectMs: 1 })
+  for (const [name, [, max]] of Object.entries(GATEWAY_TELEMETRY_FIELDS)) {
+    assert.equal((at(max) as Record<string, number>)[name], max)
+    assert.equal((at(max + 1) as Record<string, number>)[name], max)
+    assert.equal((at(max - 0.4) as Record<string, number>)[name], max)
+  }
+  // Far above every limit still yields a report the gateway accepts, in integers.
+  const huge = at(9e15) as Record<string, number>
+  assert.deepEqual(huge, { ...TELEMETRY_WIRE_LIMITS })
+  assert.equal(gatewayAccepts(huge), true)
+  assert.equal(Object.values(at(12.6) as Record<string, number>).every(Number.isInteger), true)
+
+  // The collector's own, wider diagnostic ranges are clamped again at the wire.
+  const telemetry = new TelemetryCollector()
+  telemetry.recordReconnect(3_000_000)
+  for (let i = 0; i < 20_000; i += 1) telemetry.recordLongTask(70_000)
+  const wire = toWireMetrics(telemetry.snapshot())
+  assert.deepEqual(wire, { longTaskMs: 60_000, longTaskCount: 10_000, reconnectCount: 1, reconnectMs: 600_000 })
+  assert.equal(gatewayAccepts(wire), true)
+})
+
 // Version reload
 
-function watcher(versions: (string | null)[], busy = { value: false }) {
-  let reloads = 0
+function watcher(
+  versions: (string | null)[],
+  { current = '1', reloadedFor = null as string | null, busy = { value: false } } = {},
+) {
+  const targets: string[] = []
   let calls = 0
   const watch = new VersionWatcher({
+    current,
+    reloadedFor,
     fetchVersion: async () => versions[Math.min(calls++, versions.length - 1)],
-    reload: () => (reloads += 1),
+    reload: (target) => void targets.push(target),
     isBusy: () => busy.value,
   })
-  return { watch, reloads: () => reloads, calls: () => calls }
+  return { watch, reloads: () => targets.length, targets, calls: () => calls }
 }
+
+/** Runs polls until the idle window has passed with no touch. */
+async function idle(ms: number): Promise<void> {
+  for (let elapsed = 0; elapsed < ms; elapsed += 5000) {
+    mock.timers.tick(5000)
+    await flush()
+  }
+}
+
+test('the baseline is the running build: an old build served a new version.json reloads once idle', async () => {
+  // A cached or in-flight v1 page whose first read of version.json is already v2.
+  const { watch, reloads, targets } = watcher(['2'], { current: '1' })
+  watch.start()
+  await flush()
+  assert.deepEqual(read(watch.state), { current: '1', served: '2', updateAvailable: true })
+  assert.equal(reloads(), 0)
+  await idle(60_000)
+  assert.deepEqual(targets, ['2'])
+  await idle(900_000)
+  assert.equal(reloads(), 1)
+})
+
+test('an unreadable version file at boot changes nothing and the next read still compares to the build', async () => {
+  const { watch, reloads, targets } = watcher([null, null, '2'], { current: '1' })
+  watch.start()
+  await flush()
+  assert.deepEqual(read(watch.state), { current: '1', served: null, updateAvailable: false })
+  await idle(300_000)
+  assert.equal(read(watch.state).served, null)
+  assert.equal(reloads(), 0)
+  await idle(300_000)
+  assert.equal(read(watch.state).updateAvailable, true)
+  await idle(60_000)
+  assert.deepEqual(targets, ['2'])
+})
+
+test('a page already reloaded for a version does not reload for it again', async () => {
+  // The reload for v2 came back with the cached v1 shell.
+  const { watch, reloads, targets, calls } = watcher(['2', '2', '2', '3'], { current: '1', reloadedFor: '2' })
+  watch.start()
+  await flush()
+  await idle(600_000)
+  assert.equal(reloads(), 0)
+  assert.equal(read(watch.state).updateAvailable, true)
+  assert.equal(calls(), 3)
+
+  // A later, different version is new information and earns one reload.
+  await idle(300_000)
+  await idle(60_000)
+  assert.deepEqual(targets, ['3'])
+})
+
+test('the reload address carries its target and is read back on the next page', () => {
+  const next = reloadUrl('http://panel.invalid/ui/?x=1#/rooms/kitchen', '0.1.0+abc123')
+  assert.equal(next, 'http://panel.invalid/ui/?x=1&panelVersion=0.1.0%2Babc123#/rooms/kitchen')
+  assert.equal(reloadTargetFrom(new URL(next).search), '0.1.0+abc123')
+  // A second reload replaces the target rather than growing the address.
+  assert.equal(reloadUrl(next, '0.2.0'), 'http://panel.invalid/ui/?x=1&panelVersion=0.2.0#/rooms/kitchen')
+  assert.equal(reloadTargetFrom(''), null)
+  assert.equal(reloadTargetFrom('?panelVersion=%3Cscript%3E'), null)
+})
 
 test('version strings are validated before use', () => {
   assert.equal(parseVersion({ version: '0.1.0+abc123' }), '0.1.0+abc123')
@@ -249,7 +432,7 @@ test('version strings are validated before use', () => {
 })
 
 test('an unchanged or unreadable version never reloads', async () => {
-  const { watch, reloads, calls } = watcher(['1', '1', null, '1'])
+  const { watch, reloads, calls } = watcher(['1', '1', null, '1'], { current: '1' })
   watch.start()
   await flush()
   for (let i = 0; i < 3; i += 1) {
@@ -263,7 +446,7 @@ test('an unchanged or unreadable version never reloads', async () => {
 
 test('a new version reloads only once the display is idle and not busy', async () => {
   const busy = { value: false }
-  const { watch, reloads } = watcher(['1', '2'], busy)
+  const { watch, reloads } = watcher(['1', '2'], { current: '1', busy })
   watch.start()
   await flush()
   mock.timers.tick(290_000)

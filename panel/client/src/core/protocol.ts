@@ -32,9 +32,27 @@ export interface HeartbeatMessage {
   id: string
   available: boolean
 }
+/**
+ * The gateway's telemetry allowlist with each field's inclusive maximum (the
+ * minimum is 0). It mirrors `TELEMETRY_FIELDS` in the gateway's `protocol.py`:
+ * the gateway drops a whole report that holds any other key or an out-of-range
+ * value.
+ */
+export const TELEMETRY_WIRE_LIMITS = {
+  tapMs: 60_000,
+  longTaskMs: 60_000,
+  longTaskCount: 10_000,
+  heapBytes: 8_589_934_592,
+  reconnectCount: 10_000,
+  reconnectMs: 600_000,
+} as const
+
+export type TelemetryWireField = keyof typeof TELEMETRY_WIRE_LIMITS
+export type TelemetryWireMetrics = Partial<Record<TelemetryWireField, number>>
+
 export interface TelemetryMessage {
   type: 'telemetry'
-  metrics: Record<string, number>
+  metrics: TelemetryWireMetrics
 }
 export type ClientMessage = HelloMessage | ViewMessage | CommandMessage | HeartbeatMessage | TelemetryMessage
 
