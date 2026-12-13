@@ -247,6 +247,19 @@ main > * {
   font: var(--label);
 }
 
+/* Beside the Arrange bar the notice keeps a fixed share and wraps to a second line. */
+.banner.beside {
+  flex: 0 1 400px;
+}
+
+.clamp2,
+.note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
 .chip {
   justify-content: center;
   gap: 8px;
@@ -322,11 +335,13 @@ main > * {
 }
 
 [data-tone='on'] > .val,
+[data-tone='on'] > .sub > .val,
 [data-tone='on'] > .big {
   color: var(--primary);
 }
 
 [data-tone='na'] > .val,
+[data-tone='na'] > .sub > .val,
 [data-tone='na'] > .big {
   color: var(--muted);
   font-style: italic;
@@ -404,6 +419,90 @@ main > * {
   height: 30px;
 }
 
+/* A reading with rows to spare: its name, then its value and supporting text. */
+.reading.tall {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  height: 62px;
+}
+
+.tall > .ell {
+  line-height: 30px;
+}
+
+.sub {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  height: 30px;
+  font: var(--detail);
+  line-height: 30px;
+}
+
+.sub > .val {
+  max-width: 100%;
+}
+
+/* A short text in its own words, wrapped. The line count is the rows the card has for it. */
+.note {
+  flex: none;
+  line-height: 30px;
+  overflow-wrap: anywhere;
+}
+
+.note.dense {
+  font: var(--detail);
+}
+
+.note.large {
+  margin: 12px 0 8px;
+  font: var(--title);
+}
+
+.note[data-tone='na'] {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.l1 {
+  -webkit-line-clamp: 1;
+}
+
+.l3 {
+  -webkit-line-clamp: 3;
+}
+
+.l4 {
+  -webkit-line-clamp: 4;
+}
+
+.l5 {
+  -webkit-line-clamp: 5;
+}
+
+.l6 {
+  -webkit-line-clamp: 6;
+}
+
+.l7 {
+  -webkit-line-clamp: 7;
+}
+
+.l8 {
+  -webkit-line-clamp: 8;
+}
+
+.l9 {
+  -webkit-line-clamp: 9;
+}
+
+.full {
+  font: var(--title);
+  white-space: pre-line;
+}
+
 .more {
   color: var(--primary);
   font: var(--label);
@@ -433,6 +532,7 @@ main > * {
 
 .hero .muted,
 .hero [data-tone] > .val,
+.hero [data-tone] > .sub > .val,
 .hero [data-tone] > .big {
   color: inherit;
 }

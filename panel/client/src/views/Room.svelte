@@ -1,5 +1,6 @@
 <script lang="ts">
   import { hrefFor } from '../core/router.ts'
+  import { showsReadings } from '../core/status.ts'
   import { ROOM_GROUPS } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
@@ -15,7 +16,7 @@
   const COLUMNS = 4
 
   // Only this room's model is shown. Until its snapshot lands the room says it is loading.
-  const shown = $derived($view.viewId === $route.viewId && $live.model !== null)
+  const shown = $derived($view.viewId === $route.viewId && showsReadings($live, $route.viewId))
   // Groups go to whichever column is shortest so far, so a long group does not leave the others empty.
   const columns = $derived.by(() => {
     const filled: { id: string; label: string }[][] = Array.from({ length: COLUMNS }, () => [])

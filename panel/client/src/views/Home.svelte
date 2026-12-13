@@ -1,5 +1,6 @@
 <script lang="ts">
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
+  import { showsReadings } from '../core/status.ts'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
   import { arrange, detail, session, slotOrder, view } from '../shell/runtime.ts'
@@ -15,7 +16,7 @@
   const WIDE = 9
 
   // Only the Home model is shown here. A snapshot for another view never is.
-  const shown = $derived($view.viewId === 'home' && $live.model !== null)
+  const shown = $derived($view.viewId === 'home' && showsReadings($live, 'home'))
 </script>
 
 <section

@@ -49,7 +49,12 @@ once a second, and otherwise once a minute.
 **Home** is the Everyday layout: a wide area of nine places, a lane that keeps
 its place (Timers, Lunch, Schedule) and a free lane of four. Each of the
 sixteen groups is one card that lists as many lines as fit and then says how
-many more there are. A tap opens the group's detail sheet in the same area,
+many more there are. A card with rows to spare gives each reading a second
+line for its value and supporting text. In Lunch, Schedule, Countdown and
+Notifications a sensor's state is a short text: it is shown in its own words as
+wrapped lines, without its label, and ends in an ellipsis when it is longer
+than the card (the detail sheet has all of it). A climate row shows current and
+target together. The header clock is local `h:mm` with no AM or PM. A tap opens the group's detail sheet in the same area,
 with every entry, every attribute sent and a Back button. **Arrange** swaps two
 movable cards between places (tap one, then the other). A swap never resizes a
 place. Undo steps back through the changes of this visit, Reset restores the
@@ -67,7 +72,11 @@ first failure, "The panel cannot reach the house" after it, and "This display
 is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
 Retries continue in every state. A refused HTTP upgrade reaches a browser as
 close code 1006, which reads as offline. While values are on screen but may be
-old, the header says so and the last values stay.
+old, the header says so and the last values stay: while reconnecting, while
+Home Assistant is not answering, and while a full model is awaited after it
+answers again. The notice shows in Arrange too, beside the Arrange bar. A
+refusal is the exception: the session drops its model, so a signed-out display
+shows the pane and none of the earlier readings.
 
 **Selectors for browser tests** (`data-testid`):
 

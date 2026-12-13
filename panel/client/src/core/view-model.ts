@@ -141,6 +141,21 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
 
 export type Tone = 'on' | 'idle' | 'na'
 
+/** Home groups whose state is a short text written to be read, not a measurement. */
+export const NOTE_GROUPS: ReadonlySet<string> = new Set(['lunch', 'schedule', 'countdown', 'notifications'])
+const SHAPED_KINDS = new Set(['light', 'fan', 'binary_sensor', 'climate', 'weather', 'cover', 'media_player', 'timer', 'calendar'])
+
+/** True when the entry's state is such a text: it is shown as wrapped lines, in its own words. */
+export function isNote(entry: Entry): boolean {
+  return NOTE_GROUPS.has(entry.group) && !SHAPED_KINDS.has(entry.kind) && entry.attributes.device_class !== 'timestamp'
+}
+
+/** The header clock: local hour and minute on a twelve-hour face, with no AM or PM. */
+export function clockFace(time: number): string {
+  const at = new Date(time)
+  return `${at.getHours() % 12 || 12}:${String(at.getMinutes()).padStart(2, '0')}`
+}
+
 export interface Reading {
   /** What the line is about: the entry's label, or the message or title it carries. */
   title: string
@@ -149,6 +164,10 @@ export interface Reading {
   /** Supporting text from the attributes, or an empty string. */
   detail: string
   tone: Tone
+  /** A shorter value for a one-line row, when the value alone leaves out what matters at a glance. */
+  glance?: string
+  /** The value is a text to wrap over lines, and the label adds nothing next to it. */
+  note?: true
 }
 
 const UNAVAILABLE = 'Unavailable'
@@ -251,6 +270,18 @@ export function describe(entry: Entry, now: number): Reading {
   }
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
+  if (isNote(entry)) {
+    // The text is shown as written. A blank one says so instead of leaving a gap.
+    const text = state.trim()
+    const number = numeric(text)
+    return {
+      title: label,
+      value: text === '' ? 'Nothing reported' : number !== null ? withUnit(trim(number), a.unit_of_measurement) : text,
+      detail: message !== null && message !== text ? message : '',
+      tone: 'idle',
+      note: true,
+    }
+  }
   switch (kind) {
     case 'light':
       return { title: label, value: plain, detail: state === 'on' ? (percent(a.brightness, 100 / 255) ?? '') : '', tone }
@@ -265,9 +296,12 @@ export function describe(entry: Entry, now: number): Reading {
       const target = degrees(a.temperature)
       const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
       const humidity = percent(a.current_humidity ?? a.humidity)
+      const current = degrees(a.current_temperature)
       return {
         title: label,
-        value: degrees(a.current_temperature) ?? plain,
+        value: current ?? plain,
+        // Current and target together, or the mode when there is no target to show.
+        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : {}),
         detail: join([target ? `${action} to ${target}` : action, humidity && `${humidity} humidity`]),
         tone: state === 'off' ? 'idle' : 'on',
       }
