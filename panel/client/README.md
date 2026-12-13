@@ -92,12 +92,15 @@ authoritative value. The feedback for a missing confirmation, a lost
 connection and an outage says "Change not confirmed": the command may have
 reached the device, so the client does not claim that nothing changed.
 `confirmed` ends the command and removes the optimistic value: the display is
-the latest model again, and the next tap starts from it. A confirmation
-reports a value seen at some point after dispatch, so it can arrive after the
-value was changed back elsewhere, with both changes sent as diffs or merged
-into none. The gateway therefore sends the state it observed before the
-`confirmed` result, as the fixture does. Optimistic values are shown only for
-the epoch they were sent in.
+the latest model again, and the next tap starts from it. The client does not
+depend on the order of a `diff` and the `confirmed` result. A confirmation
+reports a value seen at some point after dispatch, so it can arrive before the
+`diff` that carries that value, after a later `diff` that changed the value
+back elsewhere, or with both changes merged into no `diff` at all. In each
+case the model is whatever the accepted diffs have made it, and `confirmed`
+only ends the command. The fixture happens to send the `diff` first and
+`confirmed` second; nothing relies on that. Optimistic values are shown only
+for the epoch they were sent in.
 
 **Liveness and reconnect.** Any valid frame counts as liveness. Eight seconds
 without one marks the session stale, closes the socket and reconnects; the
@@ -149,7 +152,12 @@ baseline, so an old build that was cached or in flight during a deploy sees
 the new version on its first read. If the file cannot be read, nothing happens
 and it is read again at the next poll. A different served version shows
 "Update ready" and loads the new build once there has been no touch for 60 s
-and no command is pending. The load keeps the hash route and adds
+and no command is pending. A reload that had to wait for that reads
+`version.json` again at the moment the display is idle and acts on that read
+only: it reloads for the version served then, and not at all if the build is
+no longer behind or the file cannot be read. Touch and pending commands are
+checked again after that read returns, and a touch during it starts the wait
+over. The load keeps the hash route and adds
 `?panelVersion=<served version>&panelReload=<attempt>`, which makes it a fresh
 document request and tells the next page what it was reloaded for and how many
 times. A page that still does not match that version (a cached index, a

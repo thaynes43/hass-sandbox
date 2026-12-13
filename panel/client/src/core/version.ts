@@ -85,7 +85,9 @@ export function reloadUrl(href: string, target: string, attempt = 1): string {
 
 /**
  * Compares the version compiled into the running build with the served
- * `version.json` and reloads only when the display is idle. The baseline is the
+ * `version.json` and reloads only when the display is idle. A reload that had
+ * to wait reads the version again at the moment the display is idle, and acts
+ * on that read alone. The baseline is the
  * build itself, so an old build that is still cached, or was in flight during a
  * deploy, sees the difference on its first read. An unreadable version file
  * changes nothing and is read again at the next poll.
@@ -175,7 +177,9 @@ export class VersionWatcher {
           // The first reload for a version only waits for idle. A retry also
           // waits out its delay, and this fresh read is what says it is still due.
           const wait = attempt === 1 ? 0 : this.startedAt + this.retryDelay(attempt) - this.options.now()
-          if (wait <= 0) this.reloadWhenIdle(served, attempt)
+          // The read that just finished is what makes this target current. Idle
+          // and busy are judged here, after the fetch, never from before it.
+          if (wait <= 0) this.reloadWhenIdle(served, attempt, true)
           else this.schedule(() => void this.poll(), Math.min(wait, pollMs))
           return
         }
@@ -199,13 +203,24 @@ export class VersionWatcher {
     return Math.min(retryCapMs, retryBaseMs * 2 ** Math.min(attempt - 2, 16))
   }
 
-  private reloadWhenIdle(target: string, attempt: number): void {
+  /**
+   * Reloads for `target` once the display is idle and nothing is pending.
+   * `fresh` says `target` was read from the server in this same turn. A target
+   * that had to wait (for idle, or for a pending command) is old by the time
+   * the display is finally idle: the rollout may have moved on or been
+   * withdrawn. So the wait ends in another read, not in a reload, and that
+   * read decides again from the start: the version, the attempt and its delay,
+   * then activity and pending work as they are after the fetch.
+   */
+  private reloadWhenIdle(target: string, attempt: number, fresh: boolean): void {
     if (this.reloaded) return
     const remaining = this.options.idleMs - (this.options.now() - this.lastActivityAt)
     if (remaining > 0) {
-      this.schedule(() => this.reloadWhenIdle(target, attempt), Math.max(remaining, 1000))
+      this.schedule(() => this.reloadWhenIdle(target, attempt, false), Math.max(remaining, 1000))
     } else if (this.options.isBusy()) {
-      this.schedule(() => this.reloadWhenIdle(target, attempt), this.options.busyRecheckMs)
+      this.schedule(() => this.reloadWhenIdle(target, attempt, false), this.options.busyRecheckMs)
+    } else if (!fresh) {
+      void this.poll()
     } else {
       this.reloaded = true
       this.running = false

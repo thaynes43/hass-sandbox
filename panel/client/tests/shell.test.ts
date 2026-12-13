@@ -612,12 +612,105 @@ test('a new version reloads only once the display is idle and not busy', async (
   mock.timers.tick(10_000)
   assert.equal(reloads(), 0)
 
+  // Idle and free: the version is read once more, and that read is what reloads.
   busy.value = false
   mock.timers.tick(5000)
+  assert.equal(reloads(), 0)
+  await flush()
   assert.equal(reloads(), 1)
   mock.timers.tick(600_000)
   await flush()
   assert.equal(reloads(), 1)
+})
+
+test('a reload that waited for idle reloads for the version served then, not the one first seen', async () => {
+  // v2 is seen while the display is in use. By the time it is idle, v3 is served.
+  const { watch, targets, attempts, calls } = watcher(['2', '3'], { current: '1', reloadedFor: '2', reloadAttempts: 4 })
+  watch.start()
+  await flush()
+  // v2 has no attempts left, so nothing waits. A touch, then v3 shows up at the next poll.
+  watch.noteActivity()
+  await idle(295_000)
+  watch.noteActivity()
+  await idle(5000)
+  assert.equal(read(watch.state).served, '3')
+  assert.equal(calls(), 2)
+  await idle(60_000)
+  assert.deepEqual(targets, ['3'])
+  assert.deepEqual(attempts, [1])
+  assert.equal(calls(), 3)
+})
+
+test('a delayed reload is dropped when the version it waited for is no longer served', async () => {
+  for (const later of ['1', null]) {
+    // v2 is seen during use. At idle v1 is served again, or the file cannot be read.
+    const { watch, reloads, calls } = watcher(['2', later, '1'], { current: '1' })
+    watch.noteActivity()
+    watch.start()
+    await flush()
+    assert.equal(read(watch.state).updateAvailable, true)
+    await idle(60_000)
+    assert.equal(calls(), 2)
+    assert.equal(reloads(), 0)
+    await idle(3_600_000)
+    watch.stop()
+    assert.equal(reloads(), 0)
+    assert.equal(read(watch.state).updateAvailable, false)
+  }
+})
+
+test('a delayed reload moves to the newer version read at idle', async () => {
+  const { watch, targets, attempts } = watcher(['2', '3'], { current: '1' })
+  watch.start()
+  await flush()
+  await idle(60_000)
+  assert.deepEqual(targets, ['3'])
+  assert.deepEqual(attempts, [1])
+})
+
+test('a touch or a command that lands while the version is being read again holds the reload', async () => {
+  const busy = { value: false }
+  const targets: string[] = []
+  let calls = 0
+  let release: (version: string | null) => void = () => {}
+  const watch = new VersionWatcher({
+    current: '1',
+    // The first read answers at once. Later reads stay open until the test answers them.
+    fetchVersion: () => (calls++ === 0 ? Promise.resolve('2') : new Promise((resolve) => (release = resolve))),
+    reload: (target) => targets.push(target),
+    isBusy: () => busy.value,
+  })
+  watch.start()
+  await flush()
+  await idle(60_000)
+  assert.equal(calls, 2)
+
+  // A touch arrives while the read is in flight: no reload, and the idle wait starts over.
+  watch.noteActivity()
+  release('2')
+  await flush()
+  assert.deepEqual(targets, [])
+  await idle(55_000)
+  assert.equal(calls, 2)
+  await idle(5000)
+  assert.equal(calls, 3)
+
+  // A command becomes pending while this read is in flight: no reload either.
+  busy.value = true
+  release('2')
+  await flush()
+  assert.deepEqual(targets, [])
+  busy.value = false
+  await idle(5000)
+  assert.equal(calls, 4)
+
+  // Idle and free at the moment the read returns: this is the one that reloads.
+  release('2')
+  await flush()
+  assert.deepEqual(targets, ['2'])
+  await idle(3_600_000)
+  assert.deepEqual(targets, ['2'])
+  assert.equal(calls, 4)
 })
 
 // Fixture gateway, end to end through the same session code
