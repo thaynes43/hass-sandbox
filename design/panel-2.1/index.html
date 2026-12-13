@@ -220,6 +220,10 @@ button.timer { width:100%; justify-content:space-around }
 .banks { height:704px; overflow-y:auto; align-items:start }
 .yard { position:relative; overflow:hidden; height:704px; padding:0 }
 .yard button { position:absolute; touch-action:manipulation; user-select:none }
+.modes [aria-pressed=true] { background:var(--primary); color:var(--on-primary) }
+.modes .chip { padding:0 8px }
+.room .tile { background:var(--high) }
+.room .tile.tint { background:var(--selected) }
 </style>
 </head>
 <body>
@@ -364,7 +368,7 @@ const week = [
   ['2026-12-09T20:00:00Z','Soccer practice']
 ];
 const initial = {
-  lamps:{}, lamp:null, reply:0, wait:{}, events:week,
+  requests:{}, targets:[71,69], modes:['Heat','Auto'], lamps:{}, lamp:null, reply:0, wait:{}, events:week,
   dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
@@ -525,11 +529,11 @@ function essentials() {
   return `<button class="card stack climate" data-action="open:Climate">
     <div class="line">${heading('climate','Climate')}${icon('next')}</div>
     <div class="pair">${['First floor','Second floor'].map((floor,i)=>`
-      <div><p class="label">${floor}</p><p class="value">${70-i*2}°</p><small class="muted">Set to ${71-i*2}°</small></div>`).join('')}</div>
+      <div><p class="label">${floor}</p><p class="value">${70-i*2}°</p><small class="muted">Set to ${m.targets[i]}°</small></div>`).join('')}</div>
     </button>
     <div class="pair entries">
-      ${[['garage','Garage','Both closed'],['lock','Locks','All OK']].map(([glyph,name,info])=>`
-        <button class="tile tint" data-action="open:${name}"><div class="line" style="width:100%">${icon(glyph)}${icon('next')}</div>
+      ${[['garage','Garage','Both closed'],['lock','Locks',Object.values(m.requests).some(r=>r.error)?'Check locks':Object.keys(m.requests).length?'Pending':'All OK']].map(([glyph,name,info])=>`
+        <button class="tile ${info==="Check locks"?"fail":"tint"}" data-action="open:${name}"><div class="line" style="width:100%">${icon(glyph)}${icon('next')}</div>
         <div><h2>${name}</h2><p>${info}</p></div></button>`).join('')}
     </div>
     <div class="card utilities list">
@@ -549,13 +553,9 @@ const destinations = {
   'Music Assistant':['Wall Display · Music Assistant','Embedded player · 16:9'],
   'Movies':['Wall Display · Media & movies','Detail, refresh, like, unlike, dismiss and undo'],
   'Photos':['Photo frame · Coast trips','Immich filter · Previous, pause, next and select · Interval and auto-resume'],
-  'Calendar':['Skyliight · Month and event management','Family, holidays and maintenance · Seven days with complete local days'],
   'Countdown':['Autumn break','Create, edit or delete · Generate picture · Style, active state and rotation'],
   'School lunch':['Week · Month · Settings','Choose from configured schools · Retain the last menu on refresh failure'],
   'School schedule':['Rotation day A','Read-only detail · Keep previous data on partial or failed refresh'],
-  'Climate':['First floor · 70° → 71° · 46% humidity','Second floor · 68° → 69° · 48% humidity','Off, heat, cool or auto per zone · 4 motion readings per floor'],
-  'Garage':['Both closed · 7:15','Close, stop or open per door · Garage camera'],
-  'Locks':['Front, side and bulkhead locked · Mudroom unlocked','Kitchen slider closed · Lock or unlock per entry · Pending or error'],
   'CCTV':['Wall Display · Cameras','9 live tiles · 3 columns'],
   'Health checks':['All clear','Recheck, repairs, history, mute and notes · Heartbeat stale after 180 seconds'],
   'Vestaboard':['Wall Display · Board settings','Configuration and status · Hold the preview for details']
@@ -660,22 +660,79 @@ function areaView(i) {
     case 2:return columns(dims('Back yard spotlight|Side door light')+binary('Wall relay',false),music('Yard Sonos'));
     case 3:return columns(dims('Garage lights|Side lights|Driveway lights'),door('Bay 1')+door('Bay 2')+locks('Side door'));
     case 4:return columns(dim('Entrance lights',70)+binary('Motion light',true)+dim('Mudroom lights',60)+binary('Mudroom motion',false)+binary('Mudroom night',false)+locks('Mudroom'),
-      dim('Vanity lights',45)+binary('Shower light',false)+binary('Fan light',true)+binary('Night light',false)+group('Bath'));
+      dim('Vanity lights',45)+binary('Shower light',false)+binary('Fan light',true)+binary('Night light',false)+group('Bath')+shade('Bath shade'));
     case 5:return kitchen();
-    case 6:return columns(dims('Recessed lights|Sconce light|Lamp light|Fan|Fan light')+music('Room Sonos'),
+    case 6:return columns(dims('Recessed lights|Sconce light|Lamp light|Light 4|Fan|Fan light')+music('Room Sonos'),
       group('Shades')+pair('Rear')+shade('Front')+pair('Side'));
     case 7:return columns(binary('Foyer group',true)+dims('Foyer main|Upstairs main|Staircase')+binary('Foyer chaos',false)+binary('Foyer night',true)+binary('Upstairs chaos',false)+binary('Upstairs night',false),
       dims('Study main|Bookshelf|Fan|Fan light')+group('Study')+shade('Front')+shade('Rear')+music('Study Sonos'));
     case 8:return columns(dims('Suite lights|Recessed|Nook|Nightstands|Fan|Lamp 1|Lamp 2')+group('Bedroom')+pair('Shade')+music('Bed Sonos')+binary('TV',false),
-      pill('open:Climate','Floor 2 · 68° → 69° · 48%')+dims('Bath recessed|Vanity|Shower|Water closet|Fan light|Night light')+group('Bath')+music('Bath Sonos')+dims('Hall lights|Hall night light|Closet'));
+      pill('open:Climate','Floor 2 · 68° → 69° · 48%')+dims('Bath recessed|Vanity|Shower|Water closet|Fan light|Night light')+group('Bath')+shade('Bath shade')+music('Bath Sonos')+dims('Hall lights|Hall night light|Closet'));
     case 9:return columns(dims('Recessed lights|Desk light|Night light'),
-      actions('Shade','Tilt Open|Open|Close')+actions('Scenes','Privacy|Scene 5'));
+      shade('Shade')+actions('Scenes 1–3','Tilt Open|Open|Close')+actions('Scenes 4–5','Privacy|Scene 5'));
     case 10:return columns(kids('Room A'),kids('Room B'));
-    case 11:return columns(dims('Bath vanity|Bath fan light|Bath night light|Laundry')+group('Bath')+music('Bath Sonos')+'<p>Washer · Idle</p><p>Dryer · Running</p>',
+    case 11:return columns(dims('Bath vanity|Bath fan light|Bath night light|Laundry')+group('Bath')+shade('Bath shade')+music('Bath Sonos')+'<p>Washer · Idle</p><p>Dryer · Running</p>',
       dims('Bedroom fan|Fan light')+group('Bedroom')+pair('Shade')+music('Bed Sonos')+binary('TV',false));
   }
 }
+function garage() {
+  const camera=art(872,388,`
+    <path fill="#9ab1ad" d="M0 0h872v388H0z"/>
+    <path fill="#5b706b" d="M0 388l130-125h612l130 125"/>
+    <path fill="#c3d5d0" d="M130 40h612v223H130z"/>
+    ${[150,452].map(x=>`<g transform="translate(${x} 58)">
+      <path fill="#48615f" d="M0 0h270v205H0z"/>
+      <path fill="#829995" d="M8 8h254v197H8z"/>
+      <path d="M8 54h254M8 105h254M8 156h254" stroke="#48615f" stroke-width="4"/>
+      <path stroke="#d2ebe4" stroke-width="25" stroke-dasharray="50 12" d="M17 30h238"/>
+    </g>`).join('')}
+    <path fill="#284743" d="M163 356v-43l31-54h124l31 54v43z"/>
+    <path fill="#82a4a4" d="M191 298l14-29h102l14 29z"/>
+    <path d="M173 329h37m91 0h37" stroke="#f5ac78" stroke-width="14"/>`);
+  return room('Both closed',`<div class="pair">${['Bay 1','Bay 2'].map((n,i)=>bank(
+    heading('garage',n)+`<p>Closed · ${i?'7:15':'6:48'} am</p>`+
+    actions(n,'Close|Stop|Open','Door',feedback(n).text))).join('')}</div>
+    <div class="card stack">${heading('camera','Garage camera · Fixture still')}<div>${camera}</div></div>`);
+}
+const entries=['Front','Side','Bulkhead','Mudroom'];
+// Sample the helper at a supplied elapsed time. No browser clock or device call.
+function lockSnapshot(seconds) {
+  for (const r of Object.values(m.requests)) if (seconds>=60) r.error=true;
+}
+function entryLocks() {
+  const rows=entries.map((name,i)=>{
+    const request=m.requests[i];
+    const pending=request&&!request.error;
+    const action=request?.action;
+    const msg=pending?action+'ing…':request?action+' failed after 60 s':'';
+    return `<div class="row card ${pending?'pending':request?'fail':''}">
+      ${icon('lock')}<div class="grow"><h2>${name}</h2><p>${i===3?'Unlocked · Expected':'Locked'}</p></div>
+      <span role="status">${msg}</span>
+      ${['Lock','Unlock'].map(a=>`<button class="chip" data-action="lock:${i}:${a}" ${pending?'disabled':''}>${a}</button>`).join('')}
+    </div>`;
+  }).join('');
+  const waiting=Object.values(m.requests).some(r=>!r.error);
+  return room('Kitchen slider closed · Mudroom normally unlocked',rows+
+    `<div class="line bank"><span>Demo response</span><div class="row">
+    ${waiting?pill('timeout','No reply at 60 s'):''}${pill('clear','Reset locks')}</div></div>`,false);
+}
+function climate() {
+  return room('Two zones · Temperature and humidity',`<div class="pair">${['First floor','Second floor'].map((name,i)=>
+    `<section class="card stack">
+      ${heading('climate',name)}
+      <div class="line"><strong>${70-i*2}°</strong><p>${46+i*2}% humidity</p></div>
+      <div class="line">${pill('down:'+i,'−')}<h2>Set to ${m.targets[i]}°</h2>${pill('up:'+i,'+')}</div>
+      <div class="row modes">${['Off','Heat','Cool','Auto'].map(mode=>
+        `<button class="chip grow" data-action="mode:${i}:${mode}" aria-pressed="${m.modes[i]===mode}">${mode}</button>`).join('')}</div>
+      <h2>Motion</h2>
+      <div class="pair">${(i?['Landing','Primary','Study','Hall']:['Kitchen','Dining','Entrance','Living room']).map((label,j)=>
+        `<div class="tile ${j===i?'tint':''}"><b>${label}</b>${j===i?'Detected':'Clear'}</div>`).join('')}</div>
+    </section>`).join('')}</div>`,false);
+}
 function subview() {
+  if (m.detail==='Garage') return garage();
+  if (m.detail==='Locks') return entryLocks();
+  if (m.detail==='Climate') return climate();
   const area=areas.findIndex(([name])=>name===m.detail);
   if (area>=0) return areaView(area);
   const lines=destinations[m.detail];
@@ -858,18 +915,27 @@ function timerAction(action,slot) {
   document.querySelector('#slot').innerHTML=timerSlot();
 }
 function dispatch(command) {
-  const [action,arg] = command.split(':');
+  const [action,arg,value] = command.split(':');
   const i = Number(arg);
   let playSound=false;
   if (['home','area','open'].includes(action)) { m.reply=0; m.wait={}; }
   switch(action) {
+    case 'lock': m.requests={...m.requests,[i]:{action:value}}; break;
+    case 'timeout':
+      lockSnapshot(60);
+      break;
+    case 'clear': m.requests={}; break;
+    case 'mode': m.modes=m.modes.map((v,j)=>i===j?value:v); break;
+    case 'up': case 'down':
+      m.targets=m.targets.map((v,j)=>i===j?v+(action==='up'?1:-1):v);
+      break;
     case 'lamp':
       m.lamp=i;
       if (!held) m.lamps={...m.lamps,[i]:!(m.lamps[i]??(i%3===0))};
       held=false;
       break;
     case 'ask':
-      m.wait={...m.wait,[arg]:command.split(':')[2]||true};
+      m.wait={...m.wait,[arg]:value||true};
       m.reply=0;
       break;
     case 'reply':

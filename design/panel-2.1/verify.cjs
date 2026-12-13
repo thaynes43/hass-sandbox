@@ -159,6 +159,7 @@ async function verify(page) {
     await fixedRegions();
     if (panel==='Kitchen') {
       await shot('subview');
+      await key('d');
       const room=page.locator('.room');
       assert.deepEqual(await room.locator('input').evaluateAll(els=>els.map(el=>el.ariaLabel)),
         ['Kitchen main lights','Island lights','Under cabinet','Sink lights','Dining main light','Cove lights','Table corner','Table wall']);
@@ -177,6 +178,7 @@ async function verify(page) {
         await fixedRegions();
         await shot('kitchen-'+state);
       }
+      await key('d');
       await tap('ask:Kitchen shade:Open');
       assert.ok(await room.locator('[data-action="ask:Kitchen shade:Close"]').isDisabled());
       await tap('reply');
@@ -259,6 +261,11 @@ async function verify(page) {
       assert.equal(await lights.first().getAttribute('aria-pressed'),'false');
       assert.match(await page.locator('.room').innerText(),/Light 1 · Off/);
     }
+    if ([4,8,9,11].includes(i)) {
+      const label=i===9?'Shade':'Bath shade';
+      assert.deepEqual(await page.getByRole('group',{name:label,exact:true}).locator('button').allTextContents(),['Open','Stop','Close']);
+    }
+    if (i===6) assert.equal(await page.locator('.room input').count(),6);
     if (i===8) {
       await page.locator('.banks').evaluate(el=>el.scrollTop=el.scrollHeight);
       await shot('primary-lower');
@@ -279,10 +286,54 @@ async function verify(page) {
     await tap('open:'+title);
     assert.equal(await page.locator('#wide h1').textContent(), title);
     await inspect(title);
+    if (title==='Garage') {
+      await shot('garage');
+      assert.equal(await page.locator('.room .art').count(),1);
+      for (const bay of ['Bay 1','Bay 2']) {
+        const controls=page.getByRole('group',{name:bay});
+        assert.deepEqual(await controls.locator('button').allTextContents(),['Close','Stop','Open']);
+        await tap('ask:'+bay+':Open');
+        assert.match(await controls.innerText(),/Pending/);
+      }
+    }
+    if (title==='Locks') {
+      await shot('locks');
+      assert.equal(await page.locator('[data-action^="lock:"]').count(),8);
+      assert.match(await page.locator('.room').innerText(),/Unlocked · Expected/);
+      await tap('lock:0:Unlock');
+      await tap('lock:3:Lock');
+      assert.equal(await page.locator('.room button:disabled').count(),4);
+      assert.deepEqual(await page.locator('[role=status]').allTextContents(),['Unlocking…','','','Locking…']);
+      await page.evaluate(()=>{ lockSnapshot(59); draw(); });
+      assert.equal(await page.locator('.room button:disabled').count(),4);
+      await shot('locks-pending');
+      await tap('timeout');
+      await shot('locks-error');
+      assert.deepEqual(await page.locator('[role=status]').allTextContents(),['Unlock failed after 60 s','','','Lock failed after 60 s']);
+      assert.equal(await page.locator('.room button:disabled').count(),0);
+      await tap('lock:3:Lock');
+      assert.equal(await page.locator('[role=status]').last().textContent(),'Locking…');
+      await tap('clear');
+    }
+    if (title==='Climate') {
+      await shot('climate');
+      assert.equal(await page.locator('.room .tile').count(),8);
+      for (const zone of [0,1]) {
+        for (const mode of ['Off','Heat','Cool','Auto']) {
+          await tap('mode:'+zone+':'+mode);
+          assert.equal(await page.locator('.modes').nth(zone).locator('[aria-pressed=true]').textContent(),mode);
+        }
+        await tap('up:'+zone);
+        assert.equal(await page.locator('.climate small').nth(zone).textContent(),'Set to '+(72-zone*2)+'°');
+        await tap('down:'+zone);
+      }
+    }
+    await fixedRegions();
+
     await tap('home');
   }
   assert.deepEqual(issues, []);
-  console.log('Passed both themes, 6 sheet states, 12 areas, timer parity, muted chime routing, fixed bounds and artwork cases.');
+  console.log('Passed calendar A/B/C and overflow, both themes, 6 sheet states, 12 areas, Kitchen controls, Home details, timer parity, muted chime routing, fixed bounds and artwork cases.');
 }
 
 (async () => {
