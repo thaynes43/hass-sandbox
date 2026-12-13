@@ -523,7 +523,8 @@ class Upstream:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
                     self.attributes.pop(eid, None)
-        if seen:
+        # The connected policy cannot dispatch commands. It needs no history of state maps.
+        if seen and self._allowed_calls:
             self._observe(seen)
 
     def _merge_attributes(self, eid: str, delta: object) -> None:

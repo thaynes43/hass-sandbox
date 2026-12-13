@@ -291,3 +291,15 @@ async def test_gateway_rejects_every_command_on_the_read_only_policy() -> None:
         )
         assert of_type(c.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "rejected"}]
         assert h.ha.service_calls == []
+
+
+@async_test
+async def test_read_only_updates_do_not_retain_command_history() -> None:
+    async with _harness() as h:
+        client = await h.client(view="home")
+        client.drain()
+        h.ha.push_raw_event({"c": {TEMP: {"+": {"s": "21", "c": "change"}}}})
+        await h.clock.advance(0)
+        (delta,) = of_type(client.drain(), "diff")
+        assert delta["changes"]["item_001"]["state"] == "21"
+        assert not h.gateway.upstream._observations

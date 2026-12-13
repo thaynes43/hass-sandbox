@@ -106,7 +106,7 @@ def compile_views(inventory: dict[str, Any]) -> dict[str, Any]:
     views: dict[str, list[dict[str, Any]]] = {}
     for view in VIEWS:
         entries = source[view]
-        if not isinstance(entries, dict) or not 1 <= len(entries) <= 150:
+        if not isinstance(entries, dict) or not 1 <= len(entries) <= 128:
             raise ValueError("invalid view size")
         features = views[view] = []
         for entity, group in entries.items():
