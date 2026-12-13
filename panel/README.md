@@ -52,4 +52,5 @@ uv run --locked pytest
 The Svelte client targets Chromium 134. The gzip check counts the entire
 build output against the provisional limits. OP1027 owns first-load
 measurement and device-specific budgets. See the [runtime checks](runtime/README.md)
-for the HTTPS browser test. The Dockerfile remains a placeholder for OP1029.
+for the HTTPS browser test. The [image guide](docker/README.md) covers
+packaging and isolated checks under OP1029.

@@ -58,18 +58,23 @@ chmod 755 "$inputs"; chmod 644 "$inputs"/*.json
 docker run -d --name "$name" "${isolated[@]}" \
   -v "$inputs:/run/panel:ro" \
   -e PANEL_ORIGIN=https://panel.smoke.test \
-  -e PANEL_HA_URL=ws://127.0.0.1:9/api/websocket \
+  -e PANEL_HA_URL=ws://127.0.0.1:18123/api/websocket \
   -e PANEL_HA_TOKEN="$ha_token" \
   -e PANEL_BINDINGS_FILE=/run/panel/bindings.json \
   -e PANEL_DISPLAYS_FILE=/run/panel/displays.json \
   "$image" >/dev/null
 
-docker exec -i -e RELEASE="$release" "$name" python - <<'PY'
-import http.client, json, os, re, time
+docker exec -i -e DISPLAY_TEST_TOKEN="$token" -e RELEASE="$release" "$name" python - <<'PY'
+import asyncio, http.client, json, os, re, time
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
 
-def get(path):
+origin = os.environ["PANEL_ORIGIN"]
+cookie = "panel_session=" + os.environ["DISPLAY_TEST_TOKEN"]
+
+def get(path, authenticated=False):
     conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=3)
-    conn.request("GET", path)
+    conn.request("GET", path, headers={"Cookie": cookie} if authenticated else {})
     resp = conn.getresponse()
     return resp.status, resp.getheader("Location"), resp.read()
 
@@ -94,14 +99,64 @@ assert status == 303 and location == "/activate", (status, location)
 status, _, body = get("/activate")
 assert status == 200 and b"Activate panel" in body, status
 
-# The built index is served only to an activated display; check the bundle directly.
-assets = [n for n in os.listdir("/app/dist/assets") if n.endswith(".js")]
-assert assets, "no built JavaScript"
-status, _, _ = get(f"/assets/{assets[0]}")
-assert status == 200, status
+status, _, body = get("/", authenticated=True)
+assert status == 200 and b"<title>Panel</title>" in body
+assets = re.findall(rb'(?:src|href)="[.](/assets/[^"]+)"', body)
+assert any(name.endswith(b".js") for name in assets)
+assert any(name.endswith(b".css") for name in assets)
+for asset in assets:
+    status, _, data = get(asset.decode())
+    assert status == 200 and data, status
 for private in ("/bindings.json", "/displays.json", "/index.html"):
-    assert get(private)[0] == 404, private
-print(f"ok: serves built client {version}, degraded without HA, private inputs not served")
+    assert get(private, authenticated=True)[0] == 404, private
+
+async def verify():
+    entity = "sensor.synthetic_temperature"
+    sent = asyncio.Event()
+    received = asyncio.Event()
+
+    async def upstream(ws):
+        await ws.send(json.dumps({"type": "auth_required"}))
+        auth = json.loads(await ws.recv())
+        assert auth == {"type": "auth", "access_token": os.environ["PANEL_HA_TOKEN"]}
+        await ws.send(json.dumps({"type": "auth_ok"}))
+        async for frame in ws:
+            msg = json.loads(frame)
+            mid = msg["id"]
+            if msg["type"] == "ping":
+                await ws.send(json.dumps({"type": "pong", "id": mid}))
+                continue
+            if msg["type"] == "unsubscribe_events":
+                await ws.send(json.dumps({"type": "result", "id": mid, "success": True}))
+                continue
+            assert msg["type"] == "subscribe_entities" and msg["entity_ids"] == [entity]
+            await ws.send(json.dumps({"type": "result", "id": mid, "success": True}))
+            event = {"type": "event", "id": mid}
+            await ws.send(json.dumps({**event, "event": {"a": {entity: {"s": "12"}}}}))
+            await received.wait()
+            await ws.send(json.dumps({**event, "event": {"c": {entity: {"+": {"s": "13"}}}}}))
+            sent.set()
+
+    async with asyncio.timeout(20), serve(upstream, "127.0.0.1", 18123):
+        async with connect("ws://127.0.0.1:8000/ws", origin=origin,
+                           additional_headers={"Cookie": cookie}, proxy=None) as display:
+            await display.send(json.dumps({"type": "hello", "version": 1, "viewId": "home", "requestId": "open"}))
+            async for frame in display:
+                msg = json.loads(frame)
+                if msg["type"] == "heartbeat":
+                    await display.send(frame)
+                elif msg["type"] == "snapshot" and msg["available"]:
+                    assert msg["model"]["item_000"]["state"] == "12"
+                    received.set()
+                elif msg["type"] == "diff":
+                    assert received.is_set() and msg["changes"]["item_000"]["state"] == "13"
+                    await sent.wait()
+                    assert get("/healthz")[0] == 200
+                    return
+            raise RuntimeError("display disconnected before the state update")
+
+asyncio.run(verify())
+print(f"ok: authenticated client {version}, offline and healthy states, Home snapshot and update")
 PY
 
 docker logs "$name" >"$work/run.log" 2>&1
@@ -109,6 +164,6 @@ if grep -qF "$ha_token" "$work/run.log" || grep -qF "$token" "$work/run.log"; th
   echo "::error::a credential appeared in the runtime log"; exit 1
 fi
 if grep -q 'Traceback' "$work/run.log"; then
-  cat "$work/run.log"; exit 1
+  echo "::error::runtime traceback in isolated test"; exit 1
 fi
 echo "ok: no credential or traceback in the log"

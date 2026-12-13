@@ -66,8 +66,8 @@ USER 65532:65532
 WORKDIR /app
 EXPOSE 8000
 # No defaults for private inputs: PANEL_ORIGIN, PANEL_HA_URL, PANEL_HA_TOKEN,
-# PANEL_BINDINGS_FILE and PANEL_DISPLAYS_FILE must be supplied, or the factory
-# raises and the process exits non-zero.
+# PANEL_BINDINGS_FILE and PANEL_DISPLAYS_FILE must be supplied. The token
+# is read on each upstream connection. Missing authorization leaves HA offline.
 ENTRYPOINT ["python", "-m", "uvicorn", "panel.runtime.serve:create_app", "--factory", \
     "--host", "0.0.0.0", "--port", "8000", "--workers", "1", \
     "--ws", "websockets-sansio", "--ws-max-size", "4096", "--no-access-log"]
