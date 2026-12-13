@@ -102,12 +102,17 @@ async function verify(page) {
   await setEvents([['2026-12-09','All-day trip']]);
   assert.equal(await page.locator('.day').getAttribute('data-day'),'2026-12-09');
   assert.equal(await page.locator('.event small').textContent(),'All day');
+  // The entire first day can itself exceed the target.
+  await setEvents([8,9,10,11].map(hour=>['2026-12-07T'+String(hour).padStart(2,'0')+':00:00Z','Event '+hour]));
+  assert.deepEqual(await titles(),['Event 8','Event 9','Event 10','Event 11']);
   await review('busy');
   assert.equal((await titles()).length,7);
   await shot('calendar-overflow');
   await fixedRegions();
   await page.locator('.dates').evaluate(el=>el.scrollTop=el.scrollHeight);
   assert.ok(await page.locator('.dates').evaluate(el=>el.scrollTop>0 && el.lastChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1));
+  await page.getByText('Earlier events',{exact:false}).waitFor({timeout:1500});
+  await shot('calendar-end');
   await tap('open:Calendar');
   assert.equal((await titles()).at(-1),'Soccer practice');
   await shot('calendar-detail');
@@ -244,6 +249,13 @@ async function verify(page) {
     assert.equal(await page.locator('#wide h1').textContent(), room);
     await fixedRegions();
     await shot('area-'+i);
+    if (i!==1) {
+      await tap('reply');
+      await inspect(room+' pending');
+      await tap('reply');
+      await inspect(room+' error');
+      await tap('reply');
+    }
     if (i===0) {
       assert.equal(await page.locator('.room .switch').count(),4);
       assert.equal(await page.locator('.room small').filter({hasText:/ W$/}).count(),3);
@@ -309,6 +321,7 @@ async function verify(page) {
       await shot('locks-pending');
       await tap('timeout');
       await shot('locks-error');
+      assert.match(await page.locator('[data-action="open:Locks"]').innerText(),/Check Front & Mudroom/);
       assert.deepEqual(await page.locator('[role=status]').allTextContents(),['Unlock failed after 60 s','','','Lock failed after 60 s']);
       assert.equal(await page.locator('.room button:disabled').count(),0);
       await tap('lock:3:Lock');

@@ -84,7 +84,7 @@ All components use CSS custom properties, local system fonts and solid fills. An
 
 ## Parity map
 
-The OP1043 inventory and linked-view addendum govern names and behavior. The samples demonstrate the language across the Home inventory. Tapping a destination opens a local sheet summarizing its contents. These sheets document route boundaries, without building the other Panel stories, embedding apps or implementing device commands. The demo selector and theme control are review tools.
+The OP1043 inventory and linked-view addendum govern names and behavior. The samples demonstrate the language across the Home inventory. The calendar, areas, Garage, Locks and Climate have local layouts. Other destinations open summary sheets. These sheets document route boundaries, without building the other Panel stories, embedding apps or implementing device commands. The demo selector and theme control are review tools.
 
 | Inventory | Visible example and preserved behavior |
 | --- | --- |
@@ -95,11 +95,48 @@ The OP1043 inventory and linked-view addendum govern names and behavior. The sam
 | H10–11 | In-season lunch and rotation schedule keep their own space. Lunch switches to tomorrow after noon. Week, month and school selection are panel functions. The configured school list stays upstream. Retain last menus and partial schedule results on failure. |
 | H12–13 | Vestaboard preview and configuration destination with hold for more-info in the source. Calendar includes per-day weather, seven local days, a target of three events in time order and every remaining event on the third event’s local day. Later days stay in detail. Four was the observed baseline. Date-only entries keep their calendar date. Timed entries use America/New_York, including after UTC midnight. Month and event management remain in detail. |
 | H14–16 | Movies keeps detail, refresh, preference, dismiss and undo. Photos keeps filter, selection, transport and interval controls. Health keeps checker details, recheck, repairs, mutes, history, notes and a 180 s stale heartbeat. |
-| H17 | All twelve subviews appear in deployed order, including Kitchen & Dining. Each opens its own inventory preview. Shed uses the deployed e-bike. Front Yard retains 19 picture positions. Primary alone includes an area thermostat. |
+| H17 | All twelve subviews appear in deployed order, including Kitchen & Dining. Each opens a local control layout. Shed uses the deployed e-bike. Front Yard retains 19 picture positions. Primary alone includes an area thermostat. |
 
-In the area inventory, the local slider demonstrates in-place dimming. Other source controls use more-info, represented here by a detail sheet. Preserve fan speed, individual shade open/stop/close and group scenes as distinct actions. The examples leave the full control layouts to their respective stories.
+## Review the revised screens
 
-Music Assistant, CCTV, Vestaboard and Movies point to Wall Display in the source. Its CCTV copy lacks the unlinked view's watchdog. The study makes no assumption about watchdog behavior or cross-dashboard Back. The demo Home button is local. The source of the school season flag and a new client's Kitchen identity remain unresolved integration details. A selected fixture supplies each explicitly.
+Choose **Busy calendar** in the demo menu. The [top](png/calendar-overflow.png) and [bottom](png/calendar-end.png) of the card show Monday and all of Tuesday. Wednesday appears in [Calendar](png/calendar-detail.png). The verifier uses a UTC browser so the New York day boundary is explicit.
+
+| Calendar fixture | Home | Detail |
+| --- | --- | --- |
+| A · One Monday, two Tuesday, one Wednesday | Three events through Tuesday | All four |
+| B · One Monday, three Tuesday, one Wednesday | Four events through Tuesday, including 8:30 pm local on Dec 8 (`2026-12-09T01:30:00Z`) | All five |
+| C · Date only | Dec 9 stays Wednesday | Same local date |
+
+### Areas in rail order
+
+The same six-column frame holds the area name, status and rows of sheet controls. Kitchen & Dining fits without scrolling. Primary scrolls within the area. Front Yard uses the existing illustrated card with positioned chip buttons. The positions and pictures are fictional. All requests stay local. The demo does not decide which live more-info dialogs to replace.
+
+| Area | What to inspect |
+| --- | --- |
+| [Shed](png/area-0.png) | Four switches, three power readings, temperature, humidity and door state |
+| [Front Yard](png/area-1.png) | Tap any of 19 lights to toggle. Hold and release for its number and state. |
+| [Back Yard](png/area-2.png) | Two dimmers, relay and Sonos |
+| [Driveway & Garage](png/area-3.png) | Three lights, two doors and the side lock |
+| [Entrance](png/area-4.png) | Entry, mudroom and bathroom lights, shade, scenes and mudroom lock |
+| [Kitchen & Dining](png/area-5.png) | Main lights and shade groups across the top. Six kitchen lights, three dining lights, two individual shades, Tilt Open, Open and Close per group, and Kitchen Sonos. Compare the [ringing example](png/subview.png). |
+| [Living Room](png/area-6.png) | Four lights, fan, fan light, five shades, scenes and Sonos |
+| [Study & Foyer](png/area-7.png) | Two foyers, study, group switch, fan, shades and Sonos |
+| [Primary](png/area-8.png) | Second-floor climate and bedroom, with [bathroom, hall and closet below](png/primary-lower.png) |
+| [Cloffice](png/area-9.png) | Three lights, one shade and five scenes |
+| [Kids Bedrooms](png/area-10.png) | Repeated controls and media for two rooms |
+| [Bed, Bath, & Beyond](png/area-11.png) | Bathroom, laundry and bedroom controls with appliance status |
+
+“Light 4” and “Scene 5” stand in for unnamed inventory positions. The media controls illustrate the existing transport pattern. The matrix does not establish every media action or the labels of every device.
+
+### Home details
+
+- [Garage](png/garage.png) has two independently labelled sets of Close, Stop and Open actions with last-change times. The camera is an inline illustration.
+- [Locks](png/locks.png) shows the kitchen slider and the expected unlocked mudroom. Tap Lock or Unlock to see [pending](png/locks-pending.png). Choose **No reply at 60 s** for [failure and retry](png/locks-error.png). The check samples 59 and 60 seconds directly. The last confirmed states stay visible.
+- [Climate](png/climate.png) has independent Off, Heat, Cool and Auto choices, set points, temperature, humidity and four motion readings per floor. Changes affect only the fixture.
+
+### Integration questions
+
+Music Assistant, CCTV, Vestaboard and Movies point to Wall Display in the source. Its CCTV copy lacks the unlinked view's watchdog. The study makes no assumption about watchdog behavior or cross-dashboard Back. The demo Home button is local. The source of `binary_sensor.school_lunch_in_season` and a new client's Kitchen identity remain open. This sample fixes the season to on and supplies the panel identity through the demo selector.
 
 ## Performance and verification
 
@@ -108,10 +145,12 @@ Music Assistant, CCTV, Vestaboard and Movies point to Wall Display in the source
 | Every screen | One HTML file under 64 KiB, one inline SVG sprite before the first render, system fonts and zero subrequests. Native presses provide immediate feedback. No storage lookup, network, external icon, image decode or service response gates a tap. |
 | Day and night | Four fixed lanes. Transport and notification actions replace only their card. Inline artwork never handles pointer events. No live streams, background rotation or per-second work. |
 | Timer card and subview | Only the chosen snapshot occupies the slot. A timer action updates the slot. Cancel confirmation uses a short UI timeout. A user-requested ringing snapshot synthesizes one C6–E6–G6 cue in Kitchen mode, independent of the selected area. No repeating alarm. A blocked audio device exposes a sound action. |
-| Sheet and review controls | Render the selected state only. The range and switch update in place. No hidden destination views, shimmer or animated shadows. |
+| Sheet and review controls | Render the selected state only. The sheet range and switch update in place. Area snapshots reuse the same range, button and switch styles. No hidden destination views, shimmer or animated shadows. |
 
-For reproduction use Node with Playwright and its Chromium browser available locally. From this directory run `nice -n 19 node verify.cjs` or append `--capture` to regenerate the review PNGs. Captures use the host's system fonts. The check uses one offline touch-enabled desktop Chromium tab at 1× with reduced motion and muted output. It checks both themes, bounded controls, every sheet state, the route previews, timer markup and geometry, oscillator starts, blocked audio and notification interactions.
+For reproduction use Node with Playwright and its Chromium browser available locally. From this directory run `nice -n 19 node verify.cjs` or append `--capture` to regenerate all 38 review PNGs. Captures use the host's system fonts. The check uses one offline touch-enabled desktop Chromium tab at 1× with reduced motion and muted output. It checks both themes, bounded controls, every sheet state, the route previews, timer markup and geometry, oscillator starts, blocked audio and notification interactions.
 
 **Local evidence only.** Desktop Chromium 155 passed. Both profile fixtures render identical rows for 0–3 timers. The slot stays at (968, 136), lunch at (968, 432) and the rail at (32, 936), including during ringing. Only Kitchen starts notes on Home and on the subview. Paused-only and ringing-only both suppress countdown. Slow art persists while the message advances. Missing and failed art retain text, navigation, pause and dismiss.
+
+The area sheets use grid and flex layout, bounded vertical scrolling, state selectors and static SVG. No camera stream, image request or new icon library is needed. The tests also check New York calendar ordering, the final scroll position, all 28 Kitchen controls in three states, yard hit targets, door controls, lock timeout and both thermostats. Independent source review identified the fourth Living Room light and individual shade actions in four areas. The fixtures and assertions now include them.
 
 The deployed baseline includes nested pop-ups and streaming views. No timing comparison, actual speaker playback, WebView compatibility or hardware approval is implied. OP1015 measurements still govern final CSS choices. A future authorized device check should compare cold icon paint, tap-to-feedback time and dropped frames on the same hardware and inspect readability at wall distance.
