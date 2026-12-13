@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/P59xow7zh0u59XytxAYix5Syb4rBPCULtzQ4/BB6HI='; style-src 'sha256-jcDjH08m3fAnzYi6oAQe/ZCKYwV+AQbPpypExogWWrg='; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GLXscmbV+ADDiOsFZiwV6ql+jevzo7UDEQyOTdvjkjo='; style-src 'sha256-jcDjH08m3fAnzYi6oAQe/ZCKYwV+AQbPpypExogWWrg='; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wall Panel E0 Diagnostic · OP1015</title>
 <link rel="icon" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
@@ -219,7 +219,7 @@ async function run(label, output, measure) {
   }
 }
 
-function frameRead(signal, milliseconds, maxFrames) {
+function frameRead(signal, milliseconds = 0) {
   if (!raf) return Promise.reject(new Error("Unavailable (requestAnimationFrame missing)."));
   return new Promise((resolve, reject) => {
     let frameId;
@@ -245,7 +245,7 @@ function frameRead(signal, milliseconds, maxFrames) {
       if (first === undefined) first = time;
       if (previous !== undefined) intervals.push(time - previous);
       previous = time;
-      if ((milliseconds > 0 && time - first >= milliseconds) || intervals.length >= maxFrames) {
+      if (intervals.length > 0 && time - first >= milliseconds) {
         finish({ first, last: time, intervals });
       } else {
         frameId = requestAnimationFrame(frame);
@@ -265,7 +265,7 @@ function frameStats(read) {
   const elapsed = read.last - read.first;
   const fps = elapsed > 0 ? read.intervals.length * 1000 / elapsed : NaN;
   const slow = read.intervals.filter((interval) => interval > 33.34).length;
-  return stats(read.intervals) + " · " + number(fps) + " FPS · " +
+  return number(elapsed / 1000) + " s · " + stats(read.intervals) + " · " + number(fps) + " FPS · " +
     slow + " / " + read.intervals.length + " gaps > 33.34 ms";
 }
 
@@ -273,9 +273,9 @@ byId("idle").addEventListener("click", () => run("Idle sample", "frames", async 
   const tasks = [];
   const observer = observe("longtask", (entries) => tasks.push(...entries));
   try {
-    const read = await frameRead(signal, 5000, 720);
+    const read = await frameRead(signal, 5000);
     const elapsed = read.last - read.first;
-    let result = "Idle frames · " + number(elapsed / 1000) + " s · " + frameStats(read);
+    let result = "Idle frames · " + frameStats(read);
     if (!observer) return result + "\nLong tasks · unavailable on this engine";
     tasks.push(...observer.takeRecords());
     const measured = tasks.filter((task) => task.startTime >= read.first &&
@@ -302,7 +302,7 @@ byId("cpu").addEventListener("click", () => run("CPU calibration", "calibration"
   const times = [];
   let checksum = 0;
   for (let trial = 0; trial < 5; trial += 1) {
-    await frameRead(signal, 0, 1);
+    await frameRead(signal);
     if (signal.aborted) throw new Error("CPU sample cancelled.");
     const started = performance.now();
     checksum = cpuWork();
@@ -342,14 +342,14 @@ byId("css").addEventListener("click", () => run("CSS comparison", "effects", asy
       lines.push(name + " · unsupported or CSS feature detection unavailable");
       continue;
     }
-    await frameRead(signal, 0, 1);
+    await frameRead(signal);
     const started = performance.now();
     scene.className = className;
     scene.hidden = false;
-    const firstFrames = await frameRead(signal, 0, 1);
+    const firstFrames = await frameRead(signal);
     const apply = firstFrames.last - started;
-    const steady = await frameRead(signal, 1000, 144);
-    lines.push(name + " · apply to following frame " + number(apply) + " ms · " + frameStats(steady));
+    const steady = await frameRead(signal, 1000);
+    lines.push(name + " · apply to following frame " + number(apply) + " ms · pacing " + frameStats(steady));
   }
   return lines.join("\n");
 }));

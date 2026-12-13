@@ -31,10 +31,10 @@ keeps its own results in memory and clears them on reload.
   These intervals start at the browser click. Physical touch-to-pixel latency
   requires a separately authorized measurement.
 - **Idle frames.** Leave the page untouched for the five-second sample. Read
-  p50/p95 frame gaps, average FPS, and gaps above 33.34 ms. The long-task count
-  uses completed entries entirely within the window. Per-minute rate is an
-  extrapolation from the shown elapsed time. A zero count in one short run
-  gives limited evidence about a full minute.
+  elapsed time, p50/p95 frame gaps, average FPS, and gaps above 33.34 ms. The
+  long-task count uses completed entries entirely within the window. Per-minute
+  rate is an extrapolation from the shown elapsed time. A zero count in one
+  short run gives limited evidence about a full minute.
 - **CPU calibration.** The v1 workload computes a fixed integer checksum for
   65,536 iterations, five times at most, one small trial per frame. A trial
   above 50 ms stops the remaining sequence. Use matching checksums and valid
@@ -45,9 +45,10 @@ keeps its own results in memory and clears them on reload.
 - **CSS comparison.** The same small synthetic scene runs a plain control and
   then each effect independently. Apply time is measured through two animation
   frame callbacks, so it includes scheduling and a paint opportunity. The
-  one-second pacing sample shows the ongoing frame gaps. Compare the apply and
-  pacing columns separately. This local scene supplies comparison evidence.
-  The allowed CSS list requires device measurements and separate review.
+  pacing sample lasts at least one second and shows the elapsed time and frame
+  gaps. Compare the apply and pacing columns separately. This local scene
+  supplies comparison evidence. The allowed CSS list requires device
+  measurements and separate review.
 - **JS heap.** The byte and MiB values are the engine's synchronous estimate of
   used JS heap. Read it before and after an isolated sample if needed. Unsupported
   readings are labeled unavailable.
@@ -75,9 +76,11 @@ The browser runner is for the coordinator's reserved slot. Point it at an
 existing Playwright 1.51 installation and its Chromium 134 cache. It launches one
 muted Chromium, intercepts the hosted document at `/probe.html`, denies other
 requests and WebSockets, then opens the local file with its context offline.
-It prints desktop values and verifies the missing API paths. A browser can
-deliver zero qualifying Event Timing entries in a fast run. The runner reports
-that state and still requires the frame estimate.
+It prints desktop values and verifies the missing API paths. Fast taps can
+produce zero qualifying Event Timing entries. After the normal measurements,
+the runner clears the results and briefly pauses one tap in the debugger. It
+requires Chromium to report numeric click duration, input delay, and processing
+time, and prints those values separately as evidence of observer delivery.
 
 ```sh
 NODE_PATH=/path/to/node_modules \

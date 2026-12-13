@@ -91,16 +91,24 @@ async function main() {
   assert.equal(evaluate("percentile([16, 8, 40, 12], 0.95)"), 40);
 
   // Zero-duration setup waits for two frames so the CSS change can get a paint opportunity.
-  const setup = evaluate("frameRead(new AbortController().signal, 0, 1)");
+  const setup = evaluate("frameRead(new AbortController().signal)");
   nextFrame(200);
   assert.equal(callbacks.size, 1);
   nextFrame(216);
   assert.equal((await setup).intervals[0], 16);
 
+  const cssPacing = evaluate("frameRead(new AbortController().signal, 1000)");
+  for (let frame = 0; frame < 240; frame += 1) nextFrame(300 + frame * 1000 / 240);
+  assert.equal(callbacks.size, 1, "CSS sample keeps running until one second at 240 Hz");
+  nextFrame(1300);
+  assert.match(evaluate("frameStats")(await cssPacing), /^1\.00 s.*240\.00 FPS/);
+
   const idle = ids.get("idle").listeners.get("click")();
-  nextFrame(300);
-  nextFrame(5300);
+  for (let frame = 0; frame < 1200; frame += 1) nextFrame(1300 + frame * 1000 / 240);
+  assert.equal(callbacks.size, 1, "idle sample keeps running until five seconds at 240 Hz");
+  nextFrame(6300);
   await idle;
+  assert.match(ids.get("frames").textContent, /^Idle frames · 5\.00 s.*240\.00 FPS/);
   assert.match(ids.get("frames").textContent, /Long tasks · unavailable/);
 
   const cancelled = ids.get("idle").listeners.get("click")();

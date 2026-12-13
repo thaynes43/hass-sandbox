@@ -3,6 +3,7 @@
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
 const { pathToFileURL } = require("node:url");
 const { chromium } = require("playwright");
 
@@ -109,6 +110,7 @@ async function normalProbe(page) {
     "Opacity animation", "Eight stacked layers"]) {
     assert.match(css, new RegExp(label + " · (?:apply to following frame \\d|unsupported)"));
   }
+  assert.match(css, /Plain control · apply to following frame \d+\.\d+ ms · pacing \d+\.\d+ s/);
   await page.getByRole("button", { name: "Read JS heap" }).click();
   assert.match(await page.locator("#memory").innerText(), /Used JS heap · \d+ bytes/);
 
@@ -119,6 +121,43 @@ async function normalProbe(page) {
   await page.getByRole("button", { name: "Clear results" }).click();
   assert.equal(await page.locator("#effects").innerText(), "");
   assert.match(await page.locator("#taps").innerText(), /Tap samples 0 \/ 30/);
+}
+
+async function eventTimingProbe(page) {
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Debugger.enable");
+    const target = page.locator("#tap");
+    await target.evaluate((element) => {
+      element.addEventListener("click", () => {
+        debugger;
+      }, { once: true });
+    });
+    const paused = new Promise((resolve) => session.once("Debugger.paused", resolve));
+    const resumed = Promise.race([
+      paused,
+      delay(5000, undefined, { ref: false }).then(() => {
+        throw new Error("The Event Timing test click did not pause.");
+      })
+    ]).then(async () => {
+      // Pause this single real click long enough to cross the observer threshold.
+      await delay(64);
+      await session.send("Debugger.resume");
+    });
+    await Promise.all([resumed, target.tap({ timeout: 5000 })]);
+  } finally {
+    await session.detach();
+  }
+
+  const stats = "p50 \\d+\\.\\d+ ms · p95 \\d+\\.\\d+ ms";
+  await waitForText(page, "taps", new RegExp([
+    "Event Timing click to paint \\(1\\) · " + stats,
+    "Event Timing input delay · " + stats,
+    "Event Timing processing · " + stats
+  ].join("\n")));
+  console.log("Desktop Chromium 134 · one tap delayed in the debugger to verify Event Timing delivery");
+  const text = await page.locator("#taps").innerText();
+  console.log(text.split("\n").filter((line) => line.startsWith("Event Timing ")).join("\n"));
 }
 
 async function fallbackProbe(page) {
@@ -141,7 +180,10 @@ async function main() {
   try {
     assert.match(browser.version(), /^134\./, "use a locally installed Chromium 134");
     console.log("Chromium " + browser.version());
-    await testPage(browser, hostedUrl, normalProbe);
+    await testPage(browser, hostedUrl, async (page) => {
+      await normalProbe(page);
+      await eventTimingProbe(page);
+    });
     await testPage(browser, fileUrl, fallbackProbe);
     console.log("No additional requests or WebSockets in either fixture.");
   } finally {
