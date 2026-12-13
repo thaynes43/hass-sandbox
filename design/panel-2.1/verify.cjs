@@ -46,7 +46,8 @@ async function verify(page) {
       for (const el of document.querySelectorAll('button,input,main .card,.sheet,.part,.banner,.tile,.timer')) {
         const {x,y,width,height} = el.getBoundingClientRect();
         const id = el.dataset.action || el.className;
-        if (x<0 || y<0 || x+width>1920 || y+height>1080) errors.push(id+' outside');
+        const scroll=el.closest('.banks');
+        if (x<0 || x+width>1920 || (!scroll && (y<0 || y+height>1080))) errors.push(id+' outside');
         if (el.matches('button,input') && (width<64 || height<64)) errors.push(id+' too small');
         if (el.scrollWidth>el.clientWidth+1 || el.scrollHeight>el.clientHeight+1) errors.push(id+' overflow');
       }
@@ -239,7 +240,30 @@ async function verify(page) {
   for (const [i, room] of rooms.entries()) {
     await tap('area:'+i);
     assert.equal(await page.locator('#wide h1').textContent(), room);
-    await inspect(room);
+    await fixedRegions();
+    await shot('area-'+i);
+    if (i===0) {
+      assert.equal(await page.locator('.room .switch').count(),4);
+      assert.equal(await page.locator('.room small').filter({hasText:/ W$/}).count(),3);
+    }
+    if (i===1) {
+      const lights=page.locator('.yard button');
+      assert.equal(await lights.count(),19);
+      assert.ok(await lights.evaluateAll(els=>els.every(el=>{
+        const {x,y}=el.getBoundingClientRect();
+        return document.elementFromPoint(x+32,y+32)===el;
+      })));
+      await tap('lamp:0');
+      assert.equal(await lights.first().getAttribute('aria-pressed'),'false');
+      await lights.first().click({delay:550});
+      assert.equal(await lights.first().getAttribute('aria-pressed'),'false');
+      assert.match(await page.locator('.room').innerText(),/Light 1 · Off/);
+    }
+    if (i===8) {
+      await page.locator('.banks').evaluate(el=>el.scrollTop=el.scrollHeight);
+      await shot('primary-lower');
+      await fixedRegions();
+    }
   }
   // Simulate a blocked audio device. Neither review navigation nor Stop may be obscured.
   await page.evaluate(() => { AudioContext.prototype.createGain = () => { throw Error('Audio unavailable'); }; });

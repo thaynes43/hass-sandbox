@@ -217,6 +217,9 @@ button.timer { width:100%; justify-content:space-around }
 .room .media { padding:4px 16px }
 .media .art { height:56px; width:56px; border-radius:12px }
 .room .fail { background:var(--error) }
+.banks { height:704px; overflow-y:auto; align-items:start }
+.yard { position:relative; overflow:hidden; height:704px; padding:0 }
+.yard button { position:absolute; touch-action:manipulation; user-select:none }
 </style>
 </head>
 <body>
@@ -327,18 +330,18 @@ const states = ['Normal','Empty','Loading','Stale','Pending','Error'];
 const artwork = ['Ready','Slow','Missing','Failed'];
 const panels = ['Kitchen','Other'];
 const areas = [
-  ['Shed','shed','Temperature · Humidity · Door','E-bike, second bike, flowerbox lights and fan · 3 power readings'],
-  ['Front Yard','tree','Yard lighting','19 lights on the yard picture · Tap to toggle, hold for details'],
-  ['Back Yard','leaf','Lighting · Cameras','2 dimmable lights · Relay · Sonos'],
-  ['Driveway & Garage','garage','Lights · Motion · Darkness','3 dimmable lights · 2 garage doors · Side door lock'],
-  ['Entrance','door','Illuminance · Occupancy','Entrance, bathroom and mudroom lighting · Shade scenes · Mudroom lock'],
-  ['Kitchen & Dining','meal','420 lux · Shades open · Sonos','Kitchen and dining lights, shade scenes and two individual shades'],
-  ['Living Room','sofa','Temperature · Humidity','4 lights · Fan and light · 5 shades and group scenes · Sonos'],
-  ['Study & Foyer','book','Temperature · Sonos · Shades','Foyer and study lights · Fan and light · 2 shades and group scenes · Foyer switch'],
-  ['Primary','bed','Temperature · CO₂ · Bathroom','Suite lights · Second floor climate · Fan · Lamps · Shades and scenes · 2 Sonos · TV'],
-  ['Cloffice','desk','Temperature · Humidity','3 lights · Shade · 5 scenes including Privacy'],
-  ['Kids Bedrooms','star','Temperature · Occupancy','Each room has a fan, fan light, lamp, 2 shades, group scenes, Sonos and TV'],
-  ['Bed, Bath, & Beyond','bath','Laundry temperature · Humidity','Bathroom, laundry and bedroom lights · Fan · Shades and scenes · Laundry status · 2 Sonos · TV']
+  ['Shed','shed','62° · 53% humidity · Door closed'],
+  ['Front Yard','tree'],
+  ['Back Yard','leaf','Lights on · Cameras online'],
+  ['Driveway & Garage','garage','Lights on · No motion · Daylight'],
+  ['Entrance','door','380 lux · Occupied'],
+  ['Kitchen & Dining','meal'],
+  ['Living Room','sofa','70° · 46% humidity'],
+  ['Study & Foyer','book','70° · Sonos playing · Shades open'],
+  ['Primary','bed','68° · 620 ppm CO₂ · Bath 72° · Scroll for more'],
+  ['Cloffice','desk','69° · 45% humidity'],
+  ['Kids Bedrooms','star','Room A 69° · Occupied   /   Room B 68° · Empty'],
+  ['Bed, Bath, & Beyond','bath','Laundry 71° · 52% humidity']
 ];
 // A snapshot is supplied externally in the design. No wall clock drives a timer.
 const snapshots = [
@@ -361,7 +364,7 @@ const week = [
   ['2026-12-09T20:00:00Z','Soccer practice']
 ];
 const initial = {
-  reply:0, wait:{}, events:week,
+  lamps:{}, lamp:null, reply:0, wait:{}, events:week,
   dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
@@ -573,11 +576,11 @@ function feedback(id) {
   const n=m.reply || (m.wait[id]?1:0);
   return {tone:['','pending','fail'][n], disabled:n===1?'disabled':'', text:n?replies[n]:''};
 }
-function room(statusLine,content) {
+function room(statusLine,content,show=true) {
   return `<section class="room stack">
     <div class="line">${button('home','Back to home','back','chip icon')}
       <div class="grow"><h1>${m.detail}</h1><p class="muted">${statusLine}</p></div>
-      ${pill('reply',Object.keys(m.wait).length?'Reset':replies[m.reply],'chip '+feedback('').tone)}
+      ${show?pill('reply',Object.keys(m.wait).length?'Reset':replies[m.reply],'chip '+feedback('').tone):''}
     </div>${content}</section>`;
 }
 function dim(name,level,top=false) {
@@ -621,15 +624,65 @@ function kitchen() {
       dim('Cove lights',45)+dim('Table corner',70)+dim('Table wall',35)+shade('Shade 1')+shade('Shade 2'))}
     </div>${music('Kitchen Sonos')}`);
 }
+function yard() {
+  const points=[[92,172],[190,215],[278,254],[368,254],[552,254],[642,254],[730,215],[828,172],
+    [88,435],[214,410],[330,436],[590,436],[706,410],[832,435],[365,536],[555,536],[334,633],[586,633],[460,313]];
+  const on=i=>m.lamps[i]??(i%3===0);
+  const caption=m.lamp==null?'Tap a light · Hold for details':`Light ${m.lamp+1} · ${on(m.lamp)?'On':'Off'}`;
+  const picture=art(920,704,`
+    <path fill="#93bfc1" d="M0 0h920v704H0z"/>
+    <path fill="#477b67" d="M0 235Q200 86 450 211T920 112V550H0"/>
+    <path fill="#96bc89" d="M0 392H920V704H0z"/>
+    <path fill="#e7d8bc" d="M172 218H748V418H172z"/>
+    <path fill="#374d50" d="M126 251l115-132h438l115 132z"/>
+    <path fill="#f6ebce" d="M368 241l92-91 92 91v177H368z"/>
+    <path fill="#334941" d="M345 244l115-117 115 117h-26l-89-87-89 87zM424 302h72v116h-72z"/>
+    <path fill="#648a91" d="M224 289h104v80H224zm368 0h104v80H592z"/>
+    <path fill="#d8cdb4" d="M419 418h82l86 286H333z"/>
+    ${[90,830].map(x=>`<path fill="#61564a" d="M${x-9} 250h18v176h-18z"/><circle fill="#2c6452" cx="${x}" cy="235" r="108"/><circle fill="#468369" cx="${x-22}" cy="198" r="79"/>`).join('')}`);
+  return room(`${points.filter((_,i)=>on(i)).length} of 19 on · ${caption}`,`<div class="yard card">${picture}
+    ${points.map(([x,y],i)=>`<button class="chip icon ${on(i)?'button':''}" style="left:${x-32}px;top:${y-32}px"
+      aria-label="Light ${i+1}" aria-pressed="${on(i)}" data-action="lamp:${i}">${on(i)?icon('sun'):i+1}</button>`).join('')}</div>`,false);
+}
+function areaView(i) {
+  const [,,line]=areas[i];
+  const columns=(a,b)=>room(line,`<div class="pair banks">${bank(a)+bank(b)}</div>`);
+  const dims=s=>s.split('|').map((n,j)=>dim(n,65-j*8)).join('');
+  const group=n=>actions(n,'Tilt Open|Open|Close',n,'Open');
+  const locks=n=>actions(n,'Lock|Unlock',n,n==='Mudroom'?'Unlocked':'Locked');
+  const door=n=>actions(n,'Close|Stop|Open',n,'Closed');
+  const pair=n=>shade(n+' 1')+shade(n+' 2');
+  const kids=n=>`<h2>${n}</h2>`+dims(n+' fan|'+n+' fan light|'+n+' lamp')+group(n)+pair(n)+music(n+' Sonos')+binary(n+' TV',false);
+  switch(i) {
+    case 0:return columns(heading('pulse','Charging')+binary('E-bike',true,'84 W')+binary('Second bike',false,'0 W'),
+      heading('shed','Shed')+binary('Flowerbox lights',true)+binary('Fan',true,'32 W'));
+    case 1:return yard();
+    case 2:return columns(dims('Back yard spotlight|Side door light')+binary('Wall relay',false),music('Yard Sonos'));
+    case 3:return columns(dims('Garage lights|Side lights|Driveway lights'),door('Bay 1')+door('Bay 2')+locks('Side door'));
+    case 4:return columns(dim('Entrance lights',70)+binary('Motion light',true)+dim('Mudroom lights',60)+binary('Mudroom motion',false)+binary('Mudroom night',false)+locks('Mudroom'),
+      dim('Vanity lights',45)+binary('Shower light',false)+binary('Fan light',true)+binary('Night light',false)+group('Bath'));
+    case 5:return kitchen();
+    case 6:return columns(dims('Recessed lights|Sconce light|Lamp light|Fan|Fan light')+music('Room Sonos'),
+      group('Shades')+pair('Rear')+shade('Front')+pair('Side'));
+    case 7:return columns(binary('Foyer group',true)+dims('Foyer main|Upstairs main|Staircase')+binary('Foyer chaos',false)+binary('Foyer night',true)+binary('Upstairs chaos',false)+binary('Upstairs night',false),
+      dims('Study main|Bookshelf|Fan|Fan light')+group('Study')+shade('Front')+shade('Rear')+music('Study Sonos'));
+    case 8:return columns(dims('Suite lights|Recessed|Nook|Nightstands|Fan|Lamp 1|Lamp 2')+group('Bedroom')+pair('Shade')+music('Bed Sonos')+binary('TV',false),
+      pill('open:Climate','Floor 2 · 68° → 69° · 48%')+dims('Bath recessed|Vanity|Shower|Water closet|Fan light|Night light')+group('Bath')+music('Bath Sonos')+dims('Hall lights|Hall night light|Closet'));
+    case 9:return columns(dims('Recessed lights|Desk light|Night light'),
+      actions('Shade','Tilt Open|Open|Close')+actions('Scenes','Privacy|Scene 5'));
+    case 10:return columns(kids('Room A'),kids('Room B'));
+    case 11:return columns(dims('Bath vanity|Bath fan light|Bath night light|Laundry')+group('Bath')+music('Bath Sonos')+'<p>Washer · Idle</p><p>Dryer · Running</p>',
+      dims('Bedroom fan|Fan light')+group('Bedroom')+pair('Shade')+music('Bed Sonos')+binary('TV',false));
+  }
+}
 function subview() {
-  if (m.detail===areas[5][0]) return kitchen();
-  const area = areas.find(([name])=>name===m.detail);
-  const lines = area ? area.slice(2) : destinations[m.detail];
+  const area=areas.findIndex(([name])=>name===m.detail);
+  if (area>=0) return areaView(area);
+  const lines=destinations[m.detail];
   return `<section class="sheet stack">
-    <div class="line">${button('home','Back to home','back','chip','Home')}<p class="muted label">${area?'Area':'Detail'} preview</p></div>
+    <div class="line">${button('home','Back to home','back','chip','Home')}<p class="muted label">Detail preview</p></div>
     <h1>${m.detail}</h1>
     ${m.detail==="Calendar"?agenda(true):`<div class="card list">${lines.map(line=>`<p class="row">${line}</p>`).join('')}</div>
-    ${m.detail==='Shed'?`<div class="card">${toggle()}</div>`:''}
     <p class="muted">Fixture only · Route contents shown for review</p>`}
   </section>`;
 }
@@ -810,6 +863,11 @@ function dispatch(command) {
   let playSound=false;
   if (['home','area','open'].includes(action)) { m.reply=0; m.wait={}; }
   switch(action) {
+    case 'lamp':
+      m.lamp=i;
+      if (!held) m.lamps={...m.lamps,[i]:!(m.lamps[i]??(i%3===0))};
+      held=false;
+      break;
     case 'ask':
       m.wait={...m.wait,[arg]:command.split(':')[2]||true};
       m.reply=0;
@@ -854,7 +912,9 @@ function dispatch(command) {
       main.querySelector('.player').outerHTML=player();
       return;
   }
+  const scroll=main.querySelector('.banks')?.scrollTop;
   draw();
+  if (scroll && (action==='ask'||action==='reply')) main.querySelector('.banks').scrollTop=scroll;
   if (playSound) chime();
   else if (isKitchen() && ringing() && audio?.state==='suspended') soundFallback();
 }
@@ -872,11 +932,15 @@ main.addEventListener('click',event=>{
   const target=event.target.closest('[data-action]');
   if (target && !target.disabled) dispatch(target.dataset.action);
 });
-let swipe;
+let swipe,press,held;
+main.addEventListener('contextmenu',e=>{ if (e.target.closest('.yard')) e.preventDefault(); });
 main.addEventListener('pointerdown',event=>{
+  held=false;
+  press=event.timeStamp;
   swipe=event.target.closest('.notice') && !event.target.closest('button') ? event : null;
 });
 main.addEventListener('pointerup',event=>{
+  held=event.timeStamp-press>500;
   if (swipe && event.pointerId===swipe.pointerId && Math.abs(event.clientX-swipe.clientX)>70)
     dispatch(event.clientX<swipe.clientX?'next':'previous');
   swipe=null;
