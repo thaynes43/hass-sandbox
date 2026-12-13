@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AgDUprqZtSkoZo29xPmAKhObrii1bgJWQrwhXhTCMaM='; style-src 'sha256-jcDjH08m3fAnzYi6oAQe/ZCKYwV+AQbPpypExogWWrg='; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wall Panel E0 Diagnostic · OP1015</title>
+<link rel="icon" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<style>
+  :root { color-scheme: dark; font: 17px/1.5 system-ui, sans-serif; background: #101820; color: #ebf1f5; }
+  body { margin: 0 auto; padding: 1.25rem; max-width: 60rem; }
+  h1 { font-size: 1.75rem; }
+  h2 { font-size: 1.2rem; }
+  section, details { margin-block: 1.25rem; }
+  button { font: inherit; min-height: 48px; padding: 0.45rem 0.85rem; margin: 0.2rem; color: inherit;
+    background: #213244; border: 1px solid #8aabc4; border-radius: 0.4rem; }
+  button:disabled { opacity: 0.55; }
+  button:focus-visible, summary:focus-visible { outline: 3px solid #a6ddff; outline-offset: 3px; }
+  #tap { display: block; min-width: 13rem; min-height: 4rem; touch-action: manipulation; }
+  #tap.ack { background: #246250; }
+  output { display: block; white-space: pre-line; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  #status { min-height: 1.5em; }
+  dl { margin: 0; }
+  dt { font-weight: 650; }
+  dd { margin: 0 0 0.55rem; overflow-wrap: anywhere; }
+  #scene { position: fixed; right: 0.75rem; bottom: 0.75rem; width: min(calc(100% - 1.5rem), 360px);
+    height: 128px; overflow: hidden; background: #14394a; pointer-events: none; }
+  #scene .pattern { position: absolute; inset: 0; background: repeating-linear-gradient(55deg, #14394a 0 12px, #3a7785 12px 20px); }
+  #scene .tile { position: absolute; top: 18px; left: 22px; width: 67%; height: 80px; background: #83c4ceaa; }
+  #scene .mark { width: 70%; height: 106px; background: #e2bc70; }
+  #scene.backdrop .tile { backdrop-filter: blur(8px); }
+  #scene.blur .tile { filter: blur(8px); }
+  #scene.shadow .tile { box-shadow: 0 4px 16px #000b; }
+  #scene.shadow-motion .tile { animation: shadow 600ms linear infinite alternate; }
+  #scene.clip .tile { border-radius: 20px; overflow: hidden; }
+  #scene.gradient .tile { background: linear-gradient(110deg, #759ea7, #ce9e68); }
+  #scene.transform .tile { animation: slide 600ms linear infinite alternate; }
+  #scene.opacity .tile { animation: fade 600ms linear infinite alternate; }
+  #scene .layer { display: none; }
+  #scene.layers .layer { display: block; position: absolute; inset: 12px 25%; background: #bd80cf28; }
+  #scene.layers .layer:nth-of-type(even) { inset: 24px 28% 8px 12%; }
+  @keyframes shadow { from { box-shadow: 0 0 1px #0003; } to { box-shadow: 0 8px 20px #000b; } }
+  @keyframes slide { to { transform: translateX(32px); } }
+  @keyframes fade { to { opacity: 0.3; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wall Panel E0 Diagnostic</h1>
+  <p>Tap the target 30 times, or run a sample. Results stay on this page until cleared or reloaded.</p>
+  <noscript><p>JavaScript is required for measurements.</p></noscript>
+  <output id="status" role="status">Waiting for the probe script. If this message stays, check the host’s script policy.</output>
+  <button id="tap" type="button" disabled>Tap target</button>
+  <output id="taps">Tap samples will appear here.</output>
+  <section>
+    <h2>Samples</h2>
+    <button id="idle" type="button" disabled>Sample idle frames</button>
+    <button id="cpu" type="button" disabled>Run CPU calibration</button>
+    <button id="css" type="button" disabled>Compare CSS features</button>
+    <button id="heap" type="button" disabled>Read JS heap</button>
+    <button id="clear" type="button" disabled>Clear results</button>
+    <output id="frames"></output>
+    <output id="calibration"></output>
+    <output id="effects"></output>
+    <output id="memory"></output>
+    <div id="scene" hidden aria-hidden="true">
+      <div class="pattern"></div><div class="tile"><div class="mark"></div></div>
+      <div class="layer"></div><div class="layer"></div><div class="layer"></div><div class="layer"></div>
+      <div class="layer"></div><div class="layer"></div><div class="layer"></div><div class="layer"></div>
+    </div>
+  </section>
+  <details>
+    <summary>Engine capabilities</summary>
+    <dl id="capabilities"></dl>
+    <button id="watch" type="button" aria-pressed="false" disabled>Watch engine events</button>
+    <output id="events"></output>
+  </details>
+</main>
+<script>
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const tap = byId("tap");
+const scene = byId("scene");
+const runButtons = ["idle", "cpu", "css", "heap"].map(byId);
+const samples = [];
+const maxTaps = 30;
+const raf = typeof requestAnimationFrame === "function";
+let active = null;
+let watching = false;
+let tapObserver;
+let longTasksAvailable = false;
+const engineEvents = { online: 0, offline: 0, visibilitychange: 0 };
+
+function show(id, value) {
+  byId(id).textContent = value;
+}
+
+function number(value) {
+  return Number.isFinite(value) ? value.toFixed(2) : "unavailable";
+}
+
+function percentile(values, fraction) {
+  if (!values.length) return NaN;
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.ceil(sorted.length * fraction) - 1];
+}
+
+function stats(values) {
+  return "p50 " + number(percentile(values, 0.5)) + " ms · p95 " +
+    number(percentile(values, 0.95)) + " ms";
+}
+
+function observe(type, callback, options) {
+  if (typeof PerformanceObserver !== "function" ||
+      !(PerformanceObserver.supportedEntryTypes || []).includes(type)) return null;
+  try {
+    const observer = new PerformanceObserver((list) => callback(list.getEntries()));
+    observer.observe(Object.assign({ type }, options));
+    return observer;
+  } catch {
+    return null;
+  }
+}
+
+function renderTaps() {
+  const handlerDelay = samples.map((sample) => sample.handlerDelay).filter(Number.isFinite);
+  const approximate = samples.map((sample) => sample.approximate).filter(Number.isFinite);
+  const eventTimings = samples.map((sample) => sample.eventTiming).filter(Boolean);
+  const lines = [
+    "Tap samples " + samples.length + " / " + maxTaps + " (most recent)",
+    "Click to handler (" + handlerDelay.length + ") · " + stats(handlerDelay),
+    "Click to next-frame estimate (" + approximate.length + ") · " +
+      (raf ? stats(approximate) : "unavailable (requestAnimationFrame missing)")
+  ];
+  if (!tapObserver) {
+    lines.push("Event Timing · unavailable on this engine");
+  } else if (!eventTimings.length) {
+    lines.push("Event Timing · no click entries yet (minimum reporting threshold 16 ms)");
+  } else {
+    lines.push(
+      "Event Timing click to paint (" + eventTimings.length + ") · " +
+        stats(eventTimings.map((entry) => entry.duration)),
+      "Event Timing input delay · " +
+        stats(eventTimings.map((entry) => entry.processingStart - entry.startTime)),
+      "Event Timing processing · " +
+        stats(eventTimings.map((entry) => entry.processingEnd - entry.processingStart))
+    );
+  }
+  show("taps", lines.join("\n"));
+}
+
+tapObserver = observe("event", (entries) => {
+  for (const entry of entries) {
+    if (entry.name !== "click") continue;
+    const sample = samples.find((sample) => !sample.eventTiming &&
+      sample.visible && Math.abs(entry.startTime - sample.start) < 2 &&
+      (!entry.target || entry.target === tap));
+    if (sample) sample.eventTiming = entry;
+  }
+  if (samples.length && !active && !document.hidden) renderTaps();
+}, { durationThreshold: 16 });
+
+tap.addEventListener("click", (event) => {
+  const now = performance.now();
+  const start = event.timeStamp > now ? event.timeStamp - performance.timeOrigin : event.timeStamp;
+  const delay = now - start;
+  const sample = { start, handlerDelay: start > 0 && delay >= 0 ? delay : NaN, visible: !document.hidden };
+  samples.push(sample);
+  if (samples.length > maxTaps) samples.shift();
+  tap.textContent = tap.classList.toggle("ack") ? "Tap acknowledged" : "Tap target";
+  if (!raf || !Number.isFinite(sample.handlerDelay)) {
+    renderTaps();
+    return;
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (!samples.includes(sample)) return;
+    if (sample.visible && !document.hidden) sample.approximate = performance.now() - start;
+    if (!active) renderTaps();
+  }));
+});
+
+function updateControls() {
+  for (const button of runButtons) button.disabled = Boolean(active);
+  tap.disabled = Boolean(active);
+}
+
+async function run(label, output, measure) {
+  if (active) return;
+  if (document.hidden) {
+    show(output, "Unavailable while the page is hidden.");
+    return;
+  }
+  const sample = new AbortController();
+  active = sample;
+  updateControls();
+  show(output, "");
+  show("status", label + " in progress…");
+  try {
+    show(output, await measure(sample.signal));
+    show("status", label + " complete.");
+  } catch (error) {
+    if (sample.signal.reason !== "cleared") {
+      show(output, error.message || "Sample could not be completed.");
+      show("status", label + " stopped.");
+    }
+  } finally {
+    scene.hidden = true;
+    scene.className = "";
+    active = null;
+    updateControls();
+    renderTaps();
+  }
+}
+
+function frameRead(signal, milliseconds, maxFrames) {
+  if (!raf) return Promise.reject(new Error("Unavailable (requestAnimationFrame missing)."));
+  return new Promise((resolve, reject) => {
+    let frameId;
+    let first;
+    let previous;
+    const intervals = [];
+    const watchdog = setTimeout(() => finish(null, "Frame callbacks stalled. Keep the page visible."),
+      milliseconds + 2500);
+
+    function finish(value, error) {
+      window.cancelAnimationFrame(frameId);
+      clearTimeout(watchdog);
+      signal.removeEventListener("abort", aborted);
+      if (error) reject(new Error(error));
+      else resolve(value);
+    }
+
+    function aborted() {
+      finish(null, "Sample cancelled. Keep the page visible and try again.");
+    }
+
+    function frame(time) {
+      if (first === undefined) first = time;
+      if (previous !== undefined) intervals.push(time - previous);
+      previous = time;
+      if ((milliseconds > 0 && time - first >= milliseconds) || intervals.length >= maxFrames) {
+        finish({ first, last: time, intervals });
+      } else {
+        frameId = requestAnimationFrame(frame);
+      }
+    }
+
+    if (signal.aborted) {
+      aborted();
+      return;
+    }
+    signal.addEventListener("abort", aborted, { once: true });
+    frameId = requestAnimationFrame(frame);
+  });
+}
+
+function frameStats(read) {
+  const elapsed = read.last - read.first;
+  const fps = elapsed > 0 ? read.intervals.length * 1000 / elapsed : NaN;
+  const slow = read.intervals.filter((interval) => interval > 33.34).length;
+  return stats(read.intervals) + " · " + number(fps) + " FPS · " +
+    slow + " / " + read.intervals.length + " gaps > 33.34 ms";
+}
+
+byId("idle").addEventListener("click", () => run("Idle sample", "frames", async (signal) => {
+  const tasks = [];
+  const observer = observe("longtask", (entries) => tasks.push(...entries));
+  try {
+    const read = await frameRead(signal, 5000, 720);
+    const elapsed = read.last - read.first;
+    let result = "Idle frames · " + number(elapsed / 1000) + " s · " + frameStats(read);
+    if (!observer) return result + "\nLong tasks · unavailable on this engine";
+    tasks.push(...observer.takeRecords());
+    const measured = tasks.filter((task) => task.startTime >= read.first &&
+      task.startTime + task.duration <= read.last);
+    result += "\nLong tasks · " + measured.length + " · " +
+      number(elapsed > 0 ? measured.length * 60000 / elapsed : NaN) + " per minute (extrapolated)";
+    return result + " · longest " +
+      (measured.length ? number(Math.max(...measured.map((task) => task.duration))) + " ms" : "none");
+  } finally {
+    if (observer) observer.disconnect();
+  }
+}));
+
+const cpuIterations = 65536;
+function cpuWork() {
+  let value = 0x12345678;
+  for (let i = 0; i < cpuIterations; i += 1) {
+    value = Math.imul(value ^ (value >>> 13), 0x5bd1e995) + i | 0;
+  }
+  return value >>> 0;
+}
+
+byId("cpu").addEventListener("click", () => run("CPU calibration", "calibration", async (signal) => {
+  const times = [];
+  let checksum = 0;
+  for (let trial = 0; trial < 5; trial += 1) {
+    await frameRead(signal, 0, 1);
+    if (signal.aborted) throw new Error("CPU sample cancelled.");
+    const started = performance.now();
+    checksum = cpuWork();
+    const elapsed = performance.now() - started;
+    times.push(elapsed);
+    if (elapsed > 50) break;
+  }
+  const suitable = times.length === 5 && times.every((time) => time > 0 && time <= 50);
+  return "CPU v1 · " + cpuIterations + " iterations per trial · " + times.length +
+    " / 5 trials · checksum " + checksum + "\n" + stats(times) +
+    (suitable ? "" : "\nCalibration unavailable (clock resolution or 50 ms stop limit).");
+}));
+
+const effects = [
+  ["baseline", "Plain control"],
+  ["backdrop", "Backdrop blur", "backdrop-filter", "blur(8px)"],
+  ["blur", "Filter blur", "filter", "blur(8px)"],
+  ["shadow", "Static box shadow", "box-shadow", "0 4px 16px black"],
+  ["shadow-motion", "Animated box shadow", "box-shadow", "0 4px 16px black"],
+  ["clip", "Rounded clipping", "overflow", "hidden"],
+  ["gradient", "Gradient", "background-image", "linear-gradient(black, white)"],
+  ["transform", "Transform animation", "transform", "translateX(32px)"],
+  ["opacity", "Opacity animation", "opacity", "0.3"],
+  ["layers", "Eight stacked layers"]
+];
+
+function cssSupports(property, value) {
+  return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(property, value);
+}
+
+byId("css").addEventListener("click", () => run("CSS comparison", "effects", async (signal) => {
+  const lines = [];
+  for (const [className, name, property, value] of effects) {
+    scene.className = "";
+    scene.hidden = true;
+    if (property && !cssSupports(property, value)) {
+      lines.push(name + " · unsupported or CSS feature detection unavailable");
+      continue;
+    }
+    await frameRead(signal, 0, 1);
+    const started = performance.now();
+    scene.className = className;
+    scene.hidden = false;
+    const firstFrames = await frameRead(signal, 0, 1);
+    const apply = firstFrames.last - started;
+    const steady = await frameRead(signal, 1000, 144);
+    lines.push(name + " · apply to following frame " + number(apply) + " ms · " + frameStats(steady));
+  }
+  return lines.join("\n");
+}));
+
+function readHeap() {
+  const bytes = performance.memory && performance.memory.usedJSHeapSize;
+  return Number.isFinite(bytes)
+    ? "Used JS heap · " + bytes + " bytes (" + number(bytes / 1048576) + " MiB, engine estimate)"
+    : "Used JS heap · unavailable (performance.memory missing)";
+}
+
+byId("heap").addEventListener("click", () => show("memory", readHeap()));
+
+function webglRenderer() {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const gl = canvas.getContext("webgl") || canvas.getContext("webgl2");
+    if (!gl) return "Unavailable (WebGL context not provided)";
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    const lose = gl.getExtension("WEBGL_lose_context");
+    if (lose) lose.loseContext();
+    return (renderer || "Unavailable") + (debug ? "" : " (masked)");
+  } catch {
+    return "Unavailable (WebGL query failed)";
+  }
+}
+
+function renderCapabilities() {
+  const available = (value) => value ? "Available" : "Unavailable";
+  const facts = [
+    ["User agent", navigator.userAgent || "Unavailable"],
+    ["Viewport (CSS px) / pixel ratio", innerWidth + " × " + innerHeight + " / " + devicePixelRatio],
+    ["Logical processors (hardwareConcurrency)", navigator.hardwareConcurrency || "Unavailable"],
+    ["Device memory (approximate GiB)", navigator.deviceMemory || "Unavailable"],
+    ["WebGL renderer", webglRenderer()],
+    ["ES2022 runtime features (Array.at and Object.hasOwn)",
+      available(typeof Array.prototype.at === "function" && typeof Object.hasOwn === "function")],
+    ["Event Timing observer", available(tapObserver)],
+    ["Long task observer", available(longTasksAvailable)],
+    ["WebSocket constructor", available(typeof WebSocket === "function")],
+    ["CSS size containers / container units", available(cssSupports("container-type", "inline-size")) +
+      " / " + available(cssSupports("width", "1cqw"))],
+    ["Browser lifecycle event interfaces", "online " + available("ononline" in window) +
+      " · offline " + available("onoffline" in window) +
+      " · visibilitychange " + available("onvisibilitychange" in document)]
+  ];
+  const list = byId("capabilities");
+  for (const [label, value] of facts) {
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = label;
+    description.textContent = value;
+    list.append(term, description);
+  }
+}
+
+function renderEvents() {
+  show("events", (watching ? "Watching" : "Stopped") + " · online " + engineEvents.online +
+    " · offline " + engineEvents.offline + " · visibilitychange " + engineEvents.visibilitychange);
+}
+
+function recordEvent(event) {
+  if (event.type === "visibilitychange" && document.hidden) {
+    if (active) active.abort();
+    for (const sample of samples) sample.visible = false;
+  }
+  if (watching && event.isTrusted) {
+    engineEvents[event.type] += 1;
+    renderEvents();
+  }
+}
+
+window.addEventListener("online", recordEvent);
+window.addEventListener("offline", recordEvent);
+document.addEventListener("visibilitychange", recordEvent);
+
+byId("watch").addEventListener("click", () => {
+  watching = !watching;
+  byId("watch").setAttribute("aria-pressed", String(watching));
+  byId("watch").textContent = watching ? "Stop watching engine events" : "Watch engine events";
+  renderEvents();
+});
+
+byId("clear").addEventListener("click", () => {
+  if (active) active.abort("cleared");
+  samples.length = 0;
+  for (const event of Object.keys(engineEvents)) engineEvents[event] = 0;
+  tap.classList.remove("ack");
+  tap.textContent = "Tap target";
+  for (const id of ["frames", "calibration", "effects", "memory"]) show(id, "");
+  renderTaps();
+  renderEvents();
+  show("status", "Results cleared.");
+});
+
+const longTaskCheck = observe("longtask", () => {});
+longTasksAvailable = Boolean(longTaskCheck);
+if (longTaskCheck) longTaskCheck.disconnect();
+renderCapabilities();
+window.addEventListener("resize", () => {
+  byId("capabilities").children[3].textContent = innerWidth + " × " + innerHeight + " / " + devicePixelRatio;
+});
+renderTaps();
+renderEvents();
+updateControls();
+byId("watch").disabled = false;
+byId("clear").disabled = false;
+show("status", "Ready.");
+</script>
+</body>
+</html>
