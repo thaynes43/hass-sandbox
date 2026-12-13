@@ -80,7 +80,10 @@ export interface SessionState {
   seq: number
   /** Last authoritative model. Kept while stale so the display is not blanked. */
   model: Model | null
-  /** The model with optimistic values of commands still in flight laid over it. */
+  /**
+   * The model with optimistic values of commands still in flight laid over it.
+   * Once a command ends, however it ends, this is the model again.
+   */
   display: Model | null
   /** Upstream availability as last reported by the gateway. */
   available: boolean
@@ -106,7 +109,7 @@ interface PendingCommand {
   requestId: string
   actionId: string
   epoch: number
-  status: 'pending' | 'accepted' | 'confirmed'
+  status: 'pending' | 'accepted'
   overlay: Model
   timer: ReturnType<typeof setTimeout>
 }
@@ -239,7 +242,7 @@ export class PanelSession {
   command(actionId: string, args: Model, overlay: Model = {}): string | null {
     if (!this.controlsEnabled() || this.epoch === null) return null
     for (const entry of this.pending.values()) {
-      if (entry.actionId === actionId && entry.status !== 'confirmed') return null
+      if (entry.actionId === actionId) return null
     }
     const requestId = this.newRequestId()
     const timer = setTimeout(() => this.onCommandDeadline(requestId), this.timings.commandTimeoutMs)
@@ -340,7 +343,7 @@ export class PanelSession {
     this.stale = true
     if (this.downSince === null) this.downSince = this.now()
 
-    this.cancelPending('disconnected', true)
+    this.cancelPending('disconnected')
 
     this.publish()
     this.scheduleRetry()
@@ -348,16 +351,14 @@ export class PanelSession {
 
   /**
    * Ends commands whose outcome can no longer be learned, with feedback for the
-   * first one. Nothing is re-sent. A confirmed value survives an upstream
-   * outage (the gateway observed it) but not a lost connection.
+   * first one. Nothing is re-sent.
    */
-  private cancelPending(reason: FeedbackReason, includeConfirmed: boolean): void {
+  private cancelPending(reason: FeedbackReason): void {
     let failed: PendingCommand | null = null
     for (const entry of [...this.pending.values()]) {
-      if (entry.status === 'confirmed' && !includeConfirmed) continue
       clearTimeout(entry.timer)
       this.pending.delete(entry.requestId)
-      if (entry.status !== 'confirmed') failed ??= entry
+      failed ??= entry
     }
     if (failed) this.showFeedback(failed.actionId, reason)
   }
@@ -449,7 +450,7 @@ export class PanelSession {
       // re-enables controls, however many heartbeats report upstream back.
       this.recovering = true
       this.recoveryTimer = cancel(this.recoveryTimer)
-      this.cancelPending('unavailable', false)
+      this.cancelPending('unavailable')
     } else if (this.recovering && !this.awaitingSnapshot) {
       this.armRecoveryDeadline()
     }
@@ -484,7 +485,6 @@ export class PanelSession {
     this.available = message.available
     this.stale = false
     this.failedAttempts = 0
-    this.settleConfirmed(null)
     if (this.downSince !== null) {
       const duration = Math.max(0, this.now() - this.downSince)
       this.downSince = null
@@ -516,13 +516,12 @@ export class PanelSession {
     for (const key of message.removed) delete next[key]
     this.model = next
     this.seq = message.seq
-    this.settleConfirmed([...Object.keys(message.changes), ...message.removed])
     this.publish()
   }
 
   private onResult(message: ResultMessage): void {
     const entry = this.pending.get(message.requestId)
-    if (!entry || entry.status === 'confirmed') {
+    if (!entry) {
       this.drop()
       return
     }
@@ -531,8 +530,13 @@ export class PanelSession {
         entry.status = 'accepted'
         break
       case 'confirmed':
-        // Keep the confirmed value on screen until authoritative state covers it.
-        entry.status = 'confirmed'
+        // A confirmation says the value was observed at some point after
+        // dispatch. It can arrive after the value was changed back elsewhere,
+        // and the gateway may have merged both changes into no diff at all. So
+        // it only ends the command: the optimistic value goes, and the latest
+        // model, which the diffs keep current, is what is shown and tapped next.
+        clearTimeout(entry.timer)
+        this.pending.delete(entry.requestId)
         break
       case 'rejected':
       case 'error':
@@ -548,18 +552,8 @@ export class PanelSession {
     const entry = this.pending.get(requestId)
     if (!entry) return
     this.pending.delete(requestId)
-    if (entry.status !== 'confirmed') this.showFeedback(entry.actionId, 'timeout')
+    this.showFeedback(entry.actionId, 'timeout')
     this.publish()
-  }
-
-  /** Drops confirmed overlays once authoritative state has replaced the keys they cover. */
-  private settleConfirmed(touchedKeys: string[] | null): void {
-    for (const entry of [...this.pending.values()]) {
-      if (entry.status !== 'confirmed') continue
-      if (touchedKeys && !Object.keys(entry.overlay).some((key) => touchedKeys.includes(key))) continue
-      clearTimeout(entry.timer)
-      this.pending.delete(entry.requestId)
-    }
   }
 
   private showFeedback(actionId: string, reason: FeedbackReason): void {
@@ -595,7 +589,7 @@ export class PanelSession {
     let display = this.model
     const pendingActions: string[] = []
     for (const entry of this.pending.values()) {
-      if (entry.status !== 'confirmed') pendingActions.push(entry.actionId)
+      pendingActions.push(entry.actionId)
       if (display && entry.epoch === this.epoch) display = { ...display, ...entry.overlay }
     }
     return {

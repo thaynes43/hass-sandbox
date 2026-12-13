@@ -90,9 +90,14 @@ upstream unavailable or three seconds without `confirmed`, pending clears,
 feedback shows for five seconds and the display returns to the last
 authoritative value. The feedback for a missing confirmation, a lost
 connection and an outage says "Change not confirmed": the command may have
-reached the device, so the client does not claim that nothing changed. After
-`confirmed` the value stays until a diff or snapshot covers it. Optimistic
-values are shown only for the epoch they were sent in.
+reached the device, so the client does not claim that nothing changed.
+`confirmed` ends the command and removes the optimistic value: the display is
+the latest model again, and the next tap starts from it. A confirmation
+reports a value seen at some point after dispatch, so it can arrive after the
+value was changed back elsewhere, with both changes sent as diffs or merged
+into none. The gateway therefore sends the state it observed before the
+`confirmed` result, as the fixture does. Optimistic values are shown only for
+the epoch they were sent in.
 
 **Liveness and reconnect.** Any valid frame counts as liveness. Eight seconds
 without one marks the session stale, closes the socket and reconnects; the
@@ -145,10 +150,17 @@ the new version on its first read. If the file cannot be read, nothing happens
 and it is read again at the next poll. A different served version shows
 "Update ready" and loads the new build once there has been no touch for 60 s
 and no command is pending. The load keeps the hash route and adds
-`?panelVersion=<served version>`, which makes it a fresh document request and
-tells the next page what it was reloaded for. A page that still does not match
-that version is not reloaded for it again, so a cached shell cannot loop; a
-later, different version allows one more. Nothing is stored for this.
+`?panelVersion=<served version>&panelReload=<attempt>`, which makes it a fresh
+document request and tells the next page what it was reloaded for and how many
+times. A page that still does not match that version (a cached index, a
+half-finished rollout) retries: it waits 2 minutes, doubling per retry up to
+30, reads `version.json` again, and reloads only if that version is still
+served, the display is idle and no command is pending. One version gets at
+most four reloads in total; after that the page stays put until a different
+version is served, which starts again at one. A page reloads at most once in
+its life, so there is no loop. Nothing is stored for this, so it behaves the
+same with browser storage disabled. An address with a target and no count
+counts as one reload, and a count that cannot be read counts as used up.
 
 ## Checks
 
@@ -184,9 +196,10 @@ Not run by the shell story. From `panel/client` after `npm run build`, serve
 6. Diagnostics shows the same "Version" and "Served version". Edit
    `dist/version.json` to another valid value and reload the page: "Served
    version" changes at once and "Update ready" shows. With no touch for 60 s
-   the address gains `?panelVersion=<that value>` and the page loads again
-   once; it does not load a second time for the same value. While tapping it
-   does not reload at all.
+   the address gains `?panelVersion=<that value>&panelReload=1` and the page
+   loads again. The edited value never matches the build, so it retries with
+   `panelReload=2`, `3` and `4` after 2, 4 and 8 idle minutes and then stops.
+   While tapping it does not reload at all.
 7. Diagnostics, "Sent to gateway" (after the first report, 60 s) lists only
    `tapMs`, `longTaskMs`, `longTaskCount`, `heapBytes`, `reconnectCount` and
    `reconnectMs`.

@@ -360,11 +360,13 @@ test('upstream unavailable cancels pending commands with feedback and never repl
   assert.equal(net.last.sent.at(-1)?.epoch, 2)
 })
 
-test('a value the gateway confirmed stays on screen through an outage until a snapshot covers it', () => {
+test('a confirmed command is finished: an outage after it shows the model and no feedback', () => {
   const { net, session, state } = live()
   session.command('lamp.set', { on: true }, lampOn)
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
   net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
   net.last.push({ type: 'heartbeat', id: 'hb-1', available: false })
+  assert.deepEqual(state().model, lampOn)
   assert.deepEqual(state().display, lampOn)
   assert.equal(state().feedback, null)
 })
@@ -500,16 +502,103 @@ test('command shows pending at the tap and stays pending after acceptance', () =
   assert.equal(session.command('lamp.set', { on: false }, lampOff), null)
   assert.equal(net.last.sent.length, 2)
 
+  // The gateway sends the state change it observed, then the confirmation.
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
+  assert.deepEqual(state().model, lampOn)
+  assert.deepEqual(state().pendingActions, ['lamp.set'])
+
   net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
   assert.deepEqual(state().pendingActions, [])
   assert.deepEqual(state().display, lampOn)
   assert.equal(state().feedback, null)
 
-  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
-  assert.deepEqual(state().model, lampOn)
   mock.timers.tick(3000)
   assert.deepEqual(state().display, lampOn)
   assert.equal(state().feedback, null)
+})
+
+/** Every lamp value put on screen, in order, starting with the current one. */
+function lampHistory(session: PanelSession): unknown[] {
+  const shown: unknown[] = []
+  session.state.subscribe((next) => shown.push((next.display?.lamp as { on?: unknown } | undefined)?.on))
+  return shown
+}
+
+/** Taps the lamp the way the tile does: it asks for the opposite of what is on screen. */
+function tapLamp(session: PanelSession): string | null {
+  const lamp = read(session.state).display?.lamp as { on: boolean }
+  return session.command('lamp.set', { on: !lamp.on }, { lamp: { on: !lamp.on } })
+}
+
+test('a late confirmation after an external reversal shows the latest model, and the next tap acts on it', () => {
+  const { net, session, state } = live()
+  const shown = lampHistory(session)
+  assert.equal(tapLamp(session), 'r2')
+  net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
+  // Someone switches the lamp back before the gateway reports the command confirmed.
+  net.last.push({ type: 'diff', epoch: 1, seq: 2, changes: lampOff, removed: [] })
+  assert.deepEqual(state().model, lampOff)
+  assert.deepEqual(state().pendingActions, ['lamp.set'])
+
+  // The confirmation is about the past. What is shown is the latest model.
+  net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
+  assert.deepEqual(state().pendingActions, [])
+  assert.deepEqual(state().model, lampOff)
+  assert.deepEqual(state().display, lampOff)
+  assert.equal(state().seq, 2)
+  assert.equal(state().feedback, null)
+  // Initial, tap, accepted, on, off under the optimistic value, confirmed.
+  assert.deepEqual(shown, [false, true, true, true, true, false])
+
+  // The next tap starts from the lamp being off, so it turns it on.
+  assert.equal(tapLamp(session), 'r3')
+  assert.deepEqual(net.last.sent.at(-1), {
+    type: 'command',
+    requestId: 'r3',
+    epoch: 1,
+    actionId: 'lamp.set',
+    args: { on: true },
+  })
+  assert.deepEqual(state().display, lampOn)
+  assert.deepEqual(state().pendingActions, ['lamp.set'])
+})
+
+test('a confirmation with both diffs coalesced away shows the unchanged model, and the next tap acts on it', () => {
+  const { net, session, state } = live()
+  const shown = lampHistory(session)
+  assert.equal(tapLamp(session), 'r2')
+  net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+  // On, then switched back externally: the gateway sent no diff for the pair.
+  net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
+  assert.deepEqual(state().pendingActions, [])
+  assert.deepEqual(state().model, lampOff)
+  assert.deepEqual(state().display, lampOff)
+  assert.equal(state().seq, 0)
+  assert.equal(state().feedback, null)
+  assert.deepEqual(shown, [false, true, true, false])
+
+  // The finished command leaves no timer behind: no timeout feedback, no change.
+  mock.timers.tick(3000)
+  assert.deepEqual(state().display, lampOff)
+  assert.equal(state().feedback, null)
+  assert.equal(state().stats.dropped, 0)
+
+  assert.equal(tapLamp(session), 'r3')
+  assert.deepEqual(net.last.sent.at(-1), {
+    type: 'command',
+    requestId: 'r3',
+    epoch: 1,
+    actionId: 'lamp.set',
+    args: { on: true },
+  })
+  // Diffs keep their order after it: the next one is still seq 1.
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: lampOn, removed: [] })
+  net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
+  assert.deepEqual(state().model, lampOn)
+  assert.deepEqual(state().display, lampOn)
+  // Nothing was published while the old deadline passed: tap, on, confirmed follow directly.
+  assert.deepEqual(shown, [false, true, true, false, true, true, true])
 })
 
 for (const status of ['rejected', 'error'] as const) {

@@ -5,7 +5,7 @@ import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
-import { VersionWatcher, parseVersion, reloadTargetFrom, reloadUrl } from '../core/version.ts'
+import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
 /**
@@ -51,11 +51,12 @@ session.state.subscribe((state) => (pendingCount = state.pendingActions.length))
 export const version = new VersionWatcher({
   current: __PANEL_VERSION__,
   reloadedFor: reloadTargetFrom(window.location.search),
+  reloadAttempts: reloadAttemptsFrom(window.location.search),
   async fetchVersion() {
     const response = await fetch(new URL('version.json', document.baseURI), { cache: 'no-store' })
     return response.ok ? parseVersion(await response.json()) : null
   },
-  reload: (target) => window.location.replace(reloadUrl(window.location.href, target)),
+  reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
   isBusy: () => pendingCount > 0,
 })
 

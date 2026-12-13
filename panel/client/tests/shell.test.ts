@@ -15,7 +15,13 @@ import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
 import { PanelSession } from '../src/core/session.ts'
 import { TelemetryCollector, sanitizeMetrics, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
-import { VersionWatcher, parseVersion, reloadTargetFrom, reloadUrl } from '../src/core/version.ts'
+import {
+  VersionWatcher,
+  parseVersion,
+  reloadAttemptsFrom,
+  reloadTargetFrom,
+  reloadUrl,
+} from '../src/core/version.ts'
 import { flush, read } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -348,18 +354,28 @@ test('telemetry values sit inside the gateway limits at both ends', () => {
 
 function watcher(
   versions: (string | null)[],
-  { current = '1', reloadedFor = null as string | null, busy = { value: false } } = {},
+  {
+    current = '1',
+    reloadedFor = null as string | null,
+    reloadAttempts = undefined as number | undefined,
+    busy = { value: false },
+  } = {},
 ) {
   const targets: string[] = []
+  const attempts: number[] = []
   let calls = 0
   const watch = new VersionWatcher({
     current,
     reloadedFor,
+    reloadAttempts,
     fetchVersion: async () => versions[Math.min(calls++, versions.length - 1)],
-    reload: (target) => void targets.push(target),
+    reload: (target, attempt) => {
+      targets.push(target)
+      attempts.push(attempt)
+    },
     isBusy: () => busy.value,
   })
-  return { watch, reloads: () => targets.length, targets, calls: () => calls }
+  return { watch, reloads: () => targets.length, targets, attempts, calls: () => calls }
 }
 
 /** Runs polls until the idle window has passed with no touch. */
@@ -397,30 +413,159 @@ test('an unreadable version file at boot changes nothing and the next read still
   assert.deepEqual(targets, ['2'])
 })
 
-test('a page already reloaded for a version does not reload for it again', async () => {
-  // The reload for v2 came back with the cached v1 shell.
-  const { watch, reloads, targets, calls } = watcher(['2', '2', '2', '3'], { current: '1', reloadedFor: '2' })
+test('a reload that came back with the old index is retried after a delay, and only when idle', async () => {
+  // The reload for v2 came back with the cached v1 shell, and v2 is still served.
+  const busy = { value: false }
+  const { watch, reloads, targets, attempts } = watcher(['2'], { current: '1', reloadedFor: '2', reloadAttempts: 1, busy })
   watch.start()
   await flush()
-  await idle(600_000)
-  assert.equal(reloads(), 0)
   assert.equal(read(watch.state).updateAvailable, true)
-  assert.equal(calls(), 3)
 
-  // A later, different version is new information and earns one reload.
-  await idle(300_000)
-  await idle(60_000)
-  assert.deepEqual(targets, ['3'])
+  // Idle for well over the idle window, but the retry delay has not passed.
+  await idle(115_000)
+  assert.equal(reloads(), 0)
+
+  // The delay passes while someone is using the display, then a command is pending.
+  watch.noteActivity()
+  await idle(55_000)
+  assert.equal(reloads(), 0)
+  busy.value = true
+  await idle(10_000)
+  assert.equal(reloads(), 0)
+
+  busy.value = false
+  await idle(5000)
+  assert.deepEqual(targets, ['2'])
+  assert.deepEqual(attempts, [2])
+  await idle(3_600_000)
+  assert.equal(reloads(), 1)
+})
+
+test('a retry reads the version again first and does not reload a page that is no longer behind', async () => {
+  // By the time the delay has passed the rollout was withdrawn: v1 is served again.
+  const { watch, reloads } = watcher(['2', '1'], { current: '1', reloadedFor: '2', reloadAttempts: 1 })
+  watch.start()
+  await flush()
+  await idle(3_600_000)
+  assert.equal(reloads(), 0)
+  assert.equal(read(watch.state).updateAvailable, false)
+})
+
+/** Runs `body` with browser storage unusable, as in a private or locked-down webview. */
+async function withStorageDisabled(body: () => Promise<void>): Promise<void> {
+  const names = ['localStorage', 'sessionStorage'] as const
+  const saved = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
+  for (const name of names) {
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      get() {
+        throw new Error('storage is disabled')
+      },
+    })
+  }
+  try {
+    await body()
+  } finally {
+    names.forEach((name, index) => {
+      const descriptor = saved[index]
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete (globalThis as Record<string, unknown>)[name]
+    })
+  }
+}
+
+test('reloads for one version are bounded across page loads with spaced retries, storage disabled', async () => {
+  await withStorageDisabled(async () => {
+    // Every page load gets the old v1 index while v2 stays served. Each loop
+    // turn is one page life, opened by the address the page before it loaded.
+    const loads: { target: string; attempt: number; waitedMs: number }[] = []
+    let search = ''
+    for (let page = 0; page < 8; page += 1) {
+      const opened = Date.now()
+      const { watch, targets, attempts } = watcher(['2'], {
+        current: '1',
+        reloadedFor: reloadTargetFrom(search),
+        reloadAttempts: reloadAttemptsFrom(search),
+      })
+      watch.start()
+      await flush()
+      await idle(7_200_000)
+      watch.stop()
+      // One page never reloads more than once.
+      assert.ok(targets.length <= 1)
+      if (targets.length === 0) continue
+      search = new URL(reloadUrl('http://panel.invalid/ui/', targets[0], attempts[0])).search
+      loads.push({ target: targets[0], attempt: attempts[0], waitedMs: Date.now() - opened })
+    }
+    assert.deepEqual(
+      loads.map((load) => load.attempt),
+      [1, 2, 3, 4],
+    )
+    assert.ok(loads.every((load) => load.target === '2'))
+    // The first reload only waits for idle. Each retry waits twice as long as the one before.
+    assert.ok(loads[1].waitedMs >= 120_000)
+    assert.ok(loads[2].waitedMs >= 240_000)
+    assert.ok(loads[3].waitedMs >= 480_000)
+
+    // The address still carries the spent count: the page stays put for v2,
+    // and a later, different version is new information that starts again.
+    const { watch, targets, attempts, calls } = watcher(['2', '2', '3'], {
+      current: '1',
+      reloadedFor: reloadTargetFrom(search),
+      reloadAttempts: reloadAttemptsFrom(search),
+    })
+    watch.start()
+    await flush()
+    await idle(595_000)
+    assert.equal(targets.length, 0)
+    assert.equal(calls(), 2)
+    await idle(65_000)
+    assert.deepEqual(targets, ['3'])
+    assert.deepEqual(attempts, [1])
+  })
 })
 
 test('the reload address carries its target and is read back on the next page', () => {
   const next = reloadUrl('http://panel.invalid/ui/?x=1#/rooms/kitchen', '0.1.0+abc123')
-  assert.equal(next, 'http://panel.invalid/ui/?x=1&panelVersion=0.1.0%2Babc123#/rooms/kitchen')
+  assert.equal(next, 'http://panel.invalid/ui/?x=1&panelVersion=0.1.0%2Babc123&panelReload=1#/rooms/kitchen')
   assert.equal(reloadTargetFrom(new URL(next).search), '0.1.0+abc123')
-  // A second reload replaces the target rather than growing the address.
-  assert.equal(reloadUrl(next, '0.2.0'), 'http://panel.invalid/ui/?x=1&panelVersion=0.2.0#/rooms/kitchen')
+  assert.equal(reloadAttemptsFrom(new URL(next).search), 1)
+  // A retry replaces the count, and another version the target, rather than growing the address.
+  const retry = reloadUrl(next, '0.1.0+abc123', 2)
+  assert.equal(retry, 'http://panel.invalid/ui/?x=1&panelVersion=0.1.0%2Babc123&panelReload=2#/rooms/kitchen')
+  assert.equal(reloadAttemptsFrom(new URL(retry).search), 2)
+  assert.equal(
+    reloadUrl(retry, '0.2.0'),
+    'http://panel.invalid/ui/?x=1&panelVersion=0.2.0&panelReload=1#/rooms/kitchen',
+  )
   assert.equal(reloadTargetFrom(''), null)
   assert.equal(reloadTargetFrom('?panelVersion=%3Cscript%3E'), null)
+})
+
+test('the attempt count is read strictly: no reload is zero, no count is one, an unreadable one is used up', async () => {
+  assert.equal(reloadAttemptsFrom(''), 0)
+  assert.equal(reloadAttemptsFrom('?panelReload=3'), 0)
+  // An address written by a build that did not count yet: one reload was made.
+  assert.equal(reloadAttemptsFrom('?panelVersion=2'), 1)
+  for (const bad of ['0', '-1', '1.5', 'abc', '', '99999', '%3Cscript%3E']) {
+    assert.equal(reloadAttemptsFrom(`?panelVersion=2&panelReload=${bad}`), Number.MAX_SAFE_INTEGER)
+  }
+
+  // A page given a count that bounds nothing does not reload for that version at all.
+  for (const reloadAttempts of [Number.MAX_SAFE_INTEGER, 0, -1, 1.5, Number.NaN]) {
+    const { watch, reloads } = watcher(['2'], { current: '1', reloadedFor: '2', reloadAttempts })
+    watch.start()
+    await flush()
+    await idle(3_600_000)
+    watch.stop()
+    assert.equal(reloads(), 0)
+  }
+  // A target with no count at all is the old address format: it retries from one.
+  const { watch, attempts } = watcher(['2'], { current: '1', reloadedFor: '2' })
+  watch.start()
+  await flush()
+  await idle(120_000)
+  assert.deepEqual(attempts, [2])
 })
 
 test('version strings are validated before use', () => {

@@ -14,19 +14,30 @@ export interface VersionOptions {
   /**
    * The served version this page was already reloaded for, when it was opened
    * by such a reload. A page that still does not match that version afterwards
-   * (a cached shell, a half-finished rollout) is not reloaded for it again.
+   * (a cached shell, a half-finished rollout) retries, a bounded number of times.
    */
   reloadedFor?: string | null
+  /** How many reloads have been made for `reloadedFor`, the one that opened this page included. */
+  reloadAttempts?: number
   /** Resolves the deployed version, or null when it cannot be read. */
   fetchVersion: () => Promise<string | null>
-  /** Loads the deployed build. `target` is the served version that asked for it. */
-  reload: (target: string) => void
+  /**
+   * Loads the deployed build. `target` is the served version that asked for it
+   * and `attempt` counts the reloads made for it, this one included.
+   */
+  reload: (target: string, attempt: number) => void
   /** True while something must not be interrupted, such as a pending command. */
   isBusy: () => boolean
   now?: () => number
   pollMs?: number
   idleMs?: number
   busyRecheckMs?: number
+  /** Most reloads ever made for one served version, across page loads. */
+  maxReloadAttempts?: number
+  /** A page opened by a reload waits this long before the first retry. It doubles per retry. */
+  retryBaseMs?: number
+  /** Upper bound for the wait before a retry. */
+  retryCapMs?: number
 }
 
 const VERSION_PATTERN = /^[\w.+-]{1,64}$/
@@ -38,6 +49,7 @@ export function parseVersion(body: unknown): string | null {
 }
 
 export const RELOAD_PARAM = 'panelVersion'
+export const RELOAD_ATTEMPT_PARAM = 'panelReload'
 
 /** The version a reload was made for, read from the page's query string. */
 export function reloadTargetFrom(search: string): string | null {
@@ -45,14 +57,29 @@ export function reloadTargetFrom(search: string): string | null {
 }
 
 /**
- * The address to load for `target`: the same page and hash route with the
- * target in the query. The changed query makes it a real document load that a
- * cached copy of the old address cannot answer, and it tells the next page
- * which version it was reloaded for. Nothing is stored.
+ * How many reloads were made for that version, read from the same query
+ * string: 0 when the page was not opened by a reload, and 1 for an address
+ * with a target and no count. A count that cannot be read is treated as used
+ * up, so a damaged address can stop retries but never restart them.
  */
-export function reloadUrl(href: string, target: string): string {
+export function reloadAttemptsFrom(search: string): number {
+  if (reloadTargetFrom(search) === null) return 0
+  const raw = new URLSearchParams(search).get(RELOAD_ATTEMPT_PARAM)
+  if (raw === null) return 1
+  return /^[1-9]\d{0,3}$/.test(raw) ? Number(raw) : Number.MAX_SAFE_INTEGER
+}
+
+/**
+ * The address to load for `target`: the same page and hash route with the
+ * target and the attempt number in the query. The changed query makes it a
+ * real document load that a cached copy of the old address cannot answer, and
+ * it tells the next page which version it was reloaded for and how often.
+ * Nothing is stored, so this works the same with browser storage disabled.
+ */
+export function reloadUrl(href: string, target: string, attempt = 1): string {
   const url = new URL(href)
   url.searchParams.set(RELOAD_PARAM, target)
+  url.searchParams.set(RELOAD_ATTEMPT_PARAM, String(attempt))
   return url.href
 }
 
@@ -61,15 +88,23 @@ export function reloadUrl(href: string, target: string): string {
  * `version.json` and reloads only when the display is idle. The baseline is the
  * build itself, so an old build that is still cached, or was in flight during a
  * deploy, sees the difference on its first read. An unreadable version file
- * changes nothing and is read again at the next poll. There is no reload loop:
- * a page reloads at most once in its life, and a page opened by a reload does
- * not reload again for the same served version.
+ * changes nothing and is read again at the next poll.
+ *
+ * A reload can come back with the old build (a cached index, a half-finished
+ * rollout). The page it opened then retries for the same served version, but
+ * only after a wait that doubles per retry, only after reading the version
+ * again, only when idle, and at most `maxReloadAttempts` times in total. The
+ * count travels in the address, so it holds across page loads. There is no
+ * reload loop: a page reloads at most once in its life, every retry is
+ * delayed, and once the attempts are used up only a different served version
+ * earns another reload.
  */
 export class VersionWatcher {
   readonly state: Readable<VersionState>
 
   private readonly store
   private readonly options: Required<VersionOptions>
+  private readonly startedAt: number
   private lastActivityAt: number
   private timer: ReturnType<typeof setTimeout> | null = null
   private running = false
@@ -78,13 +113,20 @@ export class VersionWatcher {
   constructor(options: VersionOptions) {
     this.options = {
       reloadedFor: null,
+      reloadAttempts: 1,
       now: Date.now,
       pollMs: 300_000,
       idleMs: 60_000,
       busyRecheckMs: 5000,
+      maxReloadAttempts: 4,
+      retryBaseMs: 120_000,
+      retryCapMs: 1_800_000,
       ...options,
     }
-    this.lastActivityAt = this.options.now()
+    // An explicit undefined must not erase the default the bound depends on.
+    this.options.reloadAttempts = options.reloadAttempts ?? 1
+    this.startedAt = this.options.now()
+    this.lastActivityAt = this.startedAt
     this.store = writable<VersionState>({ current: options.current, served: null, updateAvailable: false })
     this.state = this.store
   }
@@ -122,30 +164,52 @@ export class VersionWatcher {
       served = null
     }
     if (!this.running) return
-    const { current, reloadedFor } = this.options
+    const { current, pollMs } = this.options
     if (served !== null) {
       this.store.set({ current, served, updateAvailable: served !== current })
-      // Already reloaded for this version and still not on it: reloading again
-      // would loop. Keep polling; a different version allows one more reload.
-      if (served !== current && served !== reloadedFor) {
-        this.reloadWhenIdle(served)
-        return
+      if (served !== current) {
+        const attempt = this.nextAttempt(served)
+        // The retries for this version are used up: keep polling and stay put.
+        // A different version is new information and starts again at one.
+        if (attempt !== null) {
+          // The first reload for a version only waits for idle. A retry also
+          // waits out its delay, and this fresh read is what says it is still due.
+          const wait = attempt === 1 ? 0 : this.startedAt + this.retryDelay(attempt) - this.options.now()
+          if (wait <= 0) this.reloadWhenIdle(served, attempt)
+          else this.schedule(() => void this.poll(), Math.min(wait, pollMs))
+          return
+        }
       }
     }
-    this.schedule(() => void this.poll(), this.options.pollMs)
+    this.schedule(() => void this.poll(), pollMs)
   }
 
-  private reloadWhenIdle(target: string): void {
+  /** The number the next reload for `served` would carry, or null when none is left. */
+  private nextAttempt(served: string): number | null {
+    const { reloadedFor, reloadAttempts, maxReloadAttempts } = this.options
+    if (served !== reloadedFor) return 1
+    // A count that is not a positive integer cannot be trusted to bound anything.
+    if (!Number.isSafeInteger(reloadAttempts) || reloadAttempts < 1) return null
+    return reloadAttempts < maxReloadAttempts ? reloadAttempts + 1 : null
+  }
+
+  /** How long a page opened by attempt `attempt - 1` waits before making `attempt`. */
+  private retryDelay(attempt: number): number {
+    const { retryBaseMs, retryCapMs } = this.options
+    return Math.min(retryCapMs, retryBaseMs * 2 ** Math.min(attempt - 2, 16))
+  }
+
+  private reloadWhenIdle(target: string, attempt: number): void {
     if (this.reloaded) return
     const remaining = this.options.idleMs - (this.options.now() - this.lastActivityAt)
     if (remaining > 0) {
-      this.schedule(() => this.reloadWhenIdle(target), Math.max(remaining, 1000))
+      this.schedule(() => this.reloadWhenIdle(target, attempt), Math.max(remaining, 1000))
     } else if (this.options.isBusy()) {
-      this.schedule(() => this.reloadWhenIdle(target), this.options.busyRecheckMs)
+      this.schedule(() => this.reloadWhenIdle(target, attempt), this.options.busyRecheckMs)
     } else {
       this.reloaded = true
       this.running = false
-      this.options.reload(target)
+      this.options.reload(target, attempt)
     }
   }
 }
