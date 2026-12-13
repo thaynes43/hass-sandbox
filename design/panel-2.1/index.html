@@ -305,9 +305,9 @@ const areas = [
 ];
 // A snapshot is supplied externally in the design. No wall clock drives a timer.
 const snapshots = [
-  {name:'Oven', time:'12:08', note:'25 min', progress:51, status:'active'},
-  {name:'Tea', time:'3:30', note:'Paused', progress:30, status:'paused'},
-  {name:'Rice', time:'0:00', note:'Done', progress:100, status:'ringing'}
+  {name:'Oven', remaining:728, duration:1500, status:'active'},
+  {name:'Tea', remaining:210, duration:300, status:'paused'},
+  {name:'Rice', status:'ringing'}
 ];
 const notices = [
   ['Time for the bus','School bus in 10 minutes'],
@@ -316,7 +316,7 @@ const notices = [
 ];
 const songs = ['Amber Coast','After the Rain','The Long Way'];
 const initial = {
-  dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, notice:0, paused:false,
+  dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
 const m = {...initial};
@@ -351,21 +351,22 @@ function rail(status='') {
 }
 
 function notice() {
-  const idle = m.notice===-1;
-  const [title,subtitle] = idle ? ['All caught up','No new notifications'] : m.dark && !m.notice ?
-    ['Bus tomorrow','Pickup at 7:52 in the morning'] : notices[m.notice];
+  const idle = !m.queue.length;
+  const current = m.queue[m.notice];
+  const [title,subtitle] = idle ? ['All caught up','No new notifications'] : m.dark && current===0 ?
+    ['Bus tomorrow','Pickup at 7:52 in the morning'] : notices[current];
   const info = ['Notifications','Previous artwork','No artwork','Artwork unavailable'][m.art];
   return `<section class="card stack notice" aria-label="Notifications">
-    ${m.art<2 ? landscape(m.dark,m.art===1 || m.notice===0) : ''}
+    ${m.art<2 ? landscape(m.dark,m.art===1 || current===0) : ''}
     <div class="row label">${icon('bell')}${info}
-      <span class="index">${idle?'':'· &nbsp;'+(m.notice+1)+' / '+notices.length}</span></div>
+      <span class="index">${idle?'':'· &nbsp;'+(m.notice+1)+' / '+m.queue.length}</span></div>
     <div><h1>${title}</h1><p>${subtitle}</p></div>
-    <div class="row">
+    ${idle?'<p class="label">Inbox empty</p>':`<div class="row">
       ${button('previous','Previous notification','back')}
       ${button('pause',m.paused?'Resume notifications':'Pause notifications',m.paused?'play':'pause')}
       ${button('next','Next notification','next')}
-      ${idle?'':button('dismiss','Dismiss notification','check','chip','Dismiss')}
-    </div></section>`;
+      ${button('dismiss','Dismiss notification','check','chip','Dismiss')}
+    </div>`} </section>`;
 }
 
 function agenda() {
@@ -413,19 +414,24 @@ function timer(t) {
     return `<button class="row timer warn" data-slot="${slot}" data-action="stop:${slot}">
       ${icon('bell')}<h2>${t.name} done</h2><span class="label">Tap to stop</span></button>`;
   }
+  const minutes=Math.floor(t.remaining/60);
+  const time=(minutes>=60?Math.floor(minutes/60)+':':'')+
+    String(minutes%60).padStart(minutes>=60?2:1,'0')+':'+String(t.remaining%60).padStart(2,'0');
+  const note=t.status==='paused'?'Paused':t.duration/60+' min';
+  const elapsed=Math.round(100*(t.duration-t.remaining)/t.duration);
   const armed = m.confirm===slot;
   const add = button('add:'+slot,'Add one minute to '+t.name,'','chip tint','+1 min');
   const cancel = button('cancel:'+slot,'Cancel '+t.name,armed||single?'':'close',armed?'chip fail':'chip',
     armed?'Cancel?':single?'Cancel':'');
   const remaining = t.status==='paused'?'muted':'';
   const data = single ? `
-      <div class="line">${heading('time',t.name)}<h1 class="${remaining}">${t.time}</h1></div>
-      <p class="muted">${t.note}${t.status==='active'?' · Done at '+finishLabel(t.added):''}</p>
+      <div class="line">${heading('time',t.name)}<h1 class="${remaining}">${time}</h1></div>
+      <p class="muted">${note}${t.status==='active'?' · Done at '+finishLabel(t.added):''}</p>
       <div class="pair">${add}${cancel}</div>` : `
-      <div class="grow"><p class="label">${t.name}</p><small class="muted">${t.note}</small></div>
-      <span class="value ${remaining}">${t.time}</span>${add}${cancel}`;
+      <div class="grow"><p class="label">${t.name}</p><small class="muted">${note}</small></div>
+      <span class="value ${remaining}">${time}</span>${add}${cancel}`;
   return `<div class="row timer ${single?'single':''}" data-slot="${slot}">${data}
-    <progress aria-label="${t.name} elapsed" max="100" value="${t.progress}"></progress></div>`;
+    <progress aria-label="${t.name} elapsed" max="100" value="${elapsed}"></progress></div>`;
 }
 
 function timerSlot() {
@@ -600,6 +606,7 @@ function review() {
     </div>`+rail();
 }
 function draw() {
+  if (!ringing() || !isKitchen()) silence();
   document.body.classList.toggle('night',m.dark);
   main.innerHTML = m.screen==='review' ? review() : m.screen==='sheet' ? componentSheet() : sample();
 }
@@ -614,11 +621,18 @@ function loadSnapshot(i) {
 }
 
 // Only an explicit review gesture can request a demo sound. No polling or recurring alarm.
-let audio;
+let audio, output;
+function silence() {
+  output?.disconnect();
+  output=null;
+}
 function chime() {
   if (!isKitchen() || !ringing()) return;
   try {
+    silence();
     audio ??= new AudioContext();
+    output=audio.createGain();
+    output.connect(audio.destination);
     if (audio.state==='suspended') audio.resume().catch(soundFallback);
     if (audio.state!=='running') soundFallback();
     [1046.5,1318.5,1568].forEach((hz,i)=>{
@@ -626,7 +640,7 @@ function chime() {
       note.frequency.value=hz;
       gain.gain.setValueAtTime(.035,start);
       gain.gain.exponentialRampToValueAtTime(.0001,start+.36);
-      note.connect(gain).connect(audio.destination);
+      note.connect(gain).connect(output);
       note.start(start);
       note.stop(start+.37);
     });
@@ -656,12 +670,14 @@ function timerAction(action,slot) {
   } else {
     m.confirm=null;
     if (action==='add') {
-      const [min,sec] = row.time.split(':');
-      row.time=(Number(min)+1)+':'+sec;
-      row.note=row.status==='paused'?'Paused':(parseInt(row.note)+1)+' min';
-      row.progress=Math.round(row.progress*(Number(min)+1)/(Number(min)+2));
+      row.remaining+=60;
+      row.duration+=60;
       row.added++;
     } else m.timers=m.timers.filter(t=>t!==row);
+  }
+  if (!ringing()) {
+    silence();
+    if (main.querySelector('[data-action=sound]')) main.querySelector('header').outerHTML=header();
   }
   document.querySelector('#slot').innerHTML=timerSlot();
 }
@@ -691,9 +707,12 @@ function dispatch(command) {
       return;
     case 'advance': m.state=4; break;
     case 'next': case 'previous': case 'dismiss': case 'pause':
+      if (!m.queue.length) return;
       if (action==='pause') m.paused=!m.paused;
-      else if (action==='dismiss') m.notice=-1;
-      else m.notice=(m.notice+(action==='next'?1:notices.length-1))%notices.length;
+      else if (action==='dismiss') {
+        m.queue=m.queue.filter((_,index)=>index!==m.notice);
+        if (m.notice>=m.queue.length) m.notice=0;
+      } else m.notice=(m.notice+(action==='next'?1:m.queue.length-1))%m.queue.length;
       main.querySelector('.notice').outerHTML=notice();
       return;
     case 'play': case 'track+': case 'track-':

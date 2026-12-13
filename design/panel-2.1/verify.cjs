@@ -1,0 +1,199 @@
+// Run with "nice -n 19 node verify.cjs" and Playwright available to Node.
+// --capture writes the review PNGs. One offline tab, sequential checks, muted output.
+const assert = require('node:assert/strict');
+const { mkdirSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright');
+
+const file = join(__dirname, 'index.html');
+const capture = process.argv.includes('--capture');
+const out = join(__dirname, 'png');
+const screens = ['normal', 'empty', 'loading', 'stale', 'pending', 'error'];
+const rooms = ['Shed', 'Front Yard', 'Back Yard', 'Driveway & Garage', 'Entrance', 'Kitchen & Dining',
+  'Living Room', 'Study & Foyer', 'Primary', 'Cloffice', 'Kids Bedrooms', 'Bed, Bath, & Beyond'];
+
+async function verify(page) {
+  const issues = [];
+  page.on('pageerror', error => issues.push(error.message));
+  page.on('console', log => { if (log.type() === 'error') issues.push(log.text()); });
+  page.on('request', request => {
+    if (request.url() !== pathToFileURL(file).href) issues.push('Unexpected request');
+  });
+  await page.addInitScript(() => {
+    window.notes = [];
+    const start = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (...args) {
+      window.notes.push(this.frequency.value);
+      return start.apply(this, args);
+    };
+    for (const key of ['localStorage', 'sessionStorage', 'indexedDB', 'caches']) {
+      Object.defineProperty(window, key, { get() { throw Error('Accessed '+key); } });
+    }
+  });
+  const tap = action => page.locator(`[data-action="${action}"]`).tap({ timeout: 2500 });
+  const key = name => page.keyboard.press(name);
+  const notes = () => page.evaluate(() => window.notes.splice(0));
+  const slot = page.locator('#slot');
+  const review = async action => { await tap('review'); await tap(action); };
+
+  // Exercise passive, disabled and active controls at the same viewport size.
+  async function inspect(name) {
+    const failures = await page.evaluate(() => {
+      const errors = [];
+      const doc = document.documentElement;
+      if (doc.scrollWidth !== 1920 || doc.scrollHeight !== 1080) errors.push('frame');
+      for (const el of document.querySelectorAll('button,input,main .card,.sheet,.part,.banner,.tile,.timer')) {
+        const {x,y,width,height} = el.getBoundingClientRect();
+        const id = el.dataset.action || el.className;
+        if (x<0 || y<0 || x+width>1920 || y+height>1080) errors.push(id+' outside');
+        if (el.matches('button,input') && (width<64 || height<64)) errors.push(id+' too small');
+        if (el.scrollWidth>el.clientWidth+1 || el.scrollHeight>el.clientHeight+1) errors.push(id+' overflow');
+      }
+      for (const use of document.querySelectorAll('use')) {
+        if (!document.querySelector(use.getAttribute('href')) || !use.getBBox().width) errors.push('icon');
+      }
+      return errors;
+    });
+    assert.deepEqual(failures, [], name+' '+failures.join(', '));
+    assert.deepEqual(issues, []);
+  }
+  async function shot(name) {
+    await inspect(name);
+    if (capture) await page.screenshot({ path:join(out, name+'.png') });
+  }
+  async function fixedRegions() {
+    const bounds = await page.evaluate(() => ['#slot','#lunch','.rail'].map(sel => {
+      const el = document.querySelector(sel);
+      const {x,y,width,height} = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(x+width/2,y+height/2);
+      return [x,y,width,height,el.contains(hit)];
+    }));
+    assert.deepEqual(bounds, [[968,136,452,280,true],[968,432,452,315,true],[32,936,1856,120,true]]);
+    assert.deepEqual((await page.locator('.rail button').allTextContents()).map(label => label.trim()), rooms);
+  }
+
+  await page.goto(pathToFileURL(file).href);
+  assert.equal(await page.locator('svg.sprite').count(), 1);
+  await shot('day');
+  await tap('review');
+  await inspect('review');
+  await tap('state:0');
+  for (const theme of ['day','night']) {
+    for (const [i, state] of screens.entries()) {
+      await tap('state:'+i);
+      assert.equal(await page.locator('.part').count(), 10);
+      assert.equal(await page.locator('.tabs .button').innerText(), state[0].toUpperCase()+state.slice(1));
+      if (theme === 'day') await shot(state);
+      else await inspect(theme+' '+state);
+    }
+    await tap('theme');
+  }
+  await tap('state:0');
+  await tap('switch');
+  assert.equal(await page.locator('.switch').getAttribute('aria-checked'), 'false');
+  await page.locator('input').press('End');
+  assert.equal(await page.locator('output').textContent(), '100%');
+  await tap('advance');
+  assert.equal(await page.locator('.tabs .button').textContent(), 'Pending');
+  await page.getByRole('button',{name:'View sample'}).tap();
+
+  const reference = [];
+  for (const panel of ['Kitchen','Other']) {
+    if (panel==='Other') await key('p');
+    assert.match(await page.locator('header').innerText(), new RegExp(panel));
+    for (const count of [0,1,2,3]) {
+      await key(String(count));
+      await fixedRegions();
+      assert.equal(await slot.locator('.timer').count(), count);
+      assert.equal(await slot.locator('.countdown').count(), Number(!count));
+      const rows = await slot.innerHTML();
+      if (panel==='Kitchen') reference.push(rows);
+      else assert.equal(rows, reference[count]);
+      assert.deepEqual(await notes(), panel==='Kitchen' && count===3 ? [1046.5,1318.5,1568] : []);
+      if (panel==='Kitchen' && count<2) await shot('timers-'+count);
+    }
+    await tap('stop:2');
+    assert.equal(await slot.locator('.timer').count(), 2);
+    await tap('area:5');
+    await key('r');
+    assert.equal(await page.locator('#wide h1').textContent(), rooms[5]);
+    assert.deepEqual(await notes(), panel==='Kitchen' ? [1046.5,1318.5,1568] : []);
+    await fixedRegions();
+    if (panel==='Kitchen') await shot('subview');
+    await tap('open:School lunch');
+    assert.equal(await page.locator('#wide h1').textContent(), 'School lunch');
+    await tap('home');
+    await review('count:4');
+    assert.match(await slot.innerText(), /Paused/);
+    assert.deepEqual(await notes(), []);
+    await review('count:5');
+    await fixedRegions();
+    assert.deepEqual(await notes(), panel==='Kitchen' ? [1046.5,1318.5,1568] : []);
+    await tap('stop:2');
+    assert.equal(await slot.locator('.countdown').count(), 1);
+  }
+  await key('p');
+  await key('d');
+  await key('r');
+  await shot('night');
+  await key('d');
+  await key('1');
+  await tap('add:0');
+  assert.match(await slot.innerText(), /13:08/);
+  assert.equal(await slot.locator('progress').getAttribute('value'), '49');
+  await tap('cancel:0');
+  assert.match(await slot.innerText(), /Cancel\?/);
+  await tap('cancel:0');
+  assert.equal(await slot.locator('.timer').count(), 0);
+
+  await key('2');
+  for (const [i, art] of ['slow','missing','failed'].entries()) {
+    await review('art:'+(i+1));
+    const notice = page.locator('.notice');
+    assert.equal(await notice.locator('.art').count(), Number(art==='slow'));
+    assert.match(await notice.innerText(), [/Previous artwork/,/No artwork/,/Artwork unavailable/][i]);
+    assert.match(await notice.innerText(), /Time for the bus/);
+    await shot('art-'+art);
+    await tap('next');
+    assert.match(await notice.innerText(), /Library day/);
+    await tap('previous');
+    await tap('pause');
+    assert.equal(await notice.locator('[aria-label="Resume notifications"]').count(), 1);
+    await tap('pause');
+    await tap('dismiss');
+    assert.match(await notice.innerText(), /Library day/);
+    assert.match(await notice.innerText(), /1 \/ 2/);
+    await tap('next');
+    assert.match(await notice.innerText(), /Recycling day/);
+    await tap('dismiss');
+    await tap('dismiss');
+    assert.match(await notice.innerText(), /All caught up/);
+    await fixedRegions();
+    await review('reset');
+  }
+  for (const [i, room] of rooms.entries()) {
+    await tap('area:'+i);
+    assert.equal(await page.locator('#wide h1').textContent(), room);
+    await inspect(room);
+  }
+  assert.deepEqual(issues, []);
+  console.log('Passed both themes, 6 sheet states, 12 areas, timer parity, muted chime routing, fixed bounds and artwork cases.');
+}
+
+(async () => {
+  const html = readFileSync(file,'utf8');
+  assert.ok(Buffer.byteLength(html) < 64*1024);
+  assert.doesNotMatch(html, /https?:|@import|@font-face|animation:|box-shadow|filter:|fetch\(/);
+  if (capture) mkdirSync(out,{recursive:true});
+  const browser = await chromium.launch({ args:['--mute-audio'] });
+  try {
+    console.log('Desktop Chromium',browser.version());
+    await verify(await browser.newPage({
+      viewport:{width:1920,height:1080}, deviceScaleFactor:1, offline:true,
+      hasTouch:true, reducedMotion:'reduce'
+    }));
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode=1; });
