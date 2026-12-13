@@ -154,7 +154,14 @@ limit in characters and in UTF-8 bytes, up to 4096.
   first `a` event of the new one replaces the cache in one step, and only then is
   the old one dropped with `unsubscribe_events`. A view whose entities are in
   both scopes, such as another display's open view, stays initialised and
-  controllable throughout. A view is ready only once its own entities are
+  controllable throughout. One scope worker per HA connection owns every
+  `subscribe_entities` and `unsubscribe_events` on it; a display only records the
+  scope it wants and waits, shielded, for the worker. So a display whose ASGI task
+  is cancelled mid-move never abandons a subscription on HA: the worker finishes
+  the move and converges on the scope still wanted. A move that fails or times
+  out closes the HA connection, and the reconnect subscribes the wanted scope
+  afresh. The worker is cancelled with its connection and never touches a later
+  generation. A view is ready only once its own entities are
   subscribed and initialised, and if a ready view's scope ever stops being
   initialised while HA is available, its display gets a fresh
   `available:false` snapshot and no diffs until a ready snapshot follows. An empty scope sends no subscription at all, since HA

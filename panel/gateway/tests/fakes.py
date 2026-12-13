@@ -113,6 +113,8 @@ class MockHA:
         self.ack_context: str | None = None  # next ACK's context id, so a test can forge events with it
         self.ack_has_context = True  # False: the ACK result carries no context (contextless fallback)
         self.hold_sub_events = False  # hold each subscription's initial event until released
+        self.hold_unsub_acks = False  # hold each unsubscribe_events result until released
+        self._held_unsub_acks: list[tuple[MockHAConnection, dict[str, Any]]] = []
         self._held: list[tuple[MockHAConnection, dict[str, Any]]] = []
         self._held_sub_events: list[tuple[MockHAConnection, int]] = []
         self._ctx = itertools.count(1)
@@ -168,7 +170,11 @@ class MockHA:
             sub = msg.get("subscription")
             self.unsubscribes.append(sub)  # type: ignore[arg-type]
             ok = isinstance(sub, int) and conn.subs.pop(sub, None) is not None
-            conn.push({"id": mid, "type": "result", "success": ok})
+            reply = {"id": mid, "type": "result", "success": ok}
+            if self.hold_unsub_acks:
+                self._held_unsub_acks.append((conn, reply))
+            else:
+                conn.push(reply)
         elif kind == "call_service":
             self.service_calls.append(msg)
             if self.hold_acks:
@@ -198,6 +204,11 @@ class MockHA:
         held, self._held_sub_events = self._held_sub_events, []
         for conn, mid in held:
             self._initial_event(conn, mid)
+
+    def release_unsub_acks(self) -> None:
+        held, self._held_unsub_acks = self._held_unsub_acks, []
+        for conn, reply in held:
+            conn.push(reply)
 
     def _ack(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
         context = self.ack_context or self.new_context()

@@ -93,7 +93,12 @@ class Upstream:
         # Subscription scope: what active views need now, and what HA was last asked for.
         self.desired: frozenset[str] = frozenset()
         self.subscribed: frozenset[str] = frozenset()
-        self._scope_lock = asyncio.Lock()
+        # One scope worker per connection owns every subscribe/unsubscribe on it, so a caller
+        # cancelled mid-move (a display's ASGI task) never abandons an HA-side transaction.
+        self._scope_version = 0  # bumped by every set_scope
+        self._scope_kick: asyncio.Event | None = None
+        self._scope_waiters: list[tuple[int, asyncio.Future[None]]] = []
+        self._scope_worker_conn: Connection | None = None
         # Each ready upstream connection is a new generation; state and commands are bound to it.
         self.generation = 0
         self._obs_seq = 0
@@ -121,15 +126,16 @@ class Upstream:
     async def set_scope(self, entities: frozenset[str]) -> None:
         """Subscribe exactly ``entities`` (within the allowlist); an empty scope subscribes nothing."""
         self.desired = entities & self.entity_ids
-        conn = self._conn
-        if conn is None or not self.available:
+        self._scope_version += 1
+        kick = self._scope_kick
+        if self._conn is None or not self.available or kick is None:
             return  # the next connection subscribes the desired scope
-        try:
-            await self._sync_scope(conn)
-        except (UpstreamError, ConnectionError) as exc:
-            log.info("upstream scope sync failed kind=%s", exc)
-            with contextlib.suppress(Exception):
-                await conn.close()  # fail closed: reconnect subscribes the desired scope afresh
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._scope_waiters.append((self._scope_version, fut))
+        kick.set()
+        # Shielded: cancelling the caller never cancels the worker's subscribe/unsubscribe,
+        # which converges on whatever scope is desired by the time it runs.
+        await asyncio.shield(fut)
 
     async def call_service(self, call: ServiceCall, generation: int) -> Dispatch:
         if call not in self._allowed_calls or call.entity_id not in self.entity_ids:
@@ -271,50 +277,87 @@ class Upstream:
                 self._replace(event)
                 return
 
+    def _release_scope_waiters(self, version: int | None) -> None:
+        """Wake callers whose requested scope version has been handled (all, when ``None``)."""
+        keep: list[tuple[int, asyncio.Future[None]]] = []
+        for wanted, fut in self._scope_waiters:
+            if version is None or wanted <= version:
+                if not fut.done():
+                    fut.set_result(None)
+            else:
+                keep.append((wanted, fut))
+        self._scope_waiters = keep
+
+    async def _scope_worker(self, conn: Connection, kick: asyncio.Event) -> None:
+        """Converge ``conn``'s subscription on the desired scope until the connection ends.
+
+        Bound to one connection: it is cancelled with it and touches nothing of a later
+        generation. A failed move fails closed: the connection is closed and the reconnect
+        subscribes the desired scope afresh, so HA never keeps a subscription we lost track of.
+        """
+        try:
+            while conn is self._conn:
+                await kick.wait()
+                kick.clear()
+                version = self._scope_version
+                try:
+                    while self.desired != self.subscribed and conn is self._conn:
+                        await self._sync_scope(conn)
+                except (UpstreamError, ConnectionError) as exc:
+                    log.info("upstream scope sync failed kind=%s", exc)
+                    with contextlib.suppress(Exception):
+                        await conn.close()
+                    return
+                self._release_scope_waiters(version)
+        finally:
+            if self._scope_worker_conn is conn:
+                self._scope_kick = None
+                self._scope_worker_conn = None
+                self._release_scope_waiters(None)
+
     async def _sync_scope(self, conn: Connection) -> None:
-        """Move the live subscription to the desired scope. Serialised; runs with the reader.
+        """Move the live subscription one step towards the desired scope. Worker only.
 
         Make before break: the current subscription keeps serving, and its scope stays
         initialised, until HA sends the new subscription's first event. The reader then
         switches to the new subscription in one step, and the old one is dropped, so a
         view that is in both scopes never loses readiness when another view moves.
         """
-        async with self._scope_lock:
-            scope = self.desired
-            if scope == self.subscribed or conn is not self._conn:
-                return
-            old = self._sub_id
-            if scope:
-                ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-                sub_id = self._id()
-                self._next_sub = (sub_id, scope, ready)
-                try:
-                    reply = await self._request(
-                        conn,
-                        {"type": "subscribe_entities", "entity_ids": sorted(scope)},
-                        self._limits.service_timeout,
-                        mid=sub_id,
-                    )
-                    if reply.get("success") is not True:
-                        raise UpstreamError("subscribe")
-                    await wait_for(self._clock, ready, self._limits.service_timeout)
-                except TimeoutError:
-                    raise UpstreamError("subscribe_timeout") from None
-                finally:
-                    self._next_sub = None
-            else:
-                self._sub_id = None  # events for the old subscription are ignored from here on
-                self.subscribed = frozenset()
-                self.states.clear()
-            if old is not None:
+        scope = self.desired
+        if scope == self.subscribed or conn is not self._conn:
+            return
+        old = self._sub_id
+        if scope:
+            ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            sub_id = self._id()
+            self._next_sub = (sub_id, scope, ready)
+            try:
                 reply = await self._request(
                     conn,
-                    {"type": "unsubscribe_events", "subscription": old},
+                    {"type": "subscribe_entities", "entity_ids": sorted(scope)},
                     self._limits.service_timeout,
+                    mid=sub_id,
                 )
                 if reply.get("success") is not True:
-                    raise UpstreamError("unsubscribe")
-            self._notify()
+                    raise UpstreamError("subscribe")
+                await wait_for(self._clock, ready, self._limits.service_timeout)
+            except TimeoutError:
+                raise UpstreamError("subscribe_timeout") from None
+            finally:
+                self._next_sub = None
+        else:
+            self._sub_id = None  # events for the old subscription are ignored from here on
+            self.subscribed = frozenset()
+            self.states.clear()
+        if old is not None:
+            reply = await self._request(
+                conn,
+                {"type": "unsubscribe_events", "subscription": old},
+                self._limits.service_timeout,
+            )
+            if reply.get("success") is not True:
+                raise UpstreamError("unsubscribe")
+        self._notify()
 
     def _notify(self) -> None:
         for listener in list(self._listeners):
@@ -358,10 +401,13 @@ class Upstream:
             await self._clock.sleep(backoff_delay(0, self._rng, self._limits.backoff_cap))
 
     async def _serve(self, conn: Connection) -> None:
+        kick = asyncio.Event()
+        self._scope_kick, self._scope_worker_conn = kick, conn
         reader = asyncio.ensure_future(self._reader(conn))
         pinger = asyncio.ensure_future(self._pinger(conn))
         # The scope may have changed while connecting; converge once the reader runs.
-        sync = asyncio.ensure_future(self.set_scope(self.desired))
+        sync = asyncio.ensure_future(self._scope_worker(conn, kick))
+        kick.set()
         try:
             done, _ = await asyncio.wait({reader, pinger}, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
