@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-AgDUprqZtSkoZo29xPmAKhObrii1bgJWQrwhXhTCMaM='; style-src 'sha256-jcDjH08m3fAnzYi6oAQe/ZCKYwV+AQbPpypExogWWrg='; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/P59xow7zh0u59XytxAYix5Syb4rBPCULtzQ4/BB6HI='; style-src 'sha256-jcDjH08m3fAnzYi6oAQe/ZCKYwV+AQbPpypExogWWrg='; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Wall Panel E0 Diagnostic · OP1015</title>
 <link rel="icon" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
@@ -142,9 +142,9 @@ function renderTaps() {
       "Event Timing click to paint (" + eventTimings.length + ") · " +
         stats(eventTimings.map((entry) => entry.duration)),
       "Event Timing input delay · " +
-        stats(eventTimings.map((entry) => entry.processingStart - entry.startTime)),
+        stats(eventTimings.map((entry) => entry.inputDelay)),
       "Event Timing processing · " +
-        stats(eventTimings.map((entry) => entry.processingEnd - entry.processingStart))
+        stats(eventTimings.map((entry) => entry.processingTime))
     );
   }
   show("taps", lines.join("\n"));
@@ -156,7 +156,13 @@ tapObserver = observe("event", (entries) => {
     const sample = samples.find((sample) => !sample.eventTiming &&
       sample.visible && Math.abs(entry.startTime - sample.start) < 2 &&
       (!entry.target || entry.target === tap));
-    if (sample) sample.eventTiming = entry;
+    if (sample) {
+      sample.eventTiming = {
+        duration: entry.duration,
+        inputDelay: entry.processingStart - entry.startTime,
+        processingTime: entry.processingEnd - entry.processingStart
+      };
+    }
   }
   if (samples.length && !active && !document.hidden) renderTaps();
 }, { durationThreshold: 16 });
