@@ -156,7 +156,33 @@ async function verify(page) {
     assert.equal(await page.locator('#wide h1').textContent(), rooms[5]);
     assert.deepEqual(await notes(), panel==='Kitchen' ? [1046.5,1318.5,1568] : []);
     await fixedRegions();
-    if (panel==='Kitchen') await shot('subview');
+    if (panel==='Kitchen') {
+      await shot('subview');
+      const room=page.locator('.room');
+      assert.deepEqual(await room.locator('input').evaluateAll(els=>els.map(el=>el.ariaLabel)),
+        ['Kitchen main lights','Island lights','Under cabinet','Sink lights','Dining main light','Cove lights','Table corner','Table wall']);
+      assert.deepEqual((await room.locator('.switch').allTextContents()).map(s=>s.trim()),['Chaos light','Night light','Back yard spotlight']);
+      for (const group of ['Kitchen shade','Dining shades','Shade 1','Shade 2']) {
+        const labels=await room.getByRole('group',{name:group,exact:true}).locator('button').allTextContents();
+        assert.deepEqual(labels,group.includes('Dining')||group.includes('Kitchen')?['Tilt Open','Open','Close']:['Open','Stop','Close']);
+      }
+      const controls=room.locator('input,[data-action^="ask:"]');
+      assert.equal(await controls.count(),28);
+      for (const state of ['pending','error','normal']) {
+        await tap('reply');
+        const style=state==='error'?'fail':state;
+        assert.ok(await controls.evaluateAll((els,style)=>els.every(el=>
+          el.disabled===(style==='pending') && (style==='normal'||el.closest('.'+style))),style));
+        await fixedRegions();
+        await shot('kitchen-'+state);
+      }
+      await tap('ask:Kitchen shade:Open');
+      assert.ok(await room.locator('[data-action="ask:Kitchen shade:Close"]').isDisabled());
+      await tap('reply');
+      await room.getByRole('slider',{name:'Island lights'}).press('End');
+      assert.ok(await room.getByRole('slider',{name:'Island lights'}).isDisabled());
+      await tap('reply');
+    }
     await tap('open:School lunch');
     assert.equal(await page.locator('#wide h1').textContent(), 'School lunch');
     await tap('home');

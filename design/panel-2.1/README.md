@@ -12,6 +12,8 @@ OP1033 · Proposed Material 3 roles for a 1920 × 1080 display at 1×. All examp
 
 **Q-02 · Calendar overflow, pending** — Should a busy final day scroll inside the card or open through a “+N more” row? The [busy fixture](png/calendar-overflow.png) shows scrolling for review. Tap the card to see [the full week’s entries](png/calendar-detail.png).
 
+**Q-03 · Room layout, pending** — Should Kitchen and Dining share one frame side by side or use taller rows with scrolling? The [normal](png/kitchen-normal.png), [pending](png/kitchen-pending.png) and [error](png/kitchen-error.png) snapshots show the side-by-side proposal. Tap Normal to cycle snapshots. Drag a slider or tap a control to see an individual pending request. Reset clears it. The switches and Sonos transport are local interaction examples. Group scenes stay separate from individual shade controls.
+
 ## Colour
 
 A neutral canvas separates white cards by day and dark slate cards by night. Pine marks an actionable selection. Warm amber draws attention to a finished timer. An icon and a verb always carry that message too. The CSS custom properties in the specimen are the machine-readable palette.

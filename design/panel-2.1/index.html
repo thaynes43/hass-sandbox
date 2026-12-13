@@ -192,6 +192,31 @@ button.timer { width:100%; justify-content:space-around }
 .review .group h2 { margin-bottom:12px }
 #wide > .sheet { height:100%; gap:28px }
 #wide .switch { width:100% }
+/* Area and detail sheets occupy the same six columns. */
+.room { height:784px; gap:8px }
+.room > .line { height:72px }
+.room h1 { font:var(--value) }
+.room .stack,.room .row,.room .pair { gap:8px }
+.room .bank { background:var(--surface); border-radius:var(--card); padding:8px 16px }
+.room .chip { padding:0 14px }
+.room .icon { padding:0 }
+.bank .unit { height:64px; border-radius:16px; font:var(--label) }
+.bank .unit + .unit { border-radius:0; border-top:1px solid var(--line) }
+.unit small,.unit output { display:block; font:var(--detail) }
+.unit .range { width:48% }
+.unit .chip { flex:1; padding:0 8px }
+.unit .track { margin-left:auto }
+.room .major { height:104px; align-items:center }
+.major .unit { height:104px; align-self:center }
+.major .unit output { line-height:18px }
+.major .range { width:100% }
+.major button { height:88px; border-radius:16px; padding:0 8px; text-align:center }
+.room .pending { background:var(--selected); color:var(--on-selected) }
+.room .fail .chip,.room .pending .chip { background:var(--surface) }
+.room .pending .range:before { background:var(--surface) }
+.room .media { padding:4px 16px }
+.media .art { height:56px; width:56px; border-radius:12px }
+.room .fail { background:var(--error) }
 </style>
 </head>
 <body>
@@ -336,7 +361,7 @@ const week = [
   ['2026-12-09T20:00:00Z','Soccer practice']
 ];
 const initial = {
-  events:week,
+  reply:0, wait:{}, events:week,
   dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
@@ -542,14 +567,68 @@ function slider(disabled=false,unknown=false) {
       <input type="range" aria-label="Island lights" value="${unknown?0:m.level}" ${disabled?'disabled':''}>
     </span></label>`;
 }
+// Fixture snapshots. Waiting for a reply never changes a confirmed value.
+const replies = ['Normal','Pending','Error'];
+function feedback(id) {
+  const n=m.reply || (m.wait[id]?1:0);
+  return {tone:['','pending','fail'][n], disabled:n===1?'disabled':'', text:n?replies[n]:''};
+}
+function room(statusLine,content) {
+  return `<section class="room stack">
+    <div class="line">${button('home','Back to home','back','chip icon')}
+      <div class="grow"><h1>${m.detail}</h1><p class="muted">${statusLine}</p></div>
+      ${pill('reply',Object.keys(m.wait).length?'Reset':replies[m.reply],'chip '+feedback('').tone)}
+    </div>${content}</section>`;
+}
+function dim(name,level,top=false) {
+  const f=feedback(name);
+  return `<label class="unit ${top?'':'line'} ${f.tone}">
+    <span>${name}<output>${f.text||level+'%'}</output></span>
+    <span class="range" style="--level:${level}%"><input type="range" aria-label="${name}" data-level="${name}" value="${level}" ${f.disabled}></span></label>`;
+}
+function binary(name,on,note='') {
+  const f=feedback(name);
+  return `<button class="row switch unit ${f.tone}" data-action="ask:${name}" role="switch" aria-checked="${on}" ${f.disabled}>
+    <span>${name}<small>${f.text||note}</small></span><span class="track"></span></button>`;
+}
+function actions(id,items,label='',info='',selected='') {
+  const f=feedback(id);
+  return `<div role="group" aria-label="${id}" class="row unit ${f.tone}">
+    ${label?`<span>${label}<small>${f.text||info}</small></span>`:''}
+    ${items.split('|').map(a=>`<button data-action="ask:${id}:${a}" class="chip ${a===selected?'tint':''}" ${f.disabled}>${a}</button>`).join('')}</div>`;
+}
+const bank = body=>`<div class="bank stack">${body}</div>`;
+const shade = name=>actions(name,'Open|Stop|Close',name,'Open');
+function music(name) {
+  const f=feedback(name);
+  return `<div class="row media bank ${f.tone}">${sleeve}
+    <div class="grow"><p class="label">${name}</p><small>${f.text||songs[m.track]}</small></div>
+    ${['prev',m.playing?'pause':'play','skip'].map((g,i)=>`<button class="${i===1?'button':'chip'} icon" aria-label="${g}" data-action="ask:${name}:${g}" ${f.disabled}>${icon(g)}</button>`).join('')}</div>`;
+}
+function kitchen() {
+  function side(name,main,group,lights) {
+    const f=feedback(group);
+    return bank(`<div class="pair major">
+      ${dim(main,name==='Kitchen'?65:40,true)}
+      <button class="label tint ${f.tone}" data-action="ask:${group}" ${f.disabled}>${group}<p>${f.text||'Open'}</p></button>
+    </div>${actions(group,'Tilt Open|Open|Close')}${lights}`);
+  }
+  return room('420 lux · Shades open · Sonos '+(m.playing?'playing':'paused'),`<div class="pair">
+    ${side('Kitchen','Kitchen main lights','Kitchen shade',
+      dim('Island lights',65)+dim('Under cabinet',80)+dim('Sink lights',30)+
+      binary('Chaos light',false)+binary('Night light',false)+binary('Back yard spotlight',true))}
+    ${side('Dining','Dining main light','Dining shades',
+      dim('Cove lights',45)+dim('Table corner',70)+dim('Table wall',35)+shade('Shade 1')+shade('Shade 2'))}
+    </div>${music('Kitchen Sonos')}`);
+}
 function subview() {
+  if (m.detail===areas[5][0]) return kitchen();
   const area = areas.find(([name])=>name===m.detail);
   const lines = area ? area.slice(2) : destinations[m.detail];
   return `<section class="sheet stack">
     <div class="line">${button('home','Back to home','back','chip','Home')}<p class="muted label">${area?'Area':'Detail'} preview</p></div>
     <h1>${m.detail}</h1>
     ${m.detail==="Calendar"?agenda(true):`<div class="card list">${lines.map(line=>`<p class="row">${line}</p>`).join('')}</div>
-    ${m.detail==='Kitchen & Dining'?`<div class="card">${slider()}</div>`:''}
     ${m.detail==='Shed'?`<div class="card">${toggle()}</div>`:''}
     <p class="muted">Fixture only · Route contents shown for review</p>`}
   </section>`;
@@ -729,7 +808,16 @@ function dispatch(command) {
   const [action,arg] = command.split(':');
   const i = Number(arg);
   let playSound=false;
+  if (['home','area','open'].includes(action)) { m.reply=0; m.wait={}; }
   switch(action) {
+    case 'ask':
+      m.wait={...m.wait,[arg]:command.split(':')[2]||true};
+      m.reply=0;
+      break;
+    case 'reply':
+      m.reply=Object.keys(m.wait).length?0:(m.reply+1)%3;
+      m.wait={};
+      break;
     case 'theme': m.dark=!m.dark; break;
     case 'review': m.screen=m.screen==='review'?'sample':'review'; break;
     case 'state': m.screen='sheet'; m.state=i; break;
@@ -771,9 +859,13 @@ function dispatch(command) {
   else if (isKitchen() && ringing() && audio?.state==='suspended') soundFallback();
 }
 main.addEventListener('input',event=>{
-  m.level=event.target.value;
-  event.target.parentElement.style.setProperty('--level',m.level+'%');
-  event.target.closest('label').querySelector('output').textContent=m.level+'%';
+  const level=event.target.value;
+  if (!event.target.dataset.level) m.level=level;
+  event.target.parentElement.style.setProperty('--level',level+'%');
+  event.target.closest('label').querySelector('output').textContent=level+'%';
+});
+main.addEventListener('change',event=>{
+  if (event.target.dataset.level) dispatch('ask:'+event.target.dataset.level+':'+event.target.value);
 });
 // Native buttons synthesize exactly one click for keyboard and touch.
 main.addEventListener('click',event=>{
