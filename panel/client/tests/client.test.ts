@@ -5,14 +5,17 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 import { EVERYDAY_LAYOUT, swapSlots } from '../src/core/layout.ts'
 import { ROOMS, ROUTES } from '../src/core/router.ts'
 import { DENIED_CLOSE_CODES, PanelSession } from '../src/core/session.ts'
-import { bannerText, paneKind, paneText } from '../src/core/status.ts'
+import { planCard } from '../src/core/card.ts'
+import { bannerText, paneKind, paneText, showsReadings, staleNotice } from '../src/core/status.ts'
 import {
   HOME_GROUP_IDS,
   ROOM_GROUPS,
   attributeRows,
+  clockFace,
   clockText,
   describe,
   isCountingDown,
+  isNote,
   parseEntry,
   readView,
   type Entry,
@@ -217,7 +220,7 @@ test('readings use the entry state and attributes and nothing else', () => {
       state: 'heat',
       attributes: { current_temperature: 19.5, temperature: 21, hvac_action: 'heating', current_humidity: 40 },
     }),
-    { title: 'Test item', value: '19.5°', detail: 'Heating to 21° · 40% humidity', tone: 'on' },
+    { title: 'Test item', value: '19.5°', glance: '19.5° → 21°', detail: 'Heating to 21° · 40% humidity', tone: 'on' },
   )
   assert.equal(read({ kind: 'climate', state: 'off' }).value, 'Off')
 
@@ -313,7 +316,8 @@ test('a view with no data says why: connecting, offline or not signed in', () =>
     assert.ok(heading.length > 0 && body.length > 0)
   }
   assert.equal(bannerText({ denied: false, stale: false, phase: 'live', available: true }), null)
-  assert.equal(bannerText({ denied: false, stale: false, phase: 'syncing', available: true }), null)
+  assert.match(bannerText({ denied: false, stale: false, phase: 'syncing', available: true }) ?? '', /out of date/)
+  assert.match(bannerText({ denied: false, stale: false, phase: 'syncing', available: false }) ?? '', /not answering/)
   assert.match(bannerText({ denied: false, stale: true, phase: 'offline', available: true }) ?? '', /Reconnecting/)
   assert.match(bannerText({ denied: false, stale: false, phase: 'live', available: false }) ?? '', /not answering/)
   assert.match(bannerText({ denied: true, stale: true, phase: 'offline', available: true }) ?? '', /signed out/)
@@ -352,6 +356,158 @@ test('a refusal close code marks the session denied until a snapshot is accepted
   assert.equal(state().denied, false)
   assert.equal(state().phase, 'live')
   session.stop()
+})
+
+function liveSession() {
+  const net = new MockNet()
+  let next = 0
+  const session = new PanelSession({ connect: net.connect, newRequestId: () => `r${++next}`, random: () => 1 })
+  session.start()
+  net.last.open()
+  const model = { item_001: raw({ group: 'weather', kind: 'weather', state: 'sunny' }) }
+  net.last.push({ type: 'snapshot', requestId: net.last.sent[0].requestId, viewId: 'home', epoch: 1, seq: 0, available: true, model, schemaVersion: 1 })
+  return { net, session, state: () => read(session.state) }
+}
+
+test('a disconnect with readings on screen shows the notice in every mode, Arrange included', () => {
+  const { net, session, state } = liveSession()
+  assert.equal(staleNotice(state(), 'home'), null)
+
+  net.last.drop()
+  // The readings of the same view are kept, and the notice goes with them.
+  assert.equal(showsReadings(state(), 'home'), true)
+  assert.match(staleNotice(state(), 'home') ?? '', /Reconnecting/)
+  // Another view has nothing of its own to show, so it gets the pane, not the notice.
+  assert.equal(showsReadings(state(), 'rooms/shed'), false)
+  assert.equal(staleNotice(state(), 'rooms/shed'), null)
+  assert.equal(staleNotice(state(), null), null)
+  session.stop()
+
+  // The header takes the notice from the link alone and draws it outside the Arrange branch.
+  const app = readFileSync(join(import.meta.dirname, '..', 'src', 'App.svelte'), 'utf8')
+  assert.doesNotMatch(app, /arrange[^\n]*staleNotice|staleNotice[^\n]*arrange/i)
+  const notice = app.indexOf('data-testid="stale-banner"')
+  const guard = app.lastIndexOf('{#if', notice)
+  assert.ok(notice > 0 && guard > 0)
+  assert.equal(app.slice(guard, app.indexOf('}', guard) + 1), '{#if banner}')
+  assert.equal(app.slice(0, guard).split('{#if').length, app.slice(0, guard).split('{/if}').length)
+})
+
+test('readings stay marked out of date after upstream answers again, until a full model lands', () => {
+  const { net, session, state } = liveSession()
+  net.last.push({ type: 'heartbeat', id: 'h1', available: false })
+  assert.match(staleNotice(state(), 'home') ?? '', /not answering/)
+
+  net.last.push({ type: 'heartbeat', id: 'h2', available: true })
+  assert.equal(state().phase, 'syncing')
+  assert.equal(showsReadings(state(), 'home'), true)
+  assert.match(staleNotice(state(), 'home') ?? '', /out of date/)
+
+  // The gateway's fresh snapshot answers the latest request under a newer epoch.
+  const request = net.last.sent.findLast((frame) => frame.type === 'view' || frame.type === 'hello')
+  assert.ok(request)
+  net.last.push({ type: 'snapshot', requestId: request.requestId, viewId: 'home', epoch: 2, seq: 0, available: true, model: {}, schemaVersion: 1 })
+  assert.equal(state().phase, 'live')
+  assert.equal(staleNotice(state(), 'home'), null)
+  session.stop()
+})
+
+test('a refused display keeps none of the readings it showed while signed in', () => {
+  const { net, session, state } = liveSession()
+  assert.equal(showsReadings(state(), 'home'), true)
+  net.last.handlers.onClose(4401)
+  assert.equal(state().denied, true)
+  assert.equal(state().model, null)
+  assert.equal(state().display, null)
+  assert.equal(state().viewId, null)
+  assert.equal(showsReadings(state(), 'home'), false)
+  assert.equal(staleNotice(state(), 'home'), null)
+  assert.equal(paneKind(state()), 'unauthorized')
+  assert.deepEqual(readView(state().viewId, state().model).entries, [])
+  // A held model alone is never enough while the display is refused.
+  assert.equal(showsReadings({ denied: true, model: {}, viewId: 'home' }, 'home'), false)
+  session.stop()
+})
+
+// Home cards
+
+test('the header clock is local h:mm on a twelve-hour face with no AM or PM', () => {
+  assert.equal(clockFace(new Date(2031, 0, 6, 0, 5).getTime()), '12:05')
+  assert.equal(clockFace(new Date(2031, 0, 6, 9, 30).getTime()), '9:30')
+  assert.equal(clockFace(new Date(2031, 0, 6, 12, 0).getTime()), '12:00')
+  assert.equal(clockFace(new Date(2031, 0, 6, 15, 7).getTime()), '3:07')
+  assert.equal(clockFace(new Date(2031, 0, 6, 23, 59).getTime()), '11:59')
+})
+
+test('a text sensor in lunch, schedule, countdown or notifications reads in its own words', () => {
+  const text = 'Made-up line one, then a second clause that runs on. '.repeat(4).trim()
+  assert.ok(text.length > 150 && text.length <= 220)
+  for (const group of ['lunch', 'schedule', 'countdown', 'notifications']) {
+    const note = entry({ group, kind: 'sensor', state: text })
+    assert.equal(isNote(note), true, group)
+    // Nothing is cut in the reading itself: the card clamps lines, the detail sheet shows all of it.
+    assert.deepEqual(describe(note, NOW), { title: 'Test item', value: text, detail: '', tone: 'idle', note: true })
+  }
+  assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: 'made_up_text here' }), NOW).value, 'made_up_text here')
+  assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: '  ' }), NOW).value, 'Nothing reported')
+  assert.equal(describe(entry({ group: 'countdown', kind: 'sensor', state: '12', attributes: { unit_of_measurement: 'days' } }), NOW).value, '12 days')
+  // Unavailable is said outright, never left as a blank text.
+  for (const state of [null, 'unavailable']) {
+    assert.deepEqual(describe(entry({ group: 'lunch', kind: 'sensor', state }), NOW), { title: 'Test item', value: 'Unavailable', detail: '', tone: 'na' })
+  }
+  // Other groups and shaped kinds keep their own readings.
+  assert.equal(isNote(entry({ group: 'weather', kind: 'sensor', state: text })), false)
+  assert.equal(isNote(entry({ group: 'schedule', kind: 'calendar', state: 'on' })), false)
+  assert.equal(isNote(entry({ group: 'countdown', kind: 'sensor', state: '2031-01-06T15:00:00', attributes: { device_class: 'timestamp' } })), false)
+})
+
+test('a card gives a text its spare rows, a roomy card two lines a reading, a full card a count', () => {
+  const note = (key: string, state: string | null = 'Made-up text') => entry({ key, group: 'lunch', kind: 'sensor', state })
+  const plain = (key: string) => entry({ key, group: 'climate', kind: 'climate', state: 'heat' })
+
+  // One text takes every row. A long one moves to the smaller type and gains lines.
+  assert.deepEqual(planCard([note('a')], 7, false, 36), { lead: null, rows: [{ entry: note('a'), lines: 7, dense: false }], hidden: 0, tall: false })
+  const long = note('a', 'x'.repeat(200))
+  assert.deepEqual(planCard([long], 2, false, 36).rows, [{ entry: long, lines: 2, dense: true }])
+  assert.deepEqual(planCard([long], 7, false, 22).rows, [{ entry: long, lines: 9, dense: true }])
+  // Several share the rows, and none is dropped while there is a row each.
+  assert.deepEqual(planCard([note('a'), note('b')], 4, false, 22).rows.map((row) => row.lines), [2, 2])
+  assert.deepEqual(planCard([note('a'), note('b'), note('c')], 4, false, 22).rows.map((row) => row.lines), [1, 1, 1])
+  const crowded = planCard([note('a'), note('b'), note('c')], 2, false, 22)
+  assert.deepEqual([crowded.rows.length, crowded.hidden], [1, 2])
+  // In the large place a text is the lead, with more lines when nothing sits under it.
+  assert.equal(planCard([note('a')], 3, true, 46).lead?.lines, 6)
+  const led = planCard([note('a'), note('b'), note('c'), note('d')], 3, true, 46)
+  assert.deepEqual([led.lead?.lines, led.rows.length, led.hidden], [4, 1, 2])
+  // An unavailable text still has its row.
+  assert.equal(planCard([note('a', null)], 2, false, 36).rows.length, 1)
+
+  // Readings: two lines each while rows allow, one line when they do not, and a count when they overflow.
+  assert.equal(planCard([plain('a'), plain('b')], 4, false, 22).tall, true)
+  assert.equal(planCard([plain('a'), plain('b'), plain('c')], 4, false, 22).tall, false)
+  const full = planCard([plain('a'), plain('b'), plain('c'), plain('d'), plain('e')], 4, false, 22)
+  assert.deepEqual([full.rows.length, full.hidden, full.tall], [3, 2, false])
+  assert.deepEqual(planCard([], 4, false, 22), { lead: null, rows: [], hidden: 0, tall: false })
+  // A reading in the large place keeps its large value and the rows below it.
+  const hero = planCard([plain('a'), plain('b')], 3, true, 46)
+  assert.deepEqual([hero.lead?.entry.key, hero.rows.length, hero.tall], ['a', 1, true])
+})
+
+test('climate shows current and target at a glance, calendar its title and time, media its title', () => {
+  const climate = describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68.4, temperature: 70, hvac_action: 'heating' } }), NOW)
+  assert.equal(climate.value, '68.4°')
+  assert.equal(climate.glance, '68.4° → 70°')
+  assert.equal(climate.detail, 'Heating to 70°')
+  assert.equal(describe(entry({ kind: 'climate', state: 'off', attributes: { current_temperature: 68 } }), NOW).glance, '68° · Off')
+  assert.equal(describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68 } }), NOW).glance, undefined)
+  assert.equal(describe(entry({ kind: 'climate', state: 'unavailable' }), NOW).value, 'Unavailable')
+
+  const event = describe(entry({ kind: 'calendar', state: 'off', attributes: { message: 'Made-up event', start_time: '2031-01-06 15:30:00' } }), NOW)
+  assert.equal(event.title, 'Made-up event')
+  assert.match(event.value, /3:30/)
+  const playing = describe(entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up title' } }), NOW)
+  assert.deepEqual([playing.title, playing.value], ['Made-up title', 'Playing'])
+  assert.equal(describe(entry({ kind: 'media_player', state: null }), NOW).value, 'Unavailable')
 })
 
 // The production client holds no stand-in data source

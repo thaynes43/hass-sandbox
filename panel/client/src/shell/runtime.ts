@@ -70,6 +70,8 @@ session.state.subscribe((state) => {
   seenViewId = state.viewId
   const next = readView(state.viewId, state.model, entryCache)
   view.set(next)
+  // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
+  if (state.denied && detail.get() !== null) detail.set(null)
   const counting = next.entries.some(isCountingDown)
   if (counting !== everySecond) {
     everySecond = counting

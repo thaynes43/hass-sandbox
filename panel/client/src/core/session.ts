@@ -86,7 +86,7 @@ export interface SessionState {
   viewId: string | null
   epoch: number | null
   seq: number
-  /** Last authoritative model. Kept while stale so the display is not blanked. */
+  /** Last authoritative model. Kept while stale so the display is not blanked, and dropped on a refusal. */
   model: Model | null
   /**
    * The model with optimistic values of commands still in flight laid over it.
@@ -344,6 +344,11 @@ export class PanelSession {
     if (!this.attempting) return
     // Only a close that carries a code says anything about being refused.
     if (closeCode !== undefined) this.denied = DENIED_CLOSE_CODES.includes(closeCode)
+    // A refused display is signed out: what the last identity was shown is not kept for the next viewer.
+    if (this.denied) {
+      this.model = null
+      this.viewId = null
+    }
     this.attempting = false
     this.open = false
     const socket = this.socket

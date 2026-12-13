@@ -25,7 +25,7 @@
       {@const reading = describe(entry, $now)}
       <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
         <h2>{entry.label}</h2>
-        <p class="big">{reading.value}</p>
+        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
         {#if reading.title !== entry.label}
           <p>{reading.title}</p>
         {/if}
