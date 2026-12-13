@@ -1,0 +1,165 @@
+/**
+ * Panel fixture wire contract (OP1024, OP1025, OP1027): JSON, camelCase, one
+ * WebSocket at `/ws`. The exact client behavior is described in ../../README.md.
+ */
+export const PROTOCOL_VERSION = 1
+export const SCHEMA_VERSION = 1
+export const HELLO_VIEW_ID = 'home'
+
+export type Model = Record<string, unknown>
+export type ResultStatus = 'accepted' | 'confirmed' | 'rejected' | 'error'
+
+export interface HelloMessage {
+  type: 'hello'
+  version: 1
+  viewId: string
+  requestId: string
+}
+export interface ViewMessage {
+  type: 'view'
+  viewId: string
+  requestId: string
+}
+export interface CommandMessage {
+  type: 'command'
+  requestId: string
+  epoch: number
+  actionId: string
+  args: Model
+}
+export interface HeartbeatMessage {
+  type: 'heartbeat'
+  id: string
+  available: boolean
+}
+/**
+ * The gateway's telemetry allowlist with each field's inclusive maximum (the
+ * minimum is 0). It mirrors `TELEMETRY_FIELDS` in the gateway's `protocol.py`:
+ * the gateway drops a whole report that holds any other key or an out-of-range
+ * value.
+ */
+export const TELEMETRY_WIRE_LIMITS = {
+  tapMs: 60_000,
+  longTaskMs: 60_000,
+  longTaskCount: 10_000,
+  heapBytes: 8_589_934_592,
+  reconnectCount: 10_000,
+  reconnectMs: 600_000,
+} as const
+
+export type TelemetryWireField = keyof typeof TELEMETRY_WIRE_LIMITS
+export type TelemetryWireMetrics = Partial<Record<TelemetryWireField, number>>
+
+export interface TelemetryMessage {
+  type: 'telemetry'
+  metrics: TelemetryWireMetrics
+}
+export type ClientMessage = HelloMessage | ViewMessage | CommandMessage | HeartbeatMessage | TelemetryMessage
+
+export interface SnapshotMessage {
+  type: 'snapshot'
+  requestId: string
+  viewId: string
+  epoch: number
+  seq: 0
+  available: boolean
+  model: Model
+  schemaVersion: 1
+}
+export interface DiffMessage {
+  type: 'diff'
+  epoch: number
+  seq: number
+  changes: Model
+  removed: string[]
+}
+export interface ResultMessage {
+  type: 'result'
+  requestId: string
+  status: ResultStatus
+}
+export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | HeartbeatMessage
+
+const MAX_ID_LENGTH = 128
+const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error']
+
+export function isModel(value: unknown): value is Model {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_ID_LENGTH
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+/**
+ * Parses one inbound frame. Anything that is not exactly a known, well-typed
+ * server message returns null and is dropped by the session. Unknown extra
+ * fields are discarded rather than passed on.
+ */
+export function parseServerMessage(text: string): ServerMessage | null {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!isModel(raw)) return null
+
+  switch (raw.type) {
+    case 'snapshot':
+      if (
+        isId(raw.requestId) &&
+        isId(raw.viewId) &&
+        isPositiveInteger(raw.epoch) &&
+        raw.seq === 0 &&
+        typeof raw.available === 'boolean' &&
+        isModel(raw.model) &&
+        raw.schemaVersion === SCHEMA_VERSION
+      ) {
+        return {
+          type: 'snapshot',
+          requestId: raw.requestId,
+          viewId: raw.viewId,
+          epoch: raw.epoch,
+          seq: 0,
+          available: raw.available,
+          model: raw.model,
+          schemaVersion: SCHEMA_VERSION,
+        }
+      }
+      return null
+    case 'diff':
+      if (
+        isPositiveInteger(raw.epoch) &&
+        isPositiveInteger(raw.seq) &&
+        isModel(raw.changes) &&
+        Array.isArray(raw.removed) &&
+        raw.removed.every((key) => typeof key === 'string')
+      ) {
+        return {
+          type: 'diff',
+          epoch: raw.epoch,
+          seq: raw.seq,
+          changes: raw.changes,
+          removed: raw.removed as string[],
+        }
+      }
+      return null
+    case 'result':
+      if (isId(raw.requestId) && typeof raw.status === 'string' && RESULT_STATUSES.includes(raw.status)) {
+        return { type: 'result', requestId: raw.requestId, status: raw.status as ResultStatus }
+      }
+      return null
+    case 'heartbeat':
+      if (isId(raw.id) && typeof raw.available === 'boolean') {
+        return { type: 'heartbeat', id: raw.id, available: raw.available }
+      }
+      return null
+    default:
+      return null
+  }
+}

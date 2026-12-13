@@ -1,0 +1,263 @@
+# Panel client (OP1025, OP1119, OP1121)
+
+Svelte 5, strict TypeScript and Vite, built for `chrome134`. It follows the
+[architecture decision](../docs/architecture.md). The client is read-only and
+has one data source: the gateway on the origin that served the page. It shows
+the gateway's view model and nothing else. There is no built-in content, no
+stand-in data source and no fallback: a view with no data says that it is
+connecting, offline or not signed in.
+
+## Layout of the code
+
+| Path | Holds |
+| --- | --- |
+| `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `modules`, `router`, `telemetry`, `version`, `store`. |
+| `src/shell/` | Browser wiring (`runtime.ts`), the module registry, the icon set and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
+| `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane and diagnostics. |
+| `src/styles/app.css` | Material 3 role tokens and the Everyday layout from the Panel 2.1 study, light and dark. |
+| `tests/` | Unit tests. `tests/fixture-gateway.ts` is the in-memory fixture of the wire protocol. It exists only for tests and is not part of any build. |
+
+Routes are hash routes, so any static host can serve the build: `#/` Home,
+`#/rooms/<slug>` for each of the twelve rooms, and `#/diagnostics`. Anything
+else lands on Home.
+
+## Views and the view model
+
+The gateway view IDs are exactly `home` and `rooms/<slug>`, with the slugs
+`shed`, `front-yard`, `back-yard`, `driveway-garage`, `entrance`,
+`kitchen-dining`, `living-room`, `study-foyer`, `primary`, `cloffice`,
+`kids-bedrooms` and `bed-bath-beyond`. Home and each room are separate views:
+navigation sends `view` and the room shows only once its own snapshot lands.
+
+A view's model is flat. Each top-level key is an opaque ID matching
+`^[a-z][a-z0-9_]{0,39}$` and each value is
+`{label, group, kind, state, attributes}`. `src/core/view-model.ts` checks
+every entry field by field. On Home `group` must be one of the sixteen Home
+groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
+`media`, `doors`, `fans`, `scenes`. Only the nineteen allowlisted attribute keys
+with string, finite number or boolean values are kept. An entry that fails a
+check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
+never replaced by a default. Entries are shown in key order.
+
+`describe` turns an entry into words from its own `state` and `attributes`
+only, plus the local clock for times. `state: null`, `unavailable` and
+`unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
+"Closed" or "Clear". An attribute that was not sent is not shown. A running
+timer counts down from the `finishes_at` the gateway sent; the clock then moves
+once a second, and otherwise once a minute.
+
+**Home** is the Everyday layout: a wide area of nine places, a lane that keeps
+its place (Timers, Lunch, Schedule) and a free lane of four. Each of the
+sixteen groups is one card that lists as many lines as fit and then says how
+many more there are. A tap opens the group's detail sheet in the same area,
+with every entry, every attribute sent and a Back button. **Arrange** swaps two
+movable cards between places (tap one, then the other). A swap never resizes a
+place. Undo steps back through the changes of this visit, Reset restores the
+default, and every change is saved at once. The order is the only thing the
+client stores (`localStorage`, key `panel.layout.<display>.everyday`), as a
+list of stable group IDs. Timers, Lunch and Schedule are not in the order.
+
+**Rooms** show their groups as banks in four columns that scroll when a room is
+dense. A tap on a line opens that entry's detail, a tap on a bank heading the
+group's. The rail with the twelve rooms is always on screen, and Home and
+Diagnostics are in the header.
+
+**Link states.** A view with no data shows one pane: "Connecting" until the
+first failure, "The panel cannot reach the house" after it, and "This display
+is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
+Retries continue in every state. A refused HTTP upgrade reaches a browser as
+close code 1006, which reads as offline. While values are on screen but may be
+old, the header says so and the last values stay.
+
+**Selectors for browser tests** (`data-testid`):
+
+| Selector | Element |
+| --- | --- |
+| `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
+| `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
+| `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `12`, or `fixed`). |
+| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). |
+| `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
+| `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
+| `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
+| `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
+
+## Data source
+
+One WebSocket to `/ws` on the origin that served the page. The address comes
+from `location`. No origin, host, token or identity is compiled in, and there
+is no build variable that selects another source. The only other requests are
+the page's own assets and `version.json`.
+
+## Wire behavior
+
+JSON text frames with camelCase keys. A frame that is not valid JSON, has an
+unknown `type` or fails a field check is dropped and counted (Diagnostics,
+"Dropped frames"). Unknown extra fields are discarded.
+
+**Client to gateway**
+
+| Frame | When |
+| --- | --- |
+| `{"type":"hello","version":1,"viewId":"home","requestId"}` | First frame on every connection. `viewId` is always `home`. |
+| `{"type":"view","viewId","requestId"}` | On navigation to a route with a gateway view, on a diff gap, and straight after `hello` when the current route's view is not `home`. A new request ID every time. Navigating to the view already requested sends nothing. |
+| `{"type":"command","requestId","epoch","actionId","args"}` | At the tap, only while controls are enabled. `epoch` is the active epoch. Never queued, retried or replayed. |
+| `{"type":"heartbeat","id","available"}` | Echo of each gateway heartbeat with the same `id` and `available`. |
+| `{"type":"telemetry","metrics"}` | At most once per 60 s, only on a live session, and only with the six gateway fields listed under Telemetry. |
+
+**Gateway to client**
+
+| Frame | Accepted when |
+| --- | --- |
+| `snapshot` | `requestId` equals the latest `hello` or `view` sent on this connection, `viewId` equals the requested view, `epoch` is a positive integer above every epoch already accepted on this connection, `seq` is `0`, `schemaVersion` is `1`, `model` is an object and `available` is boolean. It replaces the whole model and starts a new epoch. The same request ID is accepted again under a strictly newer epoch: that is the gateway's recovery snapshot. Anything else is dropped and counted, with no resync and no reconnect: an earlier request (a view navigated away from), a replay, an equal or older epoch, or a view other than the one requested. Epochs may start again on a new connection. |
+| `diff` | A snapshot is active (none outstanding) and `epoch` equals the active epoch. `seq == last + 1` applies: each key in `changes` replaces that top-level model key and each name in `removed` deletes one. `seq <= last` is dropped. `seq > last + 1` is a gap: the client sends `view` for the same view and ignores diffs until its snapshot arrives. |
+| `result` | `requestId` matches a command still in flight. `accepted` keeps it pending. `confirmed` ends pending. `rejected` and `error` end pending with feedback. Results for unknown or finished requests are dropped. |
+| `heartbeat` | Always. Sets upstream availability and is echoed. `available:false` disables controls and cancels pending commands. `available:true` alone never re-enables controls. |
+
+**Controls** are enabled only when the socket is open, the snapshot for the
+latest request has been accepted, the gateway reports upstream available,
+liveness is not lost, and no outage has been reported since that snapshot. A
+refused tap sends nothing.
+
+**Upstream recovery.** The gateway reports a lost Home Assistant with a
+heartbeat `available:false`, then `available:true`, then a snapshot of the
+current view under a new epoch that reuses the request ID of the `hello` or
+`view` that opened the view. A short outage may arrive as `available:true` and
+the snapshot only. The client:
+
+1. On `available:false`: disables controls, keeps the last model on screen and
+   cancels every unconfirmed command with the feedback "Home Assistant is
+   unavailable. Change not confirmed." Nothing is re-sent. A later `result` for
+   a cancelled command is dropped.
+2. On `available:true`: keeps controls disabled and shows "Connecting." The
+   epoch in hand predates the outage, and the gateway rejects commands on it.
+3. On the recovery snapshot: replaces the model, adopts the new epoch and
+   enables controls. A snapshot whose own `available` is `false` leaves them
+   disabled until the next one.
+
+If no snapshot follows `available:true` within five seconds, the client sends
+one `view` for the current view. That request then has the usual five seconds
+before the connection is replaced. Navigation during recovery sends its own
+`view`, whose snapshot is the one that counts; the recovery snapshot of the
+view left behind is dropped.
+
+**Commands.** The tap sets pending and shows the optimistic value. One
+command per action ID may be in flight. On `rejected`, `error`, disconnect,
+upstream unavailable or three seconds without `confirmed`, pending clears,
+feedback shows for five seconds and the display returns to the last
+authoritative value. The feedback for a missing confirmation, a lost
+connection and an outage says "Change not confirmed": the command may have
+reached the device, so the client does not claim that nothing changed.
+`confirmed` ends the command and removes the optimistic value: the display is
+the latest model again, and the next tap starts from it. The client does not
+depend on the order of a `diff` and the `confirmed` result. A confirmation
+reports a value seen at some point after dispatch, so it can arrive before the
+`diff` that carries that value, after a later `diff` that changed the value
+back elsewhere, or with both changes merged into no `diff` at all. In each
+case the model is whatever the accepted diffs have made it, and `confirmed`
+only ends the command. The test fixture happens to send the `diff` first and
+`confirmed` second; nothing relies on that. Optimistic values are shown only
+for the epoch they were sent in.
+
+**Liveness and reconnect.** Any valid frame counts as liveness. Eight seconds
+without one marks the session stale, closes the socket and reconnects; the
+banner shows at once. A connect or view request with no accepted snapshot
+within five seconds is abandoned the same way. Retries wait 250 ms, doubling to
+a cap of 2 s; jitter only shortens the wait. Retries continue without any
+browser event. `online`, `pageshow` and becoming visible retry immediately,
+and replace an open socket whose liveness is overdue. One socket exists at a
+time and frames from an earlier socket are ignored. While stale the last model
+stays on screen with controls disabled.
+
+**Commands are not used.** This client sends no `command` frame: no view calls
+the session's command API, and a test holds that. The rules above describe the
+session code that is kept for a later story.
+
+**Telemetry.** The collector keeps ten integer aggregates on the device for
+Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
+`longTaskMaxMs`, `longTaskTotalMs`, `heapUsedBytes`, `reconnectCount`,
+`reconnectMaxMs`, `reconnectTotalMs`). They never go on the wire under those
+names. `metrics` holds only the gateway's allowlist (`TELEMETRY_FIELDS` in
+`panel/gateway/panel_gateway/protocol.py`), mapped in `toWireMetrics` and
+applied by the session to whatever it is asked to send:
+
+| Wire field | Range | Source aggregate | Sent when |
+| --- | --- | --- | --- |
+| `tapMs` | 0 to 60000 | `tapP95Ms`, the 95th percentile tap to paint | `tapCount` is above 0 |
+| `longTaskMs` | 0 to 60000 | `longTaskMaxMs`, the longest long task | `longTaskCount` is above 0 |
+| `longTaskCount` | 0 to 10000 | `longTaskCount` | always |
+| `heapBytes` | 0 to 8589934592 | `heapUsedBytes`, the last reading | the engine exposes it |
+| `reconnectCount` | 0 to 10000 | `reconnectCount` | always |
+| `reconnectMs` | 0 to 600000 | `reconnectMaxMs`, the longest reconnect | `reconnectCount` is above 0 |
+
+Each duration is the window's p95 (taps) or maximum (long tasks, reconnects),
+never a total. A source that is absent, not a number, not finite or negative
+is rejected: the field is left out, not defaulted. A value above the range is
+sent as the range's maximum. Values are integers. No other key is ever sent,
+and a report with no valid field is not sent. The gateway drops a whole report
+for one unknown key or out-of-range value, so the tests pin the exact JSON
+keys and both ends of every range. Tap samples are capped at 256. No text,
+URL, entity ID or identifier is collected.
+
+**Version reload.** The build computes one version,
+`<release>+<digest of the build inputs>`, compiles it into the client and writes
+it to `version.json`. The running client compares its own compiled version with
+the served file at load and every five minutes. The first fetch is never the
+baseline, so an old build that was cached or in flight during a deploy sees
+the new version on its first read. If the file cannot be read, nothing happens
+and it is read again at the next poll. A different served version shows
+"Update ready" and loads the new build once there has been no touch for 60 s
+and no command is pending. A reload that had to wait for that reads
+`version.json` again at the moment the display is idle and acts on that read
+only: it reloads for the version served then, and not at all if the build is
+no longer behind or the file cannot be read. Touch and pending commands are
+checked again after that read returns, and a touch during it starts the wait
+over. The load keeps the hash route and adds
+`?panelVersion=<served version>&panelReload=<attempt>`, which makes it a fresh
+document request and tells the next page what it was reloaded for and how many
+times. A page that still does not match that version (a cached index, a
+half-finished rollout) retries: it waits 2 minutes, doubling per retry up to
+30, reads `version.json` again, and reloads only if that version is still
+served, the display is idle and no command is pending. One version gets at
+most four reloads in total; after that the page stays put until a different
+version is served, which starts again at one. A page reloads at most once in
+its life, so there is no loop. Nothing is stored for this, so it behaves the
+same with browser storage disabled. An address with a target and no count
+counts as one reload, and a count that cannot be read counts as used up.
+
+## Checks
+
+Run serially from `panel/client`, as CI does:
+
+```sh
+npm ci --no-audit --no-fund
+npm run lint
+npm run check
+npm test
+npm run build
+npm run check:bundle
+```
+
+Tests use a mock transport and Node's fake timers. No test opens a socket,
+starts a browser or reads the clock.
+
+## Browser smoke
+
+Not run by the client story: it needs the gateway. Serve the build from the
+gateway's origin and open it at 1920 × 1080.
+
+1. With no gateway the page shows "Connecting", then "The panel cannot reach
+   the house". No card, room or value appears. All requests are same origin.
+2. With the gateway: Home shows sixteen cards, the clock and date are the local
+   ones, and the rail shows twelve rooms.
+3. Tap a card: its detail opens in place with every entry. Back returns.
+4. Arrange: tap two movable cards and they swap. Timers, Lunch and Schedule
+   say "Stays here". Undo, Reset and a reload keep or restore the order.
+5. Tap each room on the rail: its own groups appear, a dense room scrolls, and
+   a line opens its detail.
+6. Stop the gateway: the header says "Reconnecting" and the last values stay.
+7. Diagnostics, "Seed a module fault": the drill becomes a fault tile, the
+   rest of the page and the rail still work, and "Module faults" counts up.
+8. Edit `dist/version.json` to another valid value: "Update ready" shows, and
+   with no touch for 60 s the page reads the file again and loads
+   `?panelVersion=<that value>&panelReload=1`.
