@@ -108,17 +108,24 @@ limit in characters and in UTF-8 bytes, up to 4096.
   6. The arguments have exactly the declared keys and types; booleans must be
      JSON `true` or `false`.
   7. HA is available.
+  8. The snapshot came from the current HA connection (upstream generation).
 
-  Failing checks 1–6 returns `rejected`; HA being down returns `error`. In both
+  Failing checks 1–6 or 8 returns `rejected`; HA being down returns `error`. In both
   cases no service is called. A command that passes is queued (at most 8 per
   session) and dispatched one at a time. At dispatch the gateway checks the
-  epoch, the profile and HA availability again. This is how a command delayed
+  epoch, the profile, HA availability and the upstream generation again, and
+  the upstream refuses a call bound to an earlier generation before sending it. This is how a command delayed
   behind an in-flight one becomes `rejected` after navigation. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
-- **Results.** The HA acknowledgement produces `accepted`. Authoritative state
-  matching the action's confirmation rule within 3 s produces `confirmed`;
-  otherwise the result is `error`. An HA failure or a lost connection during
+- **Results.** The HA acknowledgement produces `accepted`. `confirmed` needs,
+  within 3 s and on the same HA connection, a state event for the target
+  entity received after the call was sent (it may arrive before the ACK). When
+  the call's result carries an HA context, only an event with that context
+  counts. The authoritative state must then match the action's confirmation
+  rule. The ACK alone, the cached state, or a change made by another context
+  never confirms, so a no-op command (lamp already on, `on:true`) ends in
+  `error`. An HA failure or a lost connection during
   dispatch is `error`. Commands are dropped on disconnect and never replayed.
 - **Command errors versus protocol errors.** A malformed command with a valid
   `requestId` is answered with `rejected`, and the session stays open. Any
@@ -126,16 +133,27 @@ limit in characters and in UTF-8 bytes, up to 4096.
   closes the socket with `4400`. An oversized message closes it with `1009`.
   Inbound traffic is limited to 40 burst and 20 messages per second;
   exceeding that closes with `4429`.
+- **Subscription scope.** The upstream subscribes only the entities of the
+  views that connected displays have open and are authorised for. The scope
+  moves with `hello`/`view` (`unsubscribe_events`, then `subscribe_entities`
+  with the explicit list) before the snapshot is sent, and is released when a
+  display disconnects. An empty scope sends no subscription at all, since HA
+  reads a missing or empty list as every entity. No display open, or only
+  views with no entities (`rooms`), means no subscription.
 - **Heartbeat.** The gateway sends a probe every 5 s, and immediately on any
   change in HA availability. The client echoes the probe. If no matching echo
   arrives for 15 s, the gateway closes with `4408`.
 - **Recovery.** When HA is lost, the gateway sends a probe with
   `available:false` and keeps the last authoritative values. It retries with
   full jitter capped at 2 s, a 5 s attempt timeout, and a 5 s ping and pong
-  liveness check. After reconnecting it authenticates, re-sends
-  `subscribe_entities` with the explicit entity list and replaces its cache
-  from the first `a` event. It then sends `available:true` and a diff to the
-  current state, and the client may resync with `view`.
+  liveness check. A native socket closure, including one during a service
+  send, is handled as a lost connection: the command gets `error` and the
+  session stays open. After reconnecting it authenticates, subscribes the
+  current scope only, and replaces its cache from the first `a` event. That
+  starts a new upstream generation. Each display gets `available:true`, then a
+  fresh snapshot of its current view under a new epoch, reusing the `requestId`
+  of the `hello` or `view` that opened the view. Commands carrying a
+  pre-restart epoch are rejected.
 - **Telemetry.** Allowed fields are `tapMs`, `longTaskMs`, `longTaskCount`,
   `heapBytes`, `reconnectCount` and `reconnectMs`. Values must be finite
   numbers within fixed ranges, and at most one report is accepted per 10 s.
