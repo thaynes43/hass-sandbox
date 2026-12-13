@@ -149,6 +149,7 @@ async function verify(page) {
 
   await key('2');
   for (const [i, art] of ['slow','missing','failed'].entries()) {
+    const previousArt = await page.locator('.notice .art').evaluate(el => el.outerHTML);
     await review('art:'+(i+1));
     const notice = page.locator('.notice');
     assert.equal(await notice.locator('.art').count(), Number(art==='slow'));
@@ -157,6 +158,7 @@ async function verify(page) {
     await shot('art-'+art);
     await tap('next');
     assert.match(await notice.innerText(), /Library day/);
+    if (art==='slow') assert.equal(await notice.locator('.art').evaluate(el => el.outerHTML), previousArt);
     await tap('previous');
     await tap('pause');
     assert.equal(await notice.locator('[aria-label="Resume notifications"]').count(), 1);
@@ -176,6 +178,22 @@ async function verify(page) {
     await tap('area:'+i);
     assert.equal(await page.locator('#wide h1').textContent(), room);
     await inspect(room);
+  }
+  // Simulate a blocked audio device. Neither review navigation nor Stop may be obscured.
+  await page.evaluate(() => { AudioContext.prototype.createGain = () => { throw Error('Audio unavailable'); }; });
+  await key('r');
+  await inspect('sound fallback');
+  assert.equal(await page.locator('[data-action=sound]').count(), 1);
+  await tap('stop:2');
+  assert.equal(await page.locator('[data-action=sound]').count(), 0);
+  await tap('home');
+  for (const title of ['Calendar','Movies','Photos','Music Assistant','School lunch','School schedule',
+    'CCTV','Health checks','Climate','Garage','Locks','Vestaboard','Countdown']) {
+    if (title==='Countdown') await key('0');
+    await tap('open:'+title);
+    assert.equal(await page.locator('#wide h1').textContent(), title);
+    await inspect(title);
+    await tap('home');
   }
   assert.deepEqual(issues, []);
   console.log('Passed both themes, 6 sheet states, 12 areas, timer parity, muted chime routing, fixed bounds and artwork cases.');

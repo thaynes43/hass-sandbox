@@ -78,6 +78,15 @@ svg { flex:none; width:30px; height:30px; fill:none; stroke:currentColor; stroke
 [aria-checked=true] .track { background:var(--primary) }
 [aria-checked=true] .track::before { transform:translateX(34px); background:var(--on-primary) }
 input[type=range] { width:100%; accent-color:var(--primary); touch-action:pan-y }
+.range { position:relative; display:flex }
+@supports selector(input::-webkit-slider-thumb) {
+  .range::before,.range::after { content:""; position:absolute; top:24px; height:16px;
+    width:100%; background:var(--high); border-radius:8px; pointer-events:none }
+  .range::after { width:var(--level); background:var(--primary) }
+  .range input { z-index:1; appearance:none }
+  .range input::-webkit-slider-thumb { appearance:none; width:24px; height:52px; border-radius:12px;
+    background:var(--primary); border:4px solid var(--surface) }
+}
 .rail button { flex-direction:column; justify-content:flex-start; gap:7px; padding:10px 0 0;
   text-align:center; font:var(--label); border-radius:var(--control) }
 .rail span,.badge { display:grid; place-items:center; flex:none; width:72px; height:44px; border-radius:var(--pill) }
@@ -316,7 +325,7 @@ const notices = [
 ];
 const songs = ['Amber Coast','After the Rain','The Long Way'];
 const initial = {
-  dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, notice:0, queue:[0,1,2], paused:false,
+  dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
 const m = {...initial};
@@ -355,9 +364,10 @@ function notice() {
   const current = m.queue[m.notice];
   const [title,subtitle] = idle ? ['All caught up','No new notifications'] : m.dark && current===0 ?
     ['Bus tomorrow','Pickup at 7:52 in the morning'] : notices[current];
+  if (!m.art) m.priorBus=current===0;
   const info = ['Notifications','Previous artwork','No artwork','Artwork unavailable'][m.art];
   return `<section class="card stack notice" aria-label="Notifications">
-    ${m.art<2 ? landscape(m.dark,m.art===1 || current===0) : ''}
+    ${m.art<2 ? landscape(m.dark,m.priorBus) : ''}
     <div class="row label">${icon('bell')}${info}
       <span class="index">${idle?'':'· &nbsp;'+(m.notice+1)+' / '+m.queue.length}</span></div>
     <div><h1>${title}</h1><p>${subtitle}</p></div>
@@ -503,7 +513,9 @@ function toggle(disabled=false,unknown=false) {
 }
 function slider(disabled=false,unknown=false) {
   return `<label class="stack"><span class="line label">Island lights <output>${unknown?'—':m.level+'%'}</output></span>
-    <input type="range" aria-label="Island lights" value="${unknown?0:m.level}" ${disabled?'disabled':''}></label>`;
+    <span class="range" style="--level:${unknown?0:m.level}%">
+      <input type="range" aria-label="Island lights" value="${unknown?0:m.level}" ${disabled?'disabled':''}>
+    </span></label>`;
 }
 function subview() {
   const area = areas.find(([name])=>name===m.detail);
@@ -540,7 +552,7 @@ function componentSheet() {
   const status = `<span class="banner ${f.color}">${icon(f.icon)}${f.text}</span>`;
   const features = {
     Card:'Flex · radius · fill', Tile:'Flex · fill · scale', Chip:'Flex · pill · scale',
-    Switch:'Flex · thumb transform', Slider:'Native range · accent',
+    Switch:'Flex · thumb transform', Slider:'Range · track · thumb',
     Button:'Flex · pill · scale', Sheet:'Flex · radius · fill',
     'List row':'Flex · separator · badge', Banner:'Flex · radius · fill'
   };
@@ -633,8 +645,13 @@ function chime() {
     audio ??= new AudioContext();
     output=audio.createGain();
     output.connect(audio.destination);
-    if (audio.state==='suspended') audio.resume().catch(soundFallback);
-    if (audio.state!=='running') soundFallback();
+    if (audio.state!=='running') {
+      soundFallback();
+      const pending=output;
+      audio.resume().then(()=>{
+        if (audio.state==='running' && pending===output) removeFallback();
+      }).catch(soundFallback);
+    }
     [1046.5,1318.5,1568].forEach((hz,i)=>{
       const note=audio.createOscillator(), gain=audio.createGain(), start=audio.currentTime+i*.11;
       note.frequency.value=hz;
@@ -648,10 +665,12 @@ function chime() {
 }
 function soundFallback() {
   const badge = main.querySelector('[data-action=review]');
-  if (isKitchen() && ringing() && badge) {
-    badge.innerHTML=icon('silent')+'Tap for sound';
-    badge.dataset.action='sound';
+  if (isKitchen() && ringing() && badge && !main.querySelector('[data-action=sound]')) {
+    badge.insertAdjacentHTML('beforebegin',button('sound','Tap for sound','silent','chip','Tap for sound'));
   }
+}
+function removeFallback() {
+  main.querySelector('[data-action=sound]')?.remove();
 }
 
 function timerAction(action,slot) {
@@ -677,7 +696,7 @@ function timerAction(action,slot) {
   }
   if (!ringing()) {
     silence();
-    if (main.querySelector('[data-action=sound]')) main.querySelector('header').outerHTML=header();
+    removeFallback();
   }
   document.querySelector('#slot').innerHTML=timerSlot();
 }
@@ -723,10 +742,12 @@ function dispatch(command) {
   }
   draw();
   if (playSound) chime();
+  else if (isKitchen() && ringing() && audio?.state==='suspended') soundFallback();
 }
 main.addEventListener('input',event=>{
   m.level=event.target.value;
-  event.target.previousElementSibling.querySelector('output').textContent=m.level+'%';
+  event.target.parentElement.style.setProperty('--level',m.level+'%');
+  event.target.closest('label').querySelector('output').textContent=m.level+'%';
 });
 // Native buttons synthesize exactly one click for keyboard and touch.
 main.addEventListener('click',event=>{
