@@ -221,9 +221,11 @@ async def test_active_displays_converge_when_one_changes_view_during_handshake()
         (y_ready,) = _available_snapshots(y.drain())  # Y's scope was initialised by the handshake
         assert y_ready["model"] == {"lamp": {"on": False}}
         assert _available_snapshots(x.drain()) == []
-        await y.send(command(y_ready["epoch"], "y0", True, "lamp.set"))  # scope is moving to A+B
-        assert of_type(y.drain(), "result") == [result("y0", "error")]
-        assert h.ha.service_calls == []
+        # The scope is moving to A+B, but A's subscription keeps serving until B+A's first
+        # event (make before break, OP1117), so Y's lamp stays initialised and controllable.
+        await y.send(command(y_ready["epoch"], "y0", True, "lamp.set"))
+        assert of_type(y.drain(), "result") == [result("y0", "accepted"), result("y0", "confirmed")]
+        assert [c["target"]["entity_id"] for c in h.ha.service_calls] == [LAMP]  # no write to B
         h.ha.hold_sub_events = False
         h.ha.release_sub_events()
         await h.clock.advance(0)
@@ -232,7 +234,7 @@ async def test_active_displays_converge_when_one_changes_view_during_handshake()
         assert _available_snapshots(y.drain()) == []
         assert sorted(sorted(s) for s in h.ha.active_scopes()) == [sorted([FAN, LAMP])]
         await x.send(command(x_ready["epoch"], "x1", False, "fan.set"))
-        await y.send(command(y_ready["epoch"], "y1", True, "lamp.set"))
+        await y.send(command(y_ready["epoch"], "y1", False, "lamp.set"))
         await h.clock.advance(0)
         assert of_type(x.drain(), "result") == [result("x1", "accepted"), result("x1", "confirmed")]
         assert of_type(y.drain(), "result") == [result("y1", "accepted"), result("y1", "confirmed")]

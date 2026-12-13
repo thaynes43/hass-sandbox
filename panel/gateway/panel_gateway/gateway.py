@@ -384,11 +384,21 @@ class Session:
         )
 
     async def _resync_if_new_generation(self) -> bool:
-        """Replace a pre-restart or not-yet-initialised snapshot once the view's scope is ready."""
+        """Publish a readiness change with a fresh snapshot.
+
+        A pre-restart or not-yet-initialised snapshot is replaced once the view's scope
+        is ready. A ready snapshot whose scope stops being initialised while HA stays
+        available is replaced by an ``available:false`` one, so readiness is never
+        advertised for an uninitialised subscription. During an outage the heartbeat
+        reports it and the next generation resyncs.
+        """
         async with self._send_lock:
-            if self.view_id is None or not self._scope_ready():
+            if self.view_id is None:
                 return False
-            if self.ready and self.generation == self.gw.upstream.generation:
+            if not self._scope_ready():
+                if not (self.ready and self.gw.upstream.available):
+                    return False
+            elif self.ready and self.generation == self.gw.upstream.generation:
                 return False
             await self._snapshot()
             return True
@@ -397,6 +407,8 @@ class Session:
         async with self._send_lock:
             if self.view_id is None or self.epoch is None or not self.ready:
                 return  # never diff onto a snapshot taken before the scope was initialised
+            if self.generation != self.gw.upstream.generation or not self._scope_ready():
+                return  # nor from a cache this snapshot's scope and generation do not cover
             new = self.gw.config.policy.project(self.view_id, self.gw.upstream.states)
             changes = {k: v for k, v in new.items() if self.model.get(k) != v or k not in self.model}
             removed = sorted(k for k in self.model if k not in new)
@@ -462,6 +474,7 @@ class Session:
             return "action_not_in_view", "rejected"
         try:
             action.validate_args(cmd.args)
+            call = action.service_call(cmd.args)
         except PolicyError as exc:
             return str(exc), "rejected"
         if not self.gw.upstream.available:
@@ -473,6 +486,8 @@ class Session:
             )  # snapshot predates the current HA connection
         if not self.ready or not self._scope_ready():
             return "scope_not_ready", "error"  # HA has not sent this view's first event yet
+        if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id):
+            return "target_unavailable", "rejected"  # never shown as controllable, or HA lacks it
         return None, "accepted"
 
     async def _dispatcher(self) -> None:
@@ -511,6 +526,9 @@ class Session:
             return await self._send(p.result(item.request_id, "error"))
         try:
             call = item.action.service_call(item.args)
+            if not self.gw.upstream.controllable(call.entity_id):
+                self.deny("target_unavailable_at_dispatch")
+                return await self._send(p.result(item.request_id, "rejected"))
             dispatch = await self.gw.upstream.call_service(call, item.generation)
         except PolicyError as exc:
             self.deny(str(exc))
@@ -530,11 +548,8 @@ class Session:
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
-            for state in upstream.correlated_states(entity_id, dispatch):
-                # Judge the state HA reported with this observation, not whatever is cached now.
-                states = {k: v for k, v in upstream.states.items() if k != entity_id}
-                if state is not None:
-                    states[entity_id] = state
+            for states in upstream.correlated_states(entity_id, dispatch):
+                # Judge the states HA held at this observation, never a mix with the cache now.
                 if item.action.confirm(item.args, feature.value(states)):
                     return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()

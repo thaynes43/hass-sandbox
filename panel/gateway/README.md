@@ -111,13 +111,18 @@ limit in characters and in UTF-8 bytes, up to 4096.
   8. The snapshot came from the current HA connection (upstream generation).
   9. The view's scope is initialised: the snapshot was sent `available:true`
      and HA has sent the first event for every entity the view reads.
+  10. The feature is in the display's current model and HA reports a usable
+     state for the action's target: an entity HA never reported, removed, or
+     reports `unavailable` or `unknown` is not controllable. Once HA reports it
+     again, a diff shows it and commands are accepted.
 
-  Failing checks 1–6 or 8 returns `rejected`; HA being down or check 9 returns `error`. In both
+  Failing checks 1–6, 8 or 10 returns `rejected`; HA being down or check 9 returns `error`. In both
   cases no service is called. A command that passes is queued (at most 8 per
   session) and dispatched one at a time. At dispatch the gateway checks the
-  epoch, the profile, HA availability, the upstream generation and the view's
-  scope again, and the upstream refuses a call bound to an earlier generation,
-  or to an entity whose first event it has not received, before sending it. This is how a command delayed
+  epoch, the profile, HA availability, the upstream generation, the view's
+  scope and the target again, and the upstream refuses a call bound to an earlier generation,
+  to an entity whose first event it has not received, or to a target HA has not
+  reported or reports unavailable, before sending it. This is how a command delayed
   behind an in-flight one becomes `rejected` after navigation. The fixed target
   is resolved server-side. The upstream refuses any `(domain, service, entity)`
   outside the declared set before sending anything.
@@ -125,9 +130,11 @@ limit in characters and in UTF-8 bytes, up to 4096.
   within 3 s and on the same HA connection, a state event for the target
   entity received after the call was sent (it may arrive before the ACK). When
   the call's result carries an HA context, only an event with that context
-  counts. The state HA reported with that event must then match the action's
-  confirmation rule; it is never combined with a later value from another
-  actor. Without a context, any event after the call counts, each judged on its
+  counts. The states HA held once that event was applied, the target exactly as
+  reported, must then match the action's confirmation rule. Each event stores
+  one consistent copy of the allowlisted states, so a rule that reads several
+  entities is never judged on a mix of that event and later values from
+  another actor, of the target or of any other entity. Without a context, any event after the call counts, each judged on its
   own reported state. Each entity keeps its last 8 events, so a correlated event
   pushed out by later traffic does not confirm. The ACK alone, the cached state,
   or a change made by another context never confirms, so a no-op command (lamp already on, `on:true`) ends in
@@ -141,9 +148,16 @@ limit in characters and in UTF-8 bytes, up to 4096.
   exceeding that closes with `4429`.
 - **Subscription scope.** The upstream subscribes only the entities of the
   views that connected displays have open and are authorised for. The scope
-  moves with `hello`/`view` (`unsubscribe_events`, then `subscribe_entities`
-  with the explicit list) before the snapshot is sent, and is released when a
-  display disconnects. An empty scope sends no subscription at all, since HA
+  moves with `hello`/`view` before the snapshot is sent, and is released when a
+  display disconnects. It moves make before break: `subscribe_entities` with the
+  explicit new list first, while the current subscription keeps serving; the
+  first `a` event of the new one replaces the cache in one step, and only then is
+  the old one dropped with `unsubscribe_events`. A view whose entities are in
+  both scopes, such as another display's open view, stays initialised and
+  controllable throughout. A view is ready only once its own entities are
+  subscribed and initialised, and if a ready view's scope ever stops being
+  initialised while HA is available, its display gets a fresh
+  `available:false` snapshot and no diffs until a ready snapshot follows. An empty scope sends no subscription at all, since HA
   reads a missing or empty list as every entity. No display open, or only
   views with no entities (`rooms`), means no subscription.
 - **Heartbeat.** The gateway sends a probe every 5 s, and immediately on any

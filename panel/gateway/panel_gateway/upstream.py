@@ -8,7 +8,7 @@ import json
 import logging
 import random
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -22,6 +22,7 @@ log = logging.getLogger("panel_gateway.upstream")
 _MAX_STATE_LEN = 255
 _MAX_CONTEXT_LEN = 64
 _OBSERVATIONS_PER_ENTITY = 8
+_NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
 
 
 class UpstreamError(Exception):
@@ -85,7 +86,8 @@ class Upstream:
         self._conn: Connection | None = None
         self._next_id = 1
         self._sub_id: int | None = None
-        self._sub_ready: asyncio.Future[None] | None = None
+        # A subscription being made before the current one is dropped: (id, scope, first event).
+        self._next_sub: tuple[int, frozenset[str], asyncio.Future[None]] | None = None
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._task: asyncio.Task[None] | None = None
         # Subscription scope: what active views need now, and what HA was last asked for.
@@ -95,8 +97,9 @@ class Upstream:
         # Each ready upstream connection is a new generation; state and commands are bound to it.
         self.generation = 0
         self._obs_seq = 0
-        # Per entity, the last few observations: (sequence, HA context, state HA reported with it).
-        self._observations: dict[str, deque[tuple[int, str | None, str | None]]] = {}
+        # Per entity, the last few observations: (sequence, HA context, the states HA held once
+        # that observation's event was applied, the target as reported, absent if unusable).
+        self._observations: dict[str, deque[tuple[int, str | None, Mapping[str, str]]]] = {}
 
     def add_listener(self, listener: UpstreamListener) -> None:
         self._listeners.add(listener)
@@ -138,6 +141,8 @@ class Upstream:
             raise UpstreamError("stale_generation")
         if call.entity_id not in self.subscribed:
             raise UpstreamError("scope_not_ready")  # HA has not sent the target's first event yet
+        if not self.controllable(call.entity_id):
+            raise UpstreamError("target_unavailable")  # HA has not reported it, or reports it unavailable
         msg = {
             "type": "call_service",
             "domain": call.domain,
@@ -159,20 +164,28 @@ class Upstream:
         """
         return self.available and self._conn is not None and entities <= self.subscribed
 
-    def correlated_states(self, entity_id: str, dispatch: Dispatch) -> list[str | None]:
-        """States HA reported for ``entity_id`` with observations correlated to ``dispatch``.
+    def controllable(self, entity_id: str) -> bool:
+        """HA has initialised ``entity_id`` on this connection and reports a usable state for it."""
+        return self.scope_ready(frozenset({entity_id})) and self.states.get(entity_id) not in (
+            None,
+            *_NOT_CONTROLLABLE,
+        )
+
+    def correlated_states(self, entity_id: str, dispatch: Dispatch) -> list[Mapping[str, str]]:
+        """The states HA held at each observation of ``entity_id`` correlated to ``dispatch``.
 
         An observation counts when it arrived after the call was sent, on the same
         connection, and, when HA returned a context for the call, carries that context.
-        Each entry is the state recorded with that observation, never the current
-        cache, so a later change by another actor cannot lend a match to the command.
-        ``None`` means the observation carried no usable state.
+        Each entry is the whole state map recorded with that observation, never the
+        current cache, so a later change by another actor, to the target or to any
+        other entity a confirmation rule reads, cannot lend a match to the command.
+        The target is absent when the observation carried no usable state.
         """
         if dispatch.generation != self.generation or not self.available:
             return []
         return [
-            state
-            for seq, context, state in self._observations.get(entity_id, ())
+            states
+            for seq, context, states in self._observations.get(entity_id, ())
             if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id)
         ]
 
@@ -259,29 +272,22 @@ class Upstream:
                 return
 
     async def _sync_scope(self, conn: Connection) -> None:
-        """Move the live subscription to the desired scope. Serialised; runs with the reader."""
+        """Move the live subscription to the desired scope. Serialised; runs with the reader.
+
+        Make before break: the current subscription keeps serving, and its scope stays
+        initialised, until HA sends the new subscription's first event. The reader then
+        switches to the new subscription in one step, and the old one is dropped, so a
+        view that is in both scopes never loses readiness when another view moves.
+        """
         async with self._scope_lock:
             scope = self.desired
             if scope == self.subscribed or conn is not self._conn:
                 return
             old = self._sub_id
-            self._sub_id = None  # events for the old subscription are ignored from here on
-            self.subscribed = frozenset()
-            if old is not None:
-                reply = await self._request(
-                    conn,
-                    {"type": "unsubscribe_events", "subscription": old},
-                    self._limits.service_timeout,
-                )
-                if reply.get("success") is not True:
-                    raise UpstreamError("unsubscribe")
-            for eid in [e for e in self.states if e not in scope]:
-                del self.states[eid]
             if scope:
                 ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-                self._sub_ready = ready
                 sub_id = self._id()
-                self._sub_id = sub_id
+                self._next_sub = (sub_id, scope, ready)
                 try:
                     reply = await self._request(
                         conn,
@@ -295,8 +301,19 @@ class Upstream:
                 except TimeoutError:
                     raise UpstreamError("subscribe_timeout") from None
                 finally:
-                    self._sub_ready = None
-                self.subscribed = scope
+                    self._next_sub = None
+            else:
+                self._sub_id = None  # events for the old subscription are ignored from here on
+                self.subscribed = frozenset()
+                self.states.clear()
+            if old is not None:
+                reply = await self._request(
+                    conn,
+                    {"type": "unsubscribe_events", "subscription": old},
+                    self._limits.service_timeout,
+                )
+                if reply.get("success") is not True:
+                    raise UpstreamError("unsubscribe")
             self._notify()
 
     def _notify(self) -> None:
@@ -361,13 +378,20 @@ class Upstream:
             msg = await self._recv(conn)
             mid = msg.get("id")
             kind = msg.get("type")
-            if kind == "event" and mid is not None and mid == self._sub_id and isinstance(msg.get("event"), dict):
-                ready = self._sub_ready
-                if ready is not None and not ready.done():
-                    self._replace(msg["event"])  # the first event is the fresh authoritative state
-                    ready.set_result(None)
-                else:
+            nxt = self._next_sub
+            if kind == "event" and isinstance(msg.get("event"), dict) and mid is not None:
+                if nxt is not None and mid == nxt[0] and not nxt[2].done():
+                    if not isinstance(msg["event"].get("a"), dict):
+                        continue  # not its first event; the current subscription still serves
+                    # The new subscription's first event is the fresh authoritative state:
+                    # switch to it in one step; the old subscription is ignored from here on.
+                    self._sub_id, self.subscribed = nxt[0], nxt[1]
+                    self._replace(msg["event"])
+                    nxt[2].set_result(None)
+                elif mid == self._sub_id:
                     self._apply(msg["event"])
+                else:
+                    continue
                 self._notify()
             elif kind in ("result", "pong") and isinstance(mid, int) and mid in self._pending:
                 fut = self._pending[mid]
@@ -387,11 +411,12 @@ class Upstream:
 
     def _apply(self, event: dict[str, Any]) -> None:
         scope = self.subscribed | self.desired
+        seen: list[tuple[str, object, str | None]] = []
         added = event.get("a")
         if isinstance(added, dict):
             for eid, data in added.items():
                 if eid in scope and eid in self.entity_ids and isinstance(data, dict):
-                    self._observe(eid, data.get("c"), self._store(eid, data.get("s")))
+                    seen.append((eid, data.get("c"), self._store(eid, data.get("s"))))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
@@ -399,17 +424,33 @@ class Upstream:
                 if eid in scope and eid in self.entity_ids and isinstance(plus, dict):
                     # An attribute-only change leaves the state as it was when HA reported it.
                     state = self._store(eid, plus.get("s")) if "s" in plus else self.states.get(eid)
-                    self._observe(eid, plus.get("c"), state)
+                    seen.append((eid, plus.get("c"), state))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
+        if seen:
+            self._observe(seen)
 
-    def _observe(self, eid: str, context: object, state: str | None) -> None:
-        self._obs_seq += 1
-        ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
-        ring.append((self._obs_seq, _context_id(context), state))
+    def _observe(self, seen: list[tuple[str, object, str | None]]) -> None:
+        """Record each observation with one consistent copy of the states after its event.
+
+        Storage stays bounded: each entity keeps its last few observations, and each
+        copy holds at most the allowlisted entities.
+        """
+        after = dict(self.states)
+        for eid, context, state in seen:
+            states: Mapping[str, str] = after
+            if after.get(eid) != state:  # the target exactly as this observation reported it
+                own = dict(after)
+                own.pop(eid, None)
+                if state is not None:
+                    own[eid] = state
+                states = own
+            self._obs_seq += 1
+            ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
+            ring.append((self._obs_seq, _context_id(context), states))
 
     def _store(self, eid: str, state: object) -> str | None:
         """Cache a valid reported state and return it; an invalid one is ignored (``None``)."""
