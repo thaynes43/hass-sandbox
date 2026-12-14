@@ -253,7 +253,16 @@ class Upstream:
             *_NOT_CONTROLLABLE,
         )
 
-    def correlated_states(self, entity_id: str, dispatch: Dispatch) -> list[Mapping[str, str]]:
+    def target_state(self, entity_id: str) -> str | None:
+        """The latest raw state HA reported for a controllable ``entity_id``, else ``None``.
+
+        Reads only the scoped cache, so it reveals nothing ``controllable`` does not gate.
+        """
+        return self.states.get(entity_id) if self.controllable(entity_id) else None
+
+    def correlated_states(
+        self, entity_id: str, dispatch: Dispatch, require_context: bool = False
+    ) -> list[Mapping[str, str]]:
         """The states HA held at each observation of ``entity_id`` correlated to ``dispatch``.
 
         An observation counts when it arrived after the call was sent, on the same
@@ -262,8 +271,16 @@ class Upstream:
         current cache, so a later change by another actor, to the target or to any
         other entity a confirmation rule reads, cannot lend a match to the command.
         The target is absent when the observation carried no usable state.
+        With ``require_context`` a call HA returned no usable context for has none.
         """
         if dispatch.generation != self.generation or not self.available:
+            return []
+        # A repeated placeholder made of whitespace or control characters is not correlation.
+        if require_context and (
+            not dispatch.context_id
+            or not dispatch.context_id.isprintable()
+            or any(c.isspace() for c in dispatch.context_id)
+        ):
             return []
         return [
             states

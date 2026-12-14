@@ -14,6 +14,10 @@ ArgKind = Literal["bool"]
 Model = dict[str, Any]
 AttributeValue = str | int | float | bool
 Attributes = Mapping[str, Mapping[str, object]]
+Eligible = Callable[[Mapping[str, Any], str], bool]
+
+# Raw HA states that are never a usable target, whatever an eligibility rule says.
+_NO_USABLE_STATE = frozenset({"", "unavailable", "unknown"})
 
 
 class PolicyError(Exception):
@@ -35,6 +39,28 @@ class ActionSpec:
     resolve: Callable[[Mapping[str, Any]], ServiceCall]
     confirm: Callable[[Mapping[str, Any], Any], bool]
     allowed_calls: frozenset[ServiceCall]
+    # Opt-in guards; the defaults keep the legacy checks. ``eligible`` judges the validated
+    # args against the target's latest raw HA state, at intake and again just before
+    # dispatch. ``require_context`` confirms only on an observation that carries the
+    # non-empty, well-formed context HA returned for the call: no contextless fallback.
+    eligible: Eligible | None = None
+    require_context: bool = False
+
+    def permits(self, args: Mapping[str, Any], state: str | None) -> bool:
+        """Whether ``eligible`` allows the call on the target's raw ``state`` (``None``: unknown).
+
+        Without a rule this is always True. With one, a missing, empty, ``unavailable``
+        or ``unknown`` state is refused before the rule runs, and a rule that raises or
+        returns anything but ``True`` refuses too.
+        """
+        if self.eligible is None:
+            return True
+        if state is None or state in _NO_USABLE_STATE:
+            return False
+        try:
+            return self.eligible(args, state) is True
+        except Exception:  # noqa: BLE001 - a broken rule refuses; it never dispatches
+            return False
 
     def validate_args(self, args: object) -> Mapping[str, Any]:
         if not isinstance(args, dict) or set(args) != set(self.args):
