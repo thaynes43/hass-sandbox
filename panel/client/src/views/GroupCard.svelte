@@ -3,6 +3,7 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
+  import { movieGlance } from '../core/movie-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import TimerGlance from './TimerGlance.svelte'
@@ -35,6 +36,8 @@
   const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
     ? planGlance(entries, place, $now) : null)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
+  // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
+  const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room) : null)
   /** The parts of the scrolling rows this card reads. */
   interface Scroller {
     scrollHeight: number
@@ -121,6 +124,13 @@
         {/if}
       </span>
     {/if}
+  {:else if movies}
+    <span data-testid="movie-glance">
+      <span class="reading muted">{movies.label}</span>
+      {#each movies.titles as title, at (at)}
+        <span class="reading"><span class="grow ell">{title}</span></span>
+      {/each}
+    </span>
   {:else}
   {#if plan.lead}
     {@const reading = describe(plan.lead.entry, $now)}

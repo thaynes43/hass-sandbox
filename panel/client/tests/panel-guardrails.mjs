@@ -362,12 +362,15 @@ function inspectTimers(scripts, components, report) {
         timerFiles.add(file)
         const knownTimeout = callee === 'setTimeout'
         if (knownTimeout && file === RUNTIME && name === 'tick' && callback?.getText() === 'tick') {
-          exception(file, 'minute-aligned clock')
+          exception(file, 'aligned display clock')
           const step = variable(owner.body, 'step')
-          if (delayText !== 'step-(time%step)+20' || !step || !ts.isConditionalExpression(step) ||
-              step.condition.getText() !== 'everySecond' ||
-              !(numeric(step.whenTrue) >= 1000 && numeric(step.whenFalse) >= 60_000)) {
-            complain(file, 'clock must align to its minute or active countdown boundary')
+          const idle = step && ts.isConditionalExpression(step) && step.whenFalse
+          const movieMs = numeric(variable(scripts.get('src/core/movie-view.ts'), 'GLANCE_MS'))
+          if (delayText !== 'step-(time%step)+20' || !idle || !ts.isConditionalExpression(idle) ||
+              step.condition.getText() !== 'everySecond' || numeric(step.whenTrue) !== 1000 ||
+              idle.condition.getText() !== 'rotating' || idle.whenTrue.getText() !== 'GLANCE_MS' ||
+              movieMs !== 15_000 || numeric(idle.whenFalse) !== 60_000) {
+            complain(file, 'clock must align to the minute, movie shelf or active countdown boundary')
           }
         } else if (knownTimeout && file === SESSION && name === 'scheduleRetry' && delayText === 'delay' &&
             callback && compact(callback.getText()) === '()=>{this.retryTimer=nullthis.connectNow()}') {
@@ -412,7 +415,7 @@ function inspectTimers(scripts, components, report) {
       }
     })
   }
-  for (const key of ['minute-aligned clock', 'reconnect backoff', 'version scheduling adapter']) {
+  for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')

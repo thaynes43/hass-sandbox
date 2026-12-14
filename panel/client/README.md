@@ -117,8 +117,12 @@ priorities keep their original order. The count includes every entry in detail.
 only, plus the local clock for times. `state: null`, `unavailable` and
 `unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
 "Closed" or "Clear". An attribute that was not sent is not shown. A running
-timer counts down from the `finishes_at` the gateway sent; the clock then moves
-once a second, and otherwise once a minute. A changed heartbeat also
+timer counts down from the `finishes_at` the gateway sent. The shared clock
+ticks every second during a countdown. Otherwise it ticks every 15 seconds
+when the Home preview can cycle through at least two populated shelves
+and once a minute elsewhere. The Movies card
+cycles through populated shelves in category order, showing up to three
+titles as space allows. Tap the card to browse all four shelves. A changed heartbeat also
 refreshes the clock. Health reads the helper in the display's local time
 zone, which must match Home Assistant. The first clock update more than
 180 seconds after a heartbeat marks it stale. The detail shows the reported
@@ -401,7 +405,7 @@ stylesheet assets, and the grid and overflow declarations that constrain the
 three Home lanes. The R12 check inspects client styles for blur, backdrop
 filters and layout-changing transitions or keyframes. It classifies direct scheduling
 calls and checks the live timer defaults. Clock alignment can schedule a
-short wait to the next minute or active countdown boundary. Reconnect backoff
+short wait to the next minute, movie shelf or countdown boundary. Reconnect backoff
 and version reload deadlines have separate, identified scheduling paths.
 
 The test prints the Home templates, elements and slot sites, style files and
