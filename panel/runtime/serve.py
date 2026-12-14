@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
 import os
 import re
@@ -20,7 +18,6 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
-from panel.runtime.activation import STYLE, render_activation
 from panel_gateway.config import (
     ConfigError,
     DisplayIdentity,
@@ -32,6 +29,7 @@ from panel_gateway.policy import PolicyError
 from panel_gateway.transport import WebSocketsTransport
 from starlette.requests import ClientDisconnect
 
+from panel.runtime.activation import STYLE_CSP_SOURCE, render_activation
 from panel.runtime.pairing import SESSION_SECONDS, Pairing
 
 _DISPLAY_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
@@ -40,7 +38,6 @@ _HTTPS_ORIGIN = re.compile(r"https://[a-z0-9][a-z0-9.-]*(?::[1-9][0-9]{0,4})?")
 _ASSET = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|jpe?g|webp|avif|svg)")
 _TOKEN_FORM = re.compile(rb"token=([A-Za-z0-9_-]{43})")
 _CODE_FORM = re.compile(rb"code=([0-9]{6})")
-_STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 _TOKEN_FORM_BYTES = len(b"token=") + 43
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _IMMUTABLE = {**_NO_STORE, "Cache-Control": "public, max-age=31536000, immutable"}
@@ -48,7 +45,7 @@ _ACTIVATION_HEADERS = {
     **_NO_STORE,
     "Content-Security-Policy": (
         "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; "
-        f"style-src 'sha256-{_STYLE_HASH}'"
+        f"style-src {STYLE_CSP_SOURCE}"
     ),
     # A no-referrer form submits Origin: null in Chromium. Keep same-origin validation.
     "Referrer-Policy": "same-origin",

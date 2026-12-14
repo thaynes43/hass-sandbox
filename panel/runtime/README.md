@@ -61,3 +61,27 @@ npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 80 nice -n 19 node panel/runtime/tests/connected.cjs
 ```
+
+## Pair a wall display
+
+On a trusted computer, open /activate. Use **Computer setup** once to sign
+in with the provisioned manager token. Reopen /activate and choose **Create
+code**. On the wall display open the panel root, enter the six digits
+(including any initial zeros) and tap **Pair display**. Repeat with a new
+code for each display. The manager token stays on the computer. A paired
+browser cannot create codes.
+
+To enable this option set PANEL_PAIRING_MANAGER to one existing display ID
+and inject PANEL_PAIRING_KEY as a separate 32-byte random key encoded as
+64 lowercase hex characters. Omit both to keep direct activation only.
+Use one worker and one replica. Only the latest code is active. It expires
+after five minutes, five failed guesses, successful redemption or process
+restart. Codes and credentials stay out of URLs. Keep the pairing key
+outside the client, logs, and plaintext configuration.
+
+Each successful pairing issues a distinct signed read-only cookie for one
+year. Restarting with the same key and manager preserves paired sessions.
+Rotating either the signing key or the manager token and restarting revokes
+all delegated sessions. Disabling pairing also invalidates those sessions.
+Individual server-side revocation of paired sessions is unavailable in this
+pilot. Clear the site's browser data to forget a session on one device.
