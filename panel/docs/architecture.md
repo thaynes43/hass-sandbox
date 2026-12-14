@@ -144,8 +144,12 @@ deadlines after an HA restart and a network drop without a browser event.
   identity, policy, view, target, action or arguments deny the affected read or
   write. Check current policy and connection state at dispatch. No arbitrary
   entity subscriptions, service calls or events. Log sanitized denial reasons.
-  Keep the dedicated non-admin HA credential server-side, separate from the
-  panel's own identity. Keep credentials out of client assets, URLs and logs.
+  Keep the HA credential server-side and separate from the display identity.
+  Keep credentials out of client assets, URLs and logs. On 13 December 2026
+  Tom authorized the read-only pilot to reuse the existing AppDaemon HA
+  credential and approved private LAN deployment (OP1029 notes 12162 and
+  12164). Rotation affects both consumers. These decisions leave live
+  actions and display changes outside the pilot deployment.
 - **Separate approvals.** OP1013 Q03 covers the exact live action allowlist,
   Q04 deployment, and Q05 the HA identity. Each needs Tom's separate approval.
   Q06 separately covers the approved device and window for a probe or Web

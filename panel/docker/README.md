@@ -1,8 +1,8 @@
 # Panel runtime image
 
 `Dockerfile` builds the connected Panel runtime (`panel/runtime/serve.py` with
-the gateway) and the built Svelte client into one image. Under OP1029 Part A, CI
-builds and tests it locally. Publication remains disabled.
+the gateway) and the built Svelte client into one image. Pull requests build and test locally on the runner. A push to main
+publishes the same image that passed the isolated smoke test in that run.
 
 ## Build
 
@@ -52,7 +52,7 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges \
 ## CI
 
 `.github/workflows/panel-image.yml` runs on pull requests and pushes to `main`
-that touch `panel/**` or the workflow. It reads `contents` only, tags the local
+that touch `panel/**` or the workflow. The pull request job reads `contents` only. Each job tags the local
 image from `panel/VERSION` and runs `smoke.sh`. The checks cover these cases.
 
 - The container runs as UID 65532 with a read-only root and no external
@@ -67,8 +67,11 @@ image from `panel/VERSION` and runs `smoke.sh`. The checks cover these cases.
   the display socket and that health recovers.
 - The log check rejects test credentials and tracebacks.
 
-## Boundaries
+## Release
 
-The workflow has no registry login or push step. Tests use no browser, real
-Home Assistant instance, device or LAN connection. Publishing, deployment and
-live identities remain under OP1029 Part B.
+Only the main push job receives package write access. After the isolated
+test passes it publishes `ghcr.io/thaynes43/panel-runtime` with a tag formed
+from `panel/VERSION`, a hyphen and the full commit SHA. Copy the reference
+including the digest from the job summary into the private service release.
+A rollback uses the prior verified digest. No credentials or household
+configuration belong in the image.
