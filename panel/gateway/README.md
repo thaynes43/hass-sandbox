@@ -116,7 +116,10 @@ limit in characters and in UTF-8 bytes, up to 4096.
   10. The feature is in the display's current model and HA reports a usable
      state for the action's target: an entity HA never reported, removed, or
      reports `unavailable` or `unknown` is not controllable. Once HA reports it
-     again, a diff shows it and commands are accepted.
+     again, a diff shows it. An action with an `eligible` rule must also permit
+     the latest target state for these arguments. The gateway checks this at
+     intake and again just before dispatch. A rule that raises or returns
+     anything other than `True` causes rejection without a service call.
 
   Failing checks 1–6, 8 or 10 returns `rejected`; HA being down or check 9 returns `error`. In both
   cases no service is called. A command that passes is queued (at most 8 per
@@ -136,11 +139,13 @@ limit in characters and in UTF-8 bytes, up to 4096.
   reported, must then match the action's confirmation rule. Each event stores
   one consistent copy of the allowlisted states, so a rule that reads several
   entities is never judged on a mix of that event and later values from
-  another actor, of the target or of any other entity. Without a context, any event after the call counts, each judged on its
-  own reported state. Each entity keeps its last 8 events, so a correlated event
-  pushed out by later traffic does not confirm. The ACK alone, the cached state,
-  or a change made by another context never confirms, so a no-op command (lamp already on, `on:true`) ends in
-  `error`. An HA failure or a lost connection during
+  another actor, of the target or of any other entity.
+  For actions with `require_context=True`, a missing context or an ID containing
+  whitespace or control characters cannot confirm. The default allows any
+  post-dispatch target event to supply evidence when the ACK lacks a usable
+  context. Each entity keeps its last eight events. The ACK and cached state
+  alone cannot confirm. A matching event shows the state reported by HA and
+  cannot establish physical movement. An HA failure or a lost connection during
   dispatch is `error`. Commands are dropped on disconnect and never replayed.
 - **Command errors versus protocol errors.** A malformed command with a valid
   `requestId` is answered with `rejected`, and the session stays open. Any
@@ -232,8 +237,22 @@ carry a fixed reason only; the binding and state values never reach a log.
 
 Each model value is `{label, group, kind, state, attributes}`. Every declared item
 stays in the model: a missing, `unavailable` or `unknown` entity has `state:null`
-and `attributes:{}`. Attributes are only the item's bound keys with bounded scalar
+and `attributes:{}`. An explicit unknown report in climate, garage or locks
+adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
+binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
+Older bindings continue to show their existing readings until updated.
+Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
+
+The Home countdown publisher can additionally supply up to 32 visible
+`countdowns` with title, remaining text, local target time and an active flag.
+The display receives no record IDs, artwork, prompts or raw source objects.
+
+For Home Movies, only the media dashboard status publisher supplies listings.
+An `ok` or `partial` report can add `movieRows` with category, title, optional
+year and runtime in minutes. Four known categories provide up to twenty visible
+titles each. Filtering precedes caching. Hidden records, posters and raw metadata
+stay out of the model. Errors remove all listings.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`

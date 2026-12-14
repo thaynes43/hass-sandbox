@@ -10,7 +10,8 @@ ZONE = ZoneInfo("America/New_York")
 def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
-    replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown"}
+    replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown",
+                "garage", "locks", "climate", "movies", "music"}
     home[:] = [item for item in home if item["group"] not in replaced]
 
     def add(key, entity, group, state, attrs, fields=()):
@@ -20,6 +21,24 @@ def install_week(views, records):
         })
 
     add("outside", "weather.test_outside", "weather", "cloudy", {"temperature": 53}, ("temperature",))
+    add("speaker", "media_player.test_speaker", "music", "playing", {
+        "media_title": "Paper Sails", "media_artist": "Test Artist", "volume_level": 0.25,
+    }, ("media_title", "media_artist", "volume_level"))
+    room_player = "media_player.test_room"
+    records[room_player] = {"s": "playing", "a": {"media_title": "The Tide", "volume_level": 1}}
+    views["rooms/kitchen-dining"].append({
+        "entity": room_player, "id": "room_player", "label": "Kitchen speaker", "group": "media",
+        "attributes": ["media_title", "volume_level"],
+    })
+    add("catalog", "sensor.media_dashboard_status", "movies", "ok", {
+        "categories": {
+            "in_theaters": [{"title": "Paper Birds", "year": 2026, "runtime_min": 94, "poster": "NeverShow"}],
+            "plex_movies": [{"title": "Blue Friday"}, {"title": "NeverShow", "hidden": True}],
+            "plex_shows": [{"title": "A small world"}],
+            "coming_soon": [{"title": "The Jetty"}, {"title": "NeverShow", "private": True}],
+        },
+        "hidden_eligible": {"in_theaters": [{"title": "NeverShow"}]},
+    })
     add("bulletin", "sensor.test_notices", "notifications", "3", {
         "active_index": 0,
         "notifications": [
@@ -28,8 +47,28 @@ def install_week(views, records):
             {"text": "Pool reopening"}, {"text": "Delivery expected"},
         ],
     })
-    add("next", "sensor.test_countdown", "countdown", "1", {
-        "active_countdown": {"title": "Day trip", "countdown_text": "2D"},
+    add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))
+    add("right", "cover.test_right", "garage", "closed", {})
+    add("ambiguous", "cover.test_other", "garage", "Closed", {})
+    for n, state in enumerate(("locked", "unlocked", "jammed", "unavailable", "unknown"), 1):
+        add(f"lock_{n}", f"lock.test_lock_{n}", "locks", state, {})
+    for n, state in enumerate(("heat", "off"), 1):
+        add(f"zone_{n}", f"climate.test_zone_{n}", "climate", state, {
+            "temperature": 70, "current_temperature": 65 + n,
+            "current_humidity": 38, "hvac_action": "heating" if n == 1 else "off",
+        }, ("temperature", "current_temperature", "hvac_action", "current_humidity"))
+    add("dual", "climate.test_range", "climate", "heat_cool", {
+        "target_temp_low": 64, "target_temp_high": 74,
+    }, ("target_temp_low", "target_temp_high"))
+    add("window", "binary_sensor.test_window", "climate", "off", {"device_class": "window"}, ("device_class",))
+    trip = {"title": "Day trip", "countdown_text": "2D", "prompt": "NeverShow", "target_datetime": "2027-01-02T09:15"}
+    add("next", "sensor.test_countdown", "countdown", "2D", {
+        "active_countdown": trip,
+        "countdowns": [
+            {"title": "NeverShow", "countdown_text": "1D", "hidden": True},
+            trip, {"title": "Birthday", "countdown_text": "NOW"},
+            {"title": "NeverShow", "countdown_text": ""},
+        ],
     })
     for n, name in enumerate(("Bread", "Pasta", "Tea"), 1):
         add(f"cook_{n}", f"timer.kitchen_timer_{n}", "timers", "idle", {"remaining": "0:05:00"}, ("remaining",))

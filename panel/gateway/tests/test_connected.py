@@ -147,6 +147,38 @@ def test_unavailable_or_unknown_is_null_with_no_attributes(state: str) -> None:
     assert model["item_010"]["state"] is None and model["item_010"]["attributes"] == {}
 
 
+def test_unknown_is_distinct_from_missing_without_reusing_attributes() -> None:
+    data = binding()
+    key = "climate.test_room"
+    data["views"]["home"] = [_item("zone", key, "climate", ["target_temp_low", "target_temp_high"])]
+    policy = load_policy(data)
+    attrs = {key: {"target_temp_low": 65, "target_temp_high": 72, "temperature": 100}}
+    assert project_view(policy, "home", {key: "heat_cool"}, attrs)["zone"]["attributes"] == {
+        "target_temp_low": 65, "target_temp_high": 72,
+    }
+    for states in ({}, {key: "unavailable"}, {key: "unknown"}):
+        item = project_view(policy, "home", states, attrs)["zone"]
+        assert item["state"] is None and item["attributes"] == {}
+        assert item.get("unknown", False) is (states.get(key) == "unknown")
+
+
+def test_speaker_unknown_and_unavailable_drop_track_and_volume() -> None:
+    data = binding()
+    key = "media_player.test_speaker"
+    data["views"]["home"] = [_item("speaker", key, "music", ["media_title", "volume_level"])]
+    policy = load_policy(data)
+    attrs = {key: {"media_title": "Paper Sails", "volume_level": 0.25}}
+    assert project_view(policy, "home", {key: "paused"}, attrs)["speaker"]["attributes"] == attrs[key]
+    assert project_view(policy, "home", {key: "idle"}, attrs)["speaker"]["attributes"] == {"volume_level": 0.25}
+    for level in (-1, True, "quiet", 1.2):
+        bad = {key: {"volume_level": level}}
+        assert not project_view(policy, "home", {key: "playing"}, bad)["speaker"]["attributes"]
+    for state in ("unknown", "unavailable"):
+        item = project_view(policy, "home", {key: state}, attrs)["speaker"]
+        assert item["state"] is None and item["attributes"] == {}
+        assert item.get("unknown", False) is (state == "unknown")
+
+
 def test_unbounded_or_nested_attribute_values_are_dropped() -> None:
     policy = load_policy(binding())
     for bad in [float("nan"), float("inf"), 10**16, {"x": 1}, [1], None, "x" * 256]:
@@ -306,7 +338,8 @@ def test_timer_name_with_a_decimal_is_preserved() -> None:
 
 def test_module_constants_match_the_contract() -> None:
     assert len(connected.HOME_GROUPS) == 16 and len(connected.ROOM_GROUPS) == 9
-    assert len(connected.ATTRIBUTE_KEYS) == 19
+    assert len(connected.ATTRIBUTE_KEYS) == 21
+    assert {"target_temp_low", "target_temp_high"} <= connected.ATTRIBUTE_KEYS
 
 
 # --- gateway integration --------------------------------------------------------------
@@ -439,3 +472,41 @@ async def test_read_only_updates_do_not_retain_command_history() -> None:
         (delta,) = of_type(client.drain(), "diff")
         assert delta["changes"]["item_001"]["state"] == "21"
         assert not h.gateway.upstream._observations
+
+
+def test_only_the_home_movie_publisher_can_supply_sanitized_titles() -> None:
+    data = binding()
+    source = "sensor.media_dashboard_status"
+    other = "sensor.media_dashboard_detail"
+    data["views"]["home"] = [_item("catalog", source, "movies"), _item("more", other, "movies")]
+    policy = load_policy(data)
+    assert policy.entity_attributes[source] == {"categories"}
+    assert "categories" not in policy.entity_attributes.get(other, ())
+    attrs = {"categories": {"plex_movies": [
+        {"title": "Shown", "poster": "x" * 70000},
+        {"title": "Private", "private": True}, {"title": "Hidden", "hidden": True},
+    ]}, "hidden_eligible": {"plex_shows": [{"title": "Unlisted"}]}}
+    for state in ("ok", "partial", "error", "unavailable", "unknown", "idle"):
+        states = {source: state, other: "ok"}
+        raw = {source: attrs, other: attrs}
+        view = project_view(policy, "home", states, raw)
+        assert "movieRows" not in view["more"]
+        assert "movieRows" not in policy.project("home", states, raw)["catalog"]
+        if state in ("ok", "partial"):
+            assert view["catalog"]["movieCategories"] == ["plex_movies"]
+            assert view["catalog"]["movieRows"] == [
+                {"category": "plex_movies", "title": "Shown", "year": "", "runtime": ""},
+            ]
+        else:
+            assert "movieRows" not in view["catalog"]
+    assert not policy.allowed_calls
+
+
+def test_reported_empty_categories_differ_from_missing_or_malformed() -> None:
+    data = binding()
+    key = "sensor.media_dashboard_status"
+    data["views"]["home"] = [_item("catalog", key, "movies")]
+    attrs = {key: {"categories": {"plex_movies": [], "plex_shows": "error", "coming_soon": []}}}
+    item = project_view(load_policy(data), "home", {key: "ok"}, attrs)["catalog"]
+    assert item["movieRows"] == []
+    assert item["movieCategories"] == ["plex_movies", "coming_soon"]

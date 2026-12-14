@@ -23,7 +23,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
+from panel_gateway.movie_rows import MovieListing
 from panel_gateway.policy import (
     Attributes,
     AttributeValue,
@@ -81,6 +83,8 @@ ATTRIBUTE_KEYS = frozenset(
         "unit_of_measurement",
         "temperature",
         "current_temperature",
+        "target_temp_low",
+        "target_temp_high",
         "current_humidity",
         "humidity",
         "brightness",
@@ -108,6 +112,7 @@ _FEATURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # Home Assistant's own entity ID rule: lowercase domain and object ID, no leading,
 # trailing or doubled underscores.
 _ENTITY_ID = re.compile(r"^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$")
+_MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
@@ -142,6 +147,7 @@ class ConnectedFeature(FeatureSpec):
         state = states.get(self.entity)
         label = self.label
         days: list[dict[str, str]] = []
+        countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:
@@ -163,6 +169,14 @@ class ConnectedFeature(FeatureSpec):
                         value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
+            if self.kind == "media_player":
+                # Some stopped players still report the last track. Keep the card and detail consistent.
+                if state not in ("playing", "paused", "buffering"):
+                    attrs.pop("media_title", None)
+                    attrs.pop("media_artist", None)
+                level = attrs.get("volume_level")
+                if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0 <= level <= 1:
+                    attrs.pop("volume_level", None)
             if self.summary_source:
                 # School visibility and selection are existing HA inputs, never inferred from a name.
                 selected = states.get(self.selection) if self.selection else None
@@ -179,6 +193,8 @@ class ConnectedFeature(FeatureSpec):
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
                         days = schedule_week(reported, now=now, source_state=state, season=True)
+                    elif self.group == "countdown" and state != "idle":
+                        countdowns = countdown_rows(reported)
                     elif self.group == "notifications":
                         notices = notification_rows(reported)
                     text = summary(
@@ -192,8 +208,17 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
+        if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
+            result["unknown"] = True
+        if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
+            movies = (attributes or {}).get(self.entity, {}).get("categories")
+            if isinstance(movies, MovieListing):
+                result["movieRows"] = movies.rows
+                result["movieCategories"] = list(movies.reported)
         if days:
             result["schoolDays"] = days
+        if countdowns:
+            result["countdowns"] = countdowns
         if notices:
             result["notices"] = notices
         if self.timer_name is not None:
@@ -316,8 +341,13 @@ def load_policy(data: object) -> Policy:
                 season = seasons[0] if len(seasons) == 1 and feature.group in ("lunch", "schedule") else None
                 feature = replace(
                     feature, summary_source=True, selection=selection, season=season,
-                    attributes=feature.attributes | KEYS[feature.group] | ({"days", "cycle"} if feature.group == "schedule" else set()),
+                    attributes=feature.attributes | KEYS[feature.group] | (
+                        {"days", "cycle"} if feature.group == "schedule" else
+                        {"countdowns"} if feature.group == "countdown" else set()
+                    ),
                 )
+            if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
+                feature = replace(feature, attributes=feature.attributes | {"categories"})
             if feature.key in features:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature

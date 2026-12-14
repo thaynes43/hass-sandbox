@@ -48,6 +48,12 @@ export default defineConfig(({ mode }) => {
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
     plugins: [svelte(), versionFile(version)],
-    build: { target: 'chrome134' },
+    build: {
+      target: 'chrome134',
+      // Every chrome134 browser supports modulepreload natively, so the polyfill
+      // is dead code there. The preload helper, and its `vite:preloadError`
+      // event for lazy views, stay.
+      modulePreload: { polyfill: false },
+    },
   }
 })

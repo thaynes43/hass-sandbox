@@ -76,6 +76,11 @@ unavailable calendar is counted in a notice. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Open it to see high, low and precipitation chance.
   A missing daily feed leaves the ordinary reading in place.
+- Calendar matches each forecast to its date in the week view. A day without a
+  forecast keeps its usual date heading. Multiple sources retain their labels.
+- Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
+  and upcoming releases. Scroll each column independently. A partial feed retains only reported listings.
+  Artwork and playback are outside this view.
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live.
@@ -83,6 +88,14 @@ unavailable calendar is counted in a notice. All test events are made up.
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown when all matched timers report idle and silent.
   Incomplete groups retain ordinary readings.
+- Countdown follows the active family event and lists up to 32 published
+  countdowns. It uses the remaining time from AppDaemon and shows target
+  dates in New York time when available.
+- Garage and Locks count each reported state separately. An unrecognized
+  lock or cover state reads Unknown. Check each device before relying on it.
+- Climate groups readings by thermostat. It shows the current temperature,
+  mode, activity, humidity and the reported target or heat and cool range.
+  A missing reading stays unreported.
 - Lunch and Schedule use the seven New York dates starting today. Select a
   date for its published menu or classes. A stale or partial warning belongs
   to the readings from the affected source. Health shows the heartbeat age
@@ -104,8 +117,12 @@ priorities keep their original order. The count includes every entry in detail.
 only, plus the local clock for times. `state: null`, `unavailable` and
 `unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
 "Closed" or "Clear". An attribute that was not sent is not shown. A running
-timer counts down from the `finishes_at` the gateway sent; the clock then moves
-once a second, and otherwise once a minute. A changed heartbeat also
+timer counts down from the `finishes_at` the gateway sent. The shared clock
+ticks every second during a countdown. Otherwise it ticks every 15 seconds
+when the Home preview can cycle through at least two populated shelves
+and once a minute elsewhere. The Movies card
+cycles through populated shelves in category order, showing up to three
+titles as space allows. Tap the card to browse all four shelves. A changed heartbeat also
 refreshes the clock. Health reads the helper in the display's local time
 zone, which must match Home Assistant. The first clock update more than
 180 seconds after a heartbeat marks it stale. The detail shows the reported
@@ -388,7 +405,7 @@ stylesheet assets, and the grid and overflow declarations that constrain the
 three Home lanes. The R12 check inspects client styles for blur, backdrop
 filters and layout-changing transitions or keyframes. It classifies direct scheduling
 calls and checks the live timer defaults. Clock alignment can schedule a
-short wait to the next minute or active countdown boundary. Reconnect backoff
+short wait to the next minute, movie shelf or countdown boundary. Reconnect backoff
 and version reload deadlines have separate, identified scheduling paths.
 
 The test prints the Home templates, elements and slot sites, style files and

@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { GLANCE_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
@@ -70,13 +71,14 @@ export const session = new PanelSession({
 
 /** The entries of the last authoritative model, read once per model change. */
 export const view = writable<ViewData>(EMPTY_VIEW)
-/** The local clock. It moves once a minute, or once a second while a timer on screen is running. */
+/** The local clock. Use the fastest visible cadence for timers, movie categories and minute readings. */
 export const now = writable(Date.now())
 
 let pendingCount = 0
 let seenModel: unknown = null
 let seenViewId: string | null = null
 let everySecond = false
+let rotating = false
 let clockTimer: ReturnType<typeof setTimeout> | null = null
 const entryCache: EntryCache = new WeakMap()
 
@@ -84,7 +86,7 @@ function tick(): void {
   if (clockTimer !== null) clearTimeout(clockTimer)
   const time = Date.now()
   now.set(time)
-  const step = everySecond ? 1000 : 60_000
+  const step = everySecond ? 1000 : rotating ? GLANCE_MS : 60_000
   clockTimer = setTimeout(tick, step - (time % step) + 20)
 }
 
@@ -103,11 +105,6 @@ session.state.subscribe((state) => {
   view.set(next)
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied && detail.get() !== null) detail.set(null)
-  const counting = next.entries.some(isCountingDown)
-  if (counting !== everySecond) {
-    everySecond = counting
-    if (clockTimer !== null) tick()
-  }
 })
 
 export const version = new VersionWatcher({
@@ -133,6 +130,24 @@ export interface DetailTarget {
   key?: string
 }
 export const detail = writable<DetailTarget | null>(null)
+
+// Diagnostics can retain the Home model. Follow the visible route and sheets too.
+function updateClock(): void {
+  const next = view.get()
+  const counting = next.entries.some(isCountingDown)
+  const movies = route.get().kind === 'home' && !detail.get() && !themeOpen.get()
+    && populatedShelves(next.byGroup.movies ?? []).length > 1
+  if (counting !== everySecond || movies !== rotating) {
+    everySecond = counting
+    rotating = movies
+    if (clockTimer !== null) tick()
+  }
+}
+
+view.subscribe(updateClock)
+route.subscribe(updateClock)
+detail.subscribe(updateClock)
+themeOpen.subscribe(updateClock)
 
 // Arrange mode. Only the order of the movable Home groups changes, and it is
 // saved on every change. Undo steps back through this visit's changes.

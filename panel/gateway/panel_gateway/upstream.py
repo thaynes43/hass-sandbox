@@ -15,7 +15,9 @@ from typing import Any, Protocol
 
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
+from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
 from panel_gateway.forecast import Row, sanitize_daily
+from panel_gateway.movie_rows import listing
 from panel_gateway.policy import AttributeValue, PolicyError, ServiceCall
 from panel_gateway.transport import Connection, Transport
 
@@ -44,8 +46,19 @@ def attribute_value(value: object) -> AttributeValue | None:
 
 def upstream_value(key: str, raw: object) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
-    if key in {"active_countdown", "schools", "notifications", "today", "next", "days", "cycle"}:
+    if key == "categories":
+        # Cache only plain display rows. Large artwork fields never enter the view model.
+        return listing(raw)
+    if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
         if not isinstance(raw, (dict, list)):
+            return None
+        # Countdowns keep only the fields rows read, so unused metadata (image
+        # prompts, URLs) on any entry cannot push valid rows past the size bound.
+        if key == "countdowns":
+            raw = compact_countdowns(raw)
+        elif key == "active_countdown":
+            raw = compact_countdown(raw)
+        if raw is None:
             return None
         try:
             size = len(json.dumps(raw, allow_nan=False, separators=(",", ":")))
@@ -240,7 +253,16 @@ class Upstream:
             *_NOT_CONTROLLABLE,
         )
 
-    def correlated_states(self, entity_id: str, dispatch: Dispatch) -> list[Mapping[str, str]]:
+    def target_state(self, entity_id: str) -> str | None:
+        """The latest raw state HA reported for a controllable ``entity_id``, else ``None``.
+
+        Reads only the scoped cache, so it reveals nothing ``controllable`` does not gate.
+        """
+        return self.states.get(entity_id) if self.controllable(entity_id) else None
+
+    def correlated_states(
+        self, entity_id: str, dispatch: Dispatch, require_context: bool = False
+    ) -> list[Mapping[str, str]]:
         """The states HA held at each observation of ``entity_id`` correlated to ``dispatch``.
 
         An observation counts when it arrived after the call was sent, on the same
@@ -249,8 +271,16 @@ class Upstream:
         current cache, so a later change by another actor, to the target or to any
         other entity a confirmation rule reads, cannot lend a match to the command.
         The target is absent when the observation carried no usable state.
+        With ``require_context`` a call HA returned no usable context for has none.
         """
         if dispatch.generation != self.generation or not self.available:
+            return []
+        # A repeated placeholder made of whitespace or control characters is not correlation.
+        if require_context and (
+            not dispatch.context_id
+            or not dispatch.context_id.isprintable()
+            or any(c.isspace() for c in dispatch.context_id)
+        ):
             return []
         return [
             states

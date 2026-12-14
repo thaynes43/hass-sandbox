@@ -402,6 +402,26 @@ async function checkLan(display) {
   assert.deepEqual(faults, [])
 }
 
+// Hold the page's Date.now at `at` (null restores it) and make the panel clock read it once.
+// Only the panel's $now tick reads Date.now late; the session, telemetry and version
+// watcher captured the real function at start, so no network timer moves and nothing waits.
+async function setPanelTime(page, at) {
+  await page.evaluate((at) => {
+    window.realDateNow ??= Date.now
+    Date.now = at === null ? window.realDateNow : () => at
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, at)
+}
+
+// The Home Movies glance names one shelf (labels may be styled in capitals) and its first title only.
+async function glanceShows(page, label, title, others) {
+  await page.waitForFunction(([label, title, others]) => {
+    const text = document.querySelector('[data-testid="group-movies"] [data-testid="movie-glance"]')?.innerText ?? ''
+    return text.toLowerCase().includes(label.toLowerCase()) && text.includes(title) &&
+      others.every((other) => !text.includes(other))
+  }, [label, title, others])
+}
+
 // A separate session exercises the same production server, with synthetic
 // calendar HTTP responses and school/heartbeat changes over the HA socket.
 async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
@@ -411,9 +431,12 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
   assert.equal(await calendar.locator('[data-day]').count(), 4)
+  await id('forecast-days').waitFor()
   await calendar.getByText('Calendar', { exact: true }).tap()
   await id('agenda').waitFor()
   assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+  assert.equal(await id('agenda-weather').count(), 7)
+  assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
   assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
   await id('back').tap()
 
@@ -486,9 +509,157 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await text('Unavailable')
   await text('Delivery expected', false)
   await id('back').tap()
+  const status = async (key, value) => {
+    await page.locator(`[data-testid="detail-${key}"][data-status="${value}"]`).waitFor()
+  }
+  await id('group-music').tap()
+  await id('now-playing').waitFor()
+  await text('Paper Sails')
+  await text('Test Artist')
+  await text('25%')
+  await send('week next_track')
+  await text('Silver Clouds')
+  await text('Paper Sails', false)
+  await text('0%')
+  await send('week player_pause')
+  await text('Paused')
+  await text('Silver Clouds')
+  await send('week player_idle')
+  await text('Idle')
+  await text('Silver Clouds', false)
+  await text('Test Artist', false)
+  await send('week player_unknown')
+  await text('Unknown')
+  await text('0%', false)
+  await send('week player_lost')
+  await text('Unavailable')
+  await text('Unknown', false)
+  await id('back').tap()
+  await id('group-music').waitFor()
+
+  await id('nav-kitchen-dining').tap()
+  await id('entry-room_player').tap()
+  await id('now-playing').waitFor()
+  await text('Kitchen speaker')
+  await text('The Tide')
+  await text('100%')
+  assert.ok(await within(detail))
+  await id('back').tap()
+  await id('group-media-detail').tap()
+  await id('detail-room_player').waitFor()
+  assert.equal(await id('now-playing').count(), 0)
+  await id('back').tap()
+  await id('back').tap()
+  await home()
+
+  // H14: the Home card rotates one published shelf every 15 s of the panel clock.
+  const shelves = [
+    ['In theaters', 'Paper Birds'],
+    ['Movies on Plex', 'Blue Friday'],
+    ['Shows on Plex', 'A small world'],
+    ['Coming soon', 'The Jetty'],
+  ]
+  const startSlot = Math.ceil((await page.evaluate(() => Date.now())) / 60_000) * 4
+  // Start just before the next shelf, then let the real clock callback advance
+  // the card without a second visibility event. A minute-only clock times out.
+  await page.evaluate(start => {
+    window.realDateNow = Date.now
+    const offset = start + 14_000 - Date.now()
+    Date.now = () => window.realDateNow() + offset
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, startSlot * 15_000)
+  await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
+  for (let step = 0; step <= shelves.length; step++) {
+    await setPanelTime(page, (startSlot + step) * 15_000 + 7500)
+    const [label, title] = shelves[step % shelves.length]
+    await glanceShows(page, label, title, shelves.map(([, other]) => other).filter((other) => other !== title))
+  }
+  assert.equal((await send('audit')).commands, 0)
+  await setPanelTime(page, null)
+  await id('movie-glance').tap()
+  await id('movie-detail').waitFor()
+  assert.equal(await id('movie-row').count(), 4)
+  for (const title of ['Paper Birds', 'Blue Friday', 'A small world', 'The Jetty']) await text(title)
+  await send('week film_error')
+  await text('Paper Birds', false)
+  assert.equal(await id('movie-row').count(), 0)
+  await send('week film_back')
+  await text('Paper Birds')
+  await send('week catalog')
+  await text('Evening Tide')
+  assert.equal(await id('movie-row').count(), 1)
+  await send('week catalog_full')
+  await text('Test feature number 20')
+  assert.equal(await id('movie-row').count(), 80)
+  for (const slug of ['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon']) {
+    const shelf = id('movie-shelf-' + slug)
+    const last = shelf.getByTestId('movie-row').last()
+    assert.equal(await last.innerText(), 'Test feature number 20')
+    await shelf.locator('.film').last().scrollIntoViewIfNeeded()
+    assert.ok(await shelf.evaluate(el => {
+      const bottom = el.querySelector('.film:last-child').getBoundingClientRect().bottom
+      return el.scrollTop > 0 && bottom <= el.getBoundingClientRect().bottom + 1
+    }))
+  }
+  await send('week catalog_empty')
+  await id('movie-shelf-coming_soon').getByText('Nothing listed').waitFor()
+  await id('movie-shelf-in_theaters').getByText('Not reported').waitFor()
+  assert.equal(await id('movie-row').count(), 0)
+  await send('week catalog_removed')
+  await id('movie-shelf-coming_soon').getByText('Not reported').waitFor()
+  await id('back').tap()
+  await id('group-movies').waitFor()
+  assert.equal(await id('movie-glance').count(), 0)
+  await id('group-garage').tap()
+  await id('access-detail').waitFor()
+  await status('left', 'moving')
+  await status('right', 'closed')
+  await status('ambiguous', 'unknown')
+  assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
+  await send('week arrived')
+  await status('left', 'open')
+  await id('back').tap()
+
+  await id('group-locks').tap()
+  await status('lock_1', 'locked')
+  await status('lock_2', 'unlocked')
+  await status('lock_3', 'jammed')
+  await status('lock_4', 'unavailable')
+  await status('lock_5', 'unknown')
+  assert.equal(await id('detail-lock_5').locator('.big').innerText(), 'Unknown')
+  await send('week lock_lost')
+  await status('lock_3', 'unavailable')
+  await send('week lock_back')
+  await status('lock_3', 'locked')
+  await id('back').tap()
+
+  await id('group-climate').tap()
+  await id('climate-detail').waitFor()
+  for (const word of ['66°', '67°', '70°', 'Heating', '38%']) await text(word)
+  await text('64°')
+  await text('74°')
+  await send('week zone_lost')
+  await text('66°', false)
+  await text('Unavailable')
+  await text('67°')
+  await send('week zone_unknown')
+  await text('Unknown')
+  await text('66°', false)
+  await send('week zone_back')
+  await text('66°')
+  await text('Heating')
+  await id('back').tap()
+  await id('group-countdown').tap()
+  await id('countdown-detail').waitFor()
+  assert.equal(await id('countdown-row').count(), 2)
+  assert.match(await id('countdown-active').innerText(), /Day trip/)
+  await send('week birthday')
+  await id('countdown-active').getByText('Birthday').waitFor()
+  assert.match(await id('countdown-active').innerText(), /NOW/)
+  await id('back').tap()
   const timers = id('group-timers')
   await id('timer-countdown-next').waitFor()
-  assert.match(await timers.innerText(), /Day trip/)
+  assert.match(await timers.innerText(), /Birthday/)
   for (const [command, status] of [['pause', 'paused'], ['run', 'active'], ['ring', 'ringing']]) {
     await send('week ' + command)
     await timers.locator('[data-status="' + status + '"]').waitFor()

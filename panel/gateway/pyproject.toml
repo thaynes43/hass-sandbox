@@ -8,7 +8,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["httpx2", "mypy", "pytest", "ruff"]
+dev = ["httpx2", "mypy", "pillow>=13.0.0", "pytest", "ruff"]
 
 [tool.mypy]
 strict = true

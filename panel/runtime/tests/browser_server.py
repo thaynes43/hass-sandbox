@@ -353,7 +353,41 @@ async def main() -> None:
                         for ws in list(clients):
                             await ws.close(code=1012)
                     if cmd in ("delta", "week"):
-                        if cmd == "week" and args[0] in ("rotate", "remove", "return"):
+                        change = None
+                        if cmd == "week" and args[0] == "birthday":
+                            key = "sensor.test_countdown"
+                            record = records[key]
+                            record["s"] = "NOW"
+                            record["a"]["active_countdown"] = record["a"]["countdowns"][2]
+                            change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] in ("catalog_empty", "catalog_removed"):
+                            key = "sensor.media_dashboard_status"
+                            if args[0] == "catalog_empty":
+                                records[key]["a"]["categories"] = {"coming_soon": []}
+                                change = {"a": {"categories": {"coming_soon": []}}}
+                            else:
+                                records[key]["a"].pop("categories", None)
+                                change = {}
+                        elif cmd == "week" and args[0] == "catalog_full":
+                            key = "sensor.media_dashboard_status"
+                            rows = {
+                                category: [{"title": f"Test feature number {n}", "year": 2000 + n} for n in range(1, 23)]
+                                for category in ("in_theaters", "plex_movies", "plex_shows", "coming_soon")
+                            }
+                            records[key]["a"]["categories"] = rows
+                            change = {"a": {"categories": rows}}
+                        elif cmd == "week" and args[0] == "next_track":
+                            key = "media_player.test_speaker"
+                            update = {"media_title": "Silver Clouds", "volume_level": 0}
+                            records[key]["a"].update(update)
+                            change = {"a": update}
+                        elif cmd == "week" and args[0] == "catalog":
+                            key = "sensor.media_dashboard_status"
+                            rows = {"in_theaters": [{"title": "Evening Tide"}]}
+                            records[key]["a"]["categories"] = rows
+                            records[key]["s"] = "partial"
+                            change = {"s": "partial", "a": {"categories": rows}}
+                        elif cmd == "week" and args[0] in ("rotate", "remove", "return"):
                             key = "sensor.test_notices"
                             if args[0] == "rotate":
                                 update = {"active_index": 3}
@@ -369,6 +403,18 @@ async def main() -> None:
                                 "ok": ("sensor.test_menu", "ok"),
                                 "hide": ("input_text.test_selection", "[]"),
                                 "summer": ("binary_sensor.test_season", "off"),
+                                "arrived": ("cover.test_left", "open"),
+                                "film_back": ("sensor.media_dashboard_status", "ok"),
+                                "film_error": ("sensor.media_dashboard_status", "error"),
+                                "player_pause": ("media_player.test_speaker", "paused"),
+                                "player_idle": ("media_player.test_speaker", "idle"),
+                                "player_unknown": ("media_player.test_speaker", "unknown"),
+                                "player_lost": ("media_player.test_speaker", "unavailable"),
+                                "lock_lost": ("lock.test_lock_3", "unavailable"),
+                                "lock_back": ("lock.test_lock_3", "locked"),
+                                "zone_unknown": ("climate.test_zone_1", "unknown"),
+                                "zone_back": ("climate.test_zone_1", "heat"),
+                                "zone_lost": ("climate.test_zone_1", "unavailable"),
                                 "pause": ("timer.kitchen_timer_1", "paused"),
                                 "run": ("timer.kitchen_timer_2", "active"),
                                 "ring": ("input_boolean.kitchen_timer_3_ringing", "on"),
@@ -378,9 +424,10 @@ async def main() -> None:
                         else:
                             key = weather
                             value = args[0] if args else "73"
-                        if cmd != "week" or args[0] not in ("rotate", "remove", "return"):
+                        if change is None:
                             records[key]["s"] = value
                             change = {"s": value}
+                        delta = {"-": {"a": ["categories"]}} if cmd == "week" and args[0] == "catalog_removed" else {"+": change}
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
                                 await ws.send(
@@ -388,7 +435,7 @@ async def main() -> None:
                                         {
                                             "type": "event",
                                             "id": mid,
-                                            "event": {"c": {key: {"+": change}}},
+                                            "event": {"c": {key: delta}},
                                         }
                                     )
                                 )

@@ -742,6 +742,11 @@ main.theming > :not(.theme) {
   border-radius: calc(var(--card) + 4px);
 }
 
+.room > .detail {
+  flex: 1;
+  min-height: 0;
+}
+
 .detail > .line {
   flex: none;
 }

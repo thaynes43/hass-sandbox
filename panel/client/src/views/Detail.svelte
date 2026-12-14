@@ -4,6 +4,11 @@
   import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, view } from '../shell/runtime.ts'
+  import NowPlaying from './NowPlaying.svelte'
+  import MovieDetail from './MovieDetail.svelte'
+  import AccessDetail from './AccessDetail.svelte'
+  import ClimateDetail from './ClimateDetail.svelte'
+  import CountdownDetail from './CountdownDetail.svelte'
   import CalendarAgenda from './CalendarAgenda.svelte'
 
   import NoticeDetail from './NoticeDetail.svelte'
@@ -33,8 +38,18 @@
     <h1 class="grow ell">{$detail?.title}</h1>
     <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
   </div>
-  {#if agenda}
-    <CalendarAgenda {entries} now={$now} />
+  {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+    <NowPlaying entry={entries[0]} />
+  {:else if agenda}
+    <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'movies' && !$detail.key}
+    <MovieDetail {entries} now={$now} />
+  {:else if $view.viewId === 'home' && ($detail?.group === 'garage' || $detail?.group === 'locks') && !$detail.key}
+    <AccessDetail {entries} now={$now} group={$detail.group} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'climate' && !$detail.key}
+    <ClimateDetail {entries} now={$now} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'countdown' && !$detail.key}
+    <CountdownDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
   {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}

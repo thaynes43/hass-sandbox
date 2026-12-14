@@ -1,0 +1,182 @@
+"""Project the published family countdown list into bounded, plain panel rows.
+
+The source is ``sensor.countdown_status`` as written by the AppDaemon
+``CountdownApp._publish_sensor``: ``countdowns`` holds every countdown
+serialised with its computed ``countdown_text`` ("XD YH ZM", "NOW", or "" once
+expired) and ``active_countdown`` holds the one the wall card is showing. This
+module is read-only and keeps AppDaemon authoritative: it never computes its own
+remaining time, never invents a countdown, and drops anything it cannot vouch for.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _InvalidField, _plain
+
+MAX_ROWS = 32
+TITLE_UTF16_LIMIT = 80
+TEXT_LIMIT = 40
+
+_MAX_ENTRIES = 1024
+_TARGET_LIMIT = 64
+_ID_LIMIT = 255
+_FIELD_LIMIT = 1024  # the longest text ``_plain`` accepts
+_TEXT_FIELDS = ("title", "countdown_text", "target_datetime")
+_FLAGS = ("hidden", "private")
+_ZONE = ZoneInfo("America/New_York")
+
+Row = dict[str, str | bool]
+
+
+def _utf16_cap(value: str, limit: int) -> str:
+    units = 0
+    for index, char in enumerate(value):
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > limit:
+            return value[:index].rstrip()
+    return value
+
+
+def _target(value: object) -> str:
+    if value is None or value == "":
+        return ""
+    if not isinstance(value, str) or len(value) > _TARGET_LIMIT:
+        raise _InvalidField
+    try:
+        parsed = datetime.fromisoformat(value)
+        # The publisher compares against naive local time, so a naive target is
+        # already New York wall time; an aware one is converted, never left UTC.
+        local = (
+            parsed.replace(tzinfo=_ZONE)
+            if parsed.tzinfo is None
+            else parsed.astimezone(_ZONE)
+        )
+    except (ValueError, OverflowError) as exc:
+        raise _InvalidField from exc
+    return (
+        f"{local.year:04d}-{local.month:02d}-{local.day:02d}"
+        f"T{local.hour:02d}:{local.minute:02d}"
+    )
+
+
+def _visible(entry: object) -> Row | None:
+    """Return the safe row for a visible entry, or None to drop it."""
+    if not isinstance(entry, Mapping):
+        return None
+    if entry.get("hidden", False) is not False:
+        return None
+    if entry.get("private", False) is not False:
+        return None
+    text = entry.get("countdown_text")
+    if text == "":
+        return None  # expired (or no target), exactly as the publisher hides it
+    try:
+        title = _plain(entry.get("title"))
+        remaining = _plain(text)
+        if any(_INTERNAL_NAME.search(t) or _NOTICE_ID.search(t) for t in (title, remaining)):
+            return None
+        title = _utf16_cap(title, TITLE_UTF16_LIMIT)
+        if len(remaining.encode("utf-16-le")) > TEXT_LIMIT * 2:
+            raise _InvalidField
+        target = _target(entry.get("target_datetime"))
+    except _InvalidField:
+        return None
+    return {"title": title, "text": remaining, "target": target, "active": False}
+
+
+def compact_countdown(entry: object) -> dict[str, object] | None:
+    """Keep only what a row or the summary reads from one published countdown.
+
+    Prompts, image fields and other metadata are dropped so they cannot push the
+    list past the upstream size bound. A hidden, private or expired entry keeps only
+    its id and flags: enough to stay out of the rows and to keep id matching honest.
+    A field that is present but cannot be vouched for (too long, not a string)
+    becomes ``False``, which every reader rejects, so compaction never turns a bad
+    entry into a valid one. A non-mapping yields ``None``.
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    out: dict[str, object] = {}
+    if "id" in entry:
+        value = entry["id"]
+        out["id"] = value if isinstance(value, str) and len(value) <= _ID_LIMIT else False
+    for flag in _FLAGS:
+        if flag in entry:
+            out[flag] = entry[flag] is not False
+    text = entry.get("countdown_text")
+    if any(out.get(flag) for flag in _FLAGS) or text == "":
+        if text == "":
+            out["countdown_text"] = ""
+        return out
+    for field in _TEXT_FIELDS:
+        if field in entry:
+            value = entry[field]
+            out[field] = (
+                value if value is None or (isinstance(value, str) and len(value) <= _FIELD_LIMIT) else False
+            )
+    return out
+
+
+def compact_countdowns(entries: object) -> list[dict[str, object] | None] | None:
+    """Compact the published list, or ``None`` when it is not a bounded list."""
+    if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
+        return None
+    return [compact_countdown(entry) for entry in entries]
+
+
+def _active_position(entries: list[object], rows: list[Row | None], active: object) -> int | None:
+    """Index of the one visible entry that ``active_countdown`` names, else None.
+
+    Matching runs over every entry, hidden ones included, so a hidden or private
+    entry sharing an id with a visible one can never feature the visible row. An
+    active countdown that would not itself be shown highlights nothing.
+    """
+    if not isinstance(active, Mapping) or not active or _visible(active) is None:
+        return None
+    wanted = dict(active)
+    active_id = wanted.get("id")
+    mappings = [(i, e) for i, e in enumerate(entries) if isinstance(e, Mapping)]
+    if isinstance(active_id, str) and active_id:
+        candidates = [(i, e) for i, e in mappings if e.get("id") == active_id]
+        if len(candidates) > 1:
+            candidates = [(i, e) for i, e in candidates if dict(e) == wanted]
+    else:
+        candidates = [(i, e) for i, e in mappings if dict(e) == wanted]
+    if len(candidates) != 1 or rows[candidates[0][0]] is None:
+        return None
+    return candidates[0][0]
+
+
+def countdown_rows(attrs: Mapping[str, object]) -> list[Row]:
+    """Return up to ``MAX_ROWS`` visible countdown rows in published order.
+
+    Each row is exactly ``{title, text, target, active}``. ``active`` is True on
+    at most one row: the visible entry matching ``active_countdown`` (not the raw
+    ``active_index``, which the publisher keeps counting over visible rows). When
+    the list is longer than the bound, the active row is kept in place of the
+    last slot. Unavailable or malformed attributes yield an empty list.
+    """
+    entries = attrs.get("countdowns") if isinstance(attrs, Mapping) else None
+    if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
+        return []
+    all_rows = [_visible(entry) for entry in entries]
+    index = _active_position(entries, all_rows, attrs.get("active_countdown"))
+    if index is not None:
+        active_row = all_rows[index]
+        if active_row is not None:
+            active_row["active"] = True
+    position: int | None = None
+    rows: list[Row] = []
+    for i, row in enumerate(all_rows):
+        if row is not None:
+            if i == index:
+                position = len(rows)
+            rows.append(row)
+    if len(rows) <= MAX_ROWS:
+        return rows
+    if position is not None and position >= MAX_ROWS:
+        return rows[: MAX_ROWS - 1] + [rows[position]]
+    return rows[:MAX_ROWS]
