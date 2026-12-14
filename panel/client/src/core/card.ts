@@ -28,9 +28,45 @@ const DENSE_PX = 22
 /** Rows left under a text set large, and its lines with and without other entries below it. */
 const LEAD_NOTE = { rows: 2, lines: 4, alone: 6 }
 
+/** True when the state has nothing to read: not sent, unavailable, unknown or blank. */
+function unread(state: string | null): boolean {
+  return state === null || state === 'unavailable' || state === 'unknown' || state.replaceAll('_', ' ').trim() === ''
+}
+
+/**
+ * Which of a group's entries a Home card lists first, lowest number first. A
+ * card has only a few rows, and in key order the helper entries of these three
+ * groups took them. The rank comes from the entry's group, kind and state
+ * alone, never from its key, label or position, and it says nothing about what
+ * a state means: no entry is dropped, reworded or tied to another.
+ */
+const FIRST_ROWS: ReadonlyMap<string, (entry: Entry) => number> = new Map([
+  // Thermostats, then the sensors beside them.
+  ['climate', ({ kind }: Entry) => (kind === 'climate' ? 0 : 1)],
+  // A text summary that has something to read, the locks, a summary with nothing to read, then the rest.
+  ['locks', ({ kind, state }: Entry) => (kind === 'input_text' ? (unread(state) ? 2 : 0) : kind === 'lock' ? 1 : 3)],
+  // Indicators that are on, running and paused timers, the other timers, then the rest.
+  [
+    'timers',
+    ({ kind, state }: Entry) =>
+      kind === 'input_boolean' && state === 'on' ? 0 : kind !== 'timer' ? 3 : state === 'active' || state === 'paused' ? 1 : 2,
+  ],
+])
+
+/**
+ * A group's entries in the order its Home card lists them, as a new list.
+ * Entries of equal rank, and every entry of a group with no rule, keep the
+ * order they came in. The list handed in is not changed.
+ */
+export function cardOrder(entries: readonly Entry[]): Entry[] {
+  const rank = (entry: Entry): number => FIRST_ROWS.get(entry.group)?.(entry) ?? 0
+  return [...entries].sort((a, b) => rank(a) - rank(b))
+}
+
 export function planCard(entries: readonly Entry[], room: number, hero: boolean, perLine: number): CardPlan {
-  const first = hero ? entries[0] : undefined
-  const rest = first ? entries.slice(1) : [...entries]
+  const ordered = cardOrder(entries)
+  const first = hero ? ordered[0] : undefined
+  const rest = first ? ordered.slice(1) : ordered
   let lead: CardRow | null = null
   let space = Math.max(0, room)
   if (first && isNote(first)) {

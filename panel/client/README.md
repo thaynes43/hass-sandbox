@@ -1,4 +1,4 @@
-# Panel client (OP1025, OP1119, OP1121)
+# Panel client (OP1025, OP1119, OP1121, OP1133)
 
 Svelte 5, strict TypeScript and Vite, built for `chrome134`. It follows the
 [architecture decision](../docs/architecture.md). The client is read-only and
@@ -37,7 +37,15 @@ groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
 `media`, `doors`, `fans`, `scenes`. Only the nineteen allowlisted attribute keys
 with string, finite number or boolean values are kept. An entry that fails a
 check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
-never replaced by a default. Entries are shown in key order.
+never replaced by a default. The room and detail views keep key order.
+
+Three Home cards use `cardOrder` in `src/core/card.ts` to put the primary
+readings in the space available. Climate shows thermostats first. Locks
+shows the reported text summary, then lock states. An unavailable summary
+or one that renders as blank follows the locks. Timers shows active
+indicators, then running and paused timers, then the remaining timers.
+Other readings follow in key order. Equal priorities keep their original
+order, and the count includes every entry available in detail.
 
 `describe` turns an entry into words from its own `state` and `attributes`
 only, plus the local clock for times. `state: null`, `unavailable` and
