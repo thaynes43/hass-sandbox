@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const cli = fileURLToPath(new URL('../scripts/check-bundle.mjs', import.meta.url))
+
+function fixture(t) {
+  const repo = mkdtempSync(join(tmpdir(), 'panel-leakage-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const cwd = join(repo, 'panel', 'client')
+  mkdirSync(join(cwd, 'src'), { recursive: true })
+  mkdirSync(join(cwd, 'dist', 'assets'), { recursive: true })
+  const write = (name, content) => writeFileSync(join(cwd, name), content)
+  write('index.html', '<script type="module" src="/src/main.ts"></script>')
+  write('src/main.ts', 'export {}')
+  write('dist/index.html', '<script type="module" src="./assets/main.js"></script>')
+  write('dist/assets/main.js', 'export {}')
+  execFileSync('git', ['init', '--quiet', repo])
+  execFileSync('git', ['add', '--', 'index.html', 'src'], { cwd })
+  return {
+    write,
+    remove: (name) => rmSync(join(cwd, name), { recursive: true, force: true }),
+    link: (name, target) => symlinkSync(target, join(cwd, name)),
+    run: () => spawnSync(process.execPath, [cli], { cwd, encoding: 'utf8' }),
+  }
+}
+
+test('checks tracked source and built files, while ignoring untracked source', (t) => {
+  const input = fixture(t)
+  input.write('dist/assets/main.js', 'const labels = ["Basic controls", "basic settings", "Bearer information", "Requires Bearer authentication.", "bearer well-known"]')
+  input.write('src/untracked.ts', 'const apiKey = "SYNTHETIC_UNTRACKED"')
+  input.write('src/main.ts', 'console.error("Panel module faulted", error); const path = "/?theme=night"')
+  const { status, stdout, stderr } = input.run()
+  assert.equal(status, 0)
+  assert.match(stdout, /source files 2, bundle files 2/)
+  assert.equal(stderr, '')
+})
+
+for (const [label, file, content, category] of [
+  ['basic authorization', 'dist/assets/main.js', 'const x = "Basic dGVzdDp0ZXN0"', 'credential literals'],
+  ['bearer literal', 'src/main.ts', 'const x = "Bearer SYNTHETIC_CANARY"', 'credential literals'],
+  ['credential assignment', 'src/main.ts', 'const accessToken = "SYNTHETIC_CANARY"', 'credential literals'],
+  ['named HA token', 'src/main.ts', 'const HASS_LONG_LIVED_ACCESS_TOKEN = "SYNTHETIC_CANARY"', 'credential literals'],
+  ['token format in generated JS', 'dist/assets/main.js', `const x="ghp_${'0'.repeat(36)}"`, 'credential literals'],
+  ['URL userinfo in source HTML', 'index.html', '<a href="//demo:SYNTHETIC_CANARY@example.invalid/">', 'sensitive URLs'],
+  ['URL query in generated HTML', 'dist/index.html', '<a href="/demo?access_token=SYNTHETIC_CANARY">', 'sensitive URLs'],
+  ['webhook path in generated map', 'dist/assets/main.js.map', '{"sourcesContent":["/api/webhook/SYNTHETIC_CANARY"]}', 'sensitive URLs'],
+  ['URL construction', 'src/main.ts', 'url.searchParams.set("token", SYNTHETIC_CANARY)', 'sensitive URLs'],
+  ['logging credential variables', 'src/main.ts', 'console["debug"](\n  format("SYNTHETIC_CANARY"),\n  config.accessToken\n)', 'sensitive logging'],
+]) {
+  test(`rejects ${label} with redacted output`, (t) => {
+    const input = fixture(t)
+    input.write(file, content)
+    const { status, stdout, stderr } = input.run()
+    assert.equal(status, 1)
+    assert.match(stdout, /^Leakage coverage — source files 2, bundle files [23]\n$/)
+    assert.match(stderr, new RegExp(`${category} 1`))
+    assert.doesNotMatch(stdout + stderr, /SYNTHETIC_CANARY|ghp_|example\.invalid|assets\/|main\.ts/)
+  })
+}
+
+test('rejects a tracked source directory replaced with a symlink', (t) => {
+  const input = fixture(t)
+  input.remove('src')
+  input.link('src', 'dist/assets')
+  input.write('dist/assets/main.ts', 'export {}')
+  const { status, stdout, stderr } = input.run()
+  assert.equal(status, 1)
+  assert.equal(stdout, '')
+  assert.equal(stderr.trim(), 'Leakage check — source input incomplete')
+})
+
+for (const [file, category] of [
+  ['index.html', 'source input incomplete'],
+  ['src/main.ts', 'source input incomplete'],
+  ['dist', 'bundle input incomplete'],
+  ['dist/index.html', 'bundle input incomplete'],
+  ['dist/assets/main.js', 'bundle input incomplete'],
+]) {
+  test(`rejects missing ${file} with redacted output`, (t) => {
+    const input = fixture(t)
+    input.remove(file)
+    const { status, stdout, stderr } = input.run()
+    assert.equal(status, 1)
+    assert.equal(stdout, '')
+    assert.equal(stderr.trim(), `Leakage check — ${category}`)
+  })
+}
