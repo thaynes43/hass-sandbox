@@ -115,6 +115,30 @@ nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromiu
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 250 nice -n 19 node panel/runtime/tests/connected.cjs
 ```
 
+## R8 first usable tap
+
+After the connected browser test exits, Panel CI runs a separate LAN loopback
+check against the built client and synthetic upstream in Chromium 134 at 6× CPU
+throttling. It opens Home in a fresh browser context, then reloads the same page
+with the cache intact and confirms a cached asset was used. Both loads must
+return HTTP 200 and render the live weather reading on Home with the detail
+closed. One touchscreen tap must open the Weather detail and show its specific
+reading with no stale banner. The Home subscription must be the only active
+scope, with zero writes, page errors or off-origin requests.
+
+Each duration starts on the host's monotonic clock before navigation or reload
+and ends once Playwright sees the usable detail. The cold limit is 3000 ms and
+the warm limit is 1500 ms. Both limits are inclusive, with one measurement per
+load and no retry. The `LAN R8` summary reports only `coldMs` and `warmMs`. These
+are desktop fixture timings. Hardware, installation and owner acceptance have
+separate gates.
+
+Run from the repository root after the setup above.
+
+```sh
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 35 nice -n 19 node panel/runtime/tests/first-tap.cjs 2>/dev/null
+```
+
 ## R9 two-hour soak (hosted CI only)
 
 `panel/runtime/tests/soak.cjs soak` measures R9 in the manually dispatched
