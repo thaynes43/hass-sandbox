@@ -29,4 +29,4 @@ async def test_aliases_expand_once_and_finish_a_busy_day() -> None:
         model = harness.gateway.project("home")
         assert len(fetcher.calls) == 1
         messages = [entry["attributes"]["message"] for entry in model.values() if entry["group"] == "calendar"]
-        assert sorted(messages) == sorted(event["summary"] for event in events)
+        assert sorted(messages) == sorted(f"Event {n}" for n in range(20))
