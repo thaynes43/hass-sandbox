@@ -1,25 +1,20 @@
 /*
- * Material 3 role tokens and the Everyday layout from the Panel 2.1 design study
- * (OP1033), sized for 1920 x 1080: an 88 px header, a 784 px content area and a
- * 120 px room rail. Flat fills only: no shadow, blur, filter or translucency,
- * and the only transition is the press scale.
+ * Role tokens and the Everyday layout from the Panel 2.1 design study (OP1033),
+ * sized for 1920 x 1080: an 88 px header, a 784 px content area and a 120 px
+ * room rail. Flat fills only: no shadow, blur, filter or translucency, and the
+ * only transition is the press scale.
+ *
+ * Theme (OP1152). Every color in this file is one of the role tokens below. A
+ * palette is one block that gives each role a light and a dark color with
+ * light-dark(), so the color scheme in force picks the side. The root carries
+ * data-palette and data-mode (core/theme.ts): the palette attribute selects a
+ * block and the mode attribute a color scheme. Auto leaves the scheme to the
+ * browser, which follows the system setting and its changes by itself. With
+ * neither attribute the root is Noctis Dark, the default. Both attributes also
+ * work on an element inside the page: the theme picker's swatches use that.
  */
 :root {
-  color-scheme: light dark;
-  --canvas: #eff1eb;
-  --surface: #ffffff;
-  --high: #e4eae4;
-  --ink: #192d29;
-  --muted: #4f635f;
-  --line: #d5dfd9;
-  --primary: #006958;
-  --on-primary: #ffffff;
-  --selected: #bcefe0;
-  --on-selected: #004d40;
-  --attention: #ffda93;
-  --on-attention: #593300;
-  --error: #ffdad6;
-  --on-error: #861c19;
+  color-scheme: dark;
   --font: Roboto, Arial, system-ui, sans-serif;
   --display: 600 76px/84px var(--font);
   --headline: 600 48px/56px var(--font);
@@ -28,31 +23,103 @@
   --body: 400 22px/28px var(--font);
   --label: 600 20px/24px var(--font);
   --detail: 400 18px/22px var(--font);
-  --control: 16px;
-  --card: 28px;
   --pill: 999px;
   --tap: 64px;
   --press: 90ms;
   --gap: 16px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --canvas: #101817;
-    --surface: #1c2726;
-    --high: #2c3a38;
-    --ink: #ecf2ed;
-    --muted: #b4c5bf;
-    --line: #40504c;
-    --primary: #81d9c3;
-    --on-primary: #00382e;
-    --selected: #174d42;
-    --on-selected: #aff5df;
-    --attention: #7b4709;
-    --on-attention: #ffe6be;
-    --error: #652929;
-    --on-error: #ffdad6;
-  }
+[data-mode='auto'] {
+  color-scheme: light dark;
+}
+
+[data-mode='light'] {
+  color-scheme: light;
+}
+
+[data-mode='dark'] {
+  color-scheme: dark;
+}
+
+/* Noctis: navy, after the Noctis theme of the Movies and Vestaboard pages. Tighter corners. */
+:root,
+[data-palette='noctis'] {
+  --canvas: light-dark(#e8ecf4, #242e42);
+  --surface: light-dark(#ffffff, #2b374e);
+  --high: light-dark(#d7dfed, #35445f);
+  --ink: light-dark(#18212f, #ffffff);
+  --muted: light-dark(#465369, #bac0c6);
+  --line: light-dark(#c3cddd, #4a5b7c);
+  --primary: light-dark(#0b5cb8, #74b9ff);
+  --on-primary: light-dark(#ffffff, #06203d);
+  --selected: light-dark(#cce1ff, #1c4f8c);
+  --on-selected: light-dark(#0a3b78, #e1eeff);
+  --attention: light-dark(#ffdc9c, #75500f);
+  --on-attention: light-dark(#573300, #ffe7bd);
+  --error: light-dark(#ffdad6, #7a2d35);
+  --on-error: light-dark(#861c19, #ffdcdb);
+  --card: 12px;
+  --control: 10px;
+}
+
+/* Home Assistant: neutral grays with the cyan-blue and amber of the original Home dashboard. */
+[data-palette='ha'] {
+  --canvas: light-dark(#eceff1, #111111);
+  --surface: light-dark(#ffffff, #1c1c1c);
+  --high: light-dark(#dde2e5, #2a2a2a);
+  --ink: light-dark(#212121, #e1e1e1);
+  --muted: light-dark(#555b60, #ababab);
+  --line: light-dark(#cbd2d6, #3d3d3d);
+  --primary: light-dark(#01629c, #03a9f4);
+  --on-primary: light-dark(#ffffff, #001f2e);
+  --selected: light-dark(#b5e8f7, #004f66);
+  --on-selected: light-dark(#00475a, #b8ecff);
+  --attention: light-dark(#ffd180, #7a4a00);
+  --on-attention: light-dark(#4e2f00, #ffe0b2);
+  --error: light-dark(#ffd9d4, #6e2424);
+  --on-error: light-dark(#8c1d18, #ffdad6);
+  --card: 16px;
+  --control: 12px;
+}
+
+/* Graphite: charcoal and paper grays with a quiet steel accent. */
+[data-palette='graphite'] {
+  --canvas: light-dark(#ececee, #17181a);
+  --surface: light-dark(#ffffff, #232527);
+  --high: light-dark(#dbdce0, #303336);
+  --ink: light-dark(#1d1e20, #f1f2f3);
+  --muted: light-dark(#54575c, #b3b6ba);
+  --line: light-dark(#cbcdd2, #474b50);
+  --primary: light-dark(#3b4859, #b7c7dc);
+  --on-primary: light-dark(#ffffff, #1b2430);
+  --selected: light-dark(#c3cddb, #434e5e);
+  --on-selected: light-dark(#1f2a38, #e3eaf3);
+  --attention: light-dark(#ffdb9a, #6f4d14);
+  --on-attention: light-dark(#573300, #ffe6bd);
+  --error: light-dark(#ffdbd7, #6b2b2b);
+  --on-error: light-dark(#861c19, #ffdad6);
+  --card: 20px;
+  --control: 14px;
+}
+
+/* Everyday: the green the panel shipped with, unchanged. */
+[data-palette='everyday'] {
+  --canvas: light-dark(#eff1eb, #101817);
+  --surface: light-dark(#ffffff, #1c2726);
+  --high: light-dark(#e4eae4, #2c3a38);
+  --ink: light-dark(#192d29, #ecf2ed);
+  --muted: light-dark(#4f635f, #b4c5bf);
+  --line: light-dark(#d5dfd9, #40504c);
+  --primary: light-dark(#006958, #81d9c3);
+  --on-primary: light-dark(#ffffff, #00382e);
+  --selected: light-dark(#bcefe0, #174d42);
+  --on-selected: light-dark(#004d40, #aff5df);
+  --attention: light-dark(#ffda93, #7b4709);
+  --on-attention: light-dark(#593300, #ffe6be);
+  --error: light-dark(#ffdad6, #652929);
+  --on-error: light-dark(#861c19, #ffdad6);
+  --card: 28px;
+  --control: 16px;
 }
 
 * {
@@ -173,6 +240,23 @@ main > * {
   height: 100%;
 }
 
+/*
+ * The theme picker takes the view's place without unmounting it: both share
+ * one cell and the view is hidden, so it keeps its state and takes no focus.
+ */
+main.theming {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+main.theming > * {
+  grid-area: 1 / 1;
+}
+
+main.theming > :not(.theme) {
+  visibility: hidden;
+}
+
 .line,
 .row,
 .banner,
@@ -277,6 +361,7 @@ main > * {
 }
 
 .chip[aria-current],
+.chip[aria-expanded='true'],
 .tint {
   background: var(--selected);
   color: var(--on-selected);
@@ -654,7 +739,7 @@ main > * {
   gap: 16px;
   padding: 24px;
   background: var(--high);
-  border-radius: 32px;
+  border-radius: calc(var(--card) + 4px);
 }
 
 .detail > .line {
@@ -698,6 +783,133 @@ main > * {
 .pane p {
   max-width: 900px;
   font: var(--title);
+}
+
+/*
+ * Theme picker. An option is a card-sized button. The one in use has a border
+ * in the primary color and says so in words, so it does not rely on color.
+ */
+.theme h2 {
+  flex: none;
+}
+
+.palettes,
+.modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+  flex: 1 0 272px;
+  min-height: 0;
+}
+
+.modes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  flex: none;
+}
+
+.pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  border: 4px solid var(--surface);
+}
+
+.pick.across {
+  flex-direction: row;
+  align-items: center;
+  min-height: 96px;
+}
+
+.pick[aria-pressed='true'] {
+  border-color: var(--primary);
+}
+
+/* Inside the border, so the focus ring and the selected border never cover each other. */
+.pick:focus-visible {
+  outline-offset: -12px;
+}
+
+.pick .tag {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.tag svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents. */
+.swatch {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 10px;
+  min-height: 96px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--card);
+  background: var(--canvas);
+}
+
+.mini {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border-radius: var(--control);
+  background: var(--surface);
+}
+
+.mini.raised {
+  background: var(--high);
+}
+
+.bar {
+  flex: none;
+  width: 72%;
+  height: 12px;
+  border-radius: var(--pill);
+  background: var(--ink);
+}
+
+.bar.short {
+  width: 44%;
+  background: var(--muted);
+}
+
+.dots {
+  display: flex;
+  gap: 10px;
+  margin-top: auto;
+}
+
+.dot {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--control);
+  background: var(--primary);
+}
+
+.dot.chosen {
+  background: var(--selected);
+}
+
+.dot.notice {
+  background: var(--attention);
+}
+
+/* A mode drawn in that mode: the canvas and ink of the palette in use. */
+.shade {
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--ink);
 }
 
 /* The rail: twelve rooms, always on screen. */

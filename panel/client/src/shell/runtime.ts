@@ -4,6 +4,7 @@ import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
+import { applyTheme, loadTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
 import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
@@ -32,6 +33,30 @@ function storage(): StorageLike | null {
 export const route = writable<Route>(resolveRoute(window.location.hash))
 export const slotOrder = writable(loadOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT))
 export const moduleFaults = writable(0)
+
+// The color theme. It is applied before the first view mounts and again on every
+// choice, so a change shows at once. It is kept per browser, apart from the layout.
+export const theme = writable<ThemeChoice>(loadTheme(storage()))
+/** Whether the picker is shown in place of the current view. The view stays mounted underneath. */
+export const themeOpen = writable(false)
+/** False once a choice could not be stored: it then lasts until the page is loaded again. */
+export const themeKept = writable(true)
+applyTheme(document.documentElement, theme.get())
+
+export function chooseTheme(change: Partial<ThemeChoice>): void {
+  const next = resolveTheme({ ...theme.get(), ...change })
+  theme.set(next)
+  applyTheme(document.documentElement, next)
+  themeKept.set(saveTheme(storage(), next))
+}
+
+export function openTheme(): void {
+  themeOpen.set(true)
+}
+
+export function closeTheme(): void {
+  if (themeOpen.get()) themeOpen.set(false)
+}
 export const faultDrill = writable(false)
 export const lastReport = writable<Metrics>({})
 
@@ -185,6 +210,7 @@ export function startRuntime(): void {
   window.addEventListener('hashchange', () => {
     const next = resolveRoute(window.location.hash)
     detail.set(null)
+    closeTheme()
     if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
     route.set(next)
     if (next.viewId !== null) session.setView(next.viewId)
