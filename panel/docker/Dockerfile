@@ -45,12 +45,16 @@ ENV PATH=/opt/panel/venv/bin:$PATH \
 COPY --from=gateway /opt/panel/venv /opt/panel/venv
 # Only the modules the connected runtime imports; the fixture server stays out.
 COPY panel/gateway/panel_gateway/__init__.py \
+     panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/clock.py \
      panel/gateway/panel_gateway/config.py \
      panel/gateway/panel_gateway/connected.py \
+     panel/gateway/panel_gateway/forecast.py \
      panel/gateway/panel_gateway/gateway.py \
+     panel/gateway/panel_gateway/lunch_week.py \
      panel/gateway/panel_gateway/policy.py \
      panel/gateway/panel_gateway/protocol.py \
+     panel/gateway/panel_gateway/schedule_week.py \
      panel/gateway/panel_gateway/summaries.py \
      panel/gateway/panel_gateway/transport.py \
      panel/gateway/panel_gateway/upstream.py \
@@ -61,6 +65,7 @@ COPY --from=client /src/panel/client/dist /app/dist
 # and fail the build if the zone database the summaries rely on is missing.
 RUN python -m compileall -q /app/panel \
  && python -c "from zoneinfo import ZoneInfo; ZoneInfo('America/New_York')" \
+ && PYTHONPATH=/app:/app/panel/gateway python -c "from panel.runtime.serve import create_app" \
  && chmod -R a-w /app
 USER 65532:65532
 WORKDIR /app
