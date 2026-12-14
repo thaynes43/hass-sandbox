@@ -402,6 +402,26 @@ async function checkLan(display) {
   assert.deepEqual(faults, [])
 }
 
+// Hold the page's Date.now at `at` (null restores it) and make the panel clock read it once.
+// Only the panel's $now tick reads Date.now late; the session, telemetry and version
+// watcher captured the real function at start, so no network timer moves and nothing waits.
+async function setPanelTime(page, at) {
+  await page.evaluate((at) => {
+    window.realDateNow ??= Date.now
+    Date.now = at === null ? window.realDateNow : () => at
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, at)
+}
+
+// The Home Movies glance names one shelf (labels may be styled in capitals) and its first title only.
+async function glanceShows(page, label, title, others) {
+  await page.waitForFunction(([label, title, others]) => {
+    const text = document.querySelector('[data-testid="group-movies"] [data-testid="movie-glance"]')?.innerText ?? ''
+    return text.toLowerCase().includes(label.toLowerCase()) && text.includes(title) &&
+      others.every((other) => !text.includes(other))
+  }, [label, title, others])
+}
+
 // A separate session exercises the same production server, with synthetic
 // calendar HTTP responses and school/heartbeat changes over the HA socket.
 async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
@@ -532,7 +552,22 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await id('back').tap()
   await home()
 
-  await id('group-movies').tap()
+  // H14: the Home card rotates one published shelf every 15 s of the panel clock.
+  const shelves = [
+    ['In theaters', 'Paper Birds'],
+    ['Movies on Plex', 'Blue Friday'],
+    ['Shows on Plex', 'A small world'],
+    ['Coming soon', 'The Jetty'],
+  ]
+  const startSlot = Math.ceil((await page.evaluate(() => Date.now())) / 60_000) * 4
+  for (let step = 0; step <= shelves.length; step++) {
+    await setPanelTime(page, (startSlot + step) * 15_000 + 7500)
+    const [label, title] = shelves[step % shelves.length]
+    await glanceShows(page, label, title, shelves.map(([, other]) => other).filter((other) => other !== title))
+  }
+  assert.equal((await send('audit')).commands, 0)
+  await setPanelTime(page, null)
+  await id('movie-glance').tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 4)
   for (const title of ['Paper Birds', 'Blue Friday', 'A small world', 'The Jetty']) await text(title)
@@ -564,6 +599,8 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await send('week catalog_removed')
   await id('movie-shelf-coming_soon').getByText('Not reported').waitFor()
   await id('back').tap()
+  await id('group-movies').waitFor()
+  assert.equal(await id('movie-glance').count(), 0)
   await id('group-garage').tap()
   await id('access-detail').waitFor()
   await status('left', 'moving')
