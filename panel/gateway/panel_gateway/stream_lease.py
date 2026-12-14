@@ -156,7 +156,12 @@ class StreamBroker[H]:
         slot = self._match(lease)
         if slot is None or slot.phase != "live":
             return False
-        slot.deadline = self._clock.now() + self._idle_timeout
+        now = self._clock.now()
+        # Activity may run before a watchdog whose deadline has already passed.
+        if now >= slot.deadline:
+            self._begin_close(slot)
+            return False
+        slot.deadline = now + self._idle_timeout
         return True
 
     async def release(self, lease: Lease[H]) -> bool:

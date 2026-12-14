@@ -334,3 +334,14 @@ async def test_lease_from_another_broker_cannot_release_or_extend() -> None:
 def test_deadline_must_be_finite(timeout: float) -> None:
     with pytest.raises(ValueError):
         make(idle=timeout)
+
+
+@async_test
+async def test_touch_at_expiry_cannot_beat_waiting_watchdog() -> None:
+    broker, source, clock = make()
+    live = await broker.acquire("display", "driveway")
+    clock._now = 60.0  # Advance time without yielding to the overdue watchdog.
+    assert not broker.touch(live)
+    assert broker.current is None
+    await settle()
+    assert source.closes == [live.handle] and broker.phase == "idle"
