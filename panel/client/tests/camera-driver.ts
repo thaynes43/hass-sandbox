@@ -1,13 +1,16 @@
 // Only the disconnected browser check imports this entry.
 import { mountCameras } from './cameras/mount.ts'
+import { mountFrame } from './frame/mount.ts'
 import '../src/styles/app.css'
 
+let peak = 0
 const active = new Set<string>()
 const create = URL.createObjectURL.bind(URL)
 const revoke = URL.revokeObjectURL.bind(URL)
 URL.createObjectURL = blob => {
   const url = create(blob)
   active.add(url)
+  peak = Math.max(peak, active.size)
   return url
 }
 URL.revokeObjectURL = url => {
@@ -45,3 +48,26 @@ Object.assign(window, {
   startGrid: start,
   audit: () => ({ calls, maxBusy, selected, exits, urls: active.size }),
 })
+
+function showPhotos(frames: string[], idle: boolean, corrupt: boolean) {
+  peak = 0
+  const ids = frames.map((_, i) => 'photo' + i)
+  const requested: string[] = []
+  let wakes = 0
+  const stopPhotos = mountFrame(document.body, {
+    ids,
+    idle,
+    async load(id) {
+      requested.push(id)
+      const bytes = corrupt && id === 'photo1' ? 'bad' : atob(frames[ids.indexOf(id)])
+      return new Blob([Uint8Array.from(bytes, c => c.charCodeAt(0))], { type: 'image/jpeg' })
+    },
+    home: () => wakes++,
+  })
+  Object.assign(window, {
+    stopPhotos,
+    photoAudit: () => ({ requested, wakes, peak, urls: active.size }),
+  })
+}
+
+Object.assign(window, { showPhotos })

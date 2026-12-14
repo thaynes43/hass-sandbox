@@ -70,6 +70,61 @@ async function run() {
     assert.deepEqual(await audit(), done)
     assert.deepEqual(faults, [])
     console.log('Camera stills passed. Nine sources, refresh, recovery, selection and idle exit.')
+
+    const photoAudit = () => page.evaluate(() => window.photoAudit())
+    const photos = (idle, corrupt = false) => page.evaluate(
+      args => window.showPhotos(...args), [frames.slice(0, 3), idle, corrupt],
+    )
+    async function seePhoto(index) {
+      const image = page.locator('[data-testid="frame-photo"][data-photo="photo' + index + '"]')
+      await image.waitFor()
+      await image.evaluate(el => el.decode())
+      // Verify actual content, independently of the displayed ID or generated URL.
+      const red = await image.evaluate(el => {
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.drawImage(el, 10, 10, 1, 1, 0, 0, 1, 1)
+        return ctx.getImageData(0, 0, 1, 1).data[0]
+      })
+      assert.ok(Math.abs(red - (20 + 10 * index)) < 4, 'unexpected photo')
+    }
+    async function closePhotos() {
+      await page.evaluate(() => window.stopPhotos())
+      const end = await photoAudit()
+      assert.equal(end.peak, 2)
+      assert.equal(end.urls, 0)
+      await page.clock.fastForward(60000)
+      assert.deepEqual(await photoAudit(), end)
+    }
+    await photos(false)
+    await seePhoto(0)
+    assert.deepEqual((await photoAudit()).requested, ['photo0', 'photo1'])
+    await page.clock.fastForward(14999)
+    await seePhoto(0)
+    await page.clock.fastForward(1)
+    await seePhoto(1)
+    await page.getByTestId('frame-previous').tap()
+    await seePhoto(0)
+    await page.getByTestId('frame-next').tap()
+    await seePhoto(1)
+    await closePhotos()
+
+    await photos(false, true)
+    await seePhoto(0)
+    await page.getByTestId('frame-next').tap()
+    await page.getByTestId('frame-status').waitFor()
+    assert.equal(await page.getByTestId('frame-photo').count(), 0)
+    await page.getByTestId('frame-next').tap()
+    await seePhoto(2)
+    await closePhotos()
+
+    await photos(true)
+    await seePhoto(0)
+    assert.equal(await page.getByTestId('frame-next').count(), 0)
+    await page.touchscreen.tap(40, 40)
+    assert.equal((await photoAudit()).wakes, 1)
+    await closePhotos()
+    assert.deepEqual(faults, [])
+    console.log('Photo frame passed. Bounded preload, rotation, navigation, corrupt input, wake and cleanup.')
   } finally {
     await browser.close()
   }
