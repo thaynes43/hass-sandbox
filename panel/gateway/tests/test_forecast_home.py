@@ -132,18 +132,34 @@ async def test_forecast_disappears_with_unusable_state_and_fresh_rows_restore_it
         home = await h.client()
         home.drain()
         h.ha.set_state(WEATHER, "unavailable")
-        h.ha.push_forecast(WEATHER, [day(5)])
         await h.clock.advance(0)
         (diff,) = of_type(home.drain(), "diff")
         weather = diff["changes"]["item_001"]
         assert weather["state"] is None and "forecast" not in weather
 
+        h.ha.initial = [day(6)]
         h.ha.set_state(WEATHER, "cloudy")
         await h.clock.advance(0)
-        assert "forecast" not in h.gateway.project("home")["item_001"]
-        h.ha.push_forecast(WEATHER, [day(6)])
+        changes = of_type(home.drain(), "diff")[-1]["changes"]
+        assert changes["item_001"]["state"] == "cloudy"
+        assert changes["item_001"]["forecast"][0]["date"] == "2026-12-06"
+
+
+@async_test
+async def test_missing_weather_waits_for_its_first_usable_state() -> None:
+    async with ForecastHarness() as h:
+        del h.ha.states[WEATHER]
+        home = await h.client()
+        (snapshot,) = of_type(home.drain(), "snapshot")
+        weather = snapshot["model"]["item_001"]
+        assert weather["state"] is None and "forecast" not in weather
+        assert h.ha.forecast_requests == []
+
+        h.ha.set_state(WEATHER, "sunny")
         await h.clock.advance(0)
-        assert h.gateway.project("home")["item_001"]["forecast"][0]["date"] == "2026-12-06"
+        assert h.ha.live_forecast_subs().keys() == {WEATHER}
+        changes = of_type(home.drain(), "diff")[-1]["changes"]
+        assert changes["item_001"]["forecast"][0]["date"] == "2026-12-01"
 
 
 @async_test

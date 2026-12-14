@@ -307,18 +307,24 @@ async def test_reconnect_clears_then_resubscribes() -> None:
 
 
 @async_test
-async def test_unavailable_entity_has_no_forecast() -> None:
+async def test_unavailable_entity_resubscribes_and_gets_fresh_forecast_on_recovery() -> None:
     clock, ha, up, _ = await started()
+    sub = ha.live_forecast_subs()[WEATHER]
     assert WEATHER in up.forecasts
     ha.set_state(WEATHER, "unavailable")
     await clock.advance(0)
     assert WEATHER not in up.forecasts
-    ha.push_forecast(WEATHER, [day(7)])
+    assert ha.forecast_unsubscribes == [sub]
+    assert ha.live_forecast_subs() == {}
+    ha.push_forecast(WEATHER, [day(9)], sub=sub)
     await clock.advance(0)
     assert WEATHER not in up.forecasts
+
+    ha.initial = [day(7)]
     ha.set_state(WEATHER, "rainy")
-    ha.push_forecast(WEATHER, [day(7)])
+    ha.push_forecast(WEATHER, [day(9)], sub=sub)
     await clock.advance(0)
+    assert ha.live_forecast_subs()[WEATHER] != sub
     assert [r["date"] for r in up.forecasts[WEATHER]] == ["2026-12-07"]
     await up.stop()
 
