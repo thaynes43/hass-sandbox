@@ -353,7 +353,14 @@ async def main() -> None:
                         for ws in list(clients):
                             await ws.close(code=1012)
                     if cmd in ("delta", "week"):
-                        if cmd == "week" and args[0] in ("rotate", "remove", "return"):
+                        change = None
+                        if cmd == "week" and args[0] == "birthday":
+                            key = "sensor.test_countdown"
+                            record = records[key]
+                            record["s"] = "NOW"
+                            record["a"]["active_countdown"] = record["a"]["countdowns"][2]
+                            change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] in ("rotate", "remove", "return"):
                             key = "sensor.test_notices"
                             if args[0] == "rotate":
                                 update = {"active_index": 3}
@@ -378,7 +385,7 @@ async def main() -> None:
                         else:
                             key = weather
                             value = args[0] if args else "73"
-                        if cmd != "week" or args[0] not in ("rotate", "remove", "return"):
+                        if change is None:
                             records[key]["s"] = value
                             change = {"s": value}
                         for (ws, mid), ids in list(active.items()):

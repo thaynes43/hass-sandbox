@@ -28,8 +28,14 @@ def install_week(views, records):
             {"text": "Pool reopening"}, {"text": "Delivery expected"},
         ],
     })
-    add("next", "sensor.test_countdown", "countdown", "1", {
-        "active_countdown": {"title": "Day trip", "countdown_text": "2D"},
+    trip = {"title": "Day trip", "countdown_text": "2D", "prompt": "NeverShow"}
+    add("next", "sensor.test_countdown", "countdown", "2D", {
+        "active_countdown": trip,
+        "countdowns": [
+            {"title": "NeverShow", "countdown_text": "1D", "hidden": True},
+            trip, {"title": "Birthday", "countdown_text": "NOW"},
+            {"title": "NeverShow", "countdown_text": ""},
+        ],
     })
     for n, name in enumerate(("Bread", "Pasta", "Tea"), 1):
         add(f"cook_{n}", f"timer.kitchen_timer_{n}", "timers", "idle", {"remaining": "0:05:00"}, ("remaining",))
