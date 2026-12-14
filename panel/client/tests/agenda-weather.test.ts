@@ -37,7 +37,7 @@ const event: Entry = {
 /** What the view shows in each day heading: the lines found under that day's own date. */
 function headings(weather: readonly Entry[], now: number, calendar: readonly Entry[] = []): [string, string[]][] {
   const forecast = weekWeather(weather, now)
-  return weekAgenda(calendar, now).days.map(({ iso }) => [iso, (forecast.get(iso) ?? []).map(({ text }) => text)])
+  return weekAgenda(calendar, now).days.map(({ iso }) => [iso, forecast.get(iso) ?? []])
 }
 
 function shown(weather: readonly Entry[], now: number): Record<string, string[]> {
@@ -142,11 +142,11 @@ test('several sources each keep their own named line and are never merged', () =
   ]
   const forecast = weekWeather(weather, NOON)
   assert.deepEqual(forecast.get('2031-03-10'), [
-    { key: 'a', text: 'Test roof: Rainy, high 64°, low 47°, 40% chance of precipitation' },
-    { key: 'b', text: 'Test airport: Snowy, high 31°, low 20°, 90% chance of precipitation' },
+    'Test roof: Rainy, high 64°, low 47°, 40% chance of precipitation',
+    'Test airport: Snowy, high 31°, low 20°, 90% chance of precipitation',
   ])
   // A date only one of them reported still says which one.
-  assert.deepEqual(forecast.get('2031-03-11'), [{ key: 'a', text: 'Test roof: Sunny, high 70°, low 47°, 40% chance of precipitation' }])
+  assert.deepEqual(forecast.get('2031-03-11'), ['Test roof: Sunny, high 70°, low 47°, 40% chance of precipitation'])
   // A source with no forecast adds no line, and does not make a lone forecast need a name.
   assert.deepEqual(shown([weather[0], weather[1]], NOON)['2031-03-11'], ['Sunny, high 70°, low 47°, 40% chance of precipitation'])
 })
@@ -165,8 +165,11 @@ test('sources that share a label are numbered in the order they came', () => {
     ],
     '2031-03-11': ['Test outdoors (2): no forecast values reported'],
   })
-  const keys = [...weekWeather(weather, NOON).values()].map((lines) => lines.map(({ key }) => key))
-  assert.deepEqual(keys, [['a', 'b', 'c'], ['b']])
+  // Even with the same values, no two lines of a date read the same.
+  const twins = [source('a', [day('2031-03-10')]), source('b', [day('2031-03-10')])]
+  const lines = weekWeather(twins, NOON).get('2031-03-10') ?? []
+  assert.deepEqual(lines.map((line) => line.slice(0, 18)), ['Test outdoors (1):', 'Test outdoors (2):'])
+  assert.equal(new Set(lines).size, 2)
 })
 
 test('a date repeated by one source keeps the first row, and a strange value stays out', () => {
@@ -201,5 +204,5 @@ test('the calendar week is the same with or without weather, and nothing handed 
 test('with no usable clock every line still sits under its own date', () => {
   const lines = weekWeather([source('w', [day('2031-03-09'), day('2031-03-10')])], Number.NaN)
   assert.deepEqual([...lines.keys()], ['2031-03-09', '2031-03-10'])
-  assert.deepEqual(lines.get('2031-03-09'), [{ key: 'w', text: 'Rainy, high 64°, low 47°, 40% chance of precipitation' }])
+  assert.deepEqual(lines.get('2031-03-09'), ['Rainy, high 64°, low 47°, 40% chance of precipitation'])
 })
