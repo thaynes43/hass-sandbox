@@ -177,8 +177,8 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
 }
 
 // R10 on the synthetic loopback link only: a Home Assistant restart, a 60 s severed
-// display app link and a CDP page freeze. Each interval starts at the fault server's
-// boundary or before the tap, and ends when the browser was seen showing the result.
+// display app link and a verified pause of page JavaScript. Each interval starts at the fault server's
+// boundary or before resuming page JavaScript, and ends when the browser was seen showing the result.
 // Waits for that observation can only lengthen a reading. This is not physical sleep,
 // WiFi loss or a soak.
 async function checkRecovery({ page, cdp, id, slugs, send }) {
@@ -211,20 +211,25 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   drop.freshAt = now()
 
   const slug = slugs[1]
-  await page.evaluate(() => {
-    window.observedLifecycle = []
-    for (const event of ['freeze', 'resume']) {
-      document.addEventListener(event, () => window.observedLifecycle.push(event), { once: true })
-    }
+  // In Chromium headless shell a lifecycle freeze can be a no-op. Stop JS
+  // at an explicit breakpoint and confirm both debugger events. The delayed
+  // page timer independently verifies that the renderer stopped executing JS.
+  await cdp.send('Debugger.enable')
+  const paused = new Promise((resolve) => cdp.once('Debugger.paused', () => resolve()))
+  const resumed = new Promise((resolve) => cdp.once('Debugger.resumed', () => resolve()))
+  const suspended = page.evaluate(() => {
+    const start = performance.now()
+    window.pauseProbe = new Promise((resolve) => setTimeout(() => resolve(performance.now() - start), 100))
+    debugger // eslint-disable-line no-debugger
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
   })
+  await paused
   const wake = { frozenAt: now() }
-  await cdp.send('Page.setWebLifecycleState', { state: 'frozen' })
-  await delay(5050) // Passive: the frozen page runs no timers or tasks.
+  await delay(5050)
   wake.activeAt = now()
-  await cdp.send('Page.setWebLifecycleState', { state: 'active' })
-  // Freezing also hides the page. Show it again, as a screen turning on would.
-  await page.bringToFront()
-  await page.waitForFunction(() => document.visibilityState === 'visible', null, { polling: 100, timeout: 5000 })
+  await cdp.send('Debugger.resume')
+  await resumed
+  await suspended
   wake.tapAt = now()
   await id('nav-' + slug).tap()
   await page
@@ -233,7 +238,8 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
     .getByText('22°C', { exact: true })
     .waitFor({ timeout: 5000 })
   wake.shownAt = now()
-  assert.deepEqual(await page.evaluate(() => window.observedLifecycle), ['freeze', 'resume'])
+  assert.ok(await page.evaluate(() => window.pauseProbe) >= 5000, 'the page timer was not suspended')
+  await cdp.send('Debugger.disable')
   await id('back').tap()
   await weather.waitFor()
 

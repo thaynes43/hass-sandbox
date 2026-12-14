@@ -131,7 +131,7 @@ export function measureScope(report) {
 }
 
 // R10 is computed from boundary timestamps on one host monotonic clock. Each
-// interval starts at the earliest boundary the fault server or tap can report
+// interval starts at the fault boundary or the request to resume JavaScript
 // and ends when the browser was observed showing the result, so observation
 // latency can only lengthen a reading. Each fault must deliver a value that
 // differs from the one shown before it. A drop must stay continuous: refused
