@@ -61,3 +61,21 @@ npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 80 nice -n 19 node panel/runtime/tests/connected.cjs
 ```
+
+## Reserved-address admission
+
+Set PANEL_ADMISSION=lan only behind an isolated internal ingress that
+preserves client addresses and replaces untrusted X-Forwarded-For headers.
+Enforce that ingress as the sole network path. Keep the ASGI listener, pod
+and Service inaccessible to clients directly. Use a private display file
+mapping individual reserved RFC 1918 IPv4 addresses to unique display IDs.
+There is no subnet, cookie, code or expiry in this mode. The root URL goes
+directly to Home. Each reload and WebSocket upgrade checks the current
+address. Upgrades also require the configured browser origin.
+
+A reservation associates an address with a device for DHCP. Anyone able
+to take over the address has the same read access. Remove the mapping
+and roll the gateway before retiring or reassigning a reservation. If an
+intermediate proxy hides a display address, keep access denied and correct
+the network path. Never permit a shared proxy address. Only the version
+and dependency health probes are available to other internal clients.

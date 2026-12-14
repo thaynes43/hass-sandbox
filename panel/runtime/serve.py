@@ -102,15 +102,15 @@ def _display_identities(data: object, *, lan: bool = False) -> dict[str, Display
         raise ConfigError("PANEL_DISPLAYS_FILE must map display credentials to display IDs")
     displays: dict[str, DisplayIdentity] = {}
     ids: set[str] = set()
-    for digest, display_id in data.items():
-        if not lan and not _DIGEST.fullmatch(digest):
+    for credential, display_id in data.items():
+        if not lan and not _DIGEST.fullmatch(credential):
             raise ConfigError("invalid display digest or ID in PANEL_DISPLAYS_FILE")
         if not isinstance(display_id, str) or not _DISPLAY_ID.fullmatch(display_id):
             raise ConfigError("invalid display digest or ID in PANEL_DISPLAYS_FILE")
         if display_id in ids:
             raise ConfigError("duplicate display ID in PANEL_DISPLAYS_FILE")
         ids.add(display_id)
-        displays[digest] = DisplayIdentity(display_id, "everyday")
+        displays[credential] = DisplayIdentity(display_id, "everyday")
     return displays
 
 
@@ -247,7 +247,10 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=403, headers=_NO_STORE)
         if not _ASSET.fullmatch(name):
             raise HTTPException(status_code=404, headers=_NO_STORE)
-        return _file_response(assets / name, immutable=True)
+        response = _file_response(assets / name, immutable=True)
+        if config.lan_displays:
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        return response
 
     @app.websocket("/ws")
     async def panel_socket(websocket: WebSocket) -> None:
