@@ -40,7 +40,7 @@ export function noticesOf(entry: Entry): readonly Notice[] | null {
     const whole = value.trim()
     if (whole === '') continue
     const text = whole.length > MAX_NOTICE_CHARS ? Array.from(whole).slice(0, MAX_NOTICE_CHARS).join('').trimEnd() : whole
-    const active = !live && field(item, 'active') === true
+    const active: boolean = !live && field(item, 'active') === true
     live ||= active
     list.push({ text, active })
   }

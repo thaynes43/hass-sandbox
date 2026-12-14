@@ -14,19 +14,16 @@
   }
 
   // The reader's place per sensor. A sensor with no place follows the display.
-  let pins: ReadonlyMap<string, Pin> = $state.raw(new Map())
+  let pins: Readonly<Record<string, Pin>> = $state.raw({})
   // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
   let current: string | null = $state(null)
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state()
   let touch: { id: number; x: number; y: number } | null = null
 
-  const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, pins.get(entry.key) ?? null)))
+  const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
 
   function place(key: string, pin: Pin | null): void {
-    const next = new Map(pins)
-    if (pin) next.set(key, pin)
-    else next.delete(key)
-    pins = next
+    pins = Object.fromEntries([...Object.entries(pins).filter(([held]) => held !== key), ...(pin ? [[key, pin] as const] : [])])
     current = key
   }
 
@@ -104,6 +101,8 @@
         <div
           class="stage"
           class:active={shown.active}
+          role="group"
+          aria-label="Notice {sheet.index + 1} of {count}"
           data-testid="notice-stage"
           onpointerdown={(event) => down(entry.key, event)}
           onpointerup={(event) => up(sheet, event)}
