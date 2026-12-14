@@ -499,6 +499,185 @@ test('a card gives a text its spare rows, a roomy card two lines a reading, a fu
   assert.deepEqual([hero.lead?.entry.key, hero.rows.length, hero.tall], ['a', 1, true])
 })
 
+// Home card order for climate, locks and timers (OP1133). Kinds, groups, states and keys below are made up.
+
+const shown = (plan: ReturnType<typeof planCard>): string[] => [
+  ...(plan.lead ? [plan.lead.entry.key] : []),
+  ...plan.rows.map((row) => row.entry.key),
+]
+const item = (key: string, group: string, kind: string, state: string | null = 'on', attributes: Entry['attributes'] = {}): Entry =>
+  entry({ key, label: `Made-up ${key}`, group, kind, state, attributes })
+// Rows under the heading where each of the three cards sits by default, and in the smallest place a card can be moved to.
+const PLACE = { climate: 3, locks: 4, timers: 6, compact: 2 }
+
+test('a climate card shows both thermostats before the helper sensors, in any place', () => {
+  const helper = (n: number) => item(`a${String(n).padStart(2, '0')}`, 'climate', n % 2 ? 'sensor' : 'binary_sensor', n % 2 ? '41' : 'off')
+  const first = item('a01', 'climate', 'climate', 'heat', { current_temperature: 68, temperature: 70 })
+  const second = item('a12', 'climate', 'climate', 'cool', { current_temperature: 74, temperature: 72 })
+  const group = [first, ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(helper), second, ...[13, 14, 15, 16].map(helper)]
+  assert.equal(group.length, 16)
+
+  // Default place: both current and target pairs, and a count of the rest.
+  const plan = planCard(group, PLACE.climate, false, 22)
+  assert.deepEqual([shown(plan), plan.hidden], [['a01', 'a12'], 14])
+  assert.deepEqual(plan.rows.map((row) => describe(row.entry, NOW).glance), ['68° → 70°', '74° → 72°'])
+  // A compact place has one row and the count. Nothing is lost: shown and hidden add up to the group.
+  const compact = planCard(group, PLACE.compact, false, 22)
+  assert.deepEqual([shown(compact), compact.hidden], [['a01'], 15])
+  // The large place leads with a thermostat and keeps the other under it.
+  const hero = planCard(group, 3, true, 46)
+  assert.deepEqual([hero.lead?.entry.key, shown(hero), hero.hidden], ['a01', ['a01', 'a12', 'a02'], 13])
+  // With room for everything the helpers follow in the order they came.
+  assert.deepEqual(shown(planCard(group, 40, false, 22)), ['a01', 'a12', ...group.filter((each) => each.kind !== 'climate').map((each) => each.key)])
+  for (const rows of [1, 2, 3, 4, 6, 40]) {
+    const each = planCard(group, rows, false, 22)
+    assert.equal(each.rows.length + each.hidden, 16)
+  }
+
+  // An unavailable or unknown thermostat keeps its place and says so. It is never dropped or read as off.
+  const down = group.map((each) => (each.key === 'a12' ? { ...each, state: 'unavailable', attributes: {} } : each))
+  const held = planCard(down, PLACE.climate, false, 22)
+  assert.deepEqual(shown(held), ['a01', 'a12'])
+  assert.deepEqual(describe(held.rows[1].entry, NOW), { title: 'Made-up a12', value: 'Unavailable', detail: '', tone: 'na' })
+  const blank = group.map((each) => (each.key === 'a01' ? { ...each, state: null } : each))
+  assert.deepEqual(shown(planCard(blank, PLACE.climate, false, 22)), ['a01', 'a12'])
+  // A thermostat with no target sent is still first, and shows no pair that was not supplied.
+  const bare = [helper(2), item('a03', 'climate', 'climate', 'heat', { current_temperature: 66 })]
+  const lone = planCard(bare, PLACE.climate, false, 22)
+  assert.deepEqual(shown(lone), ['a03', 'a02'])
+  assert.equal(describe(lone.rows[0].entry, NOW).glance, undefined)
+})
+
+test('a locks card shows the reported summary and the lock states before helper rows', () => {
+  const group = [
+    item('b01', 'locks', 'binary_sensor', 'off', { device_class: 'door' }),
+    item('b02', 'locks', 'input_select', 'made_up_choice'),
+    item('b03', 'locks', 'lock', 'locked'),
+    item('b04', 'locks', 'input_text', 'Made-up summary'),
+    item('b05', 'locks', 'lock', 'unlocked'),
+    item('b06', 'locks', 'binary_sensor', 'on', { device_class: 'lock' }),
+    item('b07', 'locks', 'lock', 'unavailable'),
+  ]
+  const plan = planCard(group, PLACE.locks, false, 22)
+  assert.deepEqual([shown(plan), plan.hidden], [['b04', 'b03', 'b05'], 4])
+  const compact = planCard(group, PLACE.compact, false, 22)
+  assert.deepEqual([shown(compact), compact.hidden], [['b04'], 6])
+  assert.deepEqual(shown(planCard(group, 40, false, 22)), ['b04', 'b03', 'b05', 'b07', 'b01', 'b02', 'b06'])
+  // Every state is the one sent: an unlocked or unavailable lock is not moved, hidden or reworded.
+  const all = planCard(group, 40, false, 22)
+  assert.deepEqual(all.rows.map((row) => describe(row.entry, NOW).value), ['Made-up summary', 'Locked', 'Unlocked', 'Unavailable', 'Closed', 'Made up choice', 'Unlocked'])
+  assert.deepEqual(all.rows.map((row) => row.entry), [group[3], group[2], group[4], group[6], group[0], group[1], group[5]])
+
+  // A summary with nothing to read does not push a lock state off the card. It still comes before the other helpers.
+  for (const state of [null, 'unavailable', 'unknown', '', '   ']) {
+    const empty = group.map((each) => (each.key === 'b04' ? { ...each, state } : each))
+    assert.deepEqual(shown(planCard(empty, PLACE.locks, false, 22)), ['b03', 'b05', 'b07'], String(state))
+    assert.deepEqual(shown(planCard(empty, 40, false, 22)), ['b03', 'b05', 'b07', 'b04', 'b01', 'b02', 'b06'], String(state))
+  }
+  // No summary sent: none is made up, and the locks lead.
+  const none = group.filter((each) => each.kind !== 'input_text')
+  const plain = planCard(none, PLACE.locks, false, 22)
+  assert.deepEqual([shown(plain), plain.hidden], [['b03', 'b05', 'b07'], 3])
+})
+
+test('a timers card shows on indicators, then running and paused timers, then the other timers', () => {
+  const group = [
+    item('c01', 'timers', 'timer', 'idle', { duration: '0:10:00' }),
+    item('c02', 'timers', 'input_boolean', 'off'),
+    item('c03', 'timers', 'sensor', '3'),
+    item('c04', 'timers', 'input_boolean', 'on'),
+    item('c05', 'timers', 'input_number', '12'),
+    item('c06', 'timers', 'input_boolean', 'unavailable'),
+    item('c07', 'timers', 'input_text', 'Made-up text'),
+    item('c08', 'timers', 'timer', 'active', { finishes_at: '2031-01-06T12:05:00', duration: '0:10:00' }),
+    item('c09', 'timers', 'timer', 'paused', { remaining: '0:03:00' }),
+  ]
+  const plan = planCard(group, PLACE.timers, false, 36)
+  assert.deepEqual([shown(plan), plan.hidden], [['c04', 'c08', 'c09', 'c01', 'c02'], 4])
+  const compact = planCard(group, PLACE.compact, false, 36)
+  assert.deepEqual([shown(compact), compact.hidden], [['c04'], 8])
+  assert.deepEqual(shown(planCard(group, 40, false, 36)), ['c04', 'c08', 'c09', 'c01', 'c02', 'c03', 'c05', 'c06', 'c07'])
+  // An indicator is shown under its own label and state. Nothing ties it to a timer or names it.
+  assert.deepEqual(describe(plan.rows[0].entry, NOW), { title: 'Made-up c04', value: 'On', detail: '', tone: 'on' })
+  // An indicator that is off or unavailable is a helper like any other and reads as sent.
+  assert.equal(describe(group[5], NOW).value, 'Unavailable')
+
+  // An unavailable or unknown timer is still a timer: after the running ones, before the helpers.
+  const down = group.map((each) => (each.key === 'c08' ? { ...each, state: 'unavailable', attributes: {} } : each.key === 'c09' ? { ...each, state: null } : each))
+  assert.deepEqual(shown(planCard(down, 40, false, 36)), ['c04', 'c01', 'c08', 'c09', 'c02', 'c03', 'c05', 'c06', 'c07'])
+  // Nothing on and nothing running: the timers lead in the order they came.
+  const quiet = group.map((each) => (each.kind === 'timer' ? { ...each, state: 'idle' } : each.key === 'c04' ? { ...each, state: 'off' } : each))
+  assert.deepEqual(shown(planCard(quiet, PLACE.timers, false, 36)), ['c01', 'c08', 'c09', 'c02', 'c03'])
+})
+
+test('card order keeps ties as they came, leaves other groups alone and never changes its input', () => {
+  // Equal entries keep their order: a later timer that ends sooner does not jump ahead.
+  const ties = [
+    item('d01', 'timers', 'timer', 'paused', { remaining: '0:09:00' }),
+    item('d02', 'timers', 'input_boolean', 'on'),
+    item('d03', 'timers', 'timer', 'active', { finishes_at: '2031-01-06T12:30:00' }),
+    item('d04', 'timers', 'input_boolean', 'on'),
+    item('d05', 'timers', 'timer', 'active', { finishes_at: '2031-01-06T12:01:00' }),
+  ]
+  assert.deepEqual(shown(planCard(ties, 40, false, 36)), ['d02', 'd04', 'd01', 'd03', 'd05'])
+  // The order does not come from the key, the label or the position: reversed input gives reversed ties.
+  assert.deepEqual(shown(planCard(ties.toReversed(), 40, false, 36)), ['d04', 'd02', 'd05', 'd03', 'd01'])
+  const renamed = ties.map((each, index) => ({ ...each, key: `z${9 - index}`, label: `Made-up ${index}` }))
+  assert.deepEqual(shown(planCard(renamed, 40, false, 36)), ['z8', 'z6', 'z9', 'z7', 'z5'])
+
+  // A kind the card has no rule for is kept, after the primary rows, in place among the helpers.
+  const odd = [item('e01', 'climate', 'made_up_kind', 'made_up'), item('e02', 'climate', 'sensor', '5'), item('e03', 'climate', 'climate', 'off')]
+  assert.deepEqual(shown(planCard(odd, 40, false, 22)), ['e03', 'e01', 'e02'])
+  // A rule belongs to its own group: the same kinds elsewhere stay in the order they came.
+  for (const name of HOME_GROUP_IDS.filter((id) => !['climate', 'locks', 'timers'].includes(id))) {
+    const mixed = [
+      item('f01', name, 'binary_sensor', 'on'),
+      item('f02', name, 'input_boolean', 'on'),
+      item('f03', name, 'timer', 'active'),
+      item('f04', name, 'lock', 'locked'),
+      item('f05', name, 'input_text', 'Made-up text'),
+      item('f06', name, 'climate', 'heat'),
+    ]
+    assert.deepEqual(shown(planCard(mixed, 40, false, 22)), ['f01', 'f02', 'f03', 'f04', 'f05', 'f06'], name)
+  }
+  // A lock in the climate group, or a thermostat among the timers, is a helper there.
+  assert.deepEqual(shown(planCard([item('g01', 'climate', 'lock', 'locked'), item('g02', 'climate', 'climate', 'heat')], 40, false, 22)), ['g02', 'g01'])
+  assert.deepEqual(shown(planCard([item('g01', 'timers', 'climate', 'heat'), item('g02', 'timers', 'timer', 'idle')], 40, false, 22)), ['g02', 'g01'])
+
+  // The entries handed in are read, never sorted or changed: frozen input plans without error.
+  const frozen = Object.freeze(ties.map((each) => Object.freeze({ ...each, attributes: Object.freeze({ ...each.attributes }) })))
+  const before = JSON.stringify(frozen)
+  const planned = planCard(frozen, 3, false, 36)
+  assert.equal(JSON.stringify(frozen), before)
+  assert.deepEqual(frozen.map((each) => each.key), ['d01', 'd02', 'd03', 'd04', 'd05'])
+  // The rows are the same entry objects, not copies.
+  assert.equal(planned.rows[0].entry, frozen[1])
+})
+
+test('a held Home model plans the same card, and the detail sheet keeps every entry in key order', () => {
+  const model = {
+    k01_made_up: { label: 'Made-up one', group: 'climate', kind: 'sensor', state: '40', attributes: { unit_of_measurement: '%' } },
+    k02_made_up: { label: 'Made-up two', group: 'climate', kind: 'sensor', state: 'unavailable', attributes: {} },
+    k03_made_up: { label: 'Made-up three', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 67, temperature: 69 } },
+    k04_made_up: { label: 'Made-up four', group: 'climate', kind: 'binary_sensor', state: null, attributes: {} },
+    k05_made_up: { label: 'Made-up five', group: 'climate', kind: 'climate', state: 'unknown', attributes: {} },
+  }
+  const cache: EntryCache = new WeakMap()
+  const view = readView('home', model, cache)
+  const plan = planCard(view.byGroup.climate, PLACE.climate, false, 22)
+  assert.deepEqual([shown(plan), plan.hidden], [['k03_made_up', 'k05_made_up'], 3])
+  assert.equal(describe(plan.rows[1].entry, NOW).value, 'Unknown')
+  // The group behind the card is untouched: five entries, key order, none skipped.
+  assert.deepEqual(view.byGroup.climate.map((each) => each.key), Object.keys(model))
+  assert.deepEqual([view.entries.length, view.skipped], [5, 0])
+  // While the link is down the session holds the same model. Reading it again gives the same card.
+  const again = readView('home', model, cache)
+  assert.deepEqual(planCard(again.byGroup.climate, PLACE.climate, false, 22), plan)
+  // A room's climate bank is not a Home card and keeps key order.
+  const room = readView('rooms/shed', model, new WeakMap())
+  assert.deepEqual(room.byGroup.climate.map((each) => each.key), Object.keys(model))
+})
+
 test('climate shows current and target at a glance, calendar its title and time, media its title', () => {
   const climate = describe(entry({ kind: 'climate', state: 'heat', attributes: { current_temperature: 68.4, temperature: 70, hvac_action: 'heating' } }), NOW)
   assert.equal(climate.value, '68.4°')
