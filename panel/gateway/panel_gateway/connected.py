@@ -156,6 +156,7 @@ class ConnectedFeature(FeatureSpec):
             reported = (attributes or {}).get(self.entity, {})
             for key in sorted(self.attributes & ATTRIBUTE_KEYS):
                 if key in reported:
+                    value: AttributeValue | None
                     if self.kind == "calendar" and key == "message":
                         value = calendar_title(reported[key])
                     else:
