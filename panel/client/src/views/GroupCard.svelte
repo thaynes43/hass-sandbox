@@ -3,6 +3,7 @@
   import { planCard } from '../core/card.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
+  import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
   import { arrange, detail, now, pickGroup, slotOrder, view } from '../shell/runtime.ts'
@@ -83,7 +84,9 @@
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if group === 'weather' && entries.some((entry) => entry.forecast?.length)}
+  {#if group === 'timers' && entries.some((entry) => entry.timerSlot)}
+    <TimerGlance {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
+  {:else if group === 'weather' && entries.some((entry) => entry.forecast?.length)}
     <WeatherGlance {entries} now={$now} {place} />
   {:else if agenda}
     <span class="cal-scroll" bind:this={scroller} onscroll={measure} data-testid="calendar-scroll" data-overflow={overflow || undefined}>

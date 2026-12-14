@@ -7,6 +7,7 @@
 
   import NoticeDetail from './NoticeDetail.svelte'
   import HealthDetail from './HealthDetail.svelte'
+  import TimerDetail from './TimerDetail.svelte'
   import WeatherDetail from './WeatherDetail.svelte'
   import SchoolDetail from './SchoolDetail.svelte'
 
@@ -33,6 +34,8 @@
   </div>
   {#if agenda}
     <CalendarAgenda {entries} now={$now} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && entries.some((entry) => entry.timerSlot)}
+    <TimerDetail {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
   {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'notifications' && !$detail.key}
