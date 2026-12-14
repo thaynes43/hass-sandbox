@@ -20,6 +20,7 @@ from panel_gateway import protocol as p
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
+from panel_gateway.connected import ConnectedFeature
 from panel_gateway.policy import ActionSpec, PolicyError, Profile
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
@@ -70,6 +71,15 @@ class Gateway:
     ) -> None:
         self.config = config
         self.clock: Clock = clock or MonotonicClock()
+        policy = config.policy
+        home = policy.views.get("home")
+        self._forecast_features = tuple(
+            feature for key in (home.features if home is not None else ())
+            if isinstance(feature := policy.features[key], ConnectedFeature)
+            and feature.group == feature.kind == "weather"
+            and "temperature" in feature.attributes
+        )
+        self._forecast_entities = frozenset(feature.entity for feature in self._forecast_features)
         self.upstream = Upstream(
             transport=transport,
             url=config.ha_url,
@@ -80,6 +90,7 @@ class Gateway:
             clock=self.clock,
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
+            forecast_entities=self._forecast_entities,
         )
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
         self.calendar: CalendarFeed | None = None
@@ -119,8 +130,14 @@ class Gateway:
             session.model_changed()
 
     def project(self, view_id: str) -> dict[str, Any]:
-        """The view's model: the policy projection plus any current calendar feed entries."""
+        """The policy projection with any authorised Home detail available now."""
         model = self.config.policy.project(view_id, self.upstream.states, self.upstream.attributes)
+        if view_id == "home":
+            for feature in self._forecast_features:
+                item = model.get(feature.key)
+                rows = self.upstream.forecasts.get(feature.entity)
+                if rows and item is not None and item["state"]:
+                    item["forecast"] = rows
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
         return model
@@ -136,11 +153,11 @@ class Gateway:
 
     async def refresh_scope(self) -> None:
         scope = self.scope()
+        # Rooms can bind the same entities. Only an active Home view needs their detail.
+        home = any(s.view_id == "home" for s in self._sessions)
         if self.calendar is not None:
-            # A room may bind the same entity. Only an open Home view needs its agenda.
-            home = any(s.view_id == "home" for s in self._sessions)
             self.calendar.set_scope(scope if home else frozenset())
-        await self.upstream.set_scope(scope)
+        await self.upstream.set_scope(scope, forecast_demand=self._forecast_entities if home else frozenset())
 
     def next_epoch(self) -> int:
         return next(self._epochs)
