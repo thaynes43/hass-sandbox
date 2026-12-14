@@ -31,7 +31,7 @@ function fixture(t) {
 
 test('checks tracked source and built files, while ignoring untracked source', (t) => {
   const input = fixture(t)
-  input.write('dist/assets/main.js', 'const labels = ["Basic controls", "basic settings", "Bearer information"]')
+  input.write('dist/assets/main.js', 'const labels = ["Basic controls", "basic settings", "Bearer information", "Requires Bearer authentication.", "bearer well-known"]')
   input.write('src/untracked.ts', 'const apiKey = "SYNTHETIC_UNTRACKED"')
   input.write('src/main.ts', 'console.error("Panel module faulted", error); const path = "/?theme=night"')
   const { status, stdout, stderr } = input.run()

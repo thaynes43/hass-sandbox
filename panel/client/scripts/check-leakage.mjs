@@ -27,7 +27,10 @@ function hasAuthorizationValue(content) {
   for (const [, scheme, value] of content.matchAll(/\b(Basic|Bearer)\s+([a-z\d._~+/-]{8,}={0,2})/gi)) {
     if (scheme.toLowerCase() === 'basic') {
       if (Buffer.from(value, 'base64').includes(58)) return true // user:password
-    } else if (value.length >= 20 || /[^a-z]/i.test(value)) return true
+    } else {
+      const candidate = value.replace(/[.~-]+$/, '')
+      if (candidate.length >= 20 || /[\d+/=_]/.test(candidate)) return true
+    }
   }
   return false
 }
