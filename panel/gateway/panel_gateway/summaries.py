@@ -202,6 +202,7 @@ def summary(
     *,
     selection: str | None = None,
     now: datetime | None = None,
+    source_state: str | None = None,
 ) -> str | None:
     """Return bounded display text for a known group with usable source attributes."""
     keys = KEYS.get(group)
@@ -225,6 +226,12 @@ def summary(
                 return None
     except (ValueError, OverflowError, RecursionError):
         return None
+    if not text:
+        return None
+    if group == "lunch" and source_state == "error":
+        text = f"Stale · {text}"
+    elif group == "schedule" and source_state == "partial":
+        text = f"Partial · {text}"
     if len(text) > _SUMMARY_LIMIT:
         return text[: _SUMMARY_LIMIT - 1].rstrip() + "…"
-    return text or None
+    return text
