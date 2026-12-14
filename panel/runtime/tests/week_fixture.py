@@ -52,14 +52,15 @@ def install_week(views, records):
     add("ambiguous", "cover.test_other", "garage", "Closed", {})
     for n, state in enumerate(("locked", "unlocked", "jammed", "unavailable", "unknown"), 1):
         add(f"lock_{n}", f"lock.test_lock_{n}", "locks", state, {})
+    # The auto range comes first so the compact Home card lists it above the single-target zone.
+    add("dual", "climate.test_range", "climate", "heat_cool", {
+        "current_temperature": 68, "target_temp_low": 64, "target_temp_high": 74,
+    }, ("current_temperature", "target_temp_low", "target_temp_high"))
     for n, state in enumerate(("heat", "off"), 1):
         add(f"zone_{n}", f"climate.test_zone_{n}", "climate", state, {
             "temperature": 70, "current_temperature": 65 + n,
             "current_humidity": 38, "hvac_action": "heating" if n == 1 else "off",
         }, ("temperature", "current_temperature", "hvac_action", "current_humidity"))
-    add("dual", "climate.test_range", "climate", "heat_cool", {
-        "target_temp_low": 64, "target_temp_high": 74,
-    }, ("target_temp_low", "target_temp_high"))
     add("window", "binary_sensor.test_window", "climate", "off", {"device_class": "window"}, ("device_class",))
     trip = {"title": "Day trip", "countdown_text": "2D", "prompt": "NeverShow", "target_datetime": "2027-01-02T09:15"}
     add("next", "sensor.test_countdown", "countdown", "2D", {
