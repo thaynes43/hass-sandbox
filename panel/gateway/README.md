@@ -47,6 +47,7 @@ because the gateway checks message size only after receiving a frame.
 | `server.py` | FastAPI factory. |
 | `transport.py` | Production `websockets` client, used only when configured. |
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
+| `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
 
@@ -256,3 +257,42 @@ nice -n 19 uv run --locked pytest
 # Smoke: handshake, snapshot, command, then HA restart and recovery drill
 nice -n 19 uv run --locked pytest -q tests/test_protocol.py -k "wire_shape or accepted_then_confirmed or reconnect_drill"
 ```
+
+## Seven-day calendar feed (OP1156)
+
+Off by default. The server enables it explicitly:
+
+```python
+from panel_gateway.calendar_feed import HttpCalendarFetcher
+
+fetcher = HttpCalendarFetcher(config.ha_url, config.ha_token)  # same host, port and credential as /api/websocket
+gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
+```
+
+- **Sources.** Only Home items with group `calendar`, a `calendar.*` entity and all
+  of `message`, `start_time` and `end_time` declared (at most 8 entities). Rooms are never fed.
+- **Window.** The current seven New York local dates, today included:
+  `start=<today 00:00 local>` and `end=<today+7 00:00 local>` with their own UTC
+  offsets, so a DST week is 167 or 169 hours. Ends are exclusive, as HA reports them.
+- **Transport.** `ws` maps to `http`, `wss` to verified `https`, on the configured
+  host and port. One `GET` per source, `Connection: close`, no proxy, no redirect
+  (any 3xx fails), no compression or chunking; `200` JSON only, at most 256 KiB and
+  10 s. No service call is made.
+- **Scope and sharing.** A source is read only while some display has Home open and
+  HA has sent a usable state for it on the current connection. One reader serves
+  every display: a successful read is repeated every 5 minutes, a failed one after
+  1 minute, and at the New York day rollover. The first snapshot and readiness never
+  wait for it; entries arrive as a diff.
+- **Projection.** A valid reading replaces the source's item with one entry per
+  active (`on`) or future (`off`) event, keyed `cal_<24 hex>` (stable, collision
+  checked), each `{label, group:"calendar", kind:"calendar", state, attributes}`
+  with only `start_time`, `end_time` (timed: local ISO with offset; all-day: the
+  date) and `message`. A summary with markup, a URL, an entity ID or control
+  characters, or over 120 characters, is dropped and the configured label stays.
+  Other event fields are never read. An empty source keeps its own key, `off`, with
+  no attributes. Over 12 events show 11 plus one `off` entry `"N more this week"`.
+- **Failure.** A failed or malformed read, a reconnect, a rollover, an
+  `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes
+  drops the dated entries, and the item shows its entity state again. Nothing old
+  is replayed. Logs carry a fixed reason only. `stop()` cancels a read in flight;
+  a late result is discarded.
