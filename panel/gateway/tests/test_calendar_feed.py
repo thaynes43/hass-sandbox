@@ -228,15 +228,16 @@ class FakeFetcher:
 
     async def fetch(self, entity_id: str, start: str, end: str) -> bytes:
         self.calls.append((entity_id, start, end))
+        reply = self.reply
         try:
             if self.gate is not None:
                 await self.gate.wait()
         except asyncio.CancelledError:
             self.cancelled += 1
             raise
-        if isinstance(self.reply, BaseException):
-            raise self.reply
-        return self.reply
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
 
 
 class CalHarness(Harness):
@@ -351,6 +352,22 @@ async def test_failure_drops_old_events_and_restores_the_entity_reading(caplog: 
         assert h.gateway.calendar is not None and h.gateway.calendar.failures == 2
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [CalendarFetchError("untrusted reason"), type("UntrustedExceptionName", (Exception,), {})()],
+)
+@async_test
+async def test_fetcher_exception_details_are_never_logged(
+    failure: Exception, caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with CalHarness(FakeFetcher(failure)) as h:
+        with caplog.at_level(logging.INFO, logger="panel_gateway.calendar"):
+            c = await h.client()
+            await h.tick(c, 1)
+        messages = [r.getMessage() for r in caplog.records if r.name == "panel_gateway.calendar"]
+        assert messages == ["calendar read failed reason=fetch"]
+
+
 @async_test
 async def test_timeout_is_bounded_and_falls_back() -> None:
     fetcher = FakeFetcher(body(SAMPLE))
@@ -434,6 +451,91 @@ async def test_late_result_after_leaving_home_is_discarded() -> None:
         fetcher.gate.set()
         await h.tick(c, 1)
         assert h.gateway.calendar is not None and h.gateway.calendar._readings == {}
+
+
+@pytest.mark.parametrize("leave_scope", [True, False], ids=["scope", "usability"])
+@async_test
+async def test_reentry_clears_the_previous_reading_and_refresh_interval(leave_scope: bool) -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    async with CalHarness(fetcher) as h:
+        c = await h.client()
+        await h.tick(c, 1)
+        feed = h.gateway.calendar
+        assert feed is not None and CAL in feed._readings
+        fetcher.gate = asyncio.Event()
+        if leave_scope:
+            await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
+        else:
+            h.ha.set_state(CAL, "unavailable")
+        await h.tick(c, 1)
+        assert CAL not in feed._readings and CAL not in feed._attempts
+
+        if leave_scope:
+            await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
+        else:
+            h.ha.set_state(CAL, "off")
+        await h.tick(c, 1)
+        assert h.gateway.project("home")["item_002"] == ORIGINAL
+        assert [call[0] for call in fetcher.calls] == [CAL, CAL]
+
+
+@pytest.mark.parametrize("leave_scope", [True, False], ids=["scope", "usability"])
+@pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
+@async_test
+async def test_inflight_result_from_before_reentry_cannot_restore_events_or_backoff(
+    leave_scope: bool, fails: bool,
+) -> None:
+    stale: bytes | Exception = CalendarFetchError("status") if fails else body(SAMPLE)
+    fetcher = FakeFetcher(stale)
+    first = fetcher.gate = asyncio.Event()
+    async with CalHarness(fetcher) as h:
+        c = await h.client()
+        await h.tick(c, 1)
+        assert [call[0] for call in fetcher.calls] == [CAL]
+        if leave_scope:
+            await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
+        else:
+            h.ha.set_state(CAL, "unknown")
+        await h.tick(c, 1)
+
+        fetcher.reply = body([ev("2026-12-15", "2026-12-16", "New event")])
+        fetcher.gate = asyncio.Event()
+        if leave_scope:
+            await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
+        else:
+            h.ha.set_state(CAL, "off")
+        await h.tick(c, 1)
+        first.set()
+        await h.tick(c, 1)
+        feed = h.gateway.calendar
+        assert feed is not None and CAL not in feed._attempts
+        assert h.gateway.project("home")["item_002"] == ORIGINAL
+        assert [call[0] for call in fetcher.calls] == [CAL, CAL]
+
+        fetcher.gate.set()
+        await h.tick(c, 1)
+        calendar = _cal_keys(h.gateway.project("home"))
+        assert len(calendar) == 1
+        assert h.gateway.project("home")[calendar[0]]["attributes"]["message"] == "New event"
+
+
+@pytest.mark.parametrize("leave_scope", [True, False], ids=["scope", "usability"])
+@async_test
+async def test_queued_source_is_rechecked_before_starting_its_request(leave_scope: bool) -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    fetcher.gate = asyncio.Event()
+    async with CalHarness(fetcher, data=binding(second=True)) as h:
+        c = await h.client()
+        await h.tick(c, 1)
+        assert [call[0] for call in fetcher.calls] == [CAL]
+        if leave_scope:
+            await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
+        else:
+            h.ha.set_state(CAL_B, "unavailable")
+        await h.tick(c, 1)
+        fetcher.gate.set()
+        await h.tick(c, 1)
+        assert [call[0] for call in fetcher.calls] == [CAL]
 
 
 @async_test
