@@ -17,7 +17,7 @@ import {
 // Every value here is made up for the test: no real place, reading or forecast.
 const NOON = Date.parse('2031-03-10T16:00:00Z') // Monday, noon in New York
 
-function entry(key: string, extra: Partial<Entry> & { forecast?: unknown } = {}): Entry {
+function entry(key: string, extra: Partial<Omit<Entry, 'forecast'>> & { forecast?: unknown } = {}): Entry {
   return {
     key,
     label: 'Test outdoors',
@@ -261,23 +261,14 @@ test('both views pass the panel guardrails once a card and the detail sheet use 
       return /\.(svelte|[cm]?[jt]sx?|css)$/.test(file) ? [file] : []
     })
   const files = new Map(['index.html', ...under('src')].map((file) => [file, source(file)]))
-  const before = guardrails.inspectPanel(files)
-  assert.deepEqual(before.violations, [])
-
-  // In memory only: the wiring a card and the detail sheet would use.
-  const wire = (file: string, component: string, anchor: string, markup: string): void => {
+  const wired = guardrails.inspectPanel(files)
+  assert.deepEqual(wired.violations, [])
+  for (const [view, component] of [['GroupCard', 'WeatherGlance'], ['Detail', 'WeatherDetail']]) {
+    const file = `src/views/${view}.svelte`
     const text = files.get(file) ?? ''
-    assert.ok(text.includes(anchor) && text.includes('</script>'), file)
-    files.set(
-      file,
-      text
-        .replace('</script>', `  import ${component} from './${component}.svelte'\n</script>`)
-        .replace(anchor, `${markup}${anchor}`),
-    )
+    assert.ok(text.includes(`<${component} `))
+    files.set(file, text.replace(`import ${component} from './${component}.svelte'`, ''))
   }
-  wire('src/views/GroupCard.svelte', 'WeatherGlance', '</button>', '<WeatherGlance {entries} now={$now} {place} />')
-  wire('src/views/Detail.svelte', 'WeatherDetail', '<div class="sheets"', '<WeatherDetail {entries} now={$now} />')
-  const after = guardrails.inspectPanel(files)
-  assert.deepEqual(after.violations, [])
-  assert.equal(after.coverage.homeTemplatesInspected, before.coverage.homeTemplatesInspected + 2)
+  const unwired = guardrails.inspectPanel(files)
+  assert.equal(wired.coverage.homeTemplatesInspected, unwired.coverage.homeTemplatesInspected + 2)
 })
