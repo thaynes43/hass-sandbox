@@ -192,8 +192,8 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
 
   const restart = await send('restart 61')
   await reading('61').waitFor({ timeout: 15_000 })
-  restart.freshAt = now()
   await stale.waitFor({ state: 'hidden' })
+  restart.freshAt = now()
 
   const drop = await send('drop')
   await stale.waitFor({ timeout: 15_000 })
@@ -202,21 +202,29 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   drop.after = '62'
   assert.ok(await reading('61').isVisible())
   await delay(Math.max(0, drop.downAt + 60_250 - now())) // Passive: the link stays down.
-  Object.assign(drop, await send('restore'))
+  assert.ok(await stale.isVisible())
   assert.ok(await reading('61').isVisible())
+  assert.equal(await reading('62').isVisible(), false)
+  Object.assign(drop, await send('restore'))
   await reading('62').waitFor({ timeout: 10_000 })
-  drop.freshAt = now()
   await stale.waitFor({ state: 'hidden' })
+  drop.freshAt = now()
 
   const slug = slugs[1]
+  await page.evaluate(() => {
+    window.observedLifecycle = []
+    for (const event of ['freeze', 'resume']) {
+      document.addEventListener(event, () => window.observedLifecycle.push(event), { once: true })
+    }
+  })
   const wake = { frozenAt: now() }
   await cdp.send('Page.setWebLifecycleState', { state: 'frozen' })
-  await delay(5000) // Passive: the frozen page runs no timers or tasks.
+  await delay(5050) // Passive: the frozen page runs no timers or tasks.
+  wake.activeAt = now()
   await cdp.send('Page.setWebLifecycleState', { state: 'active' })
   // Freezing also hides the page. Show it again, as a screen turning on would.
   await page.bringToFront()
   await page.waitForFunction(() => document.visibilityState === 'visible', null, { polling: 100, timeout: 5000 })
-  wake.activeAt = now()
   wake.tapAt = now()
   await id('nav-' + slug).tap()
   await page
@@ -225,6 +233,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
     .getByText('22°C', { exact: true })
     .waitFor({ timeout: 5000 })
   wake.shownAt = now()
+  assert.deepEqual(await page.evaluate(() => window.observedLifecycle), ['freeze', 'resume'])
   await id('back').tap()
   await weather.waitFor()
 
@@ -304,6 +313,7 @@ async function checkLan(display) {
   assert.equal(sockets.length, 2)
   await audit()
   await checkRecovery(display)
+  await audit()
 
   await send('unlist')
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()

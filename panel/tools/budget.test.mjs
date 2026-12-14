@@ -141,7 +141,7 @@ const recovery = () => ({
   clock: recoveryClock,
   restart: { faultAt: 1000, servingAt: 2000, freshAt: 12_000, before: '73', after: '61' },
   drop: { downAt: 20_000, staleAt: 30_000, upAt: 80_000, freshAt: 85_000, before: '61', after: '62', refused: 3, admitted: 0 },
-  wake: { frozenAt: 90_000, activeAt: 95_000, tapAt: 95_100, shownAt: 97_100 },
+  wake: { frozenAt: 90_000, activeAt: 95_000, tapAt: 95_100, shownAt: 97_000 },
 })
 const seed = (path, value) => {
   const report = recovery()
@@ -166,7 +166,7 @@ test('R10 rejects each seeded limit violation', () => {
     ['drop.downAt', 20_001, 'dropWindowMs'],
     ['drop.staleAt', 30_001, 'dropStaleMs'],
     ['drop.freshAt', 85_001, 'dropRecoveryMs'],
-    ['wake.shownAt', 97_101, 'wakeTapMs'],
+    ['wake.shownAt', 97_001, 'wakeTapMs'],
   ]) {
     const { failures } = measureRecovery(seed(path, value))
     assert.deepEqual(failures, [`R10 ${metric} requires a finite value in [${gates.find(([, m]) => m === metric).slice(2).join(', ')}]`], path)
@@ -194,4 +194,11 @@ test('R10 rejects unchanged values, an interrupted drop and no self-retry', () =
     assert.ok(failures.some((f) => /R10 (restart|drop) (evidence|was not)/.test(f)), failures.join('; '))
     assert.ok(!('restartRecoveryMs' in metrics && 'dropRecoveryMs' in metrics))
   }
+})
+
+test('R10 wake cannot hide a slow resume before a quick tap', () => {
+  const { metrics, failures } = measureRecovery({ ...recovery(), wake: { frozenAt: 85_000, activeAt: 91_000, tapAt: 95_100, shownAt: 97_000 } })
+  assert.equal(metrics.wakeTapMs, 6000)
+  assert.ok(measureRecovery(seed('wake.frozenAt', 95_000)).failures.length)
+  assert.ok(failures.length)
 })

@@ -196,12 +196,12 @@ async def main() -> None:
                 # During an R10 drop, refuse the display at the ingress so the link
                 # stays down for the whole window, and count its own retries.
                 if link_down and scope["type"] == "websocket":
-                    refused += 1
+                    if scope["path"] == "/ws":
+                        refused += 1
                     await receive()
                     await send({"type": "websocket.close", "code": 1013})
                     return
                 if link_down and scope["type"] == "http":
-                    refused += 1
                     await send({"type": "http.response.start", "status": 503, "headers": [(b"content-length", b"0")]})
                     await send({"type": "http.response.body", "body": b""})
                     return

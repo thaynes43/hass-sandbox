@@ -162,9 +162,9 @@ export function measureRecovery(report) {
     metrics.dropStaleMs = drop.staleAt - drop.downAt
     metrics.dropRecoveryMs = drop.freshAt - drop.upAt
   }
-  if (!ordered(wake?.frozenAt, wake?.activeAt, wake?.tapAt, wake?.shownAt)) {
+  if (!ordered(wake?.frozenAt, wake?.activeAt, wake?.tapAt, wake?.shownAt) || wake.activeAt - wake.frozenAt < 5000) {
     failures.push('R10 wake evidence is missing or out of order')
-  } else metrics.wakeTapMs = wake.shownAt - wake.tapAt
+  } else metrics.wakeTapMs = wake.shownAt - wake.activeAt
   return { metrics, failures: failures.concat(metricViolations(metrics, recoveryGates)) }
 }
 

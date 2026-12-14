@@ -188,7 +188,9 @@ jobs:
             echo 'R10 faults are simulated on loopback: a Home Assistant restart, a 60 s severed display link and a CDP page freeze.'
             echo 'They are not physical sleep, WiFi loss or hardware evidence. The heap sample does not certify the soak.'
             echo '```'
-            grep -E '^LAN (Home desktop R1/R2/R4|R10) ' "$log"
+            grep '^LAN Home desktop R1/R2/R4 ' "$log"
+            grep '^lan Home R3 ' "$log"
+            grep '^LAN R10 ' "$log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

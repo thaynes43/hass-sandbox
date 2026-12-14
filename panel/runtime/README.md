@@ -91,12 +91,12 @@ loopback links, then checks denial. Three faults run in order:
    reconnect.
 3. CDP freezes the page for 5 s, which also hides it, then makes it active
    and visible again. The first navigation tap to a room must show its
-   reading within 2 s, counted from just before the tap.
+   reading within 2 s, including time to restore visibility before the tap.
 
 Every boundary is a Linux `CLOCK_MONOTONIC` reading. Python's
 `time.monotonic_ns()` takes the server side and Node's `process.hrtime` the
-browser side. Starts are taken at the fault server's boundary or before the
-tap. Ends are taken after Playwright sees the result, so polling can only
+browser side. Starts are taken at the fault server's boundary or before requesting
+page activation. Ends are taken after Playwright sees the result, so polling can only
 lengthen a reading. `measureRecovery` in `panel/tools/budget.mjs` rejects
 missing, mislabelled, out-of-order or unchanged evidence and any limit crossed.
 The log line `LAN R10` reports the five metrics. These faults are desktop
