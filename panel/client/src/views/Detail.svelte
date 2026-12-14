@@ -5,6 +5,7 @@
   import { detail, now, view } from '../shell/runtime.ts'
   import CalendarAgenda from './CalendarAgenda.svelte'
 
+  import NoticeDetail from './NoticeDetail.svelte'
   import HealthDetail from './HealthDetail.svelte'
   import WeatherDetail from './WeatherDetail.svelte'
   import SchoolDetail from './SchoolDetail.svelte'
@@ -34,6 +35,8 @@
     <CalendarAgenda {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'notifications' && !$detail.key}
+    <NoticeDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'health' && !$detail.key}
     <HealthDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && ($detail?.group === 'lunch' || $detail?.group === 'schedule') && !$detail.key}
