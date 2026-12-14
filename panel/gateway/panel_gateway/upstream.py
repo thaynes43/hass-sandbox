@@ -44,7 +44,7 @@ def attribute_value(value: object) -> AttributeValue | None:
 
 def upstream_value(key: str, raw: object) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
-    if key in {"active_countdown", "schools", "notifications", "today", "next", "days", "cycle"}:
+    if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
         if not isinstance(raw, (dict, list)):
             return None
         try:

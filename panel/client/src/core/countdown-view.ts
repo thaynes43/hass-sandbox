@@ -1,3 +1,4 @@
+import { localDay } from './agenda.ts'
 import { describe, type Entry, type Reading } from './view-model.ts'
 
 /**
@@ -60,7 +61,7 @@ export interface CountdownSheet {
 }
 
 /**
- * The target in words: Today or Tomorrow by the display's local date, else the
+ * The target in words: Today or Tomorrow by the New York date, else the
  * weekday and date, with the year when it is not this year. Midnight has no
  * time of day. Null when the target is not a real date and time as specified.
  */
@@ -72,10 +73,10 @@ export function targetText(target: string, now: number): string | null {
   const at = Date.UTC(year, month - 1, date)
   // Date rolls an impossible day such as February 30 forward.
   if (Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== target.slice(0, 10)) return null
-  const here = new Date(now)
-  const ahead = (at - Date.UTC(here.getFullYear(), here.getMonth(), here.getDate())) / DAY_MS
+  const here = new Date(localDay(now) * DAY_MS)
+  const ahead = (at - here.getTime()) / DAY_MS
   const words =
-    ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : (year === here.getFullYear() ? dayFormat : yearFormat).format(at)
+    ahead === 0 ? 'Today' : ahead === 1 ? 'Tomorrow' : (year === here.getUTCFullYear() ? dayFormat : yearFormat).format(at)
   return hour + minute === 0 ? words : `${words} · ${timeFormat.format(at + (hour * 60 + minute) * 60_000)}`
 }
 

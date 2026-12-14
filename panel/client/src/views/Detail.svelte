@@ -4,6 +4,7 @@
   import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, view } from '../shell/runtime.ts'
+  import CountdownDetail from './CountdownDetail.svelte'
   import CalendarAgenda from './CalendarAgenda.svelte'
 
   import NoticeDetail from './NoticeDetail.svelte'
@@ -35,6 +36,8 @@
   </div>
   {#if agenda}
     <CalendarAgenda {entries} now={$now} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'countdown' && !$detail.key}
+    <CountdownDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
   {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}

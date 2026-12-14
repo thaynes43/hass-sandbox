@@ -29,6 +29,7 @@ export interface Notice {
 }
 
 export interface Entry {
+  countdowns?: readonly { title: string; text: string; target: string; active: boolean }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
   timerSlot?: 1 | 2 | 3
@@ -179,6 +180,19 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
     if (forecast) entry.forecast = forecast
+  }
+  if (group === 'countdown' && kind === 'sensor' && state !== null) {
+    const rows = raw.countdowns
+    if (Array.isArray(rows) && rows.length > 0 && rows.length <= 32) {
+      const valid = rows.flatMap((row: unknown) => {
+        if (!isModel(row)) return []
+        const { title, text, target, active } = row
+        if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return []
+        if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return []
+        return [{ title, text, target, active }]
+      })
+      if (valid.length === rows.length && valid.filter((row) => row.active).length <= 1) entry.countdowns = valid
+    }
   }
   if (group === 'notifications' && kind === 'sensor' && state !== null) {
     const notices = noticeList(raw.notices)

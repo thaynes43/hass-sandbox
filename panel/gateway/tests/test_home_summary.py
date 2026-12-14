@@ -257,3 +257,20 @@ def test_school_inputs_cannot_be_rebound_as_display_rows(alias_view: str) -> Non
     )
     with pytest.raises(PolicyError, match="private_input"):
         load_policy(data)
+
+
+def test_countdown_list_is_gated_and_matches_the_active_row() -> None:
+    policy = load_policy(_config())
+    active = {"id": "q", "countdown_text": "NOW", "title": "Party", "prompt": "NeverShow"}
+    hidden = {"id": "p", "countdown_text": "1D", "title": "NeverShow", "hidden": True}
+    attrs = {SOURCE: {"active_countdown": active, "countdowns": [hidden, active]}}
+
+    def entry(state: str) -> dict[str, Any]:
+        return dict(project_view(policy, "home", {SOURCE: state}, attrs)["event"])
+
+    assert entry("NOW")["countdowns"] == [{"title": "Party", "text": "NOW", "active": True, "target": ""}]
+    assert "NeverShow" not in str(entry("NOW"))
+    for state in ("unavailable", "error", "failed", "stale", "unknown", "idle"):
+        assert "countdowns" not in entry(state)
+    attrs[SOURCE]["active_countdown"] = hidden
+    assert "NeverShow" not in str(entry("1D"))

@@ -72,8 +72,12 @@ def _plain(value: object, *, optional: bool = False) -> str:
 
 def _countdown(attrs: Mapping[str, object]) -> str:
     active = _object(attrs.get("active_countdown"))
+    if active.get("hidden", False) is not False or active.get("private", False) is not False:
+        raise _InvalidField
     title = _plain(active.get("title"))
     remaining = _plain(active.get("countdown_text"))
+    if any(_INTERNAL_NAME.search(t) or _NOTICE_ID.search(t) for t in (title, remaining)):
+        raise _InvalidField
     return f"{title} — {remaining}"
 
 

@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from panel_gateway.summaries import _InvalidField, _plain
+from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _InvalidField, _plain
 
 MAX_ROWS = 32
 TITLE_UTF16_LIMIT = 80
@@ -70,9 +70,12 @@ def _visible(entry: object) -> Row | None:
     if text == "":
         return None  # expired (or no target), exactly as the publisher hides it
     try:
-        title = _utf16_cap(_plain(entry.get("title")), TITLE_UTF16_LIMIT)
+        title = _plain(entry.get("title"))
         remaining = _plain(text)
-        if len(remaining) > TEXT_LIMIT:
+        if any(_INTERNAL_NAME.search(t) or _NOTICE_ID.search(t) for t in (title, remaining)):
+            return None
+        title = _utf16_cap(title, TITLE_UTF16_LIMIT)
+        if len(remaining.encode("utf-16-le")) > TEXT_LIMIT * 2:
             raise _InvalidField
         target = _target(entry.get("target_datetime"))
     except _InvalidField:
