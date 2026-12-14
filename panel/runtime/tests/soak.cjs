@@ -14,6 +14,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 
 const now = () => Number(process.hrtime.bigint()) / 1e6 // CLOCK_MONOTONIC, shared with the server.
 const mode = process.argv[2]
+let stage = 'setup'
 
 // The reading text is the only digits-and-unit text of an element in the weather
 // card. Installed by evaluate, so the page needs no eval under its CSP.
@@ -42,8 +43,10 @@ async function soak(plan, display, { burstOnly }) {
   }
   page.on('crash', () => { crashes++; fail('browser crash') })
   page.on('pageerror', () => fail('page error'))
+  stage = 'navigation'
   const response = await page.goto(origin + '/')
   assert.equal(response.status(), 200)
+  stage = 'Home readiness'
   await home()
   page.on('domcontentloaded', () => { reloads++; fail('document reload') })
   const marker = `r9-${process.hrtime.bigint()}`
@@ -56,6 +59,7 @@ async function soak(plan, display, { burstOnly }) {
 
   const sample = async () => {
     await sameDocument()
+    stage = 'heap sample'
     await cdp.send('HeapProfiler.collectGarbage')
     const { usedSize } = await cdp.send('Runtime.getHeapUsage')
     const result = { at: now(), heapBytes: Math.round(usedSize), gc: true, onHome: await onHome() }
@@ -65,6 +69,7 @@ async function soak(plan, display, { burstOnly }) {
 
   const burst = async (k, changes) => {
     await sameDocument()
+    stage = 'update burst'
     const ready = await onHome()
     const before = await page.evaluate(readWeather)
     const base = (k + 1) * 100_000
@@ -145,6 +150,7 @@ async function soak(plan, display, { burstOnly }) {
   report.reloads = reloads
   report.crashes = crashes
   report.pageErrors = faults.length
+  stage = 'scope audit'
   const { failures } = measureScope(await send('scope'))
   const stats = await send('audit')
   if (failures.length || stats.views !== 1) fail('upstream subscriptions did not stay on Home')
@@ -164,16 +170,20 @@ async function soak(plan, display, { burstOnly }) {
     return
   }
   const { measureSoak, measureBurst, soakPlan } = await import('../../tools/budget.mjs')
+  stage = 'Chromium launch'
   const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
   let report
   try {
+    stage = 'Chromium version'
     assert.match(browser.version(), /^134[.]/)
+    stage = 'loopback startup'
     await withDisplay(browser, 'lan', async (display) => {
       report = await soak(soakPlan, display, { burstOnly: mode === 'burst-smoke' })
     })
   } finally {
     await browser.close()
   }
+  stage = 'report validation'
   const scoped = report.scopes === 1 && report.commands === 0
   if (mode === 'burst-smoke') {
     const [b] = report.bursts
@@ -191,7 +201,11 @@ async function soak(plan, display, { burstOnly }) {
   for (const failure of failures) console.log('LAN R9 failure:', failure)
   assert.deepEqual(failures, [])
   console.log('LAN R9 PASS')
-})().catch(() => {
-  console.error('LAN R9 failure: harness stopped before successful completion')
+})().catch((error) => {
+  // Never print the exception message, stack or arbitrary fields from the page.
+  const kind = ['AssertionError', 'TimeoutError', 'AbortError', 'TypeError', 'RangeError'].includes(error?.name)
+    ? error.name : 'Error'
+  const code = ['ERR_ASSERTION', 'ABORT_ERR', 'ENOENT', 'EPIPE'].includes(error?.code) ? error.code : ''
+  console.error('LAN R9 failure:', stage, kind, code)
   process.exitCode = 1
 })
