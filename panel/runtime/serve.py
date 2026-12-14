@@ -18,6 +18,7 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
+from panel_gateway.calendar_feed import HttpCalendarFetcher
 from panel_gateway.config import (
     ConfigError,
     DisplayIdentity,
@@ -171,7 +172,7 @@ def _configured_gateway(dist: Path) -> Gateway:
         max_size=config.limits.max_upstream_message_bytes,
         open_timeout=config.limits.attempt_timeout,
     )
-    return Gateway(config, transport=transport)
+    return Gateway(config, transport=transport, calendar_fetcher=HttpCalendarFetcher(config.ha_url, config.ha_token))
 
 
 async def _form_token(request: Request) -> str | None:
