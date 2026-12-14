@@ -385,7 +385,12 @@ async function checkLan(display) {
   await checkAppearance(display)
   await audit()
 
+  // Revocation must stay visible even when Theme covers the empty view.
+  await id('theme-open').tap()
+  await id('theme-close').waitFor()
   await send('unlist')
+  await stale.getByText('This display is not signed in').waitFor()
+  await id('theme-close').tap()
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
   const denied = await page.reload()

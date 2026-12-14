@@ -70,7 +70,7 @@
             <span class="muted ell">{palette.note}</span>
           </span>
           {#if picked}
-            <span class="tag"><Icon name="check" />Selected</span>
+            <span class="tag" aria-hidden="true"><Icon name="check" />Selected</span>
           {/if}
         </span>
       </button>
@@ -95,7 +95,7 @@
           <span class="muted ell">{mode.note}</span>
         </span>
         {#if picked}
-          <span class="tag"><Icon name="check" />Selected</span>
+          <span class="tag" aria-hidden="true"><Icon name="check" />Selected</span>
         {/if}
       </button>
     {/each}

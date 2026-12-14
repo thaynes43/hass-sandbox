@@ -158,8 +158,9 @@ How it works:
   the page is loaded again. The picker says so, and so does the Theme row in
   Diagnostics.
 
-The picker is not a route. It takes the place of the view inside `main`, and
-the view stays mounted underneath, hidden, so its detail sheet, scroll
+The picker temporarily covers the view inside `main`. The header keeps any
+connection or sign-out warning visible. The view stays mounted underneath,
+so its detail sheet, scroll
 position and readings are there again on Back. Opening it changes no gateway
 view and no subscription. Back, Escape or a second tap on Theme closes it and
 returns focus to the Theme button. Navigating to Home, a room or Diagnostics

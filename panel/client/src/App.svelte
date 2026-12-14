@@ -1,7 +1,7 @@
 <script lang="ts">
   import { EVERYDAY_LAYOUT } from './core/layout.ts'
   import { ROOMS, hrefFor } from './core/router.ts'
-  import { staleNotice } from './core/status.ts'
+  import { paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
   import { clockFace } from './core/view-model.ts'
   import Icon from './shell/Icon.svelte'
   import ModuleSlot from './shell/ModuleSlot.svelte'
@@ -27,9 +27,14 @@
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
-  // The notice is for values that are on screen. A view with nothing to show says why itself.
-  // It does not depend on Arrange: readings that may be old say so in every mode.
-  const banner = $derived($view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null)
+  // The picker covers the view's status pane. Keep its heading visible in
+  // the header until the view has readings of its own again.
+  const banner = $derived.by(() => {
+    if ($themeOpen && ($live.denied || ($route.viewId !== null && !showsReadings($live, $route.viewId)))) {
+      return paneText(paneKind($live), $route.label)[0]
+    }
+    return $view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null
+  })
   const pickedLabel = $derived(EVERYDAY_LAYOUT.slots.find((slot) => slot.id === $arrange.picked)?.label)
   // Next to the notice the Arrange bar has less width, so it says the same in fewer words.
   const hint = $derived(
