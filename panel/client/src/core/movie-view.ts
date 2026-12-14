@@ -55,3 +55,19 @@ export function movieShelves(entries: readonly MovieEntry[]): Shelf[] {
 export function movieMeta(row: MovieRow): string {
   return [row.year, row.runtime && `${row.runtime} min`].filter(Boolean).join(' · ')
 }
+
+/** How long the Home card stays on one shelf before it shows the next. */
+export const GLANCE_MS = 15_000
+
+/**
+ * The Home card's preview at a clock time: one shelf's name and its first
+ * titles. The shelves that list a title take turns in shelf order, one for each
+ * fifteen seconds of the clock handed in, and the first follows the last. `room`
+ * is the rows the card has, one of them for the name: one to three titles show.
+ * Null when no shelf lists a title, and the card then shows its usual readings.
+ */
+export function movieGlance(entries: readonly MovieEntry[], now: number, room: number): { label: string; titles: string[] } | null {
+  const shelves = movieShelves(entries).flatMap(({ label, rows }) => (rows?.length ? [{ label, rows }] : []))
+  const shelf = shelves[Math.floor(now / GLANCE_MS) % shelves.length] ?? shelves[0]
+  return shelf ? { label: shelf.label, titles: shelf.rows.slice(0, Math.min(3, Math.max(1, room - 1))).map((row) => row.title) } : null
+}
