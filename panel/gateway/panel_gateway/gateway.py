@@ -137,7 +137,9 @@ class Gateway:
     async def refresh_scope(self) -> None:
         scope = self.scope()
         if self.calendar is not None:
-            self.calendar.set_scope(scope)
+            # A room may bind the same entity. Only an open Home view needs its agenda.
+            home = any(s.view_id == "home" for s in self._sessions)
+            self.calendar.set_scope(scope if home else frozenset())
         await self.upstream.set_scope(scope)
 
     def next_epoch(self) -> int:

@@ -16,6 +16,7 @@ KEYS: dict[str, frozenset[str]] = {
     "schedule": frozenset({"today", "next"}),
 }
 
+_INTERNAL_NAME = re.compile(r"\b[a-z_][a-z0-9_]*\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
 _SCHOOL_ZONE = ZoneInfo("America/New_York")
 _SUMMARY_LIMIT = 200
 _TEXT_LIMIT = 1024
@@ -91,11 +92,21 @@ def _lunch_date(cutoff: object, now: datetime | None) -> date:
     return local.date()
 
 
+def _visible(entry: Mapping[str, object]) -> bool:
+    hidden = entry.get("hidden", False)
+    hidden_on_calendar = entry.get("hide_on_calendars", "0")
+    return (hidden is False or hidden == "false") and (
+        hidden_on_calendar is False or hidden_on_calendar == "0"
+    )
+
+
 def _menu(school: Mapping[str, object], target: date) -> str:
     notice = ""
     items: Sequence[object] | None = None
     for raw_day in _array(school.get("days"), 128):
         day = _object(raw_day)
+        if not _visible(day):
+            continue
         year, month, number = day.get("year"), day.get("month"), day.get("day")
         if type(year) is not int or type(month) is not int or type(number) is not int:
             raise _InvalidField
@@ -109,6 +120,8 @@ def _menu(school: Mapping[str, object], target: date) -> str:
     included: list[str] = []
     for raw_item in items or ():
         item = _object(raw_item)
+        if not _visible(item):
+            continue
         role = item.get("role")
         name = _plain(item.get("name"))
         if role == "option":
@@ -147,7 +160,7 @@ def _lunch(
         name = school.get("name")
         if not isinstance(name, str) or len(name) > _TEXT_LIMIT:
             raise _InvalidField
-        if name not in selected:
+        if name not in selected or not _visible(school):
             continue
         if name in seen:
             raise _InvalidField
@@ -166,6 +179,8 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     if day is not None and (type(day) is not int or not 1 <= day <= 999):
         raise _InvalidField
     note = _plain(row.get("note"), optional=True)
+    if _INTERNAL_NAME.search(note):
+        note = ""
     names: list[str] = []
     # AppDaemon publishes class lists separately from its today/next summaries.
     stamp = row.get("date")
@@ -176,11 +191,12 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
         classes = _object(attrs.get("cycle", {})).get(str(day), [])
     for raw_class in _array(classes, 32):
         school_class = _object(raw_class)
-        hidden = school_class.get("hidden")
-        if hidden is True or hidden == "true":
+        if not _visible(school_class):
             continue
         short = _plain(school_class.get("short"), optional=True)
-        names.append(short or _plain(school_class.get("course")))
+        name = short or _plain(school_class.get("course"))
+        if not _INTERNAL_NAME.search(name):
+            names.append(name)
 
     raw_date = row.get("date")
     if raw_date in (None, "") and day is None and not names:

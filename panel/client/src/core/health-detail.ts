@@ -87,7 +87,8 @@ function rankOf(entry: Entry, reading: Reading): HealthRank {
   if (entry.healthHeartbeat) return reading.tone === 'on' ? 'overdue' : 'ok'
   const state = entry.state ?? ''
   if (entry.kind === 'binary_sensor') {
-    const fault = BINARY_FAULT[String(entry.attributes.device_class)]
+    const device = String(entry.attributes.device_class)
+    const fault = Object.hasOwn(BINARY_FAULT, device) ? BINARY_FAULT[device] : undefined
     if (fault === undefined || (state !== 'on' && state !== 'off')) return 'reported'
     return state === fault ? 'fault' : 'ok'
   }

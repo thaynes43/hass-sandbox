@@ -15,7 +15,9 @@
     {@const board = schoolBoard(entry.schoolDays, now)}
     <article class="card school-entry" data-testid="detail-{entry.key}" data-tone={reading.tone}>
       <h2>{entry.label}</h2>
-      <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
+      {#if !board || reading.tone !== 'na'}
+        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
+      {/if}
       {#if reading.title !== entry.label}
         <p>{reading.title}</p>
       {/if}
@@ -80,8 +82,6 @@
             <p class="school-none">Nothing is listed for this day.</p>
           {/each}
         </section>
-      {:else if entry.schoolDays}
-        <p class="school-none" data-testid="school-empty-{entry.key}">No days are listed for this week.</p>
       {/if}
       <dl class="facts">
         {#each attributeRows(entry, now) as [name, value] (name)}

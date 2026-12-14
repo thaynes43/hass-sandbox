@@ -209,3 +209,9 @@ test('the view holds the Home guardrails once wired, with no timer, listener, li
   const core = sources.get('src/core/health-detail.ts') ?? ''
   assert.doesNotMatch(core, /setTimeout|setInterval|Date\.now|new Date|fetch\(|https?:|document|window/)
 })
+
+test('an unrecognized device class cannot borrow a label or an OK state', () => {
+  const entries = health({ odd: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'constructor' } } })
+  assert.equal(describe(entries[0], at).value, 'On')
+  assert.equal(ranks(healthBoard(entries, at)).odd, 'reported')
+})

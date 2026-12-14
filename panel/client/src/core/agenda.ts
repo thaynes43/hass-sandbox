@@ -3,7 +3,7 @@ import { calendarInstant, type AttributeValue, type Entry, type Tone } from './v
 /**
  * The family calendar as local days. Every value comes from the calendar
  * readings the gateway sent: one reading is one event, or one calendar with
- * nothing to show. A day is a civil date in the display's time zone. A time
+ * nothing to show. A day is a civil date in the household's time zone. A time
  * with an offset is placed on the local day it falls on. A floating time and a
  * date without a time keep the date as written. An end is exclusive, so an
  * all-day event ending on the 10th last appears on the 9th.
@@ -28,10 +28,37 @@ function civilDay(year: number, month: number, day: number): number {
   return Math.round(Date.UTC(year, month - 1, day) / DAY_MS)
 }
 
-/** The local day an instant falls on. */
+// Match the server window even on a PC configured for another time zone.
+// The ISO offsets in a feed event disambiguate both occurrences of a repeated hour.
+const eastern = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
+function wall(at: number): number {
+  const parts: Record<string, number> = {}
+  for (const part of eastern.formatToParts(at)) {
+    if (part.type !== 'literal') parts[part.type] = Number(part.value)
+  }
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+}
+
 export function localDay(at: number): number {
-  const date = new Date(at)
-  return civilDay(date.getFullYear(), date.getMonth() + 1, date.getDate())
+  return Math.floor(wall(at) / DAY_MS)
+}
+
+/** Resolve a floating HA state in New York. Reject nonexistent spring-forward times. */
+function floating(value: string): number | null {
+  const target = Date.parse(value.length === 10 ? value : value.replace(' ', 'T') + 'Z')
+  if (!Number.isFinite(target)) return null
+  const whole = Math.floor(target / 1000) * 1000
+  let guess = whole
+  for (let pass = 0; pass < 3; pass++) {
+    const diff = whole - wall(guess)
+    if (diff === 0) return guess + (target - whole)
+    guess += diff
+  }
+  return null
 }
 
 /** The day as `YYYY-MM-DD`. */
@@ -40,8 +67,9 @@ export function dayIso(day: number): string {
 }
 
 function stamp(value: AttributeValue | undefined): Stamp | null {
-  const at = calendarInstant(value)
-  if (at === null || typeof value !== 'string') return null
+  if (typeof value !== 'string' || calendarInstant(value) === null) return null
+  const at = /(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? calendarInstant(value) : floating(value)
+  if (at === null) return null
   const dateOnly = value.length === 10
   if (!dateOnly) return { at, day: localDay(at), dateOnly }
   const [year, month, day] = value.split('-').map(Number)
@@ -60,9 +88,9 @@ export function dateLabel(day: number): string {
 
 /** A local time of day on a twelve-hour clock, such as `8:30 PM`. */
 export function timeLabel(at: number): string {
-  const date = new Date(at)
-  const hour = date.getHours()
-  return `${hour % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
+  const date = new Date(wall(at))
+  const hour = date.getUTCHours()
+  return `${hour % 12 || 12}:${String(date.getUTCMinutes()).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
 }
 
 function unread(state: string | null): boolean {
@@ -80,7 +108,7 @@ export function hasCalendarReadings(entries: readonly Entry[]): boolean {
 
 /** A calendar that reported no event: off, with no start. */
 export function isEmptySource(entry: Entry): boolean {
-  return entry.kind === 'calendar' && entry.state === 'off' && blank(entry.attributes.start_time)
+  return entry.kind === 'calendar' && entry.state === 'off' && blank(entry.attributes.start_time) && blank(entry.attributes.message)
 }
 
 export interface AgendaEvent {
@@ -118,7 +146,7 @@ export function readEvent(entry: Entry, now: number): AgendaEvent | null {
   const finish = stamp(a.end_time)
   const end = finish !== null && finish.at > start.at ? finish : null
   const lastDay = end === null ? start.day : Math.max(start.day, end.dateOnly ? end.day - 1 : localDay(end.at - 1))
-  const active = state === 'on' || (end !== null && start.at <= now && now < end.at)
+  const active = end === null ? state === 'on' : start.at <= now && now < end.at
   const ended = !active && (end !== null ? end.at <= now : lastDay < localDay(now))
   return { ...named, start: start.at, end: end?.at ?? null, allDay: start.dateOnly, firstDay: start.day, lastDay, active, ended }
 }

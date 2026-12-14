@@ -425,7 +425,8 @@ export function describe(entry: Entry, now: number): Reading {
     case 'fan':
       return { title: label, value: plain, detail: state === 'on' ? (percent(a.percentage) ?? '') : '', tone }
     case 'binary_sensor': {
-      const pair = BINARY[String(a.device_class)] ?? ['On', 'Off']
+      const device = String(a.device_class)
+      const pair = Object.hasOwn(BINARY, device) ? BINARY[device] : ['On', 'Off']
       const value = state === 'on' ? pair[0] : state === 'off' ? pair[1] : plain
       return { title: label, value, detail: '', tone }
     }
@@ -481,6 +482,9 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     case 'calendar': {
+      if (message && a.start_time === undefined && state === 'off') {
+        return { title: label, value: message, detail: '', tone: 'idle' }
+      }
       const start = calendarClockText(a.start_time, now)
       const end = calendarClockText(a.end_time, now)
       return {

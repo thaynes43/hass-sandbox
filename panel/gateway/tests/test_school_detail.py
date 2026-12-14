@@ -36,3 +36,25 @@ def test_detail_visibility_and_independent_inputs(monkeypatch: pytest.MonkeyPatc
     hidden_menu = project_view(policy, "home", {**states, PICKER: "[]"}, attributes)
     assert "schoolDays" not in hidden_menu["lunch"]
     assert hidden_menu["rotation"] == model["rotation"]
+
+
+def test_hidden_values_are_absent_even_from_the_compact_summary(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2025, 6, 28, 12, tzinfo=UTC)
+    monkeypatch.setattr("panel_gateway.connected.datetime", clock)
+    policy = load_policy(_config(SEASON))
+    states = {MENU: "ok", PICKER: SELECTED, SEASON: "on", SCHEDULE: "ok"}
+    attrs = _school_attributes()
+    school = attrs[MENU]["schools"][1]
+    day = school["days"][0]
+    for row in (school, day, day["items"][0]):
+        row["hidden"] = True
+        assert "Pasta" not in str(project_view(policy, "home", states, attrs))
+        del row["hidden"]
+    attrs[SCHEDULE].pop("days")
+    attrs[SCHEDULE]["today"]["classes"] = [
+        {"short": "Hidden", "hidden": "TRUE"}, {"short": "sensor.school_02"}, {"short": "Music"},
+    ]
+    model = project_view(policy, "home", states, attrs)
+    assert "Hidden" not in str(model) and "sensor.school_02" not in str(model)
+    assert model["rotation"]["schoolDays"][0]["text"] == "Music"

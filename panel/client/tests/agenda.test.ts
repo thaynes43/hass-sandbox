@@ -340,3 +340,28 @@ test('dates after the seven days are in the detail only, under Later', () => {
     assert.deepEqual(homeAgenda(few, MONDAY)?.rows.map(({ when }) => when), ['10:00 AM', '11:00 AM', 'Dec 24 · all day'])
   })
 })
+
+test('overflow notices are neither empty calendars nor dated events', () => {
+  const entries = calendar({
+    day: reading({ start: '2026-12-08', message: 'Gathering' }),
+    extra: reading({ message: '4 more this week' }),
+  })
+  assert.deepEqual(homeAgenda(entries, MONDAY)?.others.map(e => e.key), ['extra'])
+  assert.deepEqual(weekAgenda(entries, MONDAY).empty, [])
+})
+
+test('the household week follows New York on a UTC display, including floating local clocks', () => {
+  inZone('UTC', () => {
+    const arrivals = calendar({
+      a: reading({ start: '2026-12-08 19:00:00' }),
+      b: reading({ start: '2026-12-09T01:30:00Z' }),
+      c: reading({ start: '2026-12-09' }),
+    })
+    const week = weekAgenda(arrivals, Date.parse('2026-12-08T02:00:00Z'))
+    assert.equal(week.days[0].iso, '2026-12-07')
+    assert.deepEqual(week.days[1].items.map(item => item.when), ['7:00 PM', '8:30 PM'])
+    assert.equal(week.days[2].items[0].when, 'All day')
+    const old = calendar({ a: reading({ state: 'on', start: '2026-12-07T11:00Z', end: '2026-12-07T12:00Z' }) })
+    assert.equal(readEvent(old[0], MONDAY)?.ended, true)
+  })
+})

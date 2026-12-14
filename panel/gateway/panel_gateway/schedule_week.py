@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 
-from .summaries import _SCHOOL_ZONE, _InvalidField, _plain
+from .summaries import _SCHOOL_ZONE, _InvalidField, _plain, _visible
 
 _ID_IN_TEXT = re.compile(
     r"\b(?:[a-z_][a-z0-9_]*\.[a-z0-9_]+|"
@@ -35,8 +35,7 @@ def _class_names(classes: object) -> str:
     names: dict[str, None] = {}
     for raw_class in classes:
         school_class = _row(raw_class)
-        hidden = school_class.get("hidden", False)
-        if hidden is not False and hidden != "false":
+        if not _visible(school_class):
             continue
         name = _display_text(school_class.get("short")) or _display_text(
             school_class.get("course")
@@ -79,7 +78,7 @@ def schedule_week(
     for offset in range(min(7, (date.max - today).days + 1)):
         stamp = (today + timedelta(days=offset)).isoformat()
         published = _row(days.get(stamp))
-        matching = (entry for entry in summaries if entry.get("date") == stamp)
+        matching = [entry for entry in summaries if entry.get("date") == stamp]
         day: int | None = None
         note = ""
         for entry in (published, *matching):
@@ -89,6 +88,9 @@ def schedule_week(
             note = note or _display_text(entry.get("note"))
 
         classes = published.get("classes")
+        for entry in matching:
+            if classes is None or classes == []:
+                classes = entry.get("classes")
         # A populated date-specific list is authoritative even when all its classes are hidden.
         if day is not None and (classes is None or classes == []):
             classes = cycle.get(str(day))

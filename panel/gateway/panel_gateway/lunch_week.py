@@ -16,6 +16,7 @@ from panel_gateway.summaries import (
     _menu,
     _object,
     _plain,
+    _visible,
 )
 
 _MAX_ROWS = 28
@@ -42,14 +43,6 @@ def _fits(text: str, limit: int) -> bool:
         bool(text)
         and _ID_IN_TEXT.search(text) is None
         and len(text.encode("utf-16-le")) <= limit * 2
-    )
-
-
-def _visible(entry: Mapping[str, object]) -> bool:
-    hidden = entry.get("hidden", False)
-    hidden_on_calendar = entry.get("hide_on_calendars", "0")
-    return (hidden is False or hidden == "false") and (
-        hidden_on_calendar is False or hidden_on_calendar == "0"
     )
 
 
