@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
+from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
 from panel_gateway.forecast import Row, sanitize_daily
 from panel_gateway.policy import AttributeValue, PolicyError, ServiceCall
 from panel_gateway.transport import Connection, Transport
@@ -44,8 +45,16 @@ def attribute_value(value: object) -> AttributeValue | None:
 
 def upstream_value(key: str, raw: object) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
-    if key in {"active_countdown", "schools", "notifications", "today", "next", "days", "cycle"}:
+    if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
         if not isinstance(raw, (dict, list)):
+            return None
+        # Countdowns keep only the fields rows read, so unused metadata (image
+        # prompts, URLs) on any entry cannot push valid rows past the size bound.
+        if key == "countdowns":
+            raw = compact_countdowns(raw)
+        elif key == "active_countdown":
+            raw = compact_countdown(raw)
+        if raw is None:
             return None
         try:
             size = len(json.dumps(raw, allow_nan=False, separators=(",", ":")))

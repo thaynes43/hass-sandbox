@@ -23,6 +23,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
 from panel_gateway.policy import (
     Attributes,
@@ -81,6 +82,8 @@ ATTRIBUTE_KEYS = frozenset(
         "unit_of_measurement",
         "temperature",
         "current_temperature",
+        "target_temp_low",
+        "target_temp_high",
         "current_humidity",
         "humidity",
         "brightness",
@@ -142,6 +145,7 @@ class ConnectedFeature(FeatureSpec):
         state = states.get(self.entity)
         label = self.label
         days: list[dict[str, str]] = []
+        countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:
@@ -179,6 +183,8 @@ class ConnectedFeature(FeatureSpec):
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
                         days = schedule_week(reported, now=now, source_state=state, season=True)
+                    elif self.group == "countdown" and state != "idle":
+                        countdowns = countdown_rows(reported)
                     elif self.group == "notifications":
                         notices = notification_rows(reported)
                     text = summary(
@@ -192,8 +198,12 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
+        if states.get(self.entity) == "unknown" and self.group in {"climate", "garage", "locks"}:
+            result["unknown"] = True
         if days:
             result["schoolDays"] = days
+        if countdowns:
+            result["countdowns"] = countdowns
         if notices:
             result["notices"] = notices
         if self.timer_name is not None:
@@ -316,7 +326,10 @@ def load_policy(data: object) -> Policy:
                 season = seasons[0] if len(seasons) == 1 and feature.group in ("lunch", "schedule") else None
                 feature = replace(
                     feature, summary_source=True, selection=selection, season=season,
-                    attributes=feature.attributes | KEYS[feature.group] | ({"days", "cycle"} if feature.group == "schedule" else set()),
+                    attributes=feature.attributes | KEYS[feature.group] | (
+                        {"days", "cycle"} if feature.group == "schedule" else
+                        {"countdowns"} if feature.group == "countdown" else set()
+                    ),
                 )
             if feature.key in features:
                 raise PolicyError("duplicate_id")

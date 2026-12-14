@@ -29,6 +29,7 @@ export interface Notice {
 }
 
 export interface Entry {
+  countdowns?: readonly { title: string; text: string; target: string; active: boolean }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
   timerSlot?: 1 | 2 | 3
@@ -79,6 +80,8 @@ const ATTRIBUTE_LABELS: Readonly<Record<string, string>> = {
   unit_of_measurement: 'Unit',
   temperature: 'Temperature',
   current_temperature: 'Current temperature',
+  target_temp_low: 'Heat target',
+  target_temp_high: 'Cool target',
   current_humidity: 'Current humidity',
   humidity: 'Humidity',
   brightness: 'Brightness',
@@ -174,11 +177,27 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     }
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (state === null && raw.unknown === true && ['climate', 'garage', 'locks'].includes(group)) {
+    return { ...entry, state: 'unknown', attributes: {} }
+  }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
     if (forecast) entry.forecast = forecast
+  }
+  if (group === 'countdown' && kind === 'sensor' && state !== null) {
+    const rows = raw.countdowns
+    if (Array.isArray(rows) && rows.length > 0 && rows.length <= 32) {
+      const valid = rows.flatMap((row: unknown) => {
+        if (!isModel(row)) return []
+        const { title, text, target, active } = row
+        if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return []
+        if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return []
+        return [{ title, text, target, active }]
+      })
+      if (valid.length === rows.length && valid.filter((row) => row.active).length <= 1) entry.countdowns = valid
+    }
   }
   if (group === 'notifications' && kind === 'sensor' && state !== null) {
     const notices = noticeList(raw.notices)
@@ -706,7 +725,7 @@ export function attributeRows(entry: Entry, now: number): [name: string, value: 
     else if (name === 'brightness') text = percent(value, 100 / 255)
     else if (name === 'volume_level') text = percent(value, 100)
     else if (name === 'percentage' || name === 'current_position' || name.endsWith('humidity')) text = percent(value)
-    else if (name.endsWith('temperature')) text = degrees(value)
+    else if (name.endsWith('temperature') || name === 'target_temp_low' || name === 'target_temp_high') text = degrees(value)
     else if (name === 'start_time' || name === 'end_time') {
       text = entry.kind === 'calendar' ? calendarClockText(value, now) : clockText(value, now)
     } else if (name === 'finishes_at') text = clockText(value, now)
