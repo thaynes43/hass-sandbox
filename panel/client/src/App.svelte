@@ -1,21 +1,40 @@
 <script lang="ts">
   import { EVERYDAY_LAYOUT } from './core/layout.ts'
   import { ROOMS, hrefFor } from './core/router.ts'
-  import { staleNotice } from './core/status.ts'
+  import { paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
   import { clockFace } from './core/view-model.ts'
   import Icon from './shell/Icon.svelte'
   import ModuleSlot from './shell/ModuleSlot.svelte'
   import { ROUTE_MODULES } from './shell/registry.ts'
-  import { arrange, now, resetLayout, route, session, toggleArrange, undoArrange, version, view } from './shell/runtime.ts'
+  import {
+    arrange,
+    closeTheme,
+    now,
+    openTheme,
+    resetLayout,
+    route,
+    session,
+    themeOpen,
+    toggleArrange,
+    undoArrange,
+    version,
+    view,
+  } from './shell/runtime.ts'
+  import Theme from './views/Theme.svelte'
 
   const live = session.state
   const versionState = version.state
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
-  // The notice is for values that are on screen. A view with nothing to show says why itself.
-  // It does not depend on Arrange: readings that may be old say so in every mode.
-  const banner = $derived($view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null)
+  // The picker covers the view's status pane. Keep its heading visible in
+  // the header until the view has readings of its own again.
+  const banner = $derived.by(() => {
+    if ($themeOpen && ($live.denied || ($route.viewId !== null && !showsReadings($live, $route.viewId)))) {
+      return paneText(paneKind($live), $route.label)[0]
+    }
+    return $view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null
+  })
   const pickedLabel = $derived(EVERYDAY_LAYOUT.slots.find((slot) => slot.id === $arrange.picked)?.label)
   // Next to the notice the Arrange bar has less width, so it says the same in fewer words.
   const hint = $derived(
@@ -27,6 +46,12 @@
         ? `Now tap the card ${pickedLabel} should swap with.`
         : 'Tap a card, then the card to swap it with.',
   )
+
+  // Back, Escape and a second tap on Theme all close the picker and hand focus back to the Theme button.
+  function shutTheme(): void {
+    closeTheme()
+    document.getElementById('theme-open')?.focus()
+  }
 </script>
 
 <div class="frame">
@@ -55,7 +80,7 @@
       {#if $versionState.updateAvailable}
         <span class="chip">Update ready</span>
       {/if}
-      {#if $route.kind === 'home'}
+      {#if $route.kind === 'home' && !$themeOpen}
         <button
           type="button"
           class="chip"
@@ -67,7 +92,26 @@
           <Icon name={$arrange.on ? 'check' : 'swap'} />{$arrange.on ? 'Done' : 'Arrange'}
         </button>
       {/if}
-      <a class="chip" href={hrefFor('home')} data-testid="nav-home" aria-current={$route.kind === 'home' ? 'page' : undefined}>
+      {#if !$arrange.on}
+        <button
+          type="button"
+          class="chip"
+          id="theme-open"
+          data-testid="theme-open"
+          aria-expanded={$themeOpen}
+          aria-controls={$themeOpen ? 'theme' : undefined}
+          onclick={$themeOpen ? shutTheme : openTheme}
+        >
+          <Icon name="palette" />Theme
+        </button>
+      {/if}
+      <a
+        class="chip"
+        href={hrefFor('home')}
+        data-testid="nav-home"
+        aria-current={$route.kind === 'home' ? 'page' : undefined}
+        onclick={closeTheme}
+      >
         <Icon name="home" />Home
       </a>
       <a
@@ -76,21 +120,30 @@
         data-testid="nav-diagnostics"
         aria-label="Diagnostics"
         aria-current={$route.kind === 'diagnostics' ? 'page' : undefined}
+        onclick={closeTheme}
       >
         <Icon name="panel" />
       </a>
     </div>
   </header>
 
-  <main>
+  <main class:theming={$themeOpen}>
     {#key $route.id}
       <ModuleSlot slotId={$route.id} label={$route.label} load={ROUTE_MODULES[$route.kind]} />
     {/key}
+    {#if $themeOpen}
+      <Theme onclose={shutTheme} />
+    {/if}
   </main>
 
   <nav class="rail" aria-label="Rooms" data-testid="rail">
     {#each ROOMS as [slug, label] (slug)}
-      <a href={hrefFor(`rooms/${slug}`)} data-testid="nav-{slug}" aria-current={$route.slug === slug ? 'page' : undefined}>
+      <a
+        href={hrefFor(`rooms/${slug}`)}
+        data-testid="nav-{slug}"
+        aria-current={$route.slug === slug ? 'page' : undefined}
+        onclick={closeTheme}
+      >
         <span><Icon name={slug} /></span>
         {label}
       </a>

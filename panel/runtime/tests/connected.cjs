@@ -249,6 +249,68 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   assert.deepEqual(failures, [])
 }
 
+// Use the rendered palette. Auto must follow changes while the panel stays open.
+async function checkAppearance({ page, id, home, sockets, snapshots }) {
+  const canvas = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+  const open = id('theme-open')
+  const close = id('theme-close')
+  await home()
+  const before = [sockets.length, snapshots.length]
+  await page.emulateMedia({ colorScheme: 'light' })
+  const navy = await canvas()
+  assert.equal(navy, 'rgb(36, 46, 66)')
+  await open.focus()
+  await page.keyboard.press('Enter')
+  await id('theme-noctis').waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-noctis')
+  const colors = new Set()
+  for (const palette of ['noctis', 'ha', 'everyday', 'graphite']) {
+    await id('theme-' + palette).tap()
+    await id('mode-dark').tap()
+    const dark = await canvas()
+    await id('mode-light').tap()
+    const light = await canvas()
+    assert.notEqual(dark, light)
+    colors.add(dark)
+    await id('mode-auto').tap()
+    assert.equal(await canvas(), light)
+    await page.emulateMedia({ colorScheme: 'dark' })
+    assert.equal(await canvas(), dark)
+    await page.emulateMedia({ colorScheme: 'light' })
+    assert.equal(await canvas(), light)
+  }
+  assert.equal(colors.size, 4)
+  await id('mode-dark').tap()
+  const graphite = await canvas()
+  await close.tap()
+  await home()
+  assert.deepEqual([sockets.length, snapshots.length], before)
+
+  // Theme and Arrange share a browser, but each preference has its own lifetime.
+  await id('arrange').tap()
+  await id('group-weather').tap()
+  await id('group-music').tap()
+  await id('arrange').tap()
+  await page.reload()
+  await home()
+  assert.equal(await canvas(), graphite)
+  await page.locator('[data-place="1"] [data-testid="group-music"]').waitFor()
+  await id('arrange').tap()
+  await id('arrange-reset').tap()
+  await id('arrange').tap()
+  assert.equal(await canvas(), graphite)
+  await id('group-weather').tap()
+  await id('detail').waitFor()
+  await open.tap()
+  await id('theme-noctis').tap()
+  await page.keyboard.press('Escape')
+  await id('detail').waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-open')
+  await id('back').tap()
+  await home()
+  assert.equal(await canvas(), navy)
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -320,8 +382,15 @@ async function checkLan(display) {
   await audit()
   await checkRecovery(display)
   await audit()
+  await checkAppearance(display)
+  await audit()
 
+  // Revocation must stay visible even when Theme covers the empty view.
+  await id('theme-open').tap()
+  await id('theme-close').waitFor()
   await send('unlist')
+  await stale.getByText('This display is not signed in').waitFor()
+  await id('theme-close').tap()
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
   const denied = await page.reload()

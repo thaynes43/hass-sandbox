@@ -1,6 +1,7 @@
 <script lang="ts">
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { toWireMetrics } from '../core/telemetry.ts'
+  import { themeLabel } from '../core/theme.ts'
   import { featureLoader } from '../shell/registry.ts'
   import {
     faultDrill,
@@ -9,6 +10,8 @@
     resetLayout,
     session,
     slotOrder,
+    theme,
+    themeKept,
     version,
     view,
   } from '../shell/runtime.ts'
@@ -38,6 +41,7 @@
     ['Served version', $versionState.served ?? 'Unknown'],
     ['Update waiting for idle', $versionState.updateAvailable ? 'Yes' : 'No'],
     ['Layout order', $slotOrder.join(', ')],
+    ['Theme', `${themeLabel($theme)}${$themeKept ? '' : ' (not saved in this browser)'}`],
     ['Last telemetry report', JSON.stringify($lastReport)],
     ['Sent to gateway', JSON.stringify(toWireMetrics($lastReport) ?? {})],
   ])
