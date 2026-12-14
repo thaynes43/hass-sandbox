@@ -30,6 +30,7 @@ async def main() -> None:
     upstream = secrets.token_urlsafe(32)
     commands = []
     subscriptions = []
+    frames = []  # Every subscription request the gateway sent, as received, for R3.
     seen = set()
     clients = set()
     outage = False
@@ -85,8 +86,19 @@ async def main() -> None:
                 if kind == "ping":
                     await send({"type": "pong", "id": mid})
                     continue
+                if (kind.startswith("subscribe_") and kind != "subscribe_entities") or (
+                    kind == "subscribe_entities" and not msg.get("entity_ids")
+                ):
+                    # Model HA: an unfiltered subscription is accepted and streams every
+                    # record. R3 counts it; the display checks report it as a failure.
+                    frames.append({k: msg[k] for k in ("type", "entity_ids") if k in msg} | {"accepted": True})
+                    await send({"type": "result", "id": mid, "success": True})
+                    if kind == "subscribe_entities":
+                        await send({"type": "event", "id": mid, "event": {"a": records}})
+                    continue
                 if kind == "subscribe_entities":
                     ids = msg["entity_ids"]
+                    frames.append({"type": kind, "entity_ids": ids, "accepted": True})
                     matching = [
                         v
                         for v, items in views.items()
@@ -229,6 +241,15 @@ async def main() -> None:
                                         }
                                     )
                                 )
+                    if cmd == "scope":
+                        evidence = {
+                            "evidence": "gateway-upstream-frames",
+                            "landing": "home",
+                            "views": {v: [x["entity"] for x in items] for v, items in views.items()},
+                            "frames": frames,
+                        }
+                        print(json.dumps(evidence), flush=True)
+                        continue
                     print(
                         json.dumps(
                             {

@@ -67,6 +67,7 @@ async function withDisplay(browser, admission, check) {
       await id('group-weather').waitFor()
     }
     const audit = async () => {
+      await checkScope(send, admission)
       const stats = await send('audit')
       assert.equal(stats.views, 13)
       assert.equal(stats.commands, 0)
@@ -85,6 +86,15 @@ async function withDisplay(browser, admission, check) {
       }
     }
   }
+}
+
+// R3: measure the subscriptions the real gateway sent upstream. Recorded frames are
+// accepted by the synthetic upstream, so an unfiltered or wrong scope fails here.
+async function checkScope(send, admission) {
+  const { measureScope } = await import('../../tools/budget.mjs')
+  const { metrics, failures } = measureScope(await send('scope'))
+  console.log(`${admission} Home R3`, JSON.stringify(metrics))
+  assert.deepEqual(failures, [])
 }
 
 async function checkToken({ origin, activation, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults }) {

@@ -56,6 +56,53 @@ export function loadViolations(metrics) {
   return metricViolations(metrics, loadGates)
 }
 
+// R3 is measured from the subscription frames the real gateway sent to the synthetic
+// upstream. Each subscription must name a nonempty, duplicate-free set of entity IDs
+// that is exactly one authorized view, and the first must be the landing view. Frames
+// without an explicit filter count as unfiltered; the fixture accepts them as HA would.
+export const scopeEvidence = 'gateway-upstream-frames'
+const scopeGates = gates.filter(([rule]) => rule === 'R3')
+const isEntityList = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && id)
+
+export function measureScope(report) {
+  const failures = []
+  const metrics = {}
+  const views = report?.views
+  const frames = report?.frames
+  const viewSets = views && typeof views === 'object' && !Array.isArray(views)
+    ? Object.entries(views).filter(([, ids]) => isEntityList(ids)).map(([view, ids]) => [view, new Set(ids)])
+    : []
+  if (report?.evidence !== scopeEvidence) failures.push(`R3 evidence must be ${scopeEvidence}`)
+  if (!viewSets.length || viewSets.length !== Object.keys(views).length) failures.push('R3 authorized views are missing or empty')
+  if (!Array.isArray(frames) || !frames.length) failures.push('R3 subscription frames are missing')
+  if (failures.length) return { metrics, failures }
+
+  const listed = new Set(viewSets.flatMap(([, ids]) => [...ids]))
+  const unlisted = new Set()
+  let unfilteredAccepted = 0
+  for (const [n, frame] of frames.entries()) {
+    const ids = frame?.entity_ids
+    if (frame?.type !== 'subscribe_entities' || !isEntityList(ids)) {
+      failures.push(`R3 subscription ${n} has no explicit entity filter`)
+      if (frame?.accepted !== false) unfilteredAccepted += 1
+      continue
+    }
+    for (const id of ids) if (!listed.has(id)) unlisted.add(id)
+    const unique = new Set(ids)
+    if (unique.size !== ids.length) failures.push(`R3 subscription ${n} repeats an entity`)
+    const match = viewSets.filter(([, set]) => set.size === ids.length && unique.size === ids.length && [...unique].every((id) => set.has(id)))
+    if (match.length !== 1) failures.push(`R3 subscription ${n} is not exactly one authorized view`)
+    if (n === 0) {
+      if (match.length === 1 && match[0][0] === report.landing) metrics.homeEntities = ids.length
+      else failures.push(`R3 first subscription is not the ${report.landing} landing view`)
+    }
+  }
+  metrics.unlistedEntities = unlisted.size
+  metrics.unfilteredSubscriptionChecks = frames.length
+  metrics.unfilteredSubscriptionsAccepted = unfilteredAccepted
+  return { metrics, failures: failures.concat(metricViolations(metrics, scopeGates)) }
+}
+
 function metricViolations(metrics, required) {
   const failures = []
   for (const [rule, metric, min, max] of required) {

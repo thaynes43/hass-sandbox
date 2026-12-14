@@ -65,6 +65,17 @@ Gzip totals conservatively include all built JS and CSS. It then observes
 long tasks for a full idle minute. The single JS heap sample is diagnostic.
 The two-hour CI soak, hardware checks and signed parity remain separate.
 
+Both contexts also measure R3 before their final audit. The synthetic upstream
+records every subscription the real gateway sends, and `measureScope` in
+`panel/tools/budget.mjs` checks them. Each must name a nonempty,
+duplicate-free set of entity IDs that is exactly one authorized view. The
+first must be Home. The upstream accepts an unfiltered subscription the way HA
+does, and the test fails if it receives one. The log line `lan Home R3`
+reports the Home subscription size, unlisted entities, frames checked and
+unfiltered frames accepted. These are synthetic bindings, so they are not a
+production Home measurement. R3 is checked alone, not as a full
+integrated-fixture pass.
+
 Run from the repository root after building the client.
 
 ```sh
