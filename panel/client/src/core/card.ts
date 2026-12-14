@@ -75,8 +75,9 @@ export function planCard(entries: readonly Entry[], room: number, hero: boolean,
   } else if (first) {
     lead = { entry: first, lines: 1, dense: false }
   }
-  // A group with more entries than rows shows one fewer and says how many are behind the card.
-  const visible = rest.length > space ? rest.slice(0, Math.max(0, space - 1)) : rest
+  // In the smallest Climate slots keep both thermostats. The header already counts all readings.
+  const reserve = !hero && space === 2 && rest[1]?.kind === 'climate' && rest[1].group === 'climate' ? 0 : 1
+  const visible = rest.length > space ? rest.slice(0, Math.max(0, space - reserve)) : rest
   const hidden = rest.length - visible.length
   const notes = visible.filter(isNote).length
   const spare = Math.max(0, space - visible.length - (hidden > 0 ? 1 : 0))

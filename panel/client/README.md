@@ -104,7 +104,10 @@ unavailable calendar is counted in a notice. All test events are made up.
 ### Compact readings
 
 Four Home cards use `cardOrder` in `src/core/card.ts` to put the primary
-readings in the space available. Climate shows thermostats first. Locks
+readings in the space available. Climate shows thermostats first.
+In the smallest positions, both thermostat rows fit under the total count.
+When the source reports a range in automatic mode, the card shows both
+bounds. Older bindings may provide only a single target. Locks
 shows the reported text summary, then lock states. An unavailable summary
 or one that renders as blank follows the locks. Timers shows active
 indicators, then running and paused timers, then the remaining timers.
