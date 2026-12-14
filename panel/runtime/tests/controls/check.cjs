@@ -14,13 +14,15 @@ async function run() {
     await check(browser, bundle, 'access', exerciseAccess)
     await check(browser, bundle, 'transport', exerciseTransport)
     await check(browser, bundle, 'shades', exerciseShades)
+    await check(browser, bundle, 'timers', exerciseTimers)
   } finally {
     await browser.close()
   }
 }
 
 async function check(browser, bundle, suite, exerciseSuite) {
-  const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/peer.py', suite], {
+  const driver = suite === 'timers' ? 'timer_peer.py' : 'peer.py'
+  const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/' + driver, suite], {
     env: { PYTHONPATH: 'panel/gateway', PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
@@ -63,7 +65,7 @@ async function check(browser, bundle, suite, exerciseSuite) {
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
     await exchange()
-    assert.equal((await state()).viewId, 'rooms/kitchen')
+    assert.equal((await state()).viewId, suite === 'timers' ? 'home' : 'rooms/kitchen')
     assert.equal((await state()).controlsEnabled, true)
     await exerciseSuite(page, state, exchange)
     await page.close()
@@ -311,4 +313,45 @@ async function exerciseShades(page, state, exchange) {
   assert.deepEqual(await exchange(), { calls: 10, results: [] })
   await page.evaluate(() => window.driver.stop())
   console.log('Shades passed. Six scene receipts without false confirmation and four individual changes.')
+}
+
+async function exerciseTimers(page, state, exchange) {
+  const button = id => page.getByTestId('timer' + id)
+  const press = (slot, op) => button(slot + '-' + op).tap()
+  const pending = async actions => assert.deepEqual((await state()).pendingActions.slice().sort(), actions)
+
+  // Neither an expired confirmation nor a new timer in the same slot inherits the first tap.
+  await press(2, 'cancel')
+  await page.clock.fastForward(3000)
+  await press(2, 'cancel')
+  assert.deepEqual(await exchange(), { calls: 0, results: [] })
+  assert.deepEqual(await exchange('replace'), { calls: 0, results: [] })
+  await press(2, 'cancel')
+  assert.deepEqual(await exchange(), { calls: 0, results: [] })
+  await page.clock.fastForward(2999)
+  await press(2, 'cancel')
+  await press(1, 'add')
+  await press(3, 'stop')
+  const actions = ['timer1.add', 'timer2.cancel', 'timer3.stop']
+  await pending(actions)
+  assert.deepEqual(await exchange(), { calls: 3, results: ['accepted', 'accepted', 'accepted'] })
+  await pending(actions)
+  assert.equal((await state()).model.timer1.seconds, 120)
+  assert.equal((await state()).model.timer3.state, 'ringing')
+  for (const id of ['1-add', '1-cancel', '2-add', '2-cancel', '3-stop']) {
+    assert.equal(await button(id).isDisabled(), true)
+    await button(id).evaluate(el => el.click())
+  }
+  assert.deepEqual(await exchange('silence'), { calls: 3, results: ['confirmed'] })
+  await pending(actions.slice(0, 2))
+  assert.equal((await state()).model.timer3.state, 'idle')
+  assert.deepEqual(await exchange('extend'), { calls: 3, results: ['confirmed'] })
+  await pending(['timer2.cancel'])
+  assert.equal((await state()).model.timer1.seconds, 180)
+  assert.deepEqual(await exchange('cancel'), { calls: 3, results: ['confirmed'] })
+  await pending([])
+  assert.equal((await state()).model.timer2.state, 'idle')
+  assert.deepEqual(await exchange(), { calls: 3, results: [] })
+  await page.evaluate(() => window.driver.stop())
+  console.log('Kitchen timers passed. Three slots, replacement, cancel boundary, add and stop.')
 }

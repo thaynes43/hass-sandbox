@@ -1,4 +1,5 @@
 // Built only by the isolated control test. The bridge moves JSON frames in memory.
+import { mountTimerActions } from './timer-actions/mount.ts'
 import { mountShades } from './shades/mount.ts'
 import { mountTransport } from './transport/mount.ts'
 import { mountAccessControls } from './access/mount.ts'
@@ -12,12 +13,16 @@ const net = new MockNet()
 let request = 0
 const session = new PanelSession({
   connect: net.connect,
-  initialViewId: 'rooms/kitchen',
+  initialViewId: document.body.dataset.suite === 'timers' ? 'home' : 'rooms/kitchen',
   newRequestId: () => `control-${++request}`,
 })
 session.start()
 net.last.open()
 function mountSuite(suite: string | undefined) {
+  if (suite === 'timers') return mountTimerActions(document.body, {
+    session,
+    capabilities: [1, 2, 3].flatMap(slot => ['add', 'cancel', 'stop'].map(op => 'timer' + slot + '.' + op)),
+  })
   if (suite === 'shades') return mountShades(document.body, {
     session,
     capabilities: [
