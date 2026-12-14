@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { gates, violations, loadViolations, measureScope, scopeEvidence, throttle } from './budget.mjs'
+import {
+  gates, violations, loadViolations, measureScope, scopeEvidence, throttle, measureRecovery, recoveryEvidence, recoveryClock,
+} from './budget.mjs'
 
 const reference = {
   evidence: 'integrated-fixture',
@@ -131,4 +133,65 @@ test('R3 requires confirmed Home and two matched rejection results, independentl
   const { metrics, failures } = measureScope(scopeReport([frame(home)], { probes: [accepted, probes[1]] }))
   assert.equal(metrics.unfilteredSubscriptionsAccepted, 1)
   assert.ok(failures.length)
+})
+
+// Synthetic boundary timestamps in ms on one monotonic clock, at each limit.
+const recovery = () => ({
+  evidence: recoveryEvidence,
+  clock: recoveryClock,
+  restart: { faultAt: 1000, servingAt: 2000, freshAt: 12_000, before: '73', after: '61' },
+  drop: { downAt: 20_000, staleAt: 30_000, upAt: 80_000, freshAt: 85_000, before: '61', after: '62', refused: 3, admitted: 0 },
+  wake: { frozenAt: 90_000, activeAt: 95_000, tapAt: 95_100, shownAt: 97_100 },
+})
+const seed = (path, value) => {
+  const report = recovery()
+  const [fault, key] = path.split('.')
+  report[fault][key] = value
+  return report
+}
+
+test('R10 measures restart, continuous drop and wake tap at inclusive limits', () => {
+  const { metrics, failures } = measureRecovery(recovery())
+  assert.deepEqual(failures, [])
+  assert.deepEqual(metrics, {
+    restartRecoveryMs: 10_000, dropWindowMs: 60_000, dropStaleMs: 10_000, dropRecoveryMs: 5000, wakeTapMs: 2000,
+  })
+  // The subset never stands in for the complete report or a soak.
+  assert.ok(violations({ ...reference, metrics }).length > 0)
+})
+
+test('R10 rejects each seeded limit violation', () => {
+  for (const [path, value, metric] of [
+    ['restart.freshAt', 12_001, 'restartRecoveryMs'],
+    ['drop.downAt', 20_001, 'dropWindowMs'],
+    ['drop.staleAt', 30_001, 'dropStaleMs'],
+    ['drop.freshAt', 85_001, 'dropRecoveryMs'],
+    ['wake.shownAt', 97_101, 'wakeTapMs'],
+  ]) {
+    const { failures } = measureRecovery(seed(path, value))
+    assert.deepEqual(failures, [`R10 ${metric} requires a finite value in [${gates.find(([, m]) => m === metric).slice(2).join(', ')}]`], path)
+  }
+})
+
+test('R10 rejects absent, mislabelled, unmeasured and reordered evidence', () => {
+  const bad = [undefined, {}, { ...recovery(), evidence: 'integrated-fixture' }, { ...recovery(), clock: 'Date.now' },
+    { ...recovery(), restart: undefined }, { ...recovery(), drop: undefined }, { ...recovery(), wake: undefined }]
+  for (const key of ['restart.faultAt', 'restart.servingAt', 'restart.freshAt', 'drop.downAt', 'drop.staleAt',
+    'drop.upAt', 'drop.freshAt', 'wake.frozenAt', 'wake.activeAt', 'wake.tapAt', 'wake.shownAt']) {
+    for (const value of [undefined, null, '1', NaN, Infinity]) bad.push(seed(key, value))
+  }
+  bad.push(seed('restart.freshAt', 1999), seed('drop.staleAt', 80_001), seed('drop.staleAt', 19_999),
+    seed('drop.freshAt', 79_000), seed('wake.tapAt', 94_000), seed('wake.shownAt', 95_000))
+  for (const report of bad) assert.ok(measureRecovery(report).failures.length, JSON.stringify(report))
+})
+
+test('R10 rejects unchanged values, an interrupted drop and no self-retry', () => {
+  for (const report of [seed('restart.after', '73'), seed('drop.after', '61'), seed('drop.before', undefined),
+    seed('restart.after', ''), seed('drop.admitted', 1), seed('drop.admitted', undefined),
+    seed('drop.refused', 0), seed('drop.refused', 1.5), seed('drop.refused', undefined)]) {
+    const { metrics, failures } = measureRecovery(report)
+    assert.ok(failures.length, JSON.stringify(report))
+    assert.ok(failures.some((f) => /R10 (restart|drop) (evidence|was not)/.test(f)), failures.join('; '))
+    assert.ok(!('restartRecoveryMs' in metrics && 'dropRecoveryMs' in metrics))
+  }
 })
