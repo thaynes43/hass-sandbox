@@ -24,7 +24,6 @@ from tests.access_controls import (
     EXPECTED_CALLS,
     GARAGE_DOOR,
     GARAGE_STATES,
-    GATEWAY_GAPS,
     LOCK_STATES,
     READ_ONLY_VIEW,
     access_policy,
@@ -404,15 +403,15 @@ async def test_two_commands_confirm_only_their_own_targets() -> None:
 
 
 @async_test
-async def test_contextless_ack_falls_back_to_any_post_dispatch_observation() -> None:
-    """Pinned gateway limit: with no context in HA's ACK, another actor's change confirms."""
-    async with access(access_states(lock="locked")) as h:
+async def test_contextless_ack_never_confirms_another_actors_change() -> None:
+    async with access() as h:
         h.ha.ack_has_context = False
         c, epoch = await open_view(h)
         await c.send(cmd(epoch, "lock.set", {"locked": False}))
         h.ha.set_state(ENTRY_LOCK, "unlocked", "ctx-someone-else")
-        await h.clock.advance(0)
-        assert results(c.drain()) == [("c1", "accepted"), ("c1", "confirmed")]
+        await h.clock.advance(CONFIRM_WINDOW + 0.1)
+        assert results(c.drain()) == [("c1", "accepted"), ("c1", "error")]
+        assert len(h.ha.service_calls) == 1
 
 
 # --- scope, epoch, permission, repeats and invalid commands -----------------------------------
@@ -422,7 +421,7 @@ async def test_contextless_ack_falls_back_to_any_post_dispatch_observation() -> 
 def test_stale_epoch_rejected(action: str) -> None:
     @async_test
     async def run() -> None:
-        async with access() as h:
+        async with access(start_states(action, False)) as h:
             c, old = await open_view(h)
             await c.send({"type": "view", "viewId": ACCESS_VIEW, "requestId": "r-again"})
             (snap,) = c.drain()
@@ -439,7 +438,7 @@ def test_stale_epoch_rejected(action: str) -> None:
 def test_repeated_request_id_dispatches_once(action: str) -> None:
     @async_test
     async def run() -> None:
-        async with access() as h:
+        async with access(start_states(action, False)) as h:
             c, epoch = await open_view(h)
             await c.send(cmd(epoch, action, args_for(action, False)))
             assert results(c.drain()) == [("c1", "accepted")]
@@ -494,7 +493,7 @@ def test_frame_has_no_confirmation_gesture_field(extra: dict[str, Any]) -> None:
     run()
 
 
-# --- what the gateway does not enforce (pinned) --------------------------------------------------
+# --- initial state guard --------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -508,27 +507,17 @@ def test_frame_has_no_confirmation_gesture_field(extra: dict[str, Any]) -> None:
         ("garage", "closed", "garage.set", False),
     ],
 )
-def test_no_state_eligibility_check_before_dispatch(key: str, state: str, action: str, value: bool) -> None:
-    """Gap: any shown state is controllable, so jammed, moving or already-there targets are sent."""
+def test_refuses_moving_jammed_or_already_at_target(key: str, state: str, action: str, value: bool) -> None:
 
     @async_test
     async def run() -> None:
         async with access(access_states(**{key: state})) as h:
             c, epoch = await open_view(h)
             await c.send(cmd(epoch, action, args_for(action, value)))
-            assert results(c.drain()) == [("c1", "accepted")]
-            assert calls(h) == [EXPECTED_CALLS[(action, value)]]
-            await h.clock.advance(CONFIRM_WINDOW + 0.1)
-            # Already in the target state: HA sends no state_changed, so even that is an error.
-            assert results(c.drain()) == [("c1", "error")]
+            assert results(c.drain()) == [("c1", "rejected")]
+            assert h.ha.service_calls == []
 
     run()
-
-
-def test_gateway_gaps_are_reported() -> None:
-    joined = " ".join(GATEWAY_GAPS)
-    for topic in ("eligibility", "confirmation gesture", "read-only display", "per-action audience", "physical"):
-        assert topic in joined
 
 
 # --- failures stay visible, nothing is retried blindly -------------------------------------------
@@ -538,7 +527,7 @@ def test_gateway_gaps_are_reported() -> None:
 def test_upstream_loss_mid_call_is_error_and_never_resent(action: str) -> None:
     @async_test
     async def run() -> None:
-        async with access() as h:
+        async with access(start_states(action, False)) as h:
             h.ha.hold_acks = True  # the call reaches HA; its result never comes back
             c, epoch = await open_view(h)
             await c.send(cmd(epoch, action, args_for(action, False)))

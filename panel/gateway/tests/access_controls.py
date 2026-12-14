@@ -22,8 +22,9 @@ Views: ``rooms/kitchen`` shows and controls both; ``home`` shows neither (read o
 Profiles: ``everyday`` may use both views and both actions; ``readonly`` sees ``home``
 only and holds no action. Profile IDs match ``tests.harness.make_config``.
 
-What the gateway cannot enforce with this policy (see ``GATEWAY_GAPS``) is reported,
-not hidden.
+A caller may request only a transition from the opposite stable state.
+The gateway cannot verify a second tap, physical movement or obstruction.
+Access is controlled per profile and action, not per direction.
 """
 
 from __future__ import annotations
@@ -73,35 +74,6 @@ CONFIRMING_STATE: dict[tuple[str, bool], str] = {
     ("garage.set", False): "closed",
 }
 
-# What the gateway does not enforce for this policy. Tests pin each one so a change
-# in gateway behaviour shows up as a failing test, not a silent assumption.
-GATEWAY_GAPS = (
-    (
-        "eligibility: the gateway dispatches lock.set/garage.set whenever the target is "
-        "controllable (any state but unavailable/unknown), including jammed, mid-transition "
-        "(locking/unlocking/opening/closing) and already-in-target states; refusing those "
-        "needs a policy hook the gateway does not have."
-    ),
-    (
-        "confirmation gesture: protocol v1 commands carry no proof of a deliberate gesture "
-        "(hold, second tap, PIN); unlocking or opening is one frame like any other action, "
-        "so any gesture requirement lives on the display and is unverified by the gateway."
-    ),
-    (
-        "read-only display of a controllable feature: a view's feature list both shows and "
-        "permits its actions, so a view cannot show the lock or garage while refusing them; "
-        "home shows neither, and read-only access is per profile."
-    ),
-    (
-        "per-action audience: a profile either holds lock.set/garage.set in both directions or "
-        "not at all; unlock or open cannot be granted separately from lock or close."
-    ),
-    (
-        "physical outcome: confirmation means HA reported the final state under the call's "
-        "context; it is not proof the bolt or door moved, and there is no obstruction signal."
-    ),
-)
-
 _ARG = {"lock": "locked", "garage": "open"}
 
 
@@ -141,6 +113,8 @@ def _feature(
         args={arg: "bool"},
         resolve=resolve,
         confirm=confirm,
+        eligible=lambda args, current: current == final[not args[arg]],
+        require_context=True,
         allowed_calls=frozenset({on_true, on_false}),
     )
     return FeatureSpec(key=key, entities=frozenset({entity_id}), project=project, actions=(action,))

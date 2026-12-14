@@ -8,7 +8,6 @@ from tests.access_controls import access_policy, access_states
 from tests.harness import Harness
 from tests.room_controls import EXPECTED_CALLS, room_policy, room_states
 
-
 # Independent of the policy under test. Refuse to simulate an unexpected target.
 ACCESS_CALLS = {
     ("lock.set", True): ("lock", "lock", "lock.synthetic_entry"),
@@ -47,6 +46,14 @@ async def main():
                     harness.ha.set_state("cover.synthetic_garage", "opening")
                 elif frame == "jammed":
                     harness.ha.set_state("lock.synthetic_entry", "jammed")
+                elif frame == "settled":
+                    harness.ha.set_state("cover.synthetic_garage", "closed")
+                    harness.ha.set_state("lock.synthetic_entry", "locked")
+                elif frame == "offline":
+                    harness.ha.go_down()
+                elif frame == "recover":
+                    harness.ha.up = True
+                    await harness.clock.advance(3)
                 elif frame == "expire":
                     await harness.clock.advance(3.1)
                 else:
