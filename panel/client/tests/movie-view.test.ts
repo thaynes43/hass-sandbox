@@ -34,6 +34,7 @@ test('the four shelves are always there, in the published order, with a readable
 })
 
 test('no list is told apart from an empty one, and neither invents a title', () => {
+  assert.deepEqual(titles([sensor('d', [], { movieCategories: ['plex_shows'] })]), [null, null, [], null])
   // No sensor reports a list: every shelf is null. A sensor reports none: every shelf is empty.
   assert.deepEqual(titles([]), [null, null, null, null])
   assert.deepEqual(titles([sensor('a'), sensor('b', undefined, { state: null })]), [null, null, null, null])

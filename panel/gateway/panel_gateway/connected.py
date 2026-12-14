@@ -206,6 +206,7 @@ class ConnectedFeature(FeatureSpec):
             movies = (attributes or {}).get(self.entity, {}).get("categories")
             if isinstance(movies, MovieListing):
                 result["movieRows"] = movies.rows
+                result["movieCategories"] = list(movies.reported)
         if days:
             result["schoolDays"] = days
         if countdowns:

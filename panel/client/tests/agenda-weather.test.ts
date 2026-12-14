@@ -170,6 +170,9 @@ test('sources that share a label are numbered in the order they came', () => {
   const lines = weekWeather(twins, NOON).get('2031-03-10') ?? []
   assert.deepEqual(lines.map((line) => line.slice(0, 18)), ['Test outdoors (1):', 'Test outdoors (2):'])
   assert.equal(new Set(lines).size, 2)
+  const named = source('c', [day('2031-03-10')], { label: 'Test outdoors (1)' })
+  const triple = weekWeather([...twins, named], NOON).get('2031-03-10')
+  assert.equal(new Set(triple).size, 3)
 })
 
 test('a date repeated by one source keeps the first row, and a strange value stays out', () => {

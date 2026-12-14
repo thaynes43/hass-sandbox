@@ -106,3 +106,14 @@ class MovieListing:
     """Only a sanitized upstream listing can reach the projection."""
 
     rows: list[dict[str, str]]
+    reported: tuple[str, ...]
+
+
+def listing(raw: object) -> MovieListing | None:
+    if not isinstance(raw, Mapping):
+        return None
+    reported = tuple(
+        slug for slug in CATEGORIES
+        if isinstance(items := raw.get(slug), list) and len(items) <= _MAX_SOURCE_ITEMS
+    )
+    return MovieListing(movie_rows({"categories": raw}), reported) if reported else None

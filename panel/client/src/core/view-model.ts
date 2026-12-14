@@ -29,6 +29,7 @@ export interface Notice {
 }
 
 export interface Entry {
+  movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string }[]
   countdowns?: readonly { title: string; text: string; target: string; active: boolean }[]
   forecast?: readonly ForecastDay[]
@@ -190,6 +191,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows
     if (Array.isArray(rows) && rows.length <= 32) {
+      const reported = raw.movieCategories
+      if (Array.isArray(reported) && reported.length <= 4) {
+        entry.movieCategories = reported.filter((x: unknown) => isText(x, 12))
+      }
       entry.movieRows = rows.flatMap((row: unknown) => {
         if (!isModel(row)) return []
         const { category, title, year, runtime } = row

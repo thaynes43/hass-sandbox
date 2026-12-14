@@ -13,10 +13,17 @@ import { forecastSections } from './weather-view.ts'
 export function weekWeather(weather: readonly Entry[], now: number): Map<string, string[]> {
   const sections = forecastSections(weather, now)
   const byDate = new Map<string, string[]>()
+  const used = new Set(sections.map(({ label }) => label))
   for (const section of sections) {
     const same = sections.filter(({ label }) => label === section.label)
-    const source =
-      sections.length < 2 ? '' : `${section.label}${same.length < 2 ? '' : ` (${same.indexOf(section) + 1})`}: `
+    let label = section.label
+    if (same.length > 1) {
+      let n = 1
+      while (used.has(`${label} (${n})`)) n++
+      label += ` (${n})`
+      used.add(label)
+    }
+    const source = sections.length < 2 ? '' : `${label}: `
     for (const { date, summary } of section.days) {
       // The summary opens with the day and date, which the agenda heading already says.
       const said = summary.slice(summary.indexOf(': ') + 2)

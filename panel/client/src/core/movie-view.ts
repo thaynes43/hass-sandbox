@@ -41,11 +41,13 @@ export interface Shelf {
  * second list is not merged into it. A row of any other category has no shelf.
  */
 export function movieShelves(entries: readonly MovieEntry[]): Shelf[] {
-  const rows = entries.find((entry) => Array.isArray(entry.movieRows))?.movieRows
+  const source = entries.find((entry) => Array.isArray(entry.movieRows))
+  const rows = source?.movieRows
   return SHELVES.map(([id, label]) => ({
     id,
     label,
-    rows: rows ? rows.filter((row) => row.category === id).slice(0, SHELF_ROWS) : null,
+    rows: rows && (!source?.movieCategories || source.movieCategories.includes(id))
+      ? rows.filter((row) => row.category === id).slice(0, SHELF_ROWS) : null,
   }))
 }
 

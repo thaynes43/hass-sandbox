@@ -360,6 +360,14 @@ async def main() -> None:
                             record["s"] = "NOW"
                             record["a"]["active_countdown"] = record["a"]["countdowns"][2]
                             change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] in ("catalog_empty", "catalog_removed"):
+                            key = "sensor.media_dashboard_status"
+                            if args[0] == "catalog_empty":
+                                records[key]["a"]["categories"] = {"coming_soon": []}
+                                change = {"a": {"categories": {"coming_soon": []}}}
+                            else:
+                                records[key]["a"].pop("categories", None)
+                                change = {}
                         elif cmd == "week" and args[0] == "catalog":
                             key = "sensor.media_dashboard_status"
                             rows = {"in_theaters": [{"title": "Evening Tide"}]}
@@ -383,6 +391,7 @@ async def main() -> None:
                                 "hide": ("input_text.test_selection", "[]"),
                                 "summer": ("binary_sensor.test_season", "off"),
                                 "arrived": ("cover.test_left", "open"),
+                                "film_back": ("sensor.media_dashboard_status", "ok"),
                                 "film_error": ("sensor.media_dashboard_status", "error"),
                                 "lock_lost": ("lock.test_lock_3", "unavailable"),
                                 "lock_back": ("lock.test_lock_3", "locked"),
@@ -401,6 +410,7 @@ async def main() -> None:
                         if change is None:
                             records[key]["s"] = value
                             change = {"s": value}
+                        delta = {"-": {"a": ["categories"]}} if cmd == "week" and args[0] == "catalog_removed" else {"+": change}
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
                                 await ws.send(
@@ -408,7 +418,7 @@ async def main() -> None:
                                         {
                                             "type": "event",
                                             "id": mid,
-                                            "event": {"c": {key: {"+": change}}},
+                                            "event": {"c": {key: delta}},
                                         }
                                     )
                                 )
