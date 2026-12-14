@@ -1,0 +1,325 @@
+<script lang="ts">
+  import { keyStep, noticeSheet, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
+  import { attributeRows, type Entry } from '../core/view-model.ts'
+  import Icon from '../shell/Icon.svelte'
+
+  let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
+
+  interface Point {
+    pointerId: number
+    pointerType: string
+    isPrimary: boolean
+    clientX: number
+    clientY: number
+  }
+
+  // The reader's place per sensor. A sensor with no place follows the display.
+  let pins: ReadonlyMap<string, Pin> = $state.raw(new Map())
+  // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
+  let current: string | null = $state(null)
+  let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state()
+  let touch: { id: number; x: number; y: number } | null = null
+
+  const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, pins.get(entry.key) ?? null)))
+
+  function place(key: string, pin: Pin | null): void {
+    const next = new Map(pins)
+    if (pin) next.set(key, pin)
+    else next.delete(key)
+    pins = next
+    current = key
+  }
+
+  // A step past either end does nothing: the list has a first and a last text.
+  function turn(sheet: NoticeSheet, delta: number): void {
+    const pin = stepPin(sheet, delta)
+    if (pin) place(sheet.entry.key, pin)
+  }
+
+  function onkeydown(event: KeyPress & { preventDefault: () => void }): void {
+    const delta = keyStep(event)
+    // The theme picker covers this view without unmounting it: a hidden list does not turn.
+    if (!delta || root?.checkVisibility?.({ visibilityProperty: true }) === false) return
+    const browsable = sheets.filter((sheet) => sheet.notices.length > 1)
+    const sheet = browsable.find((candidate) => candidate.entry.key === current) ?? browsable[0]
+    if (!sheet) return
+    event.preventDefault()
+    turn(sheet, delta)
+  }
+
+  // A mouse keeps its drag for selecting text. The stage pans up and down natively, so a
+  // vertical move scrolls the text and ends here as a cancel.
+  function down(key: string, event: Point): void {
+    current = key
+    touch = event.isPrimary && event.pointerType !== 'mouse' ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null
+  }
+
+  function up(sheet: NoticeSheet, event: Point): void {
+    const start = touch
+    touch = null
+    if (!start || start.id !== event.pointerId) return
+    const delta = swipeStep(event.clientX - start.x, event.clientY - start.y)
+    if (delta) turn(sheet, delta)
+  }
+</script>
+
+<svelte:window {onkeydown} />
+
+<div class="notices" class:solo={sheets.length < 2} class:many={sheets.length > 2} data-testid="notice-detail" bind:this={root}>
+  {#each sheets as sheet (sheet.entry.key)}
+    {@const entry = sheet.entry}
+    {@const reading = sheet.reading}
+    {#if sheet.mode === 'list' && sheet.shown}
+      {@const shown = sheet.shown}
+      {@const count = sheet.notices.length}
+      <article
+        class="card notice"
+        data-testid="detail-{entry.key}"
+        data-tone={reading.tone}
+        data-view={sheet.live ? 'live' : 'browse'}
+        data-index={sheet.index}
+        data-count={count}
+        onfocusin={() => (current = entry.key)}
+      >
+        <div class="line top">
+          <h2 class="grow ell">{entry.label}</h2>
+          {#if sheet.summary}
+            <span class="summary muted ell" data-testid="notice-summary">{sheet.summary}</span>
+          {/if}
+          {#if sheet.live}
+            <span class="chip tint" data-testid="notice-following"><Icon name="notifications" />Live</span>
+          {:else}
+            <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
+              <Icon name="undo" />Back to live
+            </button>
+          {/if}
+        </div>
+        {#if sheet.lost}
+          <div class="banner warn" role="status" data-testid="notice-lost">
+            <Icon name="alert" />
+            <span class="grow">The notice you were reading is no longer reported. This is the live view.</span>
+            <button type="button" class="chip" data-testid="notice-lost-ok" onclick={() => place(entry.key, null)}>OK</button>
+          </div>
+        {/if}
+        <div
+          class="stage"
+          class:active={shown.active}
+          data-testid="notice-stage"
+          onpointerdown={(event) => down(entry.key, event)}
+          onpointerup={(event) => up(sheet, event)}
+          onpointercancel={() => (touch = null)}
+        >
+          <p class="line">
+            {#if shown.active}
+              <span class="tag mark" data-testid="notice-active"><Icon name="check" />On display now</span>
+            {:else}
+              <span class="mark muted" data-testid="notice-inactive">Not on display now</span>
+            {/if}
+            <span class="count" data-testid="notice-position">{sheet.index + 1} of {count}</span>
+          </p>
+          <div class="words scroll">
+            <p
+              class="text"
+              class:xl={sheet.scale === 'xl'}
+              class:lg={sheet.scale === 'lg'}
+              data-testid="notice-text"
+              aria-live="polite"
+            >{shown.text}</p>
+          </div>
+        </div>
+        {#if count > 1}
+          <nav class="line" aria-label="{entry.label} notices">
+            <button
+              type="button"
+              class="chip step"
+              data-testid="notice-previous"
+              aria-disabled={sheet.index === 0}
+              onclick={() => turn(sheet, -1)}
+            >
+              <Icon name="back" />Previous
+            </button>
+            <span class="pips" aria-hidden="true">
+              {#each sheet.notices as notice, at (at)}
+                <span class="pip" class:here={at === sheet.index} class:now={notice.active}></span>
+              {/each}
+            </span>
+            <button
+              type="button"
+              class="chip step"
+              data-testid="notice-next"
+              aria-disabled={sheet.index === count - 1}
+              onclick={() => turn(sheet, 1)}
+            >
+              Next<Icon name="next" />
+            </button>
+          </nav>
+        {/if}
+      </article>
+    {:else}
+      <article class="card fact plain" data-testid="detail-{entry.key}" data-tone={reading.tone} data-view={sheet.mode}>
+        <h2>{entry.label}</h2>
+        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
+        {#if reading.title !== entry.label}
+          <p>{reading.title}</p>
+        {/if}
+        {#if reading.detail}
+          <p class="muted">{reading.detail}</p>
+        {/if}
+        {#if sheet.mode === 'empty'}
+          <p class="muted" data-testid="notice-none">No notices are listed right now.</p>
+        {/if}
+        <dl class="facts">
+          {#each attributeRows(entry, now) as [name, value] (name)}
+            <dt class="muted">{name}</dt>
+            <dd>{value}</dd>
+          {/each}
+        </dl>
+      </article>
+    {/if}
+  {:else}
+    <p class="card muted plain">This is no longer reported.</p>
+  {/each}
+</div>
+
+<style>
+  /* One sensor fills the sheet. Two share it side by side. More scroll in rows of two. */
+  .notices {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    gap: var(--gap);
+    min-height: 0;
+    overflow-y: auto;
+    touch-action: pan-y;
+  }
+
+  .notices.solo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .notices.many {
+    grid-auto-rows: minmax(440px, 1fr);
+  }
+
+  .plain {
+    align-self: start;
+  }
+
+  .solo > .plain {
+    max-width: 920px;
+  }
+
+  .notice {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .top,
+  nav {
+    flex: none;
+    min-height: var(--tap);
+  }
+
+  .summary {
+    flex: 0 1 40%;
+    text-align: right;
+  }
+
+  /* The text sits on a raised stage. Its edge is the second sign, after the words, of what is on display. */
+  .stage {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+    padding: 16px 24px 20px;
+    background: var(--high);
+    border-left: 8px solid var(--line);
+    border-radius: var(--control);
+    touch-action: pan-y;
+  }
+
+  .stage.active {
+    border-left-color: var(--primary);
+  }
+
+  .mark {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font: var(--label);
+  }
+
+  .count {
+    font: var(--title);
+    white-space: nowrap;
+  }
+
+  .words {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .text {
+    max-width: 1280px;
+    font: var(--title);
+    white-space: pre-line;
+  }
+
+  .text.lg {
+    font: var(--value);
+  }
+
+  .text.xl {
+    font: var(--headline);
+    letter-spacing: -1px;
+  }
+
+  /* A chip is the card's own color, so the two steps take the raised one to stay visible on it. */
+  .step {
+    flex: none;
+    min-width: 200px;
+    background: var(--high);
+  }
+
+  .step[aria-disabled='true'] {
+    color: var(--muted);
+    transform: none;
+  }
+
+  /* One mark per text: the wide one is the text shown, the filled one is on display. */
+  .pips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .pip {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--muted);
+    border-radius: var(--pill);
+  }
+
+  .pip.now {
+    border-color: var(--primary);
+    background: var(--primary);
+  }
+
+  .pip.here {
+    width: 36px;
+    border-color: var(--ink);
+    background: var(--ink);
+  }
+
+  .pip.here.now {
+    border-color: var(--primary);
+    background: var(--primary);
+  }
+</style>
