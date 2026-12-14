@@ -10,7 +10,8 @@ ZONE = ZoneInfo("America/New_York")
 def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
-    replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown"}
+    replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown",
+                "garage", "locks", "climate"}
     home[:] = [item for item in home if item["group"] not in replaced]
 
     def add(key, entity, group, state, attrs, fields=()):
@@ -28,6 +29,16 @@ def install_week(views, records):
             {"text": "Pool reopening"}, {"text": "Delivery expected"},
         ],
     })
+    add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))
+    add("right", "cover.test_right", "garage", "closed", {})
+    for n, state in enumerate(("locked", "unlocked", "jammed", "unavailable"), 1):
+        add(f"lock_{n}", f"lock.test_lock_{n}", "locks", state, {})
+    for n, state in enumerate(("heat", "off"), 1):
+        add(f"zone_{n}", f"climate.test_zone_{n}", "climate", state, {
+            "temperature": 70, "current_temperature": 65 + n,
+            "current_humidity": 38, "hvac_action": "heating" if n == 1 else "off",
+        }, ("temperature", "current_temperature", "hvac_action", "current_humidity"))
+    add("window", "binary_sensor.test_window", "climate", "off", {"device_class": "window"}, ("device_class",))
     trip = {"title": "Day trip", "countdown_text": "2D", "prompt": "NeverShow"}
     add("next", "sensor.test_countdown", "countdown", "2D", {
         "active_countdown": trip,
