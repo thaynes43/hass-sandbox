@@ -340,3 +340,18 @@ async def test_guards_are_per_action_and_leave_an_unguarded_sibling_unchanged() 
         await c.send(cmd(epoch, "switch.set", True, "c-switch-2"))
         await h.clock.advance(0)  # contextless ACK, matching post-dispatch observation
         assert results(c.drain()) == [("c-switch-2", "accepted"), ("c-switch-2", "confirmed")]
+
+
+@pytest.mark.parametrize("invalid", [" ", "\t", "ctx\n", "a b", "ctx\x00", "\u200b"])
+def test_strict_action_cannot_match_repeated_invalid_context(invalid: str) -> None:
+    @async_test
+    async def run() -> None:
+        async with room(guarded_policy(eligible=None, require_context=True), lamp="off") as h:
+            c = await _held_lamp_on(h)
+            h.ha.set_state(ROOM_LAMP, "on", invalid)
+            release_with_result(h, {"context": {"id": invalid}})
+            await h.clock.advance(0)
+            await h.clock.advance(CONFIRM_WINDOW + 0.1)
+            assert results(c.drain()) == [("c1", "accepted"), ("c1", "error")]
+
+    run()

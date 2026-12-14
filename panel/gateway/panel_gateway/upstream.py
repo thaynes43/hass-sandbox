@@ -275,7 +275,12 @@ class Upstream:
         """
         if dispatch.generation != self.generation or not self.available:
             return []
-        if require_context and dispatch.context_id is None:
+        # A repeated placeholder made of whitespace or control characters is not correlation.
+        if require_context and (
+            not dispatch.context_id
+            or not dispatch.context_id.isprintable()
+            or any(c.isspace() for c in dispatch.context_id)
+        ):
             return []
         return [
             states
