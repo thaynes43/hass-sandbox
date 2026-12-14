@@ -32,6 +32,7 @@ async function run() {
   try {
     await check(browser, bundle, 'room', exercise)
     await check(browser, bundle, 'access', exerciseAccess)
+    await check(browser, bundle, 'transport', exerciseTransport)
   } finally {
     await browser.close()
   }
@@ -212,4 +213,66 @@ async function exerciseAccess(page, state, exchange) {
   }
   await page.evaluate(() => window.driver.stop())
   console.log('Access controls passed. Four confirmed transitions, cancellation, movement and jam checks.')
+}
+
+async function exerciseTransport(page, state, exchange) {
+  const select = speaker => page.getByTestId('select-' + speaker).tap()
+  const button = page.getByTestId('playback')
+  const shown = async (speaker, reading, status) => {
+    assert.equal(await page.getByTestId('transport').getAttribute('data-selected'), speaker)
+    const label = page.getByTestId('playback-status')
+    assert.equal(await label.getAttribute('data-state'), reading)
+    assert.equal((await label.locator('.value').innerText()).trim(), reading === 'playing' ? 'Playing' : 'Paused')
+    assert.equal((await button.innerText()).trim(), reading === 'playing' ? 'Pause' : 'Play')
+    if (status === 'fault') {
+      assert.equal(await label.getAttribute('data-reason'), 'error')
+      assert.equal(await label.locator('.note').innerText(), 'Failed')
+    }
+    assert.equal(await button.getAttribute('data-status'), status)
+    assert.equal((await state()).model[speaker].state, reading)
+    assert.equal(await button.isDisabled(), status === 'pending')
+  }
+
+  await select('den')
+  await shown('den', 'playing', 'ready')
+  await select('kitchen')
+  await shown('kitchen', 'paused', 'ready')
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  assert.deepEqual(await exchange(), { calls: 0, results: [] })
+  await button.tap()
+  await shown('kitchen', 'paused', 'pending')
+  await button.evaluate(el => el.click())
+  await select('den')
+  assert.deepEqual(await exchange(), { calls: 1, results: ['accepted'] })
+  assert.deepEqual((await state()).pendingActions, ['kitchen.playback'])
+  await shown('den', 'playing', 'ready')
+  assert.deepEqual(await exchange('deliver'), { calls: 1, results: ['confirmed'] })
+  await shown('den', 'playing', 'ready')
+  assert.equal((await state()).model.kitchen.state, 'playing')
+
+  // Only the selected speaker can complete its command, even with a matching context elsewhere.
+  await button.tap()
+  assert.deepEqual(await exchange(), { calls: 2, results: ['accepted'] })
+  assert.deepEqual(await exchange('other_speaker'), { calls: 2, results: [] })
+  await shown('den', 'playing', 'pending')
+  await select('kitchen')
+  await shown('kitchen', 'paused', 'ready')
+  await select('den')
+  await shown('den', 'playing', 'pending')
+  const earlyResult = () => shown('den', 'playing', 'ready')
+  assert.deepEqual(await exchange('deliver', earlyResult), { calls: 2, results: ['confirmed'] })
+  await shown('den', 'paused', 'ready')
+
+  await button.tap()
+  assert.deepEqual(await exchange(), { calls: 3, results: ['accepted'] })
+  assert.deepEqual(await exchange('unrelated_resume'), { calls: 3, results: [] })
+  await shown('den', 'playing', 'pending')
+  await button.evaluate(el => el.click())
+  assert.deepEqual(await exchange('expire'), { calls: 3, results: ['error'] })
+  await shown('den', 'playing', 'fault')
+  await select('kitchen')
+  await shown('kitchen', 'paused', 'ready')
+  assert.deepEqual(await exchange(), { calls: 3, results: [] })
+  await page.evaluate(() => window.driver.stop())
+  console.log('Transport passed. Two player changes, wrong speaker ignored and expiry without retry.')
 }

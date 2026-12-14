@@ -7,6 +7,7 @@ import sys
 from tests.access_controls import access_policy, access_states
 from tests.harness import Harness
 from tests.room_controls import EXPECTED_CALLS, room_policy, room_states
+from tests.transport_controls import transport_policy, transport_states
 
 # Independent of the policy under test. Refuse to simulate an unexpected target.
 ACCESS_CALLS = {
@@ -18,13 +19,18 @@ ACCESS_CALLS = {
 OBSERVED = {
     "turn_on": "on", "turn_off": "off", "lock": "locked", "unlock": "unlocked",
     "open_cover": "open", "close_cover": "closed",
+    "media_play": "playing", "media_pause": "paused",
 }
 
 
 async def main():
-    access = sys.argv[1] == "access"
-    policy = access_policy() if access else room_policy()
-    states = access_states() if access else room_states()
+    suite = sys.argv[1]
+    make_policy, make_states = {
+        "room": (room_policy, room_states),
+        "access": (access_policy, access_states),
+        "transport": (transport_policy, transport_states),
+    }[suite]
+    policy, states = make_policy(), make_states()
     async with Harness(states=states, policy=policy) as harness:
         client = await harness.client(view=None)
         assert client.accepted
@@ -42,6 +48,15 @@ async def main():
                         state = OBSERVED[call["service"]]
                         harness.ha.set_state(call["target"]["entity_id"], state, context)
                     context = None
+                elif frame == "other_speaker":
+                    assert expected and expected[2] == "media_player.synthetic_den"
+                    harness.ha.set_state("media_player.synthetic_kitchen", "paused", context)
+                elif frame == "unrelated_resume":
+                    call = harness.ha.service_calls[-1]
+                    assert (call["domain"], call["service"], call["target"]["entity_id"]) == (
+                        "media_player", "media_play", "media_player.synthetic_den"
+                    )
+                    harness.ha.set_state("media_player.synthetic_den", "playing", "other-actor")
                 elif frame == "moving":
                     harness.ha.set_state("cover.synthetic_garage", "opening")
                 elif frame == "jammed":
@@ -59,7 +74,14 @@ async def main():
                 else:
                     if frame["type"] == "command":
                         action, args = frame["actionId"], frame["args"]
-                        if access:
+                        if suite == "transport":
+                            player = {
+                                "kitchen.playback": "media_player.synthetic_kitchen",
+                                "den.playback": "media_player.synthetic_den",
+                            }[action]
+                            service = "media_play" if args["playing"] else "media_pause"
+                            expected = ("media_player", service, player)
+                        elif suite == "access":
                             field = {"lock.set": "locked", "garage.set": "open"}[action]
                             expected = ACCESS_CALLS[action, args[field]]
                         else:

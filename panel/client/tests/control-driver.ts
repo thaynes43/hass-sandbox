@@ -1,4 +1,5 @@
 // Built only by the isolated control test. The bridge moves JSON frames in memory.
+import { mountTransport } from './transport/mount.ts'
 import { mountAccessControls } from './access/mount.ts'
 import { mountRoomControls } from './controls/mount.ts'
 import { ACTION_IDS } from './controls/room-control.ts'
@@ -15,9 +16,12 @@ const session = new PanelSession({
 })
 session.start()
 net.last.open()
-const unmount = document.body.dataset.suite === 'access'
-  ? mountAccessControls(document.body, { session, capabilities: ['lock.set', 'garage.set'] })
-  : mountRoomControls(document.body, { session, capabilities: Object.values(ACTION_IDS) })
+function mountSuite(suite: string | undefined) {
+  if (suite === 'transport') return mountTransport(document.body, { session, capabilities: ['kitchen.playback', 'den.playback'] })
+  if (suite === 'access') return mountAccessControls(document.body, { session, capabilities: ['lock.set', 'garage.set'] })
+  return mountRoomControls(document.body, { session, capabilities: Object.values(ACTION_IDS) })
+}
+const unmount = mountSuite(document.body.dataset.suite)
 
 Object.assign(window, {
   driver: {
