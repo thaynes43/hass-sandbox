@@ -55,7 +55,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/transport.py \
      panel/gateway/panel_gateway/upstream.py \
      /app/panel/gateway/panel_gateway/
-COPY panel/runtime/serve.py /app/panel/runtime/serve.py
+COPY panel/runtime/serve.py panel/runtime/activation.py panel/runtime/pairing.py /app/panel/runtime/
 COPY --from=client /src/panel/client/dist /app/dist
 # Compile bytecode at build time so a read-only root filesystem needs no writes,
 # and fail the build if the zone database the summaries rely on is missing.

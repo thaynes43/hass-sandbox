@@ -23,6 +23,8 @@
 !panel/gateway/panel_gateway/upstream.py
 !panel/runtime/requirements.txt
 !panel/runtime/serve.py
+!panel/runtime/activation.py
+!panel/runtime/pairing.py
 **/__pycache__
 **/*.pyc
 **/.env

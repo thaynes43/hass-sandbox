@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -18,48 +20,39 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
+from panel.runtime.activation import STYLE, render_activation
 from panel_gateway.config import (
     ConfigError,
     DisplayIdentity,
     GatewayConfig,
     env_token,
-    token_digest,
 )
 from panel_gateway.gateway import SESSION_COOKIE, Gateway
 from panel_gateway.policy import PolicyError
 from panel_gateway.transport import WebSocketsTransport
 from starlette.requests import ClientDisconnect
 
+from panel.runtime.pairing import SESSION_SECONDS, Pairing
+
 _DISPLAY_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _HTTPS_ORIGIN = re.compile(r"https://[a-z0-9][a-z0-9.-]*(?::[1-9][0-9]{0,4})?")
 _ASSET = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|jpe?g|webp|avif|svg)")
 _TOKEN_FORM = re.compile(rb"token=([A-Za-z0-9_-]{43})")
+_CODE_FORM = re.compile(rb"code=([0-9]{6})")
+_STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 _TOKEN_FORM_BYTES = len(b"token=") + 43
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _IMMUTABLE = {**_NO_STORE, "Cache-Control": "public, max-age=31536000, immutable"}
 _ACTIVATION_HEADERS = {
     **_NO_STORE,
-    "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    "Content-Security-Policy": (
+        "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; "
+        f"style-src 'sha256-{_STYLE_HASH}'"
+    ),
     # A no-referrer form submits Origin: null in Chromium. Keep same-origin validation.
     "Referrer-Policy": "same-origin",
 }
-_ACTIVATION_FORM = """<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Activate panel</title>
-<main>
-  <h1>Activate panel</h1>
-  {feedback}
-  <form method="post" action="/activate" autocomplete="off">
-    <label for="token">Display token</label>
-    <input required id="token" name="token" type="password" maxlength="43" autocapitalize="none" spellcheck="false">
-    <button>Activate</button>
-  </form>
-</main>
-</html>
-"""
 
 
 def _setting(name: str) -> str:
@@ -127,7 +120,7 @@ def _file_response(path: Path, media_type: str | None = None, *, immutable: bool
     return FileResponse(path, media_type=media_type, headers=_IMMUTABLE if immutable else _NO_STORE)
 
 
-def _configured_gateway(dist: Path) -> Gateway:
+def _configured_gateway(dist: Path) -> tuple[Gateway, Pairing | None]:
     from panel_gateway.connected import load_policy
 
     origin = _setting("PANEL_ORIGIN")
@@ -153,9 +146,14 @@ def _configured_gateway(dist: Path) -> Gateway:
     if "everyday" not in policy.profiles or policy.actions or policy.profiles["everyday"].actions:
         raise ConfigError("connected policy must have a read-only everyday profile")
 
+    displays = _display_identities(_private_json("PANEL_DISPLAYS_FILE", dist))
+    pairing = None
+    if "PANEL_PAIRING_KEY" in os.environ or "PANEL_PAIRING_MANAGER" in os.environ:
+        pairing = Pairing(displays, _setting("PANEL_PAIRING_MANAGER"), _setting("PANEL_PAIRING_KEY"))
     config = GatewayConfig(
         policy=policy,
-        displays=_display_identities(_private_json("PANEL_DISPLAYS_FILE", dist)),
+        displays=displays,
+        paired_display=pairing.resolve if pairing else None,
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
@@ -164,23 +162,22 @@ def _configured_gateway(dist: Path) -> Gateway:
         max_size=config.limits.max_upstream_message_bytes,
         open_timeout=config.limits.attempt_timeout,
     )
-    return Gateway(config, transport=transport)
+    return Gateway(config, transport=transport), pairing
 
 
-async def _form_token(request: Request) -> str | None:
+async def _form(request: Request) -> bytes:
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type != "application/x-www-form-urlencoded":
-        return None
+        return b""
     body = bytearray()
     try:
         async for chunk in request.stream():
             if len(body) + len(chunk) > _TOKEN_FORM_BYTES:
-                return None
+                return b""
             body.extend(chunk)
     except ClientDisconnect:
-        return None
-    match = _TOKEN_FORM.fullmatch(body)
-    return match[1].decode("ascii") if match else None
+        return b""
+    return bytes(body)
 
 
 def create_app() -> FastAPI:
@@ -195,7 +192,7 @@ def create_app() -> FastAPI:
         or not any(_ASSET.fullmatch(path.name) and _client_file(path) for path in assets.iterdir())
     ):
         raise ConfigError("PANEL_DIST_DIR must contain the built Panel client")
-    gateway = _configured_gateway(dist)
+    gateway, pairing = _configured_gateway(dist)
     config = gateway.config
 
     @asynccontextmanager
@@ -210,7 +207,7 @@ def create_app() -> FastAPI:
 
     def recognized(request: Request) -> bool:
         token = request.cookies.get(SESSION_COOKIE, "")
-        return len(token) == 43 and token_digest(token) in config.displays
+        return 0 < len(token) <= 256 and config.resolve_display(token) is not None
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:
@@ -243,24 +240,43 @@ def create_app() -> FastAPI:
         status, body = gateway.health()
         return JSONResponse(body, status_code=status, headers=_NO_STORE)
 
+    def page(request: Request, *, error: bool = False, code: str | None = None) -> HTMLResponse:
+        if pairing is None:
+            mode = "legacy"
+        elif pairing.manages(request.cookies.get(SESSION_COOKIE, "")):
+            mode = "manager"
+        else:
+            mode = "paired" if recognized(request) else "display"
+        return HTMLResponse(
+            render_activation(mode=mode, error=error, code=code),
+            status_code=403 if error else 200,
+            headers=_ACTIVATION_HEADERS,
+        )
+
     @app.get("/activate")
-    async def activation_form() -> HTMLResponse:
-        return HTMLResponse(_ACTIVATION_FORM.format(feedback=""), headers=_ACTIVATION_HEADERS)
+    async def activation_form(request: Request) -> HTMLResponse:
+        return page(request)
 
     @app.post("/activate")
     async def activate(request: Request) -> Response:
         origins = request.headers.getlist("origin")
         if len(origins) != 1 or origins[0] not in config.allowed_origins:
             return Response(status_code=403, headers=_ACTIVATION_HEADERS)
-        token = await _form_token(request)
-        if token is None or token_digest(token) not in config.displays:
-            return HTMLResponse(
-                _ACTIVATION_FORM.format(feedback='<p role="alert">Invalid display token.</p>'),
-                status_code=403,
-                headers=_ACTIVATION_HEADERS,
-            )
+        body = await _form(request)
+        if body == b"create=1" and pairing and pairing.manages(request.cookies.get(SESSION_COOKIE, "")):
+            return page(request, code=pairing.invite())
+
+        token: str | None = None
+        if match := _TOKEN_FORM.fullmatch(body):
+            candidate = match[1].decode("ascii")
+            if config.resolve_display(candidate) is not None:
+                token = candidate
+        elif pairing and not recognized(request) and (match := _CODE_FORM.fullmatch(body)):
+            token = pairing.redeem(match[1].decode("ascii"))
+        if token is None:
+            return page(request, error=True)
         response = RedirectResponse("/", status_code=303, headers=_ACTIVATION_HEADERS)
-        response.set_cookie(SESSION_COOKIE, token, max_age=31536000, secure=True, httponly=True, samesite="strict")
+        response.set_cookie(SESSION_COOKIE, token, max_age=SESSION_SECONDS, secure=True, httponly=True, samesite="strict")
         return response
 
     return app
