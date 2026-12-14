@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { extname, join, relative } from 'node:path'
@@ -11,7 +12,7 @@ const credentialKey = `(?:${tokenOwner}${tokenKind}token|pass(?:word|wd)|(?:clie
 const urlKey = `(?:${credentialKey}|auth|code|key|signature|sig)`
 const credentialName = new RegExp(String.raw`\b${credentialKey}\b`, 'i')
 const credentialLiteral = new RegExp(String.raw`\b${credentialKey}\b["']?\s*[:=]\s*["'\x60][^\s"'\x60]{4}`, 'i')
-const tokenFormat = /\b(?:(?:Bearer|Basic)\s+[a-z\d._~+/-]{8,}|gh[pousr]_[a-z\d]{36}|github_pat_[a-z\d_]{22,}|sk-proj-[a-z\d_-]{20,}|eyJ[a-z\d_-]{8,}\.[a-z\d_-]{8,}\.[a-z\d_-]{8,})\b|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/i
+const tokenFormat = /\b(?:gh[pousr]_[a-z\d]{36}|github_pat_[a-z\d_]{22,}|sk-proj-[a-z\d_-]{20,}|eyJ[a-z\d_-]{8,}\.[a-z\d_-]{8,}\.[a-z\d_-]{8,})\b|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/i
 const urlCredential = new RegExp(String.raw`[?&#](?:amp;)?${urlKey}=[^&#\s"'\x60<>]+`, 'i')
 const urlUserInfo = /(?:(?:https?|wss?):)?\/\/[^/?#\s@"'`<>]+@[^/?#\s"'`<>]+/i
 const webhookPath = /\/api\/webhook\/[^/?#\s"'`<>]+/i
@@ -19,6 +20,17 @@ const urlParameterWrite = new RegExp(String.raw`\bsearchParams\s*\.\s*(?:set|app
 const consoleMethod = '(?:debug|error|info|log|table|trace|warn|dir|assert)'
 // Simple calls, including multiline arguments and one level of nested parentheses.
 const consoleCall = new RegExp(String.raw`\bconsole\s*(?:\.\s*${consoleMethod}\b|\[\s*["']${consoleMethod}["']\s*\])\s*\(((?:[^()]|\([^()]*\))*)\)`, 'g')
+
+// A scheme name followed by ordinary UI copy (such as "Basic controls")
+// is not enough evidence. Look for encoded user info or a token-like value.
+function hasAuthorizationValue(content) {
+  for (const [, scheme, value] of content.matchAll(/\b(Basic|Bearer)\s+([a-z\d._~+/-]{8,}={0,2})/gi)) {
+    if (scheme.toLowerCase() === 'basic') {
+      if (Buffer.from(value, 'base64').includes(58)) return true // user:password
+    } else if (value.length >= 20 || /[^a-z]/i.test(value)) return true
+  }
+  return false
+}
 
 function hasSensitiveLog(content) {
   for (const [, args] of content.matchAll(consoleCall)) {
@@ -40,7 +52,7 @@ function inspectFiles(directory, names, isCode) {
     hasIndex ||= name === 'index.html' && nonempty
     hasCode ||= isCode(name) && nonempty
 
-    if (credentialLiteral.test(content) || tokenFormat.test(content)) findings.credentialLiterals++
+    if (credentialLiteral.test(content) || tokenFormat.test(content) || hasAuthorizationValue(content)) findings.credentialLiterals++
     if (urlCredential.test(content) || urlUserInfo.test(content) || webhookPath.test(content) || urlParameterWrite.test(content)) {
       findings.sensitiveUrls++
     }

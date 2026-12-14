@@ -31,6 +31,7 @@ function fixture(t) {
 
 test('checks tracked source and built files, while ignoring untracked source', (t) => {
   const input = fixture(t)
+  input.write('dist/assets/main.js', 'const labels = ["Basic controls", "basic settings", "Bearer information"]')
   input.write('src/untracked.ts', 'const apiKey = "SYNTHETIC_UNTRACKED"')
   input.write('src/main.ts', 'console.error("Panel module faulted", error); const path = "/?theme=night"')
   const { status, stdout, stderr } = input.run()
@@ -40,6 +41,8 @@ test('checks tracked source and built files, while ignoring untracked source', (
 })
 
 for (const [label, file, content, category] of [
+  ['basic authorization', 'dist/assets/main.js', 'const x = "Basic dGVzdDp0ZXN0"', 'credential literals'],
+  ['bearer literal', 'src/main.ts', 'const x = "Bearer SYNTHETIC_CANARY"', 'credential literals'],
   ['credential assignment', 'src/main.ts', 'const accessToken = "SYNTHETIC_CANARY"', 'credential literals'],
   ['named HA token', 'src/main.ts', 'const HASS_LONG_LIVED_ACCESS_TOKEN = "SYNTHETIC_CANARY"', 'credential literals'],
   ['token format in generated JS', 'dist/assets/main.js', `const x="ghp_${'0'.repeat(36)}"`, 'credential literals'],
