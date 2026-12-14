@@ -706,9 +706,9 @@ test('climate in an automatic mode shows both reported targets, and never a made
   const text = climate('auto', { current_temperature: '68.44', target_temp_low: '63.96', target_temp_high: ' 74.25 ' })
   assert.deepEqual([text.glance, text.detail], ['68.4° → 64°–74.3°', 'Auto to 64°–74.3°'])
   assert.equal(climate('heat_cool', { ...pair, target_temp_low: -2, target_temp_high: -2 }).glance, '68° → -2°–-2°')
-  // With no current temperature there is no glance, and the detail still names the reported pair.
+  // A missing current temperature leaves the reported pair visible.
   const blind = climate('heat_cool', { target_temp_low: 64, target_temp_high: 74 })
-  assert.deepEqual([blind.value, blind.glance, blind.detail], ['Heat cool', undefined, 'Heat cool to 64°–74°'])
+  assert.deepEqual([blind.value, blind.glance, blind.detail], ['Heat cool', '64°–74°', 'Heat cool to 64°–74°'])
 
   // A valid single target is shown as before, with or without a pair beside it.
   const single = climate('heat_cool', { ...pair, temperature: 70, hvac_action: 'cooling' })
@@ -725,6 +725,8 @@ test('climate in an automatic mode shows both reported targets, and never a made
     { target_temp_low: 64, target_temp_high: '  ' },
     { target_temp_low: true, target_temp_high: 74 },
     { target_temp_low: 64, target_temp_high: false },
+    ...['0x40', '0b1000000', '0o100'].map(target_temp_low => ({ target_temp_low, target_temp_high: 74 })),
+    { target_temp_low: 64, target_temp_high: '1e308' },
     { target_temp_low: 'unknown', target_temp_high: 74 },
     { target_temp_low: 64, target_temp_high: 'unavailable' },
     { target_temp_low: 64, target_temp_high: '74°' },

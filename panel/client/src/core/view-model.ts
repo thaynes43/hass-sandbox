@@ -352,14 +352,13 @@ function words(text: string): string {
 }
 
 function numeric(value: AttributeValue | undefined): number | null {
-  if (typeof value === 'number') return value
-  if (typeof value !== 'string' || value.trim() === '') return null
-  const parsed = Number(value)
+  // Number also accepts hexadecimal, binary and octal literals, which are not measurements.
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) ? Number(value) : NaN
   return Number.isFinite(parsed) ? parsed : null
 }
 
 function trim(value: number): string {
-  return String(Math.round(value * 10) / 10)
+  return String(Number.isFinite(value * 10) ? Math.round(value * 10) / 10 : value)
 }
 
 function withUnit(value: string, unit: AttributeValue | undefined): string {
@@ -540,16 +539,17 @@ export function describe(entry: Entry, now: number): Reading {
       // The pair is shown only when both are real numbers in order.
       const low = numeric(a.target_temp_low) ?? NaN
       const high = numeric(a.target_temp_high) ?? NaN
-      const paired = (state === 'heat_cool' || state === 'auto') && Number.isFinite(low) && Number.isFinite(high) && low <= high
-      const target = degrees(a.temperature) ?? (paired ? `${trim(low)}°–${trim(high)}°` : null)
+      const paired = (state === 'heat_cool' || state === 'auto') && low >= -76 && low <= high && high <= 212
+      const range = paired ? `${trim(low)}°–${trim(high)}°` : null
+      const target = degrees(a.temperature) ?? range
       const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
       const humidity = percent(a.current_humidity ?? a.humidity)
       const current = degrees(a.current_temperature)
       return {
         title: label,
         value: current ?? plain,
-        // Current and target together, or the mode when there is no target to show.
-        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : {}),
+        // A reported range stands on its own when the current reading is missing.
+        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : range && target === range ? { glance: range } : {}),
         detail: join([target ? `${action} to ${target}` : action, humidity && `${humidity} humidity`]),
         tone: state === 'off' ? 'idle' : 'on',
       }
@@ -655,9 +655,8 @@ function unknownPart(count: number): string | false {
 }
 
 function range(values: readonly number[]): string {
-  const format = (n: number): string => (Number.isFinite(n * 10) ? trim(n) : String(n))
-  const low = format(Math.min(...values))
-  const high = format(Math.max(...values))
+  const low = trim(Math.min(...values))
+  const high = trim(Math.max(...values))
   return low === high ? low : `${low}–${high}`
 }
 
@@ -700,8 +699,7 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
       const unit = typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : ''
       const span = spans ? spans.find((known) => known[0] === unit) : NO_SPAN
       if (kind !== 'sensor' || attributes.device_class !== id || !span) continue
-      // Number also accepts hexadecimal, binary and octal literals, which are not measurements.
-      const value = spans && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(state?.trim() ?? '') ? null : numeric(state ?? undefined)
+      const value = numeric(state ?? undefined)
       if (value === null || value < span[1] || value > span[2]) {
         unknown++
         continue
