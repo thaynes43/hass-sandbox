@@ -77,7 +77,8 @@ export const now = writable(Date.now())
 let pendingCount = 0
 let seenModel: unknown = null
 let seenViewId: string | null = null
-let step = 60_000
+let everySecond = false
+let rotating = false
 let clockTimer: ReturnType<typeof setTimeout> | null = null
 const entryCache: EntryCache = new WeakMap()
 
@@ -85,6 +86,7 @@ function tick(): void {
   if (clockTimer !== null) clearTimeout(clockTimer)
   const time = Date.now()
   now.set(time)
+  const step = everySecond ? 1000 : rotating ? GLANCE_MS : 60_000
   clockTimer = setTimeout(tick, step - (time % step) + 20)
 }
 
@@ -103,10 +105,11 @@ session.state.subscribe((state) => {
   view.set(next)
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied && detail.get() !== null) detail.set(null)
-  const cadence = next.entries.some(isCountingDown) ? 1000
-    : next.byGroup.movies?.some(entry => entry.movieRows?.length) ? GLANCE_MS : 60_000
-  if (cadence !== step) {
-    step = cadence
+  const counting = next.entries.some(isCountingDown)
+  const movies = next.byGroup.movies?.some(entry => entry.movieRows?.length) ?? false
+  if (counting !== everySecond || movies !== rotating) {
+    everySecond = counting
+    rotating = movies
     if (clockTimer !== null) tick()
   }
 })
