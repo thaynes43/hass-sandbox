@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { gates, violations, throttle } from './budget.mjs'
+import { gates, violations, loadViolations, throttle } from './budget.mjs'
 
 const reference = {
   evidence: 'integrated-fixture',
@@ -37,5 +37,17 @@ test('scaffold, empty, wrong browser and wrong throttle evidence all fail', () =
   for (const report of [{}, { ...reference, evidence: 'scaffold' },
     { ...reference, chromiumMajor: 135 }, { ...reference, cpuThrottle: 1 }]) {
     assert.ok(violations(report).length)
+  }
+})
+
+test('the desktop load subset requires each measured value and never certifies a soak', () => {
+  const subset = gates.filter(([rule]) => ['R1', 'R2', 'R4'].includes(rule))
+  const metrics = Object.fromEntries(subset.map(([, key]) => [key, reference.metrics[key]]))
+  assert.deepEqual(loadViolations(metrics), [])
+  assert.ok(violations({ ...reference, metrics }).length > 0)
+  for (const [, key, min, max] of subset) {
+    for (const value of [undefined, NaN, Number.isFinite(max) ? max + 1 : min - 1]) {
+      assert.equal(loadViolations({ ...metrics, [key]: value }).length, 1, key)
+    }
   }
 })

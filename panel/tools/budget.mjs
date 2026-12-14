@@ -47,8 +47,19 @@ export function violations(report) {
   if (report?.chromiumMajor !== 134 || report?.cpuThrottle !== throttle) {
     failures.push(`Chromium 134 and ${throttle}x CPU throttling are required`)
   }
-  for (const [rule, metric, min, max] of gates) {
-    const value = report?.metrics?.[metric]
+  return failures.concat(metricViolations(report?.metrics, gates))
+}
+
+// This subset cannot stand in for the complete integrated-fixture report.
+const loadGates = gates.filter(([rule]) => ['R1', 'R2', 'R4'].includes(rule))
+export function loadViolations(metrics) {
+  return metricViolations(metrics, loadGates)
+}
+
+function metricViolations(metrics, required) {
+  const failures = []
+  for (const [rule, metric, min, max] of required) {
+    const value = metrics?.[metric]
     if (!Number.isFinite(value) || value < min || value > max) {
       failures.push(`${rule} ${metric} requires a finite value in [${min}, ${max}]`)
     }
