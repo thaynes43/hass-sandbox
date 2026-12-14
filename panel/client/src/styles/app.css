@@ -585,10 +585,14 @@ main > * {
   letter-spacing: -1px;
 }
 
-/* The status takes what the title leaves, up to a share of the line, and ends in an ellipsis. */
+/* Two lines of status fit inside the existing 72px header, leaving space for the title and count. */
 .roomhead > .glance {
   flex: 0 1 auto;
-  max-width: 56%;
+  max-width: 62%;
+  max-height: 56px;
+  overflow: hidden;
+  text-align: right;
+  overflow-wrap: anywhere;
   font: var(--body);
 }
 

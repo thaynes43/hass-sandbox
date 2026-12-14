@@ -857,3 +857,22 @@ test('nothing under src is a fixture, demo or sample, and the client sends no co
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)
   }
 })
+
+test('room ranges compare full units before shortening their visible labels', () => {
+  const meters = ['abcdefghijk-A', 'abcdefghijk-B'].map((unit, index) => entry({
+    kind: 'sensor', state: String(10 + index), attributes: { device_class: 'illuminance', unit_of_measurement: unit },
+  }))
+  assert.equal(texts(meters).illuminance, 'Illuminance 2 readings')
+})
+
+test('room titles stop at a Unicode character boundary', () => {
+  const player = entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'a'.repeat(30) + '🎼xx' } })
+  assert.equal(texts([player]).media, 'Playing ' + 'a'.repeat(30) + '🎼…')
+})
+
+test('room summaries keep finite readings and handle an empty media label', () => {
+  const player = entry({ kind: 'media_player', state: 'playing', label: '   ' })
+  const lux = entry({ kind: 'sensor', state: '1e308', attributes: { device_class: 'illuminance', unit_of_measurement: 'lx' } })
+  assert.equal(texts([lux]).illuminance, 'Illuminance 1e+308 lx')
+  assert.equal(texts([player]).media, 'Playing')
+})

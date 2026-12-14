@@ -385,7 +385,8 @@ const NOT_PLAYING = new Set(['off', 'idle', 'paused', 'standby', 'on', 'bufferin
 function brief(value: AttributeValue | undefined, max = GLANCE_TEXT): string {
   if (typeof value !== 'string') return ''
   const text = value.replace(/[\p{Cc}\s]+/gu, ' ').trim()
-  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
+  const chars = Array.from(text)
+  return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text
 }
 
 function unknownPart(count: number): string | false {
@@ -393,8 +394,9 @@ function unknownPart(count: number): string | false {
 }
 
 function range(values: readonly number[]): string {
-  const low = trim(Math.min(...values))
-  const high = trim(Math.max(...values))
+  const format = (n: number): string => (Number.isFinite(n * 10) ? trim(n) : String(n))
+  const low = format(Math.min(...values))
+  const high = format(Math.max(...values))
   return low === high ? low : `${low}–${high}`
 }
 
@@ -432,11 +434,11 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
       const value = numeric(state ?? undefined)
       if (value === null || value < 0) continue
       values.push(value)
-      units.add(brief(attributes.unit_of_measurement, GLANCE_UNIT))
+      units.add(typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : '')
     }
     const unknown = meters.length - values.length
     // Readings in different units are counted, not put on one scale.
-    const reading = values.length === 0 ? 'unknown' : units.size > 1 ? `${values.length} readings` : withUnit(range(values), [...units][0])
+    const reading = values.length === 0 ? 'unknown' : units.size > 1 ? `${values.length} readings` : withUnit(range(values), brief([...units][0], GLANCE_UNIT))
     items.push({
       id: 'illuminance',
       text: [`Illuminance ${reading}`, values.length > 0 && unknownPart(unknown)].filter(Boolean).join(', '),
@@ -470,6 +472,7 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
   // A room where every player says it is not playing has no media part: the header makes no claim of silence.
   if (playing.length > 0 || unheard > 0) {
     const title = playing.length === 1 ? brief(playing[0].attributes.media_title) : ''
+    const label = playing.length === 1 ? brief(playing[0].label) : ''
     const what =
       playing.length === 0
         ? null
@@ -477,7 +480,9 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
           ? `${playing.length} playing`
           : title !== ''
             ? `Playing ${title}`
-            : `Playing on ${brief(playing[0].label)}`
+            : label !== ''
+              ? `Playing on ${label}`
+              : 'Playing'
     items.push({
       id: 'media',
       text: what === null ? `Media ${unheard} unknown` : [what, unknownPart(unheard)].filter(Boolean).join(', '),

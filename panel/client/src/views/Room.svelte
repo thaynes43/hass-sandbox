@@ -44,7 +44,7 @@
       <a class="chip" href={hrefFor('home')} data-testid="back"><Icon name="back" />Back</a>
       <h1 class="grow ell">{$route.label}</h1>
       {#if glance.length > 0}
-        <span class="glance ell muted" data-testid="room-status">
+        <span class="glance muted" data-testid="room-status">
           {#each glance as item, index (item.id)}{index > 0 ? ' · ' : ''}<span data-glance={item.id} data-tone={item.tone}>{item.text}</span>{/each}
         </span>
       {/if}
