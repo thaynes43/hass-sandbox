@@ -51,6 +51,12 @@ async def main():
                 elif frame == "other_speaker":
                     assert expected and expected[2] == "media_player.synthetic_den"
                     harness.ha.set_state("media_player.synthetic_kitchen", "paused", context)
+                elif frame == "unrelated_resume":
+                    call = harness.ha.service_calls[-1]
+                    assert (call["domain"], call["service"], call["target"]["entity_id"]) == (
+                        "media_player", "media_play", "media_player.synthetic_den"
+                    )
+                    harness.ha.set_state("media_player.synthetic_den", "playing", "other-actor")
                 elif frame == "moving":
                     harness.ha.set_state("cover.synthetic_garage", "opening")
                 elif frame == "jammed":

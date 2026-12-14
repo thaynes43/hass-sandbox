@@ -51,14 +51,16 @@ function rig(model: Model = MODEL, capabilities: readonly string[] = GRANTS) {
 }
 
 test('selecting a speaker sends nothing, and a press sends one typed command to the speaker selected', () => {
-  const { session, transport, see, commands, diff, result } = rig()
+  const { net, session, transport, see, commands, diff, result } = rig()
   assert.deepEqual(see(), ['kitchen', 'ready', 'Paused', '', 'Play', true])
 
+  const sent = structuredClone(net.last.sent)
   // Selection, a repeat of it and a speaker that does not exist: no frame leaves.
   assert.equal(transport.select('den'), true)
   assert.equal(transport.select('den'), false)
   assert.equal(transport.select('attic' as Speaker), false)
   assert.deepEqual(see(), ['den', 'ready', 'Playing', '', 'Pause', true])
+  assert.deepEqual(net.last.sent, sent)
   assert.deepEqual(commands(), [])
 
   assert.equal(transport.press(), true)
