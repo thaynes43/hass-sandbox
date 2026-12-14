@@ -35,14 +35,14 @@ function unread(state: string | null): boolean {
 
 /**
  * Which of a group's entries a Home card lists first, lowest number first. A
- * card has only a few rows, and in key order the helper entries of these three
- * groups took them. The rank comes from the entry's group, kind and state
- * alone, never from its key, label or position, and it says nothing about what
- * a state means: no entry is dropped, reworded or tied to another.
+ * card has only a few rows, and key order can hide important readings. The
+ * rank comes from the typed reading, never from its key, label or position.
  */
 const FIRST_ROWS: ReadonlyMap<string, (entry: Entry) => number> = new Map([
   // Thermostats, then the sensors beside them.
   ['climate', ({ kind }: Entry) => (kind === 'climate' ? 0 : 1)],
+  // Keep the heartbeat and its stale warning visible even in a compact place.
+  ['health', ({ healthHeartbeat }: Entry) => (healthHeartbeat ? 0 : 1)],
   // A text summary that has something to read, the locks, a summary with nothing to read, then the rest.
   ['locks', ({ kind, state }: Entry) => (kind === 'input_text' ? (unread(state) ? 2 : 0) : kind === 'lock' ? 1 : 3)],
   // Indicators that are on, running and paused timers, the other timers, then the rest.

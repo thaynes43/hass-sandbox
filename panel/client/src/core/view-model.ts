@@ -16,6 +16,8 @@ export interface Entry {
   /** Null while the entity is missing, unavailable or not loaded yet. */
   state: string | null
   attributes: Readonly<Record<string, AttributeValue>>
+  /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
+  healthHeartbeat?: true
 }
 
 export const ROOM_GROUPS: readonly (readonly [id: string, label: string])[] = [
@@ -140,8 +142,8 @@ function orderCalendar(entries: readonly Entry[]): Entry[] {
 
 /**
  * Reads a view's model into entries in key order. The calendar group puts
- * current and dated readings first. Home accepts only Home groups and a room
- * only room groups.
+ * current and dated readings first. A sole Health datetime is the heartbeat.
+ * Home accepts only Home groups and a room only room groups.
  */
 export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
@@ -165,6 +167,16 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
     ;(byGroup[entry.group] ??= []).push(entry)
   }
   if (byGroup.calendar) byGroup.calendar = orderCalendar(byGroup.calendar)
+  const health = byGroup.health
+  if (health) {
+    const dates = health.filter(({ kind }) => kind === 'input_datetime')
+    if (dates.length === 1) {
+      const date = dates[0]
+      const heartbeat: Entry = { ...date, healthHeartbeat: true }
+      health[health.indexOf(date)] = heartbeat
+      entries[entries.indexOf(date)] = heartbeat
+    }
+  }
   return { viewId, entries, byGroup, skipped }
 }
 
@@ -267,6 +279,42 @@ function span(ms: number): string {
   return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`
 }
 
+const HEARTBEAT_STALE_MS = 180_000
+const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
+
+function heartbeatAge(state: string, now: number): number | null {
+  if (state.length !== 19 || !HEARTBEAT_DATE_TIME.test(state)) return null
+  // Like the legacy card, read HA's wall time in the display's local time zone.
+  const at = new Date(state.replace(' ', 'T'))
+  const age = now - at.getTime()
+  if (!Number.isFinite(age) || age < 0) return null
+  // Date may roll impossible dates or local times forward. Accept only the reported fields.
+  const reported = state.split(/[- :]/).map(Number)
+  const local = [at.getFullYear(), at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()]
+  return local.every((part, index) => part === reported[index]) ? age : null
+}
+
+function describeHeartbeat(label: string, state: string, now: number): Reading {
+  const age = heartbeatAge(state, now)
+  if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
+  const seconds = Math.floor(age / 1000)
+  const elapsed =
+    seconds < 60
+      ? `${seconds}s`
+      : seconds < 3600
+        ? `${Math.floor(seconds / 60)}m`
+        : seconds < 86_400
+          ? `${Math.floor(seconds / 3600)}h`
+          : `${Math.floor(seconds / 86_400)}d`
+  const stale = age > HEARTBEAT_STALE_MS
+  return {
+    title: label,
+    value: stale ? `Stale · ${elapsed}` : `${elapsed} ago`,
+    detail: `Last reported ${state}`,
+    tone: stale ? 'on' : 'idle',
+  }
+}
+
 /** Words for a binary sensor by device class: [on, off]. */
 const BINARY: Readonly<Record<string, readonly [string, string]>> = {
   door: ['Open', 'Closed'],
@@ -307,6 +355,7 @@ export function describe(entry: Entry, now: number): Reading {
   if (state === null || state === 'unavailable' || state === 'unknown') {
     return { title: label, value: state === 'unknown' ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
+  if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
   if (isNote(entry)) {
