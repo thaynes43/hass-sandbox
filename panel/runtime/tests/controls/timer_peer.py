@@ -13,24 +13,25 @@ def main():
     pending = {}
     seq = 0
 
-    def reading(slot, state, episode, seconds):
+    def reading(slot, state, episode, seconds, duration):
         model[f"timer{slot}"] = {"state": state, "episode": episode, "seconds": seconds}
-        return relay.observe(slot, state, episode, seconds)
+        # The relay observes the configured duration. Only the UI sees time left.
+        return relay.observe(slot, state, episode, duration)
 
-    reading(1, "active", "run1", 120)
-    reading(2, "paused", "run2", 54)
-    reading(3, "ringing", "run3", 0)
+    reading(1, "active", "run1", 120, 300)
+    reading(2, "paused", "run2", 54, 90)
+    reading(3, "ringing", "run3", 0, 60)
     for line in sys.stdin:
         frames = []
         for step in json.loads(line):
             if isinstance(step, str):
-                slot, state, episode, seconds = {
-                    "replace": (2, "paused", "new2", 90),
-                    "extend": (1, "active", "run1", 180),
-                    "silence": (3, "idle", "run3", 0),
-                    "cancel": (2, "idle", "new2", 0),
+                slot, state, episode, seconds, duration = {
+                    "replace": (2, "paused", "new2", 90, 150),
+                    "extend": (1, "active", "run1", 179, 360),
+                    "silence": (3, "idle", "run3", 0, 60),
+                    "cancel": (2, "idle", "new2", 0, 150),
                 }[step]
-                status = reading(slot, state, episode, seconds)
+                status = reading(slot, state, episode, seconds, duration)
                 seq += 1
                 key = f"timer{slot}"
                 frames.append({"type": "diff", "epoch": 1, "seq": seq, "changes": {key: model[key]}, "removed": []})

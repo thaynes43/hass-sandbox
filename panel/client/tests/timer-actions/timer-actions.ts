@@ -80,9 +80,9 @@ export interface TimerActions {
 /** What is remembered about one slot between session states. */
 interface Memory {
   /** The verb these controls sent the command in flight for, and the timer it was sent for. */
-  sent: { verb: Verb; key: string } | null
+  sent: { verb: Verb; episode: string } | null
   /** How the last command sent here failed, and the timer that was about. */
-  fault: { reason: FeedbackReason; verb: Verb; key: string } | null
+  fault: { reason: FeedbackReason; verb: Verb; episode: string } | null
   /** The first Cancel press: the timer and epoch it was made on, when, and what ends it. */
   armed: { key: string; epoch: number; at: number; timer: ReturnType<typeof setTimeout> } | null
   /** The last feedback seen, so a later one is known to be new. */
@@ -113,8 +113,8 @@ export function readTimer(state: SessionState, slot: Slot): TimerReading | null 
   const { state: value, episode, seconds } = entry
   if (typeof value !== 'string' || !Object.hasOwn(STATE_LABELS, value)) return null
   // A timer that can be acted on must say which run of it this is.
-  if (typeof episode !== 'string' || (episode === '' && value !== 'idle')) return null
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null
+  if (typeof episode !== 'string' || !/^[a-zA-Z0-9_-]{1,32}$/.test(episode)) return null
+  if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 0 || seconds > 43_200) return null
   return { state: value as TimerState, episode, seconds }
 }
 
@@ -131,7 +131,7 @@ export function formatRemaining(seconds: number): string {
   return total >= 3600 ? `${Math.floor(total / 3600)}:${tail}` : `${Math.floor(total / 60)}:${pad(total % 60)}`
 }
 
-/** Which run of which timer a reading is. An armed cancel or a fault is about exactly one. */
+/** Cancel requires the same state and episode. Feedback follows the episode through pauses. */
 const keyOf = (reading: TimerReading | null): string => (reading ? JSON.stringify([reading.state, reading.episode]) : '')
 const inView = (state: SessionState): boolean => state.requestedViewId === TIMER_VIEW_ID && state.viewId === TIMER_VIEW_ID
 const canSend = (state: SessionState): boolean =>
@@ -139,7 +139,7 @@ const canSend = (state: SessionState): boolean =>
 const isPending = (state: SessionState, slot: Slot): boolean =>
   buttonsOf(slot).some((button) => state.pendingActions.includes(button.actionId))
 const offered = (reading: TimerReading): readonly Verb[] =>
-  reading.state === 'ringing' ? ['stop'] : reading.state === 'idle' ? [] : ['add', 'cancel']
+  reading.state === 'ringing' ? ['stop'] : reading.state === 'idle' ? [] : reading.seconds > 43_140 ? ['cancel'] : ['add', 'cancel']
 
 function viewOf(state: SessionState, memory: Memory, slot: Slot, capabilities: readonly string[]): TimerView {
   const reading = readTimer(state, slot)
@@ -155,7 +155,7 @@ function viewOf(state: SessionState, memory: Memory, slot: Slot, capabilities: r
   if (!canSend(state)) return { ...base, status: 'stale', note: 'Last known' }
   const enabled = granted.filter((verb) => offered(reading).includes(verb))
   if (memory.armed) return { ...base, status: 'armed', note: 'Tap again to cancel', action: 'cancel', enabled }
-  const fault = memory.fault?.key === keyOf(reading) ? memory.fault : null
+  const fault = memory.fault?.episode === reading.episode ? memory.fault : null
   if (fault) return { ...base, status: 'fault', note: FAULT_NOTES[fault.reason], reason: fault.reason, action: fault.verb, enabled }
   return { ...base, status: 'ready', enabled }
 }
@@ -187,7 +187,8 @@ export function createTimerActions(session: TimerSession, capabilities: readonly
   const observe = (state: SessionState, slot: Slot) => {
     const slotMemory = memory[slot]
     const feedback = state.feedback
-    const key = keyOf(readTimer(state, slot))
+    const reading = readTimer(state, slot)
+    const key = keyOf(reading)
     const pending = isPending(state, slot)
     // An armed cancel holds only while the timer, epoch and view it was armed on are all still so.
     if (slotMemory.armed && (!canSend(state) || pending || slotMemory.armed.key !== key || slotMemory.armed.epoch !== state.epoch)) disarm(slot)
@@ -196,18 +197,18 @@ export function createTimerActions(session: TimerSession, capabilities: readonly
       slotMemory.fault = null
     } else if (slotMemory.sent && !pending) {
       // The command sent here left `pendingActions`: it ended in this state, with a fault when the state says why.
-      const { verb, key: sentKey } = slotMemory.sent
+      const { verb, episode } = slotMemory.sent
       const fresh = feedback !== null && feedback.id !== slotMemory.feedbackId
       // The session ends every command at once on a lost link or upstream, and reports only the first.
       const mine = fresh && (feedback.actionId === `timer${slot}.${verb}` || feedback.reason === 'disconnected' || feedback.reason === 'unavailable')
       const reason: FeedbackReason | null = mine
         ? feedback.reason
         : state.stale || state.epoch === null ? 'disconnected' : !state.available ? 'unavailable' : null
-      slotMemory.fault = reason ? { reason, verb, key: sentKey } : null
+      slotMemory.fault = reason ? { reason, verb, episode } : null
       slotMemory.sent = null
     }
     // A fault is about one run of one timer. Any other reading of the slot ends it.
-    if (slotMemory.fault && key !== '' && key !== slotMemory.fault.key) slotMemory.fault = null
+    if (slotMemory.fault && reading && reading.episode !== slotMemory.fault.episode) slotMemory.fault = null
     if (feedback) slotMemory.feedbackId = feedback.id
   }
 
@@ -246,7 +247,7 @@ export function createTimerActions(session: TimerSession, capabilities: readonly
         }
       }
       // In flight from here: the session publishes while `command` runs.
-      slotMemory.sent = { verb, key }
+      slotMemory.sent = { verb, episode: reading.episode }
       slotMemory.fault = null
       const requestId = session.command(button.actionId, { episode: reading.episode })
       if (requestId === null) slotMemory.sent = null

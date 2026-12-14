@@ -290,6 +290,7 @@ test('a button without an exact grant is never enabled, and entries that are not
     { state: 'active', episode: '', seconds: 5 },
     { state: 'active', seconds: 5 },
     { state: 'active', episode: 7, seconds: 5 },
+    active('bad episode'), active('x'.repeat(33)), active('e1', 5.2), active('e1', 43_201),
     { state: 'active', episode: 'e1', seconds: -1 },
     { state: 'active', episode: 'e1', seconds: '5' },
     { state: 'toString', episode: 'e1', seconds: 5 },
@@ -333,5 +334,30 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
   for (const entry of readdirSync(src, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())) {
     const text = readFileSync(new URL(`${entry.parentPath}/${entry.name}`, 'file://'), 'utf8')
     assert.doesNotMatch(text, /tests\/|mountTimerActions|createTimerActions/, `${entry.name} does not reach into the tests`)
+  }
+})
+
+test('a minute can only be added within the existing twelve-hour remaining limit', () => {
+  const { press, diff, commands } = rig({ timer1: active('e1', 43_141) })
+  assert.equal(press('timer1-add'), false)
+  assert.deepEqual(commands(), [])
+  diff(1, { timer1: active('e1', 43_140) })
+  assert.equal(press('timer1-add'), true)
+})
+
+test('an add failure stays visible across a pause in the same run', () => {
+  for (const reason of ['error', 'timeout'] as const) {
+    const { press, diff, result, view, commands } = rig()
+    assert.equal(press('timer1-add'), true)
+    diff(1, { timer1: { state: 'paused', episode: 'e1', seconds: 243 } })
+    assert.equal(view(1).status, 'pending')
+    if (reason === 'timeout') mock.timers.tick(DEFAULT_TIMINGS.commandTimeoutMs)
+    else result('r2', reason)
+    assert.deepEqual([view(1).status, view(1).reason, view(1).action], ['fault', reason, 'add'])
+    diff(2, { timer1: active('e1') })
+    assert.equal(view(1).status, 'fault')
+    diff(3, { timer1: active('e2') })
+    assert.equal(view(1).status, 'ready')
+    assert.equal(commands().length, 1)
   }
 })

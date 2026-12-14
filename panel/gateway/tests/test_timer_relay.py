@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from tests.timer_relay import ACTION_IDS, TimerRelay
+from tests.timer_relay import ACTION_IDS, MAX_SECONDS, TimerRelay
 
 RUN = {"episode": "run1"}
 
@@ -219,6 +219,8 @@ def test_expire_errors_pending_only() -> None:
     assert relay.expire(1) is None
     assert relay.request("timer1.add", RUN) == "accepted"
     assert relay.expire(2) is None
+    assert relay.pending(True) is None
+    assert relay.expire(True) is None  # bool must not alias slot 1
     assert relay.expire(1) == "error"
     assert relay.expire(1) is None
     # A late outcome is not claimed.
@@ -236,3 +238,23 @@ def test_reentrant_observation_from_send() -> None:
     relay.observe(1, "active", "run1", 300)
     assert relay.request("timer1.cancel", RUN) == "accepted"
     assert outcomes == ["confirmed"] and relay.pending(1) is None
+
+
+def test_add_waits_for_pause_restoration() -> None:
+    relay, send = make("paused")
+    assert relay.request("timer1.add", RUN) == "accepted"
+    # The script starts the timer, adjusts remaining time, then pauses it.
+    assert relay.observe(1, "active", "run1", 360) is None
+    assert relay.observe(1, "active", "run1", 360) is None
+    assert relay.pending(1) == "add"
+    assert relay.observe(1, "paused", "run1", 360) == "confirmed"
+    assert len(send.calls) == 1
+
+
+def test_add_requires_a_representable_duration() -> None:
+    relay, send = make(seconds=MAX_SECONDS - 59)
+    assert relay.request("timer1.add", RUN) == "rejected"
+    assert send.calls == []
+    assert relay.observe(1, "active", "run1", MAX_SECONDS - 60) is None
+    assert relay.request("timer1.add", RUN) == "accepted"
+    assert relay.observe(1, "active", "run1", MAX_SECONDS) == "confirmed"

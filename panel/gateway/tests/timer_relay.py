@@ -33,6 +33,7 @@ nothing), or a second action while one is pending in that slot. ``error`` means
 only on a later ``observe`` in the same slot:
 
     add     confirmed: same episode, active or paused, seconds == before + 60
+            a paused timer must return to paused before confirmation
     cancel  confirmed: same episode, idle
     stop    confirmed: same episode, idle
     error:  another episode, an invalid or malformed observation, or a state
@@ -103,6 +104,7 @@ class Snapshot:
 @dataclass(frozen=True)
 class Pending:
     command: str
+    initial_state: str
     episode: str
     seconds: int
 
@@ -130,6 +132,8 @@ class TimerRelay:
         self._pending: dict[int, Pending] = {}
 
     def pending(self, slot: int) -> str | None:
+        if type(slot) is not int or slot not in SLOTS:
+            return None
         item = self._pending.get(slot)
         return item.command if item else None
 
@@ -148,7 +152,9 @@ class TimerRelay:
             return "rejected"
         if command not in PERMITS.get(seen.state, frozenset()):
             return "rejected"
-        item = Pending(command, episode, seen.seconds)
+        if command == "add" and seen.seconds > MAX_SECONDS - ADD_SECONDS:
+            return "rejected"
+        item = Pending(command, seen.state, episode, seen.seconds)
         self._pending[slot] = item
         try:
             self._send(relay_call(command, slot))
@@ -163,7 +169,7 @@ class TimerRelay:
     ) -> Outcome | None:
         if type(slot) is not int or slot not in SLOTS:
             return None
-        valid = state in STATES and _valid_episode(episode) and _valid_seconds(seconds)
+        valid = isinstance(state, str) and state in STATES and _valid_episode(episode) and _valid_seconds(seconds)
         seen = (
             Snapshot(state, episode, seconds) if valid else Snapshot("invalid", "", 0)
         )
@@ -177,6 +183,8 @@ class TimerRelay:
         return outcome
 
     def expire(self, slot: int) -> Outcome | None:
+        if type(slot) is not int or slot not in SLOTS:
+            return None
         if self._pending.pop(slot, None) is None:
             return None
         return "error"
@@ -188,6 +196,7 @@ class TimerRelay:
         if item.command == "add":
             if (
                 seen.state in STILL_PENDING["add"]
+                and (item.initial_state != "paused" or seen.state == "paused")
                 and seen.seconds == item.seconds + ADD_SECONDS
             ):
                 return "confirmed"
