@@ -742,6 +742,76 @@ test('the room header reads illuminance only from a sensor typed as illuminance'
   assert.deepEqual(roomGlance([entry({ key: 'a', label: 'Illuminance', kind: 'input_number', state: '50', attributes: { device_class: 'illuminance' } })]), [])
 })
 
+test('the room header reads temperature and humidity only from sensors with a matching class and unit', () => {
+  const sensor = (deviceClass: string, unit: string | undefined) => (key: string, state: string | null, attributes: Entry['attributes'] = {}): Entry =>
+    entry({ key, group: 'sensors', kind: 'sensor', state, attributes: { device_class: deviceClass, ...(unit === undefined ? {} : { unit_of_measurement: unit }), ...attributes } })
+  const warm = sensor('temperature', '°F')
+  // The connected gateway strips all attributes on loss. Keep the row, never guess its type.
+  const absent = readView('rooms/kitchen-dining', {
+    item_001: { label: 'Temperature', kind: 'sensor', group: 'sensors', state: null, attributes: {} },
+  })
+  assert.equal(absent.entries.length, 1)
+  assert.deepEqual(roomGlance(absent.entries), [])
+  const metric = sensor('temperature', '°C')
+  const damp = sensor('humidity', '%')
+  assert.deepEqual(roomGlance([warm('a', '70.46')]), [{ id: 'temperature', text: 'Temp 70.5°F', tone: 'idle' }])
+  assert.deepEqual(roomGlance([damp('a', '44.96')]), [{ id: 'humidity', text: 'Humidity 45%', tone: 'idle' }])
+  assert.equal(texts([warm('a', '68'), warm('b', '72.5')]).temperature, 'Temp 68–72.5°F')
+  assert.equal(texts([metric('a', '21'), metric('b', '21')]).temperature, 'Temp 21°C')
+  assert.equal(texts([metric('a', '-5.5'), metric('b', 'unavailable')]).temperature, 'Temp -5.5°C, 1 unknown')
+  assert.equal(texts([damp('a', '40'), damp('b', '55'), damp('c', null)]).humidity, 'Humidity 40–55%, 1 unknown')
+  assert.equal(texts([warm('a', '70', { unit_of_measurement: ' °F ' })]).temperature, 'Temp 70°F')
+  // Fahrenheit and Celsius are counted, never converted or put on one scale.
+  assert.equal(texts([warm('a', '70'), metric('b', '21')]).temperature, 'Temp 2 readings')
+  assert.equal(texts([warm('a', '70'), metric('b', '21'), metric('c', 'unknown')]).temperature, 'Temp 2 readings, 1 unknown')
+  // A value that is not a plain reading, or is outside what its unit can plausibly be, is unknown, never zero.
+  for (const state of [null, 'unknown', 'unavailable', '', 'warm', '0x20', '0b1', '0O33', 'NaN', 'Infinity', '-Infinity', '-77', '213', '1e9']) {
+    assert.deepEqual(roomGlance([warm('a', state)]), [{ id: 'temperature', text: 'Temp unknown', tone: 'na' }], String(state))
+  }
+  for (const state of ['-61', '-127', '101', '150']) {
+    assert.deepEqual(roomGlance([metric('a', state)]), [{ id: 'temperature', text: 'Temp unknown', tone: 'na' }], state)
+  }
+  for (const state of [null, 'unavailable', '', 'humid', '0x20', '0b1', 'NaN', '-0.1', '100.1', '255']) {
+    assert.deepEqual(roomGlance([damp('a', state)]), [{ id: 'humidity', text: 'Humidity unknown', tone: 'na' }], String(state))
+  }
+  // Each unit has its own span, and the ends of a span are readings.
+  assert.equal(texts([warm('a', '150')]).temperature, 'Temp 150°F')
+  assert.equal(texts([warm('a', '-76'), warm('b', '212')]).temperature, 'Temp -76–212°F')
+  assert.equal(texts([metric('a', '-60'), metric('b', '100')]).temperature, 'Temp -60–100°C')
+  assert.equal(texts([damp('a', '0'), damp('b', '100')]).humidity, 'Humidity 0–100%')
+  // A sensor of the type in another unit, or none, adds no part: its unit is not guessed.
+  for (const unit of ['', 'K', '°', 'F', 'C', '°f', 'degF', '%', 'lx', 'constructor', '__proto__', 7, true]) {
+    assert.deepEqual(roomGlance([warm('a', '70', { unit_of_measurement: unit }), sensor('temperature', undefined)('b', '70')]), [], String(unit))
+  }
+  for (const unit of ['', '%RH', 'g/m³', '°F', 'percent', 'toString', 0.5]) {
+    assert.deepEqual(roomGlance([damp('a', '45', { unit_of_measurement: unit }), sensor('humidity', undefined)('b', '45')]), [], String(unit))
+  }
+  // Nothing is inferred from a label, a key, a group, a unit alone or another type of entry.
+  assert.deepEqual(roomGlance([entry({ key: 'temperature', label: 'Temperature', group: 'sensors', kind: 'sensor', state: '70', attributes: { unit_of_measurement: '°F' } })]), [])
+  assert.deepEqual(roomGlance([entry({ key: 'humidity', label: 'Humidity', group: 'sensors', kind: 'sensor', state: '45', attributes: { unit_of_measurement: '%' } })]), [])
+  assert.deepEqual(roomGlance([sensor('Temperature', '°F')('a', '70'), sensor('moisture', '%')('b', '45'), sensor('battery', '%')('c', '45')]), [])
+  for (const kind of ['climate', 'weather', 'input_number', 'binary_sensor']) {
+    assert.deepEqual(roomGlance([{ ...warm('a', '70', { current_temperature: 70, temperature: 70 }), kind }, { ...damp('b', '45', { current_humidity: 45, humidity: 45 }), kind }]), [], kind)
+  }
+  // The parts stand after illuminance and before covers, whatever order the entries come in.
+  const room = [damp('h', '45'), entry({ key: 'c', group: 'covers', kind: 'cover', state: 'closed' }), warm('t', '70'), sensor('illuminance', 'lx')('i', '210'), entry({ key: 'l', state: 'on' })]
+  const expected = [
+    { id: 'lights', text: '1 of 1 light on', tone: 'on' },
+    { id: 'illuminance', text: 'Illuminance 210 lx', tone: 'idle' },
+    { id: 'temperature', text: 'Temp 70°F', tone: 'idle' },
+    { id: 'humidity', text: 'Humidity 45%', tone: 'idle' },
+    { id: 'covers', text: '0 of 1 cover open', tone: 'idle' },
+  ]
+  const frozen = JSON.stringify(room)
+  assert.deepEqual(roomGlance(room), expected)
+  assert.deepEqual(roomGlance([...room].reverse()), expected)
+  assert.equal(JSON.stringify(room), frozen)
+  for (const item of roomGlance([...Array.from({ length: 120 }, (_, index) => warm(`t${index}`, index % 2 ? '-75.94' : 'unavailable')), damp('h', '99.94'), damp('g', '0.06')])) {
+    assert.ok(item.text.length <= 32, item.text)
+    assert.doesNotMatch(item.text, /\b(now|live|current|fresh|stale|all clear|ok)\b/i)
+  }
+})
+
 test('the room header gives covers their state and a position only when every open one sent it', () => {
   const cover = (key: string, state: string | null, position?: Entry['attributes'][string]): Entry =>
     entry({ key, group: 'covers', kind: 'cover', state, attributes: position === undefined ? {} : { current_position: position } })
