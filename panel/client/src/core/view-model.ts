@@ -614,7 +614,7 @@ export function describe(entry: Entry, now: number): Reading {
 
 /** One part of a room's header status: what a typed set of its entries reports, in a few words. */
 export interface GlanceItem {
-  id: 'lights' | 'illuminance' | 'covers' | 'media'
+  id: 'lights' | 'illuminance' | 'temperature' | 'humidity' | 'covers' | 'media'
   text: string
   tone: Tone
 }
@@ -632,6 +632,19 @@ function brief(value: AttributeValue | undefined, max = GLANCE_TEXT): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text
 }
 
+type Span = readonly [unit: string, low: number, high: number]
+const NO_SPAN: Span = ['', 0, Infinity]
+/**
+ * The sensor device classes the header sums up, in order, each with its word
+ * and the units it is read in with the span a reading must fall in. A class
+ * with no units listed is read in any unit, from zero up.
+ */
+const GAUGES: readonly (readonly [id: 'illuminance' | 'temperature' | 'humidity', word: string, spans?: readonly Span[]])[] = [
+  ['illuminance', 'Illuminance'],
+  ['temperature', 'Temp', [['°F', -76, 212], ['°C', -60, 100]]],
+  ['humidity', 'Humidity', [['%', 0, 100]]],
+]
+
 function unknownPart(count: number): string | false {
   return count > 0 && `${count} unknown`
 }
@@ -646,11 +659,14 @@ function range(values: readonly number[]): string {
 /**
  * A room's status for its header, from the entries the room already lists.
  * Each part reads one typed set of entries: lights, sensors typed as
- * illuminance, covers and media players, always in that order. An entry is
- * picked by its kind and device class and counted by its explicit state, never
- * by its key, label, group or position. A state that is missing, unavailable or
- * not one of the states named here is counted as unknown and said so, never as
- * off, closed or silent. A room with none of these entries has no parts, and
+ * illuminance, temperature or humidity, covers and media players, always in
+ * that order. An entry is picked by its kind and device class and counted by
+ * its explicit state, never by its key, label, group or position. A
+ * temperature is read only in °F or °C and a humidity only in %: a sensor of
+ * those types in any other unit, or none, adds no part. A state that is
+ * missing, unavailable, out of its plausible span or not one of the states
+ * named here is counted as unknown and said so, never as off, closed or
+ * silent. A room with none of these entries has no parts, and
  * nothing here says whether a value is current: the header notice does.
  */
 export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
@@ -669,22 +685,28 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
     })
   }
 
-  const meters = entries.filter((entry) => entry.kind === 'sensor' && entry.attributes.device_class === 'illuminance')
-  if (meters.length > 0) {
+  for (const [id, word, spans] of GAUGES) {
     const values: number[] = []
     const units = new Set<string>()
-    for (const { state, attributes } of meters) {
+    let unknown = 0
+    for (const { kind, state, attributes } of entries) {
+      const unit = typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : ''
+      const span = spans ? spans.find((known) => known[0] === unit) : NO_SPAN
+      if (kind !== 'sensor' || attributes.device_class !== id || !span) continue
       const value = numeric(state ?? undefined)
-      if (value === null || value < 0) continue
+      if (value === null || value < span[1] || value > span[2]) {
+        unknown++
+        continue
+      }
+      units.add(unit)
       values.push(value)
-      units.add(typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : '')
     }
-    const unknown = meters.length - values.length
+    if (values.length + unknown === 0) continue
     // Readings in different units are counted, not put on one scale.
     const reading = values.length === 0 ? 'unknown' : units.size > 1 ? `${values.length} readings` : withUnit(range(values), brief([...units][0], GLANCE_UNIT))
     items.push({
-      id: 'illuminance',
-      text: [`Illuminance ${reading}`, values.length > 0 && unknownPart(unknown)].filter(Boolean).join(', '),
+      id,
+      text: [`${word} ${reading}`, values.length > 0 && unknownPart(unknown)].filter(Boolean).join(', '),
       tone: values.length === 0 ? 'na' : 'idle',
     })
   }
