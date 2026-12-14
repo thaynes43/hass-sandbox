@@ -504,6 +504,19 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await send('week catalog')
   await text('Evening Tide')
   assert.equal(await id('movie-row').count(), 1)
+  await send('week catalog_full')
+  await text('Test feature number 20')
+  assert.equal(await id('movie-row').count(), 80)
+  for (const slug of ['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon']) {
+    const shelf = id('movie-shelf-' + slug)
+    const last = shelf.getByTestId('movie-row').last()
+    assert.equal(await last.innerText(), 'Test feature number 20')
+    await shelf.locator('.film').last().scrollIntoViewIfNeeded()
+    assert.ok(await shelf.evaluate(el => {
+      const bottom = el.querySelector('.film:last-child').getBoundingClientRect().bottom
+      return el.scrollTop > 0 && bottom <= el.getBoundingClientRect().bottom + 1
+    }))
+  }
   await send('week catalog_empty')
   await id('movie-shelf-coming_soon').getByText('Nothing listed').waitFor()
   await id('movie-shelf-in_theaters').getByText('Not reported').waitFor()

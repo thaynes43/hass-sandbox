@@ -368,6 +368,14 @@ async def main() -> None:
                             else:
                                 records[key]["a"].pop("categories", None)
                                 change = {}
+                        elif cmd == "week" and args[0] == "catalog_full":
+                            key = "sensor.media_dashboard_status"
+                            rows = {
+                                category: [{"title": f"Test feature number {n}", "year": 2000 + n} for n in range(1, 23)]
+                                for category in ("in_theaters", "plex_movies", "plex_shows", "coming_soon")
+                            }
+                            records[key]["a"]["categories"] = rows
+                            change = {"a": {"categories": rows}}
                         elif cmd == "week" and args[0] == "catalog":
                             key = "sensor.media_dashboard_status"
                             rows = {"in_theaters": [{"title": "Evening Tide"}]}

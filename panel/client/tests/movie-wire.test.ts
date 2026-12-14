@@ -13,5 +13,6 @@ test('only known sources, categories and bounded fields become listings', () => 
   assert.equal(parse([row], 'music'), undefined)
   assert.equal(parse([row], 'movies', 'error'), undefined)
   assert.equal(parse([row], 'movies', 'ok', 'image'), undefined)
-  assert.equal(parse(Array(33).fill(row)), undefined)
+  assert.equal(parse(Array(80).fill(row))?.length, 80)
+  assert.equal(parse(Array(81).fill(row)), undefined)
 })

@@ -245,7 +245,7 @@ The display receives no record IDs, artwork, prompts or raw source objects.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional
-year and runtime in minutes. Four known categories provide up to eight visible
+year and runtime in minutes. Four known categories provide up to twenty visible
 titles each. Filtering precedes caching. Hidden records, posters and raw metadata
 stay out of the model. Errors remove all listings.
 
