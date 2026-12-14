@@ -175,7 +175,7 @@ jobs:
           nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
-      - name: Exercise offline room controls against the in-memory gateway
+      - name: Exercise offline controls with the in-memory gateway and timer peer
         timeout-minutes: 1
         run: |
           set -euo pipefail
