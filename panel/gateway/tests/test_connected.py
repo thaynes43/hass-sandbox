@@ -295,6 +295,14 @@ def test_home_timer_names_fail_closed_for_invalid_helper_states(name: Any) -> No
     assert "timer.kitchen_timer_1" not in repr(model) and "sensor.synthetic_private" not in repr(model)
 
 
+def test_timer_name_with_a_decimal_is_preserved() -> None:
+    model = project_view(load_policy(_timer_binding()), "home", {
+        "timer.kitchen_timer_1": "active",
+        "input_text.kitchen_timer_1_name": "Bake 1.5 lb loaf",
+    }, {})
+    assert model["reading_a"]["label"] == model["name_a"]["state"] == "Bake 1.5 lb loaf"
+
+
 def test_module_constants_match_the_contract() -> None:
     assert len(connected.HOME_GROUPS) == 16 and len(connected.ROOM_GROUPS) == 9
     assert len(connected.ATTRIBUTE_KEYS) == 19

@@ -114,7 +114,7 @@ _KITCHEN_TIMER_SLOTS = tuple(
 _KITCHEN_TIMER_NAME_ENTITIES = frozenset(name for _, name, _ in _KITCHEN_TIMER_SLOTS)
 _NAMED_TIMER_STATES = {"timer": frozenset({"active", "paused"}), "input_boolean": frozenset({"on"})}
 _UNNAMED_TIMER = re.compile(r"(?:kitchen )?timer(?:\s+[0-9]+)?", re.IGNORECASE)
-_ENTITY_ID_IN_TEXT = re.compile(r"\b[a-z0-9_]+\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
+_ENTITY_ID_IN_TEXT = re.compile(r"\b[a-z_][a-z0-9_]*\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
 _RINGING_PREFIX = "Ringing · "
 _CLIENT_LABEL_LIMIT = 120  # UTF-16 code units, including the ringing prefix.
 
