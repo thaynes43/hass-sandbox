@@ -69,6 +69,12 @@ session.state.subscribe((state) => {
   seenModel = state.model
   seenViewId = state.viewId
   const next = readView(state.viewId, state.model, entryCache)
+  // The idle clock can trail a newly received heartbeat by almost a minute.
+  // Sample time only when that reading changes, without adding a timer.
+  const heartbeat = next.byGroup.health?.find((entry) => entry.healthHeartbeat)
+  if (heartbeat && heartbeat.state !== view.get().byGroup.health?.find((entry) => entry.healthHeartbeat)?.state) {
+    now.set(Date.now())
+  }
   view.set(next)
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied && detail.get() !== null) detail.set(null)

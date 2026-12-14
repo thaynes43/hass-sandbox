@@ -37,22 +37,34 @@ groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
 `media`, `doors`, `fans`, `scenes`. Only the nineteen allowlisted attribute keys
 with string, finite number or boolean values are kept. An entry that fails a
 check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
-never replaced by a default. The room and detail views keep key order.
+never replaced by a default. Rooms and most details keep key order. The Home calendar
+and its detail put active events first, then other dated readings by start
+time, then undated and unavailable sources. Dates without a time stay on
+their local day. The panel can only order the current readings from each
+calendar. It cannot reconstruct a week of events from those readings.
 
-Three Home cards use `cardOrder` in `src/core/card.ts` to put the primary
+Four Home cards use `cardOrder` in `src/core/card.ts` to put the primary
 readings in the space available. Climate shows thermostats first. Locks
 shows the reported text summary, then lock states. An unavailable summary
 or one that renders as blank follows the locks. Timers shows active
 indicators, then running and paused timers, then the remaining timers.
-Other readings follow in key order. Equal priorities keep their original
-order, and the count includes every entry available in detail.
+The gateway can supply the current name of a running, paused or ringing
+timer. Health gives priority to its heartbeat when it has exactly one
+`input_datetime` reading. Other readings follow in key order. Equal
+priorities keep their original order. The count includes every entry in detail.
 
 `describe` turns an entry into words from its own `state` and `attributes`
 only, plus the local clock for times. `state: null`, `unavailable` and
 `unknown` read "Unavailable" or "Unknown" for every kind, never "Off",
 "Closed" or "Clear". An attribute that was not sent is not shown. A running
 timer counts down from the `finishes_at` the gateway sent; the clock then moves
-once a second, and otherwise once a minute.
+once a second, and otherwise once a minute. A changed heartbeat also
+refreshes the clock. Health reads the helper in the display's local time
+zone, which must match Home Assistant. The first clock update more than
+180 seconds after a heartbeat marks it stale. The detail shows the reported
+time. If the helper leads the display clock by up to five seconds, the
+reading says “Within 5s”. A larger lead or an invalid timestamp gives an
+unknown age.
 
 **Home** is the Everyday layout: a wide area of nine places, a lane that keeps
 its place (Timers, Lunch, Schedule) and a free lane of four. Each of the
