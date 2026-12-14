@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -106,6 +107,16 @@ _ENTITY_ID = re.compile(r"^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$")
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+_KITCHEN_TIMER_SLOTS = tuple(
+    (f"timer.kitchen_timer_{slot}", f"input_text.kitchen_timer_{slot}_name", f"input_boolean.kitchen_timer_{slot}_ringing")
+    for slot in (1, 2, 3)
+)
+_KITCHEN_TIMER_NAME_ENTITIES = frozenset(name for _, name, _ in _KITCHEN_TIMER_SLOTS)
+_NAMED_TIMER_STATES = {"timer": frozenset({"active", "paused"}), "input_boolean": frozenset({"on"})}
+_UNNAMED_TIMER = re.compile(r"(?:kitchen )?timer(?:\s+[0-9]+)?", re.IGNORECASE)
+_ENTITY_ID_IN_TEXT = re.compile(r"\b[a-z0-9_]+\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
+_RINGING_PREFIX = "Ringing · "
+_CLIENT_LABEL_LIMIT = 120  # UTF-16 code units, including the ringing prefix.
 
 
 @dataclass(frozen=True)
@@ -119,15 +130,23 @@ class ConnectedFeature(FeatureSpec):
     selection: str | None = None
     season: str | None = None
     summary_source: bool = False
+    timer_name: str | None = None
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
             return None  # Gate and selection are inputs, never display items.
         state = states.get(self.entity)
+        label = self.label
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
+        elif self.group == "timers" and self.entity in _KITCHEN_TIMER_NAME_ENTITIES and _ENTITY_ID_IN_TEXT.search(state):
+            state = None  # Even the separate name detail must not expose an entity ID.
         if state is not None:
+            if self.timer_name and state in _NAMED_TIMER_STATES[self.kind]:
+                name = _timer_display_name(states.get(self.timer_name))
+                if name is not None:
+                    label = f"{_RINGING_PREFIX}{name}" if self.kind == "input_boolean" else name
             reported = (attributes or {}).get(self.entity, {})
             for key in sorted(self.attributes & ATTRIBUTE_KEYS):
                 if key in reported:
@@ -147,7 +166,7 @@ class ConnectedFeature(FeatureSpec):
                     elif self.group in ("lunch", "schedule"):
                         state = None
                         attrs.clear()
-        return {"label": self.label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
+        return {"label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
 
 
 def _no_project(states: Mapping[str, str]) -> None:
@@ -163,6 +182,27 @@ def _valid_label(label: object) -> bool:
         if unicodedata.category(ch) in ("Cc", "Cs", "Co", "Cn", "Zl", "Zp") or ch in _BIDI_CONTROLS:
             return False
     return True
+
+
+def _timer_display_name(state: str | None) -> str | None:
+    if not isinstance(state, str) or not _valid_label(state) or _ENTITY_ID_IN_TEXT.search(state):
+        return None
+    name = state.strip()
+    if name.casefold() in _NO_STATE or _UNNAMED_TIMER.fullmatch(name):
+        return None
+    if len(name.encode("utf-16-le")) // 2 + len(_RINGING_PREFIX) > _CLIENT_LABEL_LIMIT:
+        return None
+    return name
+
+
+def _timer_names(features: list[ConnectedFeature]) -> dict[str, str]:
+    counts = Counter(feature.entity for feature in features if feature.group == "timers")
+    names: dict[str, str] = {}
+    for timer, name, ringing in _KITCHEN_TIMER_SLOTS:
+        if counts[timer] == counts[name] == counts[ringing] == 1:
+            names[timer] = name
+            names[ringing] = name
+    return names
 
 
 def _feature(view_id: str, item: object) -> ConnectedFeature:
@@ -214,9 +254,12 @@ def load_policy(data: object) -> Policy:
             raise PolicyError("view_items")
         keys: list[str] = []
         declared = [_feature(view_id, item) for item in items]
+        timer_names = _timer_names(declared) if view_id == "home" else {}
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
         for feature in declared:
+            if feature.group == "timers" and feature.entity in timer_names:
+                feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
                 selection = selectors[0] if len(selectors) == 1 and feature.group == "lunch" else None
                 season = seasons[0] if len(seasons) == 1 and feature.group in ("lunch", "schedule") else None

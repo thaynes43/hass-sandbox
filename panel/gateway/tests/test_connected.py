@@ -168,6 +168,133 @@ def test_no_entity_ids_reach_the_model() -> None:
         assert "synthetic_" not in text
 
 
+def _timer_binding() -> dict[str, Any]:
+    data = binding()
+    data["views"]["home"] += [
+        _item("bell_b", "input_boolean.kitchen_timer_2_ringing", "timers", label="Alarm B"),
+        _item("name_c", "input_text.kitchen_timer_3_name", "timers", label="Name C"),
+        _item("reading_a", "timer.kitchen_timer_1", "timers", ["finishes_at"], "Reading A"),
+        _item("name_b", "input_text.kitchen_timer_2_name", "timers", label="Name B"),
+        _item("reading_c", "timer.kitchen_timer_3", "timers", ["remaining"], "Reading C"),
+        _item("bell_a", "input_boolean.kitchen_timer_1_ringing", "timers", label="Alarm A"),
+        _item("reading_b", "timer.kitchen_timer_2", "timers", label="Reading B"),
+        _item("bell_c", "input_boolean.kitchen_timer_3_ringing", "timers", label="Alarm C"),
+        _item("name_a", "input_text.kitchen_timer_1_name", "timers", label="Name A"),
+    ]
+    return data
+
+
+@async_test
+async def test_home_timer_names_follow_their_slots_in_snapshots_and_diffs() -> None:
+    policy = load_policy(_timer_binding())
+    states = {
+        "timer.kitchen_timer_1": "active",
+        "timer.kitchen_timer_2": "idle",
+        "timer.kitchen_timer_3": "paused",
+        "input_boolean.kitchen_timer_1_ringing": "off",
+        "input_boolean.kitchen_timer_2_ringing": "on",
+        "input_boolean.kitchen_timer_3_ringing": "off",
+        "input_text.kitchen_timer_1_name": "  Steep tea  ",
+        "input_text.kitchen_timer_2_name": "Toast",
+        "input_text.kitchen_timer_3_name": "Let dough rest",
+    }
+    async with Harness(states=states, policy=policy) as h:
+        finish = "2027-01-01T00:05:00+00:00"
+        h.ha.attributes = {
+            "timer.kitchen_timer_1": {"finishes_at": finish},
+            "timer.kitchen_timer_3": {"remaining": "0:03:00"},
+        }
+        client = await h.client(view="home")
+        (snap,) = client.drain()
+        model = snap["model"]
+        assert set(model) == set(policy.views["home"].features)
+        assert h.ha.subscriptions[-1] == sorted({*states, TEMP, GHOST})
+        assert model["reading_a"] == {
+            "label": "Steep tea", "group": "timers", "kind": "timer", "state": "active",
+            "attributes": {"finishes_at": finish},
+        }
+        assert model["reading_c"] == {
+            "label": "Let dough rest", "group": "timers", "kind": "timer", "state": "paused",
+            "attributes": {"remaining": "0:03:00"},
+        }
+        assert model["bell_b"] == {
+            "label": "Ringing · Toast", "group": "timers", "kind": "input_boolean", "state": "on", "attributes": {},
+        }
+        assert model["name_a"]["state"] == "  Steep tea  "
+        assert model["reading_b"]["label"] == "Reading B"
+        assert model["bell_a"]["label"] == "Alarm A" and model["bell_c"]["label"] == "Alarm C"
+        assert all(entity not in repr(model) for entity in states)
+
+        h.ha.push_raw_event({"c": {"input_text.kitchen_timer_1_name": {"+": {"s": "Herbal tea"}}}})
+        await h.clock.advance(0)
+        (renamed,) = of_type(client.drain(), "diff")
+        assert set(renamed["changes"]) == {"name_a", "reading_a"}
+        assert renamed["changes"]["reading_a"]["label"] == "Herbal tea"
+
+        h.ha.push_raw_event({"r": ["input_text.kitchen_timer_1_name"]})
+        h.ha.push_raw_event({"c": {"input_boolean.kitchen_timer_2_ringing": {"+": {"s": "off"}}}})
+        await h.clock.advance(0)
+        diffs = of_type(client.drain(), "diff")
+        changes = {key: entry for diff in diffs for key, entry in diff["changes"].items()}
+        assert all(diff["removed"] == [] for diff in diffs)
+        assert changes["reading_a"]["label"] == "Reading A"
+        assert changes["reading_a"]["state"] == "active"
+        assert changes["name_a"]["state"] is None
+        assert changes["bell_b"]["label"] == "Alarm B"
+        assert changes["bell_b"]["state"] == "off"
+
+
+@pytest.mark.parametrize("case", ["absent", "other_group", "other_view", "duplicate_name", "duplicate_timer", "duplicate_ring"])
+def test_home_timer_names_require_one_complete_home_triplet(case: str) -> None:
+    data = _timer_binding()
+    home = data["views"]["home"]
+    name = next(item for item in home if item["id"] == "name_a")
+    if case == "absent":
+        home.remove(name)
+    elif case == "other_group":
+        name["group"] = "notifications"
+    elif case == "other_view":
+        home.remove(name)
+        data["views"]["rooms/shed"].append({**name, "group": "sensors"})
+    else:
+        duplicate_key = {"duplicate_name": "name_a", "duplicate_timer": "reading_a", "duplicate_ring": "bell_a"}[case]
+        duplicate = next(item for item in home if item["id"] == duplicate_key)
+        home.append({**duplicate, "id": "duplicate"})
+    for domain, suffix, key in [("timer", "", "reading"), ("input_text", "_name", "name"), ("input_boolean", "_ringing", "bell")]:
+        home.append(_item(f"{key}_outside_h9", f"{domain}.kitchen_timer_4{suffix}", "timers", label=f"{key} 4"))
+    states = {
+        "timer.kitchen_timer_1": "active",
+        "timer.kitchen_timer_4": "active",
+        "input_text.kitchen_timer_1_name": "Soup",
+        "input_text.kitchen_timer_4_name": "Bake",
+        "input_boolean.kitchen_timer_1_ringing": "on",
+        "input_boolean.kitchen_timer_4_ringing": "on",
+    }
+    model = project_view(load_policy(data), "home", states, {})
+    assert model["reading_a"]["label"] == "Reading A"
+    assert model["bell_a"]["label"] == "Alarm A"
+    assert model["reading_outside_h9"]["label"] == "reading 4"
+    assert model["bell_outside_h9"]["label"] == "bell 4"
+    assert model["bell_a"]["state"] == model["bell_outside_h9"]["state"] == "on"
+
+
+@pytest.mark.parametrize("name", [
+    "", "   ", " unavailable ", "Unknown", "Timer", "Timer 2", "Kitchen timer",
+    "line\nbreak", "🍞\u202ehidden", "<em>unsafe</em>", "https://example.test", "x" * 81,
+    "timer.kitchen_timer_1", "See sensor.synthetic_private", 42,
+])
+def test_home_timer_names_fail_closed_for_invalid_helper_states(name: Any) -> None:
+    policy = load_policy(_timer_binding())
+    model = project_view(policy, "home", {
+        "timer.kitchen_timer_1": "active",
+        "input_boolean.kitchen_timer_1_ringing": "on",
+        "input_text.kitchen_timer_1_name": name,
+    }, {})
+    assert model["reading_a"]["label"] == "Reading A"
+    assert model["bell_a"]["label"] == "Alarm A"
+    assert "timer.kitchen_timer_1" not in repr(model) and "sensor.synthetic_private" not in repr(model)
+
+
 def test_module_constants_match_the_contract() -> None:
     assert len(connected.HOME_GROUPS) == 16 and len(connected.ROOM_GROUPS) == 9
     assert len(connected.ATTRIBUTE_KEYS) == 19
