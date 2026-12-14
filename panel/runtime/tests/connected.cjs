@@ -88,8 +88,7 @@ async function withDisplay(browser, admission, check) {
   }
 }
 
-// R3: measure the subscriptions the real gateway sent upstream. Recorded frames are
-// accepted by the synthetic upstream, so an unfiltered or wrong scope fails here.
+// Measure gateway frames separately from the two deliberate unfiltered probes.
 async function checkScope(send, admission) {
   const { measureScope } = await import('../../tools/budget.mjs')
   const { metrics, failures } = measureScope(await send('scope'))

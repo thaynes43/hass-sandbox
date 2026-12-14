@@ -69,12 +69,13 @@ Both contexts also measure R3 before their final audit. The synthetic upstream
 records every subscription the real gateway sends, and `measureScope` in
 `panel/tools/budget.mjs` checks them. Each must name a nonempty,
 duplicate-free set of entity IDs that is exactly one authorized view. The
-first must be Home. The upstream accepts an unfiltered subscription the way HA
-does, and the test fails if it receives one. The log line `lan Home R3`
-reports the Home subscription size, unlisted entities, frames checked and
+first and final active scope must be Home. Before starting the gateway,
+the fixture sends authenticated requests with missing and empty entity
+filters. Both must be rejected. Any such request from the gateway fails
+the test even if the fixture rejects it. The log line `lan Home R3`
+reports the Home subscription size, unlisted entities, negative probes checked and
 unfiltered frames accepted. These are synthetic bindings, so they are not a
-production Home measurement. R3 is checked alone, not as a full
-integrated-fixture pass.
+production Home measurement. Full performance acceptance remains separate.
 
 Run from the repository root after building the client.
 

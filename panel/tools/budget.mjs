@@ -59,7 +59,7 @@ export function loadViolations(metrics) {
 // R3 is measured from the subscription frames the real gateway sent to the synthetic
 // upstream. Each subscription must name a nonempty, duplicate-free set of entity IDs
 // that is exactly one authorized view, and the first must be the landing view. Frames
-// without an explicit filter count as unfiltered; the fixture accepts them as HA would.
+// without an explicit filter fail even if the upstream rejects them.
 export const scopeEvidence = 'gateway-upstream-frames'
 const scopeGates = gates.filter(([rule]) => rule === 'R3')
 const isEntityList = (ids) => Array.isArray(ids) && ids.length > 0 && ids.every((id) => typeof id === 'string' && id)
@@ -75,11 +75,37 @@ export function measureScope(report) {
   if (report?.evidence !== scopeEvidence) failures.push(`R3 evidence must be ${scopeEvidence}`)
   if (!viewSets.length || viewSets.length !== Object.keys(views).length) failures.push('R3 authorized views are missing or empty')
   if (!Array.isArray(frames) || !frames.length) failures.push('R3 subscription frames are missing')
+  if (report?.landing !== 'home' || !Object.hasOwn(views ?? {}, 'home')) failures.push('R3 requires Home as the landing view')
   if (failures.length) return { metrics, failures }
+
+  const active = report.active
+  const home = new Set(views.home)
+  if (!Array.isArray(active) || active.length !== 1 || !isEntityList(active[0]) ||
+    active[0].length !== home.size || new Set(active[0]).size !== home.size || !active[0].every((id) => home.has(id))) {
+    failures.push('R3 final active scope must be Home alone')
+  }
 
   const listed = new Set(viewSets.flatMap(([, ids]) => [...ids]))
   const unlisted = new Set()
   let unfilteredAccepted = 0
+  const probes = report.probes
+  let checked = 0
+  if (!Array.isArray(probes) || probes.length !== 2) {
+    failures.push('R3 requires both omitted and empty filter probes')
+  } else {
+    for (const [n, probe] of probes.entries()) {
+      const { request, result } = probe ?? {}
+      const expectedFilter = n === 0 ? !Object.hasOwn(request ?? {}, 'entity_ids')
+        : Array.isArray(request?.entity_ids) && request.entity_ids.length === 0
+      if (!expectedFilter || request?.type !== 'subscribe_entities' || request.id !== n + 1 ||
+        result?.type !== 'result' || result.id !== request.id || typeof result.success !== 'boolean') {
+        failures.push('R3 missing or mismatched probe result')
+        continue
+      }
+      checked++
+      if (result.success) unfilteredAccepted++
+    }
+  }
   for (const [n, frame] of frames.entries()) {
     const ids = frame?.entity_ids
     if (frame?.type !== 'subscribe_entities' || !isEntityList(ids)) {
@@ -87,18 +113,19 @@ export function measureScope(report) {
       if (frame?.accepted !== false) unfilteredAccepted += 1
       continue
     }
+    if (frame.accepted !== true) failures.push(`R3 subscription ${n} was not confirmed`)
     for (const id of ids) if (!listed.has(id)) unlisted.add(id)
     const unique = new Set(ids)
     if (unique.size !== ids.length) failures.push(`R3 subscription ${n} repeats an entity`)
     const match = viewSets.filter(([, set]) => set.size === ids.length && unique.size === ids.length && [...unique].every((id) => set.has(id)))
     if (match.length !== 1) failures.push(`R3 subscription ${n} is not exactly one authorized view`)
     if (n === 0) {
-      if (match.length === 1 && match[0][0] === report.landing) metrics.homeEntities = ids.length
+      if (match.length === 1 && match[0][0] === 'home' && frame.accepted === true) metrics.homeEntities = ids.length
       else failures.push(`R3 first subscription is not the ${report.landing} landing view`)
     }
   }
   metrics.unlistedEntities = unlisted.size
-  metrics.unfilteredSubscriptionChecks = frames.length
+  metrics.unfilteredSubscriptionChecks = checked
   metrics.unfilteredSubscriptionsAccepted = unfilteredAccepted
   return { metrics, failures: failures.concat(metricViolations(metrics, scopeGates)) }
 }
