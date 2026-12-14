@@ -252,3 +252,128 @@ def test_activated_browser_uses_read_only_gateway_over_loopback(
     asyncio.run(exercise())
     assert subscriptions == [[ENTITY]]
     assert "call_service" not in sent_types
+
+
+def enable_pairing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_PAIRING_KEY", "09" * 32)
+    monkeypatch.setenv("PANEL_PAIRING_MANAGER", "test-display")
+
+
+def test_pairing_requires_exact_authority_and_key(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_PAIRING_MANAGER", "test-display")
+    with pytest.raises(ConfigError, match="PANEL_PAIRING_KEY"):
+        create_app()
+    monkeypatch.setenv("PANEL_PAIRING_KEY", "short")
+    with pytest.raises(ConfigError, match="signing key"):
+        create_app()
+    enable_pairing(monkeypatch)
+    monkeypatch.setenv("PANEL_PAIRING_MANAGER", "other-display")
+    with pytest.raises(ConfigError, match="manager"):
+        create_app()
+
+
+def test_pairing_replacement_expiry_budget_and_session_lifetime(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from panel_gateway.config import DisplayIdentity
+
+    from panel.runtime import pairing
+
+    now = 1800000000
+    monkeypatch.setattr(pairing, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: now))
+    draws = iter([7, 83, 101, 670967])
+    monkeypatch.setattr(pairing.secrets, "randbelow", lambda n: next(draws))
+    displays = {token_digest(DISPLAY_TOKEN): DisplayIdentity("manager", "everyday")}
+    manager = pairing.Pairing(displays, "manager", "01" * 32)
+    old = manager.invite()
+    assert old == "000007"
+    fresh = manager.invite()
+    assert fresh == "000083" and manager.redeem(old) is None
+    for _ in range(4):
+        assert manager.redeem("111111") is None
+    assert manager.redeem(fresh) is None
+    expired = manager.invite()
+    now += 300
+    assert manager.redeem(expired) is None
+    code = manager.invite()
+    now += 299
+    ticket = manager.redeem(code)
+    assert ticket and not manager.manages(ticket)
+    assert manager.resolve(ticket) is not None
+    assert manager.redeem(code) is None
+    now += pairing.SESSION_SECONDS
+    assert manager.resolve(ticket) is None
+
+
+def test_pairing_admission_and_revocation(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    enable_pairing(monkeypatch)
+    monkeypatch.setattr("panel.runtime.pairing.secrets.randbelow", lambda n: 159)
+    app = create_app()
+    owner = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    wall = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    guest = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    origin = {"Origin": ORIGIN}
+    assert wall.post("/activate", headers=origin, data={"create": "1"}).status_code == 403
+    assert owner.post("/activate", headers=origin, data={"token": DISPLAY_TOKEN}).status_code == 303
+    assert owner.post("/activate", data={"create": "1"}).status_code == 403
+    invite = owner.post("/activate", headers=origin, data={"create": "1"})
+    assert invite.status_code == 200 and invite.headers["cache-control"] == "no-store"
+    assert "000159" in invite.text and DISPLAY_TOKEN not in invite.text
+    assert "000159" not in guest.get("/activate").text
+    assert "000159" not in owner.get("/activate").text
+    assert wall.post("/activate", data={"code": "000159"}).status_code == 403
+    assert wall.post("/activate", headers=origin, data={"code": "000159", "other": "1"}).status_code == 403
+    assert not wall.cookies
+    paired = wall.post("/activate", headers=origin, data={"code": "000159"})
+    assert paired.status_code == 303 and paired.headers["location"] == "/"
+    assert all(flag in paired.headers["set-cookie"] for flag in ("Secure", "HttpOnly", "SameSite=strict"))
+    ticket = wall.cookies["panel_session"]
+    assert ticket.startswith("p1.") and DISPLAY_TOKEN not in ticket
+    assert guest.post("/activate", headers=origin, data={"code": "000159"}).status_code == 403
+    assert wall.post("/activate", headers=origin, data={"create": "1"}).status_code == 403
+    assert wall.get("/").status_code == 200
+    assert owner.post("/activate", headers=origin, data={"create": "1"}).status_code == 200
+    restarted = TestClient(create_app(), base_url=ORIGIN, follow_redirects=False)
+    assert restarted.post("/activate", headers=origin, data={"code": "000159"}).status_code == 403
+    restarted.cookies.set("panel_session", ticket)
+    assert restarted.head("/session").status_code == 204
+    with restarted.websocket_connect(SOCKET, headers=origin):
+        pass
+    restarted.cookies.set("panel_session", ticket[:-1] + ("b" if ticket[-1] == "a" else "a"))
+    assert restarted.head("/session").status_code == 401
+    with pytest.raises(WebSocketDisconnect), restarted.websocket_connect(SOCKET, headers=origin):
+        pass
+    monkeypatch.setenv("PANEL_PAIRING_KEY", "10" * 32)
+    rotated = TestClient(create_app(), base_url=ORIGIN)
+    rotated.cookies.set("panel_session", ticket)
+    assert rotated.head("/session").status_code == 401
+
+
+def test_expiry_closes_an_open_session(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from panel_gateway import gateway
+
+    from panel.runtime.pairing import Pairing
+
+    enable_pairing(monkeypatch)
+    original = Pairing.resolve
+
+    def resolve(self: Pairing, token: str):
+        identity = original(self, token)
+        assert identity is not None and identity.expires_at
+        monkeypatch.setattr(gateway, "time", SimpleNamespace(time=lambda: identity.expires_at))
+        return identity
+
+    monkeypatch.setattr(Pairing, "resolve", resolve)
+    monkeypatch.setattr("panel.runtime.pairing.secrets.randbelow", lambda n: 76)
+    app = create_app()
+    owner = TestClient(app, base_url=ORIGIN)
+    owner.cookies.set("panel_session", DISPLAY_TOKEN)
+    wall = TestClient(app, base_url=ORIGIN, follow_redirects=False)
+    origin = {"Origin": ORIGIN}
+    assert owner.post("/activate", headers=origin, data={"create": "1"}).status_code == 200
+    assert wall.post("/activate", headers=origin, data={"code": "000076"}).status_code == 303
+    with wall.websocket_connect(SOCKET, headers=origin) as ws, pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_json()
+    assert closed.value.code == 4401

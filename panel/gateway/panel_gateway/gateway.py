@@ -8,6 +8,7 @@ import itertools
 import json
 import logging
 import random
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
@@ -234,7 +235,13 @@ class Session:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def _expire(self, deadline: int) -> None:
+        await self.gw.clock.sleep(max(0.0, deadline - time.time()))
+        await self.close(p.CLOSE_UNAUTHENTICATED)
+
     async def run(self) -> None:
+        if self.identity.expires_at is not None:
+            self._spawn(self._expire(self.identity.expires_at))
         reader = asyncio.ensure_future(self._reader())
         done_wait = asyncio.ensure_future(self._done.wait())
         try:
@@ -474,6 +481,8 @@ class Session:
             await self._send(p.result(cmd.request_id, "rejected"))
 
     def _check_command(self, cmd: p.Command) -> tuple[str | None, str]:
+        if not self.profile.actions:
+            return "action_not_allowed", "rejected"
         if not self.gw.first_use(self.identity.display_id, cmd.request_id):
             return "duplicate_request", "rejected"
         if not self._commands.take():

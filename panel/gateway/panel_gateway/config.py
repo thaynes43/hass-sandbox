@@ -43,6 +43,7 @@ def env_token(name: str) -> Callable[[], str]:
 class DisplayIdentity:
     display_id: str
     profile_id: str
+    expires_at: int | None = None
 
 
 @dataclass(frozen=True)

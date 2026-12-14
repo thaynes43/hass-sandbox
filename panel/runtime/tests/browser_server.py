@@ -147,6 +147,8 @@ async def main() -> None:
             os.environ.update(
                 PANEL_BINDINGS_FILE=str(root / "views.json"),
                 PANEL_DISPLAYS_FILE=str(root / "displays.json"),
+                PANEL_PAIRING_KEY=secrets.token_hex(32),
+                PANEL_PAIRING_MANAGER="test-display",
                 PANEL_HA_TOKEN=upstream,
                 PANEL_HA_URL=f"ws://127.0.0.1:{ha.sockets[0].getsockname()[1]}/api/websocket",
                 PANEL_ORIGIN=origin,

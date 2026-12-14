@@ -61,8 +61,31 @@ const { once } = require('node:events')
     }
     await page.goto(origin + '/')
     assert.equal(new URL(page.url()).pathname, '/activate')
-    await page.locator('input[name=token]').fill(activation)
-    await page.locator('button').tap()
+    const manager = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      viewport: { width: 390, height: 844 },
+    })
+    const setup = await manager.newPage()
+    setup.setDefaultTimeout(8500)
+    await setup.goto(origin + '/activate')
+    await setup.locator('details summary').click()
+    await setup.locator('input[name=token]').fill(activation)
+    await setup.locator('form:has(input[name=token]) button').click()
+    await setup.getByTestId('panel-home').waitFor()
+    await setup.goto(origin + '/activate')
+    await setup.locator('button[name=create]').click()
+    const code = (await setup.locator('main').innerText()).match(/\b[0-9]{6}\b/)?.[0]
+    assert.ok(code)
+    assert.ok(!setup.url().includes(code))
+    assert.ok(await setup.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await manager.close()
+    const field = page.locator('input[name=code]')
+    assert.equal(await field.getAttribute('inputmode'), 'numeric')
+    assert.ok(await field.evaluate(el => el.getBoundingClientRect().height >= 44))
+    assert.ok(!(await page.locator('input[name=token]').isVisible()))
+    await field.tap()
+    await page.keyboard.type(code)
+    await page.locator('form:has(input[name=code]) button').tap()
     await home()
     assert.equal(await page.evaluate(() => document.cookie), '')
     assert.match(browser.version(), /^134[.]/)
@@ -139,7 +162,7 @@ const { once } = require('node:events')
     assert.equal(new URL(page.url()).pathname, '/activate')
     assert.equal(await id('panel-home').count(), 0)
     console.log(
-      'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
+      'Connected Panel passed two-browser pairing, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
       browser.version(),
     )
   } finally {

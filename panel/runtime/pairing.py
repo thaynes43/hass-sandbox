@@ -19,8 +19,8 @@ class Pairing:
         if not re.fullmatch("[0-9a-f]{64}", key):
             raise ConfigError("Pairing requires a 32-byte hexadecimal signing key")
         owners = [digest for digest, identity in displays.items() if identity.display_id == manager]
-        if len(owners) != 1 or any(i.display_id.startswith("paired:") for i in displays.values()):
-            raise ConfigError("Pairing requires a provisioned manager and a reserved paired: namespace")
+        if len(owners) != 1:
+            raise ConfigError("Pairing requires a provisioned manager")
         self._manager = owners[0]
         # Removing or rotating the manager also invalidates its delegated sessions.
         self._key = hmac.digest(bytes.fromhex(key), b"panel/display/v1/" + bytes.fromhex(self._manager), "sha256")
@@ -60,4 +60,4 @@ class Pairing:
             return None
         if int(match[2]) <= time.time():
             return None
-        return DisplayIdentity("paired:" + match[1], "everyday")
+        return DisplayIdentity("paired/" + match[1], "everyday", expires_at=int(match[2]))
