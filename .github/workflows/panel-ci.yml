@@ -132,7 +132,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -176,12 +176,23 @@ jobs:
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
       - name: Test the connected production build against a loopback HA protocol server
-        timeout-minutes: 3
+        # R10 adds about 75 s of passive waiting: a 60 s link drop and a 5 s JavaScript pause.
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
-          timeout 150 nice -n 19 node panel/runtime/tests/connected.cjs
-          echo 'Connected LAN browser checks cover R1, R2 and R4. The heap sample does not certify the soak.' >> "$GITHUB_STEP_SUMMARY"
+          log="$RUNNER_TEMP/connected.log"
+          timeout 250 nice -n 19 node panel/runtime/tests/connected.cjs | tee "$log"
+          {
+            echo 'Connected LAN browser checks cover R1, R2, R3, R4 and synthetic R10 in desktop Chromium 134 at 6x CPU throttling.'
+            echo 'R10 faults are simulated on loopback: a Home Assistant restart, a 60 s severed display link and a CDP JavaScript pause with simulated pageshow.'
+            echo 'They are not physical sleep, WiFi loss or hardware evidence. The heap sample does not certify the soak.'
+            echo '```'
+            grep '^LAN Home desktop R1/R2/R4 ' "$log"
+            grep '^lan Home R3 ' "$log"
+            grep '^LAN R10 ' "$log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   panel:
     needs: [changes, client, gateway, fixture]
