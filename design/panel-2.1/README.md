@@ -92,20 +92,45 @@ The OP1043 inventory and linked-view addendum govern names and behavior. The sam
 | H2–3 | Kitchen Sonos transport and Music Assistant destination. Swipe notices on release, step, pause or dismiss one. Rotation and auto-resume belong to the backend. A slow replacement keeps prior artwork. A missing or failed one leaves the notice on an opaque field with all actions usable. |
 | H4–7 | Two garage states with individual Close, Stop, Open and camera in detail. Locks retain aggregate status, the mudroom exception, four individual locks, slider status and the backend's pending/error path. CCTV leads to nine tiles. Climate keeps current and target for both floors, humidity, four modes and four motion readings per zone. |
 | H8–9 | The countdown opens its editor when no slot is active, paused or ringing. Otherwise render up to three ordered rows. +1 extends a snapshot, Cancel needs a second tap within three seconds, and Stop removes only the ringing slot. The one relay owns writes, finish times, expiry and voice behavior. No browser countdown or inferred expiry. |
-| H10–11 | In-season lunch and rotation schedule keep their own space. Lunch switches to tomorrow after noon. Week, month and school selection are panel functions. The configured school list stays upstream. Retain last menus and partial schedule results on failure. |
+| H10–11 | In-season lunch and rotation schedule keep their own space. Lunch shows today until 12:00 America/New_York and tomorrow from then, with its date, in either theme. A published notice replaces the meal rows on a day without a menu. Kitchen voice lookup stays separate. Week, month and school selection are panel functions. The configured school list stays upstream. Retain last menus and partial schedule results on failure. |
 | H12–13 | Vestaboard preview and configuration destination with hold for more-info in the source. Calendar includes per-day weather, seven local days, a target of three events in time order and every remaining event on the third event’s local day. Later days stay in detail. Four was the observed baseline. Date-only entries keep their calendar date. Timed entries use America/New_York, including after UTC midnight. Month and event management remain in detail. |
 | H14–16 | Movies keeps detail, refresh, preference, dismiss and undo. Photos keeps filter, selection, transport and interval controls. Health keeps checker details, recheck, repairs, mutes, history, notes and a 180 s stale heartbeat. |
 | H17 | All twelve subviews appear in deployed order, including Kitchen & Dining. Each opens a local control layout. Shed uses the deployed e-bike. Front Yard retains 19 picture positions. Primary alone includes an area thermostat. |
 
 ## Review the revised screens
 
-Choose **Busy calendar** in the demo menu. The [top](png/calendar-overflow.png) and [bottom](png/calendar-end.png) of the card show Monday and all of Tuesday. Wednesday appears in [Calendar](png/calendar-detail.png). The verifier uses a UTC browser so the New York day boundary is explicit.
+Choose **Busy calendar** in the demo menu. The [top](png/calendar-overflow.png) and [bottom](png/calendar-end.png) of the card show Monday and all of Tuesday. Wednesday appears in [Calendar](png/calendar-detail.png). The verifier uses a UTC browser so the New York day boundary is explicit. It drags the list with touch input to the last Tuesday entry, requires that the drag opened nothing and left the rail alone, then taps that entry to open the week.
 
 | Calendar fixture | Home | Detail |
 | --- | --- | --- |
 | A · One Monday, two Tuesday, one Wednesday | Three events through Tuesday | All four |
 | B · One Monday, three Tuesday, one Wednesday | Four events through Tuesday, including 8:30 pm local on Dec 8 (`2026-12-09T01:30:00Z`) | All five |
 | C · Date only | Dec 9 stays Wednesday | Same local date |
+
+### Lunch day
+
+The lunch card reads one supplied instant, which also sets the header clock and date. Changing the theme preserves the lunch selection. Before 12:00 in New York the card shows that day. From 12:00 it shows the next calendar day. The verifier supplies each instant in a UTC browser and requires the same header, label, rows and notice in both themes.
+
+| Instant in New York | Card label | Card content | Captures |
+| --- | --- | --- | --- |
+| Mon Dec 7, 11:59 am | Today · Dec 7 | Monday's two meals | [day](png/lunch-1159-day.png), [night](png/lunch-1159-night.png) |
+| Mon Dec 7, 12:01 pm | Tomorrow · Dec 8 | Tuesday's two meals | [day](png/lunch-1201-day.png), [night](png/lunch-1201-night.png) |
+| Mon Dec 7, 8:24 pm, already Dec 8 in UTC | Tomorrow · Dec 8 | Tuesday's two meals | [night composition](png/night.png) |
+| Wed Dec 23, 11:59 am | Today · Dec 23 | Published notice, Early release. No meal rows | [day](png/lunch-early-release-day.png), [night](png/lunch-early-release-night.png) |
+| Wed Dec 23, 12:01 pm | Tomorrow · Dec 24 | Published notice, Schools closed. No meal rows | [day](png/lunch-closure-day.png), [night](png/lunch-closure-night.png) |
+
+The check also covers 12:00 exactly, Tue Dec 8 at 11:59, Tue Dec 22 on both sides of noon and Thu Dec 24 at 11:59, without captures.
+
+**Fixture assumptions.**
+
+- Every menu, notice and date here is invented. None is the school calendar or a real menu. The early release fixture assumes the source published a notice and no menu for that day.
+- A day with nothing published reads “Not published”. Rows from another day are never carried over.
+- The next day is the next calendar day. Weekends and multi-day breaks are not modelled.
+- Only the header clock, the header date and the lunch card follow the instant. The calendar, forecast, schedule and notifications keep the Dec 7 week, so the Dec 23 captures are cropped to the card. Notification copy and header weather still follow the theme control.
+- The verifier supplies the instants. No review control selects one. At the default 7:42 am instant the card reads Today in both themes, and the night composition is captured at 8:24 pm.
+- Kitchen voice lunch lookup is a separate path and is not represented.
+
+**Desktop verification.** In both themes the lunch checks passed for all eleven instants. An emulated finger swipe revealed the final Tuesday entry without opening detail or moving the rail. A deliberate tap then opened the full week. The physical wall display still needs a test.
 
 ### Areas in rail order
 
@@ -147,9 +172,9 @@ Music Assistant, CCTV, Vestaboard and Movies point to Wall Display in the source
 | Timer card and subview | Only the chosen snapshot occupies the slot. A timer action updates the slot. Cancel confirmation uses a short UI timeout. A user-requested ringing snapshot synthesizes one C6–E6–G6 cue in Kitchen mode, independent of the selected area. No repeating alarm. A blocked audio device exposes a sound action. |
 | Sheet and review controls | Render the selected state only. The sheet range and switch update in place. Area snapshots reuse the same range, button and switch styles. No hidden destination views, shimmer or animated shadows. |
 
-For reproduction use Node with Playwright and its Chromium browser available locally. From this directory run `nice -n 19 node verify.cjs` or append `--capture` to regenerate all 38 review PNGs. Captures use the host's system fonts. The check uses one offline touch-enabled desktop Chromium tab at 1× with reduced motion and muted output. It checks both themes, bounded controls, every sheet state, the route previews, timer markup and geometry, oscillator starts, blocked audio and notification interactions.
+For reproduction use Node with Playwright and its Chromium browser available locally. From this directory run `nice -n 19 node verify.cjs` or append `--capture` to regenerate all 46 review PNGs. Captures use the host's system fonts. The check uses one offline touch-enabled desktop Chromium tab at 1× with reduced motion and muted output. It checks both themes, bounded controls, every sheet state, the route previews, timer markup and geometry, oscillator starts, blocked audio, notification interactions, the lunch instants and a touch drag on the busy calendar.
 
-**Local evidence only.** Desktop Chromium 155 passed. Both profile fixtures render identical rows for 0–3 timers. The slot stays at (968, 136), lunch at (968, 432) and the rail at (32, 936), including during ringing. Only Kitchen starts notes on Home and on the subview. Paused-only and ringing-only both suppress countdown. Slow art persists while the message advances. Missing and failed art retain text, navigation, pause and dismiss.
+**Local evidence only.** Desktop Chromium 155 passed the full verifier, including the lunch boundary and the calendar swipe. Both profile fixtures render identical rows for 0–3 timers. The slot stays at (968, 136), lunch at (968, 432) and the rail at (32, 936), including during ringing. Only Kitchen starts notes on Home and on the subview. Paused-only and ringing-only both suppress countdown. Slow art persists while the message advances. Missing and failed art retain text, navigation, pause and dismiss.
 
 The area sheets use grid and flex layout, bounded vertical scrolling, state selectors and static SVG. No camera stream, image request or new icon library is needed. The tests also check New York calendar ordering, the final scroll position, all 28 Kitchen controls in three states, yard hit targets, door controls, lock timeout and both thermostats. Independent source review identified the fourth Living Room light and individual shade actions in four areas. The fixtures and assertions now include them.
 

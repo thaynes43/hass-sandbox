@@ -150,7 +150,10 @@ header .chip { background:var(--surface) }
 button.timer { width:100%; justify-content:space-around }
 #lunch { height:315px; overflow-y:auto; display:block; width:100% }
 #lunch .list .row { height:102px }
-#lunch > .line { margin-bottom:14px }
+#lunch > .line { margin-bottom:14px; white-space:nowrap }
+#lunch .banner { height:204px; gap:16px }
+#lunch .banner .badge { background:var(--surface) }
+#lunch .banner h2 { margin:2px 0 4px }
 .badge { width:56px; height:56px; border-radius:18px }
 .schedule { height:157px; justify-content:space-between; gap:12px }
 .climate { height:200px }
@@ -365,6 +368,15 @@ const songs = ['Amber Coast','After the Rain','The Long Way'];
 const zone = {timeZone:'America/New_York'};
 const localDay = new Intl.DateTimeFormat('en-CA',{...zone,year:'numeric',month:'2-digit',day:'2-digit'});
 const localTime = new Intl.DateTimeFormat('en-US',{...zone,hour:'numeric',minute:'2-digit'});
+const localDate = new Intl.DateTimeFormat('en-US',{...zone,weekday:'long',month:'long',day:'numeric'});
+const shortDate = new Intl.DateTimeFormat('en-US',{timeZone:'UTC',month:'short',day:'numeric'});
+// Fictional lunch days by New York date. Text stands for a notice and replaces the meal rows.
+const lunches = {
+  '2026-12-07':['Tomato soup & grilled cheese','Teriyaki rice bowl'],
+  '2026-12-08':['Veggie quesadilla','Baked ziti'],
+  '2026-12-23':'time|Published notice|Early release|No lunch served',
+  '2026-12-24':'calendar|Published notice|Schools closed|Winter recess'
+};
 const week = [
   ['2026-12-07T20:30:00Z','Library pickup'], ['2026-12-08','Recycling'],
   ['2026-12-08T21:00:00Z','Piano lesson'], ['2026-12-09T01:30:00Z','Choir rehearsal'],
@@ -372,7 +384,7 @@ const week = [
 ];
 const initial = {
   requests:{}, targets:[71,69], modes:['Heat','Auto'], lamps:{}, lamp:null, reply:0, wait:{}, events:week,
-  dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
+  now:'2026-12-07T12:42:00Z', dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
   track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
 };
 const m = {...initial};
@@ -381,10 +393,11 @@ const ringing = () => m.timers.some(t=>t.status==='ringing');
 
 function header(title) {
   const forecast = [['Tue','cloud','62°','49°'],['Wed','rain','56°','45°'],['Thu','sun','64°','47°']];
+  const now = new Date(m.now), [weekday,date] = localDate.format(now).split(', ');
   return `<header>
     ${title ? `<h1>${title}</h1>` : `
-      <div class="row"><span class="clock">${m.dark?'8:24':'7:42'}</span>
-        <div><h2>Monday</h2><span class="muted">December 7</span></div></div>
+      <div class="row"><span class="clock">${localTime.format(now).slice(0,-3)}</span>
+        <div><h2>${weekday}</h2><span class="muted">${date}</span></div></div>
       <div class="row forecast">
         <div class="row today">${icon(m.dark?'moon':'sun')}<div><strong>${m.dark?'54':'58'}°</strong><p class="label">${m.dark?'Clear':'Sunny'}</p></div></div>
         ${forecast.map(([day,glyph,hi,lo])=>`<div class="row">${icon(glyph)}<div><p class="label">${day}</p>${hi} <span class="muted">${lo}</span></div></div>`).join('')}
@@ -514,14 +527,21 @@ function timerSlot() {
   }
   return `<div class="timer-list" style="--rows:${m.timers.length}">${m.timers.map(timer).join('')}</div>`;
 }
+// The supplied instant alone picks the lunch day: today until 12:00 in New York, tomorrow from then.
 function schools() {
+  const now = new Date(m.now), day = new Date(localDay.format(now)+'T12:00Z');
+  const next = localTime.format(now).endsWith('PM');
+  day.setUTCDate(day.getUTCDate()+next);
+  const menu = lunches[day.toISOString().slice(0,10)] || 'calendar|No menu|Not published|Nothing to show for this day';
+  const [glyph,label,title,text] = menu.split ? menu.split('|') : [];
   return `<button id="lunch" class="card" data-action="open:School lunch">
-    <div class="line"><h2>School lunch</h2><span class="row label">${m.dark?'Tomorrow':'Today'}${icon('next')}</span></div>
-    <div class="list">
-      ${[['Elementary','Tomato soup & grilled cheese','tint'],['Middle school','Teriyaki rice bowl','lilac']].map(([school,meal,tone])=>`
+    <div class="line"><h2>School lunch</h2><span class="row label">${next?'Tomorrow':'Today'} · ${shortDate.format(day)}${icon('next')}</span></div>
+    ${glyph ? `<div class="banner lilac"><span class="badge">${icon(glyph)}</span>
+      <div><small>${label}</small><h2>${title}</h2><p>${text}</p></div></div>` : `<div class="list">
+      ${[['Elementary','tint'],['Middle school','lilac']].map(([school,tone],i)=>`
         <div class="row"><span class="badge ${tone}">${icon('meal')}</span><div>
-          <small class="muted">${school}</small><p>${meal}</p></div></div>`).join('')}
-    </div></button>
+          <small class="muted">${school}</small><p>${menu[i]}</p></div></div>`).join('')}
+    </div>`}</button>
     <button class="card stack schedule lilac" data-action="open:School schedule">
       <div class="line">${heading('book','School schedule')}${icon('next')}</div>
       <div class="pair"><div><small>Today · Day A</small><p class="label">Art &amp; music</p></div>

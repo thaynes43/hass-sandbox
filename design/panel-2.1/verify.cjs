@@ -109,14 +109,121 @@ async function verify(page) {
   assert.equal((await titles()).length,7);
   await shot('calendar-overflow');
   await fixedRegions();
-  await page.locator('.dates').evaluate(el=>el.scrollTop=el.scrollHeight);
-  assert.ok(await page.locator('.dates').evaluate(el=>el.scrollTop>0 && el.lastChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1));
+  // A finger drag through CDP touch input. Assigning scrollTop would skip the tap and cancel path.
+  const dates = page.locator('.dates');
+  const last = dates.locator('.event').last();
+  const scrollTop = () => dates.evaluate(el=>el.scrollTop);
+  const atEnd = () => dates.evaluate(el=>el.scrollHeight-el.scrollTop<=el.clientHeight+1);
+  // Entirely inside the scroller and topmost at its own centre.
+  const shown = () => last.evaluate(el=>{
+    const row=el.getBoundingClientRect(), box=el.closest('.dates').getBoundingClientRect();
+    return row.top>=box.top-1 && row.bottom<=box.bottom+1 &&
+      el.contains(document.elementFromPoint(row.x+row.width/2,row.y+row.height/2));
+  });
+  const railState = () => page.locator('.rail').evaluate(el=>el.outerHTML+JSON.stringify(el.getBoundingClientRect()));
+  const clicks = () => page.evaluate(()=>window.clicks);
+  const cdp = await page.context().newCDPSession(page);
+  const finger = (type,x,y) => cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+  async function swipeUp() {
+    const {x,y,width,height} = await dates.boundingBox();
+    const at=Math.round(x+width/2), from=Math.round(y+height-24), travel=height-48;
+    await finger('touchStart',at,from);
+    for (let step=1; step<=10; step++) {
+      await finger('touchMove',at,Math.round(from-travel*step/10));
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(150); // Rest before lifting so the release carries no fling.
+    await finger('touchEnd');
+    for (let step=0; step<12; step++) {
+      const before=await scrollTop();
+      await page.waitForTimeout(120);
+      if (before===await scrollTop()) return;
+    }
+    assert.fail('Calendar scroll did not settle after touch release');
+  }
+  await page.evaluate(()=>{ window.clicks=0; addEventListener('click',()=>window.clicks++,true); });
+  const railBefore = await railState();
+  assert.equal(await last.evaluate(el=>el.firstChild.data+'|'+el.lastChild.textContent),'Choir rehearsal|8:30 pm');
+  assert.equal(await last.evaluate(el=>{
+    let day=el;
+    while (!day.matches('.day')) day=day.previousElementSibling;
+    return day.dataset.day;
+  }),'2026-12-08');
+  assert.equal(await scrollTop(),0);
+  assert.equal(await shown(),false,'final Tuesday entry should start below the fold');
+  for (let pass=0; pass<3 && !(await atEnd()); pass++) await swipeUp();
+  assert.ok(await scrollTop()>0,'touch swipe did not scroll the calendar');
+  assert.ok(await atEnd(),'touch swipe did not reach the end');
+  assert.equal(await shown(),true,'final Tuesday entry not revealed');
+  assert.equal(await clicks(),0,'swipe produced a click');
+  assert.equal(await page.evaluate(()=>m.detail),'');
+  assert.equal(await page.locator('.diary').count(),0);
+  assert.equal((await titles()).length,7);
+  assert.equal(await railState(),railBefore);
+  assert.equal(await page.evaluate(()=>scrollX+scrollY+document.querySelector('#lunch').scrollTop),0);
   await page.getByText('Earlier events',{exact:false}).waitFor({timeout:1500});
   await shot('calendar-end');
-  await tap('open:Calendar');
+  await fixedRegions();
+  // A deliberate tap on that same entry opens the full week.
+  const row = await last.boundingBox();
+  await page.touchscreen.tap(row.x+row.width/2,row.y+row.height/2);
+  await page.locator('.diary').waitFor({timeout:1500});
+  assert.equal(await clicks(),1);
+  assert.equal(await page.locator('#wide h1').textContent(),'Calendar');
   assert.equal((await titles()).at(-1),'Soccer practice');
+  const wednesday = page.locator('.diary .day').last();
+  assert.equal(await wednesday.getAttribute('data-day'),'2026-12-09');
+  assert.match(await wednesday.textContent(),/^Wednesday · Dec 9/);
+  assert.equal(await railState(),railBefore);
   await shot('calendar-detail');
   await review('reset');
+
+  // Lunch follows the supplied instant alone. The browser runs in UTC, so New York noon is explicit.
+  const morning = '2026-12-07T12:42:00Z';
+  const setNow = now => page.evaluate(now=>{ m.now=now; draw(); },now);
+  const lunch = page.locator('#lunch');
+  const lunchState = () => page.evaluate(()=>{
+    const text = sel => [...document.querySelectorAll(sel)].map(el=>el.textContent.trim());
+    return {
+      header:text('header .clock,header .clock + div > *'), target:text('#lunch > .line .label')[0],
+      meals:[...document.querySelectorAll('#lunch .list .row')].map(el=>[...el.querySelectorAll('small,p')].map(part=>part.textContent)),
+      notice:text('#lunch .banner small,#lunch .banner h2,#lunch .banner p')
+    };
+  });
+  const monday = [['Elementary','Tomato soup & grilled cheese'],['Middle school','Teriyaki rice bowl']];
+  const tuesday = [['Elementary','Veggie quesadilla'],['Middle school','Baked ziti']];
+  const early = ['Published notice','Early release','No lunch served'];
+  const closed = ['Published notice','Schools closed','Winter recess'];
+  // Instant, header, target, meal rows, notice, capture. 16:59Z and 17:01Z are 11:59 am and 12:01 pm in New York.
+  const lunchCases = [
+    [morning,['7:42','Monday','December 7'],'Today · Dec 7',monday,[]],
+    ['2026-12-07T16:59:00Z',['11:59','Monday','December 7'],'Today · Dec 7',monday,[],'lunch-1159'],
+    ['2026-12-07T17:00:00Z',['12:00','Monday','December 7'],'Tomorrow · Dec 8',tuesday,[]],
+    ['2026-12-07T17:01:00Z',['12:01','Monday','December 7'],'Tomorrow · Dec 8',tuesday,[],'lunch-1201'],
+    ['2026-12-08T01:24:00Z',['8:24','Monday','December 7'],'Tomorrow · Dec 8',tuesday,[]],
+    ['2026-12-08T16:59:00Z',['11:59','Tuesday','December 8'],'Today · Dec 8',tuesday,[]],
+    ['2026-12-22T16:59:00Z',['11:59','Tuesday','December 22'],'Today · Dec 22',[],['No menu','Not published','Nothing to show for this day']],
+    ['2026-12-22T17:01:00Z',['12:01','Tuesday','December 22'],'Tomorrow · Dec 23',[],early],
+    ['2026-12-23T16:59:00Z',['11:59','Wednesday','December 23'],'Today · Dec 23',[],early,'lunch-early-release'],
+    ['2026-12-23T17:01:00Z',['12:01','Wednesday','December 23'],'Tomorrow · Dec 24',[],closed,'lunch-closure'],
+    ['2026-12-24T16:59:00Z',['11:59','Thursday','December 24'],'Today · Dec 24',[],closed]
+  ];
+  for (const [now,header,target,meals,notice,name] of lunchCases) {
+    await setNow(now);
+    for (const theme of ['day','night']) {
+      assert.equal(await page.evaluate(()=>document.body.classList.contains('night')),theme==='night');
+      assert.deepEqual(await lunchState(),{header,target,meals,notice},now+' '+theme);
+      assert.equal(await page.evaluate(()=>m.now),now);
+      await fixedRegions();
+      await inspect('lunch '+now+' '+theme);
+      // Dec 7 cases are whole frames. Later dates crop to the card, since the other cards keep the Dec 7 week.
+      if (name && meals.length) await shot(name+'-'+theme);
+      else if (name && capture) await lunch.screenshot({ path:join(out, name+'-'+theme+'.png') });
+      await key('d');
+    }
+  }
+  await review('reset');
+  assert.equal(await page.evaluate(()=>m.now),morning);
 
   await tap('review');
   await inspect('review');
@@ -206,7 +313,11 @@ async function verify(page) {
   await key('p');
   await key('d');
   await key('r');
+  // 8:24 pm in New York, already Dec 8 in UTC. The instant, not the theme, moves lunch to tomorrow.
+  await setNow('2026-12-08T01:24:00Z');
+  assert.equal((await lunchState()).target,'Tomorrow · Dec 8');
   await shot('night');
+  await setNow(morning);
   await key('d');
   await key('1');
   await tap('add:0');
@@ -346,13 +457,16 @@ async function verify(page) {
     await tap('home');
   }
   assert.deepEqual(issues, []);
-  console.log('Passed calendar A/B/C and overflow, both themes, 6 sheet states, 12 areas, Kitchen controls, Home details, timer parity, muted chime routing, fixed bounds and artwork cases.');
+  console.log('Passed calendar A/B/C, touch swipe and tap on overflow, lunch noon cutoff and notice days in both themes, 6 sheet states, 12 areas, Kitchen controls, Home details, timer parity, muted chime routing, fixed bounds and artwork cases.');
 }
 
 (async () => {
   const html = readFileSync(file,'utf8');
   assert.ok(Buffer.byteLength(html) < 64*1024);
   assert.doesNotMatch(html, /https?:|@import|@font-face|animation:|box-shadow|filter:|fetch\(/);
+  // Dates come from supplied instants, never the wall clock, and lunch never reads the theme.
+  assert.doesNotMatch(html, /Date\.now|new Date\(\)/);
+  assert.doesNotMatch(html.match(/function schools\(\) \{[^]*?\n\}/)[0], /dark|night/);
   if (capture) mkdirSync(out,{recursive:true});
   const browser = await chromium.launch({ args:['--mute-audio'] });
   try {
