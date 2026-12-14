@@ -263,10 +263,10 @@ starts a browser or reads the clock.
 The `panel-guardrails` tests run in `npm test` for OP1140. The R11 check
 starts at the client entry, follows the Home route and registered card through
 the slot boundary, and inspects the shell, fallback and in-place detail
-templates. It checks text and icon markup, internal navigation, stylesheet
-assets, and the grid and overflow declarations that constrain the three Home
-lanes. The R12 check inspects client styles for blur, backdrop filters and
-layout-changing transitions or keyframes. It classifies direct scheduling
+templates. It checks text and icon markup, internal navigation, imports and
+stylesheet assets, and the grid and overflow declarations that constrain the
+three Home lanes. The R12 check inspects client styles for blur, backdrop
+filters and layout-changing transitions or keyframes. It classifies direct scheduling
 calls and checks the live timer defaults. Clock alignment can schedule a
 short wait to the next minute or active countdown boundary. Reconnect backoff
 and version reload deadlines have separate, identified scheduling paths.

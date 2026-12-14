@@ -10,6 +10,8 @@ const HOME = 'src/views/Home.svelte'
 const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
+const ICON = 'src/shell/Icon.svelte'
+const homeTemplates = [HOME, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
@@ -22,7 +24,9 @@ const uncheckedMarkup = new Set(['HtmlTag', 'SvelteElement', 'SvelteComponent', 
 const motionDirectives = new Set(['AnimateDirective', 'TransitionDirective'])
 const schedulers = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'requestIdleCallback'])
 const paintOnly = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'color', 'background-color', 'border-color', 'outline-color', 'fill', 'stroke'])
-const frameLength = /^(?:\d+(?:\.\d+)?(?:px|fr)|minmax\(0,\s*\d+(?:\.\d+)?fr\))(?:\s+(?:\d+(?:\.\d+)?(?:px|fr)|minmax\(0,\s*\d+(?:\.\d+)?fr\)))*$/
+const cssStringsAndComments = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g
+const track = /\d+(?:\.\d+)?(?:px|fr)|minmax\(0,\s*\d+(?:\.\d+)?fr\)/.source
+const frameLength = new RegExp(`^(?:${track})(?:\\s+(?:${track}))*$`)
 
 function compact(text) {
   return text.replace(/\s+/g, '').replaceAll('"', "'")
@@ -56,7 +60,7 @@ function script(source, filename) {
 }
 
 function variable(tree, name) {
-  return tree?.statements.filter(ts.isVariableStatement)
+  return tree?.statements?.filter(ts.isVariableStatement)
     .flatMap((statement) => [...statement.declarationList.declarations])
     .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name)?.initializer
 }
@@ -105,6 +109,27 @@ function readComponents(files) {
   return components
 }
 
+function usesRegistry(tree, file, name) {
+  return tree?.statements.some((statement) => {
+    if (!ts.isImportDeclaration(statement) || !statement.moduleSpecifier.text?.startsWith('.')) return false
+    const bindings = statement.importClause?.namedBindings
+    return path.join(path.dirname(file), statement.moduleSpecifier.text) === REGISTRY &&
+      bindings && ts.isNamedImports(bindings) && bindings.elements.some((binding) =>
+        !binding.isTypeOnly && binding.name.text === name && !binding.propertyName)
+  })
+}
+
+function inspectHomeImports(node, complain) {
+  const staticImport = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+  const dynamicImport = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+  const specifier = staticImport ? node.moduleSpecifier : dynamicImport ? node.arguments[0] : undefined
+  if (specifier && (!ts.isStringLiteralLike(specifier) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(specifier.text) ||
+      /\.(?:avif|css|gif|jpe?g|mp[34]|png|svg|web[mp]|woff2?)(?:[?#]|$)/i.test(specifier.text))) {
+    complain('unsupported external, dynamic or asset import')
+  }
+  ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
+}
+
 function inspectHome(files, components, scripts, report) {
   const complain = (file, message) => report('R11', file, message)
   const visited = new Set()
@@ -113,6 +138,21 @@ function inspectHome(files, components, scripts, report) {
   let entryScripts = 0
   let slotViews = 0
   let appSlots = 0
+
+  const registry = scripts.get(REGISTRY)
+  const ready = variable(registry, 'ready')
+  const resolve = ready && ts.isArrowFunction(ready) && ts.isArrowFunction(ready.body) && ready.body.body
+  if (!resolve || !ts.isCallExpression(resolve) || resolve.expression.getText() !== 'Promise.resolve' ||
+      property(resolve.arguments[0], 'default')?.getText() !== ready.parameters[0]?.name.getText()) {
+    complain(REGISTRY, 'ready must resolve the registered component')
+  }
+  const featureLoader = registry?.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'featureLoader')
+  const lookup = featureLoader?.body?.statements.find(ts.isReturnStatement)?.expression
+  const featureId = featureLoader?.parameters[0]?.name.getText()
+  if (!featureId || !lookup || !ts.isBinaryExpression(lookup) || lookup.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken ||
+      compact(lookup.left.getText()) !== `FEATURE_MODULES[${featureId}]`) {
+    complain(REGISTRY, 'featureLoader must use the registered feature ID')
+  }
 
   function mounted(file, entry, expected) {
     const init = property(variable(scripts.get(file), entry), expected.key)
@@ -129,7 +169,7 @@ function inspectHome(files, components, scripts, report) {
     const load = attr(node, 'load')
     const value = load.length === 1 ? load[0].expression : undefined
     const expression = value && compact(component.source.slice(value.start, value.end))
-    if (file === APP && expression === 'ROUTE_MODULES[$route.kind]') {
+    if (file === APP && expression === 'ROUTE_MODULES[$route.kind]' && usesRegistry(component.scripts[0], file, 'ROUTE_MODULES')) {
       appSlots += 1
       mounted(REGISTRY, 'ROUTE_MODULES', { key: 'home', file: HOME })
     } else if (file === HOME && expression === 'load') {
@@ -139,7 +179,8 @@ function inspectHome(files, components, scripts, report) {
       if (!parent || !classes(parent).includes('place') || !lane) complain(file, 'Home slot has no fixed place and lane')
       else lanes.push(classes(lane).find((name) => ['wide', 'keep', 'free'].includes(name)))
       const loader = variable(component.scripts[0], 'load')
-      if (!loader || compact(loader.getText()) !== "featureLoader('home.group')") {
+      if (!loader || compact(loader.getText()) !== "featureLoader('home.group')" ||
+          !usesRegistry(component.scripts[0], file, 'featureLoader')) {
         complain(file, 'Home slot load must resolve a registered home.group feature')
       } else {
         mounted(REGISTRY, 'FEATURE_MODULES', { key: 'home.group', file: GROUP })
@@ -158,6 +199,7 @@ function inspectHome(files, components, scripts, report) {
     }
     visited.add(file)
     const imports = defaultImports(component.scripts[0], file)
+    for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message))
     walkMarkup(component.ast.fragment, (node, parents) => {
       if (uncheckedMarkup.has(node.type)) complain(file, `unsupported ${node.type}`)
       if (node.type === 'RegularElement') {
@@ -165,9 +207,11 @@ function inspectHome(files, components, scripts, report) {
         const name = node.name.toLowerCase()
         const allowed = file === ENTRY ? entryElements : plainElements
         if (!allowed.has(name)) complain(file, `unsupported <${name}>`)
+        if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
-          if (src.length !== 1 || src[0].data !== '/src/main.ts' ||
+          if (src.length !== 1 || src[0].data !== '/src/main.ts' || attr(node, 'type')[0]?.data !== 'module' ||
+              node.attributes.some((attribute) => !['src', 'type'].includes(attribute.name)) ||
               node.fragment.nodes.some((child) => child.type !== 'Text' || child.data.trim())) {
             complain(file, 'entry script must load only /src/main.ts')
           } else entryScripts += 1
@@ -180,7 +224,7 @@ function inspectHome(files, components, scripts, report) {
           if (!internal) complain(file, 'link leaves the internal panel routes')
         }
       }
-      if (node.type === 'Attribute' && /^(?:style|popover|popovertarget|srcset|poster)$/i.test(node.name)) {
+      if (node.type === 'Attribute' && /^(?:style|popover|popovertarget|aria-modal|http-equiv|srcset|poster)$/i.test(node.name)) {
         complain(file, `unsupported ${node.name} attribute`)
       }
       if (node.type === 'StyleDirective' || node.type === 'SvelteHead') {
@@ -193,10 +237,14 @@ function inspectHome(files, components, scripts, report) {
           if (imported === SLOT) inspectSlot(file, node, parents, component)
         } else if (file === SLOT && node.name === 'View') {
           const source = component.source
-          const loadedView = parents.some((parent) => parent.type === 'IfBlock' &&
+          const readyBranch = parents.findLast((parent) => parent.type === 'IfBlock' &&
             compact(source.slice(parent.test.start, parent.test.end)) === "$status.status==='ready'")
-          const declaration = source.match(/\{@const\s+View\s*=\s*\$status\.module\.default\s*\}/)
-          if (loadedView && declaration) slotViews += 1
+          const declaration = readyBranch?.consequent.nodes.find((sibling) => sibling.type === 'ConstTag')
+          const slot = variable(component.scripts[0], 'slot')
+          const status = variable(component.scripts[0], 'status')
+          if (declaration && parents.includes(readyBranch.consequent) &&
+              compact(source.slice(declaration.start, declaration.end)) === '{@constView=$status.module.default}' &&
+              slot && compact(slot.getText()) === 'createModuleSlot(()=>load(),noteFault)' && status?.getText() === 'slot.state') slotViews += 1
           else complain(file, 'untraced dynamic slot view')
         } else {
           complain(file, `untraced component ${node.name}`)
@@ -214,6 +262,9 @@ function inspectHome(files, components, scripts, report) {
   else visit(app)
   if (entryScripts !== 1 || appSlots !== 1 || slotViews !== 1 || lanes.sort().join() !== 'free,keep,wide') {
     complain(HOME, 'incomplete entry, route or three-lane slot coverage')
+  }
+  for (const template of homeTemplates) {
+    if (!visited.has(template)) complain(template, 'missing reachable template coverage')
   }
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
   if (!mains?.statements.some((statement) => ts.isImportDeclaration(statement) &&
@@ -247,10 +298,11 @@ function inspectStyles(file, root, home, report) {
     declarations += 1
     const prop = declaration.prop.toLowerCase().replace(/^-webkit-/, '')
     const value = declaration.value.toLowerCase()
-    if (home && /\b(?:url|(?:-webkit-)?image-set|image)\s*\(/i.test(value)) {
+    const tokens = value.replace(cssStringsAndComments, '')
+    if (home && /\b(?:url|(?:-webkit-)?image-set|image)\s*\(/i.test(tokens)) {
       report('R11', file, `CSS asset in ${declaration.prop}`)
     }
-    if (prop === 'backdrop-filter' || /\bblur\s*\(/i.test(value)) {
+    if (prop === 'backdrop-filter' || /\bblur\s*\(/i.test(tokens)) {
       report('R12', file, `unsupported ${prop === 'backdrop-filter' ? 'backdrop-filter' : 'blur()'}`)
     }
     if (prop === 'transition' || prop === 'transition-property') {
@@ -311,9 +363,7 @@ function inspectTimers(scripts, components, report) {
         const knownTimeout = callee === 'setTimeout'
         if (knownTimeout && file === RUNTIME && name === 'tick' && callback?.getText() === 'tick') {
           exception(file, 'minute-aligned clock')
-          const step = owner.body?.statements.filter(ts.isVariableStatement)
-            .flatMap((statement) => [...statement.declarationList.declarations])
-            .find((declaration) => declaration.name.getText() === 'step')?.initializer
+          const step = variable(owner.body, 'step')
           if (delayText !== 'step-(time%step)+20' || !step || !ts.isConditionalExpression(step) ||
               step.condition.getText() !== 'everySecond' ||
               !(numeric(step.whenTrue) >= 1000 && numeric(step.whenFalse) >= 60_000)) {
