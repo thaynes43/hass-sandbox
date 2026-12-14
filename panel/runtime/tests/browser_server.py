@@ -14,6 +14,7 @@ from pathlib import Path
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
+from websockets.asyncio.client import connect
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
@@ -30,6 +31,7 @@ async def main() -> None:
     upstream = secrets.token_urlsafe(32)
     commands = []
     subscriptions = []
+    frames = []  # Every subscription request the gateway sent, as received, for R3.
     seen = set()
     clients = set()
     outage = False
@@ -85,23 +87,28 @@ async def main() -> None:
                 if kind == "ping":
                     await send({"type": "pong", "id": mid})
                     continue
-                if kind == "subscribe_entities":
-                    ids = msg["entity_ids"]
-                    matching = [
-                        v
-                        for v, items in views.items()
-                        if sorted(x["entity"] for x in items) == sorted(ids)
-                    ]
-                    assert len(matching) == 1
+                if kind.startswith("subscribe_"):
+                    ids = msg.get("entity_ids")
+                    matching = []
+                    if kind == "subscribe_entities" and isinstance(ids, list) and ids and all(isinstance(i, str) for i in ids):
+                        matching = [
+                            v for v, items in views.items()
+                            if sorted(x["entity"] for x in items) == sorted(ids)
+                        ]
+                    result = {"type": "result", "id": mid, "success": len(matching) == 1}
+                    await send(result)
+                    frames.append({"type": kind, "entity_ids": ids, "accepted": result["success"]})
+                    if not result["success"]:
+                        continue
                     subscriptions.append(matching[0])
                     seen.add(matching[0])
                     active[(ws, mid)] = ids
                 elif kind == "unsubscribe_events":
                     del active[(ws, msg["subscription"])]
+                    await send({"type": "result", "id": mid, "success": True})
                 else:
                     commands.append(kind)
                     raise AssertionError("unexpected upstream message")
-                await send({"type": "result", "id": mid, "success": True})
                 if kind == "subscribe_entities":
                     await send(
                         {
@@ -160,6 +167,19 @@ async def main() -> None:
                 PANEL_ORIGIN=origin,
                 PANEL_DIST_DIR=str(Path("panel/client/dist").resolve()),
             )
+            # Run the negative controls before the gateway connects, using the
+            # same authenticated loopback endpoint and subscription handler.
+            probes = []
+            async with asyncio.timeout(5), connect(os.environ["PANEL_HA_URL"]) as probe:
+                assert json.loads(await probe.recv())["type"] == "auth_required"
+                await probe.send(json.dumps({"type": "auth", "access_token": upstream}))
+                assert json.loads(await probe.recv())["type"] == "auth_ok"
+                for mid, fields in enumerate(({}, {"entity_ids": []}), start=1):
+                    request = {"type": "subscribe_entities", "id": mid, **fields}
+                    await probe.send(json.dumps(request))
+                    probes.append({"request": request, "result": json.loads(await probe.recv())})
+            assert len(frames) == len(probes)
+            frames.clear()  # Only the two probes have run so far.
             app = create_app()
 
             async def simulated_ingress(scope, receive, send):
@@ -229,6 +249,17 @@ async def main() -> None:
                                         }
                                     )
                                 )
+                    if cmd == "scope":
+                        evidence = {
+                            "evidence": "gateway-upstream-frames",
+                            "landing": "home",
+                            "probes": probes,
+                            "active": list(active.values()),
+                            "views": {v: [x["entity"] for x in items] for v, items in views.items()},
+                            "frames": frames,
+                        }
+                        print(json.dumps(evidence), flush=True)
+                        continue
                     print(
                         json.dumps(
                             {

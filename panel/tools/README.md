@@ -16,7 +16,11 @@ The tests start the mock on an ephemeral IPv4 loopback port and run a short
 synthetic protocol and fault sequence. The budget tests use deliberately
 constructed reports and cross each threshold in turn. They also reject
 missing, nonnumeric and nonfinite metrics, an unmeasured scaffold, and the
-wrong browser or throttle. These checks yield no browser measurements.
+wrong browser or throttle. The R3 scope tests give `measureScope` recorded
+subscription frames. They reject absent, empty or mislabelled evidence,
+unfiltered frames, unlisted entities, extra, missing and duplicate entities,
+a landing view other than Home, and a Home scope over 150 entities. These
+checks yield no browser measurements.
 
 ## Home Assistant fixture wire behavior
 
