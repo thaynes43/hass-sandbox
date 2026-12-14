@@ -270,3 +270,22 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
     assert.doesNotMatch(text, /tests\/|mountShades|createShades/, `${entry.name} does not reach into the tests`)
   }
 })
+
+test('an old failure is cleared by a new observation of that shade', () => {
+  const { shades, diff, result, see } = rig()
+  shades.press('two-open')
+  result('r3', 'error')
+  assert.equal(see('two')[0], 'fault')
+  diff(1, { two: { state: 'opening' } })
+  diff(2, { two: { state: 'open' } })
+  assert.deepEqual(see('two'), ['ready', 'Open', '', 'two-close'])
+})
+
+test('leaving the shade view hides pending feedback without abandoning a command', () => {
+  const { session, shades, commands, see } = rig()
+  shades.press('one-close')
+  session.setView('home')
+  assert.deepEqual(see('one'), ['missing', 'Unavailable', '', ''])
+  assert.deepEqual(read(session.state).pendingActions, ['one.set'])
+  assert.equal(commands().length, 1)
+})

@@ -287,6 +287,7 @@ async function exerciseShades(page, state, exchange) {
     assert.equal(await button(key + (next === 'open' ? '-close' : '-open')).isDisabled(), true)
     await button(key + '-' + next).tap()
     await status(key, 'pending')
+    for (const op of ['open', 'close']) assert.equal(await button(key + '-' + op).isDisabled(), true)
     assert.deepEqual((await state()).pendingActions, [key + '.set'])
     assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
     assert.deepEqual((await state()).model, before)
@@ -294,9 +295,16 @@ async function exerciseShades(page, state, exchange) {
     const after = (await state()).model
     assert.equal(after[key].state, next === 'open' ? 'open' : 'closed')
     assert.deepEqual(after[other], before[other])
+    await status(key, 'ready')
+    assert.equal(await button(key + '-status').getAttribute('data-state'), after[key].state)
+    assert.ok((await button(key + '-status').innerText()).toLowerCase().includes(after[key].state))
+    assert.equal(await button(key + '-' + next).isDisabled(), true)
   }
   assert.deepEqual(await exchange('shade_moving'), { calls, results: [] })
-  for (const id of ['one-open', 'one-close']) {
+  await status('kitchen', 'moving')
+  await status('one', 'moving')
+  assert.equal(await button('two-close').isEnabled(), true)
+  for (const id of ['one-open', 'one-close', 'kitchen-tilt', 'kitchen-open', 'kitchen-close']) {
     assert.equal(await button(id).isDisabled(), true)
     await button(id).evaluate(el => el.click())
   }

@@ -159,10 +159,11 @@ const isPending = (state: SessionState, unit: Unit): boolean =>
 function observe(memory: Memory, state: SessionState, unit: Unit): Memory {
   const feedback = state.feedback
   const feedbackId = feedback ? feedback.id : memory.feedbackId
+  if (state.requestedViewId !== SHADES_VIEW_ID) return { ...IDLE, feedbackId }
   if (isPending(state, unit)) return { ...memory, inFlight: true, outcome: null, feedbackId }
   const reading = readShade(state, unit)
   let { outcome, last } = memory
-  if (outcome === 'unconfirmed' && reading !== memory.before) outcome = null
+  if (outcome && reading !== memory.before && (reading !== null || state.controlsEnabled)) outcome = null
   const sent = memory.inFlight ? memory.sent : null
   if (sent) {
     const fresh = feedback !== null && feedback.id !== memory.feedbackId
@@ -174,7 +175,7 @@ function observe(memory: Memory, state: SessionState, unit: Unit): Memory {
     else outcome = sent.target === null && reading === memory.before ? 'unconfirmed' : null
     last = sent.id
   }
-  return { inFlight: false, sent: null, before: memory.before, outcome, last, feedbackId }
+  return { inFlight: false, sent: null, before: sent ? reading ?? memory.before : memory.before, outcome, last, feedbackId }
 }
 
 function viewOf(state: SessionState, memory: Memory, unit: Unit, capabilities: readonly string[]): ShadeView {
@@ -182,6 +183,7 @@ function viewOf(state: SessionState, memory: Memory, unit: Unit, capabilities: r
   const base: ShadeView = { ...BLANK, reading, value: reading ? READING_LABELS[reading] : 'Unavailable' }
   const granted = buttonsOf(unit).filter((button) => isGranted(button.actionId, capabilities))
   if (granted.length === 0 || state.denied) return { ...base, status: 'denied', note: 'Not enabled here' }
+  if (state.requestedViewId !== SHADES_VIEW_ID || state.viewId !== SHADES_VIEW_ID) return BLANK
   if (isPending(state, unit)) {
     return { ...base, status: 'pending', note: memory.sent ? `${memory.sent.label} sent` : 'Working', action: memory.sent?.id ?? null }
   }

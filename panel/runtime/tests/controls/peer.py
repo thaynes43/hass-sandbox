@@ -49,6 +49,9 @@ async def main():
                         assert context
                         state = OBSERVED[call["service"]]
                         harness.ha.set_state(call["target"]["entity_id"], state, context)
+                    elif suite == "shades":
+                        assert context
+                        harness.ha.set_state(call["target"]["entity_id"], "2031-01-01T00:01:00+00:00", context)
                     context = None
                 elif frame == "other_speaker":
                     assert expected and expected[2] == "media_player.synthetic_den"
@@ -60,7 +63,8 @@ async def main():
                     )
                     harness.ha.set_state("media_player.synthetic_den", "playing", "other-actor")
                 elif frame == "shade_moving":
-                    harness.ha.set_state("cover.synthetic_one", "closing")
+                    harness.ha.set_state("cover.synthetic_one", "opening")
+                    harness.ha.set_state("cover.synthetic_kitchen", "opening")
                 elif frame == "moving":
                     harness.ha.set_state("cover.synthetic_garage", "opening")
                 elif frame == "jammed":
