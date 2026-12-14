@@ -197,7 +197,7 @@ export function measureBurst(burst, window = {}) {
   const failures = []
   const { base, count: changes, sent, deliveries, startAt, firstSentAt, lastSentAt, endAt, convergedAt } = burst ?? {}
   if (!Number.isSafeInteger(base) || !Number.isSafeInteger(changes) || changes < soakPlan.burstRate ||
-    sent !== changes || !Number.isSafeInteger(deliveries) || deliveries < changes) {
+    sent !== changes || deliveries !== changes) {
     return ['burst did not send every unique change through the upstream subscription']
   }
   if (!ordered(window.from ?? startAt, startAt, firstSentAt, lastSentAt, endAt, convergedAt, window.to ?? convergedAt)) {

@@ -1,0 +1,164 @@
+// OP1027 R9: a two-hour soak of the real built client and gateway on the LAN
+// loopback harness, in desktop Chromium 134 at 6x CPU throttling. It waits
+// passively between evenly spaced post-GC heap samples and runs 50 changes/s
+// bursts through the synthetic upstream while Home is shown.
+//
+//   node panel/runtime/tests/soak.cjs soak         hosted Panel soak workflow only
+//   node panel/runtime/tests/soak.cjs burst-smoke  one short burst, non-certifying
+//
+// Output is aggregate metrics and failure reasons only: no page text, logs or screenshots.
+const { withDisplay } = require('./connected.cjs')
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const { setTimeout: delay } = require('node:timers/promises')
+
+const now = () => Number(process.hrtime.bigint()) / 1e6 // CLOCK_MONOTONIC, shared with the server.
+const mode = process.argv[2]
+
+// The reading text is the only digits-and-unit text of an element in the weather
+// card. Installed by evaluate, so the page needs no eval under its CSP.
+function installReader(marker) {
+  window.__soakMarker = marker
+  window.__readWeather = () => {
+    const card = document.querySelector('[data-testid="group-weather"]')
+    for (const el of card ? card.querySelectorAll('*') : []) {
+      const m = /^(-?\d+)°C$/.exec(el.textContent.trim())
+      if (m) return m[1]
+    }
+    return null
+  }
+}
+const readWeather = () => window.__readWeather()
+
+async function soak(plan, display, { burstOnly }) {
+  const { page, cdp, id, home, send, origin, faults } = display
+  let reloads = 0
+  let crashes = 0
+  page.on('crash', () => crashes++)
+  const response = await page.goto(origin + '/')
+  assert.equal(response.status(), 200)
+  await home()
+  page.on('domcontentloaded', () => reloads++)
+  const marker = `r9-${process.hrtime.bigint()}`
+  await page.evaluate(installReader, marker)
+  const onHome = async () => (await id('panel-home').isVisible()) && (await id('group-weather').isVisible())
+  const sameDocument = async () => {
+    if ((await page.evaluate(() => window.__soakMarker).catch(() => null)) !== marker) reloads++
+  }
+
+  const sample = async () => {
+    await sameDocument()
+    await cdp.send('HeapProfiler.collectGarbage')
+    const { usedSize } = await cdp.send('Runtime.getHeapUsage')
+    return { at: now(), heapBytes: Math.round(usedSize), gc: true, onHome: await onHome() }
+  }
+
+  const burst = async (k, changes) => {
+    await sameDocument()
+    const ready = await onHome()
+    const before = await page.evaluate(readWeather)
+    const base = (k + 1) * 100_000
+    await page.evaluate(() => {
+      const seen = (window.__burstSeen = [])
+      const record = () => {
+        const value = window.__readWeather()
+        if (value !== null && value !== seen.at(-1)) seen.push(value)
+      }
+      window.__burstObserver = new MutationObserver(record)
+      window.__burstObserver.observe(document.body, { subtree: true, childList: true, characterData: true })
+      record()
+    })
+    const sent = await send(`burst ${changes} ${plan.burstRate} ${base}`)
+    const last = String(base + changes - 1)
+    let convergedAt = NaN
+    try {
+      await page
+        .getByTestId('group-weather')
+        .getByText(`${last}°C`, { exact: true })
+        .waitFor({ timeout: 10_000 })
+      convergedAt = now()
+    } catch {} // Recorded as not converged; the validator fails it.
+    const observed = await page.evaluate(() => {
+      window.__burstObserver.disconnect()
+      return window.__burstSeen
+    })
+    const final = await page.evaluate(readWeather)
+    return { ...sent, base, count: changes, before, observed, final, convergedAt, onHome: ready && (await onHome()) }
+  }
+
+  const report = {
+    evidence: 'loopback-r9-soak',
+    clock: 'CLOCK_MONOTONIC',
+    chromiumMajor: Number(page.context().browser().version().split('.')[0]),
+    cpuThrottle: 6,
+    samples: [],
+    bursts: [],
+  }
+  const until = (t) => delay(Math.max(0, t - now())) // Passive: nothing runs in the test.
+  report.startedAt = now()
+  report.wallStartedAt = Date.now()
+  if (burstOnly) {
+    report.bursts.push(await burst(0, plan.burstRate * 2))
+  } else {
+    const warmupEndAt = report.startedAt + plan.warmupMs
+    const step = (plan.durationMs - plan.warmupMs) / (plan.samples - 1)
+    await until(report.startedAt + plan.warmupMs / 2)
+    report.bursts.push(await burst(0, plan.burstChanges))
+    for (let i = 0; i < plan.samples; i++) {
+      await until(warmupEndAt + i * step)
+      report.samples.push(await sample())
+      if (i === plan.samples - 1) break
+      await until(warmupEndAt + (i + 0.5) * step)
+      report.bursts.push(await burst(i + 1, plan.burstChanges))
+    }
+    report.warmupEndAt = warmupEndAt
+  }
+  await sameDocument()
+  report.endedAt = now()
+  report.wallEndedAt = Date.now()
+  report.reloads = reloads
+  report.crashes = crashes
+  report.pageErrors = faults.length
+  const stats = await send('audit')
+  report.scopes = stats.scopes
+  report.commands = stats.commands
+  return report
+}
+
+;(async () => {
+  if (mode !== 'soak' && mode !== 'burst-smoke') throw new Error('usage: soak.cjs soak|burst-smoke')
+  if (mode === 'soak' && process.env.GITHUB_ACTIONS !== 'true') {
+    throw new Error('The R9 soak runs only in the hosted Panel soak workflow. Use burst-smoke locally.')
+  }
+  const { measureSoak, measureBurst, soakPlan } = await import('../../tools/budget.mjs')
+  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
+  let report
+  try {
+    assert.match(browser.version(), /^134[.]/)
+    await withDisplay(browser, 'lan', async (display) => {
+      report = await soak(soakPlan, display, { burstOnly: mode === 'burst-smoke' })
+    })
+  } finally {
+    await browser.close()
+  }
+  const scoped = report.scopes === 1 && report.commands === 0
+  if (mode === 'burst-smoke') {
+    const [b] = report.bursts
+    const failures = measureBurst(b)
+    if (!scoped) failures.push('Home was not the only scope or a command was sent')
+    console.log('NON-CERTIFYING R9 burst smoke', JSON.stringify({
+      changes: b.count, observed: b.observed.length, convergenceMs: b.convergedAt - b.lastSentAt, failures,
+    }))
+    process.exitCode = Number(failures.length > 0)
+    return
+  }
+  const { metrics, failures } = measureSoak(report)
+  if (!scoped) failures.push('R9 Home was not the only scope or a command was sent')
+  console.log('LAN R9', JSON.stringify(metrics))
+  for (const failure of failures) console.log('LAN R9 failure:', failure)
+  assert.deepEqual(failures, [])
+  console.log('LAN R9 PASS')
+})().catch((e) => {
+  console.error(e.stack)
+  process.exitCode = 1
+})

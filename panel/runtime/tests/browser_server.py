@@ -280,6 +280,36 @@ async def main() -> None:
                         during = sum(down_at <= t <= up_at for t in admitted)
                         print(json.dumps({"upAt": up_at, "refused": refused, "admitted": during}), flush=True)
                         continue
+                    if cmd == "burst":
+                        # R9: send unique, increasing readings for the Home weather
+                        # entity on an absolute schedule through the real upstream.
+                        changes, rate, base = (int(a) for a in args)
+                        assert not outage and changes > 0 and 0 < rate <= 100
+                        start_at = mono_ms()
+                        sent_at = []
+                        deliveries = 0
+                        for n in range(changes):
+                            await asyncio.sleep(max(0.0, (start_at + n * 1000 / rate - mono_ms()) / 1000))
+                            value = str(base + n)
+                            records[weather]["s"] = value
+                            event = {"c": {weather: {"+": {"s": value}}}}
+                            reached = 0
+                            for (ws, mid), ids in list(active.items()):
+                                if weather in ids:
+                                    await ws.send(json.dumps({"type": "event", "id": mid, "event": event}))
+                                    reached += 1
+                            deliveries += reached > 0  # Changes that reached the gateway's subscription.
+                            sent_at.append(mono_ms())
+                        burst = {
+                            "startAt": start_at,
+                            "firstSentAt": sent_at[0],
+                            "lastSentAt": sent_at[-1],
+                            "endAt": mono_ms(),
+                            "sent": len(sent_at),
+                            "deliveries": deliveries,
+                        }
+                        print(json.dumps(burst), flush=True)
+                        continue
                     if cmd == "unlist":
                         assert lan
                         forwarded = LAN_UNLISTED
