@@ -148,7 +148,7 @@ jobs:
           nice -n 19 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
           report="$RUNNER_TEMP/panel-fixture-unit.tap"
           nice -n 19 node --test --test-concurrency=1 --test-reporter=tap \
-            panel/tools/{mock-ha,budget}.test.mjs | tee "$report"
+            panel/tools/{mock-ha,budget,first-tap}.test.mjs | tee "$report"
           grep -Fxq '# skipped 0' "$report"
           grep -Fxq '# todo 0' "$report"
       - name: Exercise the display trial and diagnostic page in Chromium 134
@@ -193,6 +193,19 @@ jobs:
             grep '^LAN R10 ' "$log"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure the first usable tap on LAN Home in Chromium 134
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          status=0
+          report=$(timeout 35 nice -n 19 node panel/runtime/tests/first-tap.cjs 2>/dev/null) || status=$?
+          printf '%s\n' "$report"
+          if [[ "$status" -ne 0 ]]; then
+            echo "::error::R8 first-tap check exited with status $status"
+            exit 1
+          fi
+          grep '^LAN R8 {' <<< "$report" >> "$GITHUB_STEP_SUMMARY"
 
   panel:
     needs: [changes, client, gateway, fixture]
