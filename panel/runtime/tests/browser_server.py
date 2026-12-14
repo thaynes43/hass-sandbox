@@ -360,6 +360,12 @@ async def main() -> None:
                             record["s"] = "NOW"
                             record["a"]["active_countdown"] = record["a"]["countdowns"][2]
                             change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] == "catalog":
+                            key = "sensor.media_dashboard_status"
+                            rows = {"in_theaters": [{"title": "Evening Tide"}]}
+                            records[key]["a"]["categories"] = rows
+                            records[key]["s"] = "partial"
+                            change = {"s": "partial", "a": {"categories": rows}}
                         elif cmd == "week" and args[0] in ("rotate", "remove", "return"):
                             key = "sensor.test_notices"
                             if args[0] == "rotate":
@@ -377,6 +383,7 @@ async def main() -> None:
                                 "hide": ("input_text.test_selection", "[]"),
                                 "summer": ("binary_sensor.test_season", "off"),
                                 "arrived": ("cover.test_left", "open"),
+                                "film_error": ("sensor.media_dashboard_status", "error"),
                                 "lock_lost": ("lock.test_lock_3", "unavailable"),
                                 "lock_back": ("lock.test_lock_3", "locked"),
                                 "zone_unknown": ("climate.test_zone_1", "unknown"),
