@@ -11,7 +11,7 @@ def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
     replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown",
-                "garage", "locks", "climate", "movies"}
+                "garage", "locks", "climate", "movies", "music"}
     home[:] = [item for item in home if item["group"] not in replaced]
 
     def add(key, entity, group, state, attrs, fields=()):
@@ -21,6 +21,9 @@ def install_week(views, records):
         })
 
     add("outside", "weather.test_outside", "weather", "cloudy", {"temperature": 53}, ("temperature",))
+    add("speaker", "media_player.test_speaker", "music", "playing", {
+        "media_title": "Paper Sails", "media_artist": "Test Artist", "volume_level": 0.25,
+    }, ("media_title", "media_artist", "volume_level"))
     add("catalog", "sensor.media_dashboard_status", "movies", "ok", {
         "categories": {
             "in_theaters": [{"title": "Paper Birds", "year": 2026, "runtime_min": 94, "poster": "NeverShow"}],

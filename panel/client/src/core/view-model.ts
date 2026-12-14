@@ -179,7 +179,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     }
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
-  if (state === null && raw.unknown === true && ['climate', 'garage', 'locks'].includes(group)) {
+  if (state === null && raw.unknown === true && (kind === 'media_player' || ['climate', 'garage', 'locks'].includes(group))) {
     return { ...entry, state: 'unknown', attributes: {} }
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined

@@ -376,6 +376,11 @@ async def main() -> None:
                             }
                             records[key]["a"]["categories"] = rows
                             change = {"a": {"categories": rows}}
+                        elif cmd == "week" and args[0] == "next_track":
+                            key = "media_player.test_speaker"
+                            update = {"media_title": "Silver Clouds", "volume_level": 0}
+                            records[key]["a"].update(update)
+                            change = {"a": update}
                         elif cmd == "week" and args[0] == "catalog":
                             key = "sensor.media_dashboard_status"
                             rows = {"in_theaters": [{"title": "Evening Tide"}]}
@@ -401,6 +406,10 @@ async def main() -> None:
                                 "arrived": ("cover.test_left", "open"),
                                 "film_back": ("sensor.media_dashboard_status", "ok"),
                                 "film_error": ("sensor.media_dashboard_status", "error"),
+                                "player_pause": ("media_player.test_speaker", "paused"),
+                                "player_idle": ("media_player.test_speaker", "idle"),
+                                "player_unknown": ("media_player.test_speaker", "unknown"),
+                                "player_lost": ("media_player.test_speaker", "unavailable"),
                                 "lock_lost": ("lock.test_lock_3", "unavailable"),
                                 "lock_back": ("lock.test_lock_3", "locked"),
                                 "zone_unknown": ("climate.test_zone_1", "unknown"),
