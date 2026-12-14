@@ -742,10 +742,16 @@ test('the room header reads illuminance only from a sensor typed as illuminance'
   assert.deepEqual(roomGlance([entry({ key: 'a', label: 'Illuminance', kind: 'input_number', state: '50', attributes: { device_class: 'illuminance' } })]), [])
 })
 
-test('the room header reads temperature and humidity only from sensors typed and united as such', () => {
+test('the room header reads temperature and humidity only from sensors with a matching class and unit', () => {
   const sensor = (deviceClass: string, unit: string | undefined) => (key: string, state: string | null, attributes: Entry['attributes'] = {}): Entry =>
     entry({ key, group: 'sensors', kind: 'sensor', state, attributes: { device_class: deviceClass, ...(unit === undefined ? {} : { unit_of_measurement: unit }), ...attributes } })
   const warm = sensor('temperature', '°F')
+  // The connected gateway strips all attributes on loss. Keep the row, never guess its type.
+  const absent = readView('rooms/kitchen-dining', {
+    item_001: { label: 'Temperature', kind: 'sensor', group: 'sensors', state: null, attributes: {} },
+  })
+  assert.equal(absent.entries.length, 1)
+  assert.deepEqual(roomGlance(absent.entries), [])
   const metric = sensor('temperature', '°C')
   const damp = sensor('humidity', '%')
   assert.deepEqual(roomGlance([warm('a', '70.46')]), [{ id: 'temperature', text: 'Temp 70.5°F', tone: 'idle' }])
@@ -759,13 +765,13 @@ test('the room header reads temperature and humidity only from sensors typed and
   assert.equal(texts([warm('a', '70'), metric('b', '21')]).temperature, 'Temp 2 readings')
   assert.equal(texts([warm('a', '70'), metric('b', '21'), metric('c', 'unknown')]).temperature, 'Temp 2 readings, 1 unknown')
   // A value that is not a plain reading, or is outside what its unit can plausibly be, is unknown, never zero.
-  for (const state of [null, 'unknown', 'unavailable', '', 'warm', 'NaN', 'Infinity', '-Infinity', '-77', '213', '1e9']) {
+  for (const state of [null, 'unknown', 'unavailable', '', 'warm', '0x20', '0b1', '0O33', 'NaN', 'Infinity', '-Infinity', '-77', '213', '1e9']) {
     assert.deepEqual(roomGlance([warm('a', state)]), [{ id: 'temperature', text: 'Temp unknown', tone: 'na' }], String(state))
   }
   for (const state of ['-61', '-127', '101', '150']) {
     assert.deepEqual(roomGlance([metric('a', state)]), [{ id: 'temperature', text: 'Temp unknown', tone: 'na' }], state)
   }
-  for (const state of [null, 'unavailable', '', 'humid', 'NaN', '-0.1', '100.1', '255']) {
+  for (const state of [null, 'unavailable', '', 'humid', '0x20', '0b1', 'NaN', '-0.1', '100.1', '255']) {
     assert.deepEqual(roomGlance([damp('a', state)]), [{ id: 'humidity', text: 'Humidity unknown', tone: 'na' }], String(state))
   }
   // Each unit has its own span, and the ends of a span are readings.

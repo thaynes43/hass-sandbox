@@ -662,6 +662,8 @@ function range(values: readonly number[]): string {
  * illuminance, temperature or humidity, covers and media players, always in
  * that order. An entry is picked by its kind and device class and counted by
  * its explicit state, never by its key, label, group or position. A
+ * meter without a device class (including unavailable rows stripped by
+ * the gateway) stays in its bank but has no header part. A
  * temperature is read only in °F or °C and a humidity only in %: a sensor of
  * those types in any other unit, or none, adds no part. A state that is
  * missing, unavailable, out of its plausible span or not one of the states
@@ -693,7 +695,8 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
       const unit = typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : ''
       const span = spans ? spans.find((known) => known[0] === unit) : NO_SPAN
       if (kind !== 'sensor' || attributes.device_class !== id || !span) continue
-      const value = numeric(state ?? undefined)
+      // Number also accepts hexadecimal, binary and octal literals, which are not measurements.
+      const value = spans && !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(state?.trim() ?? '') ? null : numeric(state ?? undefined)
       if (value === null || value < span[1] || value > span[2]) {
         unknown++
         continue
