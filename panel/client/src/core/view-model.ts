@@ -536,7 +536,12 @@ export function describe(entry: Entry, now: number): Reading {
       return { title: label, value, detail: '', tone }
     }
     case 'climate': {
-      const target = degrees(a.temperature)
+      // An automatic mode reports a low and a high target in place of the single one.
+      // The pair is shown only when both are real numbers in order.
+      const low = numeric(a.target_temp_low) ?? NaN
+      const high = numeric(a.target_temp_high) ?? NaN
+      const paired = (state === 'heat_cool' || state === 'auto') && Number.isFinite(low) && Number.isFinite(high) && low <= high
+      const target = degrees(a.temperature) ?? (paired ? `${trim(low)}°–${trim(high)}°` : null)
       const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
       const humidity = percent(a.current_humidity ?? a.humidity)
       const current = degrees(a.current_temperature)
