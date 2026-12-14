@@ -5,6 +5,9 @@
   import { detail, now, view } from '../shell/runtime.ts'
   import CalendarAgenda from './CalendarAgenda.svelte'
 
+  import HealthDetail from './HealthDetail.svelte'
+  import SchoolDetail from './SchoolDetail.svelte'
+
   // The sheet reads the live view, so it keeps up with diffs while it is open.
   const entries = $derived.by(() => {
     const target = $detail
@@ -28,6 +31,10 @@
   </div>
   {#if agenda}
     <CalendarAgenda {entries} now={$now} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'health' && !$detail.key}
+    <HealthDetail {entries} now={$now} />
+  {:else if $view.viewId === 'home' && ($detail?.group === 'lunch' || $detail?.group === 'schedule') && !$detail.key}
+    <SchoolDetail {entries} now={$now} />
   {:else}
   <div class="sheets" class:single={entries.length < 2}>
     {#each entries as entry (entry.key)}
