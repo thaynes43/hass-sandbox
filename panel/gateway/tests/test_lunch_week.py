@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from panel_gateway.lunch_week import lunch_week
+
+FRIDAY = date(2025, 6, 27)
+FRIDAY_AFTER_CUTOFF = datetime.fromisoformat("2025-06-27T19:30:00+00:00")
+MONDAY = FRIDAY + timedelta(days=3)
+SELECTED = '["Sample West"]'
+
+
+def menu_day(stamp: date, name: str = "Pasta", **fields: object) -> dict[str, object]:
+    return {
+        "year": stamp.year,
+        "month": stamp.month,
+        "day": stamp.day,
+        "items": [{"name": name, "role": "option"}],
+        **fields,
+    }
+
+
+def school(name: str, *days: object, **fields: object) -> dict[str, object]:
+    return {"name": name, "days": list(days), **fields}
+
+
+def week(
+    *schools: object,
+    selection: str | None = SELECTED,
+    now: datetime = FRIDAY_AFTER_CUTOFF,
+    source_state: str | None = "ok",
+    season: bool = True,
+    cutoff: object = "15:30:00",
+) -> list[dict[str, str]]:
+    return lunch_week(
+        {"schools": list(schools), "show_tomorrow_after": cutoff},
+        selection=selection,
+        now=now,
+        source_state=source_state,
+        season=season,
+    )
+
+
+def test_week_starts_on_local_today_and_only_includes_reported_dates() -> None:
+    schools = [
+        school("Sample East", menu_day(FRIDAY, "Other school")),
+        school(
+            "Sample West",
+            menu_day(FRIDAY + timedelta(days=7), "Outside window"),
+            menu_day(FRIDAY + timedelta(days=6), "Window end"),
+            menu_day(FRIDAY.replace(year=2024), "Wrong year"),
+            menu_day(MONDAY, notice="Early release", items=[]),
+            menu_day(
+                FRIDAY,
+                notice="Special",
+                items=[
+                    {"name": "Pasta", "role": "option", "id": "internal"},
+                    {"name": "Salad", "role": "option"},
+                    {"name": "Fruit", "role": "includes"},
+                ],
+                url="https://example.test",
+            ),
+            next_month_id="internal",
+        ),
+    ]
+    # This is Saturday in UTC and Friday in New York.
+    assert week(*schools, now=datetime.fromisoformat("2025-06-28T02:00:00+00:00")) == [
+        {
+            "date": "2025-06-27",
+            "title": "Sample West",
+            "text": "Special — Pasta, Salad with Fruit",
+            "status": "normal",
+        },
+        {
+            "date": "2025-06-30",
+            "title": "Sample West",
+            "text": "Early release",
+            "status": "normal",
+        },
+        {
+            "date": "2025-07-03",
+            "title": "Sample West",
+            "text": "Window end",
+            "status": "normal",
+        },
+    ]
+    after_midnight = week(
+        *schools, now=datetime.fromisoformat("2025-06-28T04:00:00+00:00")
+    )
+    assert [row["date"] for row in after_midnight] == [
+        "2025-06-30",
+        "2025-07-03",
+        "2025-07-04",
+    ]
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        None,
+        "unavailable",
+        "[]",
+        '["sample west"]',
+        '["Sample West ", "Sample West"]',
+        '["Sample West", true]',
+        '"Sample West"',
+        '["Sample West", "<school>"]',
+    ],
+)
+def test_invalid_or_missing_selection_has_no_fallback(selection: str | None) -> None:
+    assert week(school("Sample West", menu_day(FRIDAY)), selection=selection) == []
+
+
+@pytest.mark.parametrize(
+    "source_state", [None, "unknown", "unavailable", "failed", "stale", "other"]
+)
+def test_unavailable_or_unrecognized_source_never_exposes_retained_rows(
+    source_state: str | None,
+) -> None:
+    assert (
+        week(school("Sample West", menu_day(FRIDAY)), source_state=source_state) == []
+    )
+
+
+def test_only_known_error_marks_retained_matching_rows_stale() -> None:
+    west = school("Sample West", menu_day(FRIDAY), menu_day(MONDAY, "Pizza"))
+    assert [
+        (row["text"], row["status"]) for row in week(west, source_state="error")
+    ] == [("Pasta", "stale"), ("Pizza", "stale")]
+    assert (
+        week(
+            school("Sample West", menu_day(FRIDAY.replace(year=2024))),
+            source_state="error",
+        )
+        == []
+    )
+    assert week(west, season=False, source_state="error") == []
+    assert week(west, season=False) == []
+
+
+def test_bad_cutoff_and_naive_clock_fail_closed() -> None:
+    west = school("Sample West", menu_day(FRIDAY))
+    assert week(west, cutoff=None) == []
+    assert week(west, cutoff="24:00:00") == []
+    assert week(west, now=datetime(2025, 6, 27)) == []
+
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        "<p>Secret</p>",
+        "https://example.test",
+        "example.test",
+        "sensor.example_1",
+        "477e520f799eef24fcc155ae",
+        "A&copy;",
+        "Unsafe\u202ePasta",
+        "A\nB",
+        "🍎" * 257,
+    ],
+)
+def test_unsafe_and_overlong_rows_are_omitted_without_losing_other_dates(
+    bad_text: str,
+) -> None:
+    west = school(
+        "Sample West", menu_day(FRIDAY, bad_text), menu_day(MONDAY, "🍎" * 256)
+    )
+    result = week(west)
+    assert [(row["date"], row["text"]) for row in result] == [
+        ("2025-06-30", "🍎" * 256)
+    ]
+
+
+def test_title_uses_utf16_limit_and_invalid_school_does_not_hide_valid_school() -> None:
+    maximum = "🍎" * 40
+    oversized = "🍎" * 41
+    assert week(
+        school(oversized, menu_day(FRIDAY)),
+        school(maximum, menu_day(FRIDAY)),
+        selection=json.dumps([oversized, maximum]),
+    ) == [{"date": "2025-06-27", "title": maximum, "text": "Pasta", "status": "normal"}]
+
+
+def test_entire_combined_menu_must_fit_and_every_item_must_be_valid() -> None:
+    west = school(
+        "Sample West",
+        menu_day(
+            FRIDAY,
+            "A" * 256,
+            notice="B" * 256,
+        ),
+        menu_day(MONDAY, items=[{"role": "option", "name": "Pasta"}, {}]),
+        menu_day(FRIDAY + timedelta(days=4), notice="Bring lunch", items=[]),
+    )
+    assert week(west) == [
+        {
+            "date": "2025-07-01",
+            "title": "Sample West",
+            "text": "Bring lunch",
+            "status": "normal",
+        },
+    ]
+
+
+def test_ambiguous_days_and_schools_and_hidden_inputs_are_omitted() -> None:
+    west = school(
+        "Sample West",
+        menu_day(FRIDAY, "Duplicate date"),
+        menu_day(FRIDAY, "Duplicate date"),
+        menu_day(FRIDAY + timedelta(days=1), hidden=True),
+        menu_day(FRIDAY + timedelta(days=2), items=[]),
+        menu_day(
+            MONDAY,
+            items=[
+                {"name": "Hidden", "role": "option", "hidden": "true"},
+                {"name": "Also hidden", "role": "option", "hide_on_calendars": "1"},
+                {"name": "Visible", "role": "option"},
+            ],
+        ),
+        menu_day(FRIDAY + timedelta(days=4), "Malformed", day=True),
+    )
+    rows = week(
+        west,
+        school("Hidden School", menu_day(MONDAY), hidden=True),
+        school("Duplicate School", menu_day(MONDAY)),
+        school("Duplicate School", menu_day(MONDAY, "Different")),
+        selection='["Sample West", "Hidden School", "Duplicate School"]',
+    )
+    assert rows == [
+        {
+            "date": "2025-06-30",
+            "title": "Sample West",
+            "text": "Visible",
+            "status": "normal",
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("now", "target"),
+    [
+        (datetime.fromisoformat("2025-06-27T19:29:59+00:00"), FRIDAY),
+        (FRIDAY_AFTER_CUTOFF, MONDAY),
+        (datetime.fromisoformat("2025-06-28T12:00:00+00:00"), MONDAY),
+    ],
+)
+def test_overflow_keeps_the_cutoff_target_and_preserves_chronological_order(
+    now: datetime, target: date
+) -> None:
+    names = [f"School {index}" for index in range(16)]
+    days = [FRIDAY + timedelta(days=index) for index in range(7)]
+    rows = week(
+        *(school(name, *(menu_day(day) for day in days)) for name in names),
+        selection=json.dumps(names),
+        now=now,
+    )
+    assert len(rows) == 28
+    assert [row["date"] for row in rows] == sorted(row["date"] for row in rows)
+    assert [row["title"] for row in rows if row["date"] == target.isoformat()] == names
