@@ -40,6 +40,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from panel_gateway.clock import Clock, wait_for
+from panel_gateway.connected import ConnectedFeature
 
 if TYPE_CHECKING:
     from panel_gateway.policy import Policy
@@ -218,6 +219,7 @@ def window(now: datetime) -> tuple[date, datetime, datetime]:
     today = now.astimezone(HOME_ZONE).date()
     start = datetime.combine(today, time(), HOME_ZONE)
     end = datetime.combine(today + timedelta(days=WINDOW_DAYS), time(), HOME_ZONE)
+    # Callers compare against UTC instants, so the offsets (not wall clocks) decide.
     return today, start, end
 
 
@@ -242,14 +244,15 @@ def _point(value: object) -> tuple[datetime, str, bool]:
             day = date.fromisoformat(raw)
         except ValueError:
             raise CalendarFetchError("event_time") from None
-        return datetime.combine(day, time(), HOME_ZONE), day.isoformat(), True
+        # Instants are kept in UTC: same-zone arithmetic in Python is wall-clock, not elapsed.
+        return datetime.combine(day, time(), HOME_ZONE).astimezone(UTC), day.isoformat(), True
     if kind == "dateTime" and isinstance(raw, str) and _DATE_TIME.match(raw):
         try:
             at = datetime.fromisoformat(raw)
         except ValueError:
             raise CalendarFetchError("event_time") from None
         local = at.astimezone(HOME_ZONE).replace(microsecond=0)
-        return at, local.isoformat(), False
+        return at.astimezone(UTC), local.isoformat(), False
     raise CalendarFetchError("event_time")
 
 
@@ -360,8 +363,6 @@ class _Attempt:
 
 def calendar_sources(policy: Policy) -> dict[str, _Source]:
     """Home calendar items eligible for the feed, by entity."""
-    from panel_gateway.connected import ConnectedFeature  # local: connected imports upstream helpers
-
     home = policy.views.get("home")
     found: dict[str, list[tuple[str, str]]] = {}
     for key in home.features if home else ():

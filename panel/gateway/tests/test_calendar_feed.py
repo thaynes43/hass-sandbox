@@ -1,0 +1,561 @@
+"""Seven-day calendar feed (OP1156): parsing, projection, gateway lifecycle and loopback HTTP.
+
+Everything is synthetic: invented entity IDs, labels and events. The HTTP tests talk only
+to an in-process server on 127.0.0.1; nothing reaches an external host.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from panel_gateway.calendar_feed import (
+    HOME_ZONE,
+    CalendarFetchError,
+    CalendarLimits,
+    HttpCalendarFetcher,
+    parse_events,
+    project_source,
+    window,
+)
+from panel_gateway.connected import VIEW_IDS, load_policy
+from panel_gateway.gateway import Gateway
+from panel_gateway.server import create_app
+from tests.fakes import SYNTHETIC_HA_TOKEN
+from tests.harness import Harness, async_test, of_type
+
+CAL = "calendar.synthetic_family"
+CAL_B = "calendar.synthetic_school"
+TEMP = "sensor.synthetic_temp"
+LIGHT = "light.synthetic_lamp"
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+CAL_ATTRS = ["message", "start_time", "end_time"]
+# 10:00 in New York on 2026-12-14 (EST, UTC-5)
+NOW = datetime(2026, 12, 14, 15, 0, tzinfo=UTC)
+
+
+def _item(fid: str, entity: str, group: str, attributes: list[str], label: str) -> dict[str, Any]:
+    return {"id": fid, "entity": entity, "label": label, "group": group, "attributes": attributes}
+
+
+def binding(cal_attrs: list[str] | None = None, second: bool = False) -> dict[str, Any]:
+    home = [
+        _item("item_001", TEMP, "weather", ["temperature"], "Outside"),
+        _item("item_002", CAL, "calendar", CAL_ATTRS if cal_attrs is None else cal_attrs, "Family"),
+    ]
+    if second:
+        home.append(_item("item_003", CAL_B, "calendar", CAL_ATTRS, "School"))
+    views: dict[str, list[dict[str, Any]]] = {"home": home}
+    for n, view_id in enumerate(VIEW_IDS[1:], start=10):
+        views[view_id] = [_item(f"item_{n:03d}", LIGHT, "lights", ["brightness"], "Lamp")]
+    return {"version": 1, "views": views}
+
+
+def ev(start: str, end: str, summary: object = "Event", **extra: object) -> dict[str, Any]:
+    def point(v: str) -> dict[str, str]:
+        return {"date": v} if len(v) == 10 else {"dateTime": v}
+
+    return {"summary": summary, "start": point(start), "end": point(end), **extra}
+
+
+def body(events: list[dict[str, Any]]) -> bytes:
+    return json.dumps(events).encode()
+
+
+SAMPLE = [
+    ev("2026-12-14T07:00:00-05:00", "2026-12-14T08:00:00-05:00", "Ended"),  # over: dropped
+    ev("2026-12-16T18:00:00-05:00", "2026-12-16T19:00:00-05:00", "Recital"),
+    ev("2026-12-14", "2026-12-15", "Holiday"),
+    ev(
+        "2026-12-14T14:30:00Z", "2026-12-14T16:00:00Z", "Dentist",
+        description="private note", location="1 Private Rd", uid="uid-1", rrule="FREQ=DAILY",
+    ),
+    ev("2026-12-21T00:00:00-05:00", "2026-12-21T01:00:00-05:00", "Next week"),  # window end is exclusive
+    ev("2026-12-13", "2026-12-14", "Yesterday"),  # all-day end is exclusive
+]
+
+
+def _project(events: list[dict[str, Any]], now: datetime = NOW, max_entries: int = 12) -> dict[str, Any]:
+    _, start, end = window(now)
+    return project_source("item_002", "Family", parse_events(body(events), start, end), now, max_entries, {})
+
+
+# --- window, parsing and projection -------------------------------------------------------
+
+
+def test_window_is_seven_new_york_dates_including_today() -> None:
+    today, start, end = window(NOW)
+    assert str(today) == "2026-12-14"
+    assert start.isoformat() == "2026-12-14T00:00:00-05:00"
+    assert end.isoformat() == "2026-12-21T00:00:00-05:00"
+    # 03:00 UTC on the 15th is still the 14th in New York
+    assert str(window(datetime(2026, 12, 15, 3, 0, tzinfo=UTC))[0]) == "2026-12-14"
+
+
+@pytest.mark.parametrize(
+    ("now", "start", "end"),
+    [
+        # spring forward on 2026-03-08: the window spans 167 hours
+        (datetime(2026, 3, 5, 17, tzinfo=UTC), "2026-03-05T00:00:00-05:00", "2026-03-12T00:00:00-04:00"),
+        # fall back on 2026-11-01: the window spans 169 hours
+        (datetime(2026, 10, 29, 16, tzinfo=UTC), "2026-10-29T00:00:00-04:00", "2026-11-05T00:00:00-05:00"),
+    ],
+)
+def test_window_respects_dst(now: datetime, start: str, end: str) -> None:
+    _, s, e = window(now)
+    assert (s.isoformat(), e.isoformat()) == (start, end)
+
+
+def test_dst_event_times_are_sent_with_their_own_local_offset() -> None:
+    now = datetime(2026, 3, 7, 17, tzinfo=UTC)  # Saturday before spring forward
+    model = _project([ev("2026-03-09T13:00:00Z", "2026-03-09T14:00:00Z", "After DST")], now)
+    (value,) = model.values()
+    assert value["attributes"]["start_time"] == "2026-03-09T09:00:00-04:00"
+
+
+def test_mixed_entries_have_the_exact_wire_shape_and_order() -> None:
+    model = _project(SAMPLE)
+    values = list(model.values())
+    assert [v["attributes"].get("message") for v in values] == ["Holiday", "Dentist", "Recital"]
+    assert all(KEY_RE.match(k) and k.startswith("cal_") for k in model)
+    assert values[0] == {
+        "label": "Family", "group": "calendar", "kind": "calendar", "state": "on",
+        "attributes": {"start_time": "2026-12-14", "end_time": "2026-12-15", "message": "Holiday"},
+    }
+    assert values[1] == {
+        "label": "Family", "group": "calendar", "kind": "calendar", "state": "on",
+        "attributes": {
+            "start_time": "2026-12-14T09:30:00-05:00", "end_time": "2026-12-14T11:00:00-05:00", "message": "Dentist",
+        },
+    }
+    assert values[2]["state"] == "off"
+    text = json.dumps(model)
+    for leaked in ("private note", "Private Rd", "uid-1", "FREQ", "Ended", "Next week", "Yesterday", CAL):
+        assert leaked not in text
+
+
+def test_keys_are_stable_unique_and_avoid_taken_ids() -> None:
+    twins = [ev("2026-12-15", "2026-12-16", "Same"), ev("2026-12-15", "2026-12-16", "Same")]
+    first, again = _project(twins), _project(list(reversed(twins)))
+    assert list(first) == list(again) and len(first) == 2
+    _, start, end = window(NOW)
+    events = parse_events(body(twins), start, end)
+    taken = dict.fromkeys(first)
+    moved = project_source("item_002", "Family", events, NOW, 12, taken)
+    assert len(moved) == 2 and not set(moved) & set(first)
+    other = project_source("item_003", "Family", events, NOW, 12, {})
+    assert not set(other) & set(first)
+
+
+def test_empty_source_is_off_without_message_or_times() -> None:
+    assert _project([]) == {
+        "item_002": {"label": "Family", "group": "calendar", "kind": "calendar", "state": "off", "attributes": {}}
+    }
+    assert list(_project([SAMPLE[0]])) == ["item_002"]  # only ended events
+
+
+def test_overflow_is_bounded_and_honest() -> None:
+    events = [ev(f"2026-12-{d:02d}T{h:02d}:00:00-05:00", f"2026-12-{d:02d}T{h:02d}:30:00-05:00") for d in (15, 16, 17) for h in (9, 10, 11, 12, 13)]
+    model = _project(events, max_entries=12)
+    assert len(model) == 12
+    last = list(model.values())[-1]
+    assert last["attributes"] == {"message": "4 more this week"} and last["state"] == "off"
+
+
+@pytest.mark.parametrize(
+    "summary",
+    ["<b>x</b>", "see https://x.invalid", "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121, 7, None, "  "],
+)
+def test_untrusted_summary_is_dropped_but_the_event_stays(summary: object) -> None:
+    (value,) = _project([ev("2026-12-15", "2026-12-16", summary)]).values()
+    assert "message" not in value["attributes"] and value["label"] == "Family"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"{}",
+        b"[1]",
+        b"not json",
+        b"\xff\xfe",
+        b'[{"summary":"x","start":{"dateTime":"2026-12-15T09:00:00"},"end":{"dateTime":"2026-12-15T10:00:00"}}]',
+        b'[{"summary":"x","start":{"date":"2026-12-15"},"end":{"dateTime":"2026-12-15T10:00:00-05:00"}}]',
+        b'[{"summary":"x","start":{"date":"20261215"},"end":{"date":"20261216"}}]',
+        b'[{"summary":"x","start":{"date":"2026-02-30"},"end":{"date":"2026-03-01"}}]',
+        b'[{"summary":"x","start":{"date":"2026-12-16"},"end":{"date":"2026-12-15"}}]',
+        b'[{"summary":"x","start":{"date":"2026-12-15","dateTime":"2026-12-15T10:00:00-05:00"},"end":{"date":"2026-12-16"}}]',
+        b'[{"summary":"x","start":{"date":"2026-12-15"}}]',
+        b'[{"summary":NaN,"start":{"date":"2026-12-15"},"end":{"date":"2026-12-16"}}]',
+    ],
+)
+def test_malformed_replies_fail_whole(payload: bytes) -> None:
+    _, start, end = window(NOW)
+    with pytest.raises(CalendarFetchError):
+        parse_events(payload, start, end)
+
+
+def test_too_many_events_fail() -> None:
+    _, start, end = window(NOW)
+    with pytest.raises(CalendarFetchError):
+        parse_events(body([ev("2026-12-15", "2026-12-16")] * 6), start, end, max_events=5)
+
+
+# --- gateway integration --------------------------------------------------------------------
+
+
+class Wall:
+    def __init__(self) -> None:
+        self.now = NOW
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+class FakeFetcher:
+    def __init__(self, reply: bytes | BaseException = b"[]") -> None:
+        self.reply: bytes | BaseException = reply
+        self.calls: list[tuple[str, str, str]] = []
+        self.gate: asyncio.Event | None = None
+        self.cancelled = 0
+
+    async def fetch(self, entity_id: str, start: str, end: str) -> bytes:
+        self.calls.append((entity_id, start, end))
+        try:
+            if self.gate is not None:
+                await self.gate.wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+        if isinstance(self.reply, BaseException):
+            raise self.reply
+        return self.reply
+
+
+class CalHarness(Harness):
+    def __init__(self, fetcher: FakeFetcher, states: dict[str, str] | None = None, **kw: Any) -> None:
+        super().__init__(states=states or {TEMP: "20", CAL: "off", CAL_B: "off", LIGHT: "on"}, policy=load_policy(kw.pop("data", binding())))
+        self.wall = Wall()
+        self.fetcher = fetcher
+        self.ha.attributes[CAL] = {"message": "Old next", "start_time": "2026-12-15 08:00:00", "end_time": "2026-12-15 09:00:00", "location": "x"}
+        self.gateway = Gateway(
+            self.config, transport=self.ha, clock=self.clock, rng=random.Random(7),
+            calendar_fetcher=fetcher, calendar_wall=self.wall, calendar_limits=kw.pop("limits", None),
+        )
+        self.app = create_app(self.gateway)
+
+
+def _cal_keys(model: dict[str, Any]) -> list[str]:
+    return sorted(k for k, v in model.items() if v["group"] == "calendar")
+
+
+def _apply(model: dict[str, Any], msgs: list[dict[str, Any]]) -> dict[str, Any]:
+    for m in msgs:
+        if m["type"] == "snapshot":
+            model = dict(m["model"])
+        elif m["type"] == "diff":
+            for k in m["removed"]:
+                model.pop(k, None)
+            model.update(m["changes"])
+    return model
+
+
+ORIGINAL = {
+    "label": "Family", "group": "calendar", "kind": "calendar", "state": "off",
+    "attributes": {"message": "Old next", "start_time": "2026-12-15 08:00:00", "end_time": "2026-12-15 09:00:00"},
+}
+
+
+@async_test
+async def test_feed_replaces_the_source_without_blocking_the_first_snapshot() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    fetcher.gate = asyncio.Event()  # the read hangs until released
+    async with CalHarness(fetcher) as h:
+        c = await h.client()
+        msgs = await h.tick(c, 1)
+        (snap,) = of_type(msgs, "snapshot")
+        assert snap["available"] is True and snap["model"]["item_002"] == ORIGINAL
+        assert len(fetcher.calls) == 1
+        entity, start, end = fetcher.calls[0]
+        assert (entity, start, end) == (CAL, "2026-12-14T00:00:00-05:00", "2026-12-21T00:00:00-05:00")
+        fetcher.gate.set()
+        model = _apply(snap["model"], await h.tick(c, 1))
+        assert "item_002" not in model and len(_cal_keys(model)) == 3
+        assert model["item_001"] == snap["model"]["item_001"]
+        assert all(set(v["attributes"]) <= {"message", "start_time", "end_time"} for v in model.values() if v["group"] == "calendar")
+
+
+@async_test
+async def test_one_shared_read_for_many_displays_and_none_for_rooms() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    async with CalHarness(fetcher) as h:
+        room = await h.client(view="rooms/shed")
+        await h.tick(room, 120)
+        assert fetcher.calls == []  # Home not open anywhere: outside the effective scope
+        await room.disconnect()
+        a = await h.client(request_id="r-a")
+        b = await h.client(request_id="r-b")
+        await h.tick(a, 2)
+        assert [c[0] for c in fetcher.calls] == [CAL]
+        model = _apply({}, b.drain())
+        assert len(_cal_keys(model)) == 3
+
+
+@async_test
+async def test_repeated_polls_follow_the_refresh_interval_and_day_rollover() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    limits = CalendarLimits(refresh_interval=300, retry_interval=60, poll_interval=30)
+    async with CalHarness(fetcher, limits=limits) as h:
+        c = await h.client()
+        await h.tick(c, 200, step=5)
+        assert len(fetcher.calls) == 1
+        await h.tick(c, 130, step=5)
+        assert len(fetcher.calls) == 2
+        # Midnight in New York: yesterday's reading is dropped and today's window is read.
+        h.wall.now = datetime(2026, 12, 15, 5, 0, 30, tzinfo=UTC)
+        fetcher.gate = asyncio.Event()
+        out = await h.tick(c, 35, step=5)
+        assert fetcher.calls[-1][1] == "2026-12-15T00:00:00-05:00"
+        model = _apply({}, [*of_type(out, "snapshot")]) if of_type(out, "snapshot") else None
+        assert model is None  # no re-snapshot; the diff restores the entity reading
+        diffs = of_type(out, "diff")
+        assert diffs and diffs[-1]["changes"].get("item_002") == ORIGINAL
+        fetcher.gate.set()
+        await h.tick(c, 5, step=5)
+        assert len(fetcher.calls) == 3
+
+
+@async_test
+async def test_failure_drops_old_events_and_restores_the_entity_reading(caplog: pytest.LogCaptureFixture) -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    limits = CalendarLimits(refresh_interval=60, retry_interval=60, poll_interval=30)
+    async with CalHarness(fetcher, limits=limits) as h:
+        c = await h.client()
+        model = _apply({}, await h.tick(c, 2))
+        assert len(_cal_keys(model)) == 3
+        fetcher.reply = CalendarFetchError("status")
+        with caplog.at_level(logging.INFO, logger="panel_gateway.calendar"):
+            model = _apply(model, await h.tick(c, 65, step=5))
+        assert _cal_keys(model) == ["item_002"] and model["item_002"] == ORIGINAL
+        logs = " ".join(r.getMessage() for r in caplog.records)
+        assert "reason=status" in logs and CAL not in logs and "synthetic" not in logs
+        fetcher.reply = b"not json"
+        await h.tick(c, 65, step=5)
+        assert h.gateway.calendar is not None and h.gateway.calendar.failures == 2
+
+
+@async_test
+async def test_timeout_is_bounded_and_falls_back() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    fetcher.gate = asyncio.Event()
+    limits = CalendarLimits(fetch_timeout=10, retry_interval=60, poll_interval=30)
+    async with CalHarness(fetcher, limits=limits) as h:
+        c = await h.client()
+        model = _apply({}, await h.tick(c, 12))
+        assert fetcher.cancelled == 1 and model["item_002"] == ORIGINAL
+        assert h.gateway.calendar is not None and h.gateway.calendar.failures == 1
+
+
+@async_test
+async def test_unavailable_source_is_not_read_and_never_shows_cached_events() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    async with CalHarness(fetcher, states={TEMP: "20", CAL: "unavailable", LIGHT: "on"}) as h:
+        c = await h.client()
+        model = _apply({}, await h.tick(c, 40, step=5))
+        assert fetcher.calls == [] and "item_002" in model and model["item_002"]["state"] is None
+        h.ha.set_state(CAL, "off")
+        model = _apply(model, await h.tick(c, 2))
+        assert len(fetcher.calls) == 1 and len(_cal_keys(model)) == 3
+        h.ha.set_state(CAL, "unknown")
+        model = _apply(model, await h.tick(c, 2))
+        assert _cal_keys(model) == ["item_002"] and model["item_002"]["state"] is None
+
+
+@async_test
+async def test_reconnect_needs_a_fresh_read() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    async with CalHarness(fetcher) as h:
+        c = await h.client()
+        await h.tick(c, 2)
+        h.ha.go_down()
+        fetcher.gate = asyncio.Event()
+        await h.tick(c, 1)
+        h.ha.up = True
+        model = _apply({}, await h.tick(c, 10))
+        assert model["item_002"] == ORIGINAL  # the old connection's reading is not recovered
+        fetcher.gate.set()
+        model = _apply(model, await h.tick(c, 2))
+        assert len(_cal_keys(model)) == 3 and len(fetcher.calls) == 2
+
+
+@async_test
+async def test_attributes_must_be_declared_for_the_feed() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    async with CalHarness(fetcher, data=binding(cal_attrs=["message"])) as h:
+        assert h.gateway.calendar is None
+        c = await h.client()
+        await h.tick(c, 40, step=5)
+        assert fetcher.calls == []
+
+
+@async_test
+async def test_stop_cancels_a_read_and_ignores_its_late_result() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    fetcher.gate = asyncio.Event()
+    h = CalHarness(fetcher, data=binding(second=True))
+    async with h:
+        c = await h.client()
+        await h.tick(c, 1)
+        assert len(fetcher.calls) == 1
+        feed = h.gateway.calendar
+        assert feed is not None
+    assert fetcher.cancelled == 1 and feed._task is None and feed._readings == {}
+    fetcher.gate.set()
+    await asyncio.sleep(0)
+    assert feed._readings == {}
+
+
+@async_test
+async def test_late_result_after_leaving_home_is_discarded() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    fetcher.gate = asyncio.Event()
+    async with CalHarness(fetcher) as h:
+        c = await h.client()
+        await h.tick(c, 1)
+        await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
+        await h.tick(c, 1)
+        fetcher.gate.set()
+        await h.tick(c, 1)
+        assert h.gateway.calendar is not None and h.gateway.calendar._readings == {}
+
+
+@async_test
+async def test_only_calendar_sources_are_fed_and_both_sources_are_read() -> None:
+    fetcher = FakeFetcher(body([ev("2026-12-15", "2026-12-16", "Shared")]))
+    async with CalHarness(fetcher, data=binding(second=True)) as h:
+        c = await h.client()
+        model = _apply({}, await h.tick(c, 3))
+        assert sorted(x[0] for x in fetcher.calls) == [CAL, CAL_B]
+        labels = sorted(v["label"] for v in model.values() if v["group"] == "calendar")
+        assert labels == ["Family", "School"] and len(set(_cal_keys(model))) == 2
+
+
+# --- loopback HTTP transport ----------------------------------------------------------------
+
+Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
+
+
+async def _serve(reply: bytes, delay: float = 0.0) -> tuple[asyncio.Server, int, list[bytes]]:
+    seen: list[bytes] = []
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        seen.append(await reader.readuntil(b"\r\n\r\n"))
+        if delay:
+            await asyncio.sleep(delay)
+        writer.write(reply)
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return server, server.sockets[0].getsockname()[1], seen
+
+
+def _http(status: str, payload: bytes, *headers: str) -> bytes:
+    head = "\r\n".join([f"HTTP/1.1 {status}", *headers, "", ""]).encode()
+    return head + payload
+
+
+async def _fetch(reply: bytes, delay: float = 0.0, **kw: Any) -> tuple[bytes, list[bytes]]:
+    server, port, seen = await _serve(reply, delay)
+    try:
+        fetcher = HttpCalendarFetcher(f"ws://127.0.0.1:{port}/api/websocket", lambda: SYNTHETIC_HA_TOKEN, **kw)
+        return await fetcher.fetch(CAL, "2026-12-14T00:00:00-05:00", "2026-12-21T00:00:00-05:00"), seen
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@async_test
+async def test_http_fetch_pins_host_path_and_reads_json() -> None:
+    payload = body(SAMPLE)
+    got, seen = await _fetch(_http("200 OK", payload, "Content-Type: application/json", f"Content-Length: {len(payload)}"))
+    assert got == payload
+    request = seen[0].decode()
+    first = request.split("\r\n")[0]
+    assert first == (
+        "GET /api/calendars/calendar.synthetic_family?start=2026-12-14T00%3A00%3A00-05%3A00"
+        "&end=2026-12-21T00%3A00%3A00-05%3A00 HTTP/1.1"
+    )
+    assert f"Authorization: Bearer {SYNTHETIC_HA_TOKEN}" in request and "Connection: close" in request
+
+
+@async_test
+async def test_http_fetch_reads_to_eof_without_length() -> None:
+    got, _ = await _fetch(_http("200 OK", b"[]", "Content-Type: application/json; charset=utf-8"))
+    assert got == b"[]"
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (_http("302 Found", b"", "Location: http://elsewhere.invalid/"), "redirect"),
+        (_http("401 Unauthorized", b"", "Content-Type: application/json"), "status"),
+        (_http("200 OK", b"[]", "Content-Type: text/html"), "content_type"),
+        (_http("200 OK", b"2\r\n[]\r\n0\r\n\r\n", "Content-Type: application/json", "Transfer-Encoding: chunked"), "encoding"),
+        (_http("200 OK", b"[]", "Content-Type: application/json", "Content-Encoding: gzip"), "encoding"),
+        (_http("200 OK", b"[]", "Content-Type: application/json", "Content-Length: 99999"), "size"),
+        (_http("200 OK", b"[" + b" " * 2000 + b"]", "Content-Type: application/json"), "size"),
+        (b"garbage\r\n\r\n", "status"),
+    ],
+)
+@async_test
+async def test_http_fetch_refuses_bad_replies(reply: bytes, reason: str) -> None:
+    with pytest.raises(CalendarFetchError, match=f"^{reason}$"):
+        await _fetch(reply, max_bytes=1024)
+
+
+@async_test
+async def test_http_fetch_times_out() -> None:
+    with pytest.raises(CalendarFetchError, match="^timeout$"):
+        await _fetch(_http("200 OK", b"[]", "Content-Type: application/json"), delay=1.0, timeout=0.05)
+
+
+@async_test
+async def test_http_fetch_refuses_unsafe_inputs() -> None:
+    fetcher = HttpCalendarFetcher("ws://127.0.0.1:9/api/websocket", lambda: "bad token\r\nX: y")
+    with pytest.raises(CalendarFetchError, match="^credential$"):
+        await fetcher.fetch(CAL, "a", "b")
+    with pytest.raises(CalendarFetchError, match="^entity$"):
+        await fetcher.fetch("sensor.not_calendar", "a", "b")
+    closed = HttpCalendarFetcher("ws://127.0.0.1:9/api/websocket", lambda: SYNTHETIC_HA_TOKEN, timeout=2)
+    with pytest.raises(CalendarFetchError, match="^(transport|timeout)$"):
+        await closed.fetch(CAL, "a", "b")
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://h/api/websocket", "ws://h/api/other", "ws://u:p@h/api/websocket", "ws://h/api/websocket?x=1", "ws:///api/websocket"],
+)
+def test_http_fetcher_requires_the_configured_websocket_url(url: str) -> None:
+    with pytest.raises(ValueError):
+        HttpCalendarFetcher(url, lambda: SYNTHETIC_HA_TOKEN)
+
+
+def test_http_fetcher_derives_tls_and_port() -> None:
+    f = HttpCalendarFetcher("wss://ha.invalid/api/websocket", lambda: SYNTHETIC_HA_TOKEN)
+    assert (f._tls, f._port, f._ssl is not None) == (True, 443, True)
+    g = HttpCalendarFetcher("ws://ha.invalid:8123/api/websocket", lambda: SYNTHETIC_HA_TOKEN)
+    assert (g._tls, g._port, g._ssl) == (False, 8123, None)
+
+
+def test_new_york_zone_is_used() -> None:
+    assert HOME_ZONE.key == "America/New_York"
+    _, start, end = window(datetime(2026, 3, 5, 17, tzinfo=UTC))
+    assert end.astimezone(UTC) - start.astimezone(UTC) == timedelta(hours=167)
