@@ -241,6 +241,8 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     stamp = row.get("date")
     days = _object(attrs.get("days", {}))
     by_date = _object(days.get(stamp, {})) if isinstance(stamp, str) else {}
+    if not _visible(row) or not _visible(by_date):
+        return ""
     classes = by_date.get("classes") or row.get("classes") or []
     if not classes and day is not None:
         classes = _object(attrs.get("cycle", {})).get(str(day), [])

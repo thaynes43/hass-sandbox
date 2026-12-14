@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { useTimerBoard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
@@ -80,11 +81,11 @@
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
       <span class="tag">Picked</span>
-    {:else if entries.length > 1}
+    {:else if entries.length > 1 && !(group === 'timers' && useTimerBoard(entries))}
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if group === 'timers' && entries.some((entry) => entry.timerSlot)}
+  {#if group === 'timers' && useTimerBoard(entries)}
     <TimerGlance {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
   {:else if group === 'weather' && entries.some((entry) => entry.forecast?.length)}
     <WeatherGlance {entries} now={$now} {place} />

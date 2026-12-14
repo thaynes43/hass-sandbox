@@ -79,6 +79,8 @@ def schedule_week(
         stamp = (today + timedelta(days=offset)).isoformat()
         published = _row(days.get(stamp))
         matching = [entry for entry in summaries if entry.get("date") == stamp]
+        if not _visible(published) or any(not _visible(entry) for entry in matching):
+            continue
         day: int | None = None
         note = ""
         for entry in (published, *matching):

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parse } from 'svelte/compiler'
 import { cardOrder } from '../src/core/card.ts'
-import { countdownFallback, hasTimerSlots, timerBoard, type SlottedEntry, type TimerSlot } from '../src/core/timer-view.ts'
+import { countdownFallback, useTimerBoard, hasTimerSlots, timerBoard, type SlottedEntry, type TimerSlot } from '../src/core/timer-view.ts'
 import { isCountingDown, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 
 // Synthetic data only. Keys are opaque: nothing in them says which timer or indicator they are.
@@ -217,6 +217,9 @@ test('only a complete pair is a slot, and everything else stays in the list of o
   assert.deepEqual(timerBoard(mixed, at).slots.map(({ slot }) => slot), [2])
   assert.deepEqual(timerBoard(mixed, at).others, [lone])
   assert.equal(hasTimerSlots(mixed), true)
+  assert.equal(useTimerBoard(mixed), false)
+  assert.equal(useTimerBoard(incomplete), false)
+  assert.equal(useTimerBoard(pair(1, 'idle', 'off')), true)
   assert.equal(hasTimerSlots([]), false)
   assert.equal(timerBoard([], at).quiet, false)
 })

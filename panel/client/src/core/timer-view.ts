@@ -66,7 +66,8 @@ function readSlot(slot: TimerSlot, timer: Entry, ring: Entry, now: number): Time
   const ringText = ring.state === 'on' ? 'Ringing' : ring.state === 'off' ? 'Not ringing' : unreadWord(ring.state)
   // A ringing indicator outranks whatever the timer says.
   if (ring.state === 'on') {
-    return { ...base, status: 'ringing', name: ring.label, value: 'Ringing', note: '', tone: 'on', ringText, key: ring.key }
+    const name = ring.label.replace(/^Ringing · /, '') || ring.label
+    return { ...base, status: 'ringing', name, value: 'Ringing', note: '', tone: 'on', ringText, key: ring.key }
   }
   const rest = { name: timer.label, ringText, key: timer.key }
   if (timer.state === 'active') {
@@ -132,4 +133,10 @@ export function hasTimerSlots(entries: readonly Entry[]): boolean {
 /** How the countdown's entries fill the Timers card while every timer is quiet. */
 export function countdownFallback(countdown: readonly Entry[]): CardPlan {
   return planCard(countdown, FALLBACK_ROOM, false, FALLBACK_PER_LINE)
+}
+
+/** An unmatched timer or ringing indicator must stay visible in the ordinary card. */
+export function useTimerBoard(entries: readonly Entry[]): boolean {
+  const board = timerBoard(entries, 0)
+  return board.slots.length > 0 && board.others.every((entry) => entry.kind !== 'timer' && entry.kind !== 'input_boolean')
 }

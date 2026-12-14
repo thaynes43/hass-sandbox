@@ -33,7 +33,11 @@
           {#if cell.day}
             <span class="reading day" data-testid="forecast-day-{cell.day.date}">
               <span class="name">{cell.day.short}</span>
-              <span class="cond muted grow ell">{cell.day.condition ?? ''}</span>
+              {#if plan.roomy}
+                <span class="cond muted grow ell">{cell.day.condition ?? ''}</span>
+              {:else}
+                <span class="grow"></span>
+              {/if}
               {#if cell.day.precipitation && (plan.roomy || cell.day.wet)}
                 <span class="rain muted"><span class="sr">Precipitation </span>{cell.day.precipitation}</span>
               {/if}

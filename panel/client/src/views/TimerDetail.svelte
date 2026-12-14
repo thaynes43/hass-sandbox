@@ -19,8 +19,8 @@
             <p class="hint ell">{slot.note}</p>
           </article>
           <article class="ring" data-testid="detail-{slot.ring.key}">
-            <h2 class="grow ell">{slot.ring.label}</h2>
-            <p>{slot.ringText}</p>
+            <h2 class="grow ell">Timer {slot.slot}</h2>
+            <p>{slot.status === 'ringing' ? 'Alarm on' : slot.ringText}</p>
           </article>
         </section>
       {/each}

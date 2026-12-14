@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { useTimerBoard } from '../core/timer-view.ts'
   import { hasCalendarReadings } from '../core/agenda.ts'
   import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -34,7 +35,7 @@
   </div>
   {#if agenda}
     <CalendarAgenda {entries} now={$now} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && entries.some((entry) => entry.timerSlot)}
+  {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
   {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />

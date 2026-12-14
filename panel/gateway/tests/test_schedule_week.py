@@ -3,6 +3,7 @@ from datetime import datetime
 import pytest
 
 from panel_gateway.schedule_week import schedule_week
+from panel_gateway.summaries import summary
 
 NOW = datetime.fromisoformat("2025-03-08T04:59:00+00:00")
 
@@ -192,3 +193,13 @@ def test_limits_the_window_and_text_in_utf16_units() -> None:
         assert len(row["title"].encode("utf-16-le")) <= 80 * 2
         assert len(row["text"].encode("utf-16-le")) <= 512 * 2
         assert row["text"] == "🎨" * 255 + "…"
+
+
+@pytest.mark.parametrize("hidden", ["today", "dated"])
+def test_hidden_date_cannot_leak_via_another_projection(hidden: str) -> None:
+    stamp = "2025-03-07"
+    today = {"date": stamp, "day": 1, "hidden": hidden == "today", "note": "Hidden note"}
+    dated = {"hidden": hidden == "dated", "classes": [{"short": "Hidden class"}]}
+    attrs = {"today": today, "days": {stamp: dated}}
+    assert schedule_week(attrs, now=NOW, source_state="ok", season=True) == []
+    assert summary("schedule", attrs, now=NOW, source_state="ok") is None
