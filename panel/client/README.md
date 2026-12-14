@@ -1,4 +1,4 @@
-# Panel client (OP1025, OP1119, OP1121, OP1133)
+# Panel client (OP1025, OP1119, OP1121, OP1133, OP1152)
 
 Svelte 5, strict TypeScript and Vite, built for `chrome134`. It follows the
 [architecture decision](../docs/architecture.md). The client is read-only and
@@ -11,10 +11,10 @@ connecting, offline or not signed in.
 
 | Path | Holds |
 | --- | --- |
-| `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `modules`, `router`, `telemetry`, `version`, `store`. |
+| `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `theme`, `modules`, `router`, `telemetry`, `version`, `store`. |
 | `src/shell/` | Browser wiring (`runtime.ts`), the module registry, the icon set and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
-| `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane and diagnostics. |
-| `src/styles/app.css` | Material 3 role tokens and the Everyday layout from the Panel 2.1 study, light and dark. |
+| `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane, the theme picker and diagnostics. |
+| `src/styles/app.css` | The role tokens of the four palettes, each light and dark, and the Everyday layout from the Panel 2.1 study. |
 | `tests/` | Unit tests. `tests/fixture-gateway.ts` is the in-memory fixture of the wire protocol. It exists only for tests and is not part of any build. |
 
 Routes are hash routes, so any static host can serve the build: `#/` Home,
@@ -80,8 +80,9 @@ target together. The header clock is local `h:mm` with no AM or PM. A tap opens 
 with every entry, every attribute sent and a Back button. **Arrange** swaps two
 movable cards between places (tap one, then the other). A swap never resizes a
 place. Undo steps back through the changes of this visit, Reset restores the
-default, and every change is saved at once. The order is the only thing the
-client stores (`localStorage`, key `panel.layout.<display>.everyday`), as a
+default, and every change is saved at once. The order and the [theme](#theme)
+are all the client stores. The order is in `localStorage`, key
+`panel.layout.<display>.everyday`, as a
 list of stable group IDs. Timers, Lunch and Schedule are not in the order.
 
 **Rooms** show their groups as banks in four columns that scroll when a room is
@@ -114,6 +115,63 @@ shows the pane and none of the earlier readings.
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
+| `theme-open`, `theme`, `theme-close`, `theme-current`, `theme-unsaved` | The Theme button (`aria-expanded`), the picker, Back, the choice in words, and the notice when the browser did not save it. |
+| `theme-noctis`, `theme-ha`, `theme-graphite`, `theme-everyday` | The palettes. The one in use has `aria-pressed="true"`. |
+| `mode-auto`, `mode-light`, `mode-dark` | The modes, marked the same way. |
+
+## Theme
+
+The Theme button in the header opens a picker in the content area. It offers
+four palettes and three modes, and a choice applies at once, with no reload.
+
+| Palette | Look |
+| --- | --- |
+| Noctis (`noctis`) | Navy, after the Noctis theme of the Movies and Vestaboard pages, with tighter corners. The default. |
+| Home Assistant (`ha`) | Neutral grays with the cyan-blue and amber of the original Home dashboard. |
+| Graphite (`graphite`) | Charcoal and paper grays with a quiet steel accent. |
+| Everyday (`everyday`) | The green the panel shipped with, unchanged. |
+
+Each palette has a light and a dark side. Light and Dark fix the side. Auto
+follows the device's setting, and its changes, through the browser's own
+`color-scheme` handling: the client adds no listener for it. A browser with no
+saved choice starts on Noctis in Dark, whatever the device prefers.
+
+How it works:
+
+- `src/styles/app.css` holds one block per palette. A block gives each role
+  token (`--canvas`, `--surface`, `--high`, `--ink`, `--muted`, `--line`,
+  `--primary`, `--selected`, `--attention`, `--error` and their `--on-` text
+  colors) a light and a dark color with `light-dark()`, plus the two corner
+  radii. Fonts, sizes and the layout are the same in every palette. To change
+  or add a color, edit that block. A new palette also needs an entry in
+  `PALETTES` in `src/core/theme.ts`.
+- `src/core/theme.ts` names the choices, validates them and stores them. The
+  runtime puts `data-palette` and `data-mode` on the document root. With
+  neither attribute the stylesheet paints Noctis Dark, so the page has the
+  default before any script runs.
+- The choice is kept per browser in `localStorage` under `panel.theme`, as
+  `{ v, palette, mode }`. Only a known palette and a known mode are written or
+  read: an unknown value becomes the default for that field, and unreadable
+  text becomes Noctis Dark. The key is separate from the layout keys, so Reset
+  layout does not change the theme.
+- When the browser blocks storage, the choice still applies and lasts until
+  the page is loaded again. The picker says so, and so does the Theme row in
+  Diagnostics.
+
+The picker is not a route. It takes the place of the view inside `main`, and
+the view stays mounted underneath, hidden, so its detail sheet, scroll
+position and readings are there again on Back. Opening it changes no gateway
+view and no subscription. Back, Escape or a second tap on Theme closes it and
+returns focus to the Theme button. Navigating to Home, a room or Diagnostics
+closes it too. The Theme button is not offered while arranging. A palette
+swatch is drawn from that palette's own tokens in the mode in use, and a mode
+swatch from the palette in use: they show colors and corners, never a reading.
+
+`tests/theme.test.ts` covers saved, unknown and wrongly shaped values, blocked
+storage, the separation from the layout, every palette in every mode, and a
+contrast of at least 4.5:1 for every text and fill pairing the stylesheet
+uses, muted text included. It reads the colors from the stylesheet. How the
+palettes look on a display is not covered by a test and needs a browser.
 
 ## Data source
 

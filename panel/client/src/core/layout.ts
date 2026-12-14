@@ -92,7 +92,7 @@ export function loadOrder(storage: StorageLike | null, displayId: string, layout
   return resolveOrder(defaultIds(layout), saved)
 }
 
-/** Layout order is the only thing the client persists. */
+/** Saves this display's order. The theme is kept apart, under its own key (theme.ts). */
 export function saveOrder(
   storage: StorageLike | null,
   displayId: string,
