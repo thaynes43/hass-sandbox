@@ -415,6 +415,8 @@ async def main() -> None:
                                 "zone_unknown": ("climate.test_zone_1", "unknown"),
                                 "zone_back": ("climate.test_zone_1", "heat"),
                                 "zone_lost": ("climate.test_zone_1", "unavailable"),
+                                "range_lost": ("climate.test_range", "unavailable"),
+                                "range_back": ("climate.test_range", "heat_cool"),
                                 "pause": ("timer.kitchen_timer_1", "paused"),
                                 "run": ("timer.kitchen_timer_2", "active"),
                                 "ring": ("input_boolean.kitchen_timer_3_ringing", "on"),
