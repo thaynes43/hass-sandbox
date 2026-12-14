@@ -213,7 +213,9 @@ const goodBurst = (from, k = 0) => {
   const firstSentAt = startAt + 1
   const lastSentAt = firstSentAt + ((changes - 1) * 1000) / soakPlan.burstRate
   const observed = ['20', ...[0, 40, 120, 200, 260, 330, 410, 470, changes - 1].map((n) => String(base + n))]
-  return { base, count: changes, sent: changes, deliveries: changes, startAt, firstSentAt, lastSentAt,
+  const observedAt = observed.map((v, n) => n === 0 ? startAt - 5 : firstSentAt + (Number(v) - base) * 20 + 5)
+  const sentAt = Array.from({ length: changes }, (_, n) => firstSentAt + n * 20)
+  return { sentAt, observedAt, base, count: changes, sent: changes, deliveries: changes, startAt, firstSentAt, lastSentAt,
     endAt: lastSentAt + 1, convergedAt: lastSentAt + 400, before: '20', observed, final: String(base + changes - 1), onHome: true }
 }
 const soak = () => {
@@ -283,6 +285,12 @@ test('R9 accepts a falling heap as zero growth', () => {
 })
 
 const burstSeeds = {
+  'missing send times': (b) => { delete b.sentAt },
+  'stall and catch-up': (b) => { b.sentAt.fill(b.sentAt[75], 55, 75) },
+  'buffered replay after sending ended': (b) => { b.observedAt = b.observed.map((_, i) => b.lastSentAt + i) },
+  'no observation times': (b) => { delete b.observedAt },
+  'missing observation time': (b) => { b.observedAt.pop() },
+  'invalid baseline': (b) => { b.before = null },
   'no fresh delivery': (b) => { b.observed = [b.before, b.final] },
   'nothing observed': (b) => { b.observed = [] },
   'final value only': (b) => { b.observed = [b.final] },

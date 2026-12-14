@@ -120,7 +120,7 @@ NODE_PATH="$PWD/panel/tools/node_modules" timeout 250 nice -n 19 node panel/runt
 `panel/runtime/tests/soak.cjs soak` measures R9 in the manually dispatched
 `Panel soak` workflow (`.github/workflows/panel-soak.yml`). It runs only on
 `main`, has a 145-minute job limit and is never scheduled or run on pull
-requests. The harness refuses `soak` outside GitHub Actions. Never run the
+requests. The harness refuses `soak` outside a manual run on a GitHub-hosted runner on main. Never run the
 soak in a pod or on a workstation.
 
 It uses the LAN loopback harness from `connected.cjs`: the real built client
@@ -146,7 +146,8 @@ any of these is missing, mislabelled or out of order:
 - At least one burst must run and every burst must deliver. Delivery needs
   50 changes/s ±10 %, with every change reaching the gateway's subscription
   and Home shown. The page must show at least three intermediate readings,
-  with one in each third of the burst. Readings must come only from that
+  with one generated and observed in each third of the burst. The rate
+  check covers both the entire burst and every 50 consecutive intervals. Readings must come only from that
   burst and never go backwards. The final reading must appear within 5 s of
   the last send.
 - There must be zero reloads, crashes and page errors, Home must be the only

@@ -302,6 +302,7 @@ async def main() -> None:
                             sent_at.append(mono_ms())
                         burst = {
                             "startAt": start_at,
+                            "sentAt": sent_at,
                             "firstSentAt": sent_at[0],
                             "lastSentAt": sent_at[-1],
                             "endAt": mono_ms(),

@@ -34,23 +34,33 @@ async function soak(plan, display, { burstOnly }) {
   const { page, cdp, id, home, send, origin, faults } = display
   let reloads = 0
   let crashes = 0
-  page.on('crash', () => crashes++)
+  const { measureScope, measureBurst } = await import('../../tools/budget.mjs')
+  const controller = new AbortController()
+  const fail = (reason) => {
+    if (!controller.signal.aborted) console.log('LAN R9 failure:', reason)
+    controller.abort()
+  }
+  page.on('crash', () => { crashes++; fail('browser crash') })
+  page.on('pageerror', () => fail('page error'))
   const response = await page.goto(origin + '/')
   assert.equal(response.status(), 200)
   await home()
-  page.on('domcontentloaded', () => reloads++)
+  page.on('domcontentloaded', () => { reloads++; fail('document reload') })
   const marker = `r9-${process.hrtime.bigint()}`
   await page.evaluate(installReader, marker)
   const onHome = async () => (await id('panel-home').isVisible()) && (await id('group-weather').isVisible())
   const sameDocument = async () => {
-    if ((await page.evaluate(() => window.__soakMarker).catch(() => null)) !== marker) reloads++
+    if ((await page.evaluate(() => window.__soakMarker).catch(() => null)) !== marker) fail('lost original document')
+    controller.signal.throwIfAborted()
   }
 
   const sample = async () => {
     await sameDocument()
     await cdp.send('HeapProfiler.collectGarbage')
     const { usedSize } = await cdp.send('Runtime.getHeapUsage')
-    return { at: now(), heapBytes: Math.round(usedSize), gc: true, onHome: await onHome() }
+    const result = { at: now(), heapBytes: Math.round(usedSize), gc: true, onHome: await onHome() }
+    console.log('LAN R9 sample', JSON.stringify(result))
+    return result
   }
 
   const burst = async (k, changes) => {
@@ -58,16 +68,24 @@ async function soak(plan, display, { burstOnly }) {
     const ready = await onHome()
     const before = await page.evaluate(readWeather)
     const base = (k + 1) * 100_000
-    await page.evaluate(() => {
+    // Align browser performance.now() with the host monotonic clock for this burst.
+    const syncStart = now()
+    const pageTime = await page.evaluate(() => {
+      const ticks = (window.__burstTimes = [])
       const seen = (window.__burstSeen = [])
       const record = () => {
         const value = window.__readWeather()
-        if (value !== null && value !== seen.at(-1)) seen.push(value)
+        if (value !== null && value !== seen.at(-1)) {
+          seen.push(value)
+          ticks.push(performance.now())
+        }
       }
       window.__burstObserver = new MutationObserver(record)
       window.__burstObserver.observe(document.body, { subtree: true, childList: true, characterData: true })
       record()
+      return performance.now()
     })
+    const offset = (syncStart + now()) / 2 - pageTime
     const sent = await send(`burst ${changes} ${plan.burstRate} ${base}`)
     const last = String(base + changes - 1)
     let convergedAt = NaN
@@ -78,12 +96,20 @@ async function soak(plan, display, { burstOnly }) {
         .waitFor({ timeout: 10_000 })
       convergedAt = now()
     } catch {} // Recorded as not converged; the validator fails it.
-    const observed = await page.evaluate(() => {
+    const { observed, ticks } = await page.evaluate(() => {
       window.__burstObserver.disconnect()
-      return window.__burstSeen
+      return { observed: window.__burstSeen, ticks: window.__burstTimes }
     })
     const final = await page.evaluate(readWeather)
-    return { ...sent, base, count: changes, before, observed, final, convergedAt, onHome: ready && (await onHome()) }
+    const observedAt = ticks.map((t) => t + offset)
+    const result = { ...sent, base, count: changes, before, observed, observedAt, final, convergedAt, onHome: ready && (await onHome()) }
+    const failures = measureBurst(result)
+    if (failures.length) fail(failures.join(', '))
+    controller.signal.throwIfAborted()
+    if (!burstOnly) console.log('LAN R9 burst', JSON.stringify({
+      changes, observedChanges: observed.length - 1, convergenceMs: convergedAt - sent.lastSentAt,
+    }))
+    return result
   }
 
   const report = {
@@ -94,7 +120,7 @@ async function soak(plan, display, { burstOnly }) {
     samples: [],
     bursts: [],
   }
-  const until = (t) => delay(Math.max(0, t - now())) // Passive: nothing runs in the test.
+  const until = (t) => delay(Math.max(0, t - now() + 20), undefined, { signal: controller.signal }) // Passive: nothing runs in the test.
   report.startedAt = now()
   report.wallStartedAt = Date.now()
   if (burstOnly) {
@@ -119,7 +145,10 @@ async function soak(plan, display, { burstOnly }) {
   report.reloads = reloads
   report.crashes = crashes
   report.pageErrors = faults.length
+  const { failures } = measureScope(await send('scope'))
   const stats = await send('audit')
+  if (failures.length || stats.views !== 1) fail('upstream subscriptions did not stay on Home')
+  controller.signal.throwIfAborted()
   report.scopes = stats.scopes
   report.commands = stats.commands
   return report
@@ -127,8 +156,12 @@ async function soak(plan, display, { burstOnly }) {
 
 ;(async () => {
   if (mode !== 'soak' && mode !== 'burst-smoke') throw new Error('usage: soak.cjs soak|burst-smoke')
-  if (mode === 'soak' && process.env.GITHUB_ACTIONS !== 'true') {
-    throw new Error('The R9 soak runs only in the hosted Panel soak workflow. Use burst-smoke locally.')
+  if (mode === 'soak' && (process.env.GITHUB_ACTIONS !== 'true' ||
+    process.env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+    process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || process.env.GITHUB_REF !== 'refs/heads/main')) {
+    console.error('The R9 soak runs only in the hosted Panel soak workflow. Use burst-smoke locally.')
+    process.exitCode = 1
+    return
   }
   const { measureSoak, measureBurst, soakPlan } = await import('../../tools/budget.mjs')
   const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
@@ -158,7 +191,7 @@ async function soak(plan, display, { burstOnly }) {
   for (const failure of failures) console.log('LAN R9 failure:', failure)
   assert.deepEqual(failures, [])
   console.log('LAN R9 PASS')
-})().catch((e) => {
-  console.error(e.stack)
+})().catch(() => {
+  console.error('LAN R9 failure: harness stopped before successful completion')
   process.exitCode = 1
 })

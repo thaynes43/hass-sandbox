@@ -210,8 +210,24 @@ export function measureBurst(burst, window = {}) {
   if (burst.onHome !== true) failures.push('burst ran while Home was not shown')
   const last = changes - 1
   const observed = Array.isArray(burst.observed) ? burst.observed : []
+  const { before, sentAt, observedAt } = burst
+  if (!Array.isArray(sentAt) || sentAt.length !== changes || !ordered(...sentAt) ||
+    sentAt[0] !== firstSentAt || sentAt.at(-1) !== lastSentAt) return ['missing or invalid send times']
+  // Verify a sustained rate, including catch-up after a scheduler stall.
+  for (let i = soakPlan.burstRate; i < changes; i++) {
+    const interval = sentAt[i] - sentAt[i - soakPlan.burstRate]
+    if (Math.abs(1000 / interval - 1) > burstRateTolerance) {
+      failures.push('burst rate was not sustained')
+      break
+    }
+  }
+  if (typeof before !== 'string' || !/^-?\d+$/.test(before) || observed[0] !== before ||
+    !Array.isArray(observedAt) || observedAt.length !== observed.length || !ordered(...observedAt)) {
+    return ['missing or invalid baseline or observation times']
+  }
   const indexes = []
-  for (const value of observed) {
+  const fresh = new Set()
+  for (const [i, value] of observed.entries()) {
     if (value === burst.before && indexes.length === 0) continue
     const n = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) - base : NaN
     if (!Number.isInteger(n) || n < 0 || n > last) {
@@ -222,14 +238,15 @@ export function measureBurst(burst, window = {}) {
       failures.push('burst readings went backwards or repeated')
       break
     }
+    const interval = Math.floor((3 * (observedAt[i] - firstSentAt)) / (lastSentAt - firstSentAt))
+    if (n < last && interval === Math.floor((3 * n) / last)) fresh.add(interval)
     indexes.push(n)
   }
   const intermediates = indexes.filter((n) => n < last)
-  const thirds = new Set(intermediates.map((n) => Math.min(2, Math.floor((3 * n) / last))))
-  if (intermediates.length < minimumIntermediates || thirds.size !== 3) {
+  if (intermediates.length < minimumIntermediates || fresh.size !== 3) {
     failures.push('burst lacks fresh intermediate readings in each third')
   }
-  if (burst.final !== String(base + last) || convergedAt - lastSentAt > burstConvergenceMs) {
+  if (indexes.at(-1) !== last || burst.final !== String(base + last) || convergedAt - lastSentAt > burstConvergenceMs) {
     failures.push(`burst did not converge to its last reading within ${burstConvergenceMs} ms`)
   }
   return failures

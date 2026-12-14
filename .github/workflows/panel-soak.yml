@@ -70,7 +70,7 @@ jobs:
             echo '```'
             grep -E '^LAN R9( |$)' "$log" || echo 'No R9 report was produced.'
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
           if [[ "$status" -ne 0 ]]; then
             echo "::error::R9 soak failed with exit status $status"
             exit 1
