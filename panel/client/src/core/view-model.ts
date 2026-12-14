@@ -15,7 +15,23 @@ export interface SchoolDay {
   status: 'normal' | 'stale' | 'partial'
 }
 
+export interface ForecastDay {
+  date: string
+  condition: string
+  high: number | null
+  low: number | null
+  precipitation: number | null
+}
+
+export interface Notice {
+  text: string
+  active: boolean
+}
+
 export interface Entry {
+  forecast?: readonly ForecastDay[]
+  notices?: readonly Notice[]
+  timerSlot?: 1 | 2 | 3
   schoolDays?: readonly SchoolDay[]
   key: string
   label: string
@@ -105,6 +121,45 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
   return rows
 }
 
+const conditions = new Set([
+  'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
+  'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
+])
+
+function bounded(value: unknown, min: number, max: number): value is number | null {
+  return value === null || (typeof value === 'number' && value >= min && value <= max)
+}
+
+function dailyForecast(raw: unknown): ForecastDay[] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 7) return
+  const days: ForecastDay[] = []
+  let previous = ''
+  for (const row of raw) {
+    if (!isModel(row)) return
+    const { date, condition, high, low, precipitation } = row
+    if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
+    if (condition !== null && (!isText(condition, 24) || !conditions.has(condition))) return
+    if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
+    days.push({ date, condition: condition ?? '', high, low, precipitation })
+    previous = date
+  }
+  return days
+}
+
+function noticeList(raw: unknown): Notice[] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 32) return
+  const notices: Notice[] = []
+  let current = false
+  for (const row of raw) {
+    if (!isModel(row)) return
+    const { text, active } = row
+    if (!isText(text) || !text.trim() || typeof active !== 'boolean' || (active && current)) return
+    notices.push({ text, active })
+    current ||= active
+  }
+  return notices
+}
+
 /** One entry, or null when any field is not exactly as the contract says. */
 export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>): Entry | null {
   if (!KEY_PATTERN.test(key) || !isModel(raw)) return null
@@ -121,6 +176,18 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
+  if (group === 'weather' && kind === 'weather' && state !== null) {
+    const forecast = dailyForecast(raw.forecast)
+    if (forecast) entry.forecast = forecast
+  }
+  if (group === 'notifications' && kind === 'sensor' && state !== null) {
+    const notices = noticeList(raw.notices)
+    if (notices) entry.notices = notices
+  }
+  if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
+    const slot = raw.timerSlot
+    if (slot === 1 || slot === 2 || slot === 3) entry.timerSlot = slot
+  }
   return entry
 }
 
