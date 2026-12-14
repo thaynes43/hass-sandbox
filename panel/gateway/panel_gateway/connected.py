@@ -34,7 +34,7 @@ from panel_gateway.policy import (
     ViewSpec,
 )
 from panel_gateway.schedule_week import schedule_week
-from panel_gateway.summaries import KEYS, notification_rows, summary
+from panel_gateway.summaries import _UNSAFE_TEXT, KEYS, notification_rows, summary
 from panel_gateway.upstream import attribute_value, upstream_value
 
 PROFILE_ID = "everyday"
@@ -156,7 +156,10 @@ class ConnectedFeature(FeatureSpec):
             reported = (attributes or {}).get(self.entity, {})
             for key in sorted(self.attributes & ATTRIBUTE_KEYS):
                 if key in reported:
-                    value = attribute_value(reported[key])
+                    if self.kind == "calendar" and key == "message":
+                        value = calendar_title(reported[key])
+                    else:
+                        value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
             if self.summary_source:
@@ -204,8 +207,24 @@ def _no_project(states: Mapping[str, str]) -> None:
     return None  # ConnectedFeature.value replaces the generic projection
 
 
+def calendar_title(value: object) -> str | None:
+    """One title policy for week events and the state-only fallback."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) > 120 or not _valid_label_text(text) or _ENTITY_ID_IN_TEXT.search(text):
+        return None
+    if _UNSAFE_TEXT.search(text) or any(unicodedata.category(ch) == "Cf" for ch in text):
+        return None
+    return text
+
+
 def _valid_label(label: object) -> bool:
-    if not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_LEN:
+    return isinstance(label, str) and len(label) <= MAX_LABEL_LEN and _valid_label_text(label)
+
+
+def _valid_label_text(label: str) -> bool:
+    if not label.strip():
         return False
     if _HTML_OR_URL.search(label):
         return False

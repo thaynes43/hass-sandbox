@@ -31,7 +31,6 @@ import json
 import logging
 import re
 import ssl
-import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
@@ -40,7 +39,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from panel_gateway.clock import Clock, wait_for
-from panel_gateway.connected import ConnectedFeature
+from panel_gateway.connected import ConnectedFeature, calendar_title
 
 if TYPE_CHECKING:
     from panel_gateway.policy import Policy
@@ -56,10 +55,6 @@ _FEATURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _ENTITY_ID = re.compile(r"^calendar\.(?!_)[\da-z_]+(?<!_)$")
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})$")
-_HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;|\bwww\.", re.IGNORECASE)
-_ENTITY_ID_IN_TEXT = re.compile(r"\b[a-z_][a-z0-9_]*\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
-_BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
-_MAX_MESSAGE = 120
 _TOKEN = re.compile(r"^[\x21-\x7e]{1,4096}$")
 _MAX_HEADER_LINE = 8192
 _MAX_HEADERS = 64
@@ -237,18 +232,6 @@ def window(now: datetime) -> tuple[date, datetime, datetime]:
     return today, start, end
 
 
-def _safe_message(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not text or len(text) > _MAX_MESSAGE or _HTML_OR_URL.search(text) or _ENTITY_ID_IN_TEXT.search(text):
-        return None
-    for ch in text:
-        if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp") or ch in _BIDI_CONTROLS:
-            return None
-    return text
-
-
 def _point(value: object) -> tuple[datetime, str, bool]:
     if not isinstance(value, dict) or len(value) != 1:
         raise CalendarFetchError("event_time")
@@ -294,7 +277,7 @@ def parse_events(body: bytes, start: datetime, end: datetime, max_events: int = 
             raise CalendarFetchError("event_time")
         if not (s < end and (e > start or (e == s and s >= start))):
             continue  # outside the seven local dates
-        events.append(CalendarEvent(_safe_message(item.get("summary")), s, e, s_text, e_text))
+        events.append(CalendarEvent(calendar_title(item.get("summary")), s, e, s_text, e_text))
     events.sort(key=lambda ev: (ev.start, ev.end, ev.message or ""))
     return tuple(events)
 

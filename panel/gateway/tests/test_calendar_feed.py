@@ -172,7 +172,7 @@ def test_overflow_is_bounded_and_honest() -> None:
 
 @pytest.mark.parametrize(
     "summary",
-    ["<b>x</b>", "see https://x.invalid", "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121, 7, None, "  "],
+    ["mailto:private-inbox", "/api/private", "javascript:x", "<b>x</b>", "see https://x.invalid", "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121, 7, None, "  "],
 )
 def test_untrusted_summary_is_dropped_but_the_event_stays(summary: object) -> None:
     (value,) = _project([ev("2026-12-15", "2026-12-16", summary)]).values()
@@ -661,3 +661,12 @@ def test_new_york_zone_is_used() -> None:
     assert HOME_ZONE.key == "America/New_York"
     _, start, end = window(datetime(2026, 3, 5, 17, tzinfo=UTC))
     assert end.astimezone(UTC) - start.astimezone(UTC) == timedelta(hours=167)
+
+@async_test
+async def test_calendar_entity_fallback_also_sanitizes_titles() -> None:
+    async with CalHarness(FakeFetcher(CalendarFetchError("status"))) as harness:
+        harness.ha.attributes[CAL]["message"] = "mailto:private-inbox"
+        client = await harness.client()
+        await harness.tick(client, 1)
+        attrs = harness.gateway.project("home")["item_002"]["attributes"]
+        assert "message" not in attrs and "start_time" in attrs
