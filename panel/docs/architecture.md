@@ -44,8 +44,10 @@ The fixture preview is in [GitHub PR #316](https://github.com/thaynes43/hass-san
 The shell renders an ordered list of stable slot IDs from a versioned Everyday
 layout definition. A slot references a registered feature and view by stable
 IDs. Keep IDs independent of the label, position and component filename, and
-key view instances by slot ID. Store only layout preferences locally, keyed by
-display and layout ID, so reordering survives reload and affects one display.
+key view instances by slot ID. The browser stores two preferences locally. Card order is
+keyed by display and layout ID. The [theme](../client/README.md#theme) stores
+the palette and mode separately. Q-01 (14 December 2026, OP1152) sets the
+default to Noctis Dark. Resetting card order preserves the theme.
 On load, keep the saved order for eligible IDs, discard duplicates and unknown
 IDs, and append newly eligible default slots in default order. Missing or
 unreadable stored preferences load the default. Reset deletes that display's

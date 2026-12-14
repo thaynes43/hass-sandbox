@@ -8,7 +8,7 @@ import type { StorageLike } from './layout.ts'
 
 export const PALETTES = [
   { id: 'noctis', label: 'Noctis', note: 'Navy blue' },
-  { id: 'ha', label: 'Home Assistant', note: 'Neutral with cyan and amber' },
+  { id: 'ha', label: 'Home Assistant', note: 'Cyan and amber' },
   { id: 'graphite', label: 'Graphite', note: 'Charcoal gray' },
   { id: 'everyday', label: 'Everyday', note: 'Soft green' },
 ] as const
