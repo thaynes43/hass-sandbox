@@ -80,8 +80,8 @@ export interface CameraVisibility {
   subscribe(run: () => void): () => void
 }
 
-/** One still for one camera. Called for one camera at a time. */
-export type CameraLoad = (id: string) => Promise<Blob>
+/** One still for one camera. Honor abort on timeout or teardown to keep only one transfer active. */
+export type CameraLoad = (id: string, signal: AbortSignal) => Promise<Blob>
 
 export interface CameraGridOptions {
   cameras: readonly CameraSource[]
@@ -209,6 +209,8 @@ export function createCameraGrid(options: CameraGridOptions): CameraGrid {
   /** One load is being waited for. */
   let busy = false
   let cursor = 0
+  let transfer: AbortController | null = null
+  let loadTimer: unknown = null
   let refreshTimer: unknown = null
   let staleTimer: unknown = null
   let selectionTimer: unknown = null
@@ -289,12 +291,15 @@ export function createCameraGrid(options: CameraGridOptions): CameraGrid {
     slot.outstanding = true
     slot.startedAt = startedAt
     cursor = (slot.index + 1) % slots.length
+    const controller = new AbortController()
+    transfer = controller
     let waiting = true
     /** Ends the wait once, whether by an answer or by the time limit. */
     const settle = (blob: Blob | null): void => {
       if (!waiting) return
       waiting = false
-      timeout = stop(timeout)
+      transfer = null
+      loadTimer = stop(loadTimer)
       busy = false
       if (destroyed) return
       if (blob) accept(slot, blob, startedAt)
@@ -302,7 +307,10 @@ export function createCameraGrid(options: CameraGridOptions): CameraGrid {
       publish()
       pump()
     }
-    let timeout: unknown = clock.setTimeout(() => settle(null), LOAD_TIMEOUT_MS)
+    loadTimer = clock.setTimeout(() => {
+      controller.abort()
+      settle(null)
+    }, LOAD_TIMEOUT_MS)
     const answered = (blob: Blob | null): void => {
       slot.outstanding = false
       // An answer that comes after the wait was given up is dropped: how old it is cannot be known.
@@ -311,7 +319,7 @@ export function createCameraGrid(options: CameraGridOptions): CameraGrid {
     }
     let request: Promise<Blob>
     try {
-      request = Promise.resolve(options.load(slot.id))
+      request = Promise.resolve(options.load(slot.id, controller.signal))
     } catch {
       request = Promise.reject(new Error('load failed'))
     }
@@ -429,6 +437,9 @@ export function createCameraGrid(options: CameraGridOptions): CameraGrid {
       if (destroyed) return
       setSelected(null)
       destroyed = true
+      transfer?.abort()
+      transfer = null
+      loadTimer = stop(loadTimer)
       refreshTimer = stop(refreshTimer)
       staleTimer = stop(staleTimer)
       selectionTimer = stop(selectionTimer)

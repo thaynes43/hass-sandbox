@@ -613,3 +613,29 @@ def test_cache_holds_digests_not_sources() -> None:
     cache = StillCache(render=CountingRender())
     cache.get(MARKER * 10)
     assert all(len(k) == 32 for k in cache._entries)
+
+
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+def test_color_key_pixels_are_hidden_before_encoding(mode: str) -> None:
+    key = (240, 128, 144) if mode == "RGB" else 222
+    source = Image.new(mode, (64, 64), key)
+    source.paste("white", (0, 0, 32, 64))
+    result = assert_still(render_still(png(source, transparency=key))).convert("L")
+    assert result.getpixel((48, 32)) == 0
+    assert result.getpixel((16, 32)) == 255
+
+
+@pytest.mark.parametrize(("depth", "kind"), [(2, 0), (4, 0), (16, 2)])
+def test_reject_inexact_png_color_key(depth: int, kind: int) -> None:
+    header = struct.pack(">IIBBBBB", 1, 1, depth, kind, 0, 0, 0)
+    key = b"\x00\x01" * (3 if kind == 2 else 1)
+    sample = key if kind == 2 else bytes([1 << (8 - depth)])
+    data = (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"tRNS", key)
+        + png_chunk(b"IDAT", zlib.compress(b"\0" + sample))
+        + png_chunk(b"IEND", b"")
+    )
+    with pytest.raises(ValueError, match=MALFORMED):
+        render_still(data)

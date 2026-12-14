@@ -51,6 +51,7 @@ async function pass(ms: number, step = 250): Promise<void> {
 type Answer = (id: string) => Promise<Blob>
 
 function rig(cameras: readonly CameraSource[] = NINE, options: { hidden?: boolean; answer?: Answer | null } = {}) {
+  const signals: AbortSignal[] = []
   const calls: { id: string; at: number }[] = []
   const held: { id: string; resolve: (blob: Blob) => void; reject: (error: Error) => void }[] = []
   const created: string[] = []
@@ -64,7 +65,8 @@ function rig(cameras: readonly CameraSource[] = NINE, options: { hidden?: boolea
     answer: (options.answer === undefined ? async () => jpeg() : options.answer) as Answer | null,
   }
   const listeners = new Set<() => void>()
-  const load = (id: string): Promise<Blob> => {
+  const load = (id: string, signal: AbortSignal): Promise<Blob> => {
+    signals.push(signal)
     calls.push({ id, at: Date.now() })
     state.inFlight += 1
     state.most = Math.max(state.most, state.inFlight)
@@ -106,7 +108,7 @@ function rig(cameras: readonly CameraSource[] = NINE, options: { hidden?: boolea
     for (const run of [...listeners]) run()
   }
   const live = () => created.filter((url) => !revoked.includes(url))
-  return { grid, calls, held, created, revoked, selections, state, listeners, see, at, show, live }
+  return { grid, signals, calls, held, created, revoked, selections, state, listeners, see, at, show, live }
 }
 
 test('the grid is always nine cells in the order given, whatever it is handed', () => {
@@ -249,12 +251,14 @@ test('only a JPEG is shown, and one with no type is given the right one', async 
 })
 
 test('a load that never answers is given up, is not asked again and its late answer is dropped', async () => {
-  const { grid, calls, held, at, created, state } = rig(NINE.slice(0, 2), { answer: null })
+  const { grid, signals, calls, held, at, created, state } = rig(NINE.slice(0, 2), { answer: null })
   assert.deepEqual(calls.map((call) => call.id), ['cam1'])
   await pass(LOAD_TIMEOUT_MS - 250)
   assert.equal(at('cam1').status, 'loading')
   assert.equal(calls.length, 1, 'nothing else starts while the first is waited for')
+  assert.equal(signals[0].aborted, false)
   await pass(250)
+  assert.deepEqual(signals.map((signal) => signal.aborted), [true, false])
   assert.equal(at('cam1').status, 'unavailable')
   assert.deepEqual(calls.map((call) => call.id), ['cam1', 'cam2'])
   held[1].resolve(jpeg())
@@ -663,4 +667,32 @@ test('the grid stays test code: no transport or storage, and nothing in src impo
     assert.doesNotMatch(text, /tests\/|camera-grid|Cameras\.svelte|mountCameras/, `${entry.name} does not reach into the tests`)
   }
   assert.doesNotMatch(readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /tests\/|camera/i)
+})
+
+test('destroy cancels the load deadline even when the loader never settles', () => {
+  const pending: AbortSignal[] = []
+  const active = new Set<unknown>()
+  const grid = createCameraGrid({
+    cameras: NINE,
+    load: (_, signal) => {
+      pending.push(signal)
+      return new Promise<Blob>(() => {})
+    },
+    select: () => {},
+    home: () => {},
+    clock: {
+      now: () => 0,
+      setTimeout(run) {
+        active.add(run)
+        return run
+      },
+      clearTimeout(handle) {
+        active.delete(handle)
+      },
+    },
+  })
+  assert.ok(active.size >= 2)
+  grid.destroy()
+  assert.equal(active.size, 0)
+  assert.equal(pending[0].aborted, true)
 })

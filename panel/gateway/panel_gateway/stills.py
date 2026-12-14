@@ -97,11 +97,16 @@ def _orientation(im: Image.Image) -> int:
 
 def _normalize(im: Image.Image) -> Image.Image:
     """Return RGB or RGBA (alpha is flattened after resizing, which Pillow does premultiplied)."""
+    if "transparency" in im.info:
+        # A color key is an alpha mask too. Never turn hidden colors into visible pixels.
+        if im.mode not in ("RGB", "L", "P"):
+            raise ValueError(MALFORMED)
+        return im.convert("RGBA")
     if im.mode in ("RGB", "RGBA"):
         return im
     if im.mode in _HIGH_BIT_MODES:
         return im.convert("I").point(lambda v: v * (1 / 256)).convert("L").convert("RGB")
-    if im.mode in ("LA", "La", "PA", "RGBa") or (im.mode == "P" and "transparency" in im.info):
+    if im.mode in ("LA", "La", "PA", "RGBa"):
         return im.convert("RGBA")
     return im.convert("RGB")
 
@@ -151,6 +156,10 @@ def _decode(source: bytes, limits: StillLimits) -> Image.Image:
         if im.format in ("JPEG", "MPO") and raw_target != (width, height):
             im.draft("RGB", raw_target)  # DCT-domain 1/2, 1/4 or 1/8 decode, never below target
         im.load()
+        # Pillow rescales non-8-bit samples without rescaling their color key.
+        # IHDR bit depth is byte 24. Palette keys are indices, independent of depth.
+        if im.format == "PNG" and "transparency" in im.info and im.mode != "P" and source[24] != 8:
+            raise ValueError(MALFORMED)
         im = _normalize(im)
         if im.size != raw_target:
             im = im.resize(raw_target, Image.Resampling.LANCZOS, reducing_gap=3.0)
