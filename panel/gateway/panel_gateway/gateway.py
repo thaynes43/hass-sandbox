@@ -567,6 +567,8 @@ class Session:
             return "scope_not_ready", "error"  # HA has not sent this view's first event yet
         if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id):
             return "target_unavailable", "rejected"  # never shown as controllable, or HA lacks it
+        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id)):
+            return "target_ineligible", "rejected"  # the opted-in rule refuses HA's latest state
         return None, "accepted"
 
     async def _dispatcher(self) -> None:
@@ -608,6 +610,11 @@ class Session:
             if not self.gw.upstream.controllable(call.entity_id):
                 self.deny("target_unavailable_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
+            # No await between this check and the call being sent: a change queued while
+            # the command waited is judged here, on HA's latest state.
+            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id)):
+                self.deny("target_ineligible_at_dispatch")
+                return await self._send(p.result(item.request_id, "rejected"))
             dispatch = await self.gw.upstream.call_service(call, item.generation)
         except PolicyError as exc:
             self.deny(str(exc))
@@ -627,7 +634,7 @@ class Session:
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
-            for states in upstream.correlated_states(entity_id, dispatch):
+            for states in upstream.correlated_states(entity_id, dispatch, item.action.require_context):
                 # Judge the states HA held at this observation, never a mix with the cache now.
                 if item.action.confirm(item.args, feature.value(states)):
                     return await self._send(p.result(item.request_id, "confirmed"))

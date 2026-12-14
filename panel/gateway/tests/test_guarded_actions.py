@@ -20,7 +20,13 @@ import pytest
 
 from panel_gateway.policy import ActionSpec, Policy, ServiceCall
 from tests.harness import Harness, async_test, of_type
-from tests.room_controls import ROOM_LAMP, ROOM_SWITCH, ROOM_VIEW, room_policy, room_states
+from tests.room_controls import (
+    ROOM_LAMP,
+    ROOM_SWITCH,
+    ROOM_VIEW,
+    room_policy,
+    room_states,
+)
 
 CONFIRM_WINDOW = 3.0  # Limits.confirm_timeout default
 Eligible = Callable[[Mapping[str, Any], str], bool]
@@ -326,6 +332,8 @@ async def test_guards_are_per_action_and_leave_an_unguarded_sibling_unchanged() 
         await h.clock.advance(0)
         assert results(c.drain())[0] == ("c-switch", "accepted")
         assert [s["target"]["entity_id"] for s in h.ha.service_calls] == [ROOM_SWITCH]
+        await h.clock.advance(CONFIRM_WINDOW + 0.1)  # no change observed: the first one ends in error
+        assert results(c.drain()) == [("c-switch", "error")]
         h.ha.set_state(ROOM_SWITCH, "off")
         await h.clock.advance(0)
         c.drain()
