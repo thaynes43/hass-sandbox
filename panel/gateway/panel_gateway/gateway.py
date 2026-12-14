@@ -16,7 +16,7 @@ from starlette.websockets import WebSocket
 
 from panel_gateway import protocol as p
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
-from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
+from panel_gateway.config import DisplayIdentity, GatewayConfig
 from panel_gateway.policy import ActionSpec, PolicyError, Profile
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
@@ -167,7 +167,7 @@ class Gateway:
         token = ws.cookies.get(SESSION_COOKIE)
         identity = None
         if token and len(token) <= _MAX_TOKEN_LEN:
-            identity = self.config.displays.get(token_digest(token))
+            identity = self.config.resolve_display(token)
         if identity is None:
             self.deny("identity")
             return p.CLOSE_UNAUTHENTICATED

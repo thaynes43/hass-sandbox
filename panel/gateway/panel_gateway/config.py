@@ -77,6 +77,13 @@ class GatewayConfig:
     ha_url: str
     ha_token: Callable[[], str]
     limits: Limits = field(default_factory=Limits)
+    paired_display: Callable[[str], DisplayIdentity | None] | None = None
+
+    def resolve_display(self, token: str) -> DisplayIdentity | None:
+        provisioned = self.displays.get(token_digest(token))
+        if provisioned is not None or self.paired_display is None:
+            return provisioned
+        return self.paired_display(token)
 
     def __post_init__(self) -> None:
         url = urlsplit(self.ha_url)
