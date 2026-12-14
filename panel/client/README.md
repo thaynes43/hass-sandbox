@@ -40,8 +40,37 @@ check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
 never replaced by a default. Rooms and most details keep key order. The Home calendar
 and its detail put active events first, then other dated readings by start
 time, then undated and unavailable sources. Dates without a time stay on
-their local day. The panel can only order the current readings from each
-calendar. It cannot reconstruct a week of events from those readings.
+their local day.
+
+### Calendar agenda
+
+`src/core/agenda.ts` reads the Home `calendar` group as local days. One
+reading of kind `calendar` with state `on` or `off` and a readable
+`start_time` is one event. Several readings may share a calendar's label. A
+reading that is `off` with no start is a calendar with nothing to list. A
+time with an offset goes on the local day it falls on in the display's time
+zone. A floating time and a date without a time keep the date as written. An
+end is exclusive. An end that is missing, unreadable or not after the start is
+left out, not guessed.
+
+- **Home card.** It lists the first three events to come, then every other
+  event on the same local day as the third. Three is a target, not a cap.
+  Events on later days are counted in a `N later` footer and listed only in
+  the detail. Rows that do not fit scroll inside the card, which then shows a
+  line under the rows and a `Scroll for more` footer. A touch on rows that
+  scroll does not open the detail. The heading, the footer and the keyboard
+  still do. With no event to come the card keeps its ordinary rows.
+- **Detail.** `CalendarAgenda.svelte` replaces the generic sheets when Home's
+  calendar group has at least one `calendar` reading that is `on` or `off`. It
+  shows today and the next six days, then `Later`, then `Calendars` for every
+  reading that is not an event. Each reading keeps one `detail-<key>` hook. An
+  event covering several days repeats on each as `agenda-repeat-<key>`. Any
+  other group, a single selected entry and a feed with no such reading keep
+  the generic sheets.
+
+The panel lists only the events the gateway sent. It cannot tell whether a
+calendar sent all of them, so it never says a day or the week is complete. An
+unavailable calendar is counted in a notice. All test events are made up.
 
 Four Home cards use `cardOrder` in `src/core/card.ts` to put the primary
 readings in the space available. Climate shows thermostats first. Locks
