@@ -148,9 +148,10 @@ class Upstream:
         self._forecast_entities = frozenset(
             e for e in forecast_entities & entity_ids if e.startswith("weather.")
         )
+        self._forecast_demand: frozenset[str] = frozenset()
         self.forecasts: dict[str, list[Row]] = {}
-        self._fc_subs: dict[str, int] = {}  # entity -> subscription id on the current connection
-        self._fc_ids: dict[int, str] = {}  # subscription id -> entity
+        self._fc_subs: dict[str, int] = {}  # subscriptions on the current connection, including pending removals
+        self._fc_ids: dict[int, str] = {}  # subscription id -> entity for messages we still accept
         self._fc_unsupported: set[str] = set()  # HA refused it on this connection
 
     def add_listener(self, listener: UpstreamListener) -> None:
@@ -170,9 +171,30 @@ class Upstream:
                 await self._task
             self._task = None
 
-    async def set_scope(self, entities: frozenset[str]) -> None:
-        """Subscribe exactly ``entities`` (within the allowlist); an empty scope subscribes nothing."""
+    async def set_scope(
+        self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None
+    ) -> None:
+        """Set both scopes before yielding to the worker.
+
+        Forecast demand may further restrict the configured forecast entities in scope.
+        """
         self.desired = entities & self.entity_ids
+        forecasts = self._forecast_entities & self.desired
+        if forecast_demand is not None:
+            forecasts &= forecast_demand
+        dropped = self._forecast_demand - forecasts
+        self._forecast_demand = forecasts
+        changed = False
+        for eid in dropped:
+            sub_id = self._fc_subs.get(eid)
+            if sub_id is not None:
+                # A rapid re-entry still needs a new subscription id. Keep the old id
+                # for the worker to unsubscribe, but stop accepting its messages now.
+                self._fc_ids.pop(sub_id, None)
+            changed |= self.forecasts.pop(eid, None) is not None
+        self._fc_unsupported.difference_update(dropped)
+        if changed:
+            self._notify()
         self._scope_version += 1
         kick = self._scope_kick
         if self._conn is None or not self.available or kick is None:
@@ -566,11 +588,8 @@ class Upstream:
         # The connected policy cannot dispatch commands. It needs no history of state maps.
         if seen and self._allowed_calls:
             self._observe(seen)
-        for eid in [e for e in self.forecasts if self.states.get(e) in (None, *_NOT_CONTROLLABLE)]:
+        for eid in [e for e in self.forecasts if self.states.get(e) in (None, "", *_NOT_CONTROLLABLE)]:
             del self.forecasts[eid]  # its entity is unavailable or gone: no forecast to show
-
-    def _forecast_wanted(self) -> frozenset[str]:
-        return self._forecast_entities & self.desired & self.subscribed
 
     def _reset_forecasts(self) -> bool:
         """Forget every forecast subscription and row (a new or lost connection)."""
@@ -589,19 +608,19 @@ class Upstream:
         that leaves the wanted set is forgotten before its unsubscribe is sent, so anything
         HA still sends for it is ignored. A refused unsubscribe is harmless and ignored.
         """
-        wanted = self._forecast_wanted()
-        changed = False
-        for eid in sorted(set(self._fc_subs) - wanted):
-            sub_id = self._fc_subs.pop(eid)
-            self._fc_ids.pop(sub_id, None)
-            changed |= self.forecasts.pop(eid, None) is not None
+        for eid, sub_id in sorted(self._fc_subs.items()):
+            if sub_id in self._fc_ids:
+                continue
+            self._fc_subs.pop(eid, None)
             await conn.send(
                 json.dumps({"id": self._id(), "type": "unsubscribe_events", "subscription": sub_id})
             )
-        self._fc_unsupported &= wanted  # a reactivated entity is asked again
+        wanted = self._forecast_demand & self.subscribed
         for eid in sorted(wanted - set(self._fc_subs) - self._fc_unsupported):
             if conn is not self._conn:
                 break
+            if eid not in self._forecast_demand:
+                continue  # demand may have changed during a previous send
             sub_id = self._id()
             self._fc_subs[eid] = sub_id
             self._fc_ids[sub_id] = eid
@@ -615,8 +634,6 @@ class Upstream:
                     }
                 )
             )
-        if changed:
-            self._notify()
 
     def _forecast_message(self, sub_id: int, msg: dict[str, Any]) -> None:
         """Apply a forecast subscription's result or event; never touches entity state."""
@@ -633,7 +650,7 @@ class Upstream:
         if kind != "event":
             return
         rows = sanitize_daily(msg.get("event"))
-        if rows is None or self.states.get(eid) in (None, *_NOT_CONTROLLABLE):
+        if rows is None or self.states.get(eid) in (None, "", *_NOT_CONTROLLABLE):
             if self.forecasts.pop(eid, None) is not None:
                 self._notify()
         elif self.forecasts.get(eid) != rows:
