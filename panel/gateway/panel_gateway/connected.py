@@ -156,14 +156,18 @@ class ConnectedFeature(FeatureSpec):
             if self.summary_source:
                 # School visibility and selection are existing HA inputs, never inferred from a name.
                 selected = states.get(self.selection) if self.selection else None
-                if self.group in ("lunch", "schedule") and (not self.season or states.get(self.season) != "on"):
+                school_summary = self.group in ("lunch", "schedule")
+                lunch_error = self.group == "lunch" and state == "error"
+                if school_summary and (not self.season or states.get(self.season) != "on"):
                     state = None
                     attrs.clear()
-                elif state not in ("error", "failed", "stale"):
-                    text = summary(self.group, reported, selection=selected, now=datetime.now(UTC))
+                elif lunch_error or state not in ("error", "failed", "stale"):
+                    text = summary(
+                        self.group, reported, selection=selected, now=datetime.now(UTC), source_state=state
+                    )
                     if text:
                         state = text
-                    elif self.group in ("lunch", "schedule"):
+                    elif school_summary and not lunch_error:
                         state = None
                         attrs.clear()
         return {"label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
