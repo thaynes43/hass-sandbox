@@ -54,6 +54,12 @@ function showPhotos(frames: string[], idle: boolean, corrupt: boolean) {
   const ids = frames.map((_, i) => 'photo' + i)
   const requested: string[] = []
   let wakes = 0
+  let taps = 0
+  const home = document.createElement('button')
+  home.dataset.testid = 'home-target'
+  home.style.cssText = 'position:fixed;inset:0'
+  home.onclick = () => taps++
+  let closed: Promise<void> | undefined
   const stopPhotos = mountFrame(document.body, {
     ids,
     idle,
@@ -62,11 +68,18 @@ function showPhotos(frames: string[], idle: boolean, corrupt: boolean) {
       const bytes = corrupt && id === 'photo1' ? 'bad' : atob(frames[ids.indexOf(id)])
       return new Blob([Uint8Array.from(bytes, c => c.charCodeAt(0))], { type: 'image/jpeg' })
     },
-    home: () => wakes++,
+    home: () => {
+      wakes++
+      closed = stopPhotos()
+      document.body.append(home)
+    },
   })
   Object.assign(window, {
-    stopPhotos,
-    photoAudit: () => ({ requested, wakes, peak, urls: active.size }),
+    stopPhotos: async () => {
+      await (closed ?? stopPhotos())
+      home.remove()
+    },
+    photoAudit: () => ({ requested, wakes, taps, peak, urls: active.size }),
   })
 }
 

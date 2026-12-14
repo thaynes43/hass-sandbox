@@ -30,7 +30,7 @@
         src={view.url}
         alt=""
         draggable="false"
-        onerror={() => frame?.broken(view.url)}
+        onerror={(event) => frame?.broken(event.currentTarget.getAttribute('src'))}
       />
     {/key}
   {:else}
