@@ -266,8 +266,8 @@ test('both views pass the panel guardrails once a card and the detail sheet use 
 
   // In memory only: the wiring a card and the detail sheet would use.
   const wire = (file: string, component: string, anchor: string, markup: string): void => {
-    const text = files.get(file)
-    assert.ok(text?.includes(anchor) && text.includes('</script>'), file)
+    const text = files.get(file) ?? ''
+    assert.ok(text.includes(anchor) && text.includes('</script>'), file)
     files.set(
       file,
       text
