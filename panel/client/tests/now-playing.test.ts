@@ -192,16 +192,6 @@ test('the scoped style uses only role tokens every palette defines, so it follow
   assert.ok([...style.toString().matchAll(/color:\s*([^;]+)/g)].every(([, value]) => value.trim().startsWith('var(--')))
 })
 
-/** Detail.svelte with the board in place of its sheets for one media player: the wire this view is made for. */
-function wired(detail: string): string {
-  if (detail.includes('NowPlaying')) return detail
-  const sheets = detail.slice(detail.indexOf('  {:else}\n    <div class="sheets"'), detail.lastIndexOf('  {/if}'))
-  assert.ok(sheets.length > 0)
-  return detail
-    .replace("import Icon from '../shell/Icon.svelte'", "import Icon from '../shell/Icon.svelte'\n  import NowPlaying from './NowPlaying.svelte'")
-    .replace(sheets, `  {:else if entries.length === 1 && entries[0].kind === 'media_player'}\n    <NowPlaying entry={entries[0]} />\n${sheets}`)
-}
-
 test('once mounted from the detail, the view holds the Home and idle guardrails', async () => {
   const { inspectPanel } = await import(new URL('./panel-guardrails.mjs', import.meta.url).href)
   const files = new Map<string, string>([['index.html', readFileSync(join(client, 'index.html'), 'utf8')]])
@@ -210,9 +200,9 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
     const file = join(entry.parentPath, entry.name).slice(client.length + 1).replaceAll('\\', '/')
     files.set(file, readFileSync(join(client, file), 'utf8'))
   }
-  const detail = wired(files.get(DETAIL) ?? '')
+  const detail = files.get(DETAIL) ?? ''
   assert.match(detail, /<NowPlaying entry=\{entries\[0\]\} \/>/)
-  const { violations, coverage } = inspectPanel(new Map(files).set(DETAIL, detail))
+  const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
   const without = detail.replace("import NowPlaying from './NowPlaying.svelte'", '')
   assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)

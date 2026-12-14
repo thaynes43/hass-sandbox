@@ -24,6 +24,12 @@ def install_week(views, records):
     add("speaker", "media_player.test_speaker", "music", "playing", {
         "media_title": "Paper Sails", "media_artist": "Test Artist", "volume_level": 0.25,
     }, ("media_title", "media_artist", "volume_level"))
+    room_player = "media_player.test_room"
+    records[room_player] = {"s": "playing", "a": {"media_title": "The Tide", "volume_level": 1}}
+    views["rooms/kitchen-dining"].append({
+        "entity": room_player, "id": "room_player", "label": "Kitchen speaker", "group": "media",
+        "attributes": ["media_title", "volume_level"],
+    })
     add("catalog", "sensor.media_dashboard_status", "movies", "ok", {
         "categories": {
             "in_theaters": [{"title": "Paper Birds", "year": 2026, "runtime_min": 94, "poster": "NeverShow"}],
