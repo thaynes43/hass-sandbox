@@ -18,7 +18,7 @@ export interface MovieRow {
 export type MovieEntry = Entry & { readonly movieRows?: readonly MovieRow[] }
 
 /** The most titles one shelf lists. The gateway holds the same cap; it is held again here. */
-export const SHELF_ROWS = 8
+export const SHELF_ROWS = 20
 
 /** The four published categories, in the order the gateway sends them. */
 export const SHELVES: readonly (readonly [id: string, label: string])[] = [

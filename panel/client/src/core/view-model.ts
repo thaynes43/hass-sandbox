@@ -190,7 +190,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows
-    if (Array.isArray(rows) && rows.length <= 32) {
+    if (Array.isArray(rows) && rows.length <= 80) {
       const reported = raw.movieCategories
       if (Array.isArray(reported) && reported.length <= 4) {
         entry.movieCategories = reported.filter((x: unknown) => isText(x, 12))
