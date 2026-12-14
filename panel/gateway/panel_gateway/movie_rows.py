@@ -16,7 +16,7 @@ from panel_gateway.summaries import _NOTICE_ID, _InvalidField, _object, _plain, 
 
 CATEGORIES: tuple[str, ...] = ("in_theaters", "plex_movies", "plex_shows", "coming_soon")
 
-_MAX_TITLES = 8
+_MAX_TITLES = 20
 _MAX_SOURCE_ITEMS = 128
 _TITLE_UNITS = 80
 _MAX_RUNTIME = 1440
@@ -64,7 +64,7 @@ def _category_rows(slug: str, raw: object) -> list[dict[str, str]]:
     if not isinstance(raw, list) or len(raw) > _MAX_SOURCE_ITEMS:
         return []
     rows: list[dict[str, str]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for value in raw:
         try:
             item = _object(value)
@@ -73,7 +73,8 @@ def _category_rows(slug: str, raw: object) -> list[dict[str, str]]:
             title = _clip(_title(item))
         except _InvalidField:
             continue
-        key = " ".join(title.casefold().split())
+        year = _year(item.get("year"))
+        key = (" ".join(title.casefold().split()), year)
         if key in seen:
             continue
         seen.add(key)
@@ -81,7 +82,7 @@ def _category_rows(slug: str, raw: object) -> list[dict[str, str]]:
             {
                 "category": slug,
                 "title": title,
-                "year": _year(item.get("year")),
+                "year": year,
                 "runtime": _runtime(item.get("runtime_min")),
             }
         )
@@ -91,7 +92,7 @@ def _category_rows(slug: str, raw: object) -> list[dict[str, str]]:
 
 
 def movie_rows(attrs: Mapping[str, object]) -> list[dict[str, str]]:
-    """Return up to eight visible titles per known category, in published order."""
+    """Return up to twenty visible titles per known category, in published order."""
     categories = attrs.get("categories") if isinstance(attrs, Mapping) else None
     if not isinstance(categories, Mapping):
         return []

@@ -51,11 +51,11 @@ test('sparse categories keep their shelf and every row lands on its own category
   assert.deepEqual(titles([sensor('a', twice)]), [[], ['Sample', 'Sample'], ['Sample'], []])
 })
 
-test('a shelf holds at most eight titles and a row of an unknown category has no shelf', () => {
-  assert.equal(SHELF_ROWS, 8)
-  const many = Array.from({ length: 11 }, (_, at) => row('plex_movies', `Sample ${at + 1}`))
+test('a shelf holds at most twenty titles and a row of an unknown category has no shelf', () => {
+  assert.equal(SHELF_ROWS, 20)
+  const many = Array.from({ length: 24 }, (_, at) => row('plex_movies', `Sample ${at + 1}`))
   const [, movies, shows] = movieShelves([sensor('a', [...many, row('plex_shows', 'Sample show'), row('archive', 'Sample other')])])
-  assert.deepEqual(movies.rows?.map((item) => item.title), many.slice(0, 8).map((item) => item.title))
+  assert.deepEqual(movies.rows?.map((item) => item.title), many.slice(0, 20).map((item) => item.title))
   assert.deepEqual(shows.rows?.map((item) => item.title), ['Sample show'])
   assert.equal(movieShelves([sensor('a', [row('archive', 'Sample other')])]).every((shelf) => shelf.rows?.length === 0), true)
 })

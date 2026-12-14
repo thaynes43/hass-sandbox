@@ -72,8 +72,8 @@ def test_categories_follow_fixed_order_regardless_of_publisher_key_order() -> No
     assert [row["title"] for row in rows] == ["Arc", "Brook", "Crest", "Dawn"]
 
 
-def test_each_category_caps_at_eight_distinct_titles_in_published_order() -> None:
-    names = [f"Film {letter}" for letter in "ABCDEFGHIJKL"]
+def test_each_category_caps_at_twenty_distinct_titles_in_published_order() -> None:
+    names = [f"Film {letter}" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"]
     attrs = published(
         in_theaters=[item(name) for name in names],
         coming_soon=[item(name) for name in reversed(names)],
@@ -81,20 +81,21 @@ def test_each_category_caps_at_eight_distinct_titles_in_published_order() -> Non
 
     rows = movie_rows(attrs)
 
-    assert titles(rows, "in_theaters") == names[:8]
-    assert titles(rows, "coming_soon") == list(reversed(names))[:8]
-    assert len(rows) == 16
+    assert titles(rows, "in_theaters") == names[:20]
+    assert titles(rows, "coming_soon") == list(reversed(names))[:20]
+    assert len(rows) == 40
 
 
 def test_duplicates_collapse_to_first_and_do_not_consume_the_cap() -> None:
-    entries = [item("Echo", year=2020), item("echo  ", year=1999), item("ECHO", runtime_min=90)]
-    entries += [item(f"Title {n}") for n in range(10)]
+    entries = [item("Echo", year=2020), item("echo  ", year=1999), item("ECHO", year=2020, runtime_min=90)]
+    entries += [item(f"Title {n}") for n in range(23)]
 
     rows = movie_rows(published(plex_shows=entries))
 
     shows = [row for row in rows if row["category"] == "plex_shows"]
     assert shows[0] == {"category": "plex_shows", "title": "Echo", "year": "2020", "runtime": ""}
-    assert [row["title"] for row in shows] == ["Echo"] + [f"Title {n}" for n in range(7)]
+    assert [row["title"] for row in shows] == ["Echo", "echo"] + [f"Title {n}" for n in range(18)]
+    assert shows[1]["year"] == "1999"
 
 
 def test_same_title_may_appear_in_different_categories() -> None:
@@ -294,7 +295,7 @@ def test_oversized_source_list_is_rejected_as_malformed() -> None:
     rows = movie_rows(attrs)
 
     assert titles(rows, "in_theaters") == []
-    assert titles(rows, "plex_movies") == [f"Bounded {n}" for n in range(8)]
+    assert titles(rows, "plex_movies") == [f"Bounded {n}" for n in range(20)]
 
 
 def test_total_output_is_bounded_and_all_strings() -> None:
@@ -302,7 +303,7 @@ def test_total_output_is_bounded_and_all_strings() -> None:
 
     rows = movie_rows(attrs)
 
-    assert len(rows) == 32
+    assert len(rows) == 80
     for row in rows:
         assert list(row) == ROW_KEYS
         assert all(type(value) is str for value in row.values())
