@@ -4,30 +4,10 @@ const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { once } = require('node:events')
 const { chromium } = require('playwright')
-const { resolve } = require('node:path')
-const { pathToFileURL } = require('node:url')
-
-async function script() {
-  const root = resolve('panel/client')
-  const { createRequire } = require('node:module')
-  const fromClient = createRequire(resolve(root, 'package.json'))
-  const { build } = await import(pathToFileURL(fromClient.resolve('vite')))
-  const config = await build({
-    root, logLevel: 'error',
-    build: {
-      write: false, minify: false,
-      lib: { entry: resolve(root, 'tests/control-driver.ts'), formats: ['iife'], name: 'lab' },
-    },
-  })
-  const outputs = (Array.isArray(config) ? config : [config]).flatMap((result) => result.output)
-  const code = outputs.filter(item => item.type === 'chunk')
-  assert.equal(code.length, 1)
-  assert.deepEqual(code[0].imports, [])
-  return { js: code[0].code, css: outputs.filter(item => item.fileName.endsWith('.css')).map(item => item.source).join('\n') }
-}
+const { script } = require('../test-bundle.cjs')
 
 async function run() {
-  const bundle = await script()
+  const bundle = await script('control-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   try {
     await check(browser, bundle, 'room', exercise)
