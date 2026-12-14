@@ -288,6 +288,9 @@ def summary(
     try:
         match group:
             case "countdown":
+                # "idle" means the publisher shows nothing; any cached active entry is stale.
+                if source_state == "idle":
+                    return None
                 text = _countdown(attrs)
             case "notifications":
                 text = _notification(attrs)

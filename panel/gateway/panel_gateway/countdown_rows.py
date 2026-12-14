@@ -22,6 +22,10 @@ TEXT_LIMIT = 40
 
 _MAX_ENTRIES = 1024
 _TARGET_LIMIT = 64
+_ID_LIMIT = 255
+_FIELD_LIMIT = 1024  # the longest text ``_plain`` accepts
+_TEXT_FIELDS = ("title", "countdown_text", "target_datetime")
+_FLAGS = ("hidden", "private")
 _ZONE = ZoneInfo("America/New_York")
 
 Row = dict[str, str | bool]
@@ -83,20 +87,67 @@ def _visible(entry: object) -> Row | None:
     return {"title": title, "text": remaining, "target": target, "active": False}
 
 
-def _active_position(entries: list[Mapping[str, object]], active: object) -> int | None:
-    """Find the visible entry that ``active_countdown`` names, if exactly one."""
-    if not isinstance(active, Mapping) or not active:
+def compact_countdown(entry: object) -> dict[str, object] | None:
+    """Keep only what a row or the summary reads from one published countdown.
+
+    Prompts, image fields and other metadata are dropped so they cannot push the
+    list past the upstream size bound. A hidden, private or expired entry keeps only
+    its id and flags: enough to stay out of the rows and to keep id matching honest.
+    A field that is present but cannot be vouched for (too long, not a string)
+    becomes ``False``, which every reader rejects, so compaction never turns a bad
+    entry into a valid one. A non-mapping yields ``None``.
+    """
+    if not isinstance(entry, Mapping):
+        return None
+    out: dict[str, object] = {}
+    if "id" in entry:
+        value = entry["id"]
+        out["id"] = value if isinstance(value, str) and len(value) <= _ID_LIMIT else False
+    for flag in _FLAGS:
+        if flag in entry:
+            out[flag] = entry[flag] is not False
+    text = entry.get("countdown_text")
+    if any(out.get(flag) for flag in _FLAGS) or text == "":
+        if text == "":
+            out["countdown_text"] = ""
+        return out
+    for field in _TEXT_FIELDS:
+        if field in entry:
+            value = entry[field]
+            out[field] = (
+                value if value is None or (isinstance(value, str) and len(value) <= _FIELD_LIMIT) else False
+            )
+    return out
+
+
+def compact_countdowns(entries: object) -> list[dict[str, object] | None] | None:
+    """Compact the published list, or ``None`` when it is not a bounded list."""
+    if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
+        return None
+    return [compact_countdown(entry) for entry in entries]
+
+
+def _active_position(entries: list[object], rows: list[Row | None], active: object) -> int | None:
+    """Index of the one visible entry that ``active_countdown`` names, else None.
+
+    Matching runs over every entry, hidden ones included, so a hidden or private
+    entry sharing an id with a visible one can never feature the visible row. An
+    active countdown that would not itself be shown highlights nothing.
+    """
+    if not isinstance(active, Mapping) or not active or _visible(active) is None:
         return None
     wanted = dict(active)
     active_id = wanted.get("id")
+    mappings = [(i, e) for i, e in enumerate(entries) if isinstance(e, Mapping)]
     if isinstance(active_id, str) and active_id:
-        candidates = [i for i, e in enumerate(entries) if e.get("id") == active_id]
-        if len(candidates) == 1:
-            return candidates[0]
-        candidates = [i for i in candidates if dict(entries[i]) == wanted]
+        candidates = [(i, e) for i, e in mappings if e.get("id") == active_id]
+        if len(candidates) > 1:
+            candidates = [(i, e) for i, e in candidates if dict(e) == wanted]
     else:
-        candidates = [i for i, e in enumerate(entries) if dict(e) == wanted]
-    return candidates[0] if len(candidates) == 1 else None
+        candidates = [(i, e) for i, e in mappings if dict(e) == wanted]
+    if len(candidates) != 1 or rows[candidates[0][0]] is None:
+        return None
+    return candidates[0][0]
 
 
 def countdown_rows(attrs: Mapping[str, object]) -> list[Row]:
@@ -111,16 +162,19 @@ def countdown_rows(attrs: Mapping[str, object]) -> list[Row]:
     entries = attrs.get("countdowns") if isinstance(attrs, Mapping) else None
     if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
         return []
-    sources: list[Mapping[str, object]] = []
+    all_rows = [_visible(entry) for entry in entries]
+    index = _active_position(entries, all_rows, attrs.get("active_countdown"))
+    if index is not None:
+        active_row = all_rows[index]
+        if active_row is not None:
+            active_row["active"] = True
+    position: int | None = None
     rows: list[Row] = []
-    for entry in entries:
-        row = _visible(entry)
-        if row is not None and isinstance(entry, Mapping):
-            sources.append(entry)
+    for i, row in enumerate(all_rows):
+        if row is not None:
+            if i == index:
+                position = len(rows)
             rows.append(row)
-    position = _active_position(sources, attrs.get("active_countdown"))
-    if position is not None:
-        rows[position]["active"] = True
     if len(rows) <= MAX_ROWS:
         return rows
     if position is not None and position >= MAX_ROWS:

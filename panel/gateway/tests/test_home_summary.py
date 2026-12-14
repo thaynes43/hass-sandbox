@@ -99,9 +99,17 @@ def test_nested_objects_are_limited_and_not_passed_as_scalars() -> None:
             }
         }
     }
+    # Unused metadata is discarded before the size bound, so it no longer hides
+    # a valid summary; it never reaches the display either.
     model = project_view(policy, "home", {SOURCE: "running"}, attrs)
-    assert "Break" not in str(model)
+    assert "Break" in model["event"]["state"]
+    assert "xxxx" not in str(model)
     assert model["event"]["attributes"] == {}
+    # A field the summary does read still fails closed when it is too long.
+    attrs[SOURCE]["active_countdown"]["title"] = "B" * 70_000
+    model = project_view(policy, "home", {SOURCE: "running"}, attrs)
+    assert model["event"]["state"] == "running"
+    assert "BBBB" not in str(model)
 
 
 def test_school_visibility_requires_one_positive_season_and_hides_selection() -> None:
@@ -274,3 +282,84 @@ def test_countdown_list_is_gated_and_matches_the_active_row() -> None:
         assert "countdowns" not in entry(state)
     attrs[SOURCE]["active_countdown"] = hidden
     assert "NeverShow" not in str(entry("1D"))
+
+
+def _countdown(n: int, **extra: Any) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": f"id-{n}", "title": f"Event {n}", "countdown_text": f"{n}D", "hidden": False,
+        "target_datetime": "2026-12-25T07:30", "image_url": f"/local/c/{n}.png", "image_version": 1,
+    }
+    entry.update(extra)
+    return entry
+
+
+@async_test
+async def test_state_only_idle_clears_cached_active_summary_and_rows() -> None:
+    async with Harness(states={SOURCE: "2D"}, policy=load_policy(_config())) as h:
+        c = await h.client(view="home")
+        c.drain()
+        active = _countdown(2, title="Holiday")
+        h.ha.push_raw_event(
+            {"c": {SOURCE: {"+": {"a": {"active_countdown": active, "countdowns": [active]}}}}}
+        )
+        await h.clock.advance(0)
+        (update,) = of_type(c.drain(), "diff")
+        assert "Holiday" in update["changes"]["event"]["state"]
+        assert update["changes"]["event"]["countdowns"][0]["active"] is True
+        # The publisher goes idle; HA reports only the state, the cached attributes remain.
+        h.ha.push_raw_event({"c": {SOURCE: {"+": {"s": "idle"}}}})
+        await h.clock.advance(0)
+        (update,) = of_type(c.drain(), "diff")
+        assert update["changes"]["event"]["state"] == "idle"
+        assert "countdowns" not in update["changes"]["event"]
+        assert "Holiday" not in str(update)
+
+
+def test_idle_never_summarises_a_cached_active_countdown() -> None:
+    policy = load_policy(_config())
+    active = _countdown(1, title="Holiday")
+    attrs = {SOURCE: {"active_countdown": active, "countdowns": [active]}}
+    assert "Holiday" in project_view(policy, "home", {SOURCE: "1D"}, attrs)["event"]["state"]
+    model = project_view(policy, "home", {SOURCE: "idle"}, attrs)["event"]
+    assert model["state"] == "idle" and "countdowns" not in model
+
+
+def test_hidden_or_private_active_sharing_an_id_features_no_visible_row() -> None:
+    policy = load_policy(_config())
+    for flag in ("hidden", "private"):
+        secret = _countdown(1, title="NeverShow", **{flag: True})
+        shown = _countdown(2, id="id-1", title="Shown")
+        attrs = {SOURCE: {"active_countdown": secret, "countdowns": [secret, shown]}}
+        event = project_view(policy, "home", {SOURCE: "1D"}, attrs)["event"]
+        assert event["countdowns"] == [
+            {"title": "Shown", "text": "2D", "target": "2026-12-25T07:30", "active": False}
+        ]
+        assert event["state"] == "1D"
+        assert "NeverShow" not in str(event)
+
+
+def test_large_metadata_on_other_entries_keeps_bounded_visible_rows() -> None:
+    policy = load_policy(_config())
+    prompt = "p" * 40_000
+    hidden = _countdown(1, hidden=True, image_prompt=prompt, title="NeverShow")
+    expired = _countdown(2, countdown_text="", image_prompt=prompt, title="Gone")
+    visible = _countdown(3, title="Party", image_prompt="short")
+    attrs = {SOURCE: {"active_countdown": visible, "countdowns": [hidden, expired, visible]}}
+    event = project_view(policy, "home", {SOURCE: "3D"}, attrs)["event"]
+    assert event["countdowns"] == [
+        {"title": "Party", "text": "3D", "target": "2026-12-25T07:30", "active": True}
+    ]
+    assert "Party" in event["state"]
+    for leaked in ("pppp", "NeverShow", "Gone", "/local/"):
+        assert leaked not in str(event)
+
+
+def test_needed_fields_past_the_bound_still_fail_closed() -> None:
+    policy = load_policy(_config())
+    # Every row is needed and together they exceed 64 KiB: the list is dropped, not cut.
+    many = [_countdown(n, title="T" * 1000) for n in range(100)]
+    attrs = {SOURCE: {"active_countdown": {}, "countdowns": many}}
+    assert "countdowns" not in project_view(policy, "home", {SOURCE: "1D"}, attrs)["event"]
+    # Over the entry bound: nothing is compacted or shown.
+    attrs[SOURCE]["countdowns"] = [_countdown(1)] * 1025
+    assert "countdowns" not in project_view(policy, "home", {SOURCE: "1D"}, attrs)["event"]
