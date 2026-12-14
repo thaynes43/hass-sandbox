@@ -4,6 +4,10 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
+
+// CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
+const now = () => Number(process.hrtime.bigint()) / 1e6
 
 async function withDisplay(browser, admission, check) {
   const proc = spawn(
@@ -172,6 +176,64 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   assert.equal(await id('panel-home').count(), 0)
 }
 
+// R10 on the synthetic loopback link only: a Home Assistant restart, a 60 s severed
+// display app link and a CDP page freeze. Each interval starts at the fault server's
+// boundary or before the tap, and ends when the browser was seen showing the result.
+// Waits for that observation can only lengthen a reading. This is not physical sleep,
+// WiFi loss or a soak.
+async function checkRecovery({ page, cdp, id, slugs, send }) {
+  assert.equal(process.platform, 'linux', 'R10 timestamps need the shared Linux monotonic clock')
+  const { measureRecovery, recoveryEvidence, recoveryClock } = await import('../../tools/budget.mjs')
+  const weather = id('group-weather')
+  const stale = id('stale-banner')
+  const reading = (value) => weather.getByText(`${value}°C`, { exact: true })
+  await reading('73').waitFor()
+  await stale.waitFor({ state: 'hidden' })
+
+  const restart = await send('restart 61')
+  await reading('61').waitFor({ timeout: 15_000 })
+  restart.freshAt = now()
+  await stale.waitFor({ state: 'hidden' })
+
+  const drop = await send('drop')
+  await stale.waitFor({ timeout: 15_000 })
+  drop.staleAt = now()
+  await send('delta 62')
+  drop.after = '62'
+  assert.ok(await reading('61').isVisible())
+  await delay(Math.max(0, drop.downAt + 60_250 - now())) // Passive: the link stays down.
+  Object.assign(drop, await send('restore'))
+  assert.ok(await reading('61').isVisible())
+  await reading('62').waitFor({ timeout: 10_000 })
+  drop.freshAt = now()
+  await stale.waitFor({ state: 'hidden' })
+
+  const slug = slugs[1]
+  const wake = { frozenAt: now() }
+  await cdp.send('Page.setWebLifecycleState', { state: 'frozen' })
+  await delay(5000) // Passive: the frozen page runs no timers or tasks.
+  await cdp.send('Page.setWebLifecycleState', { state: 'active' })
+  // Freezing also hides the page. Show it again, as a screen turning on would.
+  await page.bringToFront()
+  await page.waitForFunction(() => document.visibilityState === 'visible', null, { polling: 100, timeout: 5000 })
+  wake.activeAt = now()
+  wake.tapAt = now()
+  await id('nav-' + slug).tap()
+  await page
+    .locator(`[data-testid="panel-room"][data-room="${slug}"]`)
+    .getByTestId('entry-row_2_0')
+    .getByText('22°C', { exact: true })
+    .waitFor({ timeout: 5000 })
+  wake.shownAt = now()
+  await id('back').tap()
+  await weather.waitFor()
+
+  const report = { evidence: recoveryEvidence, clock: recoveryClock, restart, drop, wake }
+  const { metrics, failures } = measureRecovery(report)
+  console.log('LAN R10', JSON.stringify({ ...metrics, refusedRetries: drop.refused }))
+  assert.deepEqual(failures, [])
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -241,6 +303,7 @@ async function checkLan(display) {
   assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
   assert.equal(sockets.length, 2)
   await audit()
+  await checkRecovery(display)
 
   await send('unlist')
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
