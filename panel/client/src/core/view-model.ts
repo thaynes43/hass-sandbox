@@ -111,9 +111,37 @@ const ROOM_SET = new Set(ROOM_GROUPS.map(([id]) => id))
 /** Entries already parsed, by the model value they came from. A diff replaces only the keys it names. */
 export type EntryCache = WeakMap<object, Entry | null>
 
+// Date and optional clock with seconds, fraction and offset as sent by the gateway.
+const CALENDAR_DATE_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/
+
+function calendarInstant(value: AttributeValue | undefined): number | null {
+  if (typeof value !== 'string') return null
+  const match = CALENDAR_DATE_TIME.exec(value)
+  if (match === null || match[0] !== value) return null
+  const day = match[1]
+  // Date can normalize impossible days such as February 30. Check the day before applying an offset.
+  const civilDate = new Date(day)
+  if (Number.isNaN(civilDate.getTime()) || civilDate.toISOString().slice(0, 10) !== day) return null
+  // Date alone parses as UTC. Add a floating midnight to keep an all-day start on its local date.
+  const at = Date.parse(value === day ? `${day}T00:00:00` : value.replace(' ', 'T'))
+  return Number.isNaN(at) ? null : at
+}
+
+function orderCalendar(entries: readonly Entry[]): Entry[] {
+  // An active source without a start is still happening now. Within each
+  // tier sort by start, retaining key order for ties and missing times.
+  return entries.map((entry) => {
+    const known = entry.kind === 'calendar' && (entry.state === 'on' || entry.state === 'off')
+    const start = known ? calendarInstant(entry.attributes.start_time) : null
+    const tier = known && entry.state === 'on' ? 0 : start !== null ? 1 : 2
+    return { entry, tier, at: start ?? Number.MAX_SAFE_INTEGER }
+  }).sort((a, b) => a.tier - b.tier || a.at - b.at).map(({ entry }) => entry)
+}
+
 /**
- * Reads a view's model into entries in key order, grouped. Home accepts only
- * Home groups and a room only room groups.
+ * Reads a view's model into entries in key order. The calendar group puts
+ * current and dated readings first. Home accepts only Home groups and a room
+ * only room groups.
  */
 export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
@@ -136,6 +164,7 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
     entries.push(entry)
     ;(byGroup[entry.group] ??= []).push(entry)
   }
+  if (byGroup.calendar) byGroup.calendar = orderCalendar(byGroup.calendar)
   return { viewId, entries, byGroup, skipped }
 }
 
@@ -212,12 +241,22 @@ function instant(value: AttributeValue | undefined): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
+function formatClock(at: number, now: number): string {
+  const sameDay = new Date(at).toDateString() === new Date(now).toDateString()
+  return (sameDay ? timeFormat : dayFormat).format(at)
+}
+
 /** A local time of day for a timestamp the gateway sent, with the weekday when it is not today. */
 export function clockText(value: AttributeValue | undefined, now: number): string | null {
   const at = instant(value)
   if (at === null) return typeof value === 'string' && value !== '' ? value : null
-  const sameDay = new Date(at).toDateString() === new Date(now).toDateString()
-  return (sameDay ? timeFormat : dayFormat).format(at)
+  return formatClock(at, now)
+}
+
+function calendarClockText(value: AttributeValue | undefined, now: number): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null
+  const at = calendarInstant(value)
+  return at === null || value.length === 10 ? value : formatClock(at, now)
 }
 
 function span(ms: number): string {
@@ -347,11 +386,11 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     case 'calendar': {
-      const start = clockText(a.start_time, now)
-      const end = clockText(a.end_time, now)
+      const start = calendarClockText(a.start_time, now)
+      const end = calendarClockText(a.end_time, now)
       return {
         title: message ?? label,
-        value: start ?? (state === 'on' ? 'Now' : 'Nothing soon'),
+        value: start ?? (state === 'on' ? 'Now' : 'No start reported'),
         detail: join([state === 'on' && 'Now', end && `until ${end}`, message && label]),
         tone: state === 'on' ? 'on' : 'idle',
       }
@@ -502,7 +541,9 @@ export function attributeRows(entry: Entry, now: number): [name: string, value: 
     else if (name === 'volume_level') text = percent(value, 100)
     else if (name === 'percentage' || name === 'current_position' || name.endsWith('humidity')) text = percent(value)
     else if (name.endsWith('temperature')) text = degrees(value)
-    else if (name === 'start_time' || name === 'end_time' || name === 'finishes_at') text = clockText(value, now)
+    else if (name === 'start_time' || name === 'end_time') {
+      text = entry.kind === 'calendar' ? calendarClockText(value, now) : clockText(value, now)
+    } else if (name === 'finishes_at') text = clockText(value, now)
     else if (name === 'device_class' || name === 'hvac_action') text = words(String(value))
     else text = typeof value === 'number' ? trim(value) : value
     rows.push([ATTRIBUTE_LABELS[name] ?? words(name), text ?? String(value)])
