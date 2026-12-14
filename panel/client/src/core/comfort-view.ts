@@ -15,7 +15,10 @@ export interface Zone {
   live: boolean
   /** The reported mode, which is the entry's state. What the equipment is doing is the Activity row. */
   mode: string
-  /** Current and target with a degree sign and no scale, or null when no number was sent. */
+  /**
+   * Current and target with a degree sign and no scale, or null when no number was sent. With no single
+   * target, a heat and cool pair is one Target range, and half a pair is two named targets.
+   */
   temps: [name: string, value: string | null][]
   /** Mode and activity, each under its own name, then any humidity that was sent. */
   status: Row[]
@@ -31,23 +34,39 @@ export interface ComfortView {
 
 export const NOT_REPORTED = 'Not reported'
 
+const NUMBER = /^-?\d+(?:\.\d+)?°$/
+
 function zone(entry: Entry, now: number): Zone {
   // The state in the words every other view uses, read without the attributes.
   const { value, tone } = describe({ ...entry, attributes: {} }, now)
   const live = tone !== 'na' && value !== ''
   const mode = value || NOT_REPORTED
-  const temps: Zone['temps'] = [['Current', null], ['Target', null]]
   const status: Row[] = [['Mode', mode], ['Activity', NOT_REPORTED]]
   const rows: Row[] = []
   // One formatted row per attribute, in the attributes' own order.
   const named = attributeRows(entry, now)
-  Object.keys(entry.attributes).forEach((name, index) => {
+  const names = Object.keys(entry.attributes)
+  // Only a number is set large. Any other text stays a row, in its own words.
+  const large = new Set<string>()
+  const number = (name: string): string | null => {
+    const text = live ? named[names.indexOf(name)]?.[1].trim() : undefined
+    if (text === undefined || !NUMBER.test(text)) return null
+    large.add(name)
+    return text
+  }
+  const current = number('current_temperature')
+  const single = number('temperature')
+  // A single target is shown as before and a pair sent beside it stays as rows.
+  const low = single ? null : number('target_temp_low')
+  const high = single ? null : number('target_temp_high')
+  const temps: Zone['temps'] = [['Current', current]]
+  if (low && high) temps.push(['Target', `${low} – ${high}`])
+  else if (low || high) temps.push(['Heat target', low], ['Cool target', high])
+  else temps.push(['Target', single])
+  names.forEach((name, index) => {
     const row = named[index]
-    const text = row[1].trim()
-    const slot = name === 'current_temperature' ? 0 : name === 'temperature' ? 1 : -1
-    // Only a number is set large. Any other text stays a row, in its own words.
-    if (slot >= 0 && live && text.endsWith('°')) temps[slot][1] = text
-    else if (name === 'hvac_action') status[1][1] = text || NOT_REPORTED
+    if (large.has(name)) return
+    if (name === 'hvac_action') status[1][1] = row[1].trim() || NOT_REPORTED
     else if (name.endsWith('humidity')) status.push(row)
     else rows.push(row)
   })
