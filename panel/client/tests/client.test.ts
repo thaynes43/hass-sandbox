@@ -265,7 +265,7 @@ test('calendar and attribute times are shown in local time, and unreadable ones 
   assert.equal(reading.title, 'Test event')
   assert.equal(reading.value, new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(start))
   assert.equal(reading.detail, 'until later · Test item')
-  assert.equal(describe(entry({ kind: 'calendar', state: 'off' }), NOW).value, 'Nothing soon')
+  assert.equal(describe(entry({ kind: 'calendar', state: 'off' }), NOW).value, 'No start reported')
   assert.equal(clockText('not a time', NOW), 'not a time')
   assert.equal(clockText(undefined, NOW), null)
 
