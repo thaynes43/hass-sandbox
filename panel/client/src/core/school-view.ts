@@ -1,0 +1,179 @@
+import type { Entry } from './view-model.ts'
+
+/**
+ * The weekly board of the Lunch and Schedule detail. The gateway sends the
+ * rows; this module only groups them by date and names the dates. A date is a
+ * civil day (`YYYY-MM-DD`) and is never passed through a local clock, so it
+ * cannot move to a neighbouring day. Nothing is invented and no row is left
+ * out: a row outside the week or without a valid date is still listed.
+ */
+export type SchoolStatus = 'normal' | 'partial' | 'stale'
+
+export interface SchoolDay {
+  /** Civil date in the school's zone, `YYYY-MM-DD`. */
+  date: string
+  /** Lunch: the school. Schedule: the rotation day, such as "Day 3". */
+  title: string
+  /** Lunch: entrees, sides or a notice. Schedule: classes and any note. */
+  text: string
+  status: SchoolStatus
+}
+
+/** An entry with its optional week. Entries without one are shown by their summary alone. */
+export type SchoolEntry = Entry & { readonly schoolDays?: readonly SchoolDay[] }
+
+/** The schools publish in this zone, so "today" is its civil date wherever the display is. */
+export const SCHOOL_ZONE = 'America/New_York'
+export const WEEK_DAYS = 7
+
+const DAY_MS = 86_400_000
+const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+const zoneDate = new Intl.DateTimeFormat('en-US', { timeZone: SCHOOL_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+// Labels are read from UTC midnight of the civil date, in UTC, so no offset can shift them.
+const weekdayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
+const monthDayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })
+const fullFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' })
+
+/** UTC midnight of a civil date, or null when the text is not a real date. */
+function civilTime(date: string): number | null {
+  const match = CIVIL_DATE.exec(date)
+  if (match === null) return null
+  const at = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  // Date normalizes impossible days such as February 30. Only accept a date that reads back the same.
+  return Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== date ? null : at
+}
+
+/** The civil date in the school's zone at this instant, or null without a usable clock. */
+export function civilToday(now: number): string | null {
+  if (!Number.isFinite(now)) return null
+  const parts: Record<string, string> = {}
+  try {
+    for (const { type, value } of zoneDate.formatToParts(now)) parts[type] = value
+  } catch {
+    return null
+  }
+  const date = `${parts.year}-${parts.month}-${parts.day}`
+  return civilTime(date) === null ? null : date
+}
+
+/** The civil date a number of whole days away, or null when the date is not valid. */
+export function shiftDate(date: string, days: number): string | null {
+  const at = civilTime(date)
+  return at === null ? null : new Date(at + days * DAY_MS).toISOString().slice(0, 10)
+}
+
+export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later' | 'undated'
+
+export interface BoardDay {
+  /** The civil date, or an empty string for rows that carry no valid date. */
+  date: string
+  relation: DayRelation
+  /** "Mon". Empty for the undated day. */
+  weekday: string
+  /** "Dec 15". "No date" for the undated day. */
+  monthDay: string
+  /** "Today · Monday, December 15". */
+  heading: string
+  rows: readonly SchoolDay[]
+  /** The most serious status among the rows, or `empty` when nothing is listed. */
+  status: SchoolStatus | 'empty'
+}
+
+export interface Board {
+  /** Earlier dates that still have rows, the seven dates from today, later dates with rows, then undated rows. */
+  days: readonly BoardDay[]
+  today: string | null
+  stale: number
+  partial: number
+}
+
+/** The word that places a day next to today. Days later in the week need none. */
+export const RELATION_TAG: Readonly<Record<DayRelation, string>> = {
+  earlier: 'Earlier',
+  today: 'Today',
+  tomorrow: 'Tomorrow',
+  later: '',
+  undated: '',
+}
+
+function dayStatus(rows: readonly SchoolDay[]): BoardDay['status'] {
+  if (rows.length === 0) return 'empty'
+  if (rows.some((row) => row.status === 'stale')) return 'stale'
+  return rows.some((row) => row.status === 'partial') ? 'partial' : 'normal'
+}
+
+/** The week for one entry, or null when it has no rows. */
+export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number): Board | null {
+  if (!rows || rows.length === 0) return null
+  const today = civilToday(now)
+  const tomorrow = today === null ? null : shiftDate(today, 1)
+  const byDate = new Map<string, SchoolDay[]>()
+  if (today !== null) {
+    for (let offset = 0; offset < WEEK_DAYS; offset += 1) byDate.set(shiftDate(today, offset) ?? today, [])
+  }
+  const undated: SchoolDay[] = []
+  for (const row of rows) {
+    if (civilTime(row.date) === null) undated.push(row)
+    else byDate.set(row.date, [...(byDate.get(row.date) ?? []), row])
+  }
+  // The fixed-width form sorts as text in date order.
+  const days: BoardDay[] = [...byDate.keys()].sort().map((date) => {
+    const at = civilTime(date) ?? 0
+    const dated = byDate.get(date) ?? []
+    let relation: DayRelation = 'later'
+    if (today !== null && date < today) relation = 'earlier'
+    else if (date === today) relation = 'today'
+    else if (date === tomorrow) relation = 'tomorrow'
+    return {
+      date,
+      relation,
+      weekday: weekdayFormat.format(at),
+      monthDay: monthDayFormat.format(at),
+      heading: (RELATION_TAG[relation] && `${RELATION_TAG[relation]} · `) + fullFormat.format(at),
+      rows: dated,
+      status: dayStatus(dated),
+    }
+  })
+  if (undated.length > 0) {
+    days.push({ date: '', relation: 'undated', weekday: '', monthDay: 'No date', heading: 'No date', rows: undated, status: dayStatus(undated) })
+  }
+  return {
+    days,
+    today,
+    stale: rows.filter((row) => row.status === 'stale').length,
+    partial: rows.filter((row) => row.status === 'partial').length,
+  }
+}
+
+/**
+ * The day to show in full. A tapped day wins while it is still on the board.
+ * Otherwise it is the first day from today on that has rows, so a weekend
+ * opens on the next school day, then today, then the first day there is.
+ */
+export function pickDay(board: Board, picked: string | undefined): BoardDay {
+  const current = (day: BoardDay) => day.relation !== 'earlier' && day.relation !== 'undated'
+  return board.days.find((day) => day.date === picked) ??
+    board.days.find((day) => current(day) && day.rows.length > 0) ??
+    board.days.find((day) => day.relation === 'today') ??
+    board.days[0]
+}
+
+export const STATUS_LABEL: Readonly<Record<SchoolStatus, string>> = { normal: '', partial: 'Partial', stale: 'Stale' }
+
+export interface BoardNotice {
+  status: 'stale' | 'partial'
+  text: string
+}
+
+function listings(count: number): string {
+  return count === 1 ? '1 listing' : `${count} listings`
+}
+
+/** What is wrong with the week in words, most serious first. Empty when every row is normal. */
+export function boardNotices(board: Board): BoardNotice[] {
+  const notices: BoardNotice[] = []
+  if (board.stale > 0) notices.push({ status: 'stale', text: `Stale: ${listings(board.stale)} may be out of date.` })
+  if (board.partial > 0) notices.push({ status: 'partial', text: `Partial: ${listings(board.partial)} may be incomplete.` })
+  return notices
+}
