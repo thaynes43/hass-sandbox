@@ -80,10 +80,12 @@ export interface CameraVisibility {
   subscribe(run: () => void): () => void
 }
 
+/** One still for one camera. Called for one camera at a time. */
+export type CameraLoad = (id: string) => Promise<Blob>
+
 export interface CameraGridOptions {
   cameras: readonly CameraSource[]
-  /** One still for one camera. Called for one camera at a time. */
-  load: (id: string) => Promise<Blob>
+  load: CameraLoad
   /** Told the one selected camera, and null when there is none. */
   select: (id: string | null) => void
   home: () => void

@@ -4,6 +4,7 @@
     createCameraGrid,
     type CameraGrid,
     type CameraGridView,
+    type CameraLoad,
     type CameraSource,
     type CameraVisibility,
   } from './camera-grid.ts'
@@ -17,7 +18,7 @@
     visibility,
   }: {
     cameras: readonly CameraSource[]
-    load: (id: string) => Promise<Blob>
+    load: CameraLoad
     select: (id: string | null) => void
     home: () => void
     visibility?: CameraVisibility
