@@ -1,0 +1,467 @@
+import { posix as path } from 'node:path'
+import postcss from 'postcss'
+import { parse } from 'svelte/compiler'
+import ts from 'typescript'
+
+const ENTRY = 'index.html'
+const MAIN = 'src/main.ts'
+const APP = 'src/App.svelte'
+const HOME = 'src/views/Home.svelte'
+const REGISTRY = 'src/shell/registry.ts'
+const SLOT = 'src/shell/ModuleSlot.svelte'
+const GROUP = 'src/views/GroupCard.svelte'
+const ICON = 'src/shell/Icon.svelte'
+const homeTemplates = [HOME, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
+const CSS = 'src/styles/app.css'
+const RUNTIME = 'src/shell/runtime.ts'
+const SESSION = 'src/core/session.ts'
+const VERSION = 'src/core/version.ts'
+const TELEMETRY = 'src/core/telemetry.ts'
+
+const plainElements = new Set('a article button dd div dl dt h1 h2 header main nav p path section span svg'.split(' '))
+const entryElements = new Set('!doctype html head meta title body script'.split(' '))
+const uncheckedMarkup = new Set(['HtmlTag', 'SvelteElement', 'SvelteComponent', 'SpreadAttribute', 'AttachTag', 'UseDirective'])
+const motionDirectives = new Set(['AnimateDirective', 'TransitionDirective'])
+const schedulers = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'requestIdleCallback'])
+const paintOnly = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'color', 'background-color', 'border-color', 'outline-color', 'fill', 'stroke'])
+const cssStringsAndComments = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g
+const track = /\d+(?:\.\d+)?(?:px|fr)|minmax\(0,\s*\d+(?:\.\d+)?fr\)/.source
+const frameLength = new RegExp(`^(?:${track})(?:\\s+(?:${track}))*$`)
+
+function compact(text) {
+  return text.replace(/\s+/g, '').replaceAll('"', "'")
+}
+
+function walkMarkup(node, visit, parents = []) {
+  if (!node || typeof node !== 'object') return
+  if (Array.isArray(node)) {
+    for (const item of node) walkMarkup(item, visit, parents)
+    return
+  }
+  if (node.type) visit(node, parents)
+  const ancestors = node.type ? [...parents, node] : parents
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== 'loc' && key !== 'metadata') walkMarkup(value, visit, ancestors)
+  }
+}
+
+function attr(node, name) {
+  const match = node.attributes?.find((attribute) => attribute.type === 'Attribute' && attribute.name === name)
+  if (!match || match.value === true) return []
+  return Array.isArray(match.value) ? match.value : [match.value]
+}
+
+function classes(node) {
+  return attr(node, 'class').filter((part) => part.type === 'Text').flatMap((part) => part.data.trim().split(/\s+/))
+}
+
+function script(source, filename) {
+  return ts.createSourceFile(filename, source, ts.ScriptTarget.Latest, true)
+}
+
+function variable(tree, name) {
+  return tree?.statements?.filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name)?.initializer
+}
+
+function property(object, name) {
+  return object && ts.isObjectLiteralExpression(object)
+    ? object.properties.find((member) => ts.isPropertyAssignment(member) && member.name.text === name)?.initializer
+    : undefined
+}
+
+function defaultImports(tree, filename) {
+  const imports = new Map()
+  for (const statement of tree?.statements ?? []) {
+    if (!ts.isImportDeclaration(statement) || !statement.importClause?.name) continue
+    const specifier = statement.moduleSpecifier.text
+    if (specifier?.startsWith('.')) {
+      imports.set(statement.importClause.name.text, path.join(path.dirname(filename), specifier))
+    }
+  }
+  return imports
+}
+
+function calleeName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text
+  if (ts.isElementAccessExpression(expression) && ts.isStringLiteral(expression.argumentExpression)) {
+    return expression.argumentExpression.text
+  }
+}
+
+function numeric(node) {
+  if (node && ts.isNumericLiteral(node)) return Number(node.text)
+  return Number.NaN
+}
+
+function readComponents(files) {
+  const components = new Map()
+  for (const [file, source] of files) {
+    if (file !== ENTRY && !file.endsWith('.svelte')) continue
+    const ast = parse(source, { filename: file, modern: true })
+    const scripts = [ast.instance, ast.module].filter(Boolean).map(({ content }) =>
+      script(source.slice(content.start, content.end), file + '.ts'),
+    )
+    components.set(file, { ast, scripts, source })
+  }
+  return components
+}
+
+function usesRegistry(tree, file, name) {
+  return tree?.statements.some((statement) => {
+    if (!ts.isImportDeclaration(statement) || !statement.moduleSpecifier.text?.startsWith('.')) return false
+    const bindings = statement.importClause?.namedBindings
+    return path.join(path.dirname(file), statement.moduleSpecifier.text) === REGISTRY &&
+      bindings && ts.isNamedImports(bindings) && bindings.elements.some((binding) =>
+        !binding.isTypeOnly && binding.name.text === name && !binding.propertyName)
+  })
+}
+
+function inspectHomeImports(node, complain) {
+  const staticImport = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+  const dynamicImport = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
+  const specifier = staticImport ? node.moduleSpecifier : dynamicImport ? node.arguments[0] : undefined
+  if (specifier && (!ts.isStringLiteralLike(specifier) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(specifier.text) ||
+      /\.(?:avif|css|gif|jpe?g|mp[34]|png|svg|web[mp]|woff2?)(?:[?#]|$)/i.test(specifier.text))) {
+    complain('unsupported external, dynamic or asset import')
+  }
+  ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
+}
+
+function inspectHome(files, components, scripts, report) {
+  const complain = (file, message) => report('R11', file, message)
+  const visited = new Set()
+  const lanes = []
+  let elements = 0
+  let entryScripts = 0
+  let slotViews = 0
+  let appSlots = 0
+
+  const registry = scripts.get(REGISTRY)
+  const ready = variable(registry, 'ready')
+  const resolve = ready && ts.isArrowFunction(ready) && ts.isArrowFunction(ready.body) && ready.body.body
+  if (!resolve || !ts.isCallExpression(resolve) || resolve.expression.getText() !== 'Promise.resolve' ||
+      property(resolve.arguments[0], 'default')?.getText() !== ready.parameters[0]?.name.getText()) {
+    complain(REGISTRY, 'ready must resolve the registered component')
+  }
+  const featureLoader = registry?.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'featureLoader')
+  const lookup = featureLoader?.body?.statements.find(ts.isReturnStatement)?.expression
+  const featureId = featureLoader?.parameters[0]?.name.getText()
+  if (!featureId || !lookup || !ts.isBinaryExpression(lookup) || lookup.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken ||
+      compact(lookup.left.getText()) !== `FEATURE_MODULES[${featureId}]`) {
+    complain(REGISTRY, 'featureLoader must use the registered feature ID')
+  }
+
+  function mounted(file, entry, expected) {
+    const init = property(variable(scripts.get(file), entry), expected.key)
+    const argument = init && ts.isCallExpression(init) ? init.arguments[0] : undefined
+    const imported = argument && defaultImports(scripts.get(file), file).get(argument.getText())
+    if (!argument || init.expression.getText() !== 'ready' || init.arguments.length !== 1 || imported !== expected.file) {
+      complain(file, `${entry}.${expected.key} must resolve to ${expected.file}`)
+      return
+    }
+    visit(imported)
+  }
+
+  function inspectSlot(file, node, parents, component) {
+    const load = attr(node, 'load')
+    const value = load.length === 1 ? load[0].expression : undefined
+    const expression = value && compact(component.source.slice(value.start, value.end))
+    if (file === APP && expression === 'ROUTE_MODULES[$route.kind]' && usesRegistry(component.scripts[0], file, 'ROUTE_MODULES')) {
+      appSlots += 1
+      mounted(REGISTRY, 'ROUTE_MODULES', { key: 'home', file: HOME })
+    } else if (file === HOME && expression === 'load') {
+      const parent = parents.findLast((ancestor) => ancestor.type === 'RegularElement')
+      const lane = parents.findLast((ancestor) => ancestor.type === 'RegularElement' &&
+        classes(ancestor).some((name) => ['wide', 'keep', 'free'].includes(name)))
+      if (!parent || !classes(parent).includes('place') || !lane) complain(file, 'Home slot has no fixed place and lane')
+      else lanes.push(classes(lane).find((name) => ['wide', 'keep', 'free'].includes(name)))
+      const loader = variable(component.scripts[0], 'load')
+      if (!loader || compact(loader.getText()) !== "featureLoader('home.group')" ||
+          !usesRegistry(component.scripts[0], file, 'featureLoader')) {
+        complain(file, 'Home slot load must resolve a registered home.group feature')
+      } else {
+        mounted(REGISTRY, 'FEATURE_MODULES', { key: 'home.group', file: GROUP })
+      }
+    } else {
+      complain(file, 'untraced ModuleSlot load')
+    }
+  }
+
+  function visit(file) {
+    if (visited.has(file)) return
+    const component = components.get(file)
+    if (!component) {
+      complain(file, 'missing reachable template')
+      return
+    }
+    visited.add(file)
+    const imports = defaultImports(component.scripts[0], file)
+    for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message))
+    walkMarkup(component.ast.fragment, (node, parents) => {
+      if (uncheckedMarkup.has(node.type)) complain(file, `unsupported ${node.type}`)
+      if (node.type === 'RegularElement') {
+        elements += 1
+        const name = node.name.toLowerCase()
+        const allowed = file === ENTRY ? entryElements : plainElements
+        if (!allowed.has(name)) complain(file, `unsupported <${name}>`)
+        if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
+        if (file === ENTRY && name === 'script') {
+          const src = attr(node, 'src')
+          if (src.length !== 1 || src[0].data !== '/src/main.ts' || attr(node, 'type')[0]?.data !== 'module' ||
+              node.attributes.some((attribute) => !['src', 'type'].includes(attribute.name)) ||
+              node.fragment.nodes.some((child) => child.type !== 'Text' || child.data.trim())) {
+            complain(file, 'entry script must load only /src/main.ts')
+          } else entryScripts += 1
+        }
+        if (name === 'a') {
+          const href = attr(node, 'href')
+          const expression = href[0]?.expression
+          const internal = href.length === 1 && (href[0].data?.startsWith('#') ||
+            (file === APP && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
+          if (!internal) complain(file, 'link leaves the internal panel routes')
+        }
+      }
+      if (node.type === 'Attribute' && /^(?:style|popover|popovertarget|aria-modal|http-equiv|srcset|poster)$/i.test(node.name)) {
+        complain(file, `unsupported ${node.name} attribute`)
+      }
+      if (node.type === 'StyleDirective' || node.type === 'SvelteHead') {
+        complain(file, `unsupported ${node.type}`)
+      }
+      if (node.type === 'Component') {
+        const imported = imports.get(node.name)
+        if (imported?.endsWith('.svelte')) {
+          visit(imported)
+          if (imported === SLOT) inspectSlot(file, node, parents, component)
+        } else if (file === SLOT && node.name === 'View') {
+          const source = component.source
+          const readyBranch = parents.findLast((parent) => parent.type === 'IfBlock' &&
+            compact(source.slice(parent.test.start, parent.test.end)) === "$status.status==='ready'")
+          const declaration = readyBranch?.consequent.nodes.find((sibling) => sibling.type === 'ConstTag')
+          const slot = variable(component.scripts[0], 'slot')
+          const status = variable(component.scripts[0], 'status')
+          if (declaration && parents.includes(readyBranch.consequent) &&
+              compact(source.slice(declaration.start, declaration.end)) === '{@constView=$status.module.default}' &&
+              slot && compact(slot.getText()) === 'createModuleSlot(()=>load(),noteFault)' && status?.getText() === 'slot.state') slotViews += 1
+          else complain(file, 'untraced dynamic slot view')
+        } else {
+          complain(file, `untraced component ${node.name}`)
+        }
+      }
+    })
+  }
+
+  visit(ENTRY)
+  const mains = scripts.get(MAIN)
+  const boot = mains?.statements.find((statement) => ts.isExpressionStatement(statement) &&
+    ts.isCallExpression(statement.expression) && statement.expression.expression.getText() === 'mount')
+  const app = boot && defaultImports(mains, MAIN).get(boot.expression.arguments[0]?.getText())
+  if (app !== APP) complain(MAIN, 'missing connected App mount')
+  else visit(app)
+  if (entryScripts !== 1 || appSlots !== 1 || slotViews !== 1 || lanes.sort().join() !== 'free,keep,wide') {
+    complain(HOME, 'incomplete entry, route or three-lane slot coverage')
+  }
+  for (const template of homeTemplates) {
+    if (!visited.has(template)) complain(template, 'missing reachable template coverage')
+  }
+  if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
+  if (!mains?.statements.some((statement) => ts.isImportDeclaration(statement) &&
+      statement.moduleSpecifier.text === './styles/app.css')) complain(MAIN, 'missing global stylesheet import')
+  return { visited, elements, slots: lanes.length }
+}
+
+const boxRules = new Map([
+  ['.frame', { 'grid-template-rows': frameLength, height: /^100%$/ }],
+  ['main', { 'min-height': /^0$/, overflow: /^hidden$/ }],
+  ['main > *', { height: /^100%$/ }],
+  ['.home', { display: /^grid$/, 'grid-template-rows': frameLength }],
+  ['.wide', { 'grid-template-rows': frameLength }],
+  ['.keep', { 'grid-template-rows': frameLength }],
+  ['.free', { 'grid-template-rows': frameLength }],
+  ['.place', { display: /^grid$/, 'min-height': /^0$/ }],
+  ['.group', { height: /^100%$/, overflow: /^hidden$/ }],
+])
+
+function inspectStyles(file, root, home, report) {
+  const found = new Set()
+  let declarations = 0
+  root.walkAtRules((rule) => {
+    if (home && /^(?:import|font-face)$/i.test(rule.name)) report('R11', file, `unsupported @${rule.name}`)
+    if (!/^(?:-webkit-)?keyframes$/i.test(rule.name)) return
+    rule.walkDecls((declaration) => {
+      if (!paintOnly.has(declaration.prop.toLowerCase())) report('R12', file, `keyframes change ${declaration.prop}`)
+    })
+  })
+  root.walkDecls((declaration) => {
+    declarations += 1
+    const prop = declaration.prop.toLowerCase().replace(/^-webkit-/, '')
+    const value = declaration.value.toLowerCase()
+    const tokens = value.replace(cssStringsAndComments, '')
+    if (home && /\b(?:url|(?:-webkit-)?image-set|image)\s*\(/i.test(tokens)) {
+      report('R11', file, `CSS asset in ${declaration.prop}`)
+    }
+    if (prop === 'backdrop-filter' || /\bblur\s*\(/i.test(tokens)) {
+      report('R12', file, `unsupported ${prop === 'backdrop-filter' ? 'backdrop-filter' : 'blur()'}`)
+    }
+    if (prop === 'transition' || prop === 'transition-property') {
+      // The current shorthand names the property first. Require an explicit paint-only property.
+      for (const transition of postcss.list.comma(value)) {
+        const [target] = postcss.list.space(transition)
+        if (target !== 'none' && !paintOnly.has(target)) report('R12', file, `unsupported transition property ${target}`)
+      }
+    }
+    const selector = declaration.parent.selector
+    const bounds = file === CSS && boxRules.get(selector)?.[prop]
+    if (bounds) {
+      found.add(`${selector} ${prop}`)
+      if (!bounds.test(value)) report('R11', file, `${selector} ${prop} must keep its fixed box`)
+    }
+  })
+  if (file === CSS) {
+    for (const [selector, declarations] of boxRules) {
+      for (const prop of Object.keys(declarations)) {
+        if (!found.has(`${selector} ${prop}`)) report('R11', file, `missing ${selector} ${prop} box rule`)
+      }
+    }
+  }
+  return declarations
+}
+
+function inspectTimers(scripts, components, report) {
+  const complain = (file, message) => report('R12', file, message)
+  const defaults = variable(scripts.get(SESSION), 'DEFAULT_TIMINGS')
+  const reportInterval = numeric(variable(scripts.get(TELEMETRY), 'MIN_REPORT_INTERVAL_MS'))
+  const seen = new Set()
+  const timerFiles = new Set()
+  let sites = 0
+
+  function exception(file, key) {
+    if (seen.has(key)) complain(file, `additional scheduling call at ${key}`)
+    seen.add(key)
+  }
+
+  function visit(file, node, owner) {
+    if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) owner = node
+    const name = owner?.name?.getText()
+    if (ts.isCallExpression(node)) {
+      const callee = calleeName(node.expression)
+      const [callback, delay] = node.arguments
+      const delayText = delay ? compact(delay.getText()) : ''
+      if (callee === 'animate' && !ts.isIdentifier(node.expression)) {
+        complain(file, 'unreviewed Web Animation API call')
+      }
+      if (file === VERSION && node.expression.getText() === 'this.schedule') {
+        const knownDelay = new Set(['pollMs', 'Math.min(wait,pollMs)', 'Math.max(remaining,1000)', 'this.options.busyRecheckMs'])
+        if (!knownDelay.has(delayText)) complain(file, `unclassified version scheduling delay ${delayText}`)
+        else exception(file, `version schedule ${delayText}`)
+      }
+      if (schedulers.has(callee)) {
+        sites += 1
+        timerFiles.add(file)
+        const knownTimeout = callee === 'setTimeout'
+        if (knownTimeout && file === RUNTIME && name === 'tick' && callback?.getText() === 'tick') {
+          exception(file, 'minute-aligned clock')
+          const step = variable(owner.body, 'step')
+          if (delayText !== 'step-(time%step)+20' || !step || !ts.isConditionalExpression(step) ||
+              step.condition.getText() !== 'everySecond' ||
+              !(numeric(step.whenTrue) >= 1000 && numeric(step.whenFalse) >= 60_000)) {
+            complain(file, 'clock must align to its minute or active countdown boundary')
+          }
+        } else if (knownTimeout && file === SESSION && name === 'scheduleRetry' && delayText === 'delay' &&
+            callback && compact(callback.getText()) === '()=>{this.retryTimer=nullthis.connectNow()}') {
+          exception(file, 'reconnect backoff')
+        } else if (knownTimeout && file === VERSION && name === 'schedule' && delayText === 'delay' &&
+            callback && compact(callback.getText()) === '()=>{this.timer=nullrun()}') {
+          exception(file, 'version scheduling adapter')
+        } else {
+          let ms = numeric(delay)
+          if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
+          if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
+            ms = numeric(property(defaults, delayText.slice('this.timings.'.length)))
+          }
+          if ((callee !== 'setTimeout' && callee !== 'setInterval') || !(ms >= 1000)) {
+            complain(file, `${callee} has sub-second or unclassified delay (${delayText || 'none'})`)
+          }
+        }
+      }
+    }
+    if (file === VERSION && ts.isBinaryExpression(node) && node.left.getText() === 'this.options' &&
+        ts.isObjectLiteralExpression(node.right)) {
+      for (const name of ['pollMs', 'busyRecheckMs', 'retryBaseMs', 'retryCapMs', 'idleMs']) {
+        if (!(numeric(property(node.right, name)) >= 1000)) complain(file, `${name} must be at least 1000 ms`)
+      }
+    }
+    ts.forEachChild(node, (child) => visit(file, child, owner))
+  }
+
+  let inspected = 0
+  for (const [file, tree] of scripts) {
+    inspected += 1
+    visit(file, tree)
+  }
+  for (const [file, component] of components) {
+    inspected += component.scripts.length
+    for (const tree of component.scripts) visit(file, tree)
+    // Script blocks and template expressions have separate ASTs in Svelte.
+    walkMarkup(component.ast.fragment, (node, parents) => {
+      if (['CallExpression', 'OptionalCallExpression'].includes(node.type) &&
+          !parents.some((parent) => ['CallExpression', 'OptionalCallExpression'].includes(parent.type))) {
+        visit(file, script(`(${component.source.slice(node.start, node.end)})`, file + '.ts'))
+      }
+    })
+  }
+  for (const key of ['minute-aligned clock', 'reconnect backoff', 'version scheduling adapter']) {
+    if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
+  }
+  if (sites === 0) complain('client', 'no timer sites inspected')
+  return { inspected, sites, timerFiles: timerFiles.size }
+}
+
+export function inspectPanel(files) {
+  const violations = []
+  const report = (rule, file, message) => violations.push(`${rule} ${file} ${message}`)
+  const components = readComponents(files)
+  const scripts = new Map([...files].filter(([file]) => /\.[cm]?[jt]sx?$/.test(file))
+    .map(([file, source]) => [file, script(source, file)]))
+  const home = inspectHome(files, components, scripts, report)
+
+  const styles = [...files].filter(([file]) => file.endsWith('.css'))
+  for (const [file, { ast, source }] of components) {
+    if (ast.css) styles.push([file, ast.css.content.styles])
+    walkMarkup(ast.fragment, (node) => {
+      if (motionDirectives.has(node.type)) report('R12', file, `unreviewed Svelte ${node.type}`)
+      if (node.type === 'Attribute' && node.name === 'style' && node.value !== true) {
+        const value = Array.isArray(node.value) ? node.value : [node.value]
+        if (value.some((part) => part.type !== 'Text')) report('R12', file, 'unreviewed dynamic inline style')
+        else styles.push([file, `x { ${value.map((part) => part.data).join('')} }`])
+      }
+      if (node.type === 'StyleDirective' && /^(?:-webkit-)?(?:filter|backdrop-filter|transition|animation)(?:-|$)/i.test(node.name)) {
+        report('R12', file, `unreviewed Svelte style:${node.name}`)
+      }
+      if (file === ENTRY && node.type === 'RegularElement' && node.name === 'style') {
+        styles.push([file, source.slice(node.fragment.nodes[0]?.start, node.fragment.nodes.at(-1)?.end)])
+      }
+    })
+  }
+  const styleDeclarations = styles.reduce((count, [file, value]) =>
+    count + inspectStyles(file, postcss.parse(value, { from: file }), file.endsWith('.css') || home.visited.has(file), report), 0)
+  if (styleDeclarations === 0) report('R12', 'client', 'no CSS declarations inspected')
+  const timers = inspectTimers(scripts, components, report)
+
+  return {
+    violations,
+    coverage: {
+      homeViewsInspected: Number(home.visited.has(HOME)),
+      homeTemplatesInspected: home.visited.size,
+      homeElementsInspected: home.elements,
+      homeSlotSitesInspected: home.slots,
+      styleFilesInspected: new Set(styles.map(([file]) => file)).size,
+      styleDeclarationsInspected: styleDeclarations,
+      scriptBlocksAndFilesInspected: timers.inspected,
+      timerFilesInspected: timers.timerFiles,
+      timerSitesInspected: timers.sites,
+    },
+  }
+}

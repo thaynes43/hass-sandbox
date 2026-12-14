@@ -130,6 +130,44 @@ export function measureScope(report) {
   return { metrics, failures: failures.concat(metricViolations(metrics, scopeGates)) }
 }
 
+// R10 is computed from boundary timestamps on one host monotonic clock. Each
+// interval starts at the fault boundary or the request to resume JavaScript
+// and ends when the browser was observed showing the result, so observation
+// latency can only lengthen a reading. Each fault must deliver a value that
+// differs from the one shown before it. A drop must stay continuous: refused
+// reconnects prove the display retried by itself and no admission may occur.
+export const recoveryEvidence = 'loopback-r10-faults'
+export const recoveryClock = 'CLOCK_MONOTONIC'
+const recoveryGates = gates.filter(([rule]) => rule === 'R10')
+const ordered = (...times) => times.every(Number.isFinite) && times.every((t, i) => i === 0 || t >= times[i - 1])
+const changed = (fault) => typeof fault?.before === 'string' && typeof fault?.after === 'string' &&
+  fault.before !== '' && fault.after !== '' && fault.before !== fault.after
+
+export function measureRecovery(report) {
+  const failures = []
+  const metrics = {}
+  if (report?.evidence !== recoveryEvidence) failures.push(`R10 evidence must be ${recoveryEvidence}`)
+  if (report?.clock !== recoveryClock) failures.push(`R10 timestamps must share ${recoveryClock}`)
+  if (failures.length) return { metrics, failures }
+  const { restart, drop, wake } = report
+  if (!ordered(restart?.faultAt, restart?.servingAt, restart?.freshAt) || !changed(restart)) {
+    failures.push('R10 restart evidence is missing, out of order or unchanged')
+  } else metrics.restartRecoveryMs = restart.freshAt - restart.servingAt
+  if (!ordered(drop?.downAt, drop?.staleAt, drop?.upAt, drop?.freshAt) || !changed(drop)) {
+    failures.push('R10 drop evidence is missing, out of order or unchanged')
+  } else if (!Number.isInteger(drop.refused) || drop.refused < 1 || drop.admitted !== 0) {
+    failures.push('R10 drop was not continuous or the display did not retry by itself')
+  } else {
+    metrics.dropWindowMs = drop.upAt - drop.downAt
+    metrics.dropStaleMs = drop.staleAt - drop.downAt
+    metrics.dropRecoveryMs = drop.freshAt - drop.upAt
+  }
+  if (!ordered(wake?.frozenAt, wake?.activeAt, wake?.tapAt, wake?.shownAt) || wake.activeAt - wake.frozenAt < 5000) {
+    failures.push('R10 wake evidence is missing or out of order')
+  } else metrics.wakeTapMs = wake.shownAt - wake.activeAt
+  return { metrics, failures: failures.concat(metricViolations(metrics, recoveryGates)) }
+}
+
 function metricViolations(metrics, required) {
   const failures = []
   for (const [rule, metric, min, max] of required) {
