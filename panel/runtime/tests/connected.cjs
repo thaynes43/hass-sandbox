@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
-async function withDisplay(browser, admission, check) {
+async function withDisplay(browser, admission, check, week = false) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
     ['panel/runtime/tests/browser_server.py'],
@@ -19,6 +19,7 @@ async function withDisplay(browser, admission, check) {
         HOME: process.env.HOME,
         PYTHONPATH: '.:panel/gateway',
         PANEL_ADMISSION: admission,
+        PANEL_TEST_WEEK: week ? '1' : '0',
       },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
@@ -59,7 +60,7 @@ async function withDisplay(browser, admission, check) {
       ws.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload))
         if (msg.type === 'snapshot' && msg.available) snapshots.push(msg.viewId)
-        if (/do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
+        if (/NeverShow|do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
       })
       ws.on('framesent', ({ payload }) => {
         if (JSON.parse(String(payload)).type === 'command') faults.push('unexpected write')

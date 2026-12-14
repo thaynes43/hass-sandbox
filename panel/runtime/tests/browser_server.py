@@ -20,6 +20,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from panel.runtime.serve import create_app
+from panel.runtime.tests.week_fixture import calendar_events, install_week
 
 LAN_DISPLAY = b"10.254.123.10"
 LAN_UNLISTED = b"10.254.123.11"
@@ -70,6 +71,19 @@ async def main() -> None:
                 }
             )
         views[name] = entries
+    week = os.environ.get("PANEL_TEST_WEEK") == "1"
+    if week:
+        install_week(views, records)
+
+    async def calendar_http(connection, request):
+        if request.path == "/api/websocket":
+            return None
+        assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
+        response = connection.respond(200, json.dumps(calendar_events(request.path)))
+        del response.headers["Content-Type"]
+        response.headers["Content-Type"] = "application/json"
+        return response
+
     weather = next(row["entity"] for row in views["home"] if row["group"] == "weather")
     records[views[VIEW_IDS[1]][1]["entity"]]["s"] = "unavailable"
 
@@ -167,7 +181,7 @@ async def main() -> None:
         (root / "views.json").write_text(json.dumps({"version": 1, "views": views}))
         identity = LAN_DISPLAY.decode() if lan else hashlib.sha256(session.encode()).hexdigest()
         (root / "displays.json").write_text(json.dumps({identity: "test-display"}))
-        async with serve(home_assistant, "127.0.0.1", 0) as ha:
+        async with serve(home_assistant, "127.0.0.1", 0, process_request=calendar_http) as ha:
             os.environ.update(
                 PANEL_BINDINGS_FILE=str(root / "views.json"),
                 PANEL_DISPLAYS_FILE=str(root / "displays.json"),
@@ -323,9 +337,18 @@ async def main() -> None:
                     if cmd == "outage":
                         for ws in list(clients):
                             await ws.close(code=1012)
-                    if cmd == "delta":
-                        key = weather
-                        value = args[0] if args else "73"
+                    if cmd in ("delta", "week"):
+                        if cmd == "week":
+                            assert week
+                            key, value = {
+                                "ok": ("sensor.test_menu", "ok"),
+                                "hide": ("input_text.test_selection", "[]"),
+                                "summer": ("binary_sensor.test_season", "off"),
+                                "lost": ("input_datetime.test_beat", "unavailable"),
+                            }[args[0]]
+                        else:
+                            key = weather
+                            value = args[0] if args else "73"
                         records[key]["s"] = value
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
