@@ -45,8 +45,10 @@ function rig(ids: readonly string[] = IDS, { idle = false, visible = true, undec
       return () => void watchers.delete(changed)
     },
   }
-  const load = (id: string) =>
+  const signals: AbortSignal[] = []
+  const load = (id: string, signal: AbortSignal) =>
     new Promise<Blob>((resolve, reject) => {
+      signals.push(signal)
       asked.push(id)
       waiting.push({ id, resolve, reject })
       peak.loads = Math.max(peak.loads, waiting.length)
@@ -69,6 +71,7 @@ function rig(ids: readonly string[] = IDS, { idle = false, visible = true, undec
     active,
     asked,
     watchers,
+    signals,
     homes: () => homes,
     /** Answers the load of `id` with a photo. */
     async give(id: string, blob: unknown = photo(id)) {
@@ -251,16 +254,18 @@ test('a photo that cannot be loaded is shown as unavailable, never as another ph
 })
 
 test('a load that never answers times out, and its late answer makes no URL', async () => {
-  const { frame, active, asked, give, tick, see } = rig(['p-a', 'p-b'])
+  const { frame, active, asked, give, tick, see, signals } = rig(['p-a', 'p-b'])
   await tick(LOAD_TIMEOUT_MS - 1)
   assert.deepEqual(see(), ['loading', null])
   await tick(1)
   assert.deepEqual(see(), ['unavailable', 'p-a'])
   assert.deepEqual(asked, ['p-a', 'p-b'])
+  assert.deepEqual(signals.map(s => s.aborted), [true, false])
   await give('p-a')
   assert.deepEqual(see(), ['unavailable', 'p-a'])
   assert.equal(active.size, 0)
   frame.destroy()
+  assert.ok(signals[1].aborted)
 
   const empty = rig([])
   assert.deepEqual(empty.see(), ['unavailable', null])
@@ -352,6 +357,7 @@ test('destroy revokes every URL at once, stops the timer and ignores what arrive
   // Destroyed while a load is in flight: its answer makes no URL.
   const loading = rig()
   loading.frame.destroy()
+  assert.ok(loading.signals[0].aborted)
   await loading.give('p-a')
   assert.deepEqual([loading.active.size, loading.peak.urls], [0, 0])
 
@@ -379,7 +385,7 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
     assert.doesNotMatch(source, /from '(?!svelte'|\.\/|\.\.\/\.\.\/src\/core\/store\.ts')/, `${name} imports only Svelte, its own folder and the store`)
   }
   assert.match(sources['mount.ts'], /export function mountFrame\(target: Element, props: FrameProps\): \(\) => Promise<void>/)
-  assert.match(sources['frame.ts'], /ids: readonly string\[\]\n[^}]*load: \(id: string\) => Promise<Blob>\n[^}]*home: \(\) => void\n[^}]*idle: boolean\n\}/)
+  assert.match(sources['frame.ts'], /ids: readonly string\[\]\n[^}]*load: \(id: string, signal: AbortSignal\) => Promise<Blob>\n[^}]*home: \(\) => void\n[^}]*idle: boolean\n\}/)
   assert.equal(sources['frame.ts'].match(/createObjectURL/g)?.length, 1, 'object URLs are made in one place')
 
   const component = sources['Frame.svelte']

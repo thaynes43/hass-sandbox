@@ -12,8 +12,8 @@ export const LOAD_TIMEOUT_MS = 10_000
 export interface FrameOptions {
   /** Opaque photo IDs, shown in this order and then again from the first. */
   ids: readonly string[]
-  /** The only source of photos. A rejection, a timeout, an empty or non-Blob result is a failed load. */
-  load: (id: string) => Promise<Blob>
+  /** Honor abort on timeout, wake or teardown. A rejection, a timeout, an empty or non-Blob result is a failed load. */
+  load: (id: string, signal: AbortSignal) => Promise<Blob>
   /** Called once, by the first touch of an idle frame. */
   home: () => void
   /** Idle frame: no manual buttons, and the first touch returns Home. */
@@ -25,7 +25,7 @@ export interface FrameEnv {
   createUrl(blob: Blob): string
   revokeUrl(url: string): void
   /** Resolves when the image behind `url` is decoded and rejects when it cannot be. */
-  decode(url: string): Promise<void>
+  decode(url: string, signal: AbortSignal): Promise<void>
   visible(): boolean
   /** Calls `changed` whenever visibility may have changed. Returns the function that stops it. */
   watch(changed: () => void): () => void
@@ -69,10 +69,16 @@ function pageEnv(): FrameEnv {
   return {
     createUrl: (blob) => URL.createObjectURL(blob),
     revokeUrl: (url) => URL.revokeObjectURL(url),
-    async decode(url) {
+    async decode(url, signal) {
       const image = new Image()
       image.src = url
-      await image.decode()
+      const stop = () => image.removeAttribute('src')
+      signal.addEventListener('abort', stop, { once: true })
+      try {
+        await image.decode()
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
     },
     visible: () => document.visibilityState === 'visible',
     watch(changed) {
@@ -93,7 +99,7 @@ export function createFrame(options: FrameOptions, env: FrameEnv = pageEnv()): F
   /** The position asked for that is not shown yet. */
   let goal: number | null = count > 0 ? 0 : null
   /** The one load that may be running. Its URL is revoked here on destroy. */
-  let flight: { url: string | null } | null = null
+  let flight: { url: string | null; cancel: () => void } | null = null
   let pumping = false
   let closed = false
   let woken = false
@@ -151,23 +157,27 @@ export function createFrame(options: FrameOptions, env: FrameEnv = pageEnv()): F
 
   /** Loads and decodes one photo. Never rejects, and leaves no URL behind unless it succeeds. */
   async function fetchSlot(index: number): Promise<Slot> {
-    const held: { url: string | null } = { url: null }
+    const controller = new AbortController()
+    const { signal } = controller
+    const cancelled = new Promise<boolean>((resolve) => {
+      signal.addEventListener('abort', () => resolve(false), { once: true })
+    })
+    const cancel = () => {
+      clearTimeout(deadline)
+      controller.abort()
+    }
+    const deadline = setTimeout(cancel, LOAD_TIMEOUT_MS)
+    const held: { url: string | null; cancel: () => void } = { url: null, cancel }
     flight = held
-    let expired = false
     const work = (async () => {
-      const blob = await options.load(ids[index])
-      if (expired || closed || woken || !(blob instanceof Blob) || blob.size === 0) return false
+      const blob = await options.load(ids[index], signal)
+      if (signal.aborted || closed || woken || !(blob instanceof Blob) || blob.size === 0) return false
       held.url = env.createUrl(blob)
-      await env.decode(held.url)
+      await env.decode(held.url, signal)
       return true
     })().catch(() => false)
-    let deadline: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<boolean>((resolve) => {
-      deadline = setTimeout(() => resolve(false), LOAD_TIMEOUT_MS)
-    })
-    const loaded = await Promise.race([work, timeout])
+    const loaded = await Promise.race([work, cancelled])
     clearTimeout(deadline)
-    expired = true
     if (flight === held) flight = null
     if (!loaded && held.url) {
       env.revokeUrl(held.url)
@@ -213,6 +223,7 @@ export function createFrame(options: FrameOptions, env: FrameEnv = pageEnv()): F
     wake() {
       if (closed || woken || !options.idle) return false
       woken = true
+      flight?.cancel()
       arm()
       options.home()
       return true
@@ -226,6 +237,7 @@ export function createFrame(options: FrameOptions, env: FrameEnv = pageEnv()): F
     destroy() {
       if (closed) return
       closed = true
+      flight?.cancel()
       arm()
       unwatch()
       release(current)
