@@ -260,6 +260,26 @@ npm run check:bundle
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.
 
+The `panel-guardrails` tests run in `npm test` for OP1140. The R11 check
+starts at the client entry, follows the Home route and registered card through
+the slot boundary, and inspects the shell, fallback and in-place detail
+templates. It checks text and icon markup, internal navigation, stylesheet
+assets, and the grid and overflow declarations that constrain the three Home
+lanes. The R12 check inspects client styles for blur, backdrop filters and
+layout-changing transitions or keyframes. It classifies direct scheduling
+calls and checks the live timer defaults. Clock alignment can schedule a
+short wait to the next minute or active countdown boundary. Reconnect backoff
+and version reload deadlines have separate, identified scheduling paths.
+
+The test prints the Home templates, elements and slot sites, style files and
+declarations, script blocks and files, and direct timer sites it inspected.
+Seeded source variants verify that prohibited markup, styles and timers fail
+and that missing entry, card or stylesheet coverage fails. These are static
+regression checks. They do not resolve computed CSS, arbitrary component or
+timer indirection, or the behavior of a newly introduced script abstraction.
+Device idle cadence, layout, visual behavior and full R11/R12 acceptance need
+runtime evidence.
+
 ## Browser smoke
 
 Not run by the client story: it needs the gateway. Serve the build from the
