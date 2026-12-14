@@ -175,6 +175,12 @@ jobs:
           nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
+      - name: Exercise offline room controls against the in-memory gateway
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 45 nice -n 19 node panel/runtime/tests/controls/check.cjs
       - name: Test the connected production build against a loopback HA protocol server
         # R10 adds about 75 s of passive waiting: a 60 s link drop and a 5 s JavaScript pause.
         timeout-minutes: 5
