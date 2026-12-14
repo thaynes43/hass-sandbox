@@ -71,7 +71,10 @@ export interface ControlGrant {
   viewId?: string
 }
 
-type Outcome = { status: 'confirmed'; target: boolean | null } | { status: 'fault'; reason: FeedbackReason }
+type Outcome =
+  | { status: 'confirmed'; target: boolean | null }
+  | { status: 'awaiting'; target: boolean; epoch: number; seq: number }
+  | { status: 'fault'; reason: FeedbackReason }
 
 /** What a control remembers between session states. */
 export interface ControlMemory {
@@ -155,6 +158,9 @@ export function observe(memory: ControlMemory, state: SessionState, kind: Contro
       outcome = { status: 'fault', reason: 'disconnected' }
     } else if (!state.available) {
       outcome = { status: 'fault', reason: 'unavailable' }
+    } else if (memory.target !== null && reading !== memory.target && reading !== null) {
+      // The confirmation can precede the corresponding diff. Never overlay the requested value.
+      outcome = { status: 'awaiting', target: memory.target, epoch: state.epoch, seq: state.seq }
     } else {
       outcome = { status: 'confirmed', target: memory.target }
     }
@@ -162,6 +168,15 @@ export function observe(memory: ControlMemory, state: SessionState, kind: Contro
     outcome = null
   }
 
+  if (outcome?.status === 'awaiting') {
+    // Only the immediately following diff on this live epoch can complete the pair.
+    if (state.stale || !state.available || !state.controlsEnabled || state.epoch !== outcome.epoch || reading === null) {
+      outcome = null
+    } else if (state.seq !== outcome.seq) {
+      outcome = state.seq === outcome.seq + 1 && reading === outcome.target
+        ? { status: 'confirmed', target: outcome.target } : null
+    }
+  }
   if (outcome?.status === 'confirmed') {
     // A confirmation is old news once the link drops, the reading goes or the model says otherwise.
     const contradicted = kind !== 'scene' && reading !== outcome.target

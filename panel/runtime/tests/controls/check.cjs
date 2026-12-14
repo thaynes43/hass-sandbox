@@ -56,6 +56,9 @@ async function run() {
       return { calls, results: frames.filter(f => f.type === 'result').map(f => f.status) }
     }
 
+    // Gateway deadlines use fake time. Browser timers must not compete with them on busy runners.
+    await page.clock.install({ time: new Date('2031-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2031-01-01T00:00:05Z'))
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
     await exchange()
@@ -104,9 +107,16 @@ async function exercise(page, state, exchange) {
     }
     assert.deepEqual((await state()).pendingActions, [])
   }
+  // Exercise the opposite direction, including the actual resolved service and target.
+  await button('lamp').tap()
+  assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
+  await status('lamp', 'pending')
+  assert.deepEqual(await exchange('deliver'), { calls, results: ['confirmed'] })
+  await status('lamp', 'confirmed')
+  assert.equal(await button('lamp').getAttribute('data-on'), 'false')
   await page.evaluate(() => window.driver.deny())
-  assert.deepEqual(await exchange(), { calls: 4, results: ['rejected'] })
+  assert.deepEqual(await exchange(), { calls: 5, results: ['rejected'] })
   assert.equal((await state()).feedback.reason, 'rejected')
   await page.evaluate(() => window.driver.stop())
-  console.log('Room controls passed. Three confirmed power changes, one unconfirmed scene and one rejected intent.')
+  console.log('Room controls passed. Four confirmed power changes, one unconfirmed scene and one rejected intent.')
 }

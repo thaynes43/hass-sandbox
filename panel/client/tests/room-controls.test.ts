@@ -121,7 +121,7 @@ test('a scene is activated with empty arguments and is never shown activated on 
 
 test('a pending control takes no second press and the session is not asked twice', () => {
   for (const kind of CONTROL_KINDS) {
-    const { net, controls, commands, see } = room()
+    const { net, session, controls, commands, see } = room()
     assert.equal(controls[kind].press(), true)
     for (let i = 0; i < 5; i += 1) assert.equal(controls[kind].press(), false, kind)
     net.last.push({ type: 'result', requestId: 'r3', status: 'accepted' })
@@ -129,8 +129,11 @@ test('a pending control takes no second press and the session is not asked twice
     assert.equal(see(kind).status, 'pending')
     assert.equal(commands().length, 1, kind)
     // A second control for the same action is busy with it too, and says it did not send it.
-    const twin = createRoomControl(room().session, kind, { capabilities: ALL_CAPABILITIES })
-    assert.equal(read(twin.view).status, 'ready')
+    const twin = createRoomControl(session, kind, { capabilities: ALL_CAPABILITIES })
+    assert.equal(read(twin.view).status, 'pending')
+    assert.equal(read(twin.view).note, 'Working')
+    assert.equal(twin.press(), false)
+    assert.equal(commands().length, 1)
     twin.destroy()
   }
 })
@@ -175,9 +178,18 @@ test('a confirmation the model does not bear out is not shown as confirmed', () 
     net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
     // The gateway confirmed, but the model still reads off: only the model is shown.
     assert.deepEqual(shown(see(kind)), ['ready', 'Off', '', true], kind)
-    // A later change by someone else does not bring the old confirmation back.
+    // The result and its matching diff can arrive in either order.
     net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: { [kind]: { on: true } }, removed: [] })
-    assert.deepEqual(shown(see(kind)), ['ready', 'On', '', true], kind)
+    assert.deepEqual(shown(see(kind)), ['confirmed', 'On', 'Confirmed', true], kind)
+  }
+  // An unrelated later diff cannot resurrect confirmation.
+  {
+    const { net, controls, see } = room()
+    controls.lamp.press()
+    net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
+    net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: { fan: { on: true } }, removed: [] })
+    net.last.push({ type: 'diff', epoch: 1, seq: 2, changes: { lamp: { on: true } }, removed: [] })
+    assert.equal(see('lamp').status, 'ready')
   }
   // A confirmed reading that is then changed elsewhere stops reading confirmed.
   const { net, controls, see } = room()
