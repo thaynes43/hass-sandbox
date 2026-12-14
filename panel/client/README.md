@@ -51,8 +51,7 @@ indicators, then running and paused timers, then the remaining timers.
 The gateway can supply the current name of a running, paused or ringing
 timer. Health gives priority to its heartbeat when it has exactly one
 `input_datetime` reading. Other readings follow in key order. Equal
-priorities keep their original
-order, and the count includes every entry available in detail.
+priorities keep their original order. The count includes every entry in detail.
 
 `describe` turns an entry into words from its own `state` and `attributes`
 only, plus the local clock for times. `state: null`, `unavailable` and
@@ -63,7 +62,9 @@ once a second, and otherwise once a minute. A changed heartbeat also
 refreshes the clock. Health reads the helper in the display's local time
 zone, which must match Home Assistant. The first clock update more than
 180 seconds after a heartbeat marks it stale. The detail shows the reported
-time. A future or invalid timestamp gives an unknown age.
+time. If the helper leads the display clock by up to five seconds, the
+reading says “Within 5s”. A larger lead or an invalid timestamp gives an
+unknown age.
 
 **Home** is the Everyday layout: a wide area of nine places, a lane that keeps
 its place (Timers, Lunch, Schedule) and a free lane of four. Each of the

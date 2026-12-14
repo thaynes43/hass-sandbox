@@ -53,7 +53,15 @@ test('bad or future timestamps fail unknown and unavailable states keep their wo
   for (const state of [null, 'unavailable']) {
     assert.deepEqual(describeHealth(state, at), { title: 'Test reading', value: 'Unavailable', detail: '', tone: 'na' })
   }
-  assert.equal(describeHealth(timestamp, at - 1).value, 'Unknown')
+  assert.equal(describeHealth(timestamp, at - 5001).value, 'Unknown')
+})
+
+test('small clock differences show a bounded age without claiming a past heartbeat', () => {
+  for (const skew of [1, 1000, 5000]) {
+    assert.deepEqual(describeHealth(timestamp, at - skew), {
+      title: 'Test reading', value: 'Within 5s', detail: `Last reported ${timestamp}`, tone: 'idle',
+    })
+  }
 })
 
 test('Home keeps the stale warning in the compact Health card and detail keeps the original order', () => {

@@ -280,6 +280,7 @@ function span(ms: number): string {
 }
 
 const HEARTBEAT_STALE_MS = 180_000
+const HEARTBEAT_SKEW_MS = 5000
 const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 
 function heartbeatAge(state: string, now: number): number | null {
@@ -287,7 +288,7 @@ function heartbeatAge(state: string, now: number): number | null {
   // Like the legacy card, read HA's wall time in the display's local time zone.
   const at = new Date(state.replace(' ', 'T'))
   const age = now - at.getTime()
-  if (!Number.isFinite(age) || age < 0) return null
+  if (!Number.isFinite(age) || age < -HEARTBEAT_SKEW_MS) return null
   // Date may roll impossible dates or local times forward. Accept only the reported fields.
   const reported = state.split(/[- :]/).map(Number)
   const local = [at.getFullYear(), at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()]
@@ -297,6 +298,8 @@ function heartbeatAge(state: string, now: number): number | null {
 function describeHeartbeat(label: string, state: string, now: number): Reading {
   const age = heartbeatAge(state, now)
   if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
+  // Independent clocks may differ slightly. Avoid inventing an exact elapsed time.
+  if (age < 0) return { title: label, value: 'Within 5s', detail: `Last reported ${state}`, tone: 'idle' }
   const seconds = Math.floor(age / 1000)
   const elapsed =
     seconds < 60
