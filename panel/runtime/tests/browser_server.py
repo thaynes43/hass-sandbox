@@ -19,8 +19,13 @@ from websockets.exceptions import ConnectionClosed
 
 from panel.runtime.serve import create_app
 
+LAN_DISPLAY = b"10.254.123.10"
+LAN_UNLISTED = b"10.254.123.11"
+
 
 async def main() -> None:
+    lan = os.environ.get("PANEL_ADMISSION") == "lan"
+    forwarded = LAN_DISPLAY
     session = secrets.token_urlsafe(32)
     upstream = secrets.token_urlsafe(32)
     commands = []
@@ -31,9 +36,13 @@ async def main() -> None:
     active = {}
     records = {}
     views = {}
+    home_groups = sorted(HOME_GROUPS)
+    room_groups = ["lights", "sensors"]
+    if lan:
+        room_groups.append("lights")  # Distinguish group detail from single-entry detail.
     for i, name in enumerate(VIEW_IDS):
         entries = []
-        groups = sorted(HOME_GROUPS) if not i else ["lights", "sensors"]
+        groups = home_groups if name == "home" else room_groups
         for j, group in enumerate(groups):
             key = f"sensor.zone_{i}_{j}"
             records[key] = {
@@ -140,9 +149,8 @@ async def main() -> None:
         sock.bind(("127.0.0.1", 0))
         origin = f"https://127.0.0.1:{sock.getsockname()[1]}"
         (root / "views.json").write_text(json.dumps({"version": 1, "views": views}))
-        (root / "displays.json").write_text(
-            json.dumps({hashlib.sha256(session.encode()).hexdigest(): "test-display"})
-        )
+        identity = LAN_DISPLAY.decode() if lan else hashlib.sha256(session.encode()).hexdigest()
+        (root / "displays.json").write_text(json.dumps({identity: "test-display"}))
         async with serve(home_assistant, "127.0.0.1", 0) as ha:
             os.environ.update(
                 PANEL_BINDINGS_FILE=str(root / "views.json"),
@@ -152,10 +160,24 @@ async def main() -> None:
                 PANEL_ORIGIN=origin,
                 PANEL_DIST_DIR=str(Path("panel/client/dist").resolve()),
             )
+            app = create_app()
+
+            async def simulated_ingress(scope, receive, send):
+                # Model the trusted proxy at the loopback fixture's ASGI boundary.
+                if scope["type"] in ("http", "websocket"):
+                    headers = [
+                        (name, value)
+                        for name, value in scope["headers"]
+                        if name != b"x-forwarded-for"
+                    ]
+                    scope = {**scope, "headers": [*headers, (b"x-forwarded-for", forwarded)]}
+                await app(scope, receive, send)
+
             config = uvicorn.Config(
-                create_app(),
+                simulated_ingress if lan else app,
                 log_level="error",
                 access_log=False,
+                proxy_headers=False,
                 ws="websockets-sansio",
                 ws_max_size=4096,
                 ssl_certfile=str(certfile),
@@ -173,14 +195,18 @@ async def main() -> None:
                     json.dumps(
                         {
                             "origin": origin,
-                            "activation": session,
+                            "activation": session if not lan else None,
+                            "groups": home_groups,
                             "slugs": [s.split("/")[1] for s in VIEW_IDS[1:]],
                         }
                     ),
                     flush=True,
                 )
                 while (cmd := await asyncio.to_thread(input)) != "finish":
-                    if cmd == "disconnect":
+                    if cmd == "unlist":
+                        assert lan
+                        forwarded = LAN_UNLISTED
+                    if cmd in ("disconnect", "unlist"):
                         # Drop the display connection like a gateway restart, keeping the listener up.
                         for connection in tuple(server.server_state.connections):
                             connection.shutdown()
@@ -193,7 +219,7 @@ async def main() -> None:
                         key = weather
                         records[key]["s"] = "73"
                         for (ws, mid), ids in list(active.items()):
-                            if key in ids:
+                            if not outage and key in ids:
                                 await ws.send(
                                     json.dumps(
                                         {
