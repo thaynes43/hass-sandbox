@@ -29,7 +29,16 @@ async function script() {
 async function run() {
   const bundle = await script()
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
-  const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/peer.py'], {
+  try {
+    await check(browser, bundle, 'room', exercise)
+    await check(browser, bundle, 'access', exerciseAccess)
+  } finally {
+    await browser.close()
+  }
+}
+
+async function check(browser, bundle, suite, exerciseSuite) {
+  const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/peer.py', suite], {
     env: { PYTHONPATH: 'panel/gateway', PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
@@ -59,16 +68,17 @@ async function run() {
     // Gateway deadlines use fake time. Browser timers must not compete with them on busy runners.
     await page.clock.install({ time: new Date('2031-01-01T00:00:00Z') })
     await page.clock.pauseAt(new Date('2031-01-01T00:01:00Z'))
+    await page.evaluate(name => { document.body.dataset.suite = name }, suite)
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
     await exchange()
     assert.equal((await state()).viewId, 'rooms/kitchen')
     assert.equal((await state()).controlsEnabled, true)
-    await exercise(page, state, exchange)
+    await exerciseSuite(page, state, exchange)
+    await page.close()
     assert.deepEqual(faults, [])
   } finally {
     peer.stdin.end()
-    await browser.close()
     assert.deepEqual(await exit, [0, null])
   }
 }
@@ -119,4 +129,59 @@ async function exercise(page, state, exchange) {
   assert.equal((await state()).feedback.reason, 'rejected')
   await page.evaluate(() => window.driver.stop())
   console.log('Room controls passed. Four confirmed power changes, one unconfirmed scene and one rejected intent.')
+}
+
+async function exerciseAccess(page, state, exchange) {
+  let calls = 0
+  const button = (key, name) => page.getByTestId(key + '-' + name)
+  const phase = (key, name) => page.locator(`[data-testid="${key}-status"][data-status="${name}"]`).waitFor()
+  const idle = async () => {
+    assert.deepEqual((await state()).pendingActions, [])
+    assert.deepEqual(await exchange(), { calls, results: [] })
+  }
+  async function arm(key) {
+    await button(key, 'intent').tap()
+    await phase(key, 'armed')
+    assert.equal(await button(key, 'confirm').isDisabled(), true)
+    await button(key, 'confirm').evaluate(el => el.click())
+    await idle()
+    // Advance only the simulated double-tap guard, keeping all other deadlines frozen.
+    await page.clock.runFor(600)
+    assert.equal(await button(key, 'confirm').isEnabled(), true)
+  }
+  for (const [key, before, after] of [
+    ['lock', 'locked', 'unlocked'], ['garage', 'closed', 'open'],
+    ['lock', 'unlocked', 'locked'], ['garage', 'open', 'closed'],
+  ]) {
+    const observation = async () => (await state()).model[key].state
+    assert.equal(await observation(), before)
+    await arm(key)
+    await button(key, 'cancel').tap()
+    assert.equal(await button(key, 'confirm').isDisabled(), true)
+    await idle()
+    await arm(key)
+    await button(key, 'confirm').tap()
+    await phase(key, 'pending')
+    await button(key, 'confirm').evaluate(el => el.click())
+    assert.deepEqual((await state()).pendingActions, [key + '.set'])
+    assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
+    await phase(key, 'pending')
+    assert.equal(await observation(), before)
+    assert.deepEqual(await exchange('deliver'), { calls, results: ['confirmed'] })
+    await phase(key, 'confirmed')
+    assert.equal(await observation(), after)
+    await idle()
+  }
+
+  // Loss of eligibility cancels the pending question without a second command.
+  for (const [key, change, status] of [['garage', 'moving', 'moving'], ['lock', 'jammed', 'fault']]) {
+    await arm(key)
+    assert.deepEqual(await exchange(change), { calls, results: [] })
+    await phase(key, status)
+    assert.equal(await button(key, 'confirm').isDisabled(), true)
+    assert.equal(await button(key, 'intent').isDisabled(), true)
+    await idle()
+  }
+  await page.evaluate(() => window.driver.stop())
+  console.log('Access controls passed. Four confirmed transitions, cancellation, movement and jam checks.')
 }
