@@ -314,6 +314,10 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
       continue
     }
     const base = { entry: event.entry, title: event.title, source: event.source, span: span(from, to) }
+    if (!event.allDay && event.start !== null && (from < today || to > last)) {
+      const begin = dateLabel(localDay(event.start)) + ' ' + timeLabel(event.start)
+      base.span = event.end === null ? begin : begin + ' – ' + dateLabel(localDay(event.end)) + ' ' + timeLabel(event.end)
+    }
     if (from > last) {
       const time = event.allDay || event.start === null ? 'All day' : timeLabel(event.start)
       later.push({ ...base, when: `${dateLabel(from)} · ${time}`, state: '', tone: 'idle', first: true })

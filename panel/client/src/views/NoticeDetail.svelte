@@ -14,13 +14,21 @@
   }
 
   // The reader's place per sensor. A sensor with no place follows the display.
-  let pins: Readonly<Record<string, Pin>> = $state.raw({})
+  let pins: Readonly<Record<string, Pin | null>> = $state.raw({})
   // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
   let current: string | null = $state(null)
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state()
   let touch: { id: number; x: number; y: number } | null = null
 
   const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
+
+  // Null is a dismissed selection awaiting acknowledgement. Forget the
+  // selected text as soon as it leaves the feed, even if it returns later.
+  $effect(() => {
+    const missing = Object.keys(pins).filter((key) => pins[key] !== null &&
+      !sheets.some((sheet) => sheet.entry.key === key && !sheet.live))
+    if (missing.length) pins = { ...pins, ...Object.fromEntries(missing.map((key) => [key, null])) }
+  })
 
   function place(key: string, pin: Pin | null): void {
     pins = Object.fromEntries([...Object.entries(pins).filter(([held]) => held !== key), ...(pin ? [[key, pin] as const] : [])])
@@ -91,7 +99,7 @@
             </button>
           {/if}
         </div>
-        {#if sheet.lost}
+        {#if sheet.lost || pins[entry.key] === null}
           <div class="banner warn" role="status" data-testid="notice-lost">
             <Icon name="alert" />
             <span class="grow">The notice you were reading is no longer reported. This is the live view.</span>

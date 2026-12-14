@@ -80,7 +80,10 @@ def _school_menus(raw_days: object, today: date) -> dict[date, str]:
                 "items": visible_items,
             }
             text = _menu({"days": [menu_day]}, stamp)
-            if _fits(text, 512):
+            if text and not _ID_IN_TEXT.search(text):
+                encoded = text.encode("utf-16-le")
+                if len(encoded) > 1024:
+                    text = encoded[:1022].decode("utf-16-le", errors="ignore").rstrip() + "…"
                 menus[stamp] = text
         except ValueError:
             continue

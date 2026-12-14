@@ -1,11 +1,10 @@
 <script lang="ts">
   import { describe, type Entry } from '../core/view-model.ts'
-  import { planGlance, weatherReading } from '../core/weather-view.ts'
+  import { type GlancePlan, weatherReading } from '../core/weather-view.ts'
 
   // Rendered inside a Home card's button, after its heading: text spans only.
-  let { entries, now, place }: { entries: readonly Entry[]; now: number; place: number } = $props()
+  let { entries, now, plan }: { entries: readonly Entry[]; now: number; plan: GlancePlan } = $props()
 
-  const plan = $derived(planGlance(entries, place, now))
 </script>
 
 {#if plan.primary}

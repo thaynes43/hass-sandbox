@@ -192,9 +192,9 @@ test('all-day, ongoing and multi-day events use an exclusive end', () => {
     assert.deepEqual(week.others.map(({ key }) => key), ['f_past'])
     assert.equal(week.events, 5)
 
-    // On since last night with no end: today says only that it is on, and gives the span.
+    // On since last night with no end: retain the reported start even though yesterday is off screen.
     const since = weekAgenda(calendar({ a: reading({ state: 'on', message: 'Made-up stay', start: '2026-12-06T21:00:00-05:00' }) }), MONDAY).days[0].items[0]
-    assert.deepEqual([since.when, since.span, since.state], ['Now', 'Sun, Dec 6 – Mon, Dec 7', 'now'])
+    assert.deepEqual([since.when, since.span, since.state], ['Now', 'Sun, Dec 6 9:00 PM', 'now'])
 
     // Home lists what is on now first and leaves out what is over.
     const home = homeAgenda(entries, MONDAY)
@@ -364,4 +364,10 @@ test('the household week follows New York on a UTC display, including floating l
     const old = calendar({ a: reading({ state: 'on', start: '2026-12-07T11:00Z', end: '2026-12-07T12:00Z' }) })
     assert.equal(readEvent(old[0], MONDAY)?.ended, true)
   })
+})
+
+test('the first listing of an overnight event includes the offscreen start time', () => {
+  const entries = calendar({ night: reading({ state: 'on', start: '2026-12-06T19:00:00-05:00', end: '2026-12-07T09:00:00-05:00' }) })
+  const item = weekAgenda(entries, Date.parse('2026-12-07T08:00:00-05:00')).days[0].items[0]
+  assert.equal(item.span, 'Sun, Dec 6 7:00 PM – Mon, Dec 7 9:00 AM')
 })

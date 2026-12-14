@@ -159,7 +159,7 @@ def test_bad_cutoff_and_naive_clock_fail_closed() -> None:
         "A&copy;",
         "Unsafe\u202ePasta",
         "A\nB",
-        "🍎" * 257,
+        "A" * 1025,
     ],
 )
 def test_unsafe_and_overlong_rows_are_omitted_without_losing_other_dates(
@@ -184,7 +184,7 @@ def test_title_uses_utf16_limit_and_invalid_school_does_not_hide_valid_school() 
     ) == [{"date": "2025-06-27", "title": maximum, "text": "Pasta", "status": "normal"}]
 
 
-def test_entire_combined_menu_must_fit_and_every_item_must_be_valid() -> None:
+def test_long_menus_show_a_bounded_preview_and_every_item_must_be_valid() -> None:
     west = school(
         "Sample West",
         menu_day(
@@ -196,6 +196,12 @@ def test_entire_combined_menu_must_fit_and_every_item_must_be_valid() -> None:
         menu_day(FRIDAY + timedelta(days=4), notice="Bring lunch", items=[]),
     )
     assert week(west) == [
+        {
+            "date": FRIDAY.isoformat(),
+            "title": "Sample West",
+            "text": "B" * 256 + " — " + "A" * 252 + "…",
+            "status": "normal",
+        },
         {
             "date": "2025-07-01",
             "title": "Sample West",
@@ -268,3 +274,7 @@ def test_out_of_range_component_preserves_other_days(key: str) -> None:
     broken[key] = 10**20
     rows = week(school("Sample West", broken, menu_day(MONDAY)))
     assert [row["text"] for row in rows] == ["Pasta"]
+
+def test_preview_does_not_split_an_emoji() -> None:
+    rows = week(school("Sample West", menu_day(FRIDAY, "🍎" * 257)))
+    assert rows[0]["text"] == "🍎" * 255 + "…"

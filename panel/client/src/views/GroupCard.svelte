@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { planGlance } from '../core/weather-view.ts'
   import { useTimerBoard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
@@ -31,6 +32,8 @@
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
+  const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
+    ? planGlance(entries, place, $now) : null)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   /** The parts of the scrolling rows this card reads. */
   interface Scroller {
@@ -81,14 +84,16 @@
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
       <span class="tag">Picked</span>
+    {:else if weather?.hidden}
+      <span class="muted">{weather.hidden} more</span>
     {:else if entries.length > 1 && !(group === 'timers' && useTimerBoard(entries))}
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
   {#if group === 'timers' && useTimerBoard(entries)}
     <TimerGlance {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
-  {:else if group === 'weather' && entries.some((entry) => entry.forecast?.length)}
-    <WeatherGlance {entries} now={$now} {place} />
+  {:else if weather}
+    <WeatherGlance {entries} now={$now} plan={weather} />
   {:else if agenda}
     <span class="cal-scroll" bind:this={scroller} onscroll={measure} data-testid="calendar-scroll" data-overflow={overflow || undefined}>
       {#each agenda.rows as row (row.entry.key)}
