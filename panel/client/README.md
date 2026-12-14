@@ -47,9 +47,8 @@ their local day.
 `src/core/agenda.ts` reads the Home `calendar` group as local days. One
 reading of kind `calendar` with state `on` or `off` and a readable
 `start_time` is one event. Several readings may share a calendar's label. A
-reading that is `off` with no start is a calendar with nothing to list. A
-time with an offset goes on the local day it falls on in the display's time
-zone. A floating time and a date without a time keep the date as written. An
+reading that is `off` with no start or message is an empty calendar. A
+time with an offset goes on its New York local day, even on a PC set to UTC. A floating time and a date without a time keep the date as written. An
 end is exclusive. An end that is missing, unreadable or not after the start is
 left out, not guessed.
 
@@ -71,6 +70,25 @@ left out, not guessed.
 The panel lists only the events the gateway sent. It cannot tell whether a
 calendar sent all of them, so it never says a day or the week is complete. An
 unavailable calendar is counted in a notice. All test events are made up.
+
+### Connected Home details
+
+- Weather uses the current reading and up to seven daily forecasts. The card
+  adapts to its position. Open it to see high, low and precipitation chance.
+  A missing daily feed leaves the ordinary reading in place.
+- Notifications follows the active message. Swipe horizontally, use Previous
+  and Next, or press the arrow keys to read another one. Back to live follows
+  rotation again. A removed selection also returns to live.
+- A matching kitchen timer and ringing indicator form one row. Ringing comes
+  first, followed by running, paused and unknown timers. The fixed card can
+  show the family countdown when all matched timers report idle and silent.
+  Incomplete groups retain ordinary readings.
+- Lunch and Schedule use the seven New York dates starting today. Select a
+  date for its published menu or classes. A stale or partial warning belongs
+  to the readings from the affected source. Health shows the heartbeat age
+  and groups checks that need attention. These are read-only views.
+
+### Compact readings
 
 Four Home cards use `cardOrder` in `src/core/card.ts` to put the primary
 readings in the space available. Climate shows thermostats first. Locks

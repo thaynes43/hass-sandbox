@@ -294,5 +294,26 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 - **Failure.** A failed or malformed read, a reconnect, a rollover, an
   `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
-  is replayed. Logs carry a fixed reason only. `stop()` cancels a read in flight;
+  is replayed after recovery. The client keeps the last view under a stale
+  warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
+
+## Home detail projections
+
+The gateway derives these optional fields only from the connected policy.
+A room sharing the same entity does not request Home detail. No client
+supplies an entity ID, upstream URL or service name.
+
+- A weather feature that allows temperature may receive `forecast`. The
+  gateway subscribes to daily updates on the existing socket and keeps up to
+  seven dates with condition, high, low and precipitation probability.
+  Recovery requests a fresh forecast. Unsupported sources keep current state.
+- A notification sensor can carry up to 32 visible `notices` with text
+  and an active flag. The active item keeps a place even past the cutoff.
+  Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
+- Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
+  one to three. A complete, unique timer, name and alarm set is required.
+- In season, `schoolDays` contains date, title, text and status. The limits
+  are 28 selected menu rows and seven schedule dates. Long text ends with
+  an ellipsis. Hidden dates and classes, school selection and season inputs
+  stay off the wire.

@@ -237,7 +237,8 @@ test('the glance is spans inside the card button and the detail keeps its hooks'
   assert.match(glance, /data-testid="entry-\{reading\.key\}"/)
   assert.match(glance, /data-testid="entry-\{cell\.entry\.key\}"/)
   assert.doesNotMatch(glance, /onclick|href|tabindex|role=/)
-  assert.match(glance, /entries, now, place/)
+  assert.match(glance, /entries, now, plan/)
+  assert.ok(source('src/views/GroupCard.svelte').includes('planGlance(entries, place, $now)'))
 
   const detail = source('src/views/WeatherDetail.svelte')
   assert.match(detail, /data-testid="weather-detail"/)
