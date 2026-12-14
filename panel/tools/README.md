@@ -23,7 +23,13 @@ a landing view other than Home, and a Home scope over 150 entities. The R10
 tests give `measureRecovery` synthetic monotonic boundary timestamps at each
 limit. They cross each limit and reject missing, mislabelled, nonfinite and
 out-of-order timestamps, and unchanged readings. They also reject a drop that
-admitted the display or saw no retry. These checks yield no browser measurements.
+admitted the display or saw no retry. The R9 tests give `measureSoak` and
+`measureBurst` constructed soak reports. They reject a short or unwarmed window,
+clocks that disagree, fewer than three, uneven, unforced or warmup samples, a
+heap over 50 MB or growing over 5 MB/day, no bursts, a burst without
+intermediate fresh readings in each third, a final-value-only burst, readings
+that went backwards or were never sent, a wrong rate, late convergence, and any
+reload, crash or page error. These checks yield no browser measurements.
 
 ## Home Assistant fixture wire behavior
 
@@ -99,4 +105,5 @@ WiFi loss or hardware. Full integrated measurements remain open under OP1027. Th
 requires a report from the real client, gateway and loopback mock. During a
 burst, sample fresh authoritative changes throughout the burst. The final lamp
 value alone cannot prove delivery because an even number of toggles returns
-it to the initial state. Keep the two-hour soak in CI only.
+it to the initial state. The two-hour R9 soak runs only in the manually
+dispatched `Panel soak` workflow; see `panel/runtime/README.md`. Never run it locally.

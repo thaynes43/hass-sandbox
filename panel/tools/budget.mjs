@@ -168,6 +168,156 @@ export function measureRecovery(report) {
   return { metrics, failures: failures.concat(metricViolations(metrics, recoveryGates)) }
 }
 
+// R9 is measured from one isolated, hosted soak of the real client and gateway
+// against the loopback upstream. Every timestamp shares the host monotonic clock.
+// Heap readings follow a forced GC, start after warmup and are evenly spaced across
+// at least half the minimum window. Growth is the least-squares slope scaled to a
+// day. Each burst sends unique, increasing readings at 50 changes/s through the
+// real upstream while Home is shown. Delivery counts only when the page showed
+// intermediate readings in each third of the burst, never out of order, and then
+// converged to the last one. The final value alone never proves delivery.
+export const soakEvidence = 'loopback-r9-soak'
+export const soakClock = 'CLOCK_MONOTONIC'
+export const soakPlan = {
+  durationMs: minimumSoakMs + 5 * 60_000,
+  warmupMs: 10 * 60_000,
+  samples: 7,
+  burstChanges: 500,
+  burstRate: 50,
+}
+export const minimumWarmupMs = 5 * 60_000
+export const burstRateTolerance = 0.1
+export const burstConvergenceMs = 5000
+export const minimumIntermediates = 3
+export const sampleSpacingTolerance = 0.2
+const soakGates = gates.filter(([rule]) => rule === 'R9')
+const count = (n) => Number.isSafeInteger(n) && n >= 0
+
+export function measureBurst(burst, window = {}) {
+  const failures = []
+  const { base, count: changes, sent, deliveries, startAt, firstSentAt, lastSentAt, endAt, convergedAt } = burst ?? {}
+  if (!Number.isSafeInteger(base) || !Number.isSafeInteger(changes) || changes < soakPlan.burstRate ||
+    sent !== changes || deliveries !== changes) {
+    return ['burst did not send every unique change through the upstream subscription']
+  }
+  if (!ordered(window.from ?? startAt, startAt, firstSentAt, lastSentAt, endAt, convergedAt, window.to ?? convergedAt)) {
+    return ['burst timestamps are missing, out of order or outside the soak window']
+  }
+  const rate = ((changes - 1) * 1000) / (lastSentAt - firstSentAt)
+  if (!(Math.abs(rate - soakPlan.burstRate) <= soakPlan.burstRate * burstRateTolerance)) {
+    failures.push(`burst rate ${Number.isFinite(rate) ? rate.toFixed(1) : rate}/s is not ${soakPlan.burstRate}/s`)
+  }
+  if (burst.onHome !== true) failures.push('burst ran while Home was not shown')
+  const last = changes - 1
+  const observed = Array.isArray(burst.observed) ? burst.observed : []
+  const { before, sentAt, observedAt } = burst
+  if (!Array.isArray(sentAt) || sentAt.length !== changes || !ordered(...sentAt) ||
+    sentAt[0] !== firstSentAt || sentAt.at(-1) !== lastSentAt) return ['missing or invalid send times']
+  // Verify a sustained rate, including catch-up after a scheduler stall.
+  for (let i = soakPlan.burstRate; i < changes; i++) {
+    const interval = sentAt[i] - sentAt[i - soakPlan.burstRate]
+    if (Math.abs(1000 / interval - 1) > burstRateTolerance) {
+      failures.push('burst rate was not sustained')
+      break
+    }
+  }
+  if (typeof before !== 'string' || !/^-?\d+$/.test(before) || observed[0] !== before ||
+    !Array.isArray(observedAt) || observedAt.length !== observed.length || !ordered(...observedAt)) {
+    return ['missing or invalid baseline or observation times']
+  }
+  const indexes = []
+  const fresh = new Set()
+  for (const [i, value] of observed.entries()) {
+    if (value === burst.before && indexes.length === 0) continue
+    const n = typeof value === 'string' && /^-?\d+$/.test(value) ? Number(value) - base : NaN
+    if (!Number.isInteger(n) || n < 0 || n > last) {
+      failures.push('burst showed a reading that was not sent in it')
+      break
+    }
+    if (indexes.length && n <= indexes.at(-1)) {
+      failures.push('burst readings went backwards or repeated')
+      break
+    }
+    const interval = Math.floor((3 * (observedAt[i] - firstSentAt)) / (lastSentAt - firstSentAt))
+    if (n < last && interval === Math.floor((3 * n) / last)) fresh.add(interval)
+    indexes.push(n)
+  }
+  const intermediates = indexes.filter((n) => n < last)
+  if (intermediates.length < minimumIntermediates || fresh.size !== 3) {
+    failures.push('burst lacks fresh intermediate readings in each third')
+  }
+  if (indexes.at(-1) !== last || burst.final !== String(base + last) || convergedAt - lastSentAt > burstConvergenceMs) {
+    failures.push(`burst did not converge to its last reading within ${burstConvergenceMs} ms`)
+  }
+  return failures
+}
+
+const leastSquaresSlope = (points) => {
+  const mx = points.reduce((a, [x]) => a + x, 0) / points.length
+  const my = points.reduce((a, [, y]) => a + y, 0) / points.length
+  const sxy = points.reduce((a, [x, y]) => a + (x - mx) * (y - my), 0)
+  const sxx = points.reduce((a, [x]) => a + (x - mx) ** 2, 0)
+  return sxy / sxx
+}
+
+export function measureSoak(report) {
+  const failures = []
+  const metrics = {}
+  if (report?.evidence !== soakEvidence) failures.push(`R9 evidence must be ${soakEvidence}`)
+  if (report?.clock !== soakClock) failures.push(`R9 timestamps must share ${soakClock}`)
+  if (report?.chromiumMajor !== 134 || report?.cpuThrottle !== throttle) {
+    failures.push(`R9 requires Chromium 134 and ${throttle}x CPU throttling`)
+  }
+  if (failures.length) return { metrics, failures }
+  const { startedAt, warmupEndAt, endedAt, wallStartedAt, wallEndedAt } = report
+  if (!ordered(startedAt, warmupEndAt, endedAt) || warmupEndAt - startedAt < minimumWarmupMs) {
+    failures.push('R9 window or warmup is missing or out of order')
+    return { metrics, failures: failures.concat(metricViolations(metrics, soakGates)) }
+  }
+  metrics.soakWindowMs = endedAt - startedAt
+  const wall = wallEndedAt - wallStartedAt
+  if (!Number.isFinite(wall) || Math.abs(wall - metrics.soakWindowMs) > Math.max(60_000, metrics.soakWindowMs * 0.01)) {
+    failures.push('R9 monotonic and wall-clock elapsed time disagree')
+  }
+
+  const samples = Array.isArray(report.samples) ? report.samples : []
+  metrics.soakHeapSamples = samples.length
+  const valid = samples.every((s) => s?.gc === true && s.onHome === true && Number.isSafeInteger(s.heapBytes) && s.heapBytes > 0)
+  const times = samples.map((s) => s?.at)
+  if (!valid || !ordered(warmupEndAt, ...times, endedAt) || new Set(times).size !== times.length) {
+    failures.push('R9 heap samples must be post-GC on Home, ordered and after warmup')
+  } else if (samples.length >= 3) {
+    const gaps = times.slice(1).map((t, i) => t - times[i])
+    const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length
+    if (gaps.some((g) => Math.abs(g - mean) > mean * sampleSpacingTolerance)) failures.push('R9 heap samples are not evenly spaced')
+    else if (times.at(-1) - times[0] < minimumSoakMs / 2) failures.push('R9 heap samples cover too little of the window')
+    else {
+      metrics.steadyHeapBytes = Math.max(...samples.map((s) => s.heapBytes))
+      const slope = leastSquaresSlope(samples.map((s) => [s.at, s.heapBytes]))
+      metrics.heapGrowthBytesPerDay = Math.max(0, Math.round(slope * 86_400_000))
+    }
+  }
+
+  const bursts = Array.isArray(report.bursts) ? report.bursts : []
+  metrics.burstsTested = bursts.length
+  metrics.burstsWithoutFreshChange = 0
+  for (const [n, burst] of bursts.entries()) {
+    const problems = measureBurst(burst, { from: startedAt, to: endedAt })
+    if (problems.length) {
+      metrics.burstsWithoutFreshChange++
+      failures.push(...problems.map((p) => `R9 burst ${n}: ${p}`))
+    }
+  }
+
+  const { reloads, crashes, pageErrors } = report
+  if (!count(reloads) || !count(crashes) || !count(pageErrors)) failures.push('R9 reload, crash and page error counts are required')
+  else {
+    metrics.soakReloadsOrCrashes = reloads + crashes
+    if (pageErrors) failures.push(`R9 saw ${pageErrors} page errors`)
+  }
+  return { metrics, failures: failures.concat(metricViolations(metrics, soakGates)) }
+}
+
 function metricViolations(metrics, required) {
   const failures = []
   for (const [rule, metric, min, max] of required) {

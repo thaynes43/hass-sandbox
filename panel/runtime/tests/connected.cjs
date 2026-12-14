@@ -332,7 +332,9 @@ async function checkLan(display) {
   assert.deepEqual(faults, [])
 }
 
-;(async () => {
+module.exports = { withDisplay }
+
+if (require.main === module) (async () => {
   const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
   try {
     assert.match(browser.version(), /^134[.]/)

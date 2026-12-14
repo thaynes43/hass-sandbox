@@ -63,7 +63,7 @@ check are ready. Startup must settle within five seconds. This incoming byte
 estimate excludes outgoing messages, socket framing and TLS.
 Gzip totals conservatively include all built JS and CSS. It then observes
 long tasks for a full idle minute. The single JS heap sample is diagnostic.
-The two-hour CI soak, hardware checks and signed parity remain separate.
+The two-hour CI soak (below), hardware checks and signed parity remain separate.
 
 Both contexts also measure R3 before their final audit. The synthetic upstream
 records every subscription the real gateway sends, and `measureScope` in
@@ -113,6 +113,58 @@ uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirem
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 250 nice -n 19 node panel/runtime/tests/connected.cjs
+```
+
+## R9 two-hour soak (hosted CI only)
+
+`panel/runtime/tests/soak.cjs soak` measures R9 in the manually dispatched
+`Panel soak` workflow (`.github/workflows/panel-soak.yml`). It runs only on
+`main`, has a 145-minute job limit and is never scheduled or run on pull
+requests. The harness refuses `soak` outside a manual run on a GitHub-hosted runner on main. Never run the
+soak in a pod or on a workstation.
+
+It uses the LAN loopback harness from `connected.cjs`: the real built client
+and gateway, the synthetic upstream and one LAN display in Chromium 134 at
+6x CPU throttling. It loads Home once and stays there for 125 minutes, waiting
+passively between steps. After a 10-minute warmup it takes seven heap samples
+at even spacing (CDP forced GC, then `Runtime.getHeapUsage`). A burst runs
+during warmup and halfway between each pair of samples, seven in all. Each burst sends 500
+unique, increasing weather readings at 50 changes/s on an absolute schedule
+through the upstream subscription that the gateway holds. A page
+`MutationObserver` records each distinct reading shown.
+
+`measureSoak` in `panel/tools/budget.mjs` validates the report. It fails if
+any of these is missing, mislabelled or out of order:
+
+- The run must last at least 2 h by `CLOCK_MONOTONIC`, and the wall-clock
+  elapsed time must agree with it.
+- There must be at least 5 min of warmup, then at least 3 samples. Each
+  sample is post-GC, taken on Home and ordered, with gaps within 20 % of
+  their mean, and the samples must span at least 1 h.
+- The highest sample must be at most 50 MB. Growth, the least-squares slope
+  scaled to a day, must be at most 5 MB/day.
+- At least one burst must run and every burst must deliver. Delivery needs
+  50 changes/s ±10 %, with every change reaching the gateway's subscription
+  and Home shown. The page must show at least three intermediate readings,
+  with one generated and observed in each third of the burst. The rate
+  check covers both the entire burst and every 50 consecutive intervals. Readings must come only from that
+  burst and never go backwards. The final reading must appear within 5 s of
+  the last send.
+- There must be zero reloads, crashes and page errors, Home must be the only
+  active scope and no command may be sent.
+
+The final reading alone never counts as delivery. The workflow passes
+only on a zero exit status plus the `LAN R9 {metrics}` and `LAN R9 PASS` lines.
+It then sets the job output `r9=pass`. The step summary holds only those
+aggregate lines. This is a desktop simulation on a hosted runner. It is not
+hardware, WiFi, a real Home Assistant or the seven-day display soak.
+Installation and owner acceptance are separate.
+
+For a brief, non-certifying functional check of one 2-second burst on
+loopback, run the setup above and then:
+
+```sh
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 120 nice -n 19 node panel/runtime/tests/soak.cjs burst-smoke
 ```
 
 ## Reserved-address admission

@@ -1,0 +1,81 @@
+name: Panel soak
+
+# OP1027 R9: one supervised two-hour soak of the real built client and gateway
+# against the loopback upstream, in Chromium 134 at 6x CPU throttling.
+# Manual dispatch on main only; never scheduled and never on pull requests.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: panel-soak
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    outputs:
+      r9: ${{ steps.soak.outputs.r9 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: panel/client/.node-version
+          package-manager-cache: false
+      - name: Test the R9 validator with seeded failures
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          nice -n 19 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
+          report="$RUNNER_TEMP/panel-budget-unit.tap"
+          nice -n 19 node --test --test-concurrency=1 --test-reporter=tap panel/tools/budget.test.mjs | tee "$report"
+          grep -Fxq '# skipped 0' "$report"
+          grep -Fxq '# todo 0' "$report"
+      - name: Install Chromium 134
+        timeout-minutes: 4
+        run: nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: false
+      - name: Build the connected client and install the loopback runtime
+        timeout-minutes: 4
+        env:
+          RAYON_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          nice -n 19 uv sync --directory panel/gateway --locked --no-dev
+          nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
+          nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
+          nice -n 19 npm --prefix panel/client run build
+      - name: Soak the connected production build for two hours (R9)
+        id: soak
+        # 125 min of passive waiting, samples and bursts, plus startup.
+        timeout-minutes: 132
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          log="$RUNNER_TEMP/soak.log"
+          status=0
+          timeout 7800 nice -n 19 node panel/runtime/tests/soak.cjs soak > "$log" 2>&1 || status=$?
+          {
+            echo 'R9 soak in desktop Chromium 134 at 6x CPU throttling: real built client and gateway, synthetic loopback upstream, LAN admission.'
+            echo 'It is not hardware, WiFi or a seven-day display soak, and installation and owner acceptance are separate.'
+            echo '```'
+            grep -E '^LAN R9( |$)' "$log" || echo 'No R9 report was produced.'
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$status" -ne 0 ]]; then
+            echo "::error::R9 soak failed with exit status $status"
+            exit 1
+          fi
+          # Success requires the full metrics line and the final PASS line.
+          grep -Eq '^LAN R9 \{.*"soakWindowMs":[0-9]' "$log"
+          grep -Fxq 'LAN R9 PASS' "$log"
+          echo "r9=pass" >> "$GITHUB_OUTPUT"
