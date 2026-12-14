@@ -37,7 +37,7 @@
     <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
   </div>
   {#if agenda}
-    <CalendarAgenda {entries} now={$now} />
+    <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if $view.viewId === 'home' && ($detail?.group === 'garage' || $detail?.group === 'locks') && !$detail.key}
     <AccessDetail {entries} now={$now} group={$detail.group} />
   {:else if $view.viewId === 'home' && $detail?.group === 'climate' && !$detail.key}

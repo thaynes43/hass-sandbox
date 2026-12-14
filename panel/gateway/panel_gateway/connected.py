@@ -25,6 +25,7 @@ from typing import Any
 
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
+from panel_gateway.movie_rows import MovieListing
 from panel_gateway.policy import (
     Attributes,
     AttributeValue,
@@ -111,6 +112,7 @@ _FEATURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # Home Assistant's own entity ID rule: lowercase domain and object ID, no leading,
 # trailing or doubled underscores.
 _ENTITY_ID = re.compile(r"^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$")
+_MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
@@ -200,6 +202,10 @@ class ConnectedFeature(FeatureSpec):
         }
         if states.get(self.entity) == "unknown" and self.group in {"climate", "garage", "locks"}:
             result["unknown"] = True
+        if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
+            movies = (attributes or {}).get(self.entity, {}).get("categories")
+            if isinstance(movies, MovieListing):
+                result["movieRows"] = movies.rows
         if days:
             result["schoolDays"] = days
         if countdowns:
@@ -331,6 +337,8 @@ def load_policy(data: object) -> Policy:
                         {"countdowns"} if feature.group == "countdown" else set()
                     ),
                 )
+            if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
+                feature = replace(feature, attributes=feature.attributes | {"categories"})
             if feature.key in features:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature

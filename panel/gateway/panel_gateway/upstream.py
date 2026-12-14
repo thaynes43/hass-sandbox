@@ -17,6 +17,7 @@ from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
 from panel_gateway.forecast import Row, sanitize_daily
+from panel_gateway.movie_rows import MovieListing, movie_rows
 from panel_gateway.policy import AttributeValue, PolicyError, ServiceCall
 from panel_gateway.transport import Connection, Transport
 
@@ -45,6 +46,10 @@ def attribute_value(value: object) -> AttributeValue | None:
 
 def upstream_value(key: str, raw: object) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
+    if key == "categories":
+        # Cache only plain display rows. Large artwork fields never enter the view model.
+        rows = movie_rows({"categories": raw})
+        return MovieListing(rows) if rows else None
     if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
         if not isinstance(raw, (dict, list)):
             return None

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from panel_gateway.summaries import _NOTICE_ID, _InvalidField, _object, _plain, _visible
 
@@ -67,7 +68,7 @@ def _category_rows(slug: str, raw: object) -> list[dict[str, str]]:
     for value in raw:
         try:
             item = _object(value)
-            if not _visible(item):
+            if not _visible(item) or item.get("private", False) is not False:
                 continue
             title = _clip(_title(item))
         except _InvalidField:
@@ -98,3 +99,10 @@ def movie_rows(attrs: Mapping[str, object]) -> list[dict[str, str]]:
     for slug in CATEGORIES:
         rows.extend(_category_rows(slug, categories.get(slug)))
     return rows
+
+
+@dataclass(frozen=True)
+class MovieListing:
+    """Only a sanitized upstream listing can reach the projection."""
+
+    rows: list[dict[str, str]]
