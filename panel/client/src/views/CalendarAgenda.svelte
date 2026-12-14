@@ -47,8 +47,8 @@
         <header class="agenda-dayhead">
           <h2>{day.name}</h2>
           <span class="muted">{day.date}</span>
-          {#each forecast.get(day.iso) ?? [] as line (line.key)}
-            <span class="agenda-weather muted" data-testid="agenda-weather-{day.iso}-{line.key}">{line.text}</span>
+          {#each forecast.get(day.iso) as line (line)}
+            <span class="agenda-weather muted" data-testid="agenda-weather">{line}</span>
           {/each}
         </header>
         {#each day.items as item (item.entry.key)}
