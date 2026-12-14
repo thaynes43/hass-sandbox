@@ -283,7 +283,7 @@ const HEARTBEAT_STALE_MS = 180_000
 const HEARTBEAT_SKEW_MS = 5000
 const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 
-function heartbeatAge(state: string, now: number): number | null {
+function heartbeatAge(state: string, now: number): number | 'stale' | null {
   if (state.length !== 19 || !HEARTBEAT_DATE_TIME.test(state)) return null
   // Like the legacy card, read HA's wall time in the display's local time zone.
   const at = new Date(state.replace(' ', 'T'))
@@ -292,12 +292,27 @@ function heartbeatAge(state: string, now: number): number | null {
   // Date may roll impossible dates or local times forward. Accept only the reported fields.
   const reported = state.split(/[- :]/).map(Number)
   const local = [at.getFullYear(), at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()]
-  return local.every((part, index) => part === reported[index]) ? age : null
+  if (!local.every((part, index) => part === reported[index])) return null
+
+  // Date chooses the earlier instant when a wall time repeats. Check whether
+  // the following offset also maps to this time, including half-hour changes.
+  const nextDay = new Date(at.getTime() + 86_400_000)
+  const shift = nextDay.getTimezoneOffset() - at.getTimezoneOffset()
+  if (shift > 0) {
+    const later = new Date(at.getTime() + shift * 60_000)
+    const laterAge = now - later.getTime()
+    if (later.getTimezoneOffset() === nextDay.getTimezoneOffset() && laterAge >= -HEARTBEAT_SKEW_MS) {
+      // Both times are plausible. Only call it stale when both are overdue.
+      return laterAge > HEARTBEAT_STALE_MS ? 'stale' : null
+    }
+  }
+  return age
 }
 
 function describeHeartbeat(label: string, state: string, now: number): Reading {
   const age = heartbeatAge(state, now)
   if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
+  if (age === 'stale') return { title: label, value: 'Stale', detail: `Last reported ${state}`, tone: 'on' }
   // Independent clocks may differ slightly. Avoid inventing an exact elapsed time.
   if (age < 0) return { title: label, value: 'Within 5s', detail: `Last reported ${state}`, tone: 'idle' }
   const seconds = Math.floor(age / 1000)

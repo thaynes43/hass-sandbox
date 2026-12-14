@@ -110,3 +110,29 @@ test('only a sole typed Health datetime is treated as a heartbeat, including aft
   assert.deepEqual(ambiguousAgain.entries.map((entry) => describe(entry, now).value), unchanged)
   assert.deepEqual(sole.entries.map((entry) => describe(entry, now).value), ['Stale · 4m', timestamp])
 })
+
+test('a repeated wall time cannot prove a precise age after the clock turns back', () => {
+  const previousZone = env.TZ
+  try {
+    env.TZ = 'America/New_York'
+    const stamp = '2026-11-01 01:35:00'
+    const first = Date.parse('2026-11-01T01:35:00-04:00')
+    const second = Date.parse('2026-11-01T01:35:00-05:00')
+    assert.equal(describeHealth(stamp, first + 2000).value, '2s ago')
+    assert.equal(describeHealth(stamp, second - 5001).value, 'Stale · 59m')
+    assert.equal(describeHealth(stamp, second - 5000).value, 'Unknown')
+    assert.equal(describeHealth(stamp, second + 2000).value, 'Unknown')
+    assert.equal(describeHealth(stamp, second + 180_000).value, 'Unknown')
+    assert.equal(describeHealth(stamp, second + 180_001).value, 'Stale')
+    assert.equal(describeHealth('2026-11-01 00:35:00', second).value, 'Stale · 2h')
+    assert.equal(describeHealth('2026-11-01 02:00:00', second + 1500_000).value, '0s ago')
+
+    env.TZ = 'Australia/Lord_Howe'
+    const halfHour = Date.parse('2026-04-05T01:45:00+10:30')
+    assert.equal(describeHealth('2026-04-05 01:45:00', halfHour + 2000).value, 'Unknown')
+    assert.equal(describeHealth('2026-04-05 01:15:00', halfHour).value, 'Stale · 1h')
+  } finally {
+    if (previousZone === undefined) delete env.TZ
+    else env.TZ = previousZone
+  }
+})
