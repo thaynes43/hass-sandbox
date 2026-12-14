@@ -232,8 +232,16 @@ carry a fixed reason only; the binding and state values never reach a log.
 
 Each model value is `{label, group, kind, state, attributes}`. Every declared item
 stays in the model: a missing, `unavailable` or `unknown` entity has `state:null`
-and `attributes:{}`. Attributes are only the item's bound keys with bounded scalar
+and `attributes:{}`. An explicit unknown report in climate, garage or locks
+adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
+binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
+Older bindings continue to show their existing readings until updated.
+Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
+
+The Home countdown publisher can additionally supply up to 32 visible
+`countdowns` with title, remaining text, local target time and an active flag.
+The display receives no record IDs, artwork, prompts or raw source objects.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`

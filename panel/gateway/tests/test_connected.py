@@ -147,6 +147,21 @@ def test_unavailable_or_unknown_is_null_with_no_attributes(state: str) -> None:
     assert model["item_010"]["state"] is None and model["item_010"]["attributes"] == {}
 
 
+def test_unknown_is_distinct_from_missing_without_reusing_attributes() -> None:
+    data = binding()
+    key = "climate.test_room"
+    data["views"]["home"] = [_item("zone", key, "climate", ["target_temp_low", "target_temp_high"])]
+    policy = load_policy(data)
+    attrs = {key: {"target_temp_low": 65, "target_temp_high": 72, "temperature": 100}}
+    assert project_view(policy, "home", {key: "heat_cool"}, attrs)["zone"]["attributes"] == {
+        "target_temp_low": 65, "target_temp_high": 72,
+    }
+    for states in ({}, {key: "unavailable"}, {key: "unknown"}):
+        item = project_view(policy, "home", states, attrs)["zone"]
+        assert item["state"] is None and item["attributes"] == {}
+        assert item.get("unknown", False) is (states.get(key) == "unknown")
+
+
 def test_unbounded_or_nested_attribute_values_are_dropped() -> None:
     policy = load_policy(binding())
     for bad in [float("nan"), float("inf"), 10**16, {"x": 1}, [1], None, "x" * 256]:

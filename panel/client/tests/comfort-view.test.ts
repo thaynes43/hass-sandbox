@@ -282,7 +282,7 @@ test('the scoped style uses only role tokens every palette defines, so it follow
   assert.ok([...style.toString().matchAll(/color:\s*([^;]+)/g)].every(([, value]) => value.trim().startsWith('var(--')))
 })
 
-test('mounted from the detail in memory, the view holds the Home and idle guardrails', async () => {
+test('mounted from the production detail, the view holds the Home and idle guardrails', async () => {
   const { inspectPanel } = await import(new URL('./panel-guardrails.mjs', import.meta.url).href)
   const files = new Map<string, string>([['index.html', readFileSync(join(client, 'index.html'), 'utf8')]])
   for (const entry of readdirSync(join(client, 'src'), { recursive: true, withFileTypes: true })) {
@@ -290,15 +290,10 @@ test('mounted from the detail in memory, the view holds the Home and idle guardr
     const file = join(entry.parentPath, entry.name).slice(client.length + 1).replaceAll('\\', '/')
     files.set(file, readFileSync(join(client, file), 'utf8'))
   }
-  assert.deepEqual(inspectPanel(files).violations, [])
-  // Wired here only: the files on disk are not changed.
-  const detail = files.get(DETAIL) ?? ''
-  const sheets = '<div class="sheets"'
-  assert.ok(detail.includes(sheets) && detail.includes("import Icon from '../shell/Icon.svelte'"))
-  const wired = detail
-    .replace("import Icon from '../shell/Icon.svelte'", "import Icon from '../shell/Icon.svelte'\n  import ClimateDetail from './ClimateDetail.svelte'")
-    .replace(sheets, `<ClimateDetail {entries} now={$now} />\n  ${sheets}`)
-  const { violations, coverage } = inspectPanel(new Map(files).set(DETAIL, wired))
+  const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(files).coverage.homeTemplatesInspected + 1)
+  const detail = files.get(DETAIL) ?? ''
+  assert.ok(detail.includes('<ClimateDetail {entries} now={$now} />'))
+  const without = detail.replace("import ClimateDetail from './ClimateDetail.svelte'", '')
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
 })

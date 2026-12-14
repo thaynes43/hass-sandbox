@@ -65,6 +65,8 @@ ATTRIBUTES = {
     "climate": [
         "temperature",
         "current_temperature",
+        "target_temp_low",
+        "target_temp_high",
         "current_humidity",
         "hvac_action",
     ],

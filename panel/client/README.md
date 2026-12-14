@@ -83,6 +83,14 @@ unavailable calendar is counted in a notice. All test events are made up.
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown when all matched timers report idle and silent.
   Incomplete groups retain ordinary readings.
+- Countdown follows the active family event and lists up to 32 published
+  countdowns. It uses the remaining time from AppDaemon and shows target
+  dates in New York time when available.
+- Garage and Locks count each reported state separately. An unrecognized
+  lock or cover state reads Unknown. Check each device before relying on it.
+- Climate groups readings by thermostat. It shows the current temperature,
+  mode, activity, humidity and the reported target or heat and cool range.
+  A missing reading stays unreported.
 - Lunch and Schedule use the seven New York dates starting today. Select a
   date for its published menu or classes. A stale or partial warning belongs
   to the readings from the affected source. Health shows the heartbeat age

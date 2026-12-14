@@ -82,6 +82,8 @@ ATTRIBUTE_KEYS = frozenset(
         "unit_of_measurement",
         "temperature",
         "current_temperature",
+        "target_temp_low",
+        "target_temp_high",
         "current_humidity",
         "humidity",
         "brightness",
@@ -196,6 +198,8 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
+        if states.get(self.entity) == "unknown" and self.group in {"climate", "garage", "locks"}:
+            result["unknown"] = True
         if days:
             result["schoolDays"] = days
         if countdowns:

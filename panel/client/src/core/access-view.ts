@@ -102,7 +102,7 @@ export function accessView(entries: readonly Entry[], now: number): AccessView {
     ;(kind ? tiles : reported).push({
       entry,
       status,
-      value: blank ? (kind ? 'Unknown' : 'Nothing reported') : note ? (state ?? '').trim() : reading.value,
+      value: status === 'unknown' ? 'Unknown' : blank ? 'Nothing reported' : note ? (state ?? '').trim() : reading.value,
       lines: [...new Set(lines.filter((line): line is string => Boolean(line)))],
       tone,
       flag: flag === 'quiet' ? '' : flag,

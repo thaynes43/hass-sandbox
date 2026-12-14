@@ -21,7 +21,8 @@ unavailable. During an outage, retained values carry a warning until a fresh
 snapshot arrives. There is no demonstration feed in the connected build.
 
 This version is read-only. Open the calendar, weather, school lunch, schedule,
-notifications, kitchen timers and health cards for [detailed views](client/README.md).
+notifications, kitchen timers, health, countdown, garage, locks and climate
+cards for [detailed views](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
 entity readings.

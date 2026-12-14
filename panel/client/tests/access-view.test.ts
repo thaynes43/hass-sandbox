@@ -83,11 +83,9 @@ test('a missing, unread or unrecognized state is never locked or closed', () => 
       assert.equal(tile.status, 'unknown', `${kind} ${JSON.stringify(state)}`)
       assert.equal(tile.tone, 'na')
       assert.equal(tile.flag, '')
-      assert.notEqual(tile.value.trim(), '')
+      assert.equal(tile.value, 'Unknown')
     }
   }
-  // A state the contract does not name keeps its reported words and is counted unknown.
-  assert.equal(one('cover', 'stopped').value, 'Stopped')
   assert.equal(one('lock', '  ').value, 'Unknown')
   // Lock states do not carry over to a cover, nor on and off to a lock.
   assert.equal(one('cover', 'locked').status, 'unknown')

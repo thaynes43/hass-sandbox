@@ -24,6 +24,11 @@ class TestBindings(unittest.TestCase):
             "labels": {"sensor.alpha": "Temperature"},
         }
 
+    def test_climate_targets(self) -> None:
+        self.inventory["source"]["home"] = {"climate.alpha": "climate"}
+        row = compiler.compile_views(self.inventory)["views"]["home"][0]
+        self.assertTrue({"temperature", "target_temp_low", "target_temp_high"} <= set(row["attributes"]))
+
     def test_scope_and_private_output(self) -> None:
         result = compiler.compile_views(self.inventory)
         self.assertEqual(len(result["views"]), 13)
