@@ -164,10 +164,13 @@ class Gateway:
         if origin is None or origin not in self.config.allowed_origins:
             self.deny("origin")
             return p.CLOSE_FORBIDDEN
-        token = ws.cookies.get(SESSION_COOKIE)
-        identity = None
-        if token and len(token) <= _MAX_TOKEN_LEN:
-            identity = self.config.displays.get(token_digest(token))
+        if self.config.lan_displays:
+            identity = self.config.via_ingress(ws.headers.getlist("x-forwarded-for"))
+        else:
+            token = ws.cookies.get(SESSION_COOKIE)
+            identity = None
+            if token and len(token) <= _MAX_TOKEN_LEN:
+                identity = self.config.displays.get(token_digest(token))
         if identity is None:
             self.deny("identity")
             return p.CLOSE_UNAUTHENTICATED
