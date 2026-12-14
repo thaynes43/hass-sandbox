@@ -4,6 +4,7 @@
   import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, view } from '../shell/runtime.ts'
+  import NowPlaying from './NowPlaying.svelte'
   import MovieDetail from './MovieDetail.svelte'
   import AccessDetail from './AccessDetail.svelte'
   import ClimateDetail from './ClimateDetail.svelte'
@@ -37,7 +38,9 @@
     <h1 class="grow ell">{$detail?.title}</h1>
     <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
   </div>
-  {#if agenda}
+  {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+    <NowPlaying entry={entries[0]} />
+  {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if $view.viewId === 'home' && $detail?.group === 'movies' && !$detail.key}
     <MovieDetail {entries} now={$now} />

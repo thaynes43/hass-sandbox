@@ -169,6 +169,14 @@ class ConnectedFeature(FeatureSpec):
                         value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
+            if self.kind == "media_player":
+                # Some stopped players still report the last track. Keep the card and detail consistent.
+                if state not in ("playing", "paused", "buffering"):
+                    attrs.pop("media_title", None)
+                    attrs.pop("media_artist", None)
+                level = attrs.get("volume_level")
+                if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0 <= level <= 1:
+                    attrs.pop("volume_level", None)
             if self.summary_source:
                 # School visibility and selection are existing HA inputs, never inferred from a name.
                 selected = states.get(self.selection) if self.selection else None
@@ -200,7 +208,7 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
-        if states.get(self.entity) == "unknown" and self.group in {"climate", "garage", "locks"}:
+        if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
             movies = (attributes or {}).get(self.entity, {}).get("categories")

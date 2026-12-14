@@ -162,6 +162,23 @@ def test_unknown_is_distinct_from_missing_without_reusing_attributes() -> None:
         assert item.get("unknown", False) is (states.get(key) == "unknown")
 
 
+def test_speaker_unknown_and_unavailable_drop_track_and_volume() -> None:
+    data = binding()
+    key = "media_player.test_speaker"
+    data["views"]["home"] = [_item("speaker", key, "music", ["media_title", "volume_level"])]
+    policy = load_policy(data)
+    attrs = {key: {"media_title": "Paper Sails", "volume_level": 0.25}}
+    assert project_view(policy, "home", {key: "paused"}, attrs)["speaker"]["attributes"] == attrs[key]
+    assert project_view(policy, "home", {key: "idle"}, attrs)["speaker"]["attributes"] == {"volume_level": 0.25}
+    for level in (-1, True, "quiet", 1.2):
+        bad = {key: {"volume_level": level}}
+        assert not project_view(policy, "home", {key: "playing"}, bad)["speaker"]["attributes"]
+    for state in ("unknown", "unavailable"):
+        item = project_view(policy, "home", {key: state}, attrs)["speaker"]
+        assert item["state"] is None and item["attributes"] == {}
+        assert item.get("unknown", False) is (state == "unknown")
+
+
 def test_unbounded_or_nested_attribute_values_are_dropped() -> None:
     policy = load_policy(binding())
     for bad in [float("nan"), float("inf"), 10**16, {"x": 1}, [1], None, "x" * 256]:
