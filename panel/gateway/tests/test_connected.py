@@ -455,3 +455,41 @@ async def test_read_only_updates_do_not_retain_command_history() -> None:
         (delta,) = of_type(client.drain(), "diff")
         assert delta["changes"]["item_001"]["state"] == "21"
         assert not h.gateway.upstream._observations
+
+
+def test_only_the_home_movie_publisher_can_supply_sanitized_titles() -> None:
+    data = binding()
+    source = "sensor.media_dashboard_status"
+    other = "sensor.media_dashboard_detail"
+    data["views"]["home"] = [_item("catalog", source, "movies"), _item("more", other, "movies")]
+    policy = load_policy(data)
+    assert policy.entity_attributes[source] == {"categories"}
+    assert "categories" not in policy.entity_attributes.get(other, ())
+    attrs = {"categories": {"plex_movies": [
+        {"title": "Shown", "poster": "x" * 70000},
+        {"title": "Private", "private": True}, {"title": "Hidden", "hidden": True},
+    ]}, "hidden_eligible": {"plex_shows": [{"title": "Unlisted"}]}}
+    for state in ("ok", "partial", "error", "unavailable", "unknown", "idle"):
+        states = {source: state, other: "ok"}
+        raw = {source: attrs, other: attrs}
+        view = project_view(policy, "home", states, raw)
+        assert "movieRows" not in view["more"]
+        assert "movieRows" not in policy.project("home", states, raw)["catalog"]
+        if state in ("ok", "partial"):
+            assert view["catalog"]["movieCategories"] == ["plex_movies"]
+            assert view["catalog"]["movieRows"] == [
+                {"category": "plex_movies", "title": "Shown", "year": "", "runtime": ""},
+            ]
+        else:
+            assert "movieRows" not in view["catalog"]
+    assert not policy.allowed_calls
+
+
+def test_reported_empty_categories_differ_from_missing_or_malformed() -> None:
+    data = binding()
+    key = "sensor.media_dashboard_status"
+    data["views"]["home"] = [_item("catalog", key, "movies")]
+    attrs = {key: {"categories": {"plex_movies": [], "plex_shows": "error", "coming_soon": []}}}
+    item = project_view(load_policy(data), "home", {key: "ok"}, attrs)["catalog"]
+    assert item["movieRows"] == []
+    assert item["movieCategories"] == ["plex_movies", "coming_soon"]

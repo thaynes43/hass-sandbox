@@ -243,6 +243,12 @@ The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
 The display receives no record IDs, artwork, prompts or raw source objects.
 
+For Home Movies, only the media dashboard status publisher supplies listings.
+An `ok` or `partial` report can add `movieRows` with category, title, optional
+year and runtime in minutes. Four known categories provide up to eight visible
+titles each. Filtering precedes caching. Hidden records, posters and raw metadata
+stay out of the model. Errors remove all listings.
+
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
 (removed attribute keys), `r` removes. It keeps only allowlisted entities in scope

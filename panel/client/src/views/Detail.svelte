@@ -4,6 +4,7 @@
   import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, view } from '../shell/runtime.ts'
+  import MovieDetail from './MovieDetail.svelte'
   import AccessDetail from './AccessDetail.svelte'
   import ClimateDetail from './ClimateDetail.svelte'
   import CountdownDetail from './CountdownDetail.svelte'
@@ -37,7 +38,9 @@
     <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
   </div>
   {#if agenda}
-    <CalendarAgenda {entries} now={$now} />
+    <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'movies' && !$detail.key}
+    <MovieDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && ($detail?.group === 'garage' || $detail?.group === 'locks') && !$detail.key}
     <AccessDetail {entries} now={$now} group={$detail.group} />
   {:else if $view.viewId === 'home' && $detail?.group === 'climate' && !$detail.key}

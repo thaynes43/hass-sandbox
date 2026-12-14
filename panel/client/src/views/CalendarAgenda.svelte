@@ -1,11 +1,14 @@
 <script lang="ts">
   import { isEmptySource, weekAgenda, type AgendaItem } from '../core/agenda.ts'
+  import { weekWeather } from '../core/agenda-weather.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
 
   // The Home calendar detail: seven local days from the readings already on Home.
-  let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
+  // The weather readings are optional: a day gets a forecast line only when one of them reported that date.
+  let { entries, now, weather = [] }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
 
   const plan = $derived(weekAgenda(entries, now))
+  const forecast = $derived(weekWeather(weather, now))
   const rest = $derived([...plan.empty, ...plan.others])
 
   function hook(item: AgendaItem): string {
@@ -44,6 +47,9 @@
         <header class="agenda-dayhead">
           <h2>{day.name}</h2>
           <span class="muted">{day.date}</span>
+          {#each forecast.get(day.iso) as line, i (i)}
+            <span class="agenda-weather muted" data-testid="agenda-weather">{line}</span>
+          {/each}
         </header>
         {#each day.items as item (item.entry.key)}
           {@render event(item)}
@@ -94,3 +100,15 @@
     {/if}
   </div>
 </div>
+
+<style>
+  /* A reported forecast takes its own line under the day and its date. A heading without one is laid out as before. */
+  .agenda-dayhead:has(.agenda-weather) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .agenda-weather {
+    flex-basis: 100%;
+  }
+</style>

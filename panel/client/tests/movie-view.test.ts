@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { compile } from 'svelte/compiler'
+import { SHELF_ROWS, SHELVES, movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../src/core/movie-view.ts'
+import { attributeRows, describe, type Entry } from '../src/core/view-model.ts'
+
+// Every value below is made up for the test. Nothing here is household data.
+
+const NOW = new Date(2031, 0, 6, 12, 0, 0).getTime()
+const ORDER = ['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon']
+
+function row(category: string, title: string, year = '2031', runtime = '95'): MovieRow {
+  return { category, title, year, runtime }
+}
+
+function sensor(key: string, movieRows?: unknown, patch: Partial<Entry> = {}): MovieEntry {
+  const entry: Entry = { key, label: `Test ${key}`, group: 'movies', kind: 'sensor', state: '3', attributes: { sample_count: 3 }, ...patch }
+  return movieRows === undefined ? entry : ({ ...entry, movieRows } as MovieEntry)
+}
+
+function titles(entries: readonly MovieEntry[]): (string[] | null)[] {
+  return movieShelves(entries).map((shelf) => shelf.rows && shelf.rows.map((item) => item.title))
+}
+
+test('the four shelves are always there, in the published order, with a readable name each', () => {
+  assert.deepEqual(SHELVES.map(([id]) => id), ORDER)
+  for (const entries of [[], [sensor('a')], [sensor('a', [])], [sensor('a', [row('plex_shows', 'Sample show')])]]) {
+    const shelves = movieShelves(entries)
+    assert.deepEqual(shelves.map((shelf) => shelf.id), ORDER)
+    assert.ok(shelves.every((shelf) => shelf.label.trim() !== '' && !shelf.label.includes('_')))
+  }
+  assert.equal(new Set(SHELVES.map(([, label]) => label)).size, 4)
+})
+
+test('no list is told apart from an empty one, and neither invents a title', () => {
+  assert.deepEqual(titles([sensor('d', [], { movieCategories: ['plex_shows'] })]), [null, null, [], null])
+  // No sensor reports a list: every shelf is null. A sensor reports none: every shelf is empty.
+  assert.deepEqual(titles([]), [null, null, null, null])
+  assert.deepEqual(titles([sensor('a'), sensor('b', undefined, { state: null })]), [null, null, null, null])
+  assert.deepEqual(titles([sensor('a', [])]), [[], [], [], []])
+  // A field that is not a list is no list.
+  assert.deepEqual(titles([sensor('a', 'Sample'), sensor('b', { length: 1 })]), [null, null, null, null])
+})
+
+test('sparse categories keep their shelf and every row lands on its own category in publisher order', () => {
+  const rows = [row('coming_soon', 'Sample C1'), row('in_theaters', 'Sample T1'), row('coming_soon', 'Sample C2'), row('in_theaters', 'Sample T2')]
+  assert.deepEqual(titles([sensor('a', rows)]), [['Sample T1', 'Sample T2'], [], [], ['Sample C1', 'Sample C2']])
+  // The same title in two categories, and twice in one, is listed each time.
+  const twice = [row('plex_movies', 'Sample'), row('plex_shows', 'Sample'), row('plex_movies', 'Sample')]
+  assert.deepEqual(titles([sensor('a', twice)]), [[], ['Sample', 'Sample'], ['Sample'], []])
+})
+
+test('a shelf holds at most eight titles and a row of an unknown category has no shelf', () => {
+  assert.equal(SHELF_ROWS, 8)
+  const many = Array.from({ length: 11 }, (_, at) => row('plex_movies', `Sample ${at + 1}`))
+  const [, movies, shows] = movieShelves([sensor('a', [...many, row('plex_shows', 'Sample show'), row('archive', 'Sample other')])])
+  assert.deepEqual(movies.rows?.map((item) => item.title), many.slice(0, 8).map((item) => item.title))
+  assert.deepEqual(shows.rows?.map((item) => item.title), ['Sample show'])
+  assert.equal(movieShelves([sensor('a', [row('archive', 'Sample other')])]).every((shelf) => shelf.rows?.length === 0), true)
+})
+
+test('changing title data is read again each time and never changes the input', () => {
+  const first = Object.freeze([Object.freeze(row('in_theaters', 'Sample one')), Object.freeze(row('plex_shows', 'Sample two'))])
+  const entry = Object.freeze(sensor('a', first))
+  assert.deepEqual(titles([entry]), [['Sample one'], [], ['Sample two'], []])
+  assert.deepEqual(titles([sensor('a', [row('plex_shows', 'Sample three'), row('coming_soon', 'Sample four')])]), [[], [], ['Sample three'], ['Sample four']])
+  assert.deepEqual(titles([sensor('a', [])]), [[], [], [], []])
+  assert.deepEqual(titles([sensor('a')]), [null, null, null, null])
+  // The first reading still gives the first answer: nothing was kept between calls.
+  assert.deepEqual(titles([entry]), [['Sample one'], [], ['Sample two'], []])
+})
+
+test('only one sensor supplies the list: the first that carries one, and a second list is not merged', () => {
+  const plain = sensor('a')
+  const list = sensor('b', [row('in_theaters', 'Sample B')])
+  const other = sensor('c', [row('in_theaters', 'Sample C'), row('coming_soon', 'Sample C2')])
+  assert.deepEqual(titles([plain, list, other]), [['Sample B'], [], [], []])
+  assert.deepEqual(titles([other, list]), [['Sample C'], [], [], ['Sample C2']])
+  // An empty list is still the list: a later one does not fill it in.
+  assert.deepEqual(titles([sensor('d', []), list]), [[], [], [], []])
+})
+
+test('the year and the runtime are shown only when known', () => {
+  assert.equal(movieMeta(row('plex_movies', 'Sample', '2031', '95')), '2031 · 95 min')
+  assert.equal(movieMeta(row('plex_movies', 'Sample', '2031', '')), '2031')
+  assert.equal(movieMeta(row('plex_shows', 'Sample', '', '45')), '45 min')
+  assert.equal(movieMeta(row('coming_soon', 'Sample', '', '')), '')
+})
+
+test('every source sensor keeps its own reading beside the shelves', () => {
+  const entries = [
+    sensor('a', [row('in_theaters', 'Sample')], { attributes: { sample_count: 3, friendly_note: 'Sample note' } }),
+    sensor('b', undefined, { state: null }),
+    sensor('c', undefined, { state: '0', attributes: {} }),
+  ]
+  // The list changes nothing in what the shared reading and attribute rows say about its sensor.
+  const bare = { ...entries[0] } as { movieRows?: unknown }
+  delete bare.movieRows
+  assert.deepEqual(describe(entries[0], NOW), describe(bare as Entry, NOW))
+  assert.deepEqual(attributeRows(entries[0], NOW), attributeRows(bare as Entry, NOW))
+  assert.equal(attributeRows(entries[0], NOW).length, 2)
+  assert.equal(describe(entries[1], NOW).tone, 'na')
+  assert.deepEqual(attributeRows(entries[2], NOW), [])
+})
+
+const file = new URL('../src/views/MovieDetail.svelte', import.meta.url)
+const source = readFileSync(file, 'utf8')
+
+test('the component compiles clean and keeps its styles to itself', () => {
+  const { warnings, css } = compile(source, { filename: 'MovieDetail.svelte', generate: 'client' })
+  assert.deepEqual(warnings.map((warning) => warning.code), [])
+  assert.ok(css?.code, 'it has a scoped style block')
+  for (const rule of css.code.split('}').filter((part) => part.includes('{'))) {
+    assert.match(rule.split('{')[0], /\.svelte-[a-z0-9]+/, `scoped selector: ${rule.split('{')[0].trim()}`)
+  }
+  // One fixed row of four equal shelves and the readings: no content can change a track.
+  assert.match(css.code, /grid-template:\s*minmax\(0,\s*1fr\)\s*\/\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)\s+minmax\(0,\s*400px\)/)
+})
+
+test('the component keeps the agreed hooks and adds no poster, action, link, timer, request or storage', () => {
+  for (const hook of [
+    'data-testid="movie-detail"',
+    'data-testid="movie-row"',
+    'data-testid="detail-{entry.key}"',
+    '<h2>{entry.label}</h2>',
+    '{#each movieShelves(entries) as shelf (shelf.id)}',
+    '{#each entries as entry (entry.key)}',
+    '{#each attributeRows(entry, now) as [name, value] (name)}',
+    '{reading.value}',
+    '{reading.title}',
+    '{reading.detail}',
+    'let { entries, now }: { entries: readonly MovieEntry[]; now: number } = $props()',
+  ]) {
+    assert.ok(source.includes(hook), `the view keeps ${hook}`)
+  }
+  // Each shelf and the readings column scroll by themselves inside the fixed row.
+  assert.equal(source.match(/class="[^"]*\bscroll\b[^"]*"/g)?.length, 2)
+  assert.doesNotMatch(source, /<(?:img|picture|video|canvas|iframe|a|button|input|select|form)\b/)
+  assert.doesNotMatch(source, /\bon[a-z]+=|\$state|\$effect|bind:|style=|url\(/)
+  assert.doesNotMatch(source, /\bfetch\b|WebSocket|XMLHttpRequest|setTimeout|setInterval|requestAnimationFrame|localStorage|sessionStorage|callService|location|import\(/)
+  const imports = [...source.matchAll(/from '([^']+)'/g)].map((match) => match[1])
+  assert.deepEqual(imports, ['../core/movie-view.ts', '../core/view-model.ts'])
+})
+
+test('the reading module is pure: it imports only the entry type', () => {
+  const core = readFileSync(new URL('../src/core/movie-view.ts', import.meta.url), 'utf8')
+  assert.deepEqual([...core.matchAll(/^import .*$/gm)].map((match) => match[0]), ["import type { Entry } from './view-model.ts'"])
+  assert.doesNotMatch(core, /\bfetch\b|WebSocket|setTimeout|setInterval|Date\.now|localStorage|console\./)
+})

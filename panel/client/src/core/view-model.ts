@@ -29,6 +29,8 @@ export interface Notice {
 }
 
 export interface Entry {
+  movieCategories?: readonly string[]
+  movieRows?: readonly { category: string; title: string; year: string; runtime: string }[]
   countdowns?: readonly { title: string; text: string; target: string; active: boolean }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
@@ -185,6 +187,23 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
     if (forecast) entry.forecast = forecast
+  }
+  if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
+    const rows = raw.movieRows
+    if (Array.isArray(rows) && rows.length <= 32) {
+      const reported = raw.movieCategories
+      if (Array.isArray(reported) && reported.length <= 4) {
+        entry.movieCategories = reported.filter((x: unknown) => isText(x, 12))
+      }
+      entry.movieRows = rows.flatMap((row: unknown) => {
+        if (!isModel(row)) return []
+        const { category, title, year, runtime } = row
+        if (!isText(category) || !['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon'].includes(category)) return []
+        if (!isText(title, 80) || !title.trim() || !isText(year, 4) || (year && !/^[1-9][0-9]{3}$/.test(year))) return []
+        if (!isText(runtime, 4) || (runtime && (!/^[1-9][0-9]*$/.test(runtime) || Number(runtime) > 1440))) return []
+        return [{ category, title, year, runtime }]
+      })
+    }
   }
   if (group === 'countdown' && kind === 'sensor' && state !== null) {
     const rows = raw.countdowns

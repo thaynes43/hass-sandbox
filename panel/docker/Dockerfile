@@ -51,6 +51,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/connected.py \
      panel/gateway/panel_gateway/forecast.py \
      panel/gateway/panel_gateway/countdown_rows.py \
+     panel/gateway/panel_gateway/movie_rows.py \
      panel/gateway/panel_gateway/gateway.py \
      panel/gateway/panel_gateway/lunch_week.py \
      panel/gateway/panel_gateway/policy.py \

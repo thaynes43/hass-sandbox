@@ -76,6 +76,11 @@ unavailable calendar is counted in a notice. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Open it to see high, low and precipitation chance.
   A missing daily feed leaves the ordinary reading in place.
+- Calendar matches each forecast to its date in the week view. A day without a
+  forecast keeps its usual date heading. Multiple sources retain their labels.
+- Movies shows published titles from theaters, the movie and show libraries
+  and upcoming releases. A partial feed retains only reported listings.
+  Artwork and playback are outside this view.
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live.
