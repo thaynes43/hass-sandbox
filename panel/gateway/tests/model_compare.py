@@ -26,7 +26,8 @@ reported even when the two arguments are the same object. Validation runs no
 code from the inputs: exact type checks come first, and only built-in
 ``dict``, ``list``, ``str``, ``int`` and ``float`` operations follow. Neither
 input is mutated. Any validation failure returns only ``invalid`` and/or
-``limit``, without comparing.
+``limit``, without comparing. Each input stops at its first validation issue in
+insertion order. Only validated mappings are compared in sorted key order.
 
 Bounds, per model: ``MAX_DEPTH`` container nesting, ``MAX_NODES`` values plus
 keys, ``MAX_TEXT`` characters per string or key, and ``|int| <= MAX_INT``.
@@ -83,7 +84,7 @@ def _check(value: object, depth: int, path: set[int], budget: list[int]) -> str 
     if type(value) is str:
         return LIMIT if len(value) > MAX_TEXT else None
     if type(value) is int:
-        return LIMIT if abs(value) > MAX_INT else None
+        return LIMIT if value < -MAX_INT or value > MAX_INT else None
     if type(value) is float:
         return None if math.isfinite(value) else INVALID
     if type(value) is not list and type(value) is not dict:

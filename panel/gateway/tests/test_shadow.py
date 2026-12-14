@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from panel_gateway.connected import load_policy, project_view
-from tests.shadow import shadow_check
+from tests.shadow import AdapterFailure, shadow_check
 from tests.test_connected import _item, binding
 
 PUBLISHER = "sensor.media_dashboard_status"
@@ -79,7 +79,8 @@ def test_candidate_failure_or_unavailability_never_replaces_adapter() -> None:
 
 def test_adapter_failure_does_not_enable_candidate() -> None:
     def failed(categories: Fixture) -> object:
-        raise RuntimeError("adapter failed")
+        raise RuntimeError("fixture internals")
 
-    with pytest.raises(RuntimeError, match="adapter failed"):
+    with pytest.raises(AdapterFailure, match="^adapter_error$") as failure:
         shadow_check(catalog(), failed, lambda _: pytest.fail("candidate ran"))
+    assert failure.value.__suppress_context__

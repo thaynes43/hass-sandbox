@@ -14,7 +14,7 @@ nice -n 19 uv run --locked pytest -q tests/test_model_compare.py tests/test_shad
 The movie example uses the existing gateway projection. Its independent source
 handles only the fixture. The tests check title order, hidden items, a reported
 empty shelf, a changed title, a failed candidate and a missing candidate result.
-An adapter exception propagates without starting the candidate. A candidate
+An adapter exception stops the check with `adapter_error` before the candidate runs. A candidate
 exception returns the served model and the code `candidate_error`.
 
 ## Checklist for a comparison story
