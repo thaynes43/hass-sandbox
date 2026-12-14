@@ -74,7 +74,7 @@ test('a cover and a door or lock sensor are read by kind, device class and state
 
 test('a missing, unread or unrecognized state is never locked or closed', () => {
   for (const kind of ['lock', 'cover', 'binary_sensor']) {
-    const attributes = kind === 'binary_sensor' ? { device_class: 'door' } : {}
+    const attributes: Record<string, AttributeValue> = kind === 'binary_sensor' ? { device_class: 'door' } : {}
     assert.equal(one(kind, null, attributes).status, 'unavailable', kind)
     assert.equal(one(kind, null, attributes).value, 'Unavailable', kind)
     assert.equal(one(kind, 'unavailable', attributes).status, 'unavailable', kind)
@@ -271,7 +271,8 @@ test('a sensor-only group has no counts and reads each entry under its own headi
   for (const [index, tile] of view.tiles.entries()) {
     const reading = describe(entries[index], NOW)
     assert.deepEqual([tile.status, tile.flag], [null, ''])
-    if (reading.value.trim() !== '') assert.deepEqual([tile.value, tile.tone], [reading.value, reading.tone])
+    // Every reading with something to read is the one the generic detail gives.
+    if ((entries[index].state ?? 'x').trim() !== '') assert.deepEqual([tile.value, tile.tone], [reading.value, reading.tone])
     assert.deepEqual(tile.rows, attributeRows(entries[index], NOW))
   }
   assert.deepEqual(view.tiles[0].rows, [['Unit', '°C'], ['Type', 'Temperature']])
