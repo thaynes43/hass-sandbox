@@ -6,6 +6,7 @@
   import CalendarAgenda from './CalendarAgenda.svelte'
 
   import HealthDetail from './HealthDetail.svelte'
+  import WeatherDetail from './WeatherDetail.svelte'
   import SchoolDetail from './SchoolDetail.svelte'
 
   // The sheet reads the live view, so it keeps up with diffs while it is open.
@@ -31,33 +32,35 @@
   </div>
   {#if agenda}
     <CalendarAgenda {entries} now={$now} />
+  {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}
+    <WeatherDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'health' && !$detail.key}
     <HealthDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && ($detail?.group === 'lunch' || $detail?.group === 'schedule') && !$detail.key}
     <SchoolDetail {entries} now={$now} />
   {:else}
-  <div class="sheets" class:single={entries.length < 2}>
-    {#each entries as entry (entry.key)}
-      {@const reading = describe(entry, $now)}
-      <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-        <h2>{entry.label}</h2>
-        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
-        {#if reading.title !== entry.label}
-          <p>{reading.title}</p>
-        {/if}
-        {#if reading.detail}
-          <p class="muted">{reading.detail}</p>
-        {/if}
-        <dl class="facts">
-          {#each attributeRows(entry, $now) as [name, value] (name)}
-            <dt class="muted">{name}</dt>
-            <dd>{value}</dd>
-          {/each}
-        </dl>
-      </article>
-    {:else}
-      <p class="card muted">This is no longer reported.</p>
-    {/each}
-  </div>
+    <div class="sheets" class:single={entries.length < 2}>
+      {#each entries as entry (entry.key)}
+        {@const reading = describe(entry, $now)}
+        <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
+          <h2>{entry.label}</h2>
+          <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
+          {#if reading.title !== entry.label}
+            <p>{reading.title}</p>
+          {/if}
+          {#if reading.detail}
+            <p class="muted">{reading.detail}</p>
+          {/if}
+          <dl class="facts">
+            {#each attributeRows(entry, $now) as [name, value] (name)}
+              <dt class="muted">{name}</dt>
+              <dd>{value}</dd>
+            {/each}
+          </dl>
+        </article>
+      {:else}
+        <p class="card muted">This is no longer reported.</p>
+      {/each}
+    </div>
   {/if}
 </div>

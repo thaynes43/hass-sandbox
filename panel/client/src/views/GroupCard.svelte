@@ -3,6 +3,7 @@
   import { planCard } from '../core/card.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
+  import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
   import { arrange, detail, now, pickGroup, slotOrder, view } from '../shell/runtime.ts'
 
@@ -82,7 +83,9 @@
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if agenda}
+  {#if group === 'weather' && entries.some((entry) => entry.forecast?.length)}
+    <WeatherGlance {entries} now={$now} {place} />
+  {:else if agenda}
     <span class="cal-scroll" bind:this={scroller} onscroll={measure} data-testid="calendar-scroll" data-overflow={overflow || undefined}>
       {#each agenda.rows as row (row.entry.key)}
         <span class="reading cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}>
