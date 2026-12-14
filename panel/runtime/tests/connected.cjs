@@ -3,16 +3,22 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { once } = require('node:events')
-;(async () => {
+
+async function withDisplay(browser, admission, check) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
     ['panel/runtime/tests/browser_server.py'],
     {
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, PYTHONPATH: '.:panel/gateway' },
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        PYTHONPATH: '.:panel/gateway',
+        PANEL_ADMISSION: admission,
+      },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
   )
-  let browser
+  let ctx
   try {
     const output = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
     const read = async () => {
@@ -24,10 +30,10 @@ const { once } = require('node:events')
       proc.stdin.write(cmd + '\n')
       return read()
     }
-    const { origin, activation, slugs } = await read()
+    const fixture = await read()
+    const { origin } = fixture
     assert.ok(origin.startsWith('https://127.0.0.1:'))
-    browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
-    const ctx = await browser.newContext({
+    ctx = await browser.newContext({
       ignoreHTTPSErrors: true,
       hasTouch: true,
       viewport: { width: 1920, height: 1080 },
@@ -59,95 +65,201 @@ const { once } = require('node:events')
       await id('panel-home').waitFor()
       await id('group-weather').waitFor()
     }
-    await page.goto(origin + '/')
-    assert.equal(new URL(page.url()).pathname, '/activate')
-    await page.locator('input[name=token]').fill(activation)
-    await page.locator('button').tap()
-    await home()
-    assert.equal(await page.evaluate(() => document.cookie), '')
-    assert.match(browser.version(), /^134[.]/)
-    assert.ok(!/fixture|sample data|demo mode|fixture lamp/i.test(await page.locator('body').innerText()))
-    assert.deepEqual(
-      await page.evaluate(() => [
-        document.documentElement.scrollHeight,
-        document.documentElement.scrollWidth,
-      ]),
-      [1080, 1920],
-    )
-    const updated = () => id('group-weather').getByText(/73/).first().waitFor()
-    await send('delta')
-    await updated()
-    for (const slug of slugs) {
-      await id('nav-' + slug).tap()
-      await id('panel-room').waitFor()
-      const n = slugs.indexOf(slug) + 1
-      await id('entry-row_' + n + '_0').waitFor()
-      if (n === 1) await id('entry-row_1_1').getByText('Unavailable').waitFor()
+    const audit = async () => {
+      const stats = await send('audit')
+      assert.equal(stats.views, 13)
+      assert.equal(stats.commands, 0)
+      assert.equal(stats.scopes, 1)
+      assert.deepEqual(faults, [])
+      assert.ok(requests.every((r) => r.startsWith(origin + '/')))
     }
-    await id('nav-home').tap()
-    await home()
-    await updated()
+    await check({ ...fixture, ctx, page, id, home, audit, send, sockets, snapshots, faults })
+  } finally {
+    try {
+      await ctx?.close()
+    } finally {
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.stdin.end('finish\n')
+        await once(proc, 'exit')
+      }
+    }
+  }
+}
+
+async function checkToken({ origin, activation, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults }) {
+  await page.goto(origin + '/')
+  assert.equal(new URL(page.url()).pathname, '/activate')
+  await page.locator('input[name=token]').fill(activation)
+  await page.locator('button').tap()
+  await home()
+  assert.equal(await page.evaluate(() => document.cookie), '')
+  assert.ok(!/fixture|sample data|demo mode|fixture lamp/i.test(await page.locator('body').innerText()))
+  assert.deepEqual(
+    await page.evaluate(() => [
+      document.documentElement.scrollHeight,
+      document.documentElement.scrollWidth,
+    ]),
+    [1080, 1920],
+  )
+  const updated = () => id('group-weather').getByText(/73/).first().waitFor()
+  await send('delta')
+  await updated()
+  for (const slug of slugs) {
+    await id('nav-' + slug).tap()
+    await id('panel-room').waitFor()
+    const n = slugs.indexOf(slug) + 1
+    await id('entry-row_' + n + '_0').waitFor()
+    if (n === 1) await id('entry-row_1_1').getByText('Unavailable').waitFor()
+  }
+  await id('nav-home').tap()
+  await home()
+  await updated()
+  await id('group-weather').tap()
+  await id('detail').waitFor()
+  await id('back').tap()
+  await home()
+  await id('arrange').tap()
+  await id('arrange-bar').waitFor()
+  const before = snapshots.length
+  await send('outage')
+  await id('stale-banner').waitFor()
+  assert.ok(await id('arrange-bar').isVisible())
+  await send('resume')
+  await id('stale-banner').waitFor({ state: 'hidden' })
+  await updated()
+  assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
+  const first = () => page.locator('[data-place="0"] [data-testid^="group-"]').getAttribute('data-testid')
+  const swap = async () => {
+    await id('group-notifications').tap()
     await id('group-weather').tap()
-    await id('detail').waitFor()
-    await id('back').tap()
-    await home()
-    await id('arrange').tap()
-    await id('arrange-bar').waitFor()
-    const before = snapshots.length
-    await send('outage')
-    await id('stale-banner').waitFor()
-    assert.ok(await id('arrange-bar').isVisible())
-    await send('resume')
-    await id('stale-banner').waitFor({ state: 'hidden' })
-    await updated()
-    assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
-    const first = () => page.locator('[data-place="0"] [data-testid^="group-"]').getAttribute('data-testid')
-    const swap = async () => {
-      await id('group-notifications').tap()
-      await id('group-weather').tap()
+  }
+  assert.equal(await first(), 'group-notifications')
+  await swap()
+  assert.equal(await first(), 'group-weather')
+  await id('arrange-undo').tap()
+  assert.equal(await first(), 'group-notifications')
+  await swap()
+  await id('arrange').tap()
+  assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.reload()
+  await home()
+  await updated()
+  assert.equal(await first(), 'group-weather')
+  await id('arrange').tap()
+  await id('arrange-reset').tap()
+  assert.equal(await first(), 'group-notifications')
+  await id('arrange').tap()
+  await audit()
+  assert.equal(sockets.length, 2)
+  await ctx.clearCookies()
+  await send('disconnect')
+  await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
+  assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
+  assert.deepEqual(faults, [])
+  await page.reload()
+  assert.equal(new URL(page.url()).pathname, '/activate')
+  assert.equal(await id('panel-home').count(), 0)
+}
+
+async function checkLan({ origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults }) {
+  const root = await page.goto(origin + '/')
+  assert.equal(root.status(), 200)
+  assert.equal(root.request().redirectedFrom(), null)
+  assert.equal(page.url(), origin + '/')
+  assert.equal(await root.headerValue('set-cookie'), null)
+  await home()
+  assert.deepEqual(await ctx.cookies(), [])
+
+  const detail = id('detail')
+  const back = id('back')
+  const detailRows = detail.locator('[data-testid^="detail-row_"]')
+  assert.equal(groups.length, 16)
+  for (const [i, group] of groups.entries()) {
+    const card = id('group-' + group)
+    await card.tap()
+    await detail
+      .getByTestId(`detail-row_0_${i}`)
+      .getByRole('heading', { name: `Reading 0 group ${i}`, exact: true })
+      .waitFor()
+    assert.equal(await detailRows.count(), 1)
+    await back.tap()
+    await card.waitFor()
+  }
+
+  assert.equal(slugs.length, 12)
+  for (const [i, slug] of slugs.entries()) {
+    const n = i + 1
+    await id('nav-' + slug).tap()
+    const room = page.locator(`[data-testid="panel-room"][data-room="${slug}"]`)
+    const reading = `${20 + n}°C`
+    const roomGroups = [
+      { group: 'lights', entries: [[0, reading], [2, reading]] },
+      { group: 'sensors', entries: [[1, n === 1 ? 'Unavailable' : reading]] },
+    ]
+    const detailReading = (j, value) =>
+      detail.getByTestId(`detail-row_${n}_${j}`).getByText(value, { exact: true }).waitFor()
+    for (const { group, entries } of roomGroups) {
+      await room.getByTestId(`group-${group}-detail`).tap()
+      for (const [j, value] of entries) await detailReading(j, value)
+      assert.equal(await detailRows.count(), entries.length)
+      await back.tap()
+
+      for (const [j, value] of entries) {
+        const entry = room.getByTestId(`entry-row_${n}_${j}`)
+        await entry.getByText(value, { exact: true }).waitFor()
+        await entry.tap()
+        await detailReading(j, value)
+        assert.equal(await detailRows.count(), 1)
+        await back.tap()
+        await entry.waitFor()
+      }
     }
-    assert.equal(await first(), 'group-notifications')
-    await swap()
-    assert.equal(await first(), 'group-weather')
-    await id('arrange-undo').tap()
-    assert.equal(await first(), 'group-notifications')
-    await swap()
-    await id('arrange').tap()
-    assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await page.reload()
+    await back.tap()
     await home()
-    await updated()
-    assert.equal(await first(), 'group-weather')
-    await id('arrange').tap()
-    await id('arrange-reset').tap()
-    assert.equal(await first(), 'group-notifications')
-    await id('arrange').tap()
-    const stats = await send('audit')
-    assert.equal(stats.views, 13)
-    assert.equal(stats.commands, 0)
-    assert.equal(stats.scopes, 1)
-    assert.deepEqual(faults, [])
-    assert.ok(requests.every((r) => r.startsWith(origin + '/')))
-    assert.equal(sockets.length, 2)
-    await ctx.clearCookies()
-    await send('disconnect')
-    await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
-    assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
-    assert.deepEqual(faults, [])
-    await page.reload()
-    assert.equal(new URL(page.url()).pathname, '/activate')
-    assert.equal(await id('panel-home').count(), 0)
+  }
+
+  const weather = id('group-weather')
+  const stale = id('stale-banner')
+  const oldReading = weather.getByText('20°C', { exact: true })
+  await oldReading.waitFor()
+  await stale.waitFor({ state: 'hidden' })
+  const before = snapshots.length
+  await send('outage')
+  await stale.waitFor()
+  await send('delta')
+  assert.ok(await oldReading.isVisible())
+  await send('resume')
+  await weather.getByText('73°C', { exact: true }).waitFor()
+  await stale.waitFor({ state: 'hidden' })
+  assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
+  assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
+  await audit()
+
+  await send('unlist')
+  await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
+  assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
+  const denied = await page.reload()
+  assert.equal(denied.status(), 403)
+  assert.equal(new URL(page.url()).pathname, '/')
+  assert.equal(await id('panel-home').count(), 0)
+  assert.deepEqual(await ctx.cookies(), [])
+  assert.deepEqual(faults, [])
+}
+
+;(async () => {
+  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
+  try {
+    assert.match(browser.version(), /^134[.]/)
+    await withDisplay(browser, 'token', checkToken)
     console.log(
       'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
       browser.version(),
     )
+    await withDisplay(browser, 'lan', checkLan)
+    console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   } finally {
-    if (browser) await browser.close()
-    if (proc.exitCode === null) {
-      proc.stdin.end('finish\n')
-      await once(proc, 'exit')
-    }
+    await browser.close()
   }
 })().catch((e) => {
   console.error(e.stack)
