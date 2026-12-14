@@ -70,7 +70,7 @@ test('the list is held to 32 texts of 512 characters, with at most one active', 
 
   const long = noticesOf(sensor([notice('é'.repeat(MAX_NOTICE_CHARS + 40)), notice('😀'.repeat(MAX_NOTICE_CHARS + 1)), notice('x'.repeat(MAX_NOTICE_CHARS))])) ?? []
   assert.deepEqual(long.map((item) => Array.from(item.text).length), [MAX_NOTICE_CHARS, MAX_NOTICE_CHARS, MAX_NOTICE_CHARS])
-  assert.ok(!long[1].text.includes('�'), 'a clipped text never ends on half a character')
+  assert.ok(long[1].text.isWellFormed(), 'a clipped text never ends on half a character')
   // Anything truthy but not true is not the active marker.
   assert.deepEqual(noticesOf(sensor([{ text: 'Sample', active: 'true' }, { text: 'Sample two', active: 1 }]))?.map((item) => item.active), [false, false])
 })
