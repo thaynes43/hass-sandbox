@@ -128,7 +128,10 @@ spec = importlib.util.spec_from_file_location(
 executor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(executor)
 PERSON = 'binary_sensor.g4_doorbell_pro_poe_person_detected'
-BELL = 'binary_sensor.g4_doorbell_pro_poe_doorbell'
+BELL = 'event.g4_doorbell_pro_poe_doorbell'
+# An event entity's state is the timestamp of its last event; a ring changes it.
+LAST_RING = '2026-10-31T18:00:00.000+00:00'
+RING = '2026-11-02T01:00:00.000+00:00'
 JOLLY = 'automation.light_front_yard_sun_sets_during_christmas_get_jolly'
 
 
@@ -140,7 +143,7 @@ class Visitors(executor.Room):
         for step in self.configs['visitor']['actions'][0]['default']:
             if 'wait_template' in step:
                 step.setdefault('timeout', float('inf'))
-        self.states.update({PERSON: 'off', BELL: 'off', JOLLY: 'off',
+        self.states.update({PERSON: 'off', BELL: LAST_RING, JOLLY: 'off',
                             'automation.light_front_yard_at_sunset_turn_on': 'off',
                             'automation.light_front_yard_sun_sets_colors_of_fall': 'on',
                             'automation.light_front_yard_sun_sets_christmas_colors': 'on'})
@@ -151,16 +154,6 @@ class Visitors(executor.Room):
             return True  # All visitor scenarios take place after sunset.
         return super().condition(condition, variables)
 
-    def update(self, changes, user=None):
-        before = self.states.copy()
-        super().update(changes, user=user)
-        # Map the validated purpose-specific occupancy trigger to a sensor edge.
-        for trigger in self.configs['visitor']['triggers']:
-            if trigger['trigger'] == 'occupancy.detected':
-                entity = trigger['target']['entity_id']
-                if self.states.get(entity) == 'on' and before.get(entity) == 'off':
-                    self.queue.append(('visitor', trigger['id'], None))
-
 
 def test_doorbell_near_end_of_prior_clear_period_gets_full_three_minutes():
     r = Visitors()
@@ -168,7 +161,7 @@ def test_doorbell_near_end_of_prior_clear_period_gets_full_three_minutes():
     r.advance(60)
     r.set(**{PERSON: 'off'})
     r.advance(179)
-    r.set(**{BELL: 'on'})
+    r.set(**{BELL: RING})
     r.advance(1)
     assert not r.device_offs()  # Old independent clear timer fired here.
     r.advance(178)
@@ -204,7 +197,7 @@ def test_person_presence_is_not_mistaken_for_a_clear_period():
 
 def test_get_jolly_does_not_strand_lanterns_on():
     r = Visitors()
-    r.set(**{BELL: 'on'})
+    r.set(**{BELL: RING})
     r.advance(60)
     r.set(**{JOLLY: 'on'})
     r.advance(120)

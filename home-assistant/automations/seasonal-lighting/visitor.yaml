@@ -12,9 +12,13 @@ triggers:
   - unknown
   - unavailable
   id: visitor
-- trigger: occupancy.detected
-  target:
-    entity_id: binary_sensor.g4_doorbell_pro_poe_doorbell
+- trigger: state
+  entity_id: event.g4_doorbell_pro_poe_doorbell
+  not_from:
+  - unavailable
+  not_to:
+  - unknown
+  - unavailable
   id: visitor
 - trigger: time
   at: 00:00:00
