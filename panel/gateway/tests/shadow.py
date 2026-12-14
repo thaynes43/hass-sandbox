@@ -9,15 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
-from typing import TypeVar
 
 from tests.model_compare import compare_models
 
-Fixture = TypeVar("Fixture")
-Model = TypeVar("Model")
 
-
-def shadow_check(
+def shadow_check[Fixture, Model](
     fixture: Fixture,
     adapter: Callable[[Fixture], Model],
     candidate: Callable[[Fixture], object],
@@ -26,6 +22,6 @@ def shadow_check(
     served = adapter(deepcopy(fixture))
     try:
         alternative = candidate(deepcopy(fixture))
-    except Exception:
+    except Exception:  # noqa: BLE001 - do not expose the failed candidate or its error text
         return served, ("candidate_error",)
     return served, compare_models(served, alternative)
