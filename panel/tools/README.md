@@ -19,8 +19,11 @@ missing, nonnumeric and nonfinite metrics, an unmeasured scaffold, and the
 wrong browser or throttle. The R3 scope tests give `measureScope` recorded
 subscription frames. They reject absent, empty or mislabelled evidence,
 unfiltered frames, unlisted entities, extra, missing and duplicate entities,
-a landing view other than Home, and a Home scope over 150 entities. These
-checks yield no browser measurements.
+a landing view other than Home, and a Home scope over 150 entities. The R10
+tests give `measureRecovery` synthetic monotonic boundary timestamps at each
+limit. They cross each limit and reject missing, mislabelled, nonfinite and
+out-of-order timestamps, and unchanged readings. They also reject a drop that
+admitted the display or saw no retry. These checks yield no browser measurements.
 
 ## Home Assistant fixture wire behavior
 
@@ -90,7 +93,9 @@ The trial suite checks the artifact digest and drives simulated controls.
 The diagnostic suite checks offline loading, event timing and API fallbacks.
 These browser runs measure desktop behavior only.
 
-Full integrated measurements remain open under OP1027. The budget validator
+The connected LAN run in `panel/runtime/tests/connected.cjs` supplies desktop
+R10 evidence from synthetic loopback faults. It covers no physical sleep,
+WiFi loss or hardware. Full integrated measurements remain open under OP1027. The budget validator
 requires a report from the real client, gateway and loopback mock. During a
 burst, sample fresh authoritative changes throughout the burst. The final lamp
 value alone cannot prove delivery because an even number of toggles returns

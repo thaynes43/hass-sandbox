@@ -4,6 +4,10 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { createInterface } = require('node:readline')
 const { once } = require('node:events')
+const { setTimeout: delay } = require('node:timers/promises')
+
+// CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
+const now = () => Number(process.hrtime.bigint()) / 1e6
 
 async function withDisplay(browser, admission, check) {
   const proc = spawn(
@@ -172,6 +176,79 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   assert.equal(await id('panel-home').count(), 0)
 }
 
+// R10 on the synthetic loopback link only: a Home Assistant restart, a 60 s severed
+// display app link and a verified pause of page JavaScript. Each interval starts at the fault server's
+// boundary or before resuming page JavaScript, and ends when the browser was seen showing the result.
+// Waits for that observation can only lengthen a reading. This is not physical sleep,
+// WiFi loss or a soak.
+async function checkRecovery({ page, cdp, id, slugs, send }) {
+  assert.equal(process.platform, 'linux', 'R10 timestamps need the shared Linux monotonic clock')
+  const { measureRecovery, recoveryEvidence, recoveryClock } = await import('../../tools/budget.mjs')
+  const weather = id('group-weather')
+  const stale = id('stale-banner')
+  const reading = (value) => weather.getByText(`${value}°C`, { exact: true })
+  await reading('73').waitFor()
+  await stale.waitFor({ state: 'hidden' })
+
+  const restart = await send('restart 61')
+  await reading('61').waitFor({ timeout: 15_000 })
+  await stale.waitFor({ state: 'hidden' })
+  restart.freshAt = now()
+
+  const drop = await send('drop')
+  await stale.waitFor({ timeout: 15_000 })
+  drop.staleAt = now()
+  await send('delta 62')
+  drop.after = '62'
+  assert.ok(await reading('61').isVisible())
+  await delay(Math.max(0, drop.downAt + 60_250 - now())) // Passive: the link stays down.
+  assert.ok(await stale.isVisible())
+  assert.ok(await reading('61').isVisible())
+  assert.equal(await reading('62').isVisible(), false)
+  Object.assign(drop, await send('restore'))
+  await reading('62').waitFor({ timeout: 10_000 })
+  await stale.waitFor({ state: 'hidden' })
+  drop.freshAt = now()
+
+  const slug = slugs[1]
+  // In Chromium headless shell a lifecycle freeze can be a no-op. Stop JS
+  // at an explicit breakpoint and confirm both debugger events. The delayed
+  // page timer independently verifies that the renderer stopped executing JS.
+  await cdp.send('Debugger.enable')
+  const paused = new Promise((resolve) => cdp.once('Debugger.paused', () => resolve()))
+  const resumed = new Promise((resolve) => cdp.once('Debugger.resumed', () => resolve()))
+  const suspended = page.evaluate(() => {
+    const start = performance.now()
+    window.pauseProbe = new Promise((resolve) => setTimeout(() => resolve(performance.now() - start), 100))
+    debugger // eslint-disable-line no-debugger
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+  })
+  await paused
+  const wake = { frozenAt: now() }
+  await delay(5050)
+  wake.activeAt = now()
+  await cdp.send('Debugger.resume')
+  await resumed
+  await suspended
+  wake.tapAt = now()
+  await id('nav-' + slug).tap()
+  await page
+    .locator(`[data-testid="panel-room"][data-room="${slug}"]`)
+    .getByTestId('entry-row_2_0')
+    .getByText('22°C', { exact: true })
+    .waitFor({ timeout: 5000 })
+  wake.shownAt = now()
+  assert.ok(await page.evaluate(() => window.pauseProbe) >= 5000, 'the page timer was not suspended')
+  await cdp.send('Debugger.disable')
+  await id('back').tap()
+  await weather.waitFor()
+
+  const report = { evidence: recoveryEvidence, clock: recoveryClock, restart, drop, wake }
+  const { metrics, failures } = measureRecovery(report)
+  console.log('LAN R10', JSON.stringify({ ...metrics, refusedRetries: drop.refused }))
+  assert.deepEqual(failures, [])
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -240,6 +317,8 @@ async function checkLan(display) {
   await stale.waitFor({ state: 'hidden' })
   assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
   assert.equal(sockets.length, 2)
+  await audit()
+  await checkRecovery(display)
   await audit()
 
   await send('unlist')

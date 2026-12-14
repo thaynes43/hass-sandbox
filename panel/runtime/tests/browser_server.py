@@ -10,6 +10,7 @@ import secrets
 import socket
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import uvicorn
@@ -24,6 +25,11 @@ LAN_DISPLAY = b"10.254.123.10"
 LAN_UNLISTED = b"10.254.123.11"
 
 
+def mono_ms() -> float:
+    """CLOCK_MONOTONIC in ms, the clock Node's process.hrtime reads on Linux (R10)."""
+    return time.monotonic_ns() / 1e6
+
+
 async def main() -> None:
     lan = os.environ.get("PANEL_ADMISSION") == "lan"
     forwarded = LAN_DISPLAY
@@ -35,6 +41,9 @@ async def main() -> None:
     seen = set()
     clients = set()
     outage = False
+    link_down = False  # R10: the display's app link to the gateway is severed.
+    refused = 0
+    admitted = []  # Monotonic times of display connections that reached the gateway.
     active = {}
     records = {}
     views = {}
@@ -183,6 +192,21 @@ async def main() -> None:
             app = create_app()
 
             async def simulated_ingress(scope, receive, send):
+                nonlocal refused
+                # During an R10 drop, refuse the display at the ingress so the link
+                # stays down for the whole window, and count its own retries.
+                if link_down and scope["type"] == "websocket":
+                    if scope["path"] == "/ws":
+                        refused += 1
+                    await receive()
+                    await send({"type": "websocket.close", "code": 1013})
+                    return
+                if link_down and scope["type"] == "http":
+                    await send({"type": "http.response.start", "status": 503, "headers": [(b"content-length", b"0")]})
+                    await send({"type": "http.response.body", "body": b""})
+                    return
+                if scope["type"] == "websocket":
+                    admitted.append(mono_ms())
                 # Model the trusted proxy at the loopback fixture's ASGI boundary.
                 if scope["type"] in ("http", "websocket"):
                     headers = [
@@ -222,7 +246,40 @@ async def main() -> None:
                     ),
                     flush=True,
                 )
-                while (cmd := await asyncio.to_thread(input)) != "finish":
+                while (line := await asyncio.to_thread(input)) != "finish":
+                    cmd, *args = line.split() or [""]
+                    if cmd == "restart":
+                        # R10: Home Assistant restarts with code 1012, refuses for one
+                        # second and serves a changed reading. servingAt is taken when
+                        # it accepts again, before the gateway can reconnect.
+                        fault_at = mono_ms()
+                        before = records[weather]["s"]
+                        outage = True
+                        for ws in list(clients):
+                            await ws.close(code=1012)
+                        records[weather]["s"] = args[0]
+                        await asyncio.sleep(1)
+                        outage = False
+                        serving = {"faultAt": fault_at, "servingAt": mono_ms(), "before": before, "after": args[0]}
+                        print(json.dumps(serving), flush=True)
+                        continue
+                    if cmd == "drop":
+                        # R10: sever the display's app link and keep refusing it.
+                        assert lan and not link_down
+                        down_at = mono_ms()
+                        link_down = True
+                        refused = 0
+                        for connection in tuple(server.server_state.connections):
+                            connection.shutdown()
+                        print(json.dumps({"downAt": down_at, "before": records[weather]["s"]}), flush=True)
+                        continue
+                    if cmd == "restore":
+                        assert link_down
+                        up_at = mono_ms()
+                        link_down = False
+                        during = sum(down_at <= t <= up_at for t in admitted)
+                        print(json.dumps({"upAt": up_at, "refused": refused, "admitted": during}), flush=True)
+                        continue
                     if cmd == "unlist":
                         assert lan
                         forwarded = LAN_UNLISTED
@@ -237,7 +294,8 @@ async def main() -> None:
                             await ws.close(code=1012)
                     if cmd == "delta":
                         key = weather
-                        records[key]["s"] = "73"
+                        value = args[0] if args else "73"
+                        records[key]["s"] = value
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
                                 await ws.send(
@@ -245,7 +303,7 @@ async def main() -> None:
                                         {
                                             "type": "event",
                                             "id": mid,
-                                            "event": {"c": {key: {"+": {"s": "73"}}}},
+                                            "event": {"c": {key: {"+": {"s": value}}}},
                                         }
                                     )
                                 )

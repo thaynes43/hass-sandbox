@@ -77,6 +77,34 @@ reports the Home subscription size, unlisted entities, negative probes checked a
 unfiltered frames accepted. These are synthetic bindings, so they are not a
 production Home measurement. Full performance acceptance remains separate.
 
+After the R3 audit, the LAN run measures R10 with synthetic faults on the
+loopback links, then checks denial. Three faults run in order:
+
+1. The Home Assistant fixture closes with code 1012, refuses for one second
+   and returns with a changed reading. The measurement runs from the moment
+   it accepts again until the browser shows the new reading. The limit is 10 s.
+2. The ingress severs the display's app link and refuses each retry with a
+   WebSocket close or HTTP 503 for 60 s. The upstream reading changes
+   meanwhile. It measures the stale warning from the cut (limit 10 s), the
+   continuous window (at least 60 s, with retries but no admission) and the
+   new reading from restore (limit 5 s). There is no reload or manual
+   reconnect.
+3. CDP pauses page JavaScript at a breakpoint for 5 s, then resumes it
+   and dispatches a synthetic persisted pageshow. Both debugger events and a
+   delayed page timer confirm the pause. The first navigation tap to a room must show its
+   reading within 2 s, including the resume and pageshow before the tap.
+
+Every boundary is a Linux `CLOCK_MONOTONIC` reading. Python's
+`time.monotonic_ns()` takes the server side and Node's `process.hrtime` the
+browser side. Starts are taken at the fault server's boundary or before requesting
+JavaScript resumption. Ends are taken after Playwright sees the result, so polling can only
+lengthen a reading. `measureRecovery` in `panel/tools/budget.mjs` rejects
+missing, mislabelled, out-of-order or unchanged evidence and any limit crossed.
+The log line `LAN R10` reports the five metrics. These faults are desktop
+Chromium 134 simulations at 6x throttling. They are not physical sleep,
+WiFi loss, real Home Assistant restarts or a soak, and they do not satisfy
+the full integrated report.
+
 Run from the repository root after building the client.
 
 ```sh
@@ -84,7 +112,7 @@ uv sync --directory panel/gateway --locked
 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
-NODE_PATH="$PWD/panel/tools/node_modules" timeout 150 nice -n 19 node panel/runtime/tests/connected.cjs
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 250 nice -n 19 node panel/runtime/tests/connected.cjs
 ```
 
 ## Reserved-address admission
