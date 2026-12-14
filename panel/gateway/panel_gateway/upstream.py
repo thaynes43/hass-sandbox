@@ -405,6 +405,7 @@ class Upstream:
             self.subscribed = frozenset()
             self.states.clear()
             self.attributes.clear()
+            self.forecasts.clear()  # subscriptions are dropped by the forecast sync that follows
         if old is not None:
             reply = await self._request(
                 conn,
