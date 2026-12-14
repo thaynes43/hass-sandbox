@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { posix as path } from 'node:path'
+import { test } from 'node:test'
+import { inspectPanel } from './panel-guardrails.mjs'
+
+const root = new URL('../', import.meta.url)
+
+function filesUnder(directory) {
+  return readdirSync(new URL(directory + '/', root), { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name)
+    if (entry.isDirectory()) return filesUnder(file)
+    return /\.(svelte|[cm]?[jt]sx?|css)$/.test(file) ? [file] : []
+  })
+}
+
+const sources = new Map(['index.html', ...filesUnder('src')].map((file) =>
+  [file, readFileSync(new URL(file, root), 'utf8')],
+))
+
+test('connected client source holds the Home and idle guardrails', (t) => {
+  const { violations, coverage } = inspectPanel(sources)
+  t.diagnostic(JSON.stringify(coverage))
+  assert.deepEqual(violations, [])
+})
+
+const regressions = [
+  ['live video', 'src/views/Home.svelte', '</section>', '<video autoplay></video></section>', /R11.*Home\.svelte.*<video>/],
+  ['refreshing stills and posters', 'src/views/GroupCard.svelte', '</button>', '<img src={poster}></button>', /R11.*GroupCard\.svelte.*<img>/],
+  ['an embedded browser', 'src/views/Detail.svelte', '</h1>', '</h1><iframe src="/camera"></iframe>', /R11.*Detail\.svelte.*<iframe>/],
+  ['a chart canvas', 'src/views/GroupCard.svelte', '</button>', '<canvas></canvas></button>', /R11.*GroupCard\.svelte.*<canvas>/],
+  ['rendered Markdown HTML', 'src/views/GroupCard.svelte', '</button>', '{@html reading.value}</button>', /R11.*GroupCard\.svelte.*HtmlTag/],
+  ['a retained popup', 'src/views/Home.svelte', '</section>', '<dialog open>Retained</dialog></section>', /R11.*Home\.svelte.*<dialog>/],
+  ['an external font', 'src/styles/app.css', '', '@font-face { font-family: Custom; src: url(https://example.test/font.woff2); }', /R11.*app\.css.*font-face/],
+  ['a CSS photo asset', 'src/styles/app.css', '', '.group { background-image: url(/camera.jpg) }', /R11.*app\.css.*asset/],
+  ['an external entry resource', 'index.html', '</head>', '<link rel="stylesheet" href="//example.test/style.css"></head>', /R11.*index\.html.*<link>/],
+  ['an external script import', 'src/views/Home.svelte', '</script>', 'import "https://example.test/camera.js"</script>', /R11.*Home\.svelte.*external.*import/],
+  ['an auto-sized Home track', 'src/styles/app.css', '280fr 315fr 157fr', 'auto 315fr 157fr', /R11.*app\.css.*\.keep.*grid-template-rows/],
+  ['backdrop filtering in scoped CSS', 'src/views/Room.svelte', '', '<style>section { -webkit-backdrop-filter: saturate(2); }</style>', /R12.*Room\.svelte.*backdrop-filter/],
+  ['blur even in a custom property', 'src/styles/app.css', '', ':root { --effect: blur(8px) }', /R12.*app\.css.*blur/],
+  ['layout transition', 'src/styles/app.css', '', '.card { transition: margin-left .15s, opacity .15s }', /R12.*app\.css.*margin-left/],
+  ['layout animation', 'src/styles/app.css', '', '@keyframes grow { to { width: 100% } }', /R12.*app\.css.*keyframes.*width/],
+  ['a fast recurring timer', 'src/shell/runtime.ts', '', 'window.setInterval(() => {}, 250)', /R12.*runtime\.ts.*250/],
+  ['a fast self-scheduling timeout', 'src/views/Home.svelte', '</script>', 'function poll() { setTimeout(poll, 200) }</script>', /R12.*Home\.svelte.*200/],
+  ['a fast inline expression', 'src/views/Home.svelte', 'class="home"', 'class="home" data-clock={globalThis.setTimeout(tick, 20)}', /R12.*Home\.svelte.*20/],
+  ['a fast timer nested in another scheduling call', 'src/views/Home.svelte', 'class="home"', 'class="home" data-clock={setTimeout(() => globalThis.setTimeout(tick, 20), 2000)}', /R12.*Home\.svelte.*20/],
+  ['a faster clock cadence', 'src/shell/runtime.ts', 'everySecond ? 1000 : 60_000', 'everySecond ? 1000 : 100', /R12.*runtime\.ts.*clock/],
+  ['a faster version poll', 'src/core/version.ts', 'pollMs: 300_000', 'pollMs: 500', /R12.*version\.ts.*pollMs/],
+  ['an untraced Home loader', 'src/views/Home.svelte', "featureLoader('home.group')", 'featureLoader(dynamicId)', /R11.*Home\.svelte.*load/],
+  ['the route no longer mounting Home', 'src/shell/registry.ts', 'home: ready(Home)', 'home: ready(Room)', /R11.*registry\.ts.*Home/],
+  ['a loader bypassing the Home registration', 'src/shell/registry.ts', 'return FEATURE_MODULES[featureId]', "return FEATURE_MODULES['room.group']", /R11.*registry\.ts.*featureLoader/],
+  ['a removed Home detail branch', 'src/views/Home.svelte', '<Detail />', '<p>No detail</p>', /R11.*Detail\.svelte.*missing.*coverage/],
+  ['a missing reachable card', 'src/views/GroupCard.svelte', null, null, /R11.*GroupCard\.svelte.*missing/],
+  ['a missing stylesheet', 'src/styles/app.css', null, null, /R11.*app\.css.*missing/],
+]
+
+for (const [label, file, before, after, expected] of regressions) {
+  test(`panel guardrails reject ${label}`, () => {
+    const changed = new Map(sources)
+    const original = changed.get(file)
+    assert.ok(original, file)
+    if (before === null) changed.delete(file)
+    else if (before === '') changed.set(file, original + '\n' + after)
+    else {
+      assert.ok(original.includes(before), `mutation target drifted in ${file}`)
+      changed.set(file, original.replace(before, after))
+    }
+    assert.match(inspectPanel(changed).violations.join('\n'), expected)
+  })
+}
+
+test('panel guardrails reject missing source coverage', () => {
+  const { violations } = inspectPanel(new Map())
+  assert.match(violations.join('\n'), /R11.*index\.html.*missing/)
+  assert.match(violations.join('\n'), /R12.*no.*timer/)
+})
+
+test('panel guardrails permit text, paint-only motion and one-second scheduling', () => {
+  const changed = new Map(sources)
+  const stylesheet = 'src/styles/app.css'
+  const runtime = 'src/shell/runtime.ts'
+  changed.set(stylesheet, changed.get(stylesheet) + `
+    .label::after { content: "blur() url()"; transition: opacity 100ms }
+    @keyframes fade { to { opacity: 0 } }
+  `)
+  changed.set(runtime, changed.get(runtime) + '\nsetInterval(() => {}, 1000)\n')
+  assert.deepEqual(inspectPanel(changed).violations, [])
+})
