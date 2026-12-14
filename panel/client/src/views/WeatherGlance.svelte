@@ -32,16 +32,18 @@
           {#if cell.day}
             <span class="reading day" data-testid="forecast-day-{cell.day.date}">
               <span class="name">{cell.day.short}</span>
-              {#if plan.roomy}
+              {#if plan.roomy || (!cell.day.high && !cell.day.low)}
                 <span class="cond muted grow ell">{cell.day.condition ?? ''}</span>
               {:else}
                 <span class="grow"></span>
               {/if}
-              {#if cell.day.precipitation && (plan.roomy || cell.day.wet)}
+              {#if cell.day.precipitation && (plan.roomy || cell.day.wet || (!cell.day.high && !cell.day.low))}
                 <span class="rain muted"><span class="sr">Precipitation </span>{cell.day.precipitation}</span>
               {/if}
-              <span class="temp"><span class="sr">High </span>{cell.day.high ?? '–'}</span>
-              <span class="temp muted"><span class="sr">Low </span>{cell.day.low ?? '–'}</span>
+              {#if cell.day.high || cell.day.low}
+                <span class="temp"><span class="sr">High </span>{cell.day.high ?? '–'}</span>
+                <span class="temp muted"><span class="sr">Low </span>{cell.day.low ?? '–'}</span>
+              {/if}
             </span>
           {:else}
             {@const other = describe(cell.entry, now)}

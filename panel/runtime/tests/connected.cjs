@@ -424,6 +424,7 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   }
   const weather = id('group-weather')
   await id('forecast-days').waitFor()
+  await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
   const within = (card) => card.evaluate((el) =>
     el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)
   assert.ok(await within(weather), 'small forecast must fit')
@@ -437,6 +438,7 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await weather.tap()
   await id('arrange').tap()
   await id('forecast-days').waitFor()
+  await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
   assert.ok(await within(weather), 'large forecast must fit')
   await id('arrange').tap()
   await id('arrange-reset').tap()

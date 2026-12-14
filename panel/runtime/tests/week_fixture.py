@@ -86,7 +86,8 @@ def calendar_events(path):
 def forecast_event():
     first = datetime.now(ZONE).date()
     return {"type": "daily", "forecast": [
-        {"datetime": (first + timedelta(days=n)).isoformat(), "condition": "snowy" if n else "cloudy",
+        {"datetime": first.isoformat(), "condition": "fog"} if n == 0 else
+        {"datetime": (first + timedelta(days=n)).isoformat(), "condition": "snowy",
          "temperature": 60 + n, "templow": 42, "precipitation_probability": 43, "wind": "NeverShow"}
         for n in range(7)
     ]}
