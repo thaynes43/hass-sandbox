@@ -63,6 +63,10 @@ _MAX_MESSAGE = 120
 _TOKEN = re.compile(r"^[\x21-\x7e]{1,4096}$")
 _MAX_HEADER_LINE = 8192
 _MAX_HEADERS = 64
+_FAILURE_REASONS = frozenset({
+    "content_type", "credential", "encoding", "entity", "event_time", "json", "redirect",
+    "shape", "size", "status", "timeout", "too_many", "transport",
+})
 
 
 class CalendarFetchError(Exception):
@@ -71,6 +75,16 @@ class CalendarFetchError(Exception):
 
 class CalendarFetcher(Protocol):
     async def fetch(self, entity_id: str, start: str, end: str) -> bytes: ...
+
+
+def _failure_reason(exc: Exception) -> str:
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if type(exc) is CalendarFetchError and len(exc.args) == 1:
+        reason = exc.args[0]
+        if type(reason) is str and reason in _FAILURE_REASONS:
+            return reason
+    return "fetch"
 
 
 @dataclass(frozen=True)
@@ -361,6 +375,10 @@ class _Attempt:
     ok: bool
 
 
+class _ReadInvalidated(Exception):
+    """A queued read was invalidated before it could start."""
+
+
 def calendar_sources(policy: Policy) -> dict[str, _Source]:
     """Home calendar items eligible for the feed, by entity."""
     home = policy.views.get("home")
@@ -401,6 +419,7 @@ class CalendarFeed:
         self.limits = limits or CalendarLimits()
         self.sources = dict(list(calendar_sources(policy).items())[: self.limits.max_sources])
         self._wanted: frozenset[str] = frozenset()
+        self._epochs: dict[str, object] = {}  # one token per continuously in-scope, usable source
         self._readings: dict[str, _Reading] = {}
         self._attempts: dict[str, _Attempt] = {}
         self._wake = asyncio.Event()
@@ -422,22 +441,31 @@ class CalendarFeed:
             task.cancel()
             with contextlib.suppress(BaseException):
                 await task
+        self._epochs.clear()
         self._readings.clear()
+        self._attempts.clear()
 
     def set_scope(self, entities: frozenset[str]) -> None:
         """The entities active displays read; only calendar sources among them are fetched."""
         wanted = entities & frozenset(self.sources)
         if wanted != self._wanted:
             self._wanted = wanted
-            for entity in [e for e in self._readings if e not in wanted]:
-                del self._readings[entity]  # out of scope: never served again without a fresh read
-            self._wake.set()
+            self._sync_eligibility()
 
-    # upstream listener: a readiness or state change may make a source due
     def upstream_changed(self) -> None:
-        self._wake.set()
+        self._sync_eligibility()
 
     def upstream_availability(self, available: bool) -> None:
+        self._sync_eligibility()
+
+    def _sync_eligibility(self) -> None:
+        eligible = {entity for entity in self._wanted if self._usable(entity)}
+        for entity in self._epochs.keys() - eligible:
+            del self._epochs[entity]
+            self._readings.pop(entity, None)
+            self._attempts.pop(entity, None)
+        for entity in eligible - self._epochs.keys():
+            self._epochs[entity] = object()
         self._wake.set()
 
     # -- reading ------------------------------------------------------------------------
@@ -446,12 +474,10 @@ class CalendarFeed:
         upstream = self._upstream
         return upstream.scope_ready(frozenset({entity})) and upstream.states.get(entity) not in (None, *_NO_STATE)
 
-    def _due(self, today: date) -> list[str]:
+    def _due(self, today: date) -> list[tuple[str, object]]:
         now = self._clock.now()
         due = []
-        for entity in sorted(self._wanted):
-            if not self._usable(entity):
-                continue
+        for entity, epoch in sorted(self._epochs.items()):
             last = self._attempts.get(entity)
             interval = self.limits.refresh_interval if last and last.ok else self.limits.retry_interval
             if (
@@ -460,7 +486,7 @@ class CalendarFeed:
                 or last.day != today
                 or now - last.at >= interval
             ):
-                due.append(entity)
+                due.append((entity, epoch))
         return due
 
     async def _run(self) -> None:
@@ -470,45 +496,52 @@ class CalendarFeed:
             if any(r.day != today for r in self._readings.values()):
                 self._readings = {e: r for e, r in self._readings.items() if r.day == today}
                 self._on_change()  # day rollover: yesterday's reading is never served
-            for entity in self._due(today):
-                await self._read(entity)
+            for entity, epoch in self._due(today):
+                await self._read(entity, epoch)
             with contextlib.suppress(TimeoutError):
                 await wait_for(self._clock, self._wake.wait(), self.limits.poll_interval)
 
-    async def _read(self, entity: str) -> None:
+    def _current(self, entity: str, epoch: object, generation: int, today: date) -> bool:
+        return (
+            not self._stopped
+            and self._epochs.get(entity) is epoch
+            and self._usable(entity)
+            and self._upstream.generation == generation
+            and window(self._wall())[0] == today
+        )
+
+    async def _read(self, entity: str, epoch: object) -> None:
         today, start, end = window(self._wall())
         generation = self._upstream.generation
         started = self._clock.now()
-        self.reads += 1
+
+        async def fetch_current() -> bytes:
+            # wait_for schedules this coroutine separately, so check just before the request.
+            if not self._current(entity, epoch, generation, today):
+                raise _ReadInvalidated
+            self.reads += 1
+            return await self._fetcher.fetch(entity, start.isoformat(), end.isoformat())
+
+        reason = None
         try:
-            body = await wait_for(
-                self._clock,
-                self._fetcher.fetch(entity, start.isoformat(), end.isoformat()),
-                self.limits.fetch_timeout,
-            )
+            body = await wait_for(self._clock, fetch_current(), self.limits.fetch_timeout)
             if not isinstance(body, bytes) or len(body) > self.limits.max_response_bytes:
                 raise CalendarFetchError("size")
             events = parse_events(body, start, end, self.limits.max_events_parsed)
-        except asyncio.CancelledError:
-            raise
+        except _ReadInvalidated:
+            return
         except Exception as exc:  # noqa: BLE001 - every failure falls back to the entity state
-            reason = str(exc) if isinstance(exc, CalendarFetchError) else type(exc).__name__
-            if isinstance(exc, TimeoutError):
-                reason = "timeout"
+            reason = _failure_reason(exc)
+            events = ()
+        if not self._current(entity, epoch, generation, today):
+            return  # a late result never updates the reading or starts a retry interval
+        self._attempts[entity] = _Attempt(today, generation, started, ok=reason is None)
+        if reason is not None:
             self.failures += 1
             log.info("calendar read failed reason=%s", reason)
-            self._attempts[entity] = _Attempt(today, generation, started, ok=False)
             if self._readings.pop(entity, None) is not None:
                 self._on_change()
             return
-        self._attempts[entity] = _Attempt(today, generation, started, ok=True)
-        if (
-            self._stopped
-            or entity not in self._wanted
-            or generation != self._upstream.generation
-            or window(self._wall())[0] != today
-        ):
-            return  # late: the scope, connection or day moved while reading
         self._readings[entity] = _Reading(today, generation, started, events)
         self._on_change()
 
