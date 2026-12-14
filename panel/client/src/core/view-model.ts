@@ -8,7 +8,15 @@ import { isModel, type Model } from './protocol.ts'
  */
 export type AttributeValue = string | number | boolean
 
+export interface SchoolDay {
+  date: string
+  title: string
+  text: string
+  status: 'normal' | 'stale' | 'partial'
+}
+
 export interface Entry {
+  schoolDays?: readonly SchoolDay[]
   key: string
   label: string
   group: string
@@ -80,6 +88,23 @@ function isText(value: unknown, max = MAX_TEXT): value is string {
   return typeof value === 'string' && value.length <= max
 }
 
+// A bad optional detail cannot suppress the original Home reading. Copy
+// only approved fields, including when a newer gateway adds fields.
+function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
+  if (group !== 'lunch' && group !== 'schedule') return
+  if (!Array.isArray(value) || !value.length || value.length > (group === 'lunch' ? 28 : 7)) return
+  const rows: SchoolDay[] = []
+  for (const row of value) {
+    if (!isModel(row)) return
+    const { date, title, text, status } = row
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || calendarInstant(date) === null) return
+    if (!isText(title, 80) || !title.trim() || !isText(text)) return
+    if (status !== 'normal' && !(group === 'schedule' && status === 'partial') && !(group === 'lunch' && status === 'stale')) return
+    rows.push({ date, title, text, status })
+  }
+  return rows
+}
+
 /** One entry, or null when any field is not exactly as the contract says. */
 export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>): Entry | null {
   if (!KEY_PATTERN.test(key) || !isModel(raw)) return null
@@ -93,7 +118,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       clean[name] = value
     }
   }
-  return { key, label, group, kind, state, attributes: clean }
+  const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
+  if (days) entry.schoolDays = days
+  return entry
 }
 
 export interface ViewData {
