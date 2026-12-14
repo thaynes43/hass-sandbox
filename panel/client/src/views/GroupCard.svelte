@@ -29,7 +29,14 @@
 
   // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
-  let scroller: HTMLElement | undefined = $state()
+  /** The parts of the scrolling rows this card reads. */
+  interface Scroller {
+    scrollHeight: number
+    clientHeight: number
+    scrollTop: number
+    contains(other: unknown): boolean
+  }
+  let scroller: Scroller | undefined = $state()
   let overflow = $state(false)
   let atEnd = $state(false)
 
@@ -44,10 +51,10 @@
     measure()
   })
 
-  function tap(event: MouseEvent): void {
+  function tap(event: { target: unknown }): void {
     if ($arrange.on) pickGroup(group)
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
-    else if (overflow && event.target instanceof Node && scroller?.contains(event.target)) return
+    else if (overflow && scroller?.contains(event.target)) return
     else if (entries.length > 0) detail.set({ title: label, group })
   }
 </script>

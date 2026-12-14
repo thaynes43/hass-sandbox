@@ -250,6 +250,8 @@ function span(from: number, to: number): string {
 function dayWhen(event: AgendaEvent, day: number, from: number, to: number): string {
   if (event.start === null) return 'Now'
   if (event.allDay) return 'All day'
+  // On outside its own times: the times do not describe this day, so only say it is on.
+  if (event.firstDay !== null && event.lastDay !== null && (day < event.firstDay || day > event.lastDay)) return 'Now'
   const start = timeLabel(event.start)
   if (from === to) return event.end === null ? start : `${start} – ${timeLabel(event.end)}`
   if (day === event.firstDay) return `From ${start}`
