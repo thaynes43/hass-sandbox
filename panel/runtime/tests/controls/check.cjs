@@ -13,6 +13,7 @@ async function run() {
     await check(browser, bundle, 'room', exercise)
     await check(browser, bundle, 'access', exerciseAccess)
     await check(browser, bundle, 'transport', exerciseTransport)
+    await check(browser, bundle, 'shades', exerciseShades)
   } finally {
     await browser.close()
   }
@@ -255,4 +256,59 @@ async function exerciseTransport(page, state, exchange) {
   assert.deepEqual(await exchange(), { calls: 3, results: [] })
   await page.evaluate(() => window.driver.stop())
   console.log('Transport passed. Two player changes, wrong speaker ignored and expiry without retry.')
+}
+
+async function exerciseShades(page, state, exchange) {
+  const button = name => page.getByTestId(name)
+  const status = (key, phase) => page.locator(`[data-testid="${key}-status"][data-status="${phase}"]`).waitFor()
+  let calls = 0
+  for (const group of ['kitchen', 'dining']) {
+    for (const operation of ['tilt', 'open', 'close']) {
+      await button(group + '-' + operation).tap()
+      await status(group, 'pending')
+      assert.deepEqual((await state()).pendingActions, [group + '.' + operation])
+      for (const sibling of ['tilt', 'open', 'close']) {
+        const control = button(group + '-' + sibling)
+        assert.equal(await control.isDisabled(), true)
+        await control.evaluate(el => el.click())
+      }
+      assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
+      assert.deepEqual(await exchange('deliver'), { calls, results: [] })
+      await status(group, 'pending')
+      assert.deepEqual(await exchange('expire'), { calls, results: ['error'] })
+      await status(group, 'fault')
+      assert.deepEqual((await state()).pendingActions, [])
+    }
+  }
+
+  for (const [key, next] of [['one', 'open'], ['two', 'close'], ['one', 'close'], ['two', 'open']]) {
+    const other = key === 'one' ? 'two' : 'one'
+    const before = (await state()).model
+    assert.equal(await button(key + (next === 'open' ? '-close' : '-open')).isDisabled(), true)
+    await button(key + '-' + next).tap()
+    await status(key, 'pending')
+    for (const op of ['open', 'close']) assert.equal(await button(key + '-' + op).isDisabled(), true)
+    assert.deepEqual((await state()).pendingActions, [key + '.set'])
+    assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
+    assert.deepEqual((await state()).model, before)
+    assert.deepEqual(await exchange('deliver'), { calls, results: ['confirmed'] })
+    const after = (await state()).model
+    assert.equal(after[key].state, next === 'open' ? 'open' : 'closed')
+    assert.deepEqual(after[other], before[other])
+    await status(key, 'ready')
+    assert.equal(await button(key + '-status').getAttribute('data-state'), after[key].state)
+    assert.ok((await button(key + '-status').innerText()).toLowerCase().includes(after[key].state))
+    assert.equal(await button(key + '-' + next).isDisabled(), true)
+  }
+  assert.deepEqual(await exchange('shade_moving'), { calls, results: [] })
+  await status('kitchen', 'moving')
+  await status('one', 'moving')
+  assert.equal(await button('two-close').isEnabled(), true)
+  for (const id of ['one-open', 'one-close', 'kitchen-tilt', 'kitchen-open', 'kitchen-close']) {
+    assert.equal(await button(id).isDisabled(), true)
+    await button(id).evaluate(el => el.click())
+  }
+  assert.deepEqual(await exchange(), { calls: 10, results: [] })
+  await page.evaluate(() => window.driver.stop())
+  console.log('Shades passed. Six scene receipts without false confirmation and four individual changes.')
 }
