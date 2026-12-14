@@ -1296,7 +1296,12 @@ airthings_battery_checker:
       technical:
         alertname: AirthingsTelemetryFailure
   entity_patterns:
-    - include: "sensor\\.(livingroom_view_plus|basement_view_radon|primary_bedroom_wave_plus|primary_bathroom|basement_wave_mini|laundry_room_wave_mini)_battery$"
+    # The Primary Bathroom Wave Mini (sensor.primary_bathroom_battery) is left
+    # out on purpose (Tom, 2026-12-13, OP1126): its reported battery fell to 12%
+    # two days after a second fresh set of cells, and it had kept reporting
+    # climate data for 64 h at a stated 0%, so the unit or its battery reading
+    # is faulty and the page was noise. Add it back only if the unit is kept.
+    - include: "sensor\\.(livingroom_view_plus|basement_view_radon|primary_bedroom_wave_plus|basement_wave_mini|laundry_room_wave_mini)_battery$"
   # Wave Mini (3x AAA) reports a knee, not a line: it drifts ~1-2 points a
   # month down to ~65%, then falls to 0 in ~5 weeks and goes dark (Primary
   # Bathroom unit, Nov-Dec 2025: 64 -> 39 -> 28 -> 11 -> 0). A flat 20% warns
@@ -1304,14 +1309,13 @@ airthings_battery_checker:
   # the basement unit as nearly dead at 69% on 2026-09-29) and page at 25
   # (free fall, ~2-3 weeks left, what 5% means on the Wave Plus's
   # straight-line curve).
-  # sensor.primary_bathroom_battery is a Wave Mini too.
   threshold_overrides:
-    - include: "sensor\\.(basement_wave_mini|laundry_room_wave_mini|primary_bathroom)_battery$"
+    - include: "sensor\\.(basement_wave_mini|laundry_room_wave_mini)_battery$"
       warning_threshold: 70
       critical_threshold: 25
   # Airthings is cloud-polled: a unit that drops off keeps serving its LAST
-  # sample, battery included. The Primary Bathroom Wave Mini has read 96% and
-  # 42% RH unchanged since 2026-07 while offline, and this checker said ok.
+  # sample, battery included. The Primary Bathroom Wave Mini read 96% and
+  # 42% RH unchanged from 2026-07 while offline, and this checker said ok.
   # Each device's own climate sensors are the freshness signal: nothing new
   # from either for 24 h turns an ok reading into a warning.
   stale_after_h: 24

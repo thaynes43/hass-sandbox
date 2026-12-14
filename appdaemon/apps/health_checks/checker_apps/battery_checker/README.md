@@ -79,7 +79,7 @@ same checker:
 
 ```yaml
   threshold_overrides:
-    - include: "sensor\\.(basement_wave_mini|laundry_room_wave_mini|primary_bathroom)_battery$"
+    - include: "sensor\\.(basement_wave_mini|laundry_room_wave_mini)_battery$"
       warning_threshold: 70
       critical_threshold: 25
 ```
@@ -248,9 +248,9 @@ For the UPS, a parsed charge or load threshold failure is physical; unreadable o
 
 ### 4. `airthings_battery_checker`
 - **Class**: BatteryChecker
-- **Entities**: 6 Airthings battery sensors
+- **Entities**: 5 Airthings battery sensors. `sensor.primary_bathroom_battery` (a Wave Mini) is excluded since 2026-12-13: its reported level collapsed twice on fresh cells while the unit kept working, so the reading is not trusted (OP1126)
 - **Dependency**: None
-- **Thresholds**: Warning 20%, Critical 5%; the three Wave Minis (Basement, Laundry Room, Primary Bathroom) use Warning 70%, Critical 25% via `threshold_overrides`
+- **Thresholds**: Warning 20%, Critical 5%; the two monitored Wave Minis (Basement, Laundry Room) use Warning 70%, Critical 25% via `threshold_overrides`
 - **Stale readings**: `stale_after_h: 24` with `_temperature`/`_humidity` siblings, so a unit that went offline shows as a warning instead of its last battery sample
 
 ### 5. `protect_battery_checker`
@@ -349,14 +349,13 @@ For the UPS, a parsed charge or load threshold failure is physical; unreadable o
 | `sensor.side_door_lock_battery` | Side Door |
 | `sensor.mudroom_door_lock_battery` | Mudroom |
 
-### Airthings Batteries (6 sensors)
+### Airthings Batteries (5 sensors)
 
 | Entity ID | Name |
 |-----------|------|
 | `sensor.livingroom_view_plus_battery` | Living Room View Plus |
 | `sensor.basement_view_radon_battery` | Basement View Radon |
 | `sensor.primary_bedroom_wave_plus_battery` | Primary Bedroom Wave Plus |
-| `sensor.primary_bathroom_battery` | Primary Bathroom |
 | `sensor.basement_wave_mini_battery` | Basement Wave Mini |
 | `sensor.laundry_room_wave_mini_battery` | Laundry Room Wave Mini |
 

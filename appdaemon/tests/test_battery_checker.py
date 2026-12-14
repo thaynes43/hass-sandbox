@@ -1357,10 +1357,13 @@ class TestAirthingsProdConfig:
         for stem, level, changed, name in [
             ("basement_wave_mini", "69", fresh, "Basement Wave Mini"),
             ("laundry_room_wave_mini", "69", fresh, "Laundry Room Wave Mini"),
-            ("primary_bathroom", "96", frozen, "Primary Bathroom"),
+            # Excluded from the checker since 2026-12-13 (OP1126): present in
+            # HA, must not be discovered whatever it reads.
+            ("primary_bathroom", "12", fresh, "Primary Bathroom"),
             ("primary_bedroom_wave_plus", "93", fresh, "Primary Bedroom Wave Plus"),
             ("livingroom_view_plus", "100", fresh, "First Floor View Plus"),
-            ("basement_view_radon", "100", fresh, "Basement View Radon"),
+            # Stands in for the frozen unit the stale check was written for.
+            ("basement_view_radon", "100", frozen, "Basement View Radon"),
         ]:
             states[f"sensor.{stem}_battery"] = {
                 "state": level,
@@ -1394,10 +1397,11 @@ class TestAirthingsProdConfig:
         }
         assert by_name["Basement Wave Mini"]["status"] == "warning"
         assert by_name["Laundry Room Wave Mini"]["status"] == "warning"
-        assert by_name["Primary Bathroom"]["status"] == "warning"
-        assert "offline?" in by_name["Primary Bathroom"]["detail"]
-        for name in ("Primary Bedroom Wave Plus", "First Floor View Plus",
-                     "Basement View Radon"):
+        assert "Primary Bathroom" not in by_name
+        assert len(by_name) == 5
+        assert by_name["Basement View Radon"]["status"] == "warning"
+        assert "offline?" in by_name["Basement View Radon"]["detail"]
+        for name in ("Primary Bedroom Wave Plus", "First Floor View Plus"):
             assert by_name[name]["status"] == "ok", by_name[name]
 
 
