@@ -4,7 +4,12 @@ from typing import Any
 
 import pytest
 
-from panel_gateway.countdown_rows import MAX_ROWS, countdown_rows
+from panel_gateway.countdown_rows import (
+    MAX_ROWS,
+    compact_countdown,
+    compact_countdowns,
+    countdown_rows,
+)
 
 
 def _entry(n: int, **extra: Any) -> dict[str, Any]:
@@ -309,3 +314,50 @@ def test_input_is_not_mutated() -> None:
     snapshot = repr(attrs)
     countdown_rows(attrs)
     assert repr(attrs) == snapshot
+
+
+@pytest.mark.parametrize("flag", ["hidden", "private"])
+def test_hidden_active_sharing_a_visible_id_highlights_nothing(flag: str) -> None:
+    secret = _entry(1, title="Secret", **{flag: True})
+    shown = _entry(2, id="id-0001", title="Shown")
+    rows = countdown_rows(_attrs([secret, shown], secret))
+    assert [r["title"] for r in rows] == ["Shown"]
+    assert not any(r["active"] for r in rows)
+    # The visible twin is still featured when it is the active one.
+    rows = countdown_rows(_attrs([secret, shown], shown))
+    assert rows[0]["active"] is True
+
+
+def test_expired_active_highlights_nothing() -> None:
+    gone = _entry(1, countdown_text="")
+    rows = countdown_rows(_attrs([gone, _entry(2)], gone))
+    assert not any(r["active"] for r in rows)
+
+
+def test_compaction_keeps_rows_and_active_match_but_drops_metadata() -> None:
+    entries = [_entry(1, hidden=True), _entry(2, countdown_text=""), _entry(3), _entry(4)]
+    raw = _attrs(entries, entries[3])
+    compact = {
+        "countdowns": compact_countdowns(raw["countdowns"]),
+        "active_countdown": compact_countdown(raw["active_countdown"]),
+    }
+    assert countdown_rows(compact) == countdown_rows(raw)
+    assert countdown_rows(compact)[-1]["active"] is True
+    flat = str(compact)
+    for dropped in ("image_prompt", "image_url", "subtitle", "text_style", "Event 1", "Event 2"):
+        assert dropped not in flat
+
+
+def test_compaction_never_makes_an_invalid_field_valid() -> None:
+    for field, value in (
+        ("title", "t" * 2000), ("title", 7), ("countdown_text", ["1D"]), ("target_datetime", "x" * 2000),
+    ):
+        compact = compact_countdown(_entry(1, **{field: value}))
+        assert compact is not None and compact[field] is False
+        assert countdown_rows({"countdowns": [compact], "active_countdown": {}}) == []
+    assert compact_countdown(_entry(1, id="i" * 300))["id"] is False  # type: ignore[index]
+    assert compact_countdown(_entry(1, hidden="yes")) == {"id": "id-0001", "hidden": True}
+    assert compact_countdown({}) == {}
+    assert compact_countdown("x") is None
+    assert compact_countdowns({"a": 1}) is None
+    assert compact_countdowns([_entry(1)] * 1025) is None
