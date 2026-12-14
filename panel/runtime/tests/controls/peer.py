@@ -7,6 +7,7 @@ import sys
 from tests.access_controls import access_policy, access_states
 from tests.harness import Harness
 from tests.room_controls import EXPECTED_CALLS, room_policy, room_states
+from tests.shade_controls import shade_policy, shade_states
 from tests.transport_controls import transport_policy, transport_states
 
 # Independent of the policy under test. Refuse to simulate an unexpected target.
@@ -28,6 +29,7 @@ async def main():
     make_policy, make_states = {
         "room": (room_policy, room_states),
         "access": (access_policy, access_states),
+        "shades": (shade_policy, shade_states),
         "transport": (transport_policy, transport_states),
     }[suite]
     policy, states = make_policy(), make_states()
@@ -57,6 +59,8 @@ async def main():
                         "media_player", "media_play", "media_player.synthetic_den"
                     )
                     harness.ha.set_state("media_player.synthetic_den", "playing", "other-actor")
+                elif frame == "shade_moving":
+                    harness.ha.set_state("cover.synthetic_one", "closing")
                 elif frame == "moving":
                     harness.ha.set_state("cover.synthetic_garage", "opening")
                 elif frame == "jammed":
@@ -74,7 +78,17 @@ async def main():
                 else:
                     if frame["type"] == "command":
                         action, args = frame["actionId"], frame["args"]
-                        if suite == "transport":
+                        if suite == "shades":
+                            key, operation = action.split(".")
+                            if key in {"one", "two"}:
+                                assert operation == "set" and set(args) == {"open"}
+                                service = "open_cover" if args["open"] else "close_cover"
+                                expected = ("cover", service, f"cover.synthetic_{key}")
+                            else:
+                                assert key in {"kitchen", "dining"} and operation in {"tilt", "open", "close"}
+                                assert args == {}
+                                expected = ("scene", "turn_on", f"scene.synthetic_{key}_{operation}")
+                        elif suite == "transport":
                             player = {
                                 "kitchen.playback": "media_player.synthetic_kitchen",
                                 "den.playback": "media_player.synthetic_den",
