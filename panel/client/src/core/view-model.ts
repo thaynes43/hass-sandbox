@@ -144,7 +144,7 @@ export type EntryCache = WeakMap<object, Entry | null>
 // Date and optional clock with seconds, fraction and offset as sent by the gateway.
 const CALENDAR_DATE_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/
 
-function calendarInstant(value: AttributeValue | undefined): number | null {
+export function calendarInstant(value: AttributeValue | undefined): number | null {
   if (typeof value !== 'string') return null
   const match = CALENDAR_DATE_TIME.exec(value)
   if (match === null || match[0] !== value) return null

@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { hasCalendarReadings } from '../core/agenda.ts'
   import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, view } from '../shell/runtime.ts'
+  import CalendarAgenda from './CalendarAgenda.svelte'
 
   // The sheet reads the live view, so it keeps up with diffs while it is open.
   const entries = $derived.by(() => {
@@ -10,6 +12,10 @@
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     return $view.byGroup[target.group ?? ''] ?? []
   })
+  // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
+  const agenda = $derived(
+    $view.viewId === 'home' && $detail?.group === 'calendar' && !$detail.key && hasCalendarReadings(entries),
+  )
 </script>
 
 <div class="detail" data-testid="detail">
@@ -20,6 +26,9 @@
     <h1 class="grow ell">{$detail?.title}</h1>
     <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
   </div>
+  {#if agenda}
+    <CalendarAgenda {entries} now={$now} />
+  {:else}
   <div class="sheets" class:single={entries.length < 2}>
     {#each entries as entry (entry.key)}
       {@const reading = describe(entry, $now)}
@@ -43,4 +52,5 @@
       <p class="card muted">This is no longer reported.</p>
     {/each}
   </div>
+  {/if}
 </div>
