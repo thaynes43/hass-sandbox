@@ -252,3 +252,46 @@ def test_activated_browser_uses_read_only_gateway_over_loopback(
     asyncio.run(exercise())
     assert subscriptions == [[ENTITY]]
     assert "call_service" not in sent_types
+
+
+@pytest.mark.parametrize("address", ["", "*", "10.1.1.1/24", "127.0.0.1", "10.1.1.01", "8.8.8.8", "192.168.1.3,10.0.0.1"])
+def test_lan_requires_single_exact_addresses(config: Path, monkeypatch: pytest.MonkeyPatch, address: str) -> None:
+    monkeypatch.setenv("PANEL_ADMISSION", "lan")
+    (config.parent / "displays.json").write_text(json.dumps({address: "wall"}))
+    with pytest.raises(ConfigError, match="private IPv4"):
+        create_app()
+
+
+def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_ADMISSION", "lan")
+    with pytest.raises(ConfigError):
+        create_app()  # no mixing in a token map
+    displays = {"192.168.1.2": "wall-a", "192.168.1.3": "wall-b"}
+    (config.parent / "displays.json").write_text(json.dumps(displays))
+    client = TestClient(create_app(), base_url=ORIGIN, follow_redirects=False)
+    for addr in displays:
+        allowed = {"X-Forwarded-For": addr}
+        assert client.head("/session", headers=allowed).status_code == 204
+        page = client.get("/", headers=allowed)
+        assert page.status_code == 200 and "set-cookie" not in page.headers
+        assert page.headers["cache-control"] == "no-store"
+        assert client.get("/assets/index-AbCd_9-x.js", headers=allowed).status_code == 200
+        with client.websocket_connect(SOCKET, headers={**allowed, "Origin": ORIGIN}):
+            pass
+        with pytest.raises(WebSocketDisconnect), client.websocket_connect(SOCKET, headers=allowed):
+            pass
+    assert not client.cookies
+    assert client.get("/activate").status_code == 404
+    assert client.post("/activate", headers={"Origin": ORIGIN}, data={"token": DISPLAY_TOKEN}).status_code == 404
+    client.cookies.set("panel_session", DISPLAY_TOKEN)
+    for forwarded in ([], ["192.168.1.4"], ["192.168.1.2, 192.168.1.4"], ["192.168.1.2", "192.168.1.3"]):
+        headers = [("X-Forwarded-For", ip) for ip in forwarded]
+        assert client.get("/", headers=headers).status_code == 403
+        assert client.head("/session", headers=headers).status_code == 401
+        assert client.get("/assets/index-AbCd_9-x.js", headers=headers).status_code == 403
+        with (
+            pytest.raises(WebSocketDisconnect),
+            client.websocket_connect(SOCKET, headers={"Origin": ORIGIN, "X-Forwarded-For": ", ".join(forwarded)}),
+        ):
+            pass
+    assert client.get("/version.json").status_code == 200

@@ -97,18 +97,20 @@ def _private_json(name: str, dist: Path) -> object:
         raise ConfigError(f"{name} must be readable JSON") from None
 
 
-def _display_identities(data: object) -> dict[str, DisplayIdentity]:
+def _display_identities(data: object, *, lan: bool = False) -> dict[str, DisplayIdentity]:
     if not isinstance(data, dict) or not data:
-        raise ConfigError("PANEL_DISPLAYS_FILE must map token digests to display IDs")
+        raise ConfigError("PANEL_DISPLAYS_FILE must map display credentials to display IDs")
     displays: dict[str, DisplayIdentity] = {}
     ids: set[str] = set()
-    for digest, display_id in data.items():
-        if not _DIGEST.fullmatch(digest) or not isinstance(display_id, str) or not _DISPLAY_ID.fullmatch(display_id):
+    for credential, display_id in data.items():
+        if not lan and not _DIGEST.fullmatch(credential):
+            raise ConfigError("invalid display digest or ID in PANEL_DISPLAYS_FILE")
+        if not isinstance(display_id, str) or not _DISPLAY_ID.fullmatch(display_id):
             raise ConfigError("invalid display digest or ID in PANEL_DISPLAYS_FILE")
         if display_id in ids:
             raise ConfigError("duplicate display ID in PANEL_DISPLAYS_FILE")
         ids.add(display_id)
-        displays[digest] = DisplayIdentity(display_id, "everyday")
+        displays[credential] = DisplayIdentity(display_id, "everyday")
     return displays
 
 
@@ -153,9 +155,14 @@ def _configured_gateway(dist: Path) -> Gateway:
     if "everyday" not in policy.profiles or policy.actions or policy.profiles["everyday"].actions:
         raise ConfigError("connected policy must have a read-only everyday profile")
 
+    mode = os.environ.get("PANEL_ADMISSION", "token")
+    if mode not in ("lan", "token"):
+        raise ConfigError("unknown PANEL_ADMISSION")
+    displays = _display_identities(_private_json("PANEL_DISPLAYS_FILE", dist), lan=mode == "lan")
     config = GatewayConfig(
         policy=policy,
-        displays=_display_identities(_private_json("PANEL_DISPLAYS_FILE", dist)),
+        displays=displays if mode == "token" else {},
+        lan_displays=displays if mode == "lan" else {},
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
@@ -209,6 +216,8 @@ def create_app() -> FastAPI:
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
 
     def recognized(request: Request) -> bool:
+        if config.lan_displays:
+            return config.via_ingress(request.headers.getlist("x-forwarded-for")) is not None
         token = request.cookies.get(SESSION_COOKIE, "")
         return len(token) == 43 and token_digest(token) in config.displays
 
@@ -221,18 +230,27 @@ def create_app() -> FastAPI:
         # Upgrade rejection hides close codes from browsers. Guide new displays
         # to activation before loading the client or starting a retry loop.
         if not recognized(request):
+            if config.lan_displays:
+                return Response(status_code=403, headers=_NO_STORE)
             return RedirectResponse("/activate", status_code=303, headers=_NO_STORE)
-        return _file_response(dist / "index.html", "text/html")
+        response = _file_response(dist / "index.html", "text/html")
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'"
+        return response
 
     @app.api_route("/version.json", methods=["GET", "HEAD"], include_in_schema=False)
     async def version() -> FileResponse:
         return _file_response(dist / "version.json", "application/json")
 
     @app.api_route("/assets/{name}", methods=["GET", "HEAD"], include_in_schema=False)
-    async def asset(name: str) -> FileResponse:
+    async def asset(name: str, request: Request) -> FileResponse:
+        if config.lan_displays and not recognized(request):
+            raise HTTPException(status_code=403, headers=_NO_STORE)
         if not _ASSET.fullmatch(name):
             raise HTTPException(status_code=404, headers=_NO_STORE)
-        return _file_response(assets / name, immutable=True)
+        response = _file_response(assets / name, immutable=True)
+        if config.lan_displays:
+            response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        return response
 
     @app.websocket("/ws")
     async def panel_socket(websocket: WebSocket) -> None:
@@ -242,6 +260,9 @@ def create_app() -> FastAPI:
     async def healthz() -> JSONResponse:
         status, body = gateway.health()
         return JSONResponse(body, status_code=status, headers=_NO_STORE)
+
+    if config.lan_displays:
+        return app
 
     @app.get("/activate")
     async def activation_form() -> HTMLResponse:

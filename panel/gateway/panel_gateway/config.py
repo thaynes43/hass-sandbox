@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from ipaddress import IPv4Address, IPv4Network
 from urllib.parse import urlsplit
 
 from panel_gateway.policy import Policy
@@ -77,6 +78,13 @@ class GatewayConfig:
     ha_url: str
     ha_token: Callable[[], str]
     limits: Limits = field(default_factory=Limits)
+    # Only for a private gateway whose sole ingress overwrites forwarding headers.
+    lan_displays: Mapping[str, DisplayIdentity] = field(default_factory=dict)
+
+    def via_ingress(self, forwarded: list[str]) -> DisplayIdentity | None:
+        if len(forwarded) != 1:
+            return None
+        return self.lan_displays.get(forwarded[0])
 
     def __post_init__(self) -> None:
         url = urlsplit(self.ha_url)
@@ -86,5 +94,16 @@ class GatewayConfig:
             raise ConfigError("ha_url must not carry credentials or parameters")
         if not self.allowed_origins or not all(_ORIGIN.match(o) for o in self.allowed_origins):
             raise ConfigError("allowed_origins must list exact origins")
-        if not self.displays or not all(_HEX64.match(d) for d in self.displays):
+        if self.lan_displays:
+            if self.displays or self.policy.actions:
+                raise ConfigError("LAN admission requires an exclusively read-only address map")
+            private = tuple(IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+            for address in self.lan_displays:
+                try:
+                    ip = IPv4Address(address)
+                except ValueError:
+                    raise ConfigError("expected a single private IPv4 address per display") from None
+                if str(ip) != address or not any(ip in network for network in private):
+                    raise ConfigError("expected a single private IPv4 address per display")
+        elif not self.displays or not all(_HEX64.match(d) for d in self.displays):
             raise ConfigError("displays must be keyed by session token digests")
