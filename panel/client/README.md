@@ -64,7 +64,9 @@ zone, which must match Home Assistant. The first clock update more than
 180 seconds after a heartbeat marks it stale. The detail shows the reported
 time. If the helper leads the display clock by up to five seconds, the
 reading says “Within 5s”. A larger lead or an invalid timestamp gives an
-unknown age.
+unknown age. When local clocks turn back, the same helper time can refer
+to two instants. Once both are possible, the age reads “Unknown” until
+both are overdue. It then reads “Stale” without guessing an elapsed time.
 
 **Home** is the Everyday layout: a wide area of nine places, a lane that keeps
 its place (Timers, Lunch, Schedule) and a free lane of four. Each of the
