@@ -1,0 +1,302 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { ACCESS_ORDER, accessView, type AccessStatus } from '../src/core/access-view.ts'
+import { attributeRows, describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
+
+// Read-only garage and locks detail (OP1167). Every key, label, kind and state below is made up.
+const NOW = new Date(2031, 4, 6, 9, 30).getTime()
+
+type Raw = { label: string; group: string; kind: string; state: string | null; attributes: Record<string, AttributeValue> }
+
+function raw(kind: string, state: string | null, attributes: Record<string, AttributeValue> = {}, group = 'locks', label = 'Sample'): Raw {
+  return { label, group, kind, state, attributes }
+}
+
+function entriesOf(model: Record<string, Raw>, group: string, cache?: EntryCache): readonly Entry[] {
+  const view = readView('home', model, cache)
+  assert.equal(view.skipped, 0)
+  return view.byGroup[group] ?? []
+}
+
+function one(kind: string, state: string | null, attributes: Record<string, AttributeValue> = {}) {
+  const view = accessView(entriesOf({ a01: raw(kind, state, attributes) }, 'locks'), NOW)
+  assert.equal(view.tiles.length, 1)
+  return view.tiles[0]
+}
+
+function statuses(view: ReturnType<typeof accessView>): Record<string, AccessStatus | null> {
+  return Object.fromEntries(view.tiles.map((tile) => [tile.entry.key, tile.status]))
+}
+
+test('a lock reads each explicit state as its own status and word', () => {
+  const expected: [state: string, status: AccessStatus, value: string, flag: string, tone: string][] = [
+    ['locked', 'locked', 'Locked', '', 'idle'],
+    ['unlocked', 'unlocked', 'Unlocked', 'warn', 'idle'],
+    ['jammed', 'jammed', 'Jammed', 'fail', 'idle'],
+    ['open', 'open', 'Open', 'warn', 'idle'],
+    ['locking', 'moving', 'Locking', 'warn', 'idle'],
+    ['unlocking', 'moving', 'Unlocking', 'warn', 'idle'],
+    ['opening', 'moving', 'Opening', 'warn', 'idle'],
+    ['unavailable', 'unavailable', 'Unavailable', '', 'na'],
+    ['unknown', 'unknown', 'Unknown', '', 'na'],
+  ]
+  for (const [state, status, value, flag, tone] of expected) {
+    const tile = one('lock', state)
+    assert.deepEqual([tile.status, tile.value, tile.flag, tile.tone], [status, value, flag, tone], state)
+    assert.deepEqual(tile.lines, ['Lock'], state)
+  }
+  // The words are all different, so no two statuses read alike.
+  assert.equal(new Set(expected.map(([, , value]) => value)).size, expected.length)
+})
+
+test('a cover and a door or lock sensor are read by kind, device class and state', () => {
+  const cases: [kind: string, state: string, cls: string | null, status: AccessStatus, value: string, what: string][] = [
+    ['cover', 'open', 'garage', 'open', 'Open', 'Garage door'],
+    ['cover', 'closed', 'garage', 'closed', 'Closed', 'Garage door'],
+    ['cover', 'opening', 'garage', 'moving', 'Opening', 'Garage door'],
+    ['cover', 'closing', null, 'moving', 'Closing', 'Cover'],
+    ['binary_sensor', 'on', 'door', 'open', 'Open', 'Door sensor'],
+    ['binary_sensor', 'off', 'door', 'closed', 'Closed', 'Door sensor'],
+    ['binary_sensor', 'on', 'garage_door', 'open', 'Open', 'Garage door sensor'],
+    ['binary_sensor', 'off', 'window', 'closed', 'Closed', 'Window sensor'],
+    ['binary_sensor', 'on', 'opening', 'open', 'Open', 'Opening sensor'],
+    ['binary_sensor', 'on', 'lock', 'unlocked', 'Unlocked', 'Lock sensor'],
+    ['binary_sensor', 'off', 'lock', 'locked', 'Locked', 'Lock sensor'],
+  ]
+  for (const [kind, state, cls, status, value, what] of cases) {
+    const tile = one(kind, state, cls === null ? {} : { device_class: cls })
+    assert.deepEqual([tile.status, tile.value, tile.lines[0]], [status, value, what], `${kind} ${state} ${cls}`)
+  }
+  // A cover's reported position stays with it.
+  assert.deepEqual(one('cover', 'open', { device_class: 'garage', current_position: 40 }).lines, ['Garage door', '40%'])
+})
+
+test('a missing, unread or unrecognized state is never locked or closed', () => {
+  for (const kind of ['lock', 'cover', 'binary_sensor']) {
+    const attributes = kind === 'binary_sensor' ? { device_class: 'door' } : {}
+    assert.equal(one(kind, null, attributes).status, 'unavailable', kind)
+    assert.equal(one(kind, null, attributes).value, 'Unavailable', kind)
+    assert.equal(one(kind, 'unavailable', attributes).status, 'unavailable', kind)
+    for (const state of ['unknown', '', '   ', 'stopped', 'LOCKED', 'Closed', 'off ', '0', 'constructor', '__proto__', 'toString']) {
+      const tile = one(kind, state, attributes)
+      assert.equal(tile.status, 'unknown', `${kind} ${JSON.stringify(state)}`)
+      assert.equal(tile.tone, 'na')
+      assert.equal(tile.flag, '')
+      assert.notEqual(tile.value.trim(), '')
+    }
+  }
+  // A state the contract does not name keeps its reported words and is counted unknown.
+  assert.equal(one('cover', 'stopped').value, 'Stopped')
+  assert.equal(one('lock', '  ').value, 'Unknown')
+  // Lock states do not carry over to a cover, nor on and off to a lock.
+  assert.equal(one('cover', 'locked').status, 'unknown')
+  assert.equal(one('cover', 'jammed').status, 'unknown')
+  assert.equal(one('lock', 'off').status, 'unknown')
+  assert.equal(one('lock', 'closed').status, 'unknown')
+})
+
+test('nothing is inferred from a key, label, group or position', () => {
+  const model = {
+    locked_closed: raw('lock', 'jammed', {}, 'locks', 'Locked and closed'),
+    garage_door: raw('sensor', 'closed', {}, 'locks', 'Garage door lock'),
+    front_lock: raw('binary_sensor', 'off', {}, 'locks', 'Front door lock'),
+    door_motion: raw('binary_sensor', 'off', { device_class: 'motion' }, 'locks', 'Door'),
+    lock_switch: raw('switch', 'off', {}, 'locks', 'Lock'),
+  }
+  const view = accessView(entriesOf(model, 'locks'), NOW)
+  assert.deepEqual(statuses(view), {
+    locked_closed: 'jammed', door_motion: null, front_lock: null, garage_door: null, lock_switch: null,
+  })
+  assert.deepEqual(view.counts.map(({ text }) => text), ['1 jammed'])
+  // The same readings give the same statuses in either group, under other keys and labels.
+  const moved = accessView(entriesOf({
+    z1: raw('lock', 'jammed', {}, 'garage', 'A'),
+    z2: raw('sensor', 'closed', {}, 'garage', 'B'),
+  }, 'garage'), NOW)
+  assert.deepEqual(statuses(moved), { z1: 'jammed', z2: null })
+})
+
+test('a mixed group counts every typed entry once, most urgent first, and claims no all-clear', () => {
+  const model = {
+    a01: raw('lock', 'locked', {}, 'locks', 'First'),
+    a02: raw('lock', 'jammed', {}, 'locks', 'Second'),
+    a03: raw('lock', 'unlocked', {}, 'locks', 'Third'),
+    a04: raw('lock', null, {}, 'locks', 'Fourth'),
+    a05: raw('lock', 'unknown', {}, 'locks', 'Fifth'),
+    a06: raw('lock', 'unlocking', {}, 'locks', 'Sixth'),
+    a07: raw('binary_sensor', 'on', { device_class: 'door' }, 'locks', 'Seventh'),
+    a08: raw('binary_sensor', 'off', { device_class: 'door' }, 'locks', 'Eighth'),
+    a09: raw('lock', 'locked', {}, 'locks', 'Ninth'),
+    a10: raw('input_text', '  2 of 5 made_up summary\nsecond line ', {}, 'locks', 'Summary'),
+    a11: raw('input_select', 'made_up_choice', {}, 'locks', 'Choice'),
+    a12: raw('binary_sensor', 'on', { device_class: 'problem' }, 'locks', 'Twelfth'),
+  }
+  const entries = entriesOf(model, 'locks')
+  const view = accessView(entries, NOW)
+  assert.deepEqual(view.counts.map(({ text, flag }) => [text, flag]), [
+    ['1 jammed', 'fail'],
+    ['1 unlocked', 'warn'],
+    ['1 open', 'warn'],
+    ['1 moving', 'warn'],
+    ['1 unavailable', 'quiet'],
+    ['1 unknown', 'quiet'],
+    ['2 locked', ''],
+    ['1 closed', ''],
+  ])
+  assert.deepEqual(view.counts.map(({ status }) => status), ACCESS_ORDER.map(([status]) => status))
+  const typed = view.tiles.filter((tile) => tile.status !== null)
+  assert.equal(view.counts.reduce((sum, { count }) => sum + count, 0), typed.length)
+  // Every entry is shown exactly once: typed tiles in the order they came, then the helpers.
+  assert.deepEqual(view.tiles.map((tile) => tile.entry.key), [
+    'a01', 'a02', 'a03', 'a04', 'a05', 'a06', 'a07', 'a08', 'a09', 'a10', 'a11', 'a12',
+  ])
+  // Reported helpers keep their own words, readings and attributes.
+  const [summary, choice, problem] = view.tiles.slice(9)
+  assert.deepEqual([summary.value, summary.note, summary.status], ['2 of 5 made_up summary\nsecond line', true, null])
+  assert.deepEqual([choice.value, choice.note, choice.flag], [describe(entries[10], NOW).value, false, ''])
+  assert.deepEqual([problem.value, problem.tone, problem.status], ['Problem', 'on', null])
+  for (const [index, tile] of view.tiles.entries()) {
+    assert.equal(tile.entry, entries[index])
+    assert.deepEqual(tile.rows, attributeRows(entries[index], NOW))
+  }
+  // No count or tile says more than the states reported.
+  const said = [...view.counts.map(({ text }) => text), ...view.tiles.flatMap((tile) => [tile.value, ...tile.lines])].join(' | ')
+  assert.doesNotMatch(said, /\b(all|secure|safe|ok|clear|none|no )\b/i)
+})
+
+test('a fully locked or closed group is counted, and one unread entry stays in the count', () => {
+  const locked = { a1: raw('lock', 'locked'), a2: raw('lock', 'locked'), a3: raw('binary_sensor', 'off', { device_class: 'door' }) }
+  assert.deepEqual(accessView(entriesOf(locked, 'locks'), NOW).counts.map(({ text }) => text), ['2 locked', '1 closed'])
+  for (const state of [null, 'unavailable', 'unknown', '']) {
+    const view = accessView(entriesOf({ ...locked, a2: raw('lock', state) }, 'locks'), NOW)
+    assert.deepEqual(
+      view.counts.map(({ text }) => text),
+      [state === null || state === 'unavailable' ? '1 unavailable' : '1 unknown', '1 locked', '1 closed'],
+      String(state),
+    )
+  }
+})
+
+test('mixed updates follow each reported state, with reversals and nothing held over', () => {
+  const cache: EntryCache = new WeakMap()
+  let model: Record<string, Raw> = {
+    g1: raw('cover', 'closed', { device_class: 'garage', current_position: 0 }, 'garage', 'North'),
+    g2: raw('cover', 'open', { device_class: 'garage' }, 'garage', 'South'),
+    g3: raw('binary_sensor', 'off', { device_class: 'garage_door' }, 'garage', 'Side'),
+    g4: raw('lock', 'locked', {}, 'garage', 'Entry'),
+    g5: raw('sensor', '12', { unit_of_measurement: 'made_up' }, 'garage', 'Count'),
+  }
+  const step = (changes: Record<string, Raw>, removed: string[] = []) => {
+    model = { ...model, ...changes }
+    for (const key of removed) delete model[key]
+    return accessView(entriesOf(model, 'garage', cache), NOW)
+  }
+  const texts = (view: ReturnType<typeof accessView>) => view.counts.map(({ text }) => text)
+  const order = ['g1', 'g2', 'g3', 'g4', 'g5']
+
+  let view = step({})
+  assert.deepEqual(texts(view), ['1 open', '1 locked', '2 closed'])
+  assert.deepEqual(view.tiles.map((tile) => tile.entry.key), order)
+
+  // One door starts to open while another starts to close.
+  view = step({
+    g1: raw('cover', 'opening', { device_class: 'garage', current_position: 10 }, 'garage', 'North'),
+    g2: raw('cover', 'closing', { device_class: 'garage' }, 'garage', 'South'),
+  })
+  assert.deepEqual(texts(view), ['2 moving', '1 locked', '1 closed'])
+  assert.deepEqual(view.tiles.slice(0, 2).map((tile) => [tile.value, tile.flag]), [['Opening', 'warn'], ['Closing', 'warn']])
+  assert.deepEqual(view.tiles[0].lines, ['Garage door', '10%'])
+
+  // The closing door reverses, and the lock jams in the same update.
+  view = step({
+    g2: raw('cover', 'opening', { device_class: 'garage' }, 'garage', 'South'),
+    g4: raw('lock', 'jammed', {}, 'garage', 'Entry'),
+  })
+  assert.deepEqual(texts(view), ['1 jammed', '2 moving', '1 closed'])
+  assert.deepEqual([view.tiles[1].value, view.tiles[3].value, view.tiles[3].flag], ['Opening', 'Jammed', 'fail'])
+
+  // The reversed door ends open, the first is lost, the sensor trips and the lock recovers.
+  view = step({
+    g1: raw('cover', 'unavailable', { device_class: 'garage' }, 'garage', 'North'),
+    g2: raw('cover', 'open', { device_class: 'garage' }, 'garage', 'South'),
+    g3: raw('binary_sensor', 'on', { device_class: 'garage_door' }, 'garage', 'Side'),
+    g4: raw('lock', 'locked', {}, 'garage', 'Entry'),
+  })
+  assert.deepEqual(texts(view), ['2 open', '1 unavailable', '1 locked'])
+  assert.deepEqual(view.tiles[0].lines, ['Garage door'])
+  assert.deepEqual(view.tiles.map((tile) => tile.entry.key), order)
+
+  // A state that is not sent, an entry that is removed and a helper that changes.
+  view = step({
+    g2: raw('cover', null, { device_class: 'garage' }, 'garage', 'South'),
+    g5: raw('sensor', '13', { unit_of_measurement: 'made_up' }, 'garage', 'Count'),
+  }, ['g3'])
+  assert.deepEqual(texts(view), ['2 unavailable', '1 locked'])
+  assert.deepEqual(view.tiles.map((tile) => [tile.entry.key, tile.value]), [
+    ['g1', 'Unavailable'], ['g2', 'Unavailable'], ['g4', 'Locked'], ['g5', '13 made_up'],
+  ])
+
+  // Everything typed goes away: no count is left behind.
+  view = step({}, ['g1', 'g2', 'g4'])
+  assert.deepEqual(view.counts, [])
+  assert.deepEqual(view.tiles.map((tile) => tile.entry.key), ['g5'])
+  assert.deepEqual(accessView(entriesOf({}, 'garage', cache), NOW), { tiles: [], counts: [] })
+})
+
+test('a sensor-only group has no counts and reads each entry under its own heading', () => {
+  const model = {
+    s1: raw('sensor', '21.5', { unit_of_measurement: '°C', device_class: 'temperature' }, 'garage', 'One'),
+    s2: raw('sensor', '', {}, 'garage', 'Two'),
+    s3: raw('sensor', '   ', { unit_of_measurement: 'made_up' }, 'garage', 'Three'),
+    s4: raw('sensor', null, {}, 'garage', 'Four'),
+    s5: raw('sensor', 'unknown', {}, 'garage', 'Five'),
+    s6: raw('sensor', 'made_up_state', {}, 'garage', 'Six'),
+    s7: raw('input_text', '', {}, 'garage', 'Seven'),
+    s8: raw('input_text', 'unavailable', {}, 'garage', 'Eight'),
+  }
+  const entries = entriesOf(model, 'garage')
+  const view = accessView(entries, NOW)
+  assert.deepEqual(view.counts, [])
+  assert.deepEqual(view.tiles.map((tile) => [tile.entry.label, tile.value, tile.tone, tile.note]), [
+    ['One', '21.5°C', 'idle', false],
+    ['Two', 'Nothing reported', 'na', false],
+    ['Three', 'Nothing reported', 'na', false],
+    ['Four', 'Unavailable', 'na', false],
+    ['Five', 'Unknown', 'na', false],
+    ['Six', 'Made up state', 'on', false],
+    ['Seven', 'Nothing reported', 'na', false],
+    ['Eight', 'Unavailable', 'na', false],
+  ])
+  for (const [index, tile] of view.tiles.entries()) {
+    const reading = describe(entries[index], NOW)
+    assert.deepEqual([tile.status, tile.flag], [null, ''])
+    if (reading.value.trim() !== '') assert.deepEqual([tile.value, tile.tone], [reading.value, reading.tone])
+    assert.deepEqual(tile.rows, attributeRows(entries[index], NOW))
+  }
+  assert.deepEqual(view.tiles[0].rows, [['Unit', '°C'], ['Type', 'Temperature']])
+})
+
+test('the reading is a pure function of the entries: no clock, input order kept, input unchanged', () => {
+  const entries = entriesOf({ a1: raw('lock', 'unlocked'), a2: raw('sensor', '4'), a3: raw('cover', 'closing') }, 'locks')
+  const before = JSON.stringify(entries)
+  const first = accessView(entries, NOW)
+  assert.deepEqual(accessView(entries, NOW + 86_400_000), first)
+  assert.deepEqual(first.tiles.map((tile) => tile.entry.key), ['a1', 'a3', 'a2'])
+  assert.equal(JSON.stringify(entries), before)
+})
+
+test('the component is read-only and marks its root, summary and every item', () => {
+  const source = readFileSync(new URL('../src/views/AccessDetail.svelte', import.meta.url), 'utf8')
+  const view = readFileSync(new URL('../src/core/access-view.ts', import.meta.url), 'utf8')
+  assert.match(source, /data-testid="access-detail"/)
+  assert.match(source, /data-testid="detail-\{tile\.entry\.key\}"/)
+  assert.match(source, /<h2>\{tile\.entry\.label\}<\/h2>/)
+  assert.match(source, /entries: readonly Entry\[\]; now: number; group: 'garage' \| 'locks'/)
+  // No control, link, picture, handler, inline style or scoped stylesheet.
+  assert.doesNotMatch(source, /<(?:button|a|input|select|textarea|form|img|video|iframe|canvas|style)\b|\son[a-z]+=|\bstyle[=:]|callService|runtime\.ts/i)
+  // No timer, countdown, network or stored state in either file.
+  for (const text of [source, view]) {
+    assert.doesNotMatch(text, /setInterval|setTimeout|requestAnimationFrame|fetch\(|WebSocket|XMLHttpRequest|localStorage|Date\.now|new Date/)
+  }
+})
