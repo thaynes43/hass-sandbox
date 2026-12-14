@@ -10,13 +10,31 @@ ZONE = ZoneInfo("America/New_York")
 def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
-    home[:] = [item for item in home if item["group"] not in {"lunch", "schedule", "calendar", "health"}]
+    replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown"}
+    home[:] = [item for item in home if item["group"] not in replaced]
 
     def add(key, entity, group, state, attrs, fields=()):
         records[entity] = {"s": state, "a": attrs}
         home.append({
             "entity": entity, "id": key, "label": key.title(), "group": group, "attributes": list(fields),
         })
+
+    add("outside", "weather.test_outside", "weather", "cloudy", {"temperature": 53}, ("temperature",))
+    add("bulletin", "sensor.test_notices", "notifications", "3", {
+        "active_index": 0,
+        "notifications": [
+            {"text": "Recycling day", "icon": "NeverShow"},
+            {"text": "NeverShow", "hidden": True},
+            {"text": "Pool reopening"}, {"text": "Delivery expected"},
+        ],
+    })
+    add("next", "sensor.test_countdown", "countdown", "1", {
+        "active_countdown": {"title": "Day trip", "countdown_text": "2D"},
+    })
+    for n, name in enumerate(("Bread", "Pasta", "Tea"), 1):
+        add(f"cook_{n}", f"timer.kitchen_timer_{n}", "timers", "idle", {"remaining": "0:05:00"}, ("remaining",))
+        add(f"title_{n}", f"input_text.kitchen_timer_{n}_name", "timers", name, {})
+        add(f"alarm_{n}", f"input_boolean.kitchen_timer_{n}_ringing", "timers", "off", {})
 
     dates = [today + timedelta(days=i) for i in range(7)]
     menus = [
@@ -64,3 +82,11 @@ def calendar_events(path):
         {"summary": "Late evening", "start": {"dateTime": late.astimezone(ZoneInfo("UTC")).isoformat()},
          "end": {"dateTime": (late + timedelta(hours=1)).isoformat()}},
     ]
+
+def forecast_event():
+    first = datetime.now(ZONE).date()
+    return {"type": "daily", "forecast": [
+        {"datetime": (first + timedelta(days=n)).isoformat(), "condition": "snowy" if n else "cloudy",
+         "temperature": 60 + n, "templow": 42, "precipitation_probability": 43, "wind": "NeverShow"}
+        for n in range(7)
+    ]}

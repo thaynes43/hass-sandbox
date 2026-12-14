@@ -20,7 +20,11 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from panel.runtime.serve import create_app
-from panel.runtime.tests.week_fixture import calendar_events, install_week
+from panel.runtime.tests.week_fixture import (
+    calendar_events,
+    forecast_event,
+    install_week,
+)
 
 LAN_DISPLAY = b"10.254.123.10"
 LAN_UNLISTED = b"10.254.123.11"
@@ -94,6 +98,7 @@ async def main() -> None:
         if outage:
             await ws.close(code=1012)
             return
+        daily = set()
         clients.add(ws)
         try:
             await send({"type": "auth_required"})
@@ -109,6 +114,13 @@ async def main() -> None:
                 mid = msg["id"]
                 if kind == "ping":
                     await send({"type": "pong", "id": mid})
+                    continue
+                if week and kind == "weather/subscribe_forecast":
+                    assert msg["entity_id"] == weather and msg["forecast_type"] == "daily"
+                    assert not daily
+                    daily.add(mid)
+                    await send({"type": "result", "id": mid, "success": True})
+                    await send({"type": "event", "id": mid, "event": forecast_event()})
                     continue
                 if kind.startswith("subscribe_"):
                     ids = msg.get("entity_ids")
@@ -127,7 +139,10 @@ async def main() -> None:
                     seen.add(matching[0])
                     active[(ws, mid)] = ids
                 elif kind == "unsubscribe_events":
-                    del active[(ws, msg["subscription"])]
+                    if msg["subscription"] in daily:
+                        daily.remove(msg["subscription"])
+                    else:
+                        del active[(ws, msg["subscription"])]
                     await send({"type": "result", "id": mid, "success": True})
                 else:
                     commands.append(kind)
@@ -338,18 +353,28 @@ async def main() -> None:
                         for ws in list(clients):
                             await ws.close(code=1012)
                     if cmd in ("delta", "week"):
-                        if cmd == "week":
+                        if cmd == "week" and args[0] == "rotate":
+                            key = "sensor.test_notices"
+                            records[key]["a"]["active_index"] = 3
+                            change = {"a": {"active_index": 3}}
+                        elif cmd == "week":
                             assert week
                             key, value = {
                                 "ok": ("sensor.test_menu", "ok"),
                                 "hide": ("input_text.test_selection", "[]"),
                                 "summer": ("binary_sensor.test_season", "off"),
+                                "pause": ("timer.kitchen_timer_1", "paused"),
+                                "run": ("timer.kitchen_timer_2", "active"),
+                                "ring": ("input_boolean.kitchen_timer_3_ringing", "on"),
+                                "clear": ("sensor.test_notices", "unavailable"),
                                 "lost": ("input_datetime.test_beat", "unavailable"),
                             }[args[0]]
                         else:
                             key = weather
                             value = args[0] if args else "73"
-                        records[key]["s"] = value
+                        if cmd != "week" or args[0] != "rotate":
+                            records[key]["s"] = value
+                            change = {"s": value}
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
                                 await ws.send(
@@ -357,7 +382,7 @@ async def main() -> None:
                                         {
                                             "type": "event",
                                             "id": mid,
-                                            "event": {"c": {key: {"+": {"s": value}}}},
+                                            "event": {"c": {key: {"+": change}}},
                                         }
                                     )
                                 )
