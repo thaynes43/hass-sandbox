@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { GLANCE_MS } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
@@ -103,7 +104,7 @@ session.state.subscribe((state) => {
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied && detail.get() !== null) detail.set(null)
   const cadence = next.entries.some(isCountingDown) ? 1000
-    : next.byGroup.movies?.some(entry => entry.movieRows?.length) ? 15_000 : 60_000
+    : next.byGroup.movies?.some(entry => entry.movieRows?.length) ? GLANCE_MS : 60_000
   if (cadence !== step) {
     step = cadence
     if (clockTimer !== null) tick()
