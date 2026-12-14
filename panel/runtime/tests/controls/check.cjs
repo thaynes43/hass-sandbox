@@ -58,7 +58,7 @@ async function run() {
 
     // Gateway deadlines use fake time. Browser timers must not compete with them on busy runners.
     await page.clock.install({ time: new Date('2031-01-01T00:00:00Z') })
-    await page.clock.pauseAt(new Date('2031-01-01T00:00:05Z'))
+    await page.clock.pauseAt(new Date('2031-01-01T00:01:00Z'))
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
     await exchange()
