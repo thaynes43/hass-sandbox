@@ -369,6 +369,124 @@ export function describe(entry: Entry, now: number): Reading {
   }
 }
 
+/** One part of a room's header status: what a typed set of its entries reports, in a few words. */
+export interface GlanceItem {
+  id: 'lights' | 'illuminance' | 'covers' | 'media'
+  text: string
+  tone: Tone
+}
+
+const GLANCE_TEXT = 32
+const GLANCE_UNIT = 12
+/** Media states that say outright the player is not playing. Any other state but playing is unknown. */
+const NOT_PLAYING = new Set(['off', 'idle', 'paused', 'standby', 'on', 'buffering'])
+
+/** Text on one line and no longer than the header can carry, ending in an ellipsis when cut. */
+function brief(value: AttributeValue | undefined, max = GLANCE_TEXT): string {
+  if (typeof value !== 'string') return ''
+  const text = value.replace(/[\p{Cc}\s]+/gu, ' ').trim()
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
+}
+
+function unknownPart(count: number): string | false {
+  return count > 0 && `${count} unknown`
+}
+
+function range(values: readonly number[]): string {
+  const low = trim(Math.min(...values))
+  const high = trim(Math.max(...values))
+  return low === high ? low : `${low}–${high}`
+}
+
+/**
+ * A room's status for its header, from the entries the room already lists.
+ * Each part reads one typed set of entries: lights, sensors typed as
+ * illuminance, covers and media players, always in that order. An entry is
+ * picked by its kind and device class and counted by its explicit state, never
+ * by its key, label, group or position. A state that is missing, unavailable or
+ * not one of the states named here is counted as unknown and said so, never as
+ * off, closed or silent. A room with none of these entries has no parts, and
+ * nothing here says whether a value is current: the header notice does.
+ */
+export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
+  const items: GlanceItem[] = []
+  const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`)
+
+  const lights = entries.filter((entry) => entry.kind === 'light')
+  if (lights.length > 0) {
+    const on = lights.filter((entry) => entry.state === 'on').length
+    const unknown = lights.length - on - lights.filter((entry) => entry.state === 'off').length
+    const noun = plural(lights.length, 'light')
+    items.push({
+      id: 'lights',
+      text: unknown === lights.length ? `${unknown} ${noun} unknown` : [`${on} of ${lights.length} ${noun} on`, unknownPart(unknown)].filter(Boolean).join(', '),
+      tone: on > 0 ? 'on' : unknown > 0 ? 'na' : 'idle',
+    })
+  }
+
+  const meters = entries.filter((entry) => entry.kind === 'sensor' && entry.attributes.device_class === 'illuminance')
+  if (meters.length > 0) {
+    const values: number[] = []
+    const units = new Set<string>()
+    for (const { state, attributes } of meters) {
+      const value = numeric(state ?? undefined)
+      if (value === null || value < 0) continue
+      values.push(value)
+      units.add(brief(attributes.unit_of_measurement, GLANCE_UNIT))
+    }
+    const unknown = meters.length - values.length
+    // Readings in different units are counted, not put on one scale.
+    const reading = values.length === 0 ? 'unknown' : units.size > 1 ? `${values.length} readings` : withUnit(range(values), [...units][0])
+    items.push({
+      id: 'illuminance',
+      text: [`Illuminance ${reading}`, values.length > 0 && unknownPart(unknown)].filter(Boolean).join(', '),
+      tone: values.length === 0 ? 'na' : 'idle',
+    })
+  }
+
+  const covers = entries.filter((entry) => entry.kind === 'cover')
+  if (covers.length > 0) {
+    const open = covers.filter((entry) => entry.state === 'open')
+    const moving = covers.filter((entry) => entry.state === 'opening' || entry.state === 'closing').length
+    const unknown = covers.length - open.length - moving - covers.filter((entry) => entry.state === 'closed').length
+    const noun = plural(covers.length, 'cover')
+    // A position is given only when every open cover sent one between 0 and 100.
+    const positions = open.map((entry) => numeric(entry.attributes.current_position)).filter((at): at is number => at !== null && at >= 0 && at <= 100)
+    const at = open.length > 0 && positions.length === open.length ? ` at ${range(positions.map(Math.round))}%` : ''
+    items.push({
+      id: 'covers',
+      text:
+        unknown === covers.length
+          ? `${unknown} ${noun} unknown`
+          : [`${open.length} of ${covers.length} ${noun} open${at}`, moving > 0 && `${moving} moving`, unknownPart(unknown)].filter(Boolean).join(', '),
+      tone: open.length + moving > 0 ? 'on' : unknown > 0 ? 'na' : 'idle',
+    })
+  }
+
+  const players = entries.filter((entry) => entry.kind === 'media_player')
+  const playing = players.filter((entry) => entry.state === 'playing')
+  const silent = players.filter((entry) => entry.state !== null && NOT_PLAYING.has(entry.state)).length
+  const unheard = players.length - playing.length - silent
+  // A room where every player says it is not playing has no media part: the header makes no claim of silence.
+  if (playing.length > 0 || unheard > 0) {
+    const title = playing.length === 1 ? brief(playing[0].attributes.media_title) : ''
+    const what =
+      playing.length === 0
+        ? null
+        : playing.length > 1
+          ? `${playing.length} playing`
+          : title !== ''
+            ? `Playing ${title}`
+            : `Playing on ${brief(playing[0].label)}`
+    items.push({
+      id: 'media',
+      text: what === null ? `Media ${unheard} unknown` : [what, unknownPart(unheard)].filter(Boolean).join(', '),
+      tone: playing.length > 0 ? 'on' : 'na',
+    })
+  }
+  return items
+}
+
 /** Every attribute the gateway sent for the entry, named and formatted for reading. */
 export function attributeRows(entry: Entry, now: number): [name: string, value: string][] {
   const rows: [string, string][] = []

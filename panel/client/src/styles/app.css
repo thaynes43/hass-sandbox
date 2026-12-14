@@ -585,6 +585,21 @@ main > * {
   letter-spacing: -1px;
 }
 
+/* The status takes what the title leaves, up to a share of the line, and ends in an ellipsis. */
+.roomhead > .glance {
+  flex: 0 1 auto;
+  max-width: 56%;
+  font: var(--body);
+}
+
+.glance > [data-tone='on'] {
+  color: var(--primary);
+}
+
+.glance > [data-tone='na'] {
+  font-style: italic;
+}
+
 .banks,
 .sheets {
   display: grid;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { hrefFor } from '../core/router.ts'
   import { showsReadings } from '../core/status.ts'
-  import { ROOM_GROUPS } from '../core/view-model.ts'
+  import { ROOM_GROUPS, roomGlance } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
@@ -30,6 +30,8 @@
     }
     return filled
   })
+  // What this room's own entries report, in a few words. It is empty when they report none of it.
+  const glance = $derived(roomGlance($view.entries))
 </script>
 
 <section class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} aria-label={$route.label}>
@@ -41,6 +43,11 @@
     <div class="line roomhead">
       <a class="chip" href={hrefFor('home')} data-testid="back"><Icon name="back" />Back</a>
       <h1 class="grow ell">{$route.label}</h1>
+      {#if glance.length > 0}
+        <span class="glance ell muted" data-testid="room-status">
+          {#each glance as item, index (item.id)}{index > 0 ? ' · ' : ''}<span data-glance={item.id} data-tone={item.tone}>{item.text}</span>{/each}
+        </span>
+      {/if}
       <span class="muted" data-testid="room-count">
         {$view.entries.length === 1 ? '1 item' : `${$view.entries.length} items`}
       </span>

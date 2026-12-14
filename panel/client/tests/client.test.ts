@@ -791,7 +791,7 @@ test('the room header status is bounded: long and odd text is cut, and what is u
   assert.deepEqual(items.map((item) => item.id), ['illuminance', 'media'])
   for (const item of items) {
     assert.ok(item.text.length <= 64, item.text)
-    assert.doesNotMatch(item.text, /[\u0000-\u001f]|\s{2}/, item.text)
+    assert.doesNotMatch(item.text, /\p{Cc}|\s{2}/u, item.text)
   }
   assert.match(items[1].text, /^Playing Very long made-up title .*…, 1 unknown$/)
   assert.match(items[0].text, /^Illuminance 5 x+…$/)
