@@ -1,0 +1,311 @@
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from panel_gateway.countdown_rows import MAX_ROWS, countdown_rows
+
+
+def _entry(n: int, **extra: Any) -> dict[str, Any]:
+    """A countdown as `CountdownApp._serialize_countdown` publishes it (synthetic)."""
+    entry: dict[str, Any] = {
+        "id": f"id-{n:04d}",
+        "title": f"Event {n}",
+        "subtitle": "Synthetic subtitle",
+        "target_datetime": "2026-12-25T07:30",
+        "image_prompt": "a synthetic prompt",
+        "image_filename": f"countdown_{n}.png",
+        "text_style": {"font_size": 50, "color": "#ffd24a"},
+        "hidden": False,
+        "countdown_text": "10D 2H 5M",
+        "image_url": f"/local/countdown-app/countdown_{n}.png",
+        "image_version": 1765700000,
+    }
+    entry.update(extra)
+    return entry
+
+
+def _attrs(
+    entries: list[dict[str, Any]], active: dict[str, Any] | None
+) -> dict[str, Any]:
+    return {
+        "active_countdown": dict(active) if active is not None else {},
+        "countdowns": entries,
+        "visible_count": len(entries),
+        "active_index": 0,
+        "rotation_interval_s": 15,
+        "friendly_name": "Countdown Status",
+    }
+
+
+def test_rows_have_exact_shape_order_and_active_flag() -> None:
+    entries = [
+        _entry(1, title="  Winter break  ", countdown_text="3D 4H 5M"),
+        _entry(
+            2,
+            title="Bake sale",
+            countdown_text="NOW",
+            target_datetime="2026-12-14T09:00",
+        ),
+        _entry(
+            3,
+            title="Recital",
+            countdown_text="40D 0H 1M",
+            target_datetime="2027-01-23T18:15:00",
+        ),
+    ]
+    rows = countdown_rows(_attrs(entries, entries[1]))
+    assert rows == [
+        {
+            "title": "Winter break",
+            "text": "3D 4H 5M",
+            "target": "2026-12-25T07:30",
+            "active": False,
+        },
+        {
+            "title": "Bake sale",
+            "text": "NOW",
+            "target": "2026-12-14T09:00",
+            "active": True,
+        },
+        {
+            "title": "Recital",
+            "text": "40D 0H 1M",
+            "target": "2027-01-23T18:15",
+            "active": False,
+        },
+    ]
+    for row in rows:
+        assert set(row) == {"title", "text", "target", "active"}
+        assert type(row["active"]) is bool
+
+
+def test_active_follows_active_countdown_not_raw_active_index() -> None:
+    entries = [_entry(1), _entry(2, hidden=True), _entry(3), _entry(4)]
+    attrs = _attrs(entries, entries[3])
+    # The publisher's raw active_index counts visible rows modulo and keeps
+    # incrementing, so it never indexes `countdowns` directly.
+    attrs["active_index"] = 1
+    rows = countdown_rows(attrs)
+    assert [row["title"] for row in rows] == ["Event 1", "Event 3", "Event 4"]
+    assert [row["active"] for row in rows] == [False, False, True]
+
+
+def test_no_active_when_active_countdown_is_empty_or_unmatched() -> None:
+    entries = [_entry(1), _entry(2)]
+    assert [r["active"] for r in countdown_rows(_attrs(entries, None))] == [
+        False,
+        False,
+    ]
+    missing = _attrs(entries, None)
+    del missing["active_countdown"]
+    assert [r["active"] for r in countdown_rows(missing)] == [False, False]
+    stranger = _entry(9)
+    assert [r["active"] for r in countdown_rows(_attrs(entries, stranger))] == [
+        False,
+        False,
+    ]
+    assert [
+        r["active"] for r in countdown_rows(_attrs(entries, _entry(1) | {"id": 7}))
+    ] == [False, False]
+
+
+def test_active_pointing_at_hidden_or_expired_entry_is_not_shown() -> None:
+    hidden = _entry(1, hidden=True)
+    expired = _entry(2, countdown_text="")
+    entries = [hidden, expired, _entry(3)]
+    for active in (hidden, expired):
+        rows = countdown_rows(_attrs(entries, active))
+        assert rows == [
+            {
+                "title": "Event 3",
+                "text": "10D 2H 5M",
+                "target": "2026-12-25T07:30",
+                "active": False,
+            }
+        ]
+
+
+def test_duplicate_ids_mark_only_the_exact_published_entry() -> None:
+    first = _entry(1, id="dup", title="First")
+    second = _entry(2, id="dup", title="Second")
+    rows = countdown_rows(_attrs([first, second], second))
+    assert [r["active"] for r in rows] == [False, True]
+    # Ambiguous id with no exact copy: mark nothing rather than guess.
+    rows = countdown_rows(
+        _attrs([first, second], second | {"countdown_text": "1D 0H 0M"})
+    )
+    assert [r["active"] for r in rows] == [False, False]
+
+
+def test_active_without_id_matches_only_an_identical_entry() -> None:
+    entry = _entry(1)
+    del entry["id"]
+    assert [r["active"] for r in countdown_rows(_attrs([entry], entry))] == [True]
+    assert [
+        r["active"] for r in countdown_rows(_attrs([entry], entry | {"title": "X"}))
+    ] == [False]
+
+
+def test_hidden_expired_and_private_entries_are_dropped() -> None:
+    entries = [
+        _entry(1, hidden=True),
+        _entry(2, hidden="yes"),
+        _entry(3, countdown_text=""),
+        _entry(4, private=True),
+        _entry(5, private="1"),
+        _entry(6, private=False),
+        _entry(7, hidden=False),
+        _entry(8, countdown_text=None),
+    ]
+    del entries[7]["countdown_text"]
+    rows = countdown_rows(_attrs(entries, None))
+    assert [row["title"] for row in rows] == ["Event 6", "Event 7"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"title": "<b>Party</b>"},
+        {"title": "See https://example.test"},
+        {"title": "Party &amp; cake"},
+        {"title": "Read /media/countdown-app/x.png"},
+        {"title": "example.com launch"},
+        {"title": "line\nbreak"},
+        {"title": "   "},
+        {"title": ""},
+        {"title": None},
+        {"title": 42},
+        {"title": "x" * 2000},
+        {"countdown_text": "<i>NOW</i>"},
+        {"countdown_text": "x" * 41},
+        {"countdown_text": 5},
+        {"target_datetime": "not a date"},
+        {"target_datetime": 20261225},
+        {"target_datetime": "2026-12-25T07:30" + " " * 100},
+    ],
+)
+def test_malformed_or_unsafe_entries_are_dropped(bad: dict[str, Any]) -> None:
+    entries = [_entry(1, **bad), _entry(2)]
+    rows = countdown_rows(_attrs(entries, entries[0]))
+    assert rows == [
+        {
+            "title": "Event 2",
+            "text": "10D 2H 5M",
+            "target": "2026-12-25T07:30",
+            "active": False,
+        }
+    ]
+
+
+def test_non_mapping_entries_are_dropped() -> None:
+    attrs = _attrs([_entry(1)], None)
+    attrs["countdowns"] = ["Event", None, 3, ["x"], _entry(2)]
+    assert [row["title"] for row in countdown_rows(attrs)] == ["Event 2"]
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {},
+        {"countdowns": None},
+        {"countdowns": "unavailable"},
+        {"countdowns": {"0": {"title": "Event"}}},
+        {"countdowns": []},
+        {"countdowns": [{}] * 1025},
+    ],
+)
+def test_unavailable_or_malformed_attributes_yield_no_rows(
+    attrs: dict[str, Any],
+) -> None:
+    assert countdown_rows(attrs) == []
+
+
+def test_missing_target_is_empty_string() -> None:
+    entry = _entry(1)
+    del entry["target_datetime"]
+    other = _entry(2, target_datetime="")
+    other_none = _entry(3, target_datetime=None)
+    rows = countdown_rows(_attrs([entry, other, other_none], None))
+    assert [row["target"] for row in rows] == ["", "", ""]
+
+
+def test_target_is_new_york_wall_time_not_utc() -> None:
+    entries = [
+        _entry(1, target_datetime="2026-12-25T12:00:00+00:00"),
+        _entry(2, target_datetime="2026-07-04T21:30:00Z"),
+        _entry(3, target_datetime="2026-12-25"),
+        _entry(4, target_datetime="2026-12-25T07:30:45.123456"),
+    ]
+    rows = countdown_rows(_attrs(entries, None))
+    assert [row["target"] for row in rows] == [
+        "2026-12-25T07:00",
+        "2026-07-04T17:30",
+        "2026-12-25T00:00",
+        "2026-12-25T07:30",
+    ]
+
+
+def test_title_is_capped_at_80_utf16_units_without_splitting_pairs() -> None:
+    rows = countdown_rows(_attrs([_entry(1, title="a" * 100)], None))
+    assert rows[0]["title"] == "a" * 80
+    # 79 ASCII units then an astral emoji (2 UTF-16 units) must not be split.
+    rows = countdown_rows(
+        _attrs([_entry(1, title="b" * 79 + "\U0001f389" + "c")], None)
+    )
+    assert rows[0]["title"] == "b" * 79
+    rows = countdown_rows(
+        _attrs([_entry(1, title="b" * 78 + "\U0001f389" + "c")], None)
+    )
+    assert rows[0]["title"] == "b" * 78 + "\U0001f389"
+    rows = countdown_rows(_attrs([_entry(1, title="  " + "d" * 79 + "  e")], None))
+    assert rows[0]["title"] == "d" * 79
+
+
+def test_output_carries_no_metadata_paths_prompts_or_ids() -> None:
+    rows = countdown_rows(_attrs([_entry(1)], _entry(1)))
+    flat = repr(rows)
+    for leaked in (
+        "id-0001",
+        "prompt",
+        "/local",
+        ".png",
+        "subtitle",
+        "ffd24a",
+        "1765700000",
+    ):
+        assert leaked not in flat
+
+
+def test_rows_are_bounded_and_keep_the_active_entry() -> None:
+    assert MAX_ROWS == 32
+    entries = [_entry(n) for n in range(40)]
+    rows = countdown_rows(_attrs(entries, None))
+    assert [row["title"] for row in rows] == [f"Event {n}" for n in range(32)]
+
+    rows = countdown_rows(_attrs(entries, entries[37]))
+    assert len(rows) == 32
+    assert [row["title"] for row in rows] == [f"Event {n}" for n in range(31)] + [
+        "Event 37"
+    ]
+    assert [row["active"] for row in rows] == [False] * 31 + [True]
+
+    rows = countdown_rows(_attrs(entries, entries[5]))
+    assert len(rows) == 32 and rows[5]["active"] is True
+
+
+def test_bound_counts_only_visible_entries() -> None:
+    entries = [_entry(n, hidden=True) for n in range(10)] + [
+        _entry(n) for n in range(10, 42)
+    ]
+    rows = countdown_rows(_attrs(entries, None))
+    assert [row["title"] for row in rows] == [f"Event {n}" for n in range(10, 42)]
+
+
+def test_input_is_not_mutated() -> None:
+    entries = [_entry(1), _entry(2, hidden=True)]
+    attrs = _attrs(entries, entries[0])
+    snapshot = repr(attrs)
+    countdown_rows(attrs)
+    assert repr(attrs) == snapshot
