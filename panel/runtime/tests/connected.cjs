@@ -205,14 +205,15 @@ async function checkLan({ origin, groups, slugs, ctx, page, id, home, audit, sen
       assert.equal(await detailRows.count(), entries.length)
       await back.tap()
 
-      const [j, value] = entries[0]
-      const entry = room.getByTestId(`entry-row_${n}_${j}`)
-      await entry.getByText(value, { exact: true }).waitFor()
-      await entry.tap()
-      await detailReading(j, value)
-      assert.equal(await detailRows.count(), 1)
-      await back.tap()
-      await entry.waitFor()
+      for (const [j, value] of entries) {
+        const entry = room.getByTestId(`entry-row_${n}_${j}`)
+        await entry.getByText(value, { exact: true }).waitFor()
+        await entry.tap()
+        await detailReading(j, value)
+        assert.equal(await detailRows.count(), 1)
+        await back.tap()
+        await entry.waitFor()
+      }
     }
     await back.tap()
     await home()
