@@ -96,7 +96,7 @@ class CalendarLimits:
     max_age: float = 900.0  # never serve a reading older than this
     max_response_bytes: int = 256 * 1024
     max_events_parsed: int = 500
-    max_entries_per_source: int = 12  # including the overflow entry
+    max_entries_per_source: int = 64  # including the overflow entry
     max_sources: int = 8
 
 
@@ -565,12 +565,14 @@ class CalendarFeed:
                 or not self._usable(entity)
             ):
                 continue
-            for key, label in source.features:
-                if key not in home or key not in model:
-                    continue
-                del model[key]
-                taken = {**self._policy.features, **model}
-                model.update(
-                    project_source(key, label, reading.events, now, self.limits.max_entries_per_source, taken)
-                )
+            # Aliases authorize one source. Never multiply every event by the
+            # number of keys that happen to expose the same calendar.
+            aliases = [(k, label) for k, label in source.features if k in home and k in model]
+            if not aliases:
+                continue
+            for alias, _ in aliases:
+                del model[alias]
+            key, label = aliases[0]
+            taken = {**self._policy.features, **model}
+            model.update(project_source(key, label, reading.events, now, self.limits.max_entries_per_source, taken))
         return model

@@ -290,7 +290,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   date) and `message`. A summary with markup, a URL, an entity ID or control
   characters, or over 120 characters, is dropped and the configured label stays.
   Other event fields are never read. An empty source keeps its own key, `off`, with
-  no attributes. Over 12 events show 11 plus one `off` entry `"N more this week"`.
+  no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
 - **Failure.** A failed or malformed read, a reconnect, a rollover, an
   `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
