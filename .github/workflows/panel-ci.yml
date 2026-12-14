@@ -145,7 +145,6 @@ jobs:
         timeout-minutes: 3
         run: |
           set -euo pipefail
-          echo 'Connected LAN browser checks cover R1, R2 and R4. The heap sample does not certify the soak.' >> "$GITHUB_STEP_SUMMARY"
           nice -n 19 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
           report="$RUNNER_TEMP/panel-fixture-unit.tap"
           nice -n 19 node --test --test-concurrency=1 --test-reporter=tap \
@@ -166,18 +165,23 @@ jobs:
         with:
           version: "0.13.6"
           enable-cache: false
-      - name: Test the connected production build against a loopback HA protocol server
+      - name: Build the connected client and install the loopback runtime
         timeout-minutes: 3
         env:
           RAYON_NUM_THREADS: "1"
         run: |
           set -euo pipefail
-          export NODE_PATH="$PWD/panel/tools/node_modules"
           nice -n 19 uv sync --directory panel/gateway --locked --no-dev
           nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
+      - name: Test the connected production build against a loopback HA protocol server
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 150 nice -n 19 node panel/runtime/tests/connected.cjs
+          echo 'Connected LAN browser checks cover R1, R2 and R4. The heap sample does not certify the soak.' >> "$GITHUB_STEP_SUMMARY"
 
   panel:
     needs: [changes, client, gateway, fixture]

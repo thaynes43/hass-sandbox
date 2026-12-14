@@ -57,8 +57,10 @@ checks that switching to an unlisted address denies access.
 
 On LAN Home the test enforces R1, R2 and R4 at provisional 6× throttling.
 It counts HTTP requests plus one socket per load, checks cache misses on
-reload, and adds the first decoded Home snapshot size to HTTP Resource Timing
-transfer bytes. This is a browser estimate and excludes socket framing and TLS.
+reload, and adds all decoded incoming socket messages to HTTP Resource
+Timing transfer bytes through 500 ms of HTTP quiet after Home and the version
+check are ready. Startup must settle within five seconds. This incoming byte
+estimate excludes outgoing messages, socket framing and TLS.
 Gzip totals conservatively include all built JS and CSS. It then observes
 long tasks for a full idle minute. The single JS heap sample is diagnostic.
 The two-hour CI soak, hardware checks and signed parity remain separate.
