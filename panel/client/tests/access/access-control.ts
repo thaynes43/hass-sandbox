@@ -256,15 +256,19 @@ export function createAccessControl(session: AccessSession, kind: AccessKind, gr
   let refused = false
   let feedbackId: number | null = null
   let latest: SessionState | null = null
-  let timer: ReturnType<typeof setTimeout> | null = null
+  let timers: ReturnType<typeof setTimeout>[] = []
   let destroyed = false
   const store = writable(blankView(kind))
 
-  /** Every change of stage drops the timer of the one before it. */
+  /** Every change of stage drops the timers of the one before it. */
   const enter = (next: Stage) => {
-    if (timer !== null) clearTimeout(timer)
-    timer = null
+    for (const timer of timers) clearTimeout(timer)
+    timers = []
     stage = next
+  }
+  /** Runs once, later, unless the stage changes first. */
+  const after = (ms: number, run: () => void) => {
+    timers.push(setTimeout(run, Math.max(0, ms)))
   }
   const end = (outcome: AccessOutcome, reason: AccessFailure | null, seen: AccessReading | null) => {
     enter(IDLE)
@@ -361,12 +365,11 @@ export function createAccessControl(session: AccessSession, kind: AccessKind, gr
         else if (!state.available) end('failed', 'unavailable', reading)
         else {
           enter({ ...stage, name: 'observing' })
-          timer = setTimeout(() => {
-            timer = null
+          after(timings.observeMs, () => {
             if (stage.name !== 'observing') return
             end('failed', 'timeout', latest ? read(latest) : null)
             publish()
-          }, timings.observeMs)
+          })
         }
       }
     }
@@ -394,15 +397,12 @@ export function createAccessControl(session: AccessSession, kind: AccessKind, gr
       refused = false
       enter({ name: 'armed', move: rule.moves[reading], from: reading, epoch: latest.epoch, at: now() })
       // The timers only repaint: `confirm` checks the clock itself.
-      timer = setTimeout(() => {
-        timer = setTimeout(() => {
-          timer = null
-          if (stage.name !== 'armed') return
-          end('expired', null, latest ? read(latest) : null)
-          publish()
-        }, Math.max(0, timings.confirmMs - timings.guardMs))
+      after(timings.guardMs, publish)
+      after(timings.confirmMs, () => {
+        if (stage.name !== 'armed') return
+        end('expired', null, latest ? read(latest) : null)
         publish()
-      }, timings.guardMs)
+      })
       publish()
       return true
     },
