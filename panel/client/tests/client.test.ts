@@ -569,7 +569,7 @@ test('a locks card shows the reported summary and the lock states before helper 
   assert.deepEqual(all.rows.map((row) => row.entry), [group[3], group[2], group[4], group[6], group[0], group[1], group[5]])
 
   // A summary with nothing to read does not push a lock state off the card. It still comes before the other helpers.
-  for (const state of [null, 'unavailable', 'unknown', '', '   ']) {
+  for (const state of [null, 'unavailable', 'unknown', '', '   ', '__', ' _ _ ']) {
     const empty = group.map((each) => (each.key === 'b04' ? { ...each, state } : each))
     assert.deepEqual(shown(planCard(empty, PLACE.locks, false, 22)), ['b03', 'b05', 'b07'], String(state))
     assert.deepEqual(shown(planCard(empty, 40, false, 22)), ['b03', 'b05', 'b07', 'b04', 'b01', 'b02', 'b06'], String(state))

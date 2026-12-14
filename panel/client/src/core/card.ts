@@ -30,7 +30,7 @@ const LEAD_NOTE = { rows: 2, lines: 4, alone: 6 }
 
 /** True when the state has nothing to read: not sent, unavailable, unknown or blank. */
 function unread(state: string | null): boolean {
-  return state === null || state === 'unavailable' || state === 'unknown' || state.trim() === ''
+  return state === null || state === 'unavailable' || state === 'unknown' || state.replaceAll('_', ' ').trim() === ''
 }
 
 /**
