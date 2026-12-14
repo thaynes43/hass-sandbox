@@ -36,8 +36,8 @@ test('calendar keeps current readings first and preserves every source and tie',
   const view = readView('home', model)
 
   assert.deepEqual(view.byGroup.calendar.map(({ key }) => key), [
-    'f_active', 'h_active', 'e_tie', 'g_tie', 'c_upcoming', 'a_unknown', 'b_malformed', 'd_unavailable',
-    'i_missing', 'j_undated', 'k_invalid_clock', 'l_invalid_offset', 'm_invalid_date_only', 'n_numeric', 'o_invalid_state',
+    'h_active', 'f_active', 'j_undated', 'e_tie', 'g_tie', 'c_upcoming', 'a_unknown', 'b_malformed', 'd_unavailable',
+    'i_missing', 'k_invalid_clock', 'l_invalid_offset', 'm_invalid_date_only', 'n_numeric', 'o_invalid_state',
   ])
   assert.deepEqual(view.entries.map(({ key }) => key), Object.keys(model))
   assert.deepEqual(view.byGroup.schedule.map(({ key }) => key), ['p_schedule', 'q_schedule'])

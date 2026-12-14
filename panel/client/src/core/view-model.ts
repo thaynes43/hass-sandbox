@@ -128,17 +128,14 @@ function calendarInstant(value: AttributeValue | undefined): number | null {
 }
 
 function orderCalendar(entries: readonly Entry[]): Entry[] {
-  const current: Entry[] = []
-  const dated: { entry: Entry; start: number }[] = []
-  const remaining: Entry[] = []
-  for (const entry of entries) {
-    const start = entry.kind === 'calendar' ? calendarInstant(entry.attributes.start_time) : null
-    if (start === null || (entry.state !== 'on' && entry.state !== 'off')) remaining.push(entry)
-    else if (entry.state === 'on') current.push(entry)
-    else dated.push({ entry, start })
-  }
-  dated.sort((a, b) => a.start - b.start)
-  return [...current, ...dated.map(({ entry }) => entry), ...remaining]
+  // An active source without a start is still happening now. Within each
+  // tier sort by start, retaining key order for ties and missing times.
+  return entries.map((entry) => {
+    const known = entry.kind === 'calendar' && (entry.state === 'on' || entry.state === 'off')
+    const start = known ? calendarInstant(entry.attributes.start_time) : null
+    const tier = known && entry.state === 'on' ? 0 : start !== null ? 1 : 2
+    return { entry, tier, at: start ?? Number.MAX_SAFE_INTEGER }
+  }).sort((a, b) => a.tier - b.tier || a.at - b.at).map(({ entry }) => entry)
 }
 
 /**
