@@ -522,9 +522,11 @@ test('a climate card shows both thermostats before the helper sensors, in any pl
   const plan = planCard(group, PLACE.climate, false, 22)
   assert.deepEqual([shown(plan), plan.hidden], [['a01', 'a12'], 14])
   assert.deepEqual(plan.rows.map((row) => describe(row.entry, NOW).glance), ['68° → 70°', '74° → 72°'])
-  // A compact place has one row and the count. Nothing is lost: shown and hidden add up to the group.
+  // A compact place uses both rows for thermostats. The header still carries the total.
   const compact = planCard(group, PLACE.compact, false, 22)
-  assert.deepEqual([shown(compact), compact.hidden], [['a01'], 15])
+  assert.deepEqual([shown(compact), compact.hidden], [['a01', 'a12'], 14])
+  const oneZone = planCard(group.filter((each) => each.key !== 'a12'), PLACE.compact, false, 22)
+  assert.deepEqual([shown(oneZone), oneZone.hidden], [['a01'], 14])
   // The large place leads with a thermostat and keeps the other under it.
   const hero = planCard(group, 3, true, 46)
   assert.deepEqual([hero.lead?.entry.key, shown(hero), hero.hidden], ['a01', ['a01', 'a12', 'a02'], 13])
