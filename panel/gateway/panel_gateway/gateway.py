@@ -9,14 +9,18 @@ import json
 import logging
 import random
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from starlette.websockets import WebSocket
 
 from panel_gateway import protocol as p
+from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
+from panel_gateway.connected import ConnectedFeature
 from panel_gateway.policy import ActionSpec, PolicyError, Profile
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
@@ -61,9 +65,21 @@ class Gateway:
         transport: Transport,
         clock: Clock | None = None,
         rng: random.Random | None = None,
+        calendar_fetcher: CalendarFetcher | None = None,
+        calendar_wall: Callable[[], datetime] | None = None,
+        calendar_limits: CalendarLimits | None = None,
     ) -> None:
         self.config = config
         self.clock: Clock = clock or MonotonicClock()
+        policy = config.policy
+        home = policy.views.get("home")
+        self._forecast_features = tuple(
+            feature for key in (home.features if home is not None else ())
+            if isinstance(feature := policy.features[key], ConnectedFeature)
+            and feature.group == feature.kind == "weather"
+            and "temperature" in feature.attributes
+        )
+        self._forecast_entities = frozenset(feature.entity for feature in self._forecast_features)
         self.upstream = Upstream(
             transport=transport,
             url=config.ha_url,
@@ -74,7 +90,23 @@ class Gateway:
             clock=self.clock,
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
+            forecast_entities=self._forecast_entities,
         )
+        # The seven-day calendar feed exists only when a fetcher is explicitly wired.
+        self.calendar: CalendarFeed | None = None
+        if calendar_fetcher is not None:
+            feed = CalendarFeed(
+                calendar_fetcher,
+                config.policy,
+                self.upstream,
+                self.clock,
+                self._calendar_changed,
+                wall=calendar_wall,
+                limits=calendar_limits,
+            )
+            if feed.sources:
+                self.calendar = feed
+                self.upstream.add_listener(feed)
         self._epochs = itertools.count(1)
         self._sessions: set[Session] = set()
         self._seen: dict[str, OrderedDict[str, None]] = {}
@@ -85,9 +117,30 @@ class Gateway:
 
     async def start(self) -> None:
         await self.upstream.start()
+        if self.calendar is not None:
+            await self.calendar.start()
 
     async def stop(self) -> None:
+        if self.calendar is not None:
+            await self.calendar.stop()
         await self.upstream.stop()
+
+    def _calendar_changed(self) -> None:
+        for session in list(self._sessions):
+            session.model_changed()
+
+    def project(self, view_id: str) -> dict[str, Any]:
+        """The policy projection with any authorised Home detail available now."""
+        model = self.config.policy.project(view_id, self.upstream.states, self.upstream.attributes)
+        if view_id == "home":
+            for feature in self._forecast_features:
+                item = model.get(feature.key)
+                rows = self.upstream.forecasts.get(feature.entity)
+                if rows and item is not None and item["state"]:
+                    item["forecast"] = rows
+        if self.calendar is not None:
+            model = self.calendar.overlay(view_id, model)
+        return model
 
     @property
     def session_count(self) -> int:
@@ -99,7 +152,12 @@ class Gateway:
         return frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
 
     async def refresh_scope(self) -> None:
-        await self.upstream.set_scope(self.scope())
+        scope = self.scope()
+        # Rooms can bind the same entities. Only an active Home view needs their detail.
+        home = any(s.view_id == "home" for s in self._sessions)
+        if self.calendar is not None:
+            self.calendar.set_scope(scope if home else frozenset())
+        await self.upstream.set_scope(scope, forecast_demand=self._forecast_entities if home else frozenset())
 
     def next_epoch(self) -> int:
         return next(self._epochs)
@@ -229,6 +287,10 @@ class Session:
     def upstream_availability(self, available: bool) -> None:
         self._availability_changed = True
         self.upstream_changed()
+
+    def model_changed(self) -> None:
+        """Derived content changed (calendar feed): re-project, without touching confirmations."""
+        self._wake.set()
 
     # -- lifecycle -------------------------------------------------------------------
 
@@ -379,7 +441,7 @@ class Session:
         self.generation = upstream.generation
         self.ready = self._scope_ready()
         self.seq = 0
-        self.model = self.gw.config.policy.project(self.view_id, upstream.states, upstream.attributes)
+        self.model = self.gw.project(self.view_id)
         await self._send(
             p.snapshot(
                 self.request_id,
@@ -416,7 +478,7 @@ class Session:
                 return  # never diff onto a snapshot taken before the scope was initialised
             if self.generation != self.gw.upstream.generation or not self._scope_ready():
                 return  # nor from a cache this snapshot's scope and generation do not cover
-            new = self.gw.config.policy.project(self.view_id, self.gw.upstream.states, self.gw.upstream.attributes)
+            new = self.gw.project(self.view_id)
             changes = {k: v for k, v in new.items() if self.model.get(k) != v or k not in self.model}
             removed = sorted(k for k in self.model if k not in new)
             if not changes and not removed:

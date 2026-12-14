@@ -9,7 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
-async function withDisplay(browser, admission, check) {
+async function withDisplay(browser, admission, check, week = false) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
     ['panel/runtime/tests/browser_server.py'],
@@ -19,6 +19,7 @@ async function withDisplay(browser, admission, check) {
         HOME: process.env.HOME,
         PYTHONPATH: '.:panel/gateway',
         PANEL_ADMISSION: admission,
+        PANEL_TEST_WEEK: week ? '1' : '0',
       },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
@@ -59,7 +60,7 @@ async function withDisplay(browser, admission, check) {
       ws.on('framereceived', ({ payload }) => {
         const msg = JSON.parse(String(payload))
         if (msg.type === 'snapshot' && msg.available) snapshots.push(msg.viewId)
-        if (/do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
+        if (/NeverShow|do not forward|sensor\.zone_/.test(payload)) faults.push('raw upstream record leaked')
       })
       ws.on('framesent', ({ payload }) => {
         if (JSON.parse(String(payload)).type === 'command') faults.push('unexpected write')
@@ -401,6 +402,145 @@ async function checkLan(display) {
   assert.deepEqual(faults, [])
 }
 
+// A separate session exercises the same production server, with synthetic
+// calendar HTTP responses and school/heartbeat changes over the HA socket.
+async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
+  await page.goto(origin + '/')
+  await home()
+  const calendar = id('group-calendar')
+  await calendar.getByText('Late evening', { exact: true }).waitFor()
+  assert.equal(await calendar.getByText('Later in week').count(), 0)
+  assert.equal(await calendar.locator('[data-day]').count(), 4)
+  await calendar.getByText('Calendar', { exact: true }).tap()
+  await id('agenda').waitFor()
+  assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
+  assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
+  await id('back').tap()
+
+  const detail = id('detail')
+  const text = async (needle, shown = true) => {
+    await page.waitForFunction(([word, expected]) =>
+      document.querySelector('[data-testid="detail"]')?.innerText.includes(word) === expected, [needle, shown])
+  }
+  const weather = id('group-weather')
+  await id('forecast-days').waitFor()
+  await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
+  const within = (card) => card.evaluate((el) =>
+    el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)
+  assert.ok(await within(weather), 'small forecast must fit')
+  await weather.tap()
+  await id('weather-detail').waitFor()
+  await text('43%')
+  assert.equal(await id('weather-detail').locator('[data-testid^="forecast-day-"]').count(), 7)
+  await id('back').tap()
+  await id('arrange').tap()
+  await id('group-notifications').tap()
+  await weather.tap()
+  await id('arrange').tap()
+  await id('forecast-days').waitFor()
+  await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
+  assert.ok(await within(weather), 'large forecast must fit')
+  await id('arrange').tap()
+  await id('arrange-reset').tap()
+  await id('arrange').tap()
+  await id('group-notifications').tap()
+  await id('notice-detail').waitFor()
+  await id('notice-following').waitFor()
+  await text('Recycling day')
+  await id('notice-next').tap()
+  await text('Pool reopening')
+  await id('notice-inactive').waitFor()
+  await id('notice-previous').tap()
+  await id('notice-active').waitFor()
+  await send('week rotate')
+  await id('notice-inactive').waitFor()
+  assert.equal(await id('notice-text').innerText(), 'Recycling day')
+  await id('notice-next').tap()
+  await text('Pool reopening')
+  assert.equal(await id('notice-text').innerText(), 'Pool reopening')
+  await page.keyboard.press('ArrowLeft')
+  await text('Recycling day')
+  const stage = await id('notice-stage').boundingBox()
+  const touch = (x) => ({ x: Math.round(stage.x + stage.width * x), y: Math.round(stage.y + stage.height / 2) })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch(0.7)] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.5)] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.31)] })
+  // End the drag at rest so Chromium does not treat the next tap as braking a fling.
+  await delay(160)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.30)] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await text('Pool reopening')
+  await id('notice-live').tap()
+  await id('notice-following').waitFor()
+  assert.equal(await id('notice-text').innerText(), 'Delivery expected')
+  await id('notice-previous').tap()
+  await text('Pool reopening')
+  await send('week remove')
+  await id('notice-lost').waitFor()
+  await id('notice-following').waitFor()
+  await send('week return')
+  await id('notice-position').filter({ hasText: '3 of 3' }).waitFor()
+  assert.equal(await id('notice-text').innerText(), 'Delivery expected')
+  await id('notice-lost-ok').tap()
+  await send('week clear')
+  await text('Unavailable')
+  await text('Delivery expected', false)
+  await id('back').tap()
+  const timers = id('group-timers')
+  await id('timer-countdown-next').waitFor()
+  assert.match(await timers.innerText(), /Day trip/)
+  for (const [command, status] of [['pause', 'paused'], ['run', 'active'], ['ring', 'ringing']]) {
+    await send('week ' + command)
+    await timers.locator('[data-status="' + status + '"]').waitFor()
+    assert.ok(await within(timers), 'three active rows fit the fixed slot')
+  }
+  assert.equal(await timers.locator('[data-status]').count(), 3)
+  assert.equal(await timers.locator('[data-status]').first().getAttribute('data-status'), 'ringing')
+  assert.equal(await id('timer-countdown-next').count(), 0)
+  await timers.tap()
+  await id('timer-detail').waitFor()
+  for (const word of ['Tea', 'Ringing', 'Pasta', 'Bread']) await text(word)
+  await id('back').tap()
+  await id('group-lunch').tap()
+  await id('school-detail').waitFor()
+  await page.locator('[data-testid^="school-day-menu-"]').nth(6).tap()
+  await text('Soup 6')
+  await text('Stale')
+  await send('week ok')
+  await text('Stale', false)
+  await send('week hide')
+  await text('Soup', false)
+  await id('back').tap()
+
+  await id('group-schedule').tap()
+  await id('school-detail').waitFor()
+  await page.locator('[data-testid^="school-day-rotation-"]').nth(6).tap()
+  await text('Lab 6')
+  await text('Partial')
+  await send('week summer')
+  await text('Lab', false)
+  await id('back').tap()
+
+  await id('group-health').tap()
+  await id('health-detail').waitFor()
+  await text('Stale')
+  await send('week lost')
+  await text('Unavailable')
+  await send('outage')
+  await id('stale-banner').waitFor()
+  await send('resume')
+  await id('stale-banner').waitFor({ state: 'hidden' })
+  await detail.waitFor()
+  await id('back').tap()
+  await home()
+  const report = await send('audit')
+  assert.equal(report.commands, 0)
+  assert.equal(report.scopes, 1)
+  assert.deepEqual(faults, [])
+  assert.ok(requests.every(url => url.startsWith(origin + '/')))
+}
+
+
 module.exports = { withDisplay }
 
 if (require.main === module) (async () => {
@@ -413,6 +553,8 @@ if (require.main === module) (async () => {
       browser.version(),
     )
     await withDisplay(browser, 'lan', checkLan)
+    await withDisplay(browser, 'lan', checkWeek, true)
+    console.log('Home week, forecast, notices, timers, schools and health passed')
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   } finally {
     await browser.close()

@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { posix as path } from 'node:path'
+import test from 'node:test'
+import type { Entry } from '../src/core/view-model.ts'
+import {
+  PLACE_ROWS,
+  civilToday,
+  conditionName,
+  forecastDays,
+  forecastSections,
+  planGlance,
+  weatherReading,
+  type ForecastDay,
+} from '../src/core/weather-view.ts'
+
+// Every value here is made up for the test: no real place, reading or forecast.
+const NOON = Date.parse('2031-03-10T16:00:00Z') // Monday, noon in New York
+
+function entry(key: string, extra: Partial<Omit<Entry, 'forecast'>> & { forecast?: unknown } = {}): Entry {
+  return {
+    key,
+    label: 'Test outdoors',
+    group: 'weather',
+    kind: 'weather',
+    state: 'partlycloudy',
+    attributes: { temperature: 61.4, humidity: 48 },
+    ...extra,
+  } as Entry
+}
+
+function day(date: string, extra: Partial<ForecastDay> = {}): ForecastDay {
+  return { date, condition: 'rainy', high: 64, low: 47, precipitation: 40, ...extra }
+}
+
+const WEEK = ['2031-03-10', '2031-03-11', '2031-03-12', '2031-03-13', '2031-03-14', '2031-03-15', '2031-03-16']
+
+test('condition slugs read as names and nothing unknown becomes a sunny day', () => {
+  assert.equal(conditionName('partlycloudy'), 'Partly cloudy')
+  assert.equal(conditionName('lightning-rainy'), 'Lightning and rain')
+  assert.equal(conditionName('clear-night'), 'Clear night')
+  assert.equal(conditionName('windy-variant'), 'Windy and cloudy')
+  assert.equal(conditionName('Sunny'), 'Sunny')
+  assert.equal(conditionName('freezing_drizzle'), 'Freezing drizzle')
+  // A slug that is also an object member name is still only a word.
+  assert.equal(conditionName('constructor'), 'Constructor')
+  for (const missing of ['', '  ', 'unknown', 'unavailable', 'none', '<b>', '9lives', null, undefined, 7]) {
+    assert.equal(conditionName(missing), null)
+  }
+})
+
+test('the civil day is read in New York, not in the device zone', () => {
+  assert.equal(civilToday(Date.parse('2031-03-11T03:30:00Z')), '2031-03-10')
+  assert.equal(civilToday(Date.parse('2031-03-11T04:30:00Z')), '2031-03-11')
+  assert.equal(civilToday(Number.NaN), null)
+  assert.equal(civilToday(Number.POSITIVE_INFINITY), null)
+})
+
+test('a week of days keeps its dates, names, values and order', () => {
+  const days = forecastDays(entry('w', { forecast: WEEK.map((date) => day(date)) }), NOON)
+  assert.deepEqual(days.map(({ date }) => date), WEEK)
+  assert.deepEqual(days.map(({ short }) => short), ['Today', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+  assert.deepEqual(days.slice(0, 3).map(({ name }) => name), ['Today', 'Tomorrow', 'Wednesday'])
+  assert.equal(days[2].monthDay, 'Mar 12')
+  assert.deepEqual(
+    { condition: days[0].condition, high: days[0].high, low: days[0].low, precipitation: days[0].precipitation, wet: days[0].wet },
+    { condition: 'Rainy', high: '64°', low: '47°', precipitation: '40%', wet: true },
+  )
+  assert.equal(days[0].summary, 'Today, Mar 10: Rainy, high 64°, low 47°, 40% chance of precipitation')
+})
+
+test('missing values stay missing and are never filled in', () => {
+  const [bare, dry, odd] = forecastDays(
+    entry('w', {
+      forecast: [
+        day('2031-03-10', { condition: '', high: null, low: null, precipitation: null }),
+        day('2031-03-11', { condition: 'sunny', high: -0.4, low: -12.6, precipitation: 0 }),
+        { date: '2031-03-12', condition: 5, high: '70', low: Number.NaN, precipitation: 140 },
+      ],
+    }),
+    NOON,
+  )
+  assert.deepEqual(
+    [bare.condition, bare.high, bare.low, bare.precipitation, bare.wet],
+    [null, null, null, null, false],
+  )
+  assert.equal(bare.summary, 'Today, Mar 10: no forecast values reported')
+  assert.deepEqual([dry.high, dry.low, dry.precipitation, dry.wet], ['0°', '-13°', '0%', false])
+  assert.deepEqual([odd.condition, odd.high, odd.low, odd.precipitation], [null, null, null, null])
+})
+
+test('temperatures carry a degree sign and never a guessed scale', () => {
+  const days = forecastDays(entry('w', { forecast: [day('2031-03-10')] }), NOON)
+  assert.doesNotMatch(`${days[0].high}${days[0].low}${days[0].summary}`, /[CF]\b|Fahrenheit|Celsius/)
+  const [none] = forecastSections([entry('w', { forecast: [day('2031-03-10')] })], NOON)
+  assert.equal(none.unit, null)
+  const [named] = forecastSections(
+    [entry('w', { attributes: { temperature: 16, temperature_unit: '°C' }, forecast: [day('2031-03-10')] })],
+    NOON,
+  )
+  assert.equal(named.unit, '°C')
+  const [strange] = forecastSections(
+    [entry('w', { attributes: { temperature: 16, temperature_unit: 'warm' }, forecast: [day('2031-03-10')] })],
+    NOON,
+  )
+  assert.equal(strange.unit, null)
+})
+
+test('bad rows, repeats, past days and extra days are left out without inventing any', () => {
+  const forecast = [
+    day('2031-03-12'),
+    day('2031-03-09', { condition: 'sunny' }),
+    day('2031-03-10'),
+    day('2031-03-10', { condition: 'snowy' }),
+    day('2031-02-30'),
+    day('03/11/2031'),
+    null,
+    'sunny',
+    { condition: 'sunny' },
+    ...WEEK.slice(3).map((date) => day(date)),
+    day('2031-03-17'),
+    day('2031-03-18'),
+    day('2031-03-19'),
+  ]
+  const days = forecastDays(entry('w', { forecast }), NOON)
+  assert.deepEqual(days.map(({ date }) => date), [
+    '2031-03-10', '2031-03-12', '2031-03-13', '2031-03-14', '2031-03-15', '2031-03-16', '2031-03-17',
+  ])
+  assert.equal(days[0].condition, 'Rainy')
+  assert.deepEqual(forecastDays(entry('w'), NOON), [])
+  assert.deepEqual(forecastDays(entry('w', { forecast: 'sunny' }), NOON), [])
+  assert.deepEqual(forecastDays(entry('w', { forecast: [day('2031-03-01')] }), NOON), [])
+  // With no usable clock no day is called today and none is dropped as past.
+  const unclocked = forecastDays(entry('w', { forecast: [day('2031-03-09'), day('2031-03-10')] }), Number.NaN)
+  assert.deepEqual(unclocked.map(({ short }) => short), ['Sun', 'Mon'])
+})
+
+test('the forecast list handed in is not changed', () => {
+  const forecast = Object.freeze([Object.freeze(day('2031-03-11')), Object.freeze(day('2031-03-10'))])
+  const source = Object.freeze(entry('w', { forecast }))
+  assert.deepEqual(forecastDays(source, NOON).map(({ date }) => date), ['2031-03-10', '2031-03-11'])
+  assert.deepEqual(forecast.map(({ date }) => date), ['2031-03-11', '2031-03-10'])
+})
+
+test('current conditions read the temperature first and name the condition', () => {
+  assert.deepEqual(weatherReading(entry('w'), NOON), {
+    key: 'w', label: 'Test outdoors', value: '61.4°', condition: 'Partly cloudy', detail: '48% humidity', tone: 'idle', note: false,
+  })
+  const unit = weatherReading(entry('w', { attributes: { temperature: '16', unit_of_measurement: '°C' } }), NOON)
+  assert.deepEqual([unit.value, unit.condition, unit.detail], ['16°C', 'Partly cloudy', ''])
+  const noTemperature = weatherReading(entry('w', { attributes: {} }), NOON)
+  assert.deepEqual([noTemperature.value, noTemperature.condition], ['Partly cloudy', null])
+  for (const state of [null, 'unavailable', 'unknown']) {
+    const reading = weatherReading(entry('w', { state }), NOON)
+    assert.deepEqual([reading.tone, reading.condition, reading.detail], ['na', null, ''])
+    assert.match(reading.value, /^(Unavailable|Unknown)$/)
+  }
+  const sensor = weatherReading(
+    entry('s', { kind: 'sensor', label: 'Test gauge', state: '12', attributes: { unit_of_measurement: 'mph' } }),
+    NOON,
+  )
+  assert.deepEqual([sensor.value, sensor.condition, sensor.tone], ['12 mph', null, 'idle'])
+})
+
+test('the smallest Home place fits current conditions and one day', () => {
+  const entries = [entry('w', { forecast: WEEK.map((date) => day(date)) })]
+  for (const place of [1, 2, 10]) {
+    const plan = planGlance(entries, place, NOON)
+    assert.equal(plan.primary?.key, 'w')
+    assert.equal(plan.hero, false)
+    assert.deepEqual(plan.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10']])
+  }
+  assert.equal(planGlance(entries, 1, NOON).roomy, false)
+  assert.equal(planGlance(entries, 10, NOON).roomy, true)
+})
+
+test('roomier places list more days, and the large place two columns of them', () => {
+  const sensor = entry('s', { kind: 'sensor', state: '12', attributes: {} })
+  const entries = [sensor, entry('w', { forecast: WEEK.map((date) => day(date)) })]
+  const four = planGlance(entries, 4, NOON)
+  assert.equal(four.primary?.key, 'w')
+  assert.deepEqual(four.columns.map((column) => column.map(({ id }) => id)), [
+    ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'],
+  ])
+  assert.equal(four.hidden, 1)
+
+  const hero = planGlance(entries, 0, NOON)
+  assert.equal(hero.hero, true)
+  assert.deepEqual(hero.columns.map((column) => column.map(({ id }) => id)), [
+    ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'],
+    ['day:2031-03-13', 'day:2031-03-14', 'day:2031-03-15'],
+  ])
+
+  // A short forecast leaves its spare rows to the group's other readings.
+  const short = planGlance([sensor, entry('w', { forecast: [day('2031-03-10')] })], 4, NOON)
+  assert.deepEqual(short.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10', 'entry:s']])
+  assert.equal(short.hidden, 0)
+  for (let place = -1; place < 15; place += 1) {
+    const plan = planGlance(entries, place, NOON)
+    const room = PLACE_ROWS[place] ?? 3
+    assert.ok(plan.columns.every((column) => column.length <= room), `place ${place}`)
+    assert.ok(plan.columns.length <= 2 && (plan.hero || plan.columns.length <= 1), `place ${place}`)
+    if (!plan.hero) assert.ok(plan.columns.flat().length <= room - 1, `place ${place}`)
+  }
+})
+
+test('a group with no forecast still lists what it has', () => {
+  const plain = planGlance([entry('w'), entry('s', { kind: 'sensor', state: '12', attributes: {} })], 4, NOON)
+  assert.equal(plain.primary?.key, 'w')
+  assert.deepEqual(plain.columns.map((column) => column.map(({ id }) => id)), [['entry:s']])
+  const none = planGlance([], 1, NOON)
+  assert.deepEqual([none.primary, none.columns, none.hidden], [null, [], 0])
+  assert.deepEqual(forecastSections([entry('w'), entry('s', { kind: 'sensor' })], NOON), [])
+  const sections = forecastSections(
+    [entry('a', { forecast: [day('2031-03-10')] }), entry('b', { label: 'Test second', forecast: [day('2031-03-11')] })],
+    NOON,
+  )
+  assert.deepEqual(sections.map(({ key, label, days }) => [key, label, days.length]), [
+    ['a', 'Test outdoors', 1], ['b', 'Test second', 1],
+  ])
+})
+
+const root = new URL('../', import.meta.url)
+const source = (file: string): string => readFileSync(new URL(file, root), 'utf8')
+
+test('the row table matches the Home card it is planned for', () => {
+  const lines = /const LINES = \[([\d,\s]+)\]/.exec(source('src/views/GroupCard.svelte'))
+  assert.ok(lines)
+  assert.deepEqual(lines[1].split(',').map(Number), [...PLACE_ROWS])
+})
+
+test('the glance is spans inside the card button and the detail keeps its hooks', () => {
+  const glance = source('src/views/WeatherGlance.svelte')
+  const tags = [...glance.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '').matchAll(/<([a-z][\w-]*)/g)]
+  assert.ok(tags.length > 0)
+  assert.deepEqual([...new Set(tags.map((tag) => tag[1]))], ['span'])
+  assert.match(glance, /data-testid="entry-\{reading\.key\}"/)
+  assert.match(glance, /data-testid="entry-\{cell\.entry\.key\}"/)
+  assert.doesNotMatch(glance, /onclick|href|tabindex|role=/)
+  assert.match(glance, /entries, now, plan/)
+  assert.ok(source('src/views/GroupCard.svelte').includes('planGlance(entries, place, $now)'))
+
+  const detail = source('src/views/WeatherDetail.svelte')
+  assert.match(detail, /data-testid="weather-detail"/)
+  assert.match(detail, /data-testid="detail-\{entry\.key\}"/)
+  assert.match(detail, /<h2>\{entry\.label\}<\/h2>/)
+  assert.match(detail, /attributeRows\(entry, now\)/)
+  assert.match(detail, /\{#each entries as entry \(entry\.key\)\}/)
+  for (const text of [glance, detail]) {
+    assert.doesNotMatch(text, /Date\.now|setTimeout|setInterval|fetch\(|import\(|<svg|<img|url\(|animation|transition|filter|\bstyle=/)
+  }
+})
+
+test('both views pass the panel guardrails once a card and the detail sheet use them', async () => {
+  const guardrails = (await import(new URL('./panel-guardrails.mjs', import.meta.url).href)) as {
+    inspectPanel: (files: Map<string, string>) => { violations: string[]; coverage: { homeTemplatesInspected: number } }
+  }
+  const under = (directory: string): string[] =>
+    readdirSync(new URL(directory + '/', root), { withFileTypes: true }).flatMap((found) => {
+      const file = path.join(directory, found.name)
+      if (found.isDirectory()) return under(file)
+      return /\.(svelte|[cm]?[jt]sx?|css)$/.test(file) ? [file] : []
+    })
+  const files = new Map(['index.html', ...under('src')].map((file) => [file, source(file)]))
+  const wired = guardrails.inspectPanel(files)
+  assert.deepEqual(wired.violations, [])
+  for (const [view, component] of [['GroupCard', 'WeatherGlance'], ['Detail', 'WeatherDetail']]) {
+    const file = `src/views/${view}.svelte`
+    const text = files.get(file) ?? ''
+    assert.ok(text.includes(`<${component} `))
+    files.set(file, text.replace(`import ${component} from './${component}.svelte'`, ''))
+  }
+  const unwired = guardrails.inspectPanel(files)
+  assert.equal(wired.coverage.homeTemplatesInspected, unwired.coverage.homeTemplatesInspected + 2)
+})

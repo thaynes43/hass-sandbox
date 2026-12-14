@@ -20,8 +20,13 @@ short summaries from existing AppDaemon sensors. Missing readings appear as
 unavailable. During an outage, retained values carry a warning until a fresh
 snapshot arrives. There is no demonstration feed in the connected build.
 
-This version is read-only. The full calendar agenda, camera streams, photo
-rotation, media browsing and device commands still need separate work.
+This version is read-only. Open the calendar, weather, school lunch, schedule,
+notifications, kitchen timers and health cards for [detailed views](client/README.md).
+The [gateway](gateway/README.md) requests the calendar week and daily
+forecasts only for eligible Home sources. Missing feeds retain the available
+entity readings.
+Camera streams, photo rotation, media browsing and device commands still need
+separate work.
 The original static trial remains an isolated test artifact. The connected
 deployment and pilot have separate gates under OP1029 and OP1076.
 

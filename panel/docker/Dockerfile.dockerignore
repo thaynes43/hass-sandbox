@@ -12,12 +12,16 @@
 !panel/gateway/pyproject.toml
 !panel/gateway/uv.lock
 !panel/gateway/panel_gateway/__init__.py
+!panel/gateway/panel_gateway/calendar_feed.py
 !panel/gateway/panel_gateway/clock.py
 !panel/gateway/panel_gateway/config.py
 !panel/gateway/panel_gateway/connected.py
+!panel/gateway/panel_gateway/forecast.py
 !panel/gateway/panel_gateway/gateway.py
+!panel/gateway/panel_gateway/lunch_week.py
 !panel/gateway/panel_gateway/policy.py
 !panel/gateway/panel_gateway/protocol.py
+!panel/gateway/panel_gateway/schedule_week.py
 !panel/gateway/panel_gateway/summaries.py
 !panel/gateway/panel_gateway/transport.py
 !panel/gateway/panel_gateway/upstream.py

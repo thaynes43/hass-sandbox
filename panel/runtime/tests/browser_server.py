@@ -20,6 +20,11 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from panel.runtime.serve import create_app
+from panel.runtime.tests.week_fixture import (
+    calendar_events,
+    forecast_event,
+    install_week,
+)
 
 LAN_DISPLAY = b"10.254.123.10"
 LAN_UNLISTED = b"10.254.123.11"
@@ -70,6 +75,19 @@ async def main() -> None:
                 }
             )
         views[name] = entries
+    week = os.environ.get("PANEL_TEST_WEEK") == "1"
+    if week:
+        install_week(views, records)
+
+    async def calendar_http(connection, request):
+        if request.path == "/api/websocket":
+            return None
+        assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
+        response = connection.respond(200, json.dumps(calendar_events(request.path)))
+        del response.headers["Content-Type"]
+        response.headers["Content-Type"] = "application/json"
+        return response
+
     weather = next(row["entity"] for row in views["home"] if row["group"] == "weather")
     records[views[VIEW_IDS[1]][1]["entity"]]["s"] = "unavailable"
 
@@ -80,6 +98,7 @@ async def main() -> None:
         if outage:
             await ws.close(code=1012)
             return
+        daily = set()
         clients.add(ws)
         try:
             await send({"type": "auth_required"})
@@ -95,6 +114,13 @@ async def main() -> None:
                 mid = msg["id"]
                 if kind == "ping":
                     await send({"type": "pong", "id": mid})
+                    continue
+                if week and kind == "weather/subscribe_forecast":
+                    assert msg["entity_id"] == weather and msg["forecast_type"] == "daily"
+                    assert not daily
+                    daily.add(mid)
+                    await send({"type": "result", "id": mid, "success": True})
+                    await send({"type": "event", "id": mid, "event": forecast_event()})
                     continue
                 if kind.startswith("subscribe_"):
                     ids = msg.get("entity_ids")
@@ -113,7 +139,10 @@ async def main() -> None:
                     seen.add(matching[0])
                     active[(ws, mid)] = ids
                 elif kind == "unsubscribe_events":
-                    del active[(ws, msg["subscription"])]
+                    if msg["subscription"] in daily:
+                        daily.remove(msg["subscription"])
+                    else:
+                        del active[(ws, msg["subscription"])]
                     await send({"type": "result", "id": mid, "success": True})
                 else:
                     commands.append(kind)
@@ -167,7 +196,7 @@ async def main() -> None:
         (root / "views.json").write_text(json.dumps({"version": 1, "views": views}))
         identity = LAN_DISPLAY.decode() if lan else hashlib.sha256(session.encode()).hexdigest()
         (root / "displays.json").write_text(json.dumps({identity: "test-display"}))
-        async with serve(home_assistant, "127.0.0.1", 0) as ha:
+        async with serve(home_assistant, "127.0.0.1", 0, process_request=calendar_http) as ha:
             os.environ.update(
                 PANEL_BINDINGS_FILE=str(root / "views.json"),
                 PANEL_DISPLAYS_FILE=str(root / "displays.json"),
@@ -323,10 +352,35 @@ async def main() -> None:
                     if cmd == "outage":
                         for ws in list(clients):
                             await ws.close(code=1012)
-                    if cmd == "delta":
-                        key = weather
-                        value = args[0] if args else "73"
-                        records[key]["s"] = value
+                    if cmd in ("delta", "week"):
+                        if cmd == "week" and args[0] in ("rotate", "remove", "return"):
+                            key = "sensor.test_notices"
+                            if args[0] == "rotate":
+                                update = {"active_index": 3}
+                            else:
+                                items = records[key]["a"]["notifications"]
+                                items[2]["hidden"] = args[0] == "remove"
+                                update = {"notifications": items}
+                            records[key]["a"].update(update)
+                            change = {"a": update}
+                        elif cmd == "week":
+                            assert week
+                            key, value = {
+                                "ok": ("sensor.test_menu", "ok"),
+                                "hide": ("input_text.test_selection", "[]"),
+                                "summer": ("binary_sensor.test_season", "off"),
+                                "pause": ("timer.kitchen_timer_1", "paused"),
+                                "run": ("timer.kitchen_timer_2", "active"),
+                                "ring": ("input_boolean.kitchen_timer_3_ringing", "on"),
+                                "clear": ("sensor.test_notices", "unavailable"),
+                                "lost": ("input_datetime.test_beat", "unavailable"),
+                            }[args[0]]
+                        else:
+                            key = weather
+                            value = args[0] if args else "73"
+                        if cmd != "week" or args[0] not in ("rotate", "remove", "return"):
+                            records[key]["s"] = value
+                            change = {"s": value}
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
                                 await ws.send(
@@ -334,7 +388,7 @@ async def main() -> None:
                                         {
                                             "type": "event",
                                             "id": mid,
-                                            "event": {"c": {key: {"+": {"s": value}}}},
+                                            "event": {"c": {key: {"+": change}}},
                                         }
                                     )
                                 )

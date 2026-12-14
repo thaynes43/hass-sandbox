@@ -276,6 +276,8 @@ def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch:
         assert page.status_code == 200 and "set-cookie" not in page.headers
         assert page.headers["cache-control"] == "no-store"
         assert client.get("/assets/index-AbCd_9-x.js", headers=allowed).status_code == 200
+        packed = client.get("/assets/index-AbCd_9-x.js", headers={**allowed, "Accept-Encoding": "gzip"})
+        assert packed.headers["content-encoding"] == "gzip" and packed.headers["cache-control"].startswith("private,")
         with client.websocket_connect(SOCKET, headers={**allowed, "Origin": ORIGIN}):
             pass
         with pytest.raises(WebSocketDisconnect), client.websocket_connect(SOCKET, headers=allowed):
@@ -295,3 +297,28 @@ def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch:
         ):
             pass
     assert client.get("/version.json").status_code == 200
+
+
+def test_only_immutable_scripts_and_styles_negotiate_gzip(config: Path) -> None:
+    name = "main-AbCd_9-x.css"
+    body = b".test { color: blue }\n" * 400
+    (config / "assets" / name).write_bytes(body)
+    client = TestClient(create_app(), base_url=ORIGIN)
+    path = "/assets/" + name
+    for encoding in ["gzip", "br, GZip; q=0.8", "deflate, gzip, br"]:
+        headers = {"Accept-Encoding": encoding}
+        page = client.get(path, headers=headers)
+        assert page.content == body
+        assert page.headers["content-encoding"] == "gzip"
+        assert page.headers["x-content-type-options"] == "nosniff"
+        assert page.headers["vary"] == "Accept-Encoding"
+        assert int(page.headers["content-length"]) < len(body)
+        head = client.head(path, headers=headers)
+        assert not head.content and head.headers["content-length"] == page.headers["content-length"]
+        assert "content-encoding" not in client.get("/version.json", headers=headers).headers
+    for encoding in ["identity", "gzip;q=0", "x-gzip-fake", "br, gzip; q=0.000"]:
+        raw = client.get(path, headers={"Accept-Encoding": encoding})
+        assert raw.content == body and "content-encoding" not in raw.headers
+        assert raw.headers["vary"] == "Accept-Encoding"
+    partial = client.get(path, headers={"Range": "bytes=1-3", "Accept-Encoding": "gzip"})
+    assert partial.status_code == 206 and partial.content == body[1:4]

@@ -8,7 +8,31 @@ import { isModel, type Model } from './protocol.ts'
  */
 export type AttributeValue = string | number | boolean
 
+export interface SchoolDay {
+  date: string
+  title: string
+  text: string
+  status: 'normal' | 'stale' | 'partial'
+}
+
+export interface ForecastDay {
+  date: string
+  condition: string
+  high: number | null
+  low: number | null
+  precipitation: number | null
+}
+
+export interface Notice {
+  text: string
+  active: boolean
+}
+
 export interface Entry {
+  forecast?: readonly ForecastDay[]
+  notices?: readonly Notice[]
+  timerSlot?: 1 | 2 | 3
+  schoolDays?: readonly SchoolDay[]
   key: string
   label: string
   group: string
@@ -80,6 +104,62 @@ function isText(value: unknown, max = MAX_TEXT): value is string {
   return typeof value === 'string' && value.length <= max
 }
 
+// A bad optional detail cannot suppress the original Home reading. Copy
+// only approved fields, including when a newer gateway adds fields.
+function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
+  if (group !== 'lunch' && group !== 'schedule') return
+  if (!Array.isArray(value) || !value.length || value.length > (group === 'lunch' ? 28 : 7)) return
+  const rows: SchoolDay[] = []
+  for (const row of value) {
+    if (!isModel(row)) return
+    const { date, title, text, status } = row
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || calendarInstant(date) === null) return
+    if (!isText(title, 80) || !title.trim() || !isText(text)) return
+    if (status !== 'normal' && !(group === 'schedule' && status === 'partial') && !(group === 'lunch' && status === 'stale')) return
+    rows.push({ date, title, text, status })
+  }
+  return rows
+}
+
+const conditions = new Set([
+  'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
+  'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
+])
+
+function bounded(value: unknown, min: number, max: number): value is number | null {
+  return value === null || (typeof value === 'number' && value >= min && value <= max)
+}
+
+function dailyForecast(raw: unknown): ForecastDay[] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 7) return
+  const days: ForecastDay[] = []
+  let previous = ''
+  for (const row of raw) {
+    if (!isModel(row)) return
+    const { date, condition, high, low, precipitation } = row
+    if (!isText(date, 10) || calendarInstant(date) === null || date <= previous) return
+    if (condition !== null && (!isText(condition, 24) || !conditions.has(condition))) return
+    if (!bounded(high, -1000, 1000) || !bounded(low, -1000, 1000) || !bounded(precipitation, 0, 100)) return
+    days.push({ date, condition: condition ?? '', high, low, precipitation })
+    previous = date
+  }
+  return days
+}
+
+function noticeList(raw: unknown): Notice[] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 32) return
+  const notices: Notice[] = []
+  let current = false
+  for (const row of raw) {
+    if (!isModel(row)) return
+    const { text, active } = row
+    if (!isText(text) || !text.trim() || typeof active !== 'boolean' || (active && current)) return
+    notices.push({ text, active })
+    current ||= active
+  }
+  return notices
+}
+
 /** One entry, or null when any field is not exactly as the contract says. */
 export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>): Entry | null {
   if (!KEY_PATTERN.test(key) || !isModel(raw)) return null
@@ -93,7 +173,22 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       clean[name] = value
     }
   }
-  return { key, label, group, kind, state, attributes: clean }
+  const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
+  if (days) entry.schoolDays = days
+  if (group === 'weather' && kind === 'weather' && state !== null) {
+    const forecast = dailyForecast(raw.forecast)
+    if (forecast) entry.forecast = forecast
+  }
+  if (group === 'notifications' && kind === 'sensor' && state !== null) {
+    const notices = noticeList(raw.notices)
+    if (notices) entry.notices = notices
+  }
+  if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
+    const slot = raw.timerSlot
+    if (slot === 1 || slot === 2 || slot === 3) entry.timerSlot = slot
+  }
+  return entry
 }
 
 export interface ViewData {
@@ -116,7 +211,7 @@ export type EntryCache = WeakMap<object, Entry | null>
 // Date and optional clock with seconds, fraction and offset as sent by the gateway.
 const CALENDAR_DATE_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/
 
-function calendarInstant(value: AttributeValue | undefined): number | null {
+export function calendarInstant(value: AttributeValue | undefined): number | null {
   if (typeof value !== 'string') return null
   const match = CALENDAR_DATE_TIME.exec(value)
   if (match === null || match[0] !== value) return null
@@ -397,7 +492,8 @@ export function describe(entry: Entry, now: number): Reading {
     case 'fan':
       return { title: label, value: plain, detail: state === 'on' ? (percent(a.percentage) ?? '') : '', tone }
     case 'binary_sensor': {
-      const pair = BINARY[String(a.device_class)] ?? ['On', 'Off']
+      const device = String(a.device_class)
+      const pair = Object.hasOwn(BINARY, device) ? BINARY[device] : ['On', 'Off']
       const value = state === 'on' ? pair[0] : state === 'off' ? pair[1] : plain
       return { title: label, value, detail: '', tone }
     }
@@ -453,6 +549,9 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     case 'calendar': {
+      if (message && a.start_time === undefined && state === 'off') {
+        return { title: label, value: message, detail: '', tone: 'idle' }
+      }
       const start = calendarClockText(a.start_time, now)
       const end = calendarClockText(a.end_time, now)
       return {

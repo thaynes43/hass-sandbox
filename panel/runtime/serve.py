@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -18,6 +19,7 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
+from panel_gateway.calendar_feed import HttpCalendarFetcher
 from panel_gateway.config import (
     ConfigError,
     DisplayIdentity,
@@ -171,7 +173,7 @@ def _configured_gateway(dist: Path) -> Gateway:
         max_size=config.limits.max_upstream_message_bytes,
         open_timeout=config.limits.attempt_timeout,
     )
-    return Gateway(config, transport=transport)
+    return Gateway(config, transport=transport, calendar_fetcher=HttpCalendarFetcher(config.ha_url, config.ha_token))
 
 
 async def _form_token(request: Request) -> str | None:
@@ -190,6 +192,19 @@ async def _form_token(request: Request) -> str | None:
     return match[1].decode("ascii") if match else None
 
 
+def _accepts_gzip(request: Request) -> bool:
+    for header in request.headers.getlist("accept-encoding"):
+        for token in header.lower().split(","):
+            coding, separator, params = token.strip().partition(";")
+            if coding.strip() != "gzip":
+                continue
+            if not separator:
+                return True
+            quality = re.fullmatch(r"\s*q\s*=\s*(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)", params)
+            return bool(quality and float(quality[1]) > 0)
+    return False
+
+
 def create_app() -> FastAPI:
     """ASGI factory. The gateway starts its upstream connection during lifespan."""
     dist = _mount("PANEL_DIST_DIR")
@@ -203,6 +218,13 @@ def create_app() -> FastAPI:
     ):
         raise ConfigError("PANEL_DIST_DIR must contain the built Panel client")
     gateway = _configured_gateway(dist)
+    # Compress the small immutable distribution once per process. Never mix
+    # private responses, dynamic data or a user-supplied path into this cache.
+    compressed = {
+        path.name: gzip.compress(path.read_bytes(), compresslevel=6, mtime=0)
+        for path in assets.iterdir()
+        if path.suffix in (".js", ".css") and _ASSET.fullmatch(path.name) and _client_file(path)
+    }
     config = gateway.config
 
     @asynccontextmanager
@@ -242,7 +264,7 @@ def create_app() -> FastAPI:
         return _file_response(dist / "version.json", "application/json")
 
     @app.api_route("/assets/{name}", methods=["GET", "HEAD"], include_in_schema=False)
-    async def asset(name: str, request: Request) -> FileResponse:
+    async def asset(name: str, request: Request) -> Response:
         if config.lan_displays and not recognized(request):
             raise HTTPException(status_code=403, headers=_NO_STORE)
         if not _ASSET.fullmatch(name):
@@ -250,6 +272,21 @@ def create_app() -> FastAPI:
         response = _file_response(assets / name, immutable=True)
         if config.lan_displays:
             response.headers["Cache-Control"] = "private, max-age=31536000, immutable"
+        if name in compressed:
+            response.headers["Vary"] = "Accept-Encoding"
+            if "range" not in request.headers and _accepts_gzip(request):
+                body = compressed[name]
+                return Response(
+                    b"" if request.method == "HEAD" else body,
+                    headers={
+                        **_IMMUTABLE,
+                        "Content-Encoding": "gzip",
+                        "Content-Length": str(len(body)),
+                        "Content-Type": response.headers["content-type"],
+                        "Cache-Control": response.headers["cache-control"],
+                        "Vary": "Accept-Encoding",
+                    },
+                )
         return response
 
     @app.websocket("/ws")

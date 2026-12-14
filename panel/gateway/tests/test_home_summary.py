@@ -185,8 +185,14 @@ async def test_school_state_only_deltas_show_degradation_then_recover(school_pol
         await h.clock.advance(0)
         (degraded,) = of_type(client.drain(), "diff")
         assert degraded["changes"] == {
-            "lunch": {**model["lunch"], "state": f"Stale · {lunch}", "attributes": {}},
-            "rotation": {**model["rotation"], "state": f"Partial · {rotation}", "attributes": {}},
+            "lunch": {
+                **model["lunch"], "state": f"Stale · {lunch}", "attributes": {},
+                "schoolDays": [{**model["lunch"]["schoolDays"][0], "status": "stale"}],
+            },
+            "rotation": {
+                **model["rotation"], "state": f"Partial · {rotation}", "attributes": {},
+                "schoolDays": [{**model["rotation"]["schoolDays"][0], "status": "partial"}],
+            },
         }
 
         h.ha.push_raw_event({"c": {MENU: {"+": {"s": "ok"}}, SCHEDULE: {"+": {"s": "ok"}}}})

@@ -957,3 +957,351 @@ main.theming > :not(.theme) {
     transition: none;
   }
 }
+
+/* Calendar on Home: whole local days in a card, scrolling inside it when they do not fit. */
+.cal-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) transparent;
+}
+
+.cal-scroll[data-overflow] {
+  border-bottom: 2px solid var(--primary);
+}
+
+.hero .cal-row {
+  height: 44px;
+  font: var(--title);
+}
+
+.cal-foot {
+  justify-content: space-between;
+  font: var(--label);
+}
+
+.cal-cue,
+.cal-later {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--primary);
+}
+
+.cal-later svg {
+  width: 22px;
+  height: 22px;
+}
+
+.hero .cal-scroll[data-overflow] {
+  border-bottom-color: currentColor;
+}
+
+.hero .cal-cue,
+.hero .cal-later {
+  color: inherit;
+}
+
+/* Calendar detail: seven local days, then later events and calendars with nothing to list. */
+.agenda {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.agenda-status {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 24px;
+  font: var(--body);
+}
+
+.agenda-range {
+  font: var(--title);
+  letter-spacing: -0.5px;
+}
+
+.agenda-caution {
+  padding: 4px 16px;
+  background: var(--attention);
+  border-radius: var(--pill);
+  color: var(--on-attention);
+  font: var(--label);
+}
+
+.agenda-days {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--gap);
+  align-content: start;
+  align-items: start;
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.agenda-day {
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px 8px;
+  overflow-wrap: anywhere;
+}
+
+.agenda-day.today {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.agenda-dayhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--line);
+  font: var(--detail);
+}
+
+.agenda-event,
+.agenda-none {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: var(--tap);
+  padding: 8px 0;
+}
+
+.agenda-event + .agenda-event {
+  border-top: 1px solid var(--line);
+}
+
+.agenda-none {
+  font: var(--detail);
+  font-style: italic;
+}
+
+.agenda-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--primary);
+  font: var(--label);
+}
+
+.agenda-title {
+  font: var(--body);
+  font-weight: 600;
+}
+
+.agenda-sub {
+  font: var(--detail);
+}
+
+.agenda-flag {
+  padding: 2px 12px;
+  background: var(--primary);
+  border-radius: var(--pill);
+  color: var(--on-primary);
+  font: var(--detail);
+  font-weight: 600;
+}
+
+.agenda-flag.quiet {
+  background: var(--high);
+  color: var(--muted);
+}
+
+.agenda-event[data-state='ended'] > .agenda-when,
+.agenda-event[data-state='ended'] > .agenda-title {
+  color: var(--muted);
+}
+
+.agenda-event[data-tone='na'] > .agenda-sub {
+  font-style: italic;
+}
+
+.agenda-day.today .muted,
+.agenda-day.today .agenda-when {
+  color: inherit;
+}
+
+.agenda-day.today .agenda-dayhead,
+.agenda-day.today .agenda-event + .agenda-event {
+  border-color: currentColor;
+}
+
+.agenda-facts {
+  margin-top: 4px;
+  font: var(--detail);
+}
+
+.agenda-facts:empty {
+  display: none;
+}
+
+/* Lunch and Schedule detail: the week by date, one day in full (OP1158, OP1159). */
+.school {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+  overflow-y: auto;
+  touch-action: pan-y;
+}
+
+.school-entry {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.school-entry > .facts {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.school-entry > .facts:empty {
+  display: none;
+}
+
+.school-notice,
+.school-flag {
+  background: var(--attention);
+  color: var(--on-attention);
+}
+
+.school-notice[data-status='stale'],
+.school-flag[data-status='stale'] {
+  background: var(--error);
+  color: var(--on-error);
+}
+
+/* One column per date, so seven days share the width and an extra date still fits. */
+.school-week {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.school-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 112px;
+  padding: 12px 16px;
+  border: 3px solid transparent;
+  border-radius: var(--control);
+  background: var(--high);
+  font: var(--detail);
+  overflow-wrap: anywhere;
+}
+
+.school-pick[data-when='today'] {
+  border-color: var(--primary);
+}
+
+.school-pick[data-when='earlier'],
+.school-pick[data-when='undated'] {
+  border-color: var(--line);
+  border-style: dashed;
+}
+
+.school-pick[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+
+.school-dow {
+  font: var(--title);
+  letter-spacing: -0.5px;
+}
+
+.school-date,
+.school-name {
+  font: var(--label);
+}
+
+.school-tag,
+.school-flag {
+  padding: 2px 12px;
+  border-radius: var(--pill);
+  font: var(--label);
+}
+
+.school-tag {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.school-none {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.school-pick[aria-pressed='true'] > .school-none {
+  color: inherit;
+}
+
+.school-day {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px;
+  border: 3px solid var(--line);
+  border-radius: var(--control);
+}
+
+.school-day[data-when='today'] {
+  border-color: var(--primary);
+}
+
+.school-heading {
+  font: var(--value);
+  letter-spacing: -1px;
+}
+
+.school-row {
+  display: grid;
+  grid-template-columns: minmax(0, 360px) minmax(0, 1fr);
+  gap: 8px 32px;
+  align-items: start;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.school-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font: var(--title);
+  letter-spacing: -0.5px;
+}
+
+.school-text {
+  font: 400 26px/34px var(--font);
+  white-space: pre-line;
+}
+
+.school-row[data-status='stale'] > .school-text {
+  color: var(--muted);
+}

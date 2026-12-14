@@ -1,7 +1,12 @@
 <script lang="ts">
+  import { planGlance } from '../core/weather-view.ts'
+  import { useTimerBoard } from '../core/timer-view.ts'
+  import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
+  import TimerGlance from './TimerGlance.svelte'
+  import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
   import { arrange, detail, now, pickGroup, slotOrder, view } from '../shell/runtime.ts'
 
@@ -26,8 +31,36 @@
   const plan = $derived(planCard(entries, room, place === 0, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
-  function tap(): void {
+  // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
+  const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
+    ? planGlance(entries, place, $now) : null)
+  const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
+  /** The parts of the scrolling rows this card reads. */
+  interface Scroller {
+    scrollHeight: number
+    clientHeight: number
+    scrollTop: number
+    contains(other: unknown): boolean
+  }
+  let scroller: Scroller | undefined = $state()
+  let overflow = $state(false)
+  let atEnd = $state(false)
+
+  function measure(): void {
+    overflow = scroller !== undefined && scroller.scrollHeight > scroller.clientHeight + 1
+    atEnd = scroller !== undefined && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+  }
+
+  $effect(() => {
+    // Measured again whenever the rows, the place or the mode change.
+    void [agenda, place, mode]
+    measure()
+  })
+
+  function tap(event: { target: unknown }): void {
     if ($arrange.on) pickGroup(group)
+    // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
+    else if (overflow && scroller?.contains(event.target)) return
     else if (entries.length > 0) detail.set({ title: label, group })
   }
 </script>
@@ -51,10 +84,44 @@
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
       <span class="tag">Picked</span>
-    {:else if entries.length > 1}
+    {:else if weather?.hidden}
+      <span class="muted">{weather.hidden} more</span>
+    {:else if entries.length > 1 && !(group === 'timers' && useTimerBoard(entries))}
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
+  {#if group === 'timers' && useTimerBoard(entries)}
+    <TimerGlance {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
+  {:else if weather}
+    <WeatherGlance {entries} now={$now} plan={weather} />
+  {:else if agenda}
+    <span class="cal-scroll" bind:this={scroller} onscroll={measure} data-testid="calendar-scroll" data-overflow={overflow || undefined}>
+      {#each agenda.rows as row (row.entry.key)}
+        <span class="reading cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}>
+          <span class="grow ell">{row.title}</span>
+          <span class="val ell">{row.when}</span>
+        </span>
+      {/each}
+      {#each agenda.others as entry (entry.key)}
+        {@const reading = describe(entry, $now)}
+        <span class="reading cal-row" data-testid="entry-{entry.key}" data-tone={reading.tone}>
+          <span class="grow ell">{reading.title}</span>
+          <span class="val ell">{reading.glance ?? reading.value}</span>
+        </span>
+      {/each}
+    </span>
+    {#if overflow || agenda.later > 0}
+      <span class="reading cal-foot" data-testid="calendar-foot">
+        {#if overflow}
+          <span class="cal-cue" data-testid="calendar-cue">{atEnd ? 'End of list' : 'Scroll for more'}</span>
+        {/if}
+        <span class="grow"></span>
+        {#if agenda.later > 0}
+          <span class="cal-later" data-testid="calendar-later">{agenda.later} later<Icon name="next" /></span>
+        {/if}
+      </span>
+    {/if}
+  {:else}
   {#if plan.lead}
     {@const reading = describe(plan.lead.entry, $now)}
     {#if reading.note}
@@ -98,5 +165,6 @@
     <span class="reading muted">Nothing reported</span>
   {:else if plan.hidden > 0}
     <span class="reading more">{plan.hidden} more<Icon name="next" /></span>
+  {/if}
   {/if}
 </button>

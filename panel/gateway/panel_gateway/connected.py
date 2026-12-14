@@ -7,6 +7,8 @@ The binding is supplied at runtime from outside the repository. Its shape is exa
 with all 13 views present and non-empty, and each item exactly
 ``{"id", "entity", "label", "group", "attributes"}``. The model is flat: each key
 is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
+In-season school sensors may also carry sanitized schoolDays rows, notification
+sources may carry notices, and matched kitchen timers and alarms carry timerSlot.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -21,6 +23,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from panel_gateway.lunch_week import lunch_week
 from panel_gateway.policy import (
     Attributes,
     AttributeValue,
@@ -30,7 +33,8 @@ from panel_gateway.policy import (
     Profile,
     ViewSpec,
 )
-from panel_gateway.summaries import KEYS, summary
+from panel_gateway.schedule_week import schedule_week
+from panel_gateway.summaries import _UNSAFE_TEXT, KEYS, notification_rows, summary
 from panel_gateway.upstream import attribute_value, upstream_value
 
 PROFILE_ID = "everyday"
@@ -137,6 +141,8 @@ class ConnectedFeature(FeatureSpec):
             return None  # Gate and selection are inputs, never display items.
         state = states.get(self.entity)
         label = self.label
+        days: list[dict[str, str]] = []
+        notices: list[dict[str, str | bool]] = []
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
@@ -150,7 +156,11 @@ class ConnectedFeature(FeatureSpec):
             reported = (attributes or {}).get(self.entity, {})
             for key in sorted(self.attributes & ATTRIBUTE_KEYS):
                 if key in reported:
-                    value = attribute_value(reported[key])
+                    value: AttributeValue | None
+                    if self.kind == "calendar" and key == "message":
+                        value = calendar_title(reported[key])
+                    else:
+                        value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
             if self.summary_source:
@@ -162,23 +172,60 @@ class ConnectedFeature(FeatureSpec):
                     state = None
                     attrs.clear()
                 elif lunch_error or state not in ("error", "failed", "stale"):
+                    now = datetime.now(UTC)
+                    # Apply the same positive season and selection gates to detail.
+                    # A valid later menu can exist without a summary for today.
+                    if self.group == "lunch":
+                        days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
+                    elif self.group == "schedule":
+                        days = schedule_week(reported, now=now, source_state=state, season=True)
+                    elif self.group == "notifications":
+                        notices = notification_rows(reported)
                     text = summary(
-                        self.group, reported, selection=selected, now=datetime.now(UTC), source_state=state
+                        self.group, reported, selection=selected, now=now, source_state=state
                     )
                     if text:
                         state = text
                     elif school_summary and not lunch_error:
                         state = None
                         attrs.clear()
-        return {"label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs}
+        result: dict[str, Any] = {
+            "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
+        }
+        if days:
+            result["schoolDays"] = days
+        if notices:
+            result["notices"] = notices
+        if self.timer_name is not None:
+            for slot, (timer, name, ringing) in enumerate(_KITCHEN_TIMER_SLOTS, start=1):
+                if self.timer_name == name and self.entity in (timer, ringing):
+                    result["timerSlot"] = slot
+                    break
+        return result
 
 
 def _no_project(states: Mapping[str, str]) -> None:
     return None  # ConnectedFeature.value replaces the generic projection
 
 
+def calendar_title(value: object) -> str | None:
+    """One title policy for week events and the state-only fallback."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) > 120 or not _valid_label_text(text) or _ENTITY_ID_IN_TEXT.search(text):
+        return None
+    if _UNSAFE_TEXT.search(text) or any(unicodedata.category(ch) == "Cf" for ch in text):
+        return None
+    return text
+
+
 def _valid_label(label: object) -> bool:
-    if not isinstance(label, str) or not label.strip() or len(label) > MAX_LABEL_LEN:
+    return isinstance(label, str) and len(label) <= MAX_LABEL_LEN and _valid_label_text(label)
+
+
+def _valid_label_text(label: str) -> bool:
+    if not label.strip():
         return False
     if _HTML_OR_URL.search(label):
         return False

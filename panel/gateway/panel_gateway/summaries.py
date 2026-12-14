@@ -16,14 +16,23 @@ KEYS: dict[str, frozenset[str]] = {
     "schedule": frozenset({"today", "next"}),
 }
 
+_INTERNAL_NAME = re.compile(r"\b[a-z_][a-z0-9_]*\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
 _SCHOOL_ZONE = ZoneInfo("America/New_York")
 _SUMMARY_LIMIT = 200
 _TEXT_LIMIT = 1024
+_MAX_NOTIFICATIONS = 128
+_MAX_NOTICE_ROWS = 32
+_NOTICE_TEXT_UNITS = 512
 _MAX_SCHOOLS = 32
 _CUTOFF = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}")
 _UNSAFE_TEXT = re.compile(
     r"[<>]|//|(?<!\w)/[a-z0-9]|\b(?:https?|ftp|file|javascript|vbscript|data|mailto|tel|sms|blob|about|wss?):"
     r"|\b(?:[a-z0-9-]+\.)+[a-z]{2,63}\b",
+    re.ASCII | re.IGNORECASE,
+)
+_NOTICE_ID = re.compile(
+    r"\b(?:[a-f0-9]{24}|[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+    r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3})\b",
     re.ASCII | re.IGNORECASE,
 )
 
@@ -68,12 +77,59 @@ def _countdown(attrs: Mapping[str, object]) -> str:
     return f"{title} — {remaining}"
 
 
-def _notification(attrs: Mapping[str, object]) -> str:
-    notifications = _array(attrs.get("notifications"), 128)
+def _notification_source(attrs: Mapping[str, object]) -> tuple[Sequence[object], int]:
+    notifications = _array(attrs.get("notifications"), _MAX_NOTIFICATIONS)
     index = attrs.get("active_index")
     if type(index) is not int or not 0 <= index < len(notifications):
         raise _InvalidField
-    return _plain(_object(notifications[index]).get("text"))
+    return notifications, index
+
+
+def _notification_text(value: object) -> str:
+    item = _object(value)
+    private = item.get("private", False)
+    if not _visible(item) or (private is not False and private != "false"):
+        raise _InvalidField
+    text = _plain(item.get("text"))
+    if _INTERNAL_NAME.search(text) or _NOTICE_ID.search(text):
+        raise _InvalidField
+    for key in ("id", "source_id"):
+        identifier = item.get(key)
+        if isinstance(identifier, str) and 0 < len(identifier) <= len(text) and re.search(
+            rf"(?<![\w-]){re.escape(identifier)}(?![\w-])", text, re.IGNORECASE
+        ):
+            raise _InvalidField
+    return text
+
+
+def _notification(attrs: Mapping[str, object]) -> str:
+    notifications, index = _notification_source(attrs)
+    return _notification_text(notifications[index])
+
+
+def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool]]:
+    """Project visible display text in publisher order, retaining a valid active row."""
+    try:
+        notifications, active_index = _notification_source(attrs)
+    except _InvalidField:
+        return []
+
+    rows: list[dict[str, str | bool]] = []
+    for index, item in enumerate(notifications):
+        active = index == active_index
+        if len(rows) == _MAX_NOTICE_ROWS and not active:
+            continue
+        try:
+            text = _notification_text(item)
+        except _InvalidField:
+            continue
+        encoded = text.encode("utf-16-le")
+        if len(encoded) > _NOTICE_TEXT_UNITS * 2:
+            text = encoded[: (_NOTICE_TEXT_UNITS - 1) * 2].decode("utf-16-le", errors="ignore").rstrip() + "…"
+        if len(rows) == _MAX_NOTICE_ROWS:
+            rows.pop()  # Reserve the last row for a valid active item beyond the cap.
+        rows.append({"text": text, "active": active})
+    return rows
 
 
 def _lunch_date(cutoff: object, now: datetime | None) -> date:
@@ -91,11 +147,21 @@ def _lunch_date(cutoff: object, now: datetime | None) -> date:
     return local.date()
 
 
+def _visible(entry: Mapping[str, object]) -> bool:
+    hidden = entry.get("hidden", False)
+    hidden_on_calendar = entry.get("hide_on_calendars", "0")
+    return (hidden is False or hidden == "false") and (
+        hidden_on_calendar is False or hidden_on_calendar == "0"
+    )
+
+
 def _menu(school: Mapping[str, object], target: date) -> str:
     notice = ""
     items: Sequence[object] | None = None
     for raw_day in _array(school.get("days"), 128):
         day = _object(raw_day)
+        if not _visible(day):
+            continue
         year, month, number = day.get("year"), day.get("month"), day.get("day")
         if type(year) is not int or type(month) is not int or type(number) is not int:
             raise _InvalidField
@@ -109,6 +175,8 @@ def _menu(school: Mapping[str, object], target: date) -> str:
     included: list[str] = []
     for raw_item in items or ():
         item = _object(raw_item)
+        if not _visible(item):
+            continue
         role = item.get("role")
         name = _plain(item.get("name"))
         if role == "option":
@@ -147,7 +215,7 @@ def _lunch(
         name = school.get("name")
         if not isinstance(name, str) or len(name) > _TEXT_LIMIT:
             raise _InvalidField
-        if name not in selected:
+        if name not in selected or not _visible(school):
             continue
         if name in seen:
             raise _InvalidField
@@ -166,21 +234,26 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     if day is not None and (type(day) is not int or not 1 <= day <= 999):
         raise _InvalidField
     note = _plain(row.get("note"), optional=True)
+    if _INTERNAL_NAME.search(note):
+        note = ""
     names: list[str] = []
     # AppDaemon publishes class lists separately from its today/next summaries.
     stamp = row.get("date")
     days = _object(attrs.get("days", {}))
     by_date = _object(days.get(stamp, {})) if isinstance(stamp, str) else {}
+    if not _visible(row) or not _visible(by_date):
+        return ""
     classes = by_date.get("classes") or row.get("classes") or []
     if not classes and day is not None:
         classes = _object(attrs.get("cycle", {})).get(str(day), [])
     for raw_class in _array(classes, 32):
         school_class = _object(raw_class)
-        hidden = school_class.get("hidden")
-        if hidden is True or hidden == "true":
+        if not _visible(school_class):
             continue
         short = _plain(school_class.get("short"), optional=True)
-        names.append(short or _plain(school_class.get("course")))
+        name = short or _plain(school_class.get("course"))
+        if not _INTERNAL_NAME.search(name):
+            names.append(name)
 
     raw_date = row.get("date")
     if raw_date in (None, "") and day is None and not names:

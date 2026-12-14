@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
+from panel_gateway.forecast import Row, sanitize_daily
 from panel_gateway.policy import AttributeValue, PolicyError, ServiceCall
 from panel_gateway.transport import Connection, Transport
 
@@ -101,6 +102,7 @@ class Upstream:
         rng: random.Random,
         limits: Limits,
         attribute_keys: Mapping[str, frozenset[str]] | None = None,
+        forecast_entities: frozenset[str] = frozenset(),
     ) -> None:
         self._transport = transport
         self._url = url
@@ -140,6 +142,17 @@ class Upstream:
         # Per entity, the last few observations: (sequence, HA context, the states HA held once
         # that observation's event was applied, the target as reported, absent if unusable).
         self._observations: dict[str, deque[tuple[int, str | None, Mapping[str, str]]]] = {}
+        # Daily forecasts: only for weather entities the caller authorises that are also
+        # allowlisted, desired, subscribed and reporting a usable state. Rows are sanitised
+        # (``forecast.py``) and keyed by server-side entity_id.
+        self._forecast_entities = frozenset(
+            e for e in forecast_entities & entity_ids if e.startswith("weather.")
+        )
+        self._forecast_demand: frozenset[str] = frozenset()
+        self.forecasts: dict[str, list[Row]] = {}
+        self._fc_subs: dict[str, int] = {}  # subscriptions on the current connection, including pending removals
+        self._fc_ids: dict[int, str] = {}  # subscription id -> entity for messages we still accept
+        self._fc_unsupported: set[str] = set()  # HA refused it during its current period of eligibility
 
     def add_listener(self, listener: UpstreamListener) -> None:
         self._listeners.add(listener)
@@ -158,9 +171,24 @@ class Upstream:
                 await self._task
             self._task = None
 
-    async def set_scope(self, entities: frozenset[str]) -> None:
-        """Subscribe exactly ``entities`` (within the allowlist); an empty scope subscribes nothing."""
+    async def set_scope(
+        self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None
+    ) -> None:
+        """Set both scopes before yielding to the worker.
+
+        Forecast demand may further restrict the configured forecast entities in scope.
+        """
         self.desired = entities & self.entity_ids
+        forecasts = self._forecast_entities & self.desired
+        if forecast_demand is not None:
+            forecasts &= forecast_demand
+        dropped = self._forecast_demand - forecasts
+        self._forecast_demand = forecasts
+        changed = False
+        for eid in dropped:
+            changed |= self._drop_forecast(eid)
+        if changed:
+            self._notify()
         self._scope_version += 1
         kick = self._scope_kick
         if self._conn is None or not self.available or kick is None:
@@ -280,6 +308,7 @@ class Upstream:
             self.states.clear()
             self.attributes.clear()
             self._observations.clear()
+            self._reset_forecasts()
             if self.desired:
                 await self._subscribe_inline(conn, self.desired)
             return conn
@@ -345,6 +374,12 @@ class Upstream:
                         await conn.close()
                     return
                 self._release_scope_waiters(version)
+                if conn is self._conn:
+                    try:
+                        await self._sync_forecasts(conn)
+                    except OSError as exc:  # the socket is gone; the reader ends this connection
+                        log.info("upstream forecast sync failed kind=%s", type(exc).__name__)
+                        return
         finally:
             if self._scope_worker_conn is conn:
                 self._scope_kick = None
@@ -386,6 +421,7 @@ class Upstream:
             self.subscribed = frozenset()
             self.states.clear()
             self.attributes.clear()
+            self.forecasts.clear()  # subscriptions are dropped by the forecast sync that follows
         if old is not None:
             reply = await self._request(
                 conn,
@@ -427,6 +463,8 @@ class Upstream:
                 self._conn = None
                 self._sub_id = None
                 self.subscribed = frozenset()
+                if self._reset_forecasts():
+                    self._notify()
                 for fut in self._pending.values():
                     if not fut.done():
                         fut.set_exception(ConnectionError("upstream lost"))
@@ -462,7 +500,11 @@ class Upstream:
             mid = msg.get("id")
             kind = msg.get("type")
             nxt = self._next_sub
+            if isinstance(mid, int) and mid in self._fc_ids:
+                self._forecast_message(mid, msg)
+                continue
             if kind == "event" and isinstance(msg.get("event"), dict) and mid is not None:
+                before = self._forecast_wanted()
                 if nxt is not None and mid == nxt[0] and not nxt[2].done():
                     if not isinstance(msg["event"].get("a"), dict):
                         continue  # not its first event; the current subscription still serves
@@ -475,6 +517,11 @@ class Upstream:
                     self._apply(msg["event"])
                 else:
                     continue
+                after = self._forecast_wanted()
+                for eid in before - after:
+                    self._drop_forecast(eid)
+                if after != before and self._scope_kick is not None:
+                    self._scope_kick.set()
                 self._notify()
             elif kind in ("result", "pong") and isinstance(mid, int) and mid in self._pending:
                 fut = self._pending[mid]
@@ -541,6 +588,91 @@ class Upstream:
         # The connected policy cannot dispatch commands. It needs no history of state maps.
         if seen and self._allowed_calls:
             self._observe(seen)
+
+    def _forecast_eligible(self, eid: str) -> bool:
+        return (
+            eid in self._forecast_demand
+            and eid in self.subscribed
+            and self.states.get(eid) not in (None, "", *_NOT_CONTROLLABLE)
+        )
+
+    def _forecast_wanted(self) -> frozenset[str]:
+        return frozenset(eid for eid in self._forecast_demand if self._forecast_eligible(eid))
+
+    def _drop_forecast(self, eid: str) -> bool:
+        # Retain the old ID for unsubscribe. Messages for it are invalid immediately,
+        # including when demand or a usable state returns before the worker runs.
+        sub_id = self._fc_subs.get(eid)
+        if sub_id is not None:
+            self._fc_ids.pop(sub_id, None)
+        self._fc_unsupported.discard(eid)
+        return self.forecasts.pop(eid, None) is not None
+
+    def _reset_forecasts(self) -> bool:
+        """Forget every forecast subscription and row (a new or lost connection)."""
+        had = bool(self.forecasts)
+        self.forecasts.clear()
+        self._fc_subs.clear()
+        self._fc_ids.clear()
+        self._fc_unsupported.clear()
+        return had
+
+    async def _sync_forecasts(self, conn: Connection) -> None:
+        """Hold one daily forecast subscription per wanted entity. Scope worker only.
+
+        Messages are sent without waiting for HA's result: the reader handles results and
+        events, so a slow or refused forecast never delays a scope move or its ack. An entity
+        that leaves the wanted set is forgotten before its unsubscribe is sent, so anything
+        HA still sends for it is ignored. A refused unsubscribe is harmless and ignored.
+        """
+        for eid, sub_id in sorted(self._fc_subs.items()):
+            if sub_id in self._fc_ids:
+                continue
+            self._fc_subs.pop(eid, None)
+            await conn.send(
+                json.dumps({"id": self._id(), "type": "unsubscribe_events", "subscription": sub_id})
+            )
+        wanted = self._forecast_wanted()
+        for eid in sorted(wanted - set(self._fc_subs) - self._fc_unsupported):
+            if conn is not self._conn:
+                break
+            if not self._forecast_eligible(eid):
+                continue  # eligibility may have changed during a previous send
+            sub_id = self._id()
+            self._fc_subs[eid] = sub_id
+            self._fc_ids[sub_id] = eid
+            await conn.send(
+                json.dumps(
+                    {
+                        "id": sub_id,
+                        "type": "weather/subscribe_forecast",
+                        "entity_id": eid,
+                        "forecast_type": "daily",
+                    }
+                )
+            )
+
+    def _forecast_message(self, sub_id: int, msg: dict[str, Any]) -> None:
+        """Apply a forecast subscription's result or event; never touches entity state."""
+        eid = self._fc_ids[sub_id]
+        kind = msg.get("type")
+        if kind == "result":
+            if msg.get("success") is not True:  # not found, or no daily forecast
+                del self._fc_ids[sub_id]
+                self._fc_subs.pop(eid, None)
+                self._fc_unsupported.add(eid)
+                if self.forecasts.pop(eid, None) is not None:
+                    self._notify()
+            return
+        if kind != "event":
+            return
+        rows = sanitize_daily(msg.get("event"))
+        if rows is None or not self._forecast_eligible(eid):
+            if self.forecasts.pop(eid, None) is not None:
+                self._notify()
+        elif self.forecasts.get(eid) != rows:
+            self.forecasts[eid] = rows
+            self._notify()
 
     def _merge_attributes(self, eid: str, delta: object) -> None:
         """Merge allowlisted attribute keys; an invalid value drops the key rather than keep it stale."""

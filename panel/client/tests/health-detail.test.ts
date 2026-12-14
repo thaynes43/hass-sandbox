@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { posix as path } from 'node:path'
+import test from 'node:test'
+import { HEALTH_RANKS, healthBoard, type HealthBoard, type HealthRank } from '../src/core/health-detail.ts'
+import { attributeRows, describe, readView, type Entry } from '../src/core/view-model.ts'
+
+// Every value below is made up for the test. Nothing here is household data.
+
+const stamp = '2031-12-31 23:58:00'
+const at = new Date(2031, 11, 31, 23, 58).getTime()
+
+type Raw = { kind?: string; state?: string | null; attributes?: Record<string, unknown>; label?: string }
+
+function health(model: Record<string, Raw>): readonly Entry[] {
+  const raw = Object.fromEntries(Object.entries(model).map(([key, { kind = 'sensor', state = null, attributes = {}, label }]) =>
+    [key, { label: label ?? `Made-up ${key}`, group: 'health', kind, state, attributes }]))
+  return readView('home', raw).byGroup.health ?? []
+}
+
+function ranks(board: HealthBoard): Record<string, HealthRank> {
+  const all = [...(board.heartbeat ? [board.heartbeat] : []), ...board.lanes.flatMap(({ checks }) => checks)]
+  return Object.fromEntries(all.map(({ entry, rank }) => [entry.key, rank]))
+}
+
+test('an empty Health group makes an empty board with no claim', () => {
+  assert.deepEqual(healthBoard([], at), { heartbeat: null, lanes: [], tally: [], worst: null, total: 0 })
+})
+
+test('the heartbeat is graded only by its described age and keeps its raw timestamp', () => {
+  const beat = (state: string | null, now: number) => healthBoard(health({ beat: { kind: 'input_datetime', state } }), now).heartbeat
+  const fresh = beat(stamp, at + 12_000)
+  assert.deepEqual([fresh?.rank, fresh?.word, fresh?.reading.value, fresh?.reading.detail], ['ok', 'On time', '12s ago', `Last reported ${stamp}`])
+  assert.deepEqual([beat(stamp, at + 180_000)?.rank, beat(stamp, at + 180_000)?.reading.value], ['ok', '3m ago'])
+  const late = beat(stamp, at + 180_001)
+  assert.deepEqual([late?.rank, late?.word, late?.reading.value, late?.reading.detail], ['overdue', 'Overdue', 'Stale · 3m', `Last reported ${stamp}`])
+  assert.deepEqual([beat(stamp, at - 2000)?.rank, beat(stamp, at - 2000)?.reading.value], ['ok', 'Within 5s'])
+  for (const state of [null, 'unavailable', 'unknown', '', 'garbled', '2032-01-01 00:00:00']) {
+    const none = beat(state, at)
+    assert.deepEqual([none?.rank, none?.word, none?.reading.tone], ['missing', 'No reading', 'na'], String(state))
+  }
+  const board = healthBoard(health({ beat: { kind: 'input_datetime', state: stamp } }), at + 240_000)
+  assert.deepEqual([board.worst, board.total, board.lanes, board.tally], ['overdue', 1, [], []])
+})
+
+test('a reading is flagged, missing or clear only when it says so itself', () => {
+  const board = healthBoard(health({
+    a_plain: { state: '27' },
+    b_on: { kind: 'binary_sensor', state: 'on' },
+    c_off: { kind: 'binary_sensor', state: 'off' },
+    d_text: { kind: 'input_text', state: 'refill' },
+    e_near: { state: 'not ok' },
+    f_idle: { state: 'idle' },
+    g_switch: { kind: 'switch', state: 'on' },
+    h_running: { kind: 'binary_sensor', state: 'off', attributes: { device_class: 'running' } },
+    i_odd: { kind: 'binary_sensor', state: 'tripped', attributes: { device_class: 'problem' } },
+    j_number: { state: '0', attributes: { unit_of_measurement: 'made-up' } },
+    k_problem: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'problem' } },
+    l_fine: { kind: 'binary_sensor', state: 'off', attributes: { device_class: 'problem' } },
+    m_link: { kind: 'binary_sensor', state: 'off', attributes: { device_class: 'connectivity' } },
+    n_linked: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'connectivity' } },
+    o_low: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'battery' } },
+    p_word: { state: 'critical' },
+    q_word: { state: ' Warning ' },
+    r_word: { state: 'degraded' },
+    s_word: { state: 'ok' },
+    t_none: { state: null },
+    u_none: { state: 'unavailable' },
+    v_none: { state: 'unknown' },
+    w_word: { kind: 'binary_sensor', state: 'critical' },
+  }), at)
+  assert.deepEqual(ranks(board), {
+    a_plain: 'reported', b_on: 'reported', c_off: 'reported', d_text: 'reported', e_near: 'reported', f_idle: 'reported',
+    g_switch: 'reported', h_running: 'reported', i_odd: 'reported', j_number: 'reported',
+    k_problem: 'fault', l_fine: 'ok', m_link: 'fault', n_linked: 'ok', o_low: 'fault',
+    p_word: 'fault', q_word: 'fault', r_word: 'fault', s_word: 'ok',
+    t_none: 'missing', u_none: 'missing', v_none: 'missing', w_word: 'reported',
+  })
+  assert.equal(board.heartbeat, null)
+  assert.equal(board.worst, 'fault')
+})
+
+test('lanes run from actionable to clear and keep the incoming order inside each', () => {
+  const entries = health({
+    a_fine: { kind: 'binary_sensor', state: 'off', attributes: { device_class: 'problem' } },
+    b_plain: { state: '27' },
+    c_none: { state: null },
+    d_beat: { kind: 'input_datetime', state: stamp },
+    e_bad: { state: 'critical', attributes: { message: 'Made-up reason' } },
+    f_none: { state: 'unknown' },
+    g_bad: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'problem' } },
+  })
+  const frozen = JSON.stringify(entries)
+  const board = healthBoard(entries, at + 5000)
+  assert.deepEqual(board.lanes.map(({ rank, title, checks }) => [rank, title, checks.map(({ entry }) => entry.key)]), [
+    ['fault', 'Needs attention', ['e_bad', 'g_bad']],
+    ['missing', 'No reading', ['c_none', 'f_none']],
+    ['reported', 'Reported as is', ['b_plain']],
+    ['ok', 'Reported OK', ['a_fine']],
+  ])
+  assert.deepEqual(board.tally, [
+    { rank: 'fault', count: 2, words: 'need attention' },
+    { rank: 'missing', count: 2, words: 'with no reading' },
+    { rank: 'reported', count: 1, words: 'reported as is' },
+    { rank: 'ok', count: 1, words: 'reported OK' },
+  ])
+  assert.deepEqual([board.heartbeat?.entry.key, board.heartbeat?.rank, board.worst, board.total], ['d_beat', 'ok', 'fault', 7])
+  // Each entry is on the board once, with exactly what the shared reading and attribute rows say.
+  const shown = [board.heartbeat!, ...board.lanes.flatMap(({ checks }) => checks)]
+  assert.deepEqual(shown.map(({ entry }) => entry.key).sort(), entries.map(({ key }) => key))
+  for (const check of shown) {
+    assert.deepEqual(check.reading, describe(check.entry, at + 5000))
+    assert.deepEqual(check.rows, attributeRows(check.entry, at + 5000))
+    assert.equal(entries.includes(check.entry), true)
+  }
+  assert.equal(JSON.stringify(entries), frozen)
+  assert.deepEqual(healthBoard(health({ a: { state: 'critical' } }), at).tally, [{ rank: 'fault', count: 1, words: 'needs attention' }])
+  assert.deepEqual(HEALTH_RANKS, ['overdue', 'fault', 'missing', 'reported', 'ok'])
+})
+
+test('several date readings are not a heartbeat and nothing is called overdue', () => {
+  const board = healthBoard(health({
+    a_date: { kind: 'input_datetime', state: stamp },
+    b_date: { kind: 'input_datetime', state: '2031-12-01 00:00:00' },
+  }), at + 86_400_000)
+  assert.equal(board.heartbeat, null)
+  assert.deepEqual(board.lanes.map(({ rank, checks }) => [rank, checks.map(({ reading }) => reading.value)]), [
+    ['reported', [stamp, '2031-12-01 00:00:00']],
+  ])
+  assert.equal(board.worst, 'reported')
+})
+
+test('the board follows changed entries and the moving clock', () => {
+  const model: Record<string, Raw> = {
+    a_beat: { kind: 'input_datetime', state: stamp },
+    b_check: { state: 'ok' },
+    c_check: { state: 'ok' },
+  }
+  const before = healthBoard(health(model), at + 1000)
+  assert.deepEqual([before.worst, before.heartbeat?.reading.value, before.lanes.map(({ rank }) => rank)], ['ok', '1s ago', ['ok']])
+  const later = healthBoard(health(model), at + 200_000)
+  assert.deepEqual([later.worst, later.heartbeat?.rank, later.heartbeat?.reading.value], ['overdue', 'overdue', 'Stale · 3m'])
+  const changed = healthBoard(health({ ...model, b_check: { state: 'critical' }, d_check: { state: null } }), at + 1000)
+  assert.deepEqual(ranks(changed), { a_beat: 'ok', b_check: 'fault', c_check: 'ok', d_check: 'missing' })
+  const removed = healthBoard(health({ c_check: { state: 'ok' } }), at + 1000)
+  assert.deepEqual([removed.heartbeat, removed.total, removed.worst], [null, 1, 'ok'])
+})
+
+test('a long reading is marked for drill-in and a short one is not', () => {
+  const text = 'Made-up words. '.repeat(30).trim()
+  const board = healthBoard(health({
+    a_short: { state: 'critical', attributes: { message: 'Made-up reason' } },
+    b_message: { state: 'critical', attributes: { message: text } },
+    c_state: { kind: 'input_text', state: text },
+    d_edge: { state: 'x'.repeat(24) },
+    e_edge: { state: 'x'.repeat(25) },
+  }), at)
+  const flags = Object.fromEntries(board.lanes.flatMap(({ checks }) => checks).map(({ entry, long, wordy }) => [entry.key, [long, wordy]]))
+  assert.deepEqual(flags, {
+    a_short: [false, false], b_message: [true, false], c_state: [true, true], d_edge: [false, false], e_edge: [false, true],
+  })
+  const full = board.lanes.flatMap(({ checks }) => checks).find(({ entry }) => entry.key === 'b_message')
+  assert.equal(full?.reading.detail, text)
+})
+
+const root = new URL('../', import.meta.url)
+
+function filesUnder(directory: string): string[] {
+  return readdirSync(new URL(directory + '/', root), { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name)
+    if (entry.isDirectory()) return filesUnder(file)
+    return /\.(svelte|[cm]?[jt]sx?|css)$/.test(file) ? [file] : []
+  })
+}
+
+const VIEW = 'src/views/HealthDetail.svelte'
+const DETAIL = 'src/views/Detail.svelte'
+
+/** Detail.svelte with the Health board in place of its sheets for Home's Health group: the wire this view is made for. */
+function wired(detail: string): string {
+  const sheets = detail.slice(detail.indexOf('  <div class="sheets"'), detail.lastIndexOf('</div>'))
+  if (detail.includes('HealthDetail')) return detail
+  return detail
+    .replace("import Icon from '../shell/Icon.svelte'", "import Icon from '../shell/Icon.svelte'\n  import HealthDetail from './HealthDetail.svelte'")
+    .replace(sheets, `  {#if $detail?.group === 'health' && $view.viewId === 'home'}\n    <HealthDetail {entries} now={$now} />\n  {:else}\n${sheets}  {/if}\n`)
+}
+
+test('the view holds the Home guardrails once wired, with no timer, listener, link or network of its own', async () => {
+  const sources = new Map(['index.html', ...filesUnder('src')].map((file) => [file, readFileSync(new URL(file, root), 'utf8')]))
+  const view = sources.get(VIEW)
+  assert.ok(view, 'the view exists')
+  sources.set(DETAIL, wired(sources.get(DETAIL) ?? ''))
+  assert.match(sources.get(DETAIL) ?? '', /<HealthDetail \{entries\} now=\{\$now\} \/>/)
+  const guardrails = './panel-guardrails.mjs'
+  const { inspectPanel } = (await import(guardrails)) as {
+    inspectPanel: (files: Map<string, string>) => { violations: string[]; coverage: { homeTemplatesInspected: number } }
+  }
+  const unwired = new Map(sources).set(DETAIL, (sources.get(DETAIL) ?? '').replace("import HealthDetail from './HealthDetail.svelte'", ''))
+  const { violations, coverage } = inspectPanel(sources)
+  assert.deepEqual(violations, [])
+  // The wired view is one more template the guardrails walked.
+  assert.notDeepEqual(inspectPanel(unwired).violations, [])
+  assert.ok(coverage.homeTemplatesInspected >= 7)
+
+  assert.match(view, /data-testid="health-detail"/)
+  assert.equal(view.match(/data-testid="detail-\{/g)?.length, 2, 'one sheet for the heartbeat and one for each check')
+  assert.match(view, /let \{ entries, now \}: \{ entries: readonly Entry\[\]; now: number \} = \$props\(\)/)
+  assert.doesNotMatch(view, /setTimeout|setInterval|requestAnimationFrame|addEventListener|\$effect|onMount|fetch\(|WebSocket|https?:|href=|<a\b|runtime\.ts/)
+  const core = sources.get('src/core/health-detail.ts') ?? ''
+  assert.doesNotMatch(core, /setTimeout|setInterval|Date\.now|new Date|fetch\(|https?:|document|window/)
+})
+
+test('an unrecognized device class cannot borrow a label or an OK state', () => {
+  const entries = health({ odd: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'constructor' } } })
+  assert.equal(describe(entries[0], at).value, 'On')
+  assert.equal(ranks(healthBoard(entries, at)).odd, 'reported')
+})
