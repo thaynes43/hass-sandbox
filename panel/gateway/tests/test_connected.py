@@ -211,14 +211,15 @@ async def test_home_timer_names_follow_their_slots_in_snapshots_and_diffs() -> N
         assert h.ha.subscriptions[-1] == sorted({*states, TEMP, GHOST})
         assert model["reading_a"] == {
             "label": "Steep tea", "group": "timers", "kind": "timer", "state": "active",
-            "attributes": {"finishes_at": finish},
+            "attributes": {"finishes_at": finish}, "timerSlot": 1,
         }
         assert model["reading_c"] == {
             "label": "Let dough rest", "group": "timers", "kind": "timer", "state": "paused",
-            "attributes": {"remaining": "0:03:00"},
+            "attributes": {"remaining": "0:03:00"}, "timerSlot": 3,
         }
         assert model["bell_b"] == {
             "label": "Ringing · Toast", "group": "timers", "kind": "input_boolean", "state": "on", "attributes": {},
+            "timerSlot": 2,
         }
         assert model["name_a"]["state"] == "  Steep tea  "
         assert model["reading_b"]["label"] == "Reading B"
