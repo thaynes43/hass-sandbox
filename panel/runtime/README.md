@@ -51,15 +51,26 @@ The connected browser test starts two loopback servers with temporary test
 identities and a short-lived TLS certificate. It drives the built client
 through activation, all routes, a changed reading, lost upstream connectivity
 during layout editing, recovery, layout persistence and sign-out. It uses
-OpenSSL and the Chromium version pinned by the tools lockfile. Run from the
-repository root after building the client.
+OpenSSL and the Chromium version pinned by the tools lockfile. A separate
+LAN context simulates address forwarding, opens Home and room details, then
+checks that switching to an unlisted address denies access.
+
+On LAN Home the test enforces R1, R2 and R4 at provisional 6× throttling.
+It counts HTTP requests plus one socket per load, checks cache misses on
+reload, and adds the first decoded Home snapshot size to HTTP Resource Timing
+transfer bytes. This is a browser estimate and excludes socket framing and TLS.
+Gzip totals conservatively include all built JS and CSS. It then observes
+long tasks for a full idle minute. The single JS heap sample is diagnostic.
+The two-hour CI soak, hardware checks and signed parity remain separate.
+
+Run from the repository root after building the client.
 
 ```sh
 uv sync --directory panel/gateway --locked
 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
-NODE_PATH="$PWD/panel/tools/node_modules" timeout 80 nice -n 19 node panel/runtime/tests/connected.cjs
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 150 nice -n 19 node panel/runtime/tests/connected.cjs
 ```
 
 ## Reserved-address admission

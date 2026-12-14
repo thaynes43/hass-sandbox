@@ -1,3 +1,4 @@
+const { measureHome } = require('./load-budget.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -73,7 +74,7 @@ async function withDisplay(browser, admission, check) {
       assert.deepEqual(faults, [])
       assert.ok(requests.every((r) => r.startsWith(origin + '/')))
     }
-    await check({ ...fixture, ctx, page, id, home, audit, send, sockets, snapshots, faults })
+    await check({ ...fixture, cdp, requests, ctx, page, id, home, audit, send, sockets, snapshots, faults })
   } finally {
     try {
       await ctx?.close()
@@ -162,13 +163,9 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   assert.equal(await id('panel-home').count(), 0)
 }
 
-async function checkLan({ origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults }) {
-  const root = await page.goto(origin + '/')
-  assert.equal(root.status(), 200)
-  assert.equal(root.request().redirectedFrom(), null)
-  assert.equal(page.url(), origin + '/')
-  assert.equal(await root.headerValue('set-cookie'), null)
-  await home()
+async function checkLan(display) {
+  const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
+  await measureHome(display)
   assert.deepEqual(await ctx.cookies(), [])
 
   const detail = id('detail')
@@ -233,7 +230,7 @@ async function checkLan({ origin, groups, slugs, ctx, page, id, home, audit, sen
   await weather.getByText('73°C', { exact: true }).waitFor()
   await stale.waitFor({ state: 'hidden' })
   assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
-  assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
+  assert.equal(sockets.length, 2)
   await audit()
 
   await send('unlist')
