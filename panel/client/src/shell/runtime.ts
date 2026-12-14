@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { GLANCE_MS } from '../core/movie-view.ts'
+import { GLANCE_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
@@ -105,13 +105,6 @@ session.state.subscribe((state) => {
   view.set(next)
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied && detail.get() !== null) detail.set(null)
-  const counting = next.entries.some(isCountingDown)
-  const movies = next.byGroup.movies?.some(entry => entry.movieRows?.length) ?? false
-  if (counting !== everySecond || movies !== rotating) {
-    everySecond = counting
-    rotating = movies
-    if (clockTimer !== null) tick()
-  }
 })
 
 export const version = new VersionWatcher({
@@ -137,6 +130,24 @@ export interface DetailTarget {
   key?: string
 }
 export const detail = writable<DetailTarget | null>(null)
+
+// Diagnostics can retain the Home model. Follow the visible route and sheets too.
+function updateClock(): void {
+  const next = view.get()
+  const counting = next.entries.some(isCountingDown)
+  const movies = route.get().kind === 'home' && !detail.get() && !themeOpen.get()
+    && populatedShelves(next.byGroup.movies ?? []).length > 1
+  if (counting !== everySecond || movies !== rotating) {
+    everySecond = counting
+    rotating = movies
+    if (clockTimer !== null) tick()
+  }
+}
+
+view.subscribe(updateClock)
+route.subscribe(updateClock)
+detail.subscribe(updateClock)
+themeOpen.subscribe(updateClock)
 
 // Arrange mode. Only the order of the movable Home groups changes, and it is
 // saved on every change. Undo steps back through this visit's changes.

@@ -119,7 +119,8 @@ only, plus the local clock for times. `state: null`, `unavailable` and
 "Closed" or "Clear". An attribute that was not sent is not shown. A running
 timer counts down from the `finishes_at` the gateway sent. The shared clock
 ticks every second during a countdown. Otherwise it ticks every 15 seconds
-when Home has movie titles and once a minute elsewhere. The Movies card
+when the Home preview can cycle through at least two populated shelves
+and once a minute elsewhere. The Movies card
 cycles through populated shelves in category order, showing up to three
 titles as space allows. Tap the card to browse all four shelves. A changed heartbeat also
 refreshes the clock. Health reads the helper in the display's local time

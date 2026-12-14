@@ -560,6 +560,15 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
     ['Coming soon', 'The Jetty'],
   ]
   const startSlot = Math.ceil((await page.evaluate(() => Date.now())) / 60_000) * 4
+  // Start just before the next shelf, then let the real clock callback advance
+  // the card without a second visibility event. A minute-only clock times out.
+  await page.evaluate(start => {
+    window.realDateNow = Date.now
+    const offset = start + 14_000 - Date.now()
+    Date.now = () => window.realDateNow() + offset
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, startSlot * 15_000)
+  await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
   for (let step = 0; step <= shelves.length; step++) {
     await setPanelTime(page, (startSlot + step) * 15_000 + 7500)
     const [label, title] = shelves[step % shelves.length]

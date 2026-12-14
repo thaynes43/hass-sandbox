@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { GLANCE_MS, SHELVES, movieGlance, type MovieEntry, type MovieRow } from '../src/core/movie-view.ts'
+import { GLANCE_MS, SHELVES, movieGlance, populatedShelves, type MovieEntry, type MovieRow } from '../src/core/movie-view.ts'
 import type { Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -135,4 +135,12 @@ test('the card adds no clock, timer, request or action and still opens the detai
   // The usual rows are still the last branch, so a card without titles reads as it did.
   assert.ok(markup.includes('{#each plan.rows as row (row.entry.key)}'))
   assert.ok(markup.includes('<span class="reading muted">Nothing reported</span>'))
+})
+
+test('only reported, populated shelves in the first listing drive rotation', () => {
+  assert.equal(populatedShelves(FULL).length, 4)
+  assert.equal(populatedShelves([sensor([]), ...FULL]).length, 0)
+  assert.equal(populatedShelves([sensor(rows('archive', 1))]).length, 0)
+  assert.equal(populatedShelves([sensor(rows('in_theaters', 2), { movieCategories: [] })]).length, 0)
+  assert.equal(populatedShelves([sensor(rows('in_theaters', 2))]).length, 1)
 })
