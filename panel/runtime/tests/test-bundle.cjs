@@ -1,0 +1,25 @@
+// Build a test-only entry in memory without adding a route or a shipped asset.
+const assert = require('node:assert/strict')
+const { resolve } = require('node:path')
+const { pathToFileURL } = require('node:url')
+
+async function script(entry) {
+  const root = resolve('panel/client')
+  const { createRequire } = require('node:module')
+  const fromClient = createRequire(resolve(root, 'package.json'))
+  const { build } = await import(pathToFileURL(fromClient.resolve('vite')))
+  const config = await build({
+    root, logLevel: 'error',
+    build: {
+      write: false, minify: false,
+      lib: { entry: resolve(root, 'tests', entry), formats: ['iife'], name: 'lab' },
+    },
+  })
+  const outputs = (Array.isArray(config) ? config : [config]).flatMap((result) => result.output)
+  const code = outputs.filter(item => item.type === 'chunk')
+  assert.equal(code.length, 1)
+  assert.deepEqual(code[0].imports, [])
+  return { js: code[0].code, css: outputs.filter(item => item.fileName.endsWith('.css')).map(item => item.source).join('\n') }
+}
+
+module.exports = { script }

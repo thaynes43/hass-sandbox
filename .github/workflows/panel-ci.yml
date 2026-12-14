@@ -213,6 +213,16 @@ jobs:
           fi
           grep '^LAN R8 {' <<< "$report" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check the disconnected camera grid using resized test images
+        timeout-minutes: 2
+        env:
+          PYTHONPATH: panel/gateway
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          nice -n 19 uv sync --directory panel/gateway --locked
+          timeout 60 nice -n 19 node panel/runtime/tests/media/check.cjs
+
   panel:
     needs: [changes, client, gateway, fixture]
     if: always()
