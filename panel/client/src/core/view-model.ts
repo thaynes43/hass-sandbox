@@ -540,8 +540,9 @@ export function describe(entry: Entry, now: number): Reading {
       const low = numeric(a.target_temp_low) ?? NaN
       const high = numeric(a.target_temp_high) ?? NaN
       const paired = (state === 'heat_cool' || state === 'auto') && low >= -76 && low <= high && high <= 212
-      const range = paired ? `${trim(low)}°–${trim(high)}°` : null
-      const target = degrees(a.temperature) ?? range
+      const single = degrees(a.temperature)
+      const range = !single && paired ? `${trim(low)}°–${trim(high)}°` : null
+      const target = single ?? range
       const action = typeof a.hvac_action === 'string' ? words(a.hvac_action) : plain
       const humidity = percent(a.current_humidity ?? a.humidity)
       const current = degrees(a.current_temperature)
@@ -549,7 +550,7 @@ export function describe(entry: Entry, now: number): Reading {
         title: label,
         value: current ?? plain,
         // A reported range stands on its own when the current reading is missing.
-        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : range && target === range ? { glance: range } : {}),
+        ...(current && (target || state === 'off') ? { glance: state === 'off' ? `${current} · Off` : `${current} → ${target}` } : range ? { glance: range } : {}),
         detail: join([target ? `${action} to ${target}` : action, humidity && `${humidity} humidity`]),
         tone: state === 'off' ? 'idle' : 'on',
       }

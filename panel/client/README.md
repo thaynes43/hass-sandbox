@@ -106,8 +106,9 @@ unavailable calendar is counted in a notice. All test events are made up.
 Four Home cards use `cardOrder` in `src/core/card.ts` to put the primary
 readings in the space available. Climate shows thermostats first.
 In the smallest positions, both thermostat rows fit under the total count.
-When the source reports a range in automatic mode, the card shows both
-bounds. Older bindings may provide only a single target. Locks
+The card uses a single reported target first, matching the detail. In automatic
+mode with no single target, both bounds appear together even if the current
+temperature is missing. Locks
 shows the reported text summary, then lock states. An unavailable summary
 or one that renders as blank follows the locks. Timers shows active
 indicators, then running and paused timers, then the remaining timers.
