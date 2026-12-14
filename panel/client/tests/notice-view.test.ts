@@ -1,0 +1,266 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { compile } from 'svelte/compiler'
+import {
+  MAX_NOTICES,
+  MAX_NOTICE_CHARS,
+  SWIPE_MIN_PX,
+  keyStep,
+  locate,
+  noticeScale,
+  noticeSheet,
+  noticesOf,
+  pinAt,
+  stepPin,
+  swipeStep,
+  type Notice,
+  type NoticeEntry,
+  type Pin,
+} from '../src/core/notice-view.ts'
+import type { Entry } from '../src/core/view-model.ts'
+
+// Every value below is made up for the test. Nothing here is household data.
+
+const NOW = new Date(2031, 0, 6, 12, 0, 0).getTime()
+
+function notice(text: string, active = false): Notice {
+  return { text, active }
+}
+
+function sensor(notices?: unknown, patch: Partial<Entry> = {}): Entry {
+  const entry: Entry = {
+    key: 'notice_001',
+    label: 'Test notices',
+    group: 'notifications',
+    kind: 'sensor',
+    state: 'on',
+    attributes: { message: 'Sample two' },
+    ...patch,
+  }
+  return notices === undefined ? entry : ({ ...entry, notices } as NoticeEntry)
+}
+
+const THREE = [notice('Sample one'), notice('Sample two', true), notice('Sample three')]
+
+/** The place a reader ends on after a run of steps, each taken from the sheet as it then is. */
+function walk(entry: Entry, steps: readonly number[], from: Pin | null = null): Pin | null {
+  return steps.reduce<Pin | null>((pin, delta) => stepPin(noticeSheet(entry, NOW, pin), delta) ?? pin, from)
+}
+
+test('an entry with no list, or a list of the wrong shape, reads as having none', () => {
+  assert.equal(noticesOf(sensor()), null)
+  for (const wrong of [null, 'Sample', 7, { text: 'Sample', active: true }]) {
+    assert.equal(noticesOf(sensor(wrong)), null, JSON.stringify(wrong))
+  }
+  assert.deepEqual(noticesOf(sensor([])), [])
+})
+
+test('the list keeps publisher order and leaves out blank or wrongly shaped items', () => {
+  const raw = [notice('Sample one'), null, 'Sample', { text: 9, active: true }, notice('   '), { text: ' Sample two ' }, notice('Sample three', true)]
+  assert.deepEqual(noticesOf(sensor(raw)), [notice('Sample one'), notice('Sample two'), notice('Sample three', true)])
+})
+
+test('the list is held to 32 texts of 512 characters, with at most one active', () => {
+  const many = Array.from({ length: MAX_NOTICES + 8 }, (_, at) => notice(`Sample ${at + 1}`, at === 3 || at === 5 || at === 35))
+  const listed = noticesOf(sensor(many)) ?? []
+  assert.equal(listed.length, MAX_NOTICES)
+  assert.equal(listed.at(-1)?.text, `Sample ${MAX_NOTICES}`)
+  assert.deepEqual(listed.flatMap((item, at) => (item.active ? [at] : [])), [3])
+
+  const long = noticesOf(sensor([notice('é'.repeat(MAX_NOTICE_CHARS + 40)), notice('😀'.repeat(MAX_NOTICE_CHARS + 1)), notice('x'.repeat(MAX_NOTICE_CHARS))])) ?? []
+  assert.deepEqual(long.map((item) => Array.from(item.text).length), [MAX_NOTICE_CHARS, MAX_NOTICE_CHARS, MAX_NOTICE_CHARS])
+  assert.ok(!long[1].text.includes('�'), 'a clipped text never ends on half a character')
+  // Anything truthy but not true is not the active marker.
+  assert.deepEqual(noticesOf(sensor([{ text: 'Sample', active: 'true' }, { text: 'Sample two', active: 1 }]))?.map((item) => item.active), [false, false])
+})
+
+test('with no list the sheet is generic and shows the existing summary', () => {
+  const sheet = noticeSheet(sensor(), NOW)
+  assert.equal(sheet.mode, 'generic')
+  assert.equal(sheet.reading.value, 'Sample two')
+  assert.equal(sheet.shown, null)
+  assert.equal(sheet.index, -1)
+  assert.equal(sheet.live, true)
+})
+
+test('an unavailable sensor shows the generic unavailable state, and never a list', () => {
+  for (const state of [null, 'unavailable', 'unknown']) {
+    const sheet = noticeSheet(sensor(THREE, { state }), NOW, pinAt(THREE, 0))
+    assert.equal(sheet.mode, 'generic', String(state))
+    assert.equal(sheet.reading.tone, 'na')
+    assert.equal(sheet.reading.value, state === 'unknown' ? 'Unknown' : 'Unavailable')
+    assert.deepEqual(sheet.notices, [])
+    assert.equal(sheet.lost, false)
+  }
+})
+
+test('an empty list is its own state and keeps the summary', () => {
+  const sheet = noticeSheet(sensor([], { state: '', attributes: {} }), NOW)
+  assert.equal(sheet.mode, 'empty')
+  assert.equal(sheet.reading.value, 'Nothing reported')
+  assert.equal(stepPin(sheet, 1), null)
+})
+
+test('one text is shown with its active marker and has nowhere to step', () => {
+  const sheet = noticeSheet(sensor([notice('Sample only', true)]), NOW)
+  assert.equal(sheet.mode, 'list')
+  assert.deepEqual([sheet.index, sheet.activeIndex, sheet.shown?.active], [0, 0, true])
+  assert.equal(stepPin(sheet, 1), null)
+  assert.equal(stepPin(sheet, -1), null)
+})
+
+test('the live view follows the active text, and the first text when none is active', () => {
+  const entry = sensor(THREE)
+  assert.deepEqual([noticeSheet(entry, NOW).index, noticeSheet(entry, NOW).live], [1, true])
+  const rotated = sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)])
+  assert.equal(noticeSheet(rotated, NOW).shown?.text, 'Sample three')
+  const idle = noticeSheet(sensor(THREE.map((item) => notice(item.text))), NOW)
+  assert.deepEqual([idle.index, idle.activeIndex, idle.shown?.active, idle.live], [0, -1, false, true])
+})
+
+test('Previous and Next reach every text in order and stop at both ends', () => {
+  const texts = Array.from({ length: MAX_NOTICES }, (_, at) => notice(`Sample ${at + 1}`, at === 4))
+  const entry = sensor(texts)
+  const seen = new Set<string>()
+  let pin = walk(entry, Array.from({ length: MAX_NOTICES }, () => -1))
+  assert.equal(pin?.index, 0, 'Previous stops on the first text')
+  for (let at = 0; at < MAX_NOTICES; at += 1) {
+    const sheet = noticeSheet(entry, NOW, pin)
+    assert.equal(sheet.index, at)
+    assert.equal(sheet.live, false)
+    seen.add(sheet.shown?.text ?? '')
+    pin = stepPin(sheet, 1) ?? pin
+  }
+  assert.equal(seen.size, MAX_NOTICES)
+  assert.equal(pin?.index, MAX_NOTICES - 1, 'Next stops on the last text')
+})
+
+test('a reader who browses stays on their text while the display rotates', () => {
+  const pin = walk(sensor(THREE), [-1])
+  assert.deepEqual(pin, { text: 'Sample one', index: 0 })
+  const rotated = noticeSheet(sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)]), NOW, pin)
+  assert.deepEqual([rotated.index, rotated.activeIndex, rotated.live, rotated.lost], [0, 2, false, false])
+  assert.equal(rotated.shown?.active, false)
+  // Rotation onto the text being read marks it, and the reader still does not move with it afterwards.
+  const onto = noticeSheet(sensor([notice('Sample one', true), notice('Sample two'), notice('Sample three')]), NOW, pin)
+  assert.deepEqual([onto.index, onto.shown?.active, onto.live], [0, true, false])
+})
+
+test('a reader keeps their text when the list reorders, grows or repeats a text', () => {
+  const pin = pinAt(THREE, 2)
+  assert.ok(pin)
+  const grown = [notice('Sample new'), ...THREE]
+  assert.equal(noticeSheet(sensor(grown), NOW, pin).index, 3)
+  const reordered = [THREE[2], THREE[0], THREE[1]]
+  assert.equal(noticeSheet(sensor(reordered), NOW, pin).index, 0)
+  const repeated = [notice('Same'), notice('Other'), notice('Same'), notice('Other two'), notice('Same')]
+  assert.equal(locate(repeated, { text: 'Same', index: 2 }), 2, 'the same position wins')
+  assert.equal(locate(repeated, { text: 'Same', index: 3 }), 2, 'then the nearest one, the earlier of two')
+  assert.equal(locate(repeated, { text: 'Same', index: 9 }), 4)
+  assert.equal(locate(repeated, { text: 'Gone', index: 0 }), -1)
+})
+
+test('the view returns to live when the text being read is no longer reported, or the list clears', () => {
+  const pin = pinAt(THREE, 0)
+  const without = noticeSheet(sensor(THREE.slice(1)), NOW, pin)
+  assert.deepEqual([without.live, without.lost, without.shown?.text], [true, true, 'Sample two'])
+  // The next step is taken from the live position and replaces the old place.
+  assert.deepEqual(stepPin(without, 1), { text: 'Sample three', index: 1 })
+  const cleared = noticeSheet(sensor([]), NOW, pin)
+  assert.deepEqual([cleared.mode, cleared.lost, cleared.live], ['empty', false, true])
+  // With no place there is nothing to lose, and Back to live is just no place.
+  assert.equal(noticeSheet(sensor(THREE.slice(1)), NOW, null).lost, false)
+})
+
+test('the summary is shown only when it says something the listed texts do not', () => {
+  assert.equal(noticeSheet(sensor(THREE), NOW).summary, '', 'the message is already listed')
+  assert.equal(noticeSheet(sensor(THREE), NOW, pinAt(THREE, 0)).summary, '', 'also while another text is read')
+  const counted = sensor(THREE, { state: '3 waiting', attributes: { message: 'Sample two' } })
+  assert.equal(noticeSheet(counted, NOW).summary, '3 waiting')
+  const both = sensor(THREE, { state: 'Sample status', attributes: { message: 'Sample extra' } })
+  assert.equal(noticeSheet(both, NOW).summary, 'Sample status · Sample extra')
+})
+
+test('several sensors each keep their own place', () => {
+  const first = sensor(THREE)
+  const second = sensor([notice('Other one', true), notice('Other two')], { key: 'notice_002', label: 'Other notices' })
+  const pins = new Map<string, Pin | null>([[first.key, walk(first, [1])]])
+  const sheets = [first, second, sensor(undefined, { key: 'notice_003' })].map((entry) => noticeSheet(entry, NOW, pins.get(entry.key) ?? null))
+  assert.deepEqual(sheets.map((sheet) => [sheet.mode, sheet.index, sheet.live]), [['list', 2, false], ['list', 0, true], ['generic', -1, true]])
+})
+
+test('a long text drops a size, and the longest allowed text is still one sheet', () => {
+  assert.equal(noticeScale('Sample'), 'xl')
+  assert.equal(noticeScale('a\nb\nc'), 'lg')
+  assert.equal(noticeScale('x'.repeat(200)), 'lg')
+  assert.equal(noticeScale('x'.repeat(MAX_NOTICE_CHARS)), 'md')
+  assert.equal(noticeScale(Array.from({ length: 12 }, () => 'line').join('\n')), 'md')
+  const sheet = noticeSheet(sensor([notice(`${'word '.repeat(120)}end`, true)]), NOW)
+  assert.equal(sheet.scale, 'md')
+  assert.ok(Array.from(sheet.shown?.text ?? '').length <= MAX_NOTICE_CHARS)
+})
+
+test('a sideways swipe steps, and a tap, a short drag or a vertical move does not', () => {
+  assert.equal(swipeStep(-SWIPE_MIN_PX, 0), 1, 'left is Next')
+  assert.equal(swipeStep(SWIPE_MIN_PX, 0), -1, 'right is Previous')
+  assert.equal(swipeStep(-200, 90), 1)
+  assert.equal(swipeStep(0, 0), 0)
+  assert.equal(swipeStep(-(SWIPE_MIN_PX - 1), 0), 0)
+  assert.equal(swipeStep(-200, 101), 0, 'a diagonal move is left to scroll')
+  assert.equal(swipeStep(10, 400), 0)
+  assert.equal(swipeStep(Number.NaN, 0), 0)
+})
+
+test('only the plain arrow keys step, and never from a field being edited', () => {
+  assert.equal(keyStep({ key: 'ArrowRight' }), 1)
+  assert.equal(keyStep({ key: 'ArrowLeft' }), -1)
+  for (const key of ['ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' ', 'Escape', 'a']) assert.equal(keyStep({ key }), 0, key)
+  for (const held of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey', 'defaultPrevented'] as const) {
+    assert.equal(keyStep({ key: 'ArrowRight', [held]: true }), 0, held)
+  }
+  assert.equal(keyStep({ key: 'ArrowRight', target: { tagName: 'INPUT' } }), 0)
+  assert.equal(keyStep({ key: 'ArrowRight', target: { tagName: 'DIV', isContentEditable: true } }), 0)
+  assert.equal(keyStep({ key: 'ArrowRight', target: { tagName: 'BUTTON' } }), 1)
+})
+
+const file = new URL('../src/views/NoticeDetail.svelte', import.meta.url)
+const source = readFileSync(file, 'utf8')
+
+test('the component compiles clean and keeps its styles to itself', () => {
+  const { warnings, css } = compile(source, { filename: 'NoticeDetail.svelte', generate: 'client' })
+  assert.deepEqual(warnings.map((warning) => warning.code), [])
+  assert.ok(css?.code, 'it has a scoped style block')
+  for (const rule of css.code.split('}').filter((part) => part.includes('{'))) {
+    assert.match(rule.split('{')[0], /\.svelte-[a-z0-9]+/, `scoped selector: ${rule.split('{')[0].trim()}`)
+  }
+})
+
+test('the component keeps the agreed hooks and adds no timer, request, storage, command or link', () => {
+  for (const hook of [
+    'data-testid="notice-detail"',
+    'data-testid="detail-{entry.key}"',
+    '<h2 class="grow ell">{entry.label}</h2>',
+    '<h2>{entry.label}</h2>',
+    'data-testid="notice-previous"',
+    'data-testid="notice-next"',
+    'data-testid="notice-live"',
+    'data-testid="notice-position"',
+    'data-testid="notice-active"',
+    'data-testid="notice-text"',
+    'This is no longer reported.',
+  ]) {
+    assert.ok(source.includes(hook), hook)
+  }
+  // Both shapes of sheet keep the detail wrapper, and the generic one keeps the original reading.
+  assert.equal(source.split('data-testid="detail-{entry.key}"').length - 1, 2)
+  assert.ok(source.includes("<p class={reading.note ? 'full' : 'big'}>{reading.value}</p>"))
+  assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|fetch\(|WebSocket|localStorage|sessionStorage|\$effect|onMount/)
+  assert.doesNotMatch(source, /https?:|\/\/[a-z]|<a\b|<img|\{@html|href=|\bsend\(|session\b|runtime\.ts/i)
+  // Steps and Back to live are chips, and a chip is at least the 64px touch target.
+  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 5)
+  assert.match(source, /\.top,\s*nav \{[^}]*min-height: var\(--tap\)/)
+  // The stage leaves a vertical move to the page, so a swipe never blocks scrolling the text.
+  assert.match(source, /\.stage \{[^}]*touch-action: pan-y/)
+  assert.match(source, /class="words scroll"/)
+})
