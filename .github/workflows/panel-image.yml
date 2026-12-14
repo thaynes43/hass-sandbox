@@ -1,7 +1,7 @@
 name: Panel Image
 
 # Builds the connected Panel runtime image and smoke-tests it in isolation.
-# Part A of OP1029: no push, no publish, no registry login, no secrets.
+# OP1029. Pull requests run locally. Only main can publish the tested image.
 on:
   pull_request:
     branches: [main]
@@ -19,32 +19,72 @@ permissions:
 
 concurrency:
   group: panel-image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-smoke:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Read the Panel release
+      - &release
+        name: Read the Panel release
         id: version
         run: |
           set -euo pipefail
           version=$(<panel/VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::panel/VERSION is not semver"; exit 1; }
           echo "tag=$version" >> "$GITHUB_OUTPUT"
-      - name: Build the image locally (not pushed)
+      - &build
+        name: Build the runtime image
         env:
           DOCKER_BUILDKIT: "1"
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
-          nice -n 19 docker build --pull -f panel/docker/Dockerfile -t "panel-runtime:${TAG}" .
+          nice -n 19 docker build --pull \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -f panel/docker/Dockerfile -t "panel-runtime:${TAG}" .
           docker image inspect "panel-runtime:${TAG}" --format 'size={{.Size}} user={{.Config.User}}' >> "$GITHUB_STEP_SUMMARY"
-      - name: Smoke test in isolation
+      - &smoke
+        name: Smoke test in isolation
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: panel/docker/smoke.sh "panel-runtime:${TAG}"
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *release
+      - *build
+      - *smoke
+      - name: Authenticate to GHCR on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the smoke-tested image and record its digest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/panel-runtime:${TAG}-${GITHUB_SHA}"
+          docker tag "panel-runtime:${TAG}" "$target"
+          docker push "$target" | tee "$RUNNER_TEMP/panel-push.log"
+          digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) .*$/\1/p' "$RUNNER_TEMP/panel-push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "Panel artifact $target@$digest" | tee -a "$GITHUB_STEP_SUMMARY"
