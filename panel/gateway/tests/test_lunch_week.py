@@ -260,3 +260,11 @@ def test_overflow_keeps_the_cutoff_target_and_preserves_chronological_order(
     assert len(rows) == 28
     assert [row["date"] for row in rows] == sorted(row["date"] for row in rows)
     assert [row["title"] for row in rows if row["date"] == target.isoformat()] == names
+
+
+@pytest.mark.parametrize("key", ["year", "month", "day"])
+def test_out_of_range_component_preserves_other_days(key: str) -> None:
+    broken = menu_day(FRIDAY, "NeverShow")
+    broken[key] = 10**20
+    rows = week(school("Sample West", broken, menu_day(MONDAY)))
+    assert [row["text"] for row in rows] == ["Pasta"]

@@ -50,6 +50,8 @@ def _reported_date(day: Mapping[str, object]) -> date:
     year, month, number = day.get("year"), day.get("month"), day.get("day")
     if type(year) is not int or type(month) is not int or type(number) is not int:
         raise ValueError
+    if not 1 <= year <= 9999 or not 1 <= month <= 12 or not 1 <= number <= 31:
+        raise ValueError
     return date(year, month, number)
 
 
