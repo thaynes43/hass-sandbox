@@ -1,0 +1,1035 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Panel 2.1 · Offline design review</title>
+<style>
+:root {
+  --canvas:#EFF1EB; --surface:#FFFFFF; --high:#E4EAE4;
+  --ink:#192D29; --muted:#4F635F; --line:#D5DFD9;
+  --primary:#006958; --on-primary:#FFFFFF; --selected:#BCEFE0; --on-selected:#004D40;
+  --secondary:#E9E5FC; --on-secondary:#493D73;
+  --attention:#FFDA93; --on-attention:#593300; --error:#FFDAD6; --on-error:#861C19;
+  --font:Roboto, Arial, system-ui, sans-serif;
+  --display:600 76px/84px var(--font); --headline:600 48px/56px var(--font);
+  --value:600 34px/40px var(--font); --title:600 26px/32px var(--font);
+  --body:400 22px/28px var(--font); --label:600 20px/24px var(--font);
+  --detail:400 18px/22px var(--font);
+  --control:16px; --card:28px; --sheet:32px; --pill:999px;
+  --tap:64px; --press:90ms; --slide:140ms; --gap:16px;
+}
+body.night {
+  --canvas:#101817; --surface:#1C2726; --high:#2C3A38;
+  --ink:#ECF2ED; --muted:#B4C5BF; --line:#40504C;
+  --primary:#81D9C3; --on-primary:#00382E; --selected:#174D42; --on-selected:#AFF5DF;
+  --secondary:#383452; --on-secondary:#DFD6FF;
+  --attention:#7B4709; --on-attention:#FFE6BE; --error:#652929; --on-error:#FFDAD6;
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--canvas); color:var(--ink); font:var(--body) }
+main { width:1920px; height:1080px; padding:24px 32px; font-variant-numeric:tabular-nums }
+h1,h2,p { margin:0 }
+h1 { font:var(--headline); letter-spacing:-1.5px }
+h2 { font:var(--title); letter-spacing:-.5px }
+strong,.value { font:var(--value); letter-spacing:-1px }
+small,.detail { font:var(--detail) }
+.label { font:var(--label) }
+.muted { color:var(--muted) }
+button,input { margin:0; padding:0; border:none; background:none; color:inherit; font:inherit;
+  text-align:left; min-height:var(--tap); min-width:var(--tap); cursor:pointer; touch-action:manipulation }
+button { transition:transform var(--press) ease-out }
+button:active:enabled { transform:scale(.97) }
+:focus-visible { outline:3px solid currentColor; outline-offset:-5px }
+:disabled { cursor:default }
+svg { flex:none; width:30px; height:30px; fill:none; stroke:currentColor; stroke-width:1.85;
+  stroke-linecap:round; stroke-linejoin:round; pointer-events:none }
+.sprite { position:absolute; width:0; height:0 }
+.row,.line,.button,.chip,.switch,.rail button,.banner,header { display:flex; align-items:center; gap:12px }
+.line,header { justify-content:space-between }
+.stack,.tile,.list { display:flex; flex-direction:column; gap:var(--gap) }
+.stack > * { flex:none }
+.grow { flex:1; min-width:0 }
+.pair,.grid,.rail { display:grid; gap:var(--gap) }
+.pair { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.grid,.rail { grid-template-columns:repeat(12,140px) }
+.card,.tile,.sheet,.banner { padding:24px; background:var(--surface); border-radius:var(--card); min-width:0 }
+.tile { justify-content:space-between; gap:8px }
+.sheet { border-radius:var(--sheet); background:var(--high); padding:28px }
+.banner { border-radius:var(--control); padding:16px 20px }
+.chip,.button { justify-content:center; border-radius:var(--pill); padding:0 20px; font:var(--label);
+  white-space:nowrap; gap:8px; background:var(--high); color:var(--ink) }
+.button { background:var(--primary); color:var(--on-primary) }
+.icon { padding:0; width:var(--tap); flex:none }
+.clear { background:transparent; color:inherit }
+.tint { background:var(--selected); color:var(--on-selected) }
+.lilac { background:var(--secondary); color:var(--on-secondary) }
+.warn { background:var(--attention); color:var(--on-attention) }
+.fail { background:var(--error); color:var(--on-error) }
+.list { gap:0 }
+.list .row { min-height:72px; gap:16px; width:100% }
+.list .row + .row { border-top:1px solid var(--line) }
+.switch { justify-content:space-between; font:var(--label) }
+.track { display:flex; flex:none; align-items:center; width:78px; height:44px;
+  background:var(--muted); border-radius:var(--pill); padding:6px }
+.track::before { content:""; width:32px; height:32px; background:var(--surface);
+  border-radius:50%; transition:transform var(--slide) ease }
+[aria-checked=true] .track { background:var(--primary) }
+[aria-checked=true] .track::before { transform:translateX(34px); background:var(--on-primary) }
+input[type=range] { width:100%; accent-color:var(--primary); touch-action:pan-y }
+.range { position:relative; display:flex }
+@supports selector(input::-webkit-slider-thumb) {
+  .range::before,.range::after { content:""; position:absolute; top:24px; height:16px;
+    width:100%; background:var(--high); border-radius:8px; pointer-events:none }
+  .range::after { width:var(--level); background:var(--primary) }
+  .range input { z-index:1; appearance:none }
+  .range input::-webkit-slider-thumb { appearance:none; width:24px; height:52px; border-radius:12px;
+    background:var(--primary); border:4px solid var(--surface) }
+}
+.rail button { flex-direction:column; justify-content:flex-start; gap:7px; padding:10px 0 0;
+  text-align:center; font:var(--label); border-radius:var(--control) }
+.rail span,.badge { display:grid; place-items:center; flex:none; width:72px; height:44px; border-radius:var(--pill) }
+.rail button[aria-current],.rail button:active { color:var(--on-selected); background:var(--selected) }
+.rail button[aria-current] span:not(.warn,.fail,.lilac,.tint) { background:var(--primary); color:var(--on-primary) }
+.rail { height:120px; background:var(--high); border-radius:var(--card) }
+@media (prefers-reduced-motion:reduce) { button,.track::before { transition:none } }
+
+/* Frame and compositions */
+header { height:88px; margin-bottom:24px }
+header .clock { font:var(--display); letter-spacing:-4px; margin-right:12px }
+header .row { gap:18px }
+header .forecast { gap:36px }
+.forecast svg { color:var(--primary); width:38px; height:38px }
+.forecast .today svg { height:56px; width:56px }
+header .chip { background:var(--surface) }
+#content { height:784px; margin-bottom:16px }
+#wide { grid-column:span 6; min-width:0 }
+.lane { grid-column:span 3; min-width:0 }
+.notice { position:relative; isolation:isolate; overflow:hidden; height:320px; padding:30px 32px;
+  background:#D2EAE2; color:#123F38; justify-content:space-between; touch-action:pan-y }
+.night .notice { background:#213F44; color:#E1F9ED }
+.notice h1 { margin:10px 0 6px }
+.notice .row { gap:8px }
+.notice .chip { background:#F8FCF7; color:#153C36 }
+.night .notice .chip { background:#33555B; color:#ECF7F6 }
+.notice .index { margin-left:8px; font:var(--detail) }
+.art { display:block; stroke:none; fill:currentColor; width:100%; height:100% }
+.notice .art { position:absolute; z-index:-1; bottom:0; right:0; width:538px }
+.lower { height:448px }
+.agenda { display:flex; flex-direction:column; height:448px; padding:20px 24px }
+.dates,.diary { overflow-y:auto; min-height:0 }
+.agenda > div { width:100% }
+.diary { flex:1 }
+.day { margin:21px 0 8px; font:var(--label); color:var(--primary) }
+.day svg { width:24px; height:24px }
+.event { height:59px; gap:14px }
+.event::before { content:""; height:36px; width:6px; background:var(--primary); border-radius:4px }
+.event:nth-child(even)::before { background:#A993D5 }
+.event small { margin-left:auto; color:var(--muted) }
+.player { height:232px; justify-content:space-between }
+.player .art { width:78px; height:78px; border-radius:18px }
+.player .line { gap:8px }
+.poster { height:200px; padding:0; overflow:hidden; gap:0 }
+.poster .art { height:118px }
+.poster .line { padding:12px 18px; height:82px; width:100%; gap:4px }
+.poster .line svg { width:24px }
+#slot { height:280px; border-radius:var(--card); background:var(--surface); overflow:hidden }
+.countdown { position:relative; height:100%; width:100%; overflow:hidden }
+.countdown .art { width:168px; height:122px; position:absolute; right:0; bottom:0 }
+.timer-list { height:100%; padding:8px; display:grid; gap:8px; grid-template-rows:repeat(var(--rows),1fr) }
+.timer { position:relative; height:100%; border-radius:12px; padding:0 8px; gap:8px; overflow:hidden }
+.timer .chip { padding:0 8px; font:var(--label) }
+.timer .value { font-size:31px }
+.timer .grow { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.timer progress { height:6px; width:calc(100% - 16px); appearance:none; position:absolute;
+  left:8px; bottom:0; border:0; border-radius:4px; overflow:hidden; accent-color:var(--primary) }
+.timer progress::-webkit-progress-bar { background:var(--high) }
+.timer progress::-webkit-progress-value { background:var(--primary) }
+.timer.single { padding:16px; flex-direction:column; align-items:stretch; justify-content:space-evenly }
+button.timer { width:100%; justify-content:space-around }
+#lunch { height:315px; overflow-y:auto; display:block; width:100% }
+#lunch .list .row { height:102px }
+#lunch > .line { margin-bottom:14px }
+.badge { width:56px; height:56px; border-radius:18px }
+.schedule { height:157px; justify-content:space-between; gap:12px }
+.climate { height:200px }
+.climate .pair > div + div { padding-left:20px; border-left:1px solid var(--line) }
+.climate .value { margin:7px 0 4px }
+.entries { height:156px }
+.utilities { height:192px; padding:0 24px }
+.utilities .row { height:96px }
+.board { height:188px; background:#243430; color:#FFFDF2; padding:20px 24px }
+.night .board { background:#253330 }
+.letters { display:grid; grid-template-columns:repeat(13,1fr); gap:4px }
+.letters span { text-align:center; background:#394B47; height:44px; font:var(--title); line-height:44px; border-radius:5px }
+.letters .gold { background:#F8BE68 }
+.letters .mint { background:#83D4BA }
+/* Review pages */
+.tabs { margin:0 0 16px; gap:12px }
+.tabs .chip { flex:1 }
+.catalog { height:704px; margin-bottom:16px; grid-template-rows:312px 376px }
+.spec { grid-column:span 3; min-width:0; display:flex; flex-direction:column; gap:12px }
+.spec > .card,.spec > .tile,.spec > .sheet { flex:1 }
+.spec .tile { width:100% }
+.spec .switch { width:100% }
+.spec .line { width:100% }
+.spec .part { color:var(--muted); font:var(--label); padding-left:6px }
+.spec .part small { margin-right:10px }
+.spec .feature { float:right }
+.spec .card { justify-content:space-between }
+.spec .sheet .chip { background:var(--surface) }
+.spec .banner { min-height:84px }
+.spec .sheet .list { padding:0 16px }
+.pieces { display:grid; grid-template-rows:1fr 1fr; gap:16px }
+.pieces .card { padding:10px 20px; gap:0 }
+.review { grid-column:span 6; gap:24px; height:784px }
+.review .row { gap:10px; flex-wrap:wrap }
+.review .line { gap:24px }
+.review p { line-height:32px }
+.review .chip { background:var(--surface) }
+.review .picked { background:var(--primary); color:var(--on-primary) }
+.review .group h2 { margin-bottom:12px }
+#wide > .sheet { height:100%; gap:28px }
+#wide .switch { width:100% }
+/* Area and detail sheets occupy the same six columns. */
+.room { height:784px; gap:8px }
+.room > .line { height:72px }
+.room h1 { font:var(--value) }
+.room .stack,.room .row,.room .pair { gap:8px }
+.room .bank { background:var(--surface); border-radius:var(--card); padding:8px 16px }
+.room .chip { padding:0 14px }
+.room .icon { padding:0 }
+.bank .unit { height:64px; border-radius:16px; font:var(--label) }
+.bank .unit + .unit:not(.pending,.fail) { border-radius:0; border-top:1px solid var(--line) }
+.bank .unit:is(.pending,.fail) { padding:0 8px }
+.bank .major .unit:is(.pending,.fail) { padding:0 4px }
+.unit small,.unit output { display:block; font:var(--detail) }
+.unit .range { width:48% }
+.unit .chip { flex:1; padding:0 8px }
+.unit .track { margin-left:auto }
+.room .major { height:108px; align-items:center }
+.major .unit { height:108px; align-self:center }
+.major .unit output { line-height:20px }
+.room .bank:has(.major) { padding-block:6px }
+.major .range { width:100% }
+.major button { height:88px; border-radius:16px; padding:0 8px; text-align:center }
+.room .pending { background:var(--selected); color:var(--on-selected) }
+.room .fail .chip,.room .pending .chip { background:var(--surface) }
+.room .pending .range:before { background:var(--surface) }
+.room .media { padding:4px 16px }
+.media .art { height:56px; width:56px; border-radius:12px }
+.room .fail { background:var(--error) }
+.banks { height:704px; overflow-y:auto; align-items:start }
+.yard { position:relative; overflow:hidden; height:704px; padding:0 }
+.yard button { position:absolute; touch-action:manipulation; user-select:none }
+.modes [aria-pressed=true] { background:var(--primary); color:var(--on-primary) }
+.modes .chip { padding:0 8px }
+.room .tile { background:var(--high) }
+.room .tile.tint { background:var(--selected) }
+</style>
+</head>
+<body>
+<!-- One local icon atlas. The scenery below is drawn independently of the text and controls. -->
+<svg class="sprite" aria-hidden="true"><defs>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M21 15A9.5 9.5 0 0 1 9 3a10 10 0 1 0 12 12Z"/></symbol>
+<symbol id="cloud" viewBox="0 0 24 24"><path d="M6 19a5 5 0 1 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1 0 8Z"/></symbol>
+<symbol id="rain" viewBox="0 0 24 24"><path d="M5 15a4 4 0 1 1 1-8 6 6 0 0 1 12 1 4 4 0 1 1 1 7M9 15l-2 5m7-5-2 5m6-2-1 3"/></symbol>
+<symbol id="panel" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 16h12"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 6v12m8-12v12" stroke-width="4"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M7 5l11 7-11 7Z" fill="currentColor"/></symbol>
+<symbol id="skip" viewBox="0 0 24 24"><path d="M5 6l9 6-9 6Zm13 0v12" fill="currentColor"/></symbol>
+<symbol id="prev" viewBox="0 0 24 24"><path d="M19 6l-9 6 9 6ZM6 6v12" fill="currentColor"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18L18 6"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M3 18c5-4 0-13 9-14 9 1 4 10 9 14ZM10 21h4M12 2v2"/></symbol>
+<symbol id="silent" viewBox="0 0 24 24"><path d="M3 3l18 18M6 7c-1 4 1 7-3 11h15M10 4q8-1 8 9M10 21h4"/></symbol>
+<symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 5h3"/></symbol>
+<symbol id="music" viewBox="0 0 24 24"><path d="M9 17V6l12-3v12M9 10l12-3"/><ellipse cx="6" cy="17" rx="3" ry="2.5"/><ellipse cx="18" cy="15" rx="3" ry="2.5"/></symbol>
+<symbol id="meal" viewBox="0 0 24 24"><path d="M3 3v5q0 4 4 4t4-4V3M7 3v18M20 3q-5 1-5 11h5Zm0 11v7"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M2 5q5-2 10 1 5-3 10-1v15q-5-2-10 1-5-3-10-1Zm10 1v15"/></symbol>
+<symbol id="climate" viewBox="0 0 24 24"><path d="M8 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM11 10v8M18 5h3m-3 4h2"/></symbol>
+<symbol id="garage" viewBox="0 0 24 24"><path d="M2 21V7l10-5 10 5v14M6 21V10h12v11M6 14h12M6 18h12"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10l6-3v10l-6-3"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+<symbol id="shed" viewBox="0 0 24 24"><path d="M2 10l10-7 10 7M4 9v12h16V9M9 21v-8h6v8"/></symbol>
+<symbol id="tree" viewBox="0 0 24 24"><path d="M12 17v5M6 17a4 4 0 0 1-1-8 7 7 0 0 1 14 0 4 4 0 0 1-1 8Z"/></symbol>
+<symbol id="leaf" viewBox="0 0 24 24"><path d="M5 18C-2 4 15 6 21 3q0 20-16 15Zm-2 3 12-11"/></symbol>
+<symbol id="door" viewBox="0 0 24 24"><path d="M3 21h18M6 21V3h12v18M14 12h1"/></symbol>
+<symbol id="sofa" viewBox="0 0 24 24"><path d="M5 10V7q0-3 3-3h8q3 0 3 3v3M5 19v2m14-2v2M2 16v-4a2.5 2.5 0 0 1 5 0v2h10v-2a2.5 2.5 0 0 1 5 0v4q0 3-3 3H5q-3 0-3-3Z"/></symbol>
+<symbol id="bed" viewBox="0 0 24 24"><path d="M2 5v15M2 17h20v3m0-3v-5q0-3-3-3h-7v8"/><circle cx="7" cy="11" r="2.5"/></symbol>
+<symbol id="desk" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="9" rx="1"/><path d="M12 12v4M2 16h20M4 16v5m16-5v5"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z"/></symbol>
+<symbol id="bath" viewBox="0 0 24 24"><path d="M2 11h20M4 11v3q0 5 5 5h6q5 0 5-5v-3M7 19l-1 2m11-2 1 2M5 11V5a3 3 0 0 1 6 0"/></symbol>
+<symbol id="time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></symbol>
+<symbol id="alert" viewBox="0 0 24 24"><path d="M12 3 1 21h22Zm0 7v4m0 3v.1"/></symbol>
+</defs></svg>
+<main></main>
+<script>
+'use strict';
+const main = document.querySelector('main');
+const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+function button(action, label, glyph, style='chip', text='') {
+  return `<button class="${style} ${text?'':'icon'}" data-action="${action}" aria-label="${label}">${glyph?icon(glyph):''}${text}</button>`;
+}
+const pill = (action, label, style='chip') => button(action,label,'',style,label);
+const heading = (glyph,title) => `<h2 class="row">${icon(glyph)}${title}</h2>`;
+const art = (w,h,paths) => `<svg class="art" viewBox="0 0 ${w} ${h}" aria-hidden="true" preserveAspectRatio="xMidYMid slice">${paths}</svg>`;
+
+// Original vector fixtures. Each illustration is a single, noninteractive layer.
+function landscape(dark, bus) {
+  const pine = (x,y,size,ink) => `<path transform="translate(${x} ${y}) scale(${size})" fill="${ink}"
+    d="M-3 3v-24h-24l14-22h-8l12-19h-6L0-97l15 35H9l12 19h-8l14 22H3V3Z"/>`;
+  const far = dark?'#3F636B':'#9BCDC1', mid = dark?'#34565A':'#66ACA0';
+  const near = dark?'#1B333B':'#327D71', deep = dark?'#122C33':'#18534E';
+  return art(538,320,`
+    <circle cx="340" cy="93" r="64" fill="${dark?'#FFE9BA':'#FFCC69'}"/>
+    ${dark ? '<circle cx="312" cy="73" r="56" fill="#213F44"/><path stroke="#EAD7AF" stroke-width="4" d="M113 52h1m60 83h1m108-99h1m158 39h1m44-52h1M388 30h1m-163 41h1"/>' :
+      '<path fill="#F9F8E6" d="M103 105q2-14 24-14 12-32 45-10 33-5 38 24Zm262-39q8-18 28-16 31-32 52 3 28 0 30 13Z"/>'}
+    <path fill="${far}" d="M55 235 223 96l74 64 116-80 125 104v136H55Z"/>
+    <path fill="${dark?'#81A5AC':'#EEF5E7'}" d="m171 139 52-43 53 46-40-17-14 13-14-13Zm182-18 60-41 48 40-36-11-12 10-12-14Z"/>
+    <path fill="${mid}" d="M0 320Q77 85 301 178T538 102v218Z"/>
+    <path fill="${near}" d="M23 320q45-114 216-119t299-91v210Z"/>
+    ${pine(162,222,.8,near)}${pine(191,211,1.18,near)}${pine(222,213,.66,near)}
+    ${pine(410,198,.88,near)}${pine(439,186,1.2,near)}${pine(485,210,1.86,deep)}${pine(530,209,1.28,deep)}
+    <path fill="${dark?'#486663':'#97C499'}" d="M44 320q125-148 494-112v112Z"/>
+    <path fill="${dark?'#BF9670':'#FFE3AA'}" d="M85 320q136-102 453-98v21q-217 1-334 77Z"/>
+    ${bus ? `<g transform="translate(243 143) rotate(-5 96 78)">
+      <path fill="#B56727" d="M8 12Q8 1 19 1h125q14 0 15 12Z"/>
+      <path fill="#FFC44E" d="M5 14q0-7 10-7h136q9 0 12 10l10 28 21 5q8 2 8 9v23H5Z"/>
+      <path fill="#E8932E" d="M5 63h197v20H5Z"/>
+      <path fill="#263F43" d="M4 51h146v5H4zm147-35h7l10 28h-17ZM0 73h207v9H0Z"/>
+      ${[14,42,70,98,126].map(x=>`<rect x="${x}" y="16" width="22" height="27" rx="3" fill="#264851"/>
+        <path fill="#7EA9AC" d="M${x+2} 19h16l-16 17Z"/>`).join('')}
+      <rect x="191" y="56" width="11" height="9" rx="2" fill="#FFF9DC"/>
+      <rect x="5" y="59" width="8" height="9" fill="#CD5432"/>
+      ${[40,160].map(x=>`<circle cx="${x}" cy="80" r="19" fill="#1B3538"/><circle cx="${x}" cy="80" r="9" fill="#DBE6D4"/>`).join('')}
+    </g>` : ''}
+    <path fill="${deep}" d="M237 320q47-40 137-41 62 0 164-43v84Z"/>
+    ${pine(478,314,1.4,deep)}${pine(518,303,2.4,deep)}
+    <path fill="#DF8B4E" d="M66 320q2-49-26-57 1 33 26 57M43 320Q25 275 3 282q11 26 40 38M77 320q32-27 30-61-26 9-30 61M368 320q-41-28-43-8l8 8Zm0 0q17-43 39-36-13 31-39 36"/>
+  `);
+}
+const sleeve = art(80,80,`
+  <path fill="#EC9F65" d="M0 0h80v80H0z"/><circle cx="44" cy="35" r="26" fill="#FFE6AE"/>
+  <path fill="#903B28" d="M0 51 20 27l28 41 32-29v41H0Z"/>
+  <path fill="#333B40" d="M0 39q27 36 80 12v29H0Z"/>`);
+const coast = art(220,120,`
+  <path fill="#9ED6DC" d="M0 0h220v120H0Z"/><circle fill="#FFF2C7" cx="53" cy="42" r="25"/>
+  <path fill="#E5F4F0" d="M15 37q6-16 22-9 14-16 30 9Zm133-11q14-13 30-5 10-20 38 5Z"/>
+  <path fill="#428396" d="M0 69h220v51H0Z"/><path stroke="#ABDCD6" stroke-width="3" d="M21 88h44m-20 10h27m14-20h18m-28 32h22"/>
+  <path fill="#1E5554" d="M50 120q28-33 79-41l91-24v65Z"/>
+  <path fill="#FFF0D1" d="M135 27h16l7 56h-30Z"/><path fill="#D85B39" d="m127 23 16-12 16 12Zm6 25h20l2 13h-24Z"/>
+  <path fill="#283E4E" d="M133 23h20v10h-20Z"/><path fill="#5C957F" d="M86 120q71-51 134-43v43Z"/>`);
+const cinema = art(220,120,`
+  <path fill="#3C3658" d="M0 0h220v120H0Z"/><circle cx="113" cy="70" r="53" fill="#FCB36A"/>
+  <path fill="#D57564" d="m0 75 35-16 56 9 69-26 60 23v55H0Z"/>
+  <path fill="#713E53" d="M0 87q111-39 220 0v33H0Z"/>
+  <path fill="#292D44" d="m0 10 53 42-25 18 53 23 51-6 31-19 11-54 46-9v115H0Z"/>
+  <path fill="#E4966E" d="M74 120q27-33 56-33-18 3-32 33Z"/>
+  <path stroke="#FFF0C6" stroke-width="3" d="M53 26h1m-16-14h1m23 32h1m87-28h1m-70-6h1"/>`);
+
+const states = ['Normal','Empty','Loading','Stale','Pending','Error'];
+const artwork = ['Ready','Slow','Missing','Failed'];
+const panels = ['Kitchen','Other'];
+const areas = [
+  ['Shed','shed','62° · 53% humidity · Door closed'],
+  ['Front Yard','tree'],
+  ['Back Yard','leaf','Lights on · Cameras online'],
+  ['Driveway & Garage','garage','Lights on · No motion · Daylight'],
+  ['Entrance','door','380 lux · Occupied'],
+  ['Kitchen & Dining','meal'],
+  ['Living Room','sofa','70° · 46% humidity'],
+  ['Study & Foyer','book','70° · Sonos playing · Shades open'],
+  ['Primary','bed','68° · 620 ppm CO₂ · Bath 72° · Scroll for more'],
+  ['Cloffice','desk','69° · 45% humidity'],
+  ['Kids Bedrooms','star','Room A 69° · Occupied   /   Room B 68° · Empty'],
+  ['Bed, Bath, & Beyond','bath','Laundry 71° · 52% humidity']
+];
+// A snapshot is supplied externally in the design. No wall clock drives a timer.
+const snapshots = [
+  {name:'Oven', remaining:728, duration:1500, status:'active'},
+  {name:'Tea', remaining:210, duration:300, status:'paused'},
+  {name:'Rice', status:'ringing'}
+];
+const notices = [
+  ['Time for the bus','School bus in 10 minutes'],
+  ['Library day','Bring your books back today'],
+  ['Recycling day','Collection tomorrow morning']
+];
+const songs = ['Amber Coast','After the Rain','The Long Way'];
+const zone = {timeZone:'America/New_York'};
+const localDay = new Intl.DateTimeFormat('en-CA',{...zone,year:'numeric',month:'2-digit',day:'2-digit'});
+const localTime = new Intl.DateTimeFormat('en-US',{...zone,hour:'numeric',minute:'2-digit'});
+const week = [
+  ['2026-12-07T20:30:00Z','Library pickup'], ['2026-12-08','Recycling'],
+  ['2026-12-08T21:00:00Z','Piano lesson'], ['2026-12-09T01:30:00Z','Choir rehearsal'],
+  ['2026-12-09T20:00:00Z','Soccer practice']
+];
+const initial = {
+  requests:{}, targets:[71,69], modes:['Heat','Auto'], lamps:{}, lamp:null, reply:0, wait:{}, events:week,
+  dark:false, panel:0, state:0, screen:'sample', detail:'', art:0, priorBus:true, notice:0, queue:[0,1,2], paused:false,
+  track:0, playing:true, timers:[], confirm:null, level:65, enabled:true
+};
+const m = {...initial};
+const isKitchen = () => panels[m.panel] === 'Kitchen';
+const ringing = () => m.timers.some(t=>t.status==='ringing');
+
+function header(title) {
+  const forecast = [['Tue','cloud','62°','49°'],['Wed','rain','56°','45°'],['Thu','sun','64°','47°']];
+  return `<header>
+    ${title ? `<h1>${title}</h1>` : `
+      <div class="row"><span class="clock">${m.dark?'8:24':'7:42'}</span>
+        <div><h2>Monday</h2><span class="muted">December 7</span></div></div>
+      <div class="row forecast">
+        <div class="row today">${icon(m.dark?'moon':'sun')}<div><strong>${m.dark?'54':'58'}°</strong><p class="label">${m.dark?'Clear':'Sunny'}</p></div></div>
+        ${forecast.map(([day,glyph,hi,lo])=>`<div class="row">${icon(glyph)}<div><p class="label">${day}</p>${hi} <span class="muted">${lo}</span></div></div>`).join('')}
+      </div>`}
+    <div class="row">
+      ${title ? pill('sample','View sample','button') : ''}
+      ${button('review','Review fixtures','panel','chip',panels[m.panel]+' · Demo')}
+      ${button('theme','Switch theme',m.dark?'sun':'moon')}
+    </div>
+  </header>`;
+}
+
+function rail(status='') {
+  return `<nav class="rail" aria-label="Areas">${areas.map(([name,glyph],i)=>{
+    const selected = m.screen==='sheet' ? i===5 : m.detail===name;
+    const feedback = selected && status && status!=='Normal' ? treatments[status] : null;
+    return `<button data-action="area:${i}" aria-label="${name}" ${selected?'aria-current="page"':''}>
+      <span class="${feedback?.color||''}" title="${feedback?.short||name}">${icon(feedback?.icon||glyph)}</span>${name}</button>`;
+  }).join('')}</nav>`;
+}
+
+function notice() {
+  const idle = !m.queue.length;
+  const current = m.queue[m.notice];
+  const [title,subtitle] = idle ? ['All caught up','No new notifications'] : m.dark && current===0 ?
+    ['Bus tomorrow','Pickup at 7:52 in the morning'] : notices[current];
+  if (!m.art) m.priorBus=current===0;
+  const info = ['Notifications','Previous artwork','No artwork','Artwork unavailable'][m.art];
+  return `<section class="card stack notice" aria-label="Notifications">
+    ${m.art<2 ? landscape(m.dark,m.priorBus) : ''}
+    <div class="row label">${icon('bell')}${info}
+      <span class="index">${idle?'':'· &nbsp;'+(m.notice+1)+' / '+m.queue.length}</span></div>
+    <div><h1>${title}</h1><p>${subtitle}</p></div>
+    ${idle?'<p class="label">Inbox empty</p>':`<div class="row">
+      ${button('previous','Previous notification','back')}
+      ${button('pause',m.paused?'Resume notifications':'Pause notifications',m.paused?'play':'pause')}
+      ${button('next','Next notification','next')}
+      ${button('dismiss','Dismiss notification','check','chip','Dismiss')}
+    </div>`} </section>`;
+}
+
+function ordered(events) {
+  return events.map(([start,title])=>{
+    const date = start.length===10 ? null : new Date(start);
+    return {title, day:date?localDay.format(date):start, time:date?localTime.format(date).toLowerCase():'All day',
+      stamp:date?+date:0};
+  }).sort((a,b)=>a.day.localeCompare(b.day)||a.stamp-b.stamp);
+}
+function agenda(full=false) {
+  const all = ordered(m.events);
+  const rows = full ? all : all.filter((e,i)=>i<3 || e.day===all[2].day);
+  const days = [...new Set(rows.map(e=>e.day))];
+  const list = days.map(day=>{
+    const i = Number(day.slice(-2))-7;
+    const name = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i];
+    const [glyph,temp] = [['sun',64],['cloud',62],['rain',56],['sun',64],['sun',60],['rain',50],['cloud',53]][i];
+    return `<div class="line day" data-day="${day}">${name} · Dec ${i+7}<span class="row">${icon(glyph)}${temp}°</span></div>`+
+      rows.filter(e=>e.day===day).map(e=>`<div class="row event">${e.title}<small>${e.time}</small></div>`).join('');
+  }).join('');
+  if (full) return `<div class="card diary"><p class="label">Dec 7–13 · Month and event management</p>${list}</div>`;
+  const busy = days.length*53+rows.length*59>376;
+  return `<button class="card agenda" data-action="open:Calendar">
+    <div class="line">${heading('calendar','Upcoming events')}${icon('next')}</div>
+    <div class="dates">${list}</div>
+    ${busy?'<div class="label muted">Scroll for more ↓</div>':''}</button>`;
+}
+function player() {
+  return `<section class="card stack player">
+    <div class="row">${sleeve}<div><p class="muted label">Kitchen · Sonos</p><h2>${songs[m.track]}</h2><small>Sunday Trio</small></div></div>
+    <div class="line">
+      ${button('track-','Previous track','prev','chip clear')}
+      ${button('play',m.playing?'Pause music':'Play music',m.playing?'pause':'play','button')}
+      ${button('track+','Next track','skip','chip clear')}
+      ${button('open:Music Assistant','Launch Music Assistant','music','chip','Music')}
+    </div></section>`;
+}
+function poster(name, picture, label) {
+  return `<button class="tile poster" data-action="open:${name}">${picture}
+    <div class="line"><div><p class="label">${name}</p><small class="muted">${label}</small></div>${icon('next')}</div></button>`;
+}
+function home() {
+  return notice()+`<div class="pair lower">${agenda()}
+    <div class="stack">${player()}<div class="pair">
+      ${poster('Movies',cinema,'Red Canyon')}${poster('Photos',coast,'Coast trips')}
+    </div></div></div>`;
+}
+
+function finishLabel(added) {
+  const end = (m.dark ? 20*60+36 : 7*60+54)+added;
+  return (Math.floor(end/60)%12||12)+':'+String(end%60).padStart(2,'0')+(end%1440<720?' am':' pm');
+}
+
+function timer(t) {
+  const slot = snapshots.findIndex(item=>item.name===t.name);
+  const single = m.timers.length===1;
+  if (t.status==='ringing') {
+    return `<button class="row timer warn" data-slot="${slot}" data-action="stop:${slot}">
+      ${icon('bell')}<h2>${t.name} done</h2><span class="label">Tap to stop</span></button>`;
+  }
+  const minutes=Math.floor(t.remaining/60);
+  const time=(minutes>=60?Math.floor(minutes/60)+':':'')+
+    String(minutes%60).padStart(minutes>=60?2:1,'0')+':'+String(t.remaining%60).padStart(2,'0');
+  const note=t.status==='paused'?'Paused':t.duration/60+' min';
+  const elapsed=Math.round(100*(t.duration-t.remaining)/t.duration);
+  const armed = m.confirm===slot;
+  const add = button('add:'+slot,'Add one minute to '+t.name,'','chip tint','+1 min');
+  const cancel = button('cancel:'+slot,'Cancel '+t.name,armed||single?'':'close',armed?'chip fail':'chip',
+    armed?'Cancel?':single?'Cancel':'');
+  const remaining = t.status==='paused'?'muted':'';
+  const data = single ? `
+      <div class="line">${heading('time',t.name)}<h1 class="${remaining}">${time}</h1></div>
+      <p class="muted">${note}${t.status==='active'?' · Done at '+finishLabel(t.added):''}</p>
+      <div class="pair">${add}${cancel}</div>` : `
+      <div class="grow"><p class="label">${t.name}</p><small class="muted">${note}</small></div>
+      <span class="value ${remaining}">${time}</span>${add}${cancel}`;
+  return `<div class="row timer ${single?'single':''}" data-slot="${slot}">${data}
+    <progress aria-label="${t.name} elapsed" max="100" value="${elapsed}"></progress></div>`;
+}
+
+function timerSlot() {
+  if (!m.timers.length) {
+    return `<button class="tile countdown lilac" data-action="open:Countdown">
+      <div class="line" style="width:100%">${heading('star','Countdown')}${icon('next')}</div>
+      <div><h1>12d 5h</h1><p>Autumn break</p></div>
+      ${art(168,122,'<circle fill="#E7A149" cx="116" cy="54" r="48"/><path fill="#8572BE" d="M0 122 77 39l91 83Z"/><path fill="#5A5089" d="m68 122 77-76 30 36v40Z"/>')}
+    </button>`;
+  }
+  return `<div class="timer-list" style="--rows:${m.timers.length}">${m.timers.map(timer).join('')}</div>`;
+}
+function schools() {
+  return `<button id="lunch" class="card" data-action="open:School lunch">
+    <div class="line"><h2>School lunch</h2><span class="row label">${m.dark?'Tomorrow':'Today'}${icon('next')}</span></div>
+    <div class="list">
+      ${[['Elementary','Tomato soup & grilled cheese','tint'],['Middle school','Teriyaki rice bowl','lilac']].map(([school,meal,tone])=>`
+        <div class="row"><span class="badge ${tone}">${icon('meal')}</span><div>
+          <small class="muted">${school}</small><p>${meal}</p></div></div>`).join('')}
+    </div></button>
+    <button class="card stack schedule lilac" data-action="open:School schedule">
+      <div class="line">${heading('book','School schedule')}${icon('next')}</div>
+      <div class="pair"><div><small>Today · Day A</small><p class="label">Art &amp; music</p></div>
+        <div><small>Tue · Day B</small><p class="label">Library &amp; PE</p></div></div>
+    </button>`;
+}
+function essentials() {
+  const errors=entries.filter((_,i)=>m.requests[i]?.error);
+  const lockInfo=errors.length?'Check '+(errors.length>2?'locks':errors.join(' & ')):Object.keys(m.requests).length?'Pending':'All OK';
+  return `<button class="card stack climate" data-action="open:Climate">
+    <div class="line">${heading('climate','Climate')}${icon('next')}</div>
+    <div class="pair">${['First floor','Second floor'].map((floor,i)=>`
+      <div><p class="label">${floor}</p><p class="value">${70-i*2}°</p><small class="muted">Set to ${m.targets[i]}°</small></div>`).join('')}</div>
+    </button>
+    <div class="pair entries">
+      ${[['garage','Garage','Both closed'],['lock','Locks',lockInfo]].map(([glyph,name,info])=>`
+        <button class="tile ${info.startsWith("Check ")?"fail":"tint"}" data-action="open:${name}"><div class="line" style="width:100%">${icon(glyph)}${icon('next')}</div>
+        <div><h2>${name}</h2><p>${info}</p></div></button>`).join('')}
+    </div>
+    <div class="card utilities list">
+      ${[['camera','CCTV','9 cameras'],['pulse','Health checks','All clear']].map(([glyph,name,status])=>`
+        <button class="row" data-action="open:${name}">${icon(glyph)}<p class="grow label">${name}</p>
+          <small class="muted">${status}</small>${icon('next')}</button>`).join('')}
+    </div>
+    <button class="card stack board" data-action="open:Vestaboard">
+      <div class="line"><h2>Vestaboard</h2>${icon('next')}</div>
+      <div class="letters">${[...' MAKE TODAY + A GOOD ONE *'].map(c=>
+        `<span class="${c==='+'?'gold':c==='*'?'mint':''}">${'+*'.includes(c)?'':c}</span>`).join('')}</div>
+    </button>`;
+}
+
+// The left sheet is an index of what each route must carry. No embeds or services.
+const destinations = {
+  'Music Assistant':['Wall Display · Music Assistant','Embedded player · 16:9'],
+  'Movies':['Wall Display · Media & movies','Detail, refresh, like, unlike, dismiss and undo'],
+  'Photos':['Photo frame · Coast trips','Immich filter · Previous, pause, next and select · Interval and auto-resume'],
+  'Countdown':['Autumn break','Create, edit or delete · Generate picture · Style, active state and rotation'],
+  'School lunch':['Week · Month · Settings','Choose from configured schools · Retain the last menu on refresh failure'],
+  'School schedule':['Rotation day A','Read-only detail · Keep previous data on partial or failed refresh'],
+  'CCTV':['Wall Display · Cameras','9 live tiles · 3 columns'],
+  'Health checks':['All clear','Recheck, repairs, history, mute and notes · Heartbeat stale after 180 seconds'],
+  'Vestaboard':['Wall Display · Board settings','Configuration and status · Hold the preview for details']
+};
+function toggle(disabled=false,unknown=false) {
+  return `<button class="switch" role="switch" aria-checked="${!unknown && m.enabled}" data-action="switch" ${disabled?'disabled':''}>
+    Flowerbox lights <span class="track"></span></button>`;
+}
+function slider(disabled=false,unknown=false) {
+  return `<label class="stack"><span class="line label">Island lights <output>${unknown?'—':m.level+'%'}</output></span>
+    <span class="range" style="--level:${unknown?0:m.level}%">
+      <input type="range" aria-label="Island lights" value="${unknown?0:m.level}" ${disabled?'disabled':''}>
+    </span></label>`;
+}
+// Fixture snapshots. Waiting for a reply never changes a confirmed value.
+const replies = ['Normal','Pending','Error'];
+function feedback(id) {
+  const n=m.reply || (m.wait[id]?1:0);
+  return {tone:['','pending','fail'][n], disabled:n===1?'disabled':'', text:n?replies[n]:''};
+}
+function room(statusLine,content,show=true) {
+  return `<section class="room stack">
+    <div class="line">${button('home','Back to home','back','chip icon')}
+      <div class="grow"><h1>${m.detail}</h1><p class="muted">${statusLine}</p></div>
+      ${show?pill('reply',Object.keys(m.wait).length?'Reset':replies[m.reply],'chip '+feedback('').tone):''}
+    </div>${content}</section>`;
+}
+function dim(name,level,top=false) {
+  const f=feedback(name);
+  return `<label class="unit ${top?'':'line'} ${f.tone}">
+    <span>${name}<output>${f.text||level+'%'}</output></span>
+    <span class="range" style="--level:${level}%"><input type="range" aria-label="${name}" data-level="${name}" value="${level}" ${f.disabled}></span></label>`;
+}
+function binary(name,on,note='') {
+  const f=feedback(name);
+  return `<button class="row switch unit ${f.tone}" data-action="ask:${name}" role="switch" aria-checked="${on}" ${f.disabled}>
+    <span>${name}<small>${f.text||note}</small></span><span class="track"></span></button>`;
+}
+function actions(id,items,label='',info='') {
+  const f=feedback(id);
+  return `<div role="group" aria-label="${id}" class="row unit ${f.tone}">
+    ${label?`<span>${label}<small>${f.text||info}</small></span>`:''}
+    ${items.split('|').map(a=>`<button data-action="ask:${id}:${a}" class="chip" ${f.disabled}>${a}</button>`).join('')}</div>`;
+}
+const bank = body=>`<div class="bank stack">${body}</div>`;
+const shade = name=>actions(name,'Open|Stop|Close',name,'Open');
+function music(name) {
+  const f=feedback(name);
+  return `<div class="row media bank ${f.tone}">${sleeve}
+    <div class="grow"><p class="label">${name}</p><small>${f.text||songs[m.track]}</small></div>
+    ${['prev',m.playing?'pause':'play','skip'].map((g,i)=>`<button class="${i===1?'button':'chip'} icon" aria-label="${g}" data-action="ask:${name}:${g}" ${f.disabled}>${icon(g)}</button>`).join('')}</div>`;
+}
+function kitchen() {
+  function side(name,main,group,lights) {
+    const f=feedback(group);
+    return bank(`<div class="pair major">
+      ${dim(main,name==='Kitchen'?65:40,true)}
+      <button class="label tint ${f.tone}" data-action="ask:${group}" ${f.disabled}>${group}<p>${f.text||'Open'}</p></button>
+    </div>${actions(group,'Tilt Open|Open|Close')}${lights}`);
+  }
+  return room('420 lux · Shades open · Sonos '+(m.playing?'playing':'paused'),`<div class="pair">
+    ${side('Kitchen','Kitchen main lights','Kitchen shade',
+      dim('Island lights',65)+dim('Under cabinet',80)+dim('Sink lights',30)+
+      binary('Chaos light',false)+binary('Night light',false)+binary('Back yard spotlight',true))}
+    ${side('Dining','Dining main light','Dining shades',
+      dim('Cove lights',45)+dim('Table corner',70)+dim('Table wall',35)+shade('Shade 1')+shade('Shade 2'))}
+    </div>${music('Kitchen Sonos')}`);
+}
+function yard() {
+  const points=[[92,172],[190,215],[278,254],[368,254],[552,254],[642,254],[730,215],[828,172],
+    [88,435],[214,410],[330,436],[590,436],[706,410],[832,435],[365,536],[555,536],[334,633],[586,633],[460,313]];
+  const on=i=>m.lamps[i]??(i%3===0);
+  const caption=m.lamp==null?'Tap a light · Hold for details':`Light ${m.lamp+1} · ${on(m.lamp)?'On':'Off'}`;
+  const picture=art(920,704,`
+    <path fill="#93bfc1" d="M0 0h920v704H0z"/>
+    <path fill="#477b67" d="M0 235Q200 86 450 211T920 112V550H0"/>
+    <path fill="#96bc89" d="M0 392H920V704H0z"/>
+    <path fill="#e7d8bc" d="M172 218H748V418H172z"/>
+    <path fill="#374d50" d="M126 251l115-132h438l115 132z"/>
+    <path fill="#f6ebce" d="M368 241l92-91 92 91v177H368z"/>
+    <path fill="#334941" d="M345 244l115-117 115 117h-26l-89-87-89 87zM424 302h72v116h-72z"/>
+    <path fill="#648a91" d="M224 289h104v80H224zm368 0h104v80H592z"/>
+    <path fill="#d8cdb4" d="M419 418h82l86 286H333z"/>
+    ${[90,830].map(x=>`<path fill="#61564a" d="M${x-9} 250h18v176h-18z"/><circle fill="#2c6452" cx="${x}" cy="235" r="108"/><circle fill="#468369" cx="${x-22}" cy="198" r="79"/>`).join('')}`);
+  return room(`${points.filter((_,i)=>on(i)).length} of 19 on · ${caption}`,`<div class="yard card">${picture}
+    ${points.map(([x,y],i)=>`<button class="chip icon ${on(i)?'button':''}" style="left:${x-32}px;top:${y-32}px"
+      aria-label="Light ${i+1}" aria-pressed="${on(i)}" data-action="lamp:${i}">${on(i)?icon('sun'):i+1}</button>`).join('')}</div>`,false);
+}
+function areaView(i) {
+  const [,,line]=areas[i];
+  const columns=(a,b)=>room(line,`<div class="pair banks">${bank(a)+bank(b)}</div>`);
+  const dims=s=>s.split('|').map((n,j)=>dim(n,65-j*8)).join('');
+  const group=n=>actions(n,'Tilt Open|Open|Close',n,'Open');
+  const locks=n=>actions(n,'Lock|Unlock',n,n==='Mudroom'?'Unlocked':'Locked');
+  const door=n=>actions(n,'Close|Stop|Open',n,'Closed');
+  const pair=n=>shade(n+' 1')+shade(n+' 2');
+  const kids=n=>`<h2>${n}</h2>`+dims(n+' fan|'+n+' fan light|'+n+' lamp')+group(n)+pair(n)+music(n+' Sonos')+binary(n+' TV',false);
+  switch(i) {
+    case 0:return columns(heading('pulse','Charging')+binary('E-bike',true,'84 W')+binary('Second bike',false,'0 W'),
+      heading('shed','Shed')+binary('Flowerbox lights',true)+binary('Fan',true,'32 W'));
+    case 1:return yard();
+    case 2:return columns(dims('Back yard spotlight|Side door light')+binary('Wall relay',false),music('Yard Sonos'));
+    case 3:return columns(dims('Garage lights|Side lights|Driveway lights'),door('Bay 1')+door('Bay 2')+locks('Side door'));
+    case 4:return columns(dim('Entrance lights',70)+binary('Motion light',true)+dim('Mudroom lights',60)+binary('Mudroom motion',false)+binary('Mudroom night',false)+locks('Mudroom'),
+      dim('Vanity lights',45)+binary('Shower light',false)+binary('Fan light',true)+binary('Night light',false)+group('Bath')+shade('Bath shade'));
+    case 5:return kitchen();
+    case 6:return columns(dims('Recessed lights|Sconce light|Lamp light|Light 4|Fan|Fan light')+music('Room Sonos'),
+      group('Shades')+pair('Rear')+shade('Front')+pair('Side'));
+    case 7:return columns(binary('Foyer group',true)+dims('Foyer main|Upstairs main|Staircase')+binary('Foyer chaos',false)+binary('Foyer night',true)+binary('Upstairs chaos',false)+binary('Upstairs night',false),
+      dims('Study main|Bookshelf|Fan|Fan light')+group('Study')+shade('Front')+shade('Rear')+music('Study Sonos'));
+    case 8:return columns(dims('Suite lights|Recessed|Nook|Nightstands|Fan|Lamp 1|Lamp 2')+group('Bedroom')+pair('Shade')+music('Bed Sonos')+binary('TV',false),
+      pill('open:Climate',`Floor 2 · 68° → ${m.targets[1]}° · 48%`)+dims('Bath recessed|Vanity|Shower|Water closet|Fan light|Night light')+group('Bath')+shade('Bath shade')+music('Bath Sonos')+dims('Hall lights|Hall night light|Closet'));
+    case 9:return columns(dims('Recessed lights|Desk light|Night light'),
+      shade('Shade')+actions('Scenes 1–3','Tilt Open|Open|Close')+actions('Scenes 4–5','Privacy|Scene 5'));
+    case 10:return columns(kids('Room A'),kids('Room B'));
+    case 11:return columns(dims('Bath vanity|Bath fan light|Bath night light|Laundry')+group('Bath')+shade('Bath shade')+music('Bath Sonos')+'<p>Washer · Idle</p><p>Dryer · Running</p>',
+      dims('Bedroom fan|Fan light')+group('Bedroom')+pair('Shade')+music('Bed Sonos')+binary('TV',false));
+  }
+}
+function garage() {
+  const camera=art(872,388,`
+    <path fill="#9ab1ad" d="M0 0h872v388H0z"/>
+    <path fill="#5b706b" d="M0 388l130-125h612l130 125"/>
+    <path fill="#c3d5d0" d="M130 40h612v223H130z"/>
+    ${[150,452].map(x=>`<g transform="translate(${x} 58)">
+      <path fill="#48615f" d="M0 0h270v205H0z"/>
+      <path fill="#829995" d="M8 8h254v197H8z"/>
+      <path d="M8 54h254M8 105h254M8 156h254" stroke="#48615f" stroke-width="4"/>
+      <path stroke="#d2ebe4" stroke-width="25" stroke-dasharray="50 12" stroke-linecap="butt" d="M17 30h238"/>
+    </g>`).join('')}
+    <path fill="#284743" d="M163 356v-43l31-54h124l31 54v43z"/>
+    <path fill="#82a4a4" d="M191 298l14-29h102l14 29z"/>
+    <path d="M173 329h37m91 0h37" stroke="#f5ac78" stroke-width="14"/>`);
+  return room('Both closed',`<div class="pair">${['Bay 1','Bay 2'].map((n,i)=>bank(
+    heading('garage',n)+`<p>Closed · ${i?'7:15':'6:48'} am</p>`+
+    actions(n,'Close|Stop|Open','Door'))).join('')}</div>
+    <div class="card stack">${heading('camera','Garage camera · Fixture still')}<div>${camera}</div></div>`);
+}
+const entries=['Front','Side','Bulkhead','Mudroom'];
+// Sample the helper at a supplied elapsed time. No browser clock or device call.
+function lockSnapshot(seconds) {
+  for (const r of Object.values(m.requests)) if (seconds>=60) r.error=true;
+}
+function entryLocks() {
+  const rows=entries.map((name,i)=>{
+    const request=m.requests[i];
+    const pending=request&&!request.error;
+    const action=request?.action;
+    const msg=pending?action+'ing…':request?action+' failed after 60 s':'';
+    return `<div class="row card ${pending?'pending':request?'fail':''}">
+      ${icon('lock')}<div class="grow"><h2>${name}</h2><p>${i===3?'Unlocked · Expected':'Locked'}</p></div>
+      <span role="status">${msg}</span>
+      ${['Lock','Unlock'].map(a=>`<button class="chip" data-action="lock:${i}:${a}" ${pending?'disabled':''}>${a}</button>`).join('')}
+    </div>`;
+  }).join('');
+  const waiting=Object.values(m.requests).some(r=>!r.error);
+  return room('Kitchen slider closed · Mudroom normally unlocked',rows+
+    `<div class="line bank"><span>Demo response</span><div class="row">
+    ${waiting?pill('timeout','No reply at 60 s'):''}${pill('clear','Reset locks')}</div></div>`,false);
+}
+function climate() {
+  return room('Two zones · Temperature and humidity',`<div class="pair">${['First floor','Second floor'].map((name,i)=>
+    `<section class="card stack">
+      ${heading('climate',name)}
+      <div class="line"><strong>${70-i*2}°</strong><p>${46+i*2}% humidity</p></div>
+      <div class="line">${pill('down:'+i,'−')}<h2>Set to ${m.targets[i]}°</h2>${pill('up:'+i,'+')}</div>
+      <div class="row modes">${['Off','Heat','Cool','Auto'].map(mode=>
+        `<button class="chip grow" data-action="mode:${i}:${mode}" aria-pressed="${m.modes[i]===mode}">${mode}</button>`).join('')}</div>
+      <h2>Motion</h2>
+      <div class="pair">${(i?['Landing','Primary','Study','Hall']:['Kitchen','Dining','Entrance','Living room']).map((label,j)=>
+        `<div class="tile ${j===i?'tint':''}"><b>${label}</b>${j===i?'Detected':'Clear'}</div>`).join('')}</div>
+    </section>`).join('')}</div>`,false);
+}
+function subview() {
+  if (m.detail==='Garage') return garage();
+  if (m.detail==='Locks') return entryLocks();
+  if (m.detail==='Climate') return climate();
+  const area=areas.findIndex(([name])=>name===m.detail);
+  if (area>=0) return areaView(area);
+  const lines=destinations[m.detail];
+  return `<section class="sheet stack">
+    <div class="line">${button('home','Back to home','back','chip','Home')}<p class="muted label">Detail preview</p></div>
+    <h1>${m.detail}</h1>
+    ${m.detail==="Calendar"?agenda(true):`<div class="card list">${lines.map(line=>`<p class="row">${line}</p>`).join('')}</div>
+    <p class="muted">Fixture only · Route contents shown for review</p>`}
+  </section>`;
+}
+function sample() {
+  return header()+`<div class="grid" id="content">
+    <div class="stack" id="wide">${m.detail?subview():home()}</div>
+    <div class="stack lane"><section id="slot" aria-label="Countdown or kitchen timers">${timerSlot()}</section>${schools()}</div>
+    <div class="stack lane">${essentials()}</div>
+  </div>`+rail();
+}
+
+const treatments = {
+  Normal:  {icon:'check', color:'tint',  short:'Ready',    text:'Up to date'},
+  Empty:   {icon:'panel', color:'',      short:'Empty',    text:'No devices yet'},
+  Loading: {icon:'time',  color:'lilac', short:'Loading',  text:'Getting devices…'},
+  Stale:   {icon:'time',  color:'warn',  short:'Stale',    text:'Last seen 8 min ago'},
+  Pending: {icon:'time',  color:'tint',  short:'Pending',  text:'Waiting for reply'},
+  Error:   {icon:'alert', color:'fail',  short:'Error',    text:'Couldn’t update'}
+};
+function componentSheet() {
+  const state = states[m.state], f = treatments[state];
+  const empty = state==='Empty', loading = state==='Loading', normal = state==='Normal';
+  const disabled = !normal;
+  const status = `<span class="banner ${f.color}">${icon(f.icon)}${f.text}</span>`;
+  const features = {
+    Card:'Flex · radius · fill', Tile:'Flex · fill · scale', Chip:'Flex · pill · scale',
+    Switch:'Flex · thumb transform', Slider:'Range · track · thumb',
+    Button:'Flex · pill · scale', Sheet:'Flex · radius · fill',
+    'List row':'Flex · separator · badge', Banner:'Flex · radius · fill'
+  };
+  const specimen = (number,name,markup,span=3) => `
+    <div class="spec" style="grid-column:span ${span}"><div class="part"><small class="feature">${features[name]}</small><small>${number}</small>${name}</div>${markup}</div>`;
+  const chip = `<button class="chip ${f.color}" data-action="open:Locks" ${disabled?'disabled':''}>${icon(f.icon)}${normal?'All OK':f.short}</button>`;
+  const action = ['Lock','No lock','Loading…','Refresh','Locking…','Try again'][m.state];
+  const buttonExample = `<button class="button ${f.color}" data-action="advance" ${[1,2,4].includes(m.state)?'disabled':''}>
+    ${icon(normal?'lock':f.icon)}${action}</button>`;
+  const reading = empty?'No readings':loading?'Reading…':'70°';
+  const item = `<div class="row"><span class="badge ${f.color}">${icon(normal?'pulse':f.icon)}</span>
+    <div class="grow"><h2>Health checks</h2><p class="muted">${normal?'All clear':f.text}</p></div></div>`;
+  return header('Component sheet')+`
+    <div class="row tabs">${states.map((label,i)=>pill('state:'+i,label,i===m.state?'button grow':'chip')).join('')}</div>
+    <div class="grid catalog">
+      ${specimen('01','Card',`<section class="card stack">${heading('climate','First floor')}
+        <h1>${reading}</h1>${status}</section>`)}
+      ${specimen('02','Tile',`<button class="tile ${f.color}" data-action="open:Garage" ${disabled?'disabled':''}>
+        <span class="line">${icon('garage')}${icon(normal?'next':f.icon)}</span>
+        <div><strong>Garage</strong><p>${normal?'Both closed':f.text}</p></div></button>`)}
+      <div class="spec pieces">
+        ${specimen('03','Chip',`<div class="card row">${chip}</div>`)}
+        ${specimen('04','Switch',`<div class="card stack">${toggle(disabled,empty||loading)}<small>${normal?(m.enabled?'On':'Off'):f.text}</small></div>`)}
+      </div>
+      ${specimen('05','Slider',`<div class="card stack">${slider(disabled,empty||loading)}${status}</div>`)}
+      ${specimen('06','Button',`<div class="card stack">${heading('lock','Front door')}
+        <p>${['Unlocked','No lock paired','Getting status…','Unlocked · 8 min ago','Waiting for lock','Lock failed'][m.state]}</p>
+        ${buttonExample}</div>`)}
+      ${specimen('07','Sheet',`<section class="sheet stack"><div class="line">
+        <h2>Climate</h2>${button('sample','Close example','close')}</div>
+        <div class="card list"><div class="row line">First floor <b>${reading}</b></div>
+        <div class="row line">Second floor <b>${empty||loading?reading:'68°'}</b></div></div>
+        <div class="row">${icon(f.icon)}${f.text}</div></section>`,4)}
+      <div class="spec stack" style="grid-column:span 5">
+        ${specimen('08','List row',`<section class="card list">${item}</section>`)}
+        ${specimen('09','Banner',`<div class="banner ${f.color}">${icon(f.icon)}
+          ${['New lunch menu','No announcements','Getting notices…','Showing the last announcement','Dismissing announcement…','Artwork unavailable · Library day'][m.state]}</div>`)}
+        <p class="part"><small class="feature">Grid · pill · scale</small><small>10</small>Navigation rail · ${state}</p>
+      </div>
+    </div>`+rail(state);
+}
+
+function review() {
+  const group = (title,key,items,current) => `<div class="group"><h2>${title}</h2><div class="row">
+    ${items.map((label,i)=>pill(key+':'+i,label,'chip'+(current===i?' picked':''))).join('')}</div></div>`;
+  return header('Review fixtures')+`
+    <div class="grid" id="content">
+      <section class="sheet stack review">
+        ${group('Panel','panel',panels,m.panel)}
+        ${group('Timer snapshot','count',['Countdown','1 row','2 rows','3 · Ringing','Paused only','Ringing only'],snapshotIndex())}
+        ${group('Notification artwork','art',artwork,m.art)}
+        <p>Choose a snapshot to return to the sample. A ringing snapshot plays one soft demo chime in Kitchen mode. The other panel is silent.</p>
+        <div class="row">${pill('ring','Ring on current view','button')}${pill('busy','Busy calendar')}${pill('reset','Reset fixtures')}</div>
+        <p class="muted">All values are local examples. No connected devices.</p>
+      </section>
+      <section class="sheet stack review">
+        ${group('Component sheet','state',states,-1)}
+        <div class="card stack"><h2>Review shortcuts</h2>
+          <div class="list">${[['D','Day or night'],['S','Sheet or sample'],['0 – 3','Timer count'],['R','Ring on current view'],['P','Switch panel'],['A','Cycle artwork'],['Esc','Back to sample']].map(([key,label])=>`
+            <div class="line row"><span>${label}</span><b>${key}</b></div>`).join('')}
+          </div></div>
+      </section>
+    </div>`+rail();
+}
+function draw() {
+  if (!ringing() || !isKitchen()) silence();
+  document.body.classList.toggle('night',m.dark);
+  main.innerHTML = m.screen==='review' ? review() : m.screen==='sheet' ? componentSheet() : sample();
+}
+function snapshotIndex() {
+  if (m.timers.length===1 && m.timers[0].status!=='active') return ringing()?5:4;
+  return m.timers.length;
+}
+function loadSnapshot(i) {
+  m.confirm=null;
+  const rows = i===4?[snapshots[1]]:i===5?[snapshots[2]]:snapshots.slice(0,i);
+  m.timers = rows.map(t=>({...t, added:0}));
+}
+
+// Only an explicit review gesture can request a demo sound. No polling or recurring alarm.
+let audio, output;
+function silence() {
+  output?.disconnect();
+  output=null;
+}
+function chime() {
+  if (!isKitchen() || !ringing()) return;
+  try {
+    silence();
+    audio ??= new AudioContext();
+    output=audio.createGain();
+    output.connect(audio.destination);
+    if (audio.state!=='running') {
+      soundFallback();
+      const pending=output;
+      audio.resume().then(()=>{
+        if (audio.state==='running' && pending===output) removeFallback();
+      }).catch(soundFallback);
+    }
+    [1046.5,1318.5,1568].forEach((hz,i)=>{
+      const note=audio.createOscillator(), gain=audio.createGain(), start=audio.currentTime+i*.11;
+      note.frequency.value=hz;
+      gain.gain.setValueAtTime(.035,start);
+      gain.gain.exponentialRampToValueAtTime(.0001,start+.36);
+      note.connect(gain).connect(output);
+      note.start(start);
+      note.stop(start+.37);
+    });
+  } catch { soundFallback(); }
+}
+function soundFallback() {
+  const badge = main.querySelector('[data-action=review]');
+  if (isKitchen() && ringing() && badge && !main.querySelector('[data-action=sound]')) {
+    badge.insertAdjacentHTML('beforebegin',button('sound','Tap for sound','silent','chip','Tap for sound'));
+  }
+}
+function removeFallback() {
+  main.querySelector('[data-action=sound]')?.remove();
+}
+
+function timerAction(action,slot) {
+  const row = m.timers.find(t=>t.name===snapshots[slot].name);
+  if (!row) return;
+  if (action==='cancel' && (m.confirm!==slot || performance.now()>m.deadline)) {
+    m.confirm=slot;
+    m.deadline=performance.now()+3000;
+    setTimeout(()=>{
+      if (m.confirm===slot && performance.now()>=m.deadline) {
+        m.confirm=null;
+        const target=document.querySelector('#slot');
+        if (target) target.innerHTML=timerSlot();
+      }
+    },3001);
+  } else {
+    m.confirm=null;
+    if (action==='add') {
+      row.remaining+=60;
+      row.duration+=60;
+      row.added++;
+    } else m.timers=m.timers.filter(t=>t!==row);
+  }
+  if (!ringing()) {
+    silence();
+    removeFallback();
+  }
+  document.querySelector('#slot').innerHTML=timerSlot();
+}
+function dispatch(command) {
+  const [action,arg,value] = command.split(':');
+  const i = Number(arg);
+  let playSound=false;
+  if (['home','area','open'].includes(action)) { m.reply=0; m.wait={}; }
+  switch(action) {
+    case 'lock': m.requests={...m.requests,[i]:{action:value}}; break;
+    case 'timeout':
+      lockSnapshot(60);
+      break;
+    case 'clear': m.requests={}; break;
+    case 'mode': m.modes=m.modes.map((v,j)=>i===j?value:v); break;
+    case 'up': case 'down':
+      m.targets=m.targets.map((v,j)=>i===j?v+(action==='up'?1:-1):v);
+      break;
+    case 'lamp':
+      m.lamp=i;
+      if (!held) m.lamps={...m.lamps,[i]:!(m.lamps[i]??(i%3===0))};
+      held=false;
+      break;
+    case 'ask':
+      m.wait={...m.wait,[arg]:value||true};
+      m.reply=0;
+      break;
+    case 'reply':
+      m.reply=Object.keys(m.wait).length?0:(m.reply+1)%3;
+      m.wait={};
+      break;
+    case 'theme': m.dark=!m.dark; break;
+    case 'review': m.screen=m.screen==='review'?'sample':'review'; break;
+    case 'state': m.screen='sheet'; m.state=i; break;
+    case 'sample': m.screen='sample'; break;
+    case 'home': m.screen='sample'; m.detail=''; break;
+    case 'area': m.screen='sample'; m.detail=areas[i][0]; break;
+    case 'open': m.screen='sample'; m.detail=arg; break;
+    case 'count': loadSnapshot(i); m.screen='sample'; playSound=true; break;
+    case 'ring': loadSnapshot(3); m.screen='sample'; playSound=true; break;
+    case 'sound': playSound=true; break;
+    case 'panel': m.panel=i; m.screen='sample'; break;
+    case 'art': m.art=i; m.screen='sample'; m.detail=''; break;
+    case 'busy': m.events=week.concat(['Walk','Lunch','Practice'].map((title,i)=>['2026-12-08T1'+(5+i)+':00:00Z',title])); m.screen='sample'; m.detail=''; break;
+    case 'reset': Object.assign(m,initial); loadSnapshot(2); break;
+    case 'stop': case 'cancel': case 'add': return timerAction(action,i);
+    case 'switch':
+      m.enabled=!m.enabled;
+      main.querySelector('.switch').setAttribute('aria-checked',m.enabled);
+      if (m.screen==='sheet') main.querySelector('.switch + small').textContent=m.enabled?'On':'Off';
+      return;
+    case 'advance': m.state=4; break;
+    case 'next': case 'previous': case 'dismiss': case 'pause':
+      if (!m.queue.length) return;
+      if (action==='pause') m.paused=!m.paused;
+      else if (action==='dismiss') {
+        m.queue=m.queue.filter((_,index)=>index!==m.notice);
+        if (m.notice>=m.queue.length) m.notice=0;
+      } else m.notice=(m.notice+(action==='next'?1:m.queue.length-1))%m.queue.length;
+      main.querySelector('.notice').outerHTML=notice();
+      return;
+    case 'play': case 'track+': case 'track-':
+      if (action==='play') m.playing=!m.playing;
+      else m.track=(m.track+(action==='track+'?1:songs.length-1))%songs.length;
+      main.querySelector('.player').outerHTML=player();
+      return;
+  }
+  const scroll=main.querySelector('.banks')?.scrollTop;
+  draw();
+  if (scroll && (action==='ask'||action==='reply')) main.querySelector('.banks').scrollTop=scroll;
+  if (playSound) chime();
+  else if (isKitchen() && ringing() && audio?.state==='suspended') soundFallback();
+}
+main.addEventListener('scroll',event=>{
+  const el=event.target;
+  if (el.matches('.dates') && el.nextElementSibling)
+    el.nextElementSibling.textContent=el.scrollHeight-el.scrollTop<=el.clientHeight+1?'↑ Earlier events':'Scroll for more ↓';
+},true);
+main.addEventListener('input',event=>{
+  const level=event.target.value;
+  if (!event.target.dataset.level) m.level=level;
+  event.target.parentElement.style.setProperty('--level',level+'%');
+  event.target.closest('label').querySelector('output').textContent=level+'%';
+});
+main.addEventListener('change',event=>{
+  if (event.target.dataset.level) dispatch('ask:'+event.target.dataset.level+':'+event.target.value);
+});
+// Native buttons synthesize exactly one click for keyboard and touch.
+main.addEventListener('click',event=>{
+  const target=event.target.closest('[data-action]');
+  if (target && !target.disabled) dispatch(target.dataset.action);
+});
+let swipe,press,held;
+main.addEventListener('contextmenu',e=>{ if (e.target.closest('.yard')) e.preventDefault(); });
+main.addEventListener('pointerdown',event=>{
+  held=false;
+  press=event.timeStamp;
+  swipe=event.target.closest('.notice') && !event.target.closest('button') ? event : null;
+});
+main.addEventListener('pointerup',event=>{
+  held=event.timeStamp-press>500;
+  if (swipe && event.pointerId===swipe.pointerId && Math.abs(event.clientX-swipe.clientX)>70)
+    dispatch(event.clientX<swipe.clientX?'next':'previous');
+  swipe=null;
+});
+document.addEventListener('keydown',event=>{
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
+  const shortcuts = {d:'theme',s:m.screen==='sheet'?'sample':'state:'+m.state,
+    p:'panel:'+(1-m.panel),a:'art:'+(m.art+1)%4,r:'ring',escape:'home'};
+  const command = /^[0-3]$/.test(event.key)?'count:'+event.key:shortcuts[event.key.toLowerCase()];
+  if (command) dispatch(command);
+});
+loadSnapshot(2);
+draw();
+</script>
+</body>
+</html>
