@@ -35,3 +35,10 @@ another call. The connected runtime retains its empty action policy.
 
 This checks command handling in software. Physical feedback timing, scene
 effects and permission for live control require separate evidence.
+
+The volume test mounts the same speaker selector with volume grants only.
+A dedicated offline peer verifies the selected speaker and the normalized
+volume payload against a fixed sequence. It keeps each request pending
+until the matching observation or deadline. The five-point step and exact
+integer feedback describe the synthetic players. Real speaker rounding and
+context propagation require separate checks. The live service remains read-only.
