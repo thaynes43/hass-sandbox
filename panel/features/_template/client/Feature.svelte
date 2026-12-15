@@ -65,7 +65,7 @@
   </svg>
   <div class="text">
     <h2>Sample</h2>
-    <p class="value">{text}</p>
+    <p class="value" data-testid="sample-value">{text}</p>
     <p class="hint">{HINTS[view.status]}</p>
   </div>
 </article>
