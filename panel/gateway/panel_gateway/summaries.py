@@ -263,6 +263,13 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     stamp = row.get("date")
     days = _object(attrs.get("days", {}))
     by_date = _object(days.get(stamp, {})) if isinstance(stamp, str) else {}
+    # A malformed feed can repeat one date with conflicting privacy flags.
+    # Match the weekly projection: a hidden copy suppresses that entire date.
+    if stamp and any(
+        isinstance(other, Mapping) and other.get("date") == stamp and not _schedule_visible(other)
+        for other in (attrs.get("today"), attrs.get("next"))
+    ):
+        return ""
     if not _schedule_visible(by_date):
         return ""
     classes = by_date.get("classes") or row.get("classes") or []

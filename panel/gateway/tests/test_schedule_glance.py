@@ -420,6 +420,20 @@ def test_private_date_does_not_fall_through_to_another_source(glance_policy: Pol
     assert "History" in str(model)
 
 
+@pytest.mark.parametrize("key", ["today", "next"])
+@pytest.mark.parametrize("flag", ["private", "hidden"])
+def test_hidden_duplicate_suppresses_the_date_in_every_view(
+    glance_policy: Policy, key: str, flag: str,
+) -> None:
+    attrs = _published()
+    attrs["next"] = dict(attrs["today"])
+    attrs[key][flag] = True
+    model = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"]
+    assert "scheduleGlance" not in model
+    assert "Math" not in str(model)
+    assert "Early release" not in str(model)
+
+
 def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_policy: Policy) -> None:
     model = project_view(glance_policy, "home", STATES, {SCHEDULE: _published()})
     rotation = model["rotation"]
