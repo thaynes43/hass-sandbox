@@ -134,7 +134,7 @@ _PHOTO_FILTER_UNSAFE = re.compile(
     r"|\b\w+_\w+\b"  # identifiers such as snake_case object IDs
     r"|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"  # UUIDs
     r"|\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}\b"  # token-like runs
-    r"|\b[0-9a-f]{12,}\b|\d{8,}"  # hex blobs and long numeric IDs
+    r"|\b[0-9a-f]{12,}\b|\d{8,}|\b\d{1,3}(?:\.\d{1,3}){3}\b"  # hex blobs, numeric IDs, IPs
     r"|\b(?:img|dsc|dscn|dscf|pxl|mvimg|vid|pano|screenshot)[_-]?\d"  # camera file names
     r"|\.(?:jpe?g|png|gif|webp|heic|heif|tiff?|bmp|avif|dng|raw|mp4|mov|m4v)\b",
     re.ASCII | re.IGNORECASE,
