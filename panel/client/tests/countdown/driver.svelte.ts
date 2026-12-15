@@ -9,11 +9,13 @@ declare global {
   interface Window {
     initial: Model
     exchange: (edit: Edit) => Promise<{ model: Model, result: string }>
+    refreshModel: (model: Model) => void
     shownRevision: () => number
   }
 }
 
 let snapshot = $state.raw(window.initial)
+window.refreshModel = model => { snapshot = model }
 window.shownRevision = () => snapshot.revision
 mount(Editor, {
   target: document.body,
