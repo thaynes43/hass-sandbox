@@ -34,11 +34,24 @@ from panel.runtime.tests.week_fixture import (
 
 LAN_DISPLAY = b"10.254.123.10"
 LAN_UNLISTED = b"10.254.123.11"
+BOARD_STATUS = "sensor.vestaboard_configuration_status"
+BOARD_IMAGE = "image.test_board"
 
 
 def mono_ms() -> float:
     """CLOCK_MONOTONIC in ms, the clock Node's process.hrtime reads on Linux (R10)."""
     return time.monotonic_ns() / 1e6
+
+
+def board_frame(updated: bool = False) -> str:
+    """Synthetic publisher data with glyphs at row boundaries and all eight colors."""
+    rows = [[0] * 22 for _ in range(6)]
+    rows[0][:11] = (
+        [26, 35, 0, 70, 69, 68, 67, 66, 65, 64, 63] if updated
+        else [1, 27, 0, 63, 64, 65, 66, 67, 68, 69, 70]
+    )
+    rows[0][-1], rows[1][0], rows[-1][-1] = (53, 44, 59) if updated else (60, 47, 36)
+    return json.dumps(rows)
 
 
 async def main() -> None:
@@ -84,6 +97,20 @@ async def main() -> None:
     week = os.environ.get("PANEL_TEST_WEEK") == "1"
     if week:
         install_week(views, records)
+        home = views["home"]
+        home[:] = [item for item in home if item["group"] != "board"]
+        home.extend([
+            {"entity": BOARD_IMAGE, "id": "board_image", "label": "Board image", "group": "board", "attributes": []},
+            {"entity": BOARD_STATUS, "id": "board_status", "label": "Board status", "group": "board", "attributes": []},
+        ])
+        records[BOARD_IMAGE] = {
+            "s": "ok",
+            "a": {"entity_picture": "/local/NeverShowBoardImage.png", "current_frame": board_frame(updated=True)},
+        }
+        records[BOARD_STATUS] = {
+            "s": "ok",
+            "a": {"current_frame": board_frame(), "queue": ["NeverShowBoardQueue"], "library": ["NeverShowBoardLibrary"]},
+        }
 
     async def calendar_http(connection, request):
         if request.path == "/api/websocket":
@@ -359,10 +386,23 @@ async def main() -> None:
                     if cmd == "outage":
                         for ws in list(clients):
                             await ws.close(code=1012)
-                    if cmd in ("delta", "week"):
+                    if cmd in ("delta", "week", "board"):
                         change = None
                         removed = None
-                        if cmd == "week" and args[0] == "birthday":
+                        if cmd == "board":
+                            assert week
+                            key = BOARD_STATUS
+                            record = records[key]
+                            if args[0] == "lost":
+                                value = "unavailable"
+                            else:
+                                attr = {
+                                    "update": board_frame(updated=True),
+                                    "malformed": "[[",
+                                }[args[0]]
+                                record["a"]["current_frame"] = attr
+                                change = {"a": {"current_frame": attr}}
+                        elif cmd == "week" and args[0] == "birthday":
                             key = "sensor.test_countdown"
                             record = records[key]
                             record["s"] = "NOW"
