@@ -30,11 +30,12 @@ Lifecycle hooks a future mount must invoke (the gateway is not changed here):
 * :meth:`CameraViews.attach` once after the gateway starts. It registers this object
   as an upstream listener, so availability, generation and entity state changes
   re-scope the broker automatically.
-* :meth:`CameraViews.refresh` after a session's ``_activate`` (view change) and after
-  the gateway's ``handle`` removes a session (disconnect). :meth:`CameraViews.leave`
-  does the same for one session explicitly. A missed call never releases a frame,
-  because every request re-checks its own session, but it keeps the broker scope (and
-  so an upstream read) alive until the next refresh.
+* On view change call :meth:`CameraViews.refresh` synchronously when ``_activate``
+  clears the epoch, before its first scope or snapshot await. Do the same at every
+  snapshot epoch rollover. On disconnect call :meth:`CameraViews.leave` as soon as
+  the session is marked closed, before any cleanup await, and refresh after removal.
+  Waiting until the transition finishes can start a queued upstream read after
+  demand has ended, even though the post-read check refuses delivery.
 * :meth:`CameraViews.close` before the broker is closed. The broker belongs to its
   owner; this adapter only empties its scope.
 """
@@ -172,7 +173,9 @@ class CameraViews:
         if self._closed or self._stills.closed:
             raise CameraViewError("closed")
         if not self._authorized(session, epoch):
-            self.leave(session)
+            # Check stored demand against its own epoch. A delayed request
+            # for a previous view cannot withdraw the current view's demand.
+            self.refresh()
             raise CameraViewError("not_authorized")
         if isinstance(keys, (str, bytes)):
             raise CameraViewError("invalid_request")
@@ -245,7 +248,8 @@ class CameraViews:
         return upstream.scope_ready(self._home_entities)
 
     def _usable(self, key: str) -> bool:
-        return self._gw.upstream.controllable(self._cameras[key])
+        state = self._gw.upstream.target_state(self._cameras[key])
+        return bool(state and state.strip())
 
     def _apply(self, scope: frozenset[str]) -> frozenset[str]:
         if self._stills.closed:

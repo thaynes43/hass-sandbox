@@ -69,12 +69,12 @@ class Rig:
         assert not [m for m in client.drain() if m["type"] not in {"snapshot", "heartbeat"}]
         assert client.close_code is None
         await self.clock.advance(0)
-        self.views.refresh()  # the mount's post-_activate hook
+        self.views.refresh()  # sweep after the test transition
 
     async def unplug(self, client: PanelClient) -> None:
         await client.disconnect()
         await self.clock.advance(0)
-        self.views.refresh()  # the mount's post-handle hook
+        self.views.refresh()  # sweep after the test disconnect
 
 
 @asynccontextmanager
@@ -276,6 +276,11 @@ async def test_camera_unavailable_and_back() -> None:
         assert r.views.displays == 1  # the display keeps its demand; only the camera is unusable
         assert await refused(r.views.get(a, epoch, "cam_front")) == "unavailable"
         r.loader.gate = None
+        for invalid in ("", "   ", "unknown"):
+            r.ha.set_state(FRONT, invalid)
+            await r.clock.advance(0)
+            assert r.stills.scope == {"cam_back"}
+            assert await refused(r.views.get(a, epoch, "cam_front")) == "unavailable"
         r.ha.set_state(FRONT, "idle")
         await r.clock.advance(0)
         assert a.epoch == epoch and r.stills.scope == {"cam_front", "cam_back"}
@@ -364,3 +369,54 @@ def test_same_camera_keys_cannot_alias_a_different_entity() -> None:
     mismatched = CameraStills(load_policy(other), Loader(), StillCache())
     with pytest.raises(ValueError):
         CameraViews(r.gateway, mismatched)
+
+
+@async_test
+async def test_delayed_demand_cannot_cancel_the_new_home_epoch() -> None:
+    async with rig() as r:
+        client, session = await r.display(TOKEN_A)
+        old = session.epoch
+        await r.switch(client, "rooms/shed")
+        await r.switch(client, "home")
+        r.views.demand(session, session.epoch, ["cam_front"])
+        assert sync_refused(r.views.demand, session, old, []) == "not_authorized"
+        assert r.stills.scope == {"cam_front"}
+        assert (await r.views.get(session, session.epoch, "cam_front")).startswith(b"\xff\xd8")
+
+
+@async_test
+async def test_revoke_queued_read_before_awaiting_the_new_view() -> None:
+    from unittest.mock import patch
+
+    async with rig() as r:
+        _, a = await r.display(TOKEN_A)
+        _, b = await r.display(TOKEN_B)
+        r.views.demand(a, a.epoch, ["cam_front"])
+        r.views.demand(b, b.epoch, ["cam_back"])
+        r.loader.gate = asyncio.Event()
+        front = asyncio.create_task(r.views.get(a, a.epoch, "cam_front"))
+        back = asyncio.create_task(r.views.get(b, b.epoch, "cam_back"))
+        await spin()
+        assert r.loader.calls == [FRONT]
+        entered, resume = asyncio.Event(), asyncio.Event()
+        refresh = r.gateway.refresh_scope
+
+        async def transition() -> None:
+            # Model the mount hook after the epoch is invalidated, before I/O.
+            assert b.epoch is None
+            r.views.refresh()
+            entered.set()
+            await resume.wait()
+            await refresh()
+
+        with patch.object(r.gateway, "refresh_scope", transition):
+            moving = asyncio.create_task(b._activate("rooms/shed", "r-moving"))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                r.loader.gate.set()
+                assert (await front).startswith(b"\xff\xd8")
+                assert await refused(back) == "not_authorized"
+                assert r.loader.calls == [FRONT]
+            finally:
+                resume.set()
+                await moving
