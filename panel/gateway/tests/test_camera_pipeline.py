@@ -10,7 +10,7 @@ from PIL import Image
 from panel_gateway.camera_reader import CameraReader
 from panel_gateway.camera_stills import CameraStills, home_cameras
 from panel_gateway.connected import load_policy
-from panel_gateway.stills import StillCache
+from panel_gateway.stills import StillCache, StillLimits
 from tests.harness import async_test
 from tests.test_camera_stills import FRONT, Clock, binding, png, reason
 
@@ -36,7 +36,7 @@ async def test_home_key_to_resized_still_without_a_live_camera() -> None:
     async with await asyncio.start_server(respond, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         reader = CameraReader(f"ws://127.0.0.1:{port}/api/websocket", lambda: "fixture", entities)
-        broker = CameraStills(policy, reader, StillCache(), clock=clock)
+        broker = CameraStills(policy, reader, StillCache(limits=StillLimits(max_width=32)), clock=clock)
         try:
             assert await reason(broker.get("cam_front")) == "not_in_scope"
             broker.set_scope(["cam_front"])
@@ -48,7 +48,7 @@ async def test_home_key_to_resized_still_without_a_live_camera() -> None:
             assert len(requests) == 1
             assert requests[0].startswith(f"GET /api/camera_proxy/{FRONT} HTTP/1.1\r\n".encode())
             with Image.open(io.BytesIO(one)) as picture:
-                assert picture.format == "JPEG" and picture.size == (64, 64)
+                assert picture.format == "JPEG" and picture.size == (32, 32)
                 picture.load()
             broker.reset()
             assert await reason(broker.get("cam_front")) == "not_in_scope"

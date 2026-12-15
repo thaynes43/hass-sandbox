@@ -21,7 +21,8 @@ Rules, all fail closed:
   failure never returns an earlier frame.
 * One upstream read plus render runs at a time (a single slot), renders run on one
   dedicated worker thread, at most ``max_pending`` attempts exist at once, and the
-  upstream read is bounded by ``timeout``.
+  upstream read has a ``timeout`` deadline. The loader must cooperate with
+  cancellation to release the slot promptly. Late responses are discarded.
 
 Cancellation boundary: the upstream read is an ordinary coroutine and is cancelled on
 revoke, reset, close or timeout. A render already handed to the worker thread cannot be
@@ -186,9 +187,11 @@ class CameraStills:
         self._closed = True
         self.reset()
         pending = list(self._revoked)
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        self._worker.shutdown(wait=False, cancel_futures=True)
+        try:
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        finally:
+            self._worker.shutdown(wait=False, cancel_futures=True)
 
     async def get(self, key: str) -> bytes:
         """The current still for ``key``, or :class:`StillError` with a fixed reason."""
@@ -262,7 +265,14 @@ class CameraStills:
             # refresh window. Only a read that actually starts counts.
             self._last_attempt[key] = self._clock()
             try:
-                source = await asyncio.wait_for(self._loader(entity_id), self._timeout)
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + self._timeout
+                async with asyncio.timeout_at(deadline):
+                    source = await self._loader(entity_id)
+                # A loader may catch cancellation during cleanup and return
+                # a response. It is still too late to display or cache.
+                if loop.time() >= deadline:
+                    raise TimeoutError
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - every upstream fault is the same opaque reason

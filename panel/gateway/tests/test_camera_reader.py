@@ -195,3 +195,9 @@ def test_invalid_allowlist_and_limits_fail_at_construction() -> None:
         _camera_reader(origin, max_bytes=MAX_CAMERA_BYTES + 1)
     with pytest.raises(ValueError, match="^camera reader timeout"):
         _camera_reader(origin, timeout=float("inf"))
+
+
+@pytest.mark.parametrize("host", ["home..invalid", "a" * 64 + ".invalid", ".invalid"])
+def test_malformed_host_rejected_before_transport(host: str) -> None:
+    with pytest.raises(ValueError):
+        _camera_reader(f"ws://{host}/api/websocket")

@@ -57,6 +57,10 @@ class CameraReader:
         host = url.hostname
         if host is None or port == 0:
             raise ValueError("camera reader requires the Home Assistant WebSocket URL")
+        if ":" not in host:
+            labels = host.removesuffix(".").split(".")
+            if len(host) > 254 or any(not label or len(label) > 63 for label in labels):
+                raise ValueError("invalid camera reader host")
         if any(not _CAMERA_ID.fullmatch(entity) for entity in entities):
             raise ValueError("camera reader requires exact camera entity IDs")
         if not math.isfinite(timeout) or timeout <= 0:
@@ -84,7 +88,7 @@ class CameraReader:
                 return await self._fetch(self._request(entity_id))
         except TimeoutError:
             reason = "timeout"
-        except (OSError, EOFError, asyncio.LimitOverrunError):
+        except (OSError, EOFError, UnicodeError, asyncio.LimitOverrunError):
             reason = "transport"
         except CameraReadError as exc:
             reason = str(exc)

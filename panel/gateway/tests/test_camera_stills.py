@@ -401,3 +401,51 @@ async def test_waiting_for_another_camera_does_not_consume_the_refresh_window() 
         assert is_jpeg(await stills.get("cam_back"))
     finally:
         await stills.close()
+
+
+@async_test
+async def test_late_image_after_loader_suppresses_timeout_is_discarded() -> None:
+    async def late(_: str) -> bytes:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            return png()
+        raise AssertionError("unexpected release")
+
+    stills = CameraStills(load_policy(binding()), late, StillCache(), timeout=0.05)
+    stills.set_scope(["cam_front"])
+    try:
+        assert await reason(stills.get("cam_front")) == "unavailable"
+        assert await reason(stills.get("cam_front")) == "throttled"
+    finally:
+        await stills.close()
+
+
+@async_test
+async def test_cancelled_close_still_shuts_down_the_executor() -> None:
+    from unittest.mock import patch
+
+    reading, cleaning = asyncio.Event(), asyncio.Event()
+
+    async def slow_cleanup(_: str) -> bytes:
+        reading.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cleaning.set()
+            await asyncio.Event().wait()
+        raise AssertionError
+
+    stills = CameraStills(load_policy(binding()), slow_cleanup, StillCache())
+    stills.set_scope(["cam_front"])
+    with patch.object(stills._worker, "shutdown", wraps=stills._worker.shutdown) as shutdown:
+        waiter = asyncio.create_task(stills.get("cam_front"))
+        await asyncio.wait_for(reading.wait(), 2)
+        closer = asyncio.create_task(stills.close())
+        await asyncio.wait_for(cleaning.wait(), 2)
+        closer.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closer
+        await stills.close()
+        assert await reason(waiter) == "closed"
+        shutdown.assert_called_once()
