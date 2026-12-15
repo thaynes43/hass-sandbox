@@ -507,6 +507,12 @@ async function exerciseVolume(page, state, exchange) {
   }
   assert.deepEqual(await exchange(), { calls: 5, results: [] })
   assert.deepEqual((await state()).pendingActions, [])
+  assert.deepEqual(await exchange('offline'), { calls: 5, results: [] })
+  assert.ok(await volume('up').isDisabled())
+  await volume('up').evaluate(el => el.click())
+  assert.deepEqual(await exchange('recover'), { calls: 5, results: [] })
+  await shown('den', 0, 'ready')
+  assert.deepEqual(await exchange(), { calls: 5, results: [] })
   await page.evaluate(() => window.driver.stop())
-  console.log('Volume passed. Two speakers, independent receipts, expiry, missing volume and both limits.')
+  console.log('Volume passed. ASGI gateway, two speakers, independent receipts, expiry, limits and recovery.')
 }
