@@ -1,6 +1,8 @@
 <script lang="ts">
   import { NOT_REPORTED, comfortView } from '../core/comfort-view.ts'
-  import { attributeRows, describe, type Entry } from '../core/view-model.ts'
+  import { type Entry } from '../core/view-model.ts'
+  import FactCard from './FactCard.svelte'
+  import Facts from './Facts.svelte'
 
   // Read only: the entries of one detail and the shared clock. Nothing here acts on a device.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
@@ -32,12 +34,7 @@
               <dd>{value}</dd>
             {/each}
           </dl>
-          <dl class="facts">
-            {#each zone.rows as [name, value] (name)}
-              <dt class="muted">{name}</dt>
-              <dd>{value}</dd>
-            {/each}
-          </dl>
+          <Facts rows={zone.rows} />
         </article>
       {/each}
     </div>
@@ -45,23 +42,7 @@
   {#if comfort.others.length > 0}
     <div class="rest">
       {#each comfort.others as entry (entry.key)}
-        {@const reading = describe(entry, now)}
-        <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-          <h2>{entry.label}</h2>
-          <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
-          {#if reading.title !== entry.label}
-            <p>{reading.title}</p>
-          {/if}
-          {#if reading.detail}
-            <p class="muted">{reading.detail}</p>
-          {/if}
-          <dl class="facts">
-            {#each attributeRows(entry, now) as [name, value] (name)}
-              <dt class="muted">{name}</dt>
-              <dd>{value}</dd>
-            {/each}
-          </dl>
-        </article>
+        <FactCard {entry} {now} />
       {/each}
     </div>
   {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Facts from './Facts.svelte'
+  import FactCard from './FactCard.svelte'
   import { countdownSheets } from '../core/countdown-view.ts'
-  import { attributeRows, type Entry } from '../core/view-model.ts'
+  import { type Entry } from '../core/view-model.ts'
 
   interface Props {
     entries: readonly Entry[]
@@ -17,17 +17,7 @@
 <div class="page scroll" data-testid="countdown-detail">
   {#each sheets as { entry, reading, rows, active, count, missed } (entry.key)}
     {#if rows.length === 0}
-      <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-        <h2>{entry.label}</h2>
-        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
-        {#if reading.title !== entry.label}
-          <p>{reading.title}</p>
-        {/if}
-        {#if reading.detail}
-          <p class="muted">{reading.detail}</p>
-        {/if}
-        <Facts rows={attributeRows(entry, now)} />
-      </article>
+      <FactCard {entry} {now} {reading} />
     {:else}
       <article class="sheet" class:split={active !== null} data-testid="detail-{entry.key}">
         {#if active}
@@ -80,11 +70,11 @@
     min-height: 0;
   }
 
-  .page > * {
+  .page > :global(*) {
     flex: none;
   }
 
-  .page > .card {
+  .page > :global(.card) {
     max-width: 920px;
   }
 

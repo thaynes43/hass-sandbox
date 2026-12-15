@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Facts from './Facts.svelte'
+  import FactCard from './FactCard.svelte'
   import { countdownReady, timerBoard } from '../core/timer-view.ts'
-  import { attributeRows, describe, type Entry } from '../core/view-model.ts'
+  import { describe, type Entry } from '../core/view-model.ts'
 
   // Takes the place of the sheets in the detail area, under its header.
   let { entries, now, countdown }: { entries: readonly Entry[]; now: number; countdown: readonly Entry[] } = $props()
@@ -39,18 +39,7 @@
   {/if}
   <div class="others">
     {#each board.others as entry (entry.key)}
-      {@const reading = describe(entry, now)}
-      <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-        <h2>{entry.label}</h2>
-        <p class="read">{reading.value}</p>
-        {#if reading.title !== entry.label}
-          <p>{reading.title}</p>
-        {/if}
-        {#if reading.detail}
-          <p class="muted">{reading.detail}</p>
-        {/if}
-        <Facts rows={attributeRows(entry, now)} />
-      </article>
+      <FactCard {entry} {now} look="read" />
     {:else}
       {#if board.slots.length === 0}
         <p class="card muted">This is no longer reported.</p>
@@ -185,10 +174,5 @@
     min-height: 0;
     overflow-y: auto;
     touch-action: pan-y;
-  }
-
-  .read {
-    font: var(--value);
-    letter-spacing: -1px;
   }
 </style>

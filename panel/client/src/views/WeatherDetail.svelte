@@ -1,6 +1,6 @@
 <script lang="ts">
-  import Facts from './Facts.svelte'
-  import { attributeRows, type Entry } from '../core/view-model.ts'
+  import FactCard from './FactCard.svelte'
+  import { type Entry } from '../core/view-model.ts'
   import { forecastSections, weatherReading } from '../core/weather-view.ts'
 
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
@@ -13,17 +13,7 @@
   <div class="side">
     {#each entries as entry (entry.key)}
       {@const reading = weatherReading(entry, now)}
-      <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-        <h2>{entry.label}</h2>
-        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
-        {#if reading.condition}
-          <p class="said">{reading.condition}</p>
-        {/if}
-        {#if reading.detail}
-          <p class="muted">{reading.detail}</p>
-        {/if}
-        <Facts rows={attributeRows(entry, now)} />
-      </article>
+      <FactCard {entry} {now} {reading} said={reading.condition} />
     {:else}
       <p class="card muted">This is no longer reported.</p>
     {/each}
@@ -122,8 +112,7 @@
     letter-spacing: -0.5px;
   }
 
-  .dated,
-  .said {
+  .dated {
     font: var(--body);
     letter-spacing: 0;
   }

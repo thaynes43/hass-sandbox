@@ -1,6 +1,6 @@
 <script lang="ts">
   import { movieMeta, movieShelves, type MovieEntry } from '../core/movie-view.ts'
-  import { attributeRows, describe } from '../core/view-model.ts'
+  import FactCard from './FactCard.svelte'
 
   // Read-only: the entries are the live ones the detail sheet already holds.
   let { entries, now }: { entries: readonly MovieEntry[]; now: number } = $props()
@@ -22,23 +22,7 @@
   {/each}
   <div class="stack scroll">
     {#each entries as entry (entry.key)}
-      {@const reading = describe(entry, now)}
-      <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-        <h2>{entry.label}</h2>
-        <p class="title">{reading.value}</p>
-        {#if reading.title !== entry.label}
-          <p>{reading.title}</p>
-        {/if}
-        {#if reading.detail}
-          <p class="muted">{reading.detail}</p>
-        {/if}
-        <dl class="facts">
-          {#each attributeRows(entry, now) as [name, value] (name)}
-            <dt class="muted">{name}</dt>
-            <dd>{value}</dd>
-          {/each}
-        </dl>
-      </article>
+      <FactCard {entry} {now} look="title" />
     {:else}
       <p class="card muted">This is no longer reported.</p>
     {/each}
@@ -73,7 +57,7 @@
   }
 
   /* A reading keeps its own height, so a long one scrolls the column instead of being squeezed. */
-  .stack > * {
+  .stack > :global(*) {
     flex: none;
   }
 </style>
