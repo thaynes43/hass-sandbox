@@ -857,6 +857,17 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   assert.match(await id('countdown-active').innerText(), /Birthday/)
   await id('back').tap()
   await home()
+  // The source can go idle with the last active item still in its attributes.
+  await send('week countdown_idle')
+  await id('timer-glance-idle').waitFor()
+  assert.equal((await timerTitle.innerText()).trim(), 'Timers')
+  assert.equal(await quiet.count(), 0)
+  await timers.tap()
+  await id('timer-detail').waitFor()
+  assert.equal(await id('timer-countdown').count(), 0)
+  await id('back').tap()
+  await send('week birthday')
+  await quiet.waitFor()
   for (const [command, status] of [['pause', 'paused'], ['run', 'active'], ['ring', 'ringing']]) {
     await send('week ' + command)
     await timers.locator('[data-status="' + status + '"]').waitFor()

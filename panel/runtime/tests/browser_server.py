@@ -458,6 +458,7 @@ async def main() -> None:
                                 "player_idle": ("media_player.test_speaker", "idle"),
                                 "player_unknown": ("media_player.test_speaker", "unknown"),
                                 "player_lost": ("media_player.test_speaker", "unavailable"),
+                                "countdown_idle": ("sensor.test_countdown", "idle"),
                                 "photo_pause": (PHOTO_FRAME, "paused"),
                                 "lock_lost": ("lock.test_lock_3", "unavailable"),
                                 "lock_back": ("lock.test_lock_3", "locked"),
