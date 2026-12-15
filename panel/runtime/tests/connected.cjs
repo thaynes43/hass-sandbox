@@ -490,12 +490,11 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
   assert.ok(requests.every((url) => url.startsWith(origin + '/') && !url.includes('NeverShowBoardImage')))
 }
 
-// A separate session exercises the production server with synthetic Home sources.
 // Start with the garage detail open. An attribute update is not a door transition.
 async function checkDoorTime({ page, id, send }) {
   const left = id('detail-left')
   const label = left.getByText('Last changed', { exact: true })
-  const time = left.locator('dt').filter({ hasText: 'Last changed' }).locator('+ dd')
+  const time = left.locator('dt:has-text("Last changed") + dd')
   const expected = seconds => page.evaluate(at => new Intl.DateTimeFormat(undefined,
     { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(at * 1000), seconds)
   const initial = await expected(1735835400)
@@ -518,6 +517,7 @@ async function checkDoorTime({ page, id, send }) {
   assert.equal((await send('audit')).commands, 0)
 }
 
+// A separate session exercises the production server with synthetic Home sources.
 async function checkWeek(display) {
   const { origin, page, cdp, home, id, send, faults, requests } = display
   let photoReading, lunchReport, rotationReport
