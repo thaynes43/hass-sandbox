@@ -100,6 +100,7 @@ class Gateway:
             limits=config.limits,
             forecast_entities=self._forecast_entities,
             observed_attributes=config.policy.confirm_attributes,
+            last_changed_entities=config.policy.last_changed_entities,
         )
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
         self.calendar: CalendarFeed | None = None

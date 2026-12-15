@@ -25,6 +25,28 @@ VOLUME_SET = ("media_player", "volume_set")
 # Raw HA states that are never a usable target, whatever an eligibility rule says.
 _NO_USABLE_STATE = frozenset({"", "unavailable", "unknown"})
 
+# Internal attribute key under which the upstream keeps an entity's validated HA
+# last-changed time, in whole epoch seconds (OP1291). It is never a wire key and never
+# an HA attribute key: the upstream writes it only from the compact top-level ``lc``, only
+# for ``Policy.last_changed_entities``, and no merge or removal of HA attributes touches it.
+LAST_CHANGED_MARKER = "\x00last_changed"
+# Plausible last-changed bounds in epoch seconds: 2000-01-01 up to 2100-01-01 UTC.
+# HA milliseconds and anything implausible fall outside and are rejected.
+_LAST_CHANGED_MIN = 946_684_800
+_LAST_CHANGED_MAX = 4_102_444_800
+
+
+def last_changed_seconds(raw: object) -> int | None:
+    """Whole epoch seconds from a bounded, plausible, positive finite number; else ``None``.
+
+    Booleans, strings and milliseconds are rejected; fractions are truncated.
+    """
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not math.isfinite(raw) or not _LAST_CHANGED_MIN <= raw < _LAST_CHANGED_MAX:
+        return None
+    return int(raw)
+
 
 class PolicyError(Exception):
     """A declaration is invalid, or a request falls outside the declarations."""
@@ -126,6 +148,8 @@ class FeatureSpec:
     project: Callable[[Mapping[str, str]], Any]
     actions: tuple[ActionSpec, ...] = ()
     attributes: frozenset[str] = frozenset()  # HA attribute keys this feature may read
+    # Opt-in (OP1291): the upstream keeps this feature's entities' validated HA ``lc``.
+    last_changed: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> Any:
         return self.project({e: states[e] for e in self.entities if e in states})
@@ -154,7 +178,7 @@ class Policy:
     def __post_init__(self) -> None:
         actions: dict[str, ActionSpec] = {}
         for key, feature in self.features.items():
-            if key != feature.key or not feature.entities:
+            if key != feature.key or not feature.entities or LAST_CHANGED_MARKER in feature.attributes:
                 raise PolicyError("feature_declaration")
             for action in feature.actions:
                 if action.action_id in actions or action.feature != key or not action.allowed_calls:
@@ -188,6 +212,11 @@ class Policy:
             for entity in feature.entities:
                 keys[entity] = keys.get(entity, frozenset()) | feature.attributes
         return keys
+
+    @property
+    def last_changed_entities(self) -> frozenset[str]:
+        """Entities whose HA last-changed time the upstream may keep: opted-in features only."""
+        return frozenset(e for f in self.features.values() if f.last_changed for e in f.entities)
 
     @property
     def confirm_attributes(self) -> Mapping[str, frozenset[str]]:
