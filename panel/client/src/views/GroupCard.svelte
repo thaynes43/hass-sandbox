@@ -184,7 +184,7 @@
     {#if paused || !notice.live}
       <span class="reading muted">
         {#if paused}
-          <span class="grow ell" data-testid="notice-paused">Paused on Home</span>
+          <span class="grow ell" data-testid="notice-paused">Paused</span>
         {/if}
         {#if !notice.live}
           <span data-testid="notice-browsing">{paused ? '' : 'Browsing '}{notice.index + 1}/{notice.notices.length}</span>
