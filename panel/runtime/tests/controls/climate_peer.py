@@ -10,7 +10,7 @@ def main():
     sent = []
     relay = ClimateRelay(sent.append)
     model = {
-        "zone1": {"mode": "heat", "current": 68, "target": 70},
+        "zone1": {"mode": "heat", "current": 68.4, "target": 70},
         "zone2": {"mode": "auto", "current": 71, "low": 65, "high": 75},
     }
     for zone in (1, 2):

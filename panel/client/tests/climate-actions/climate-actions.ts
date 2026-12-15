@@ -127,16 +127,17 @@ export function readZone(state: SessionState, zone: Zone): ClimateReading | null
   const entry = isRecord(state.model) && Object.hasOwn(state.model, key) ? state.model[key] : null
   if (!isRecord(entry)) return null
   const { mode, current } = entry
-  if (typeof current !== 'number' || !Number.isFinite(current)) return null
-  const has = (name: string) => Object.hasOwn(entry, name)
-  if (mode === 'off') return has('target') || has('low') || has('high') ? null : { mode, current }
+  if (typeof current !== 'number' || !Number.isFinite(current) || current < -40 || current > 140) return null
+  const keys = Object.keys(entry)
+  if (!keys.includes('mode') || !keys.includes('current')) return null
+  if (mode === 'off') return keys.length === 2 ? { mode, current } : null
   if (mode === 'heat' || mode === 'cool') {
     const { target } = entry
-    return has('low') || has('high') || !isSetpoint(target) ? null : { mode, current, target }
+    return keys.length === 3 && keys.includes('target') && isSetpoint(target) ? { mode, current, target } : null
   }
-  if (mode === 'auto') {
+  if (mode === 'auto' && keys.length === 4 && keys.includes('low') && keys.includes('high')) {
     const { low, high } = entry
-    return has('target') || !isRange(low, high) ? null : { mode, current, low: low as number, high: high as number }
+    return isRange(low, high) ? { mode, current, low: low as number, high: high as number } : null
   }
   return null
 }

@@ -23,9 +23,9 @@ API::
     relay.expire(zone, context) -> "error" | None
 
 A reading is exactly ``{"mode", "current"}`` for ``off``, plus ``"target"`` for
-``heat``/``cool`` or ``"low"`` and ``"high"`` for ``auto``. Values are plain ints
-(no bools); targets lie in 55..85, ``high - low >= 2`` and ``current`` in
--40..140. Any other reading, a missing one, or one for an unknown zone is invalid:
+``heat``/``cool`` or ``"low"`` and ``"high"`` for ``auto``. Targets are integers in 55..85 with
+``high - low >= 2``. The measured ``current`` can be fractional in -40..140.
+Booleans are invalid. Any other reading, a missing one, or one for an unknown zone is invalid:
 an invalid observation disables commands for that zone until a valid one arrives.
 
 Action ids are ``zone{1,2}.mode`` with args exactly ``{"mode": m}`` (a different
@@ -102,7 +102,7 @@ Send = Callable[[Call], None]
 @dataclass(frozen=True)
 class Reading:
     mode: str
-    current: int
+    current: float
     target: int | None = None
     low: int | None = None
     high: int | None = None
@@ -144,7 +144,7 @@ def parse_reading(reading: object) -> Reading | None:
     if set(reading) != READING_KEYS[mode]:
         return None
     current = reading["current"]
-    if not _is_int(current) or not MIN_CURRENT <= current <= MAX_CURRENT:
+    if isinstance(current, bool) or not isinstance(current, (int, float)) or not MIN_CURRENT <= current <= MAX_CURRENT:
         return None
     if mode in ("heat", "cool"):
         target = reading["target"]

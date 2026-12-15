@@ -291,6 +291,10 @@ def test_unrelated_context_or_zone_neither_confirms_nor_fails() -> None:
         {"mode": "heat", "current": 68, "target": 70.5},
         {"mode": "heat", "current": True, "target": 70},
         {"mode": "heat", "current": 141, "target": 70},
+        {**HEAT, "current": -41},
+        {**HEAT, "current": float("nan")},
+        {**HEAT, "current": float("inf")},
+        {**HEAT, "extra": 0},
         {"mode": "heat", "current": "68", "target": 70},
         {"current": 68, "target": 70},
     ],
@@ -353,3 +357,10 @@ def test_each_call_is_a_fresh_dict() -> None:
     assert send.calls[0] is not send.calls[1]
     assert send.calls[0]["data"] is not send.calls[1]["data"]
     assert send.calls[0]["data"] == send.calls[1]["data"] == {"temperature": 71}
+
+
+def test_fractional_current_does_not_change_the_target_step() -> None:
+    relay = ClimateRelay(lambda _: None)
+    assert relay.observe(1, {**HEAT, "current": 66.4}) is None
+    assert relay.request("zone1.set", {"target": 71}, "c1") == "accepted"
+    assert relay.observe(1, {**HEAT, "current": 66.5, "target": 71}, "c1") == "confirmed"

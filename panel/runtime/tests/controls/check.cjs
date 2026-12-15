@@ -387,8 +387,15 @@ async function exerciseClimate(page, state, exchange) {
     await phase(zone, 'pending')
     assert.deepEqual((await state()).model, before)
   }
+  const displayed = async (id, expected) => {
+    assert.ok(await button(id).isVisible())
+    assert.equal(await button(id).innerText(), expected + '°')
+  }
+  await displayed('1-current', 68.4)
   await request(1, 'up')
+  await displayed('1-target', 70)
   await request(2, 'low-up')
+  await displayed('2-low', 65)
   assert.deepEqual((await state()).pendingActions.sort(), ['zone1.set', 'zone2.set'])
   // An unrelated observation at exactly the desired temperature doesn't settle the request.
   assert.deepEqual(await exchange('other'), { calls, results: [] })
@@ -398,19 +405,26 @@ async function exerciseClimate(page, state, exchange) {
   await phase(1, 'pending')
   assert.deepEqual(await exchange('heat'), { calls, results: ['confirmed'] })
   assert.equal((await state()).model.zone1.target, 71)
+  await displayed('1-target', 71)
+  await displayed('2-low', 66)
   await request(2, 'high-down')
+  await displayed('2-high', 75)
   assert.deepEqual(await exchange('high'), { calls, results: ['confirmed'] })
   assert.deepEqual((await state()).model.zone2, { mode: 'auto', current: 71, low: 66, high: 74 })
+  await displayed('2-high', 74)
   for (const mode of ['cool', 'off', 'auto']) {
     await request(1, mode)
     assert.deepEqual(await exchange(mode), { calls, results: ['confirmed'] })
     assert.equal((await state()).model.zone1.mode, mode)
+    assert.equal(await button('1-' + mode).getAttribute('aria-pressed'), 'true')
   }
   await request(1, 'heat')
   assert.deepEqual(await exchange('expire'), { calls, results: ['error'] })
   await phase(1, 'fault')
   assert.equal((await state()).model.zone1.mode, 'auto')
   assert.deepEqual((await state()).pendingActions, [])
+  await displayed('1-low', 67)
+  await displayed('1-high', 76)
   assert.deepEqual(await exchange(), { calls: 7, results: [] })
   await page.evaluate(() => window.driver.stop())
   console.log('Climate passed. Two zones, single and dual targets, modes, unrelated update and expiry.')
