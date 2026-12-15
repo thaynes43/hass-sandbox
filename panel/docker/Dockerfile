@@ -56,6 +56,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/lunch_week.py \
      panel/gateway/panel_gateway/policy.py \
      panel/gateway/panel_gateway/protocol.py \
+     panel/gateway/panel_gateway/schedule_glance.py \
      panel/gateway/panel_gateway/schedule_week.py \
      panel/gateway/panel_gateway/summaries.py \
      panel/gateway/panel_gateway/transport.py \
