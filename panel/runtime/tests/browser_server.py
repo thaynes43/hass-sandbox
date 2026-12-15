@@ -29,6 +29,7 @@ from panel.runtime.tests.week_fixture import (
     install_week,
     lunch_schools,
     notice_attributes,
+    schedule_attributes,
 )
 
 LAN_DISPLAY = b"10.254.123.10"
@@ -282,6 +283,7 @@ async def main() -> None:
                 )
                 while (line := await asyncio.to_thread(input)) != "finish":
                     cmd, *args = line.split() or [""]
+                    reply = {}
                     if cmd == "restart":
                         # R10: Home Assistant restarts with code 1012, refuses for one
                         # second and serves a changed reading. servingAt is taken when
@@ -371,6 +373,13 @@ async def main() -> None:
                             update = {"schools": lunch_schools(datetime.now(ZONE).date(), long=True)}
                             records[key]["a"].update(update)
                             change = {"a": update}
+                        elif cmd == "week" and args[0] == "schedule_current":
+                            assert week
+                            key = "sensor.test_classes"
+                            update = schedule_attributes(datetime.now(ZONE).date())
+                            records[key]["a"] = update
+                            change = {"a": update}
+                            reply["scheduleDates"] = list(update["days"])
                         elif cmd == "week" and args[0] in ("catalog_empty", "catalog_removed"):
                             key = "sensor.media_dashboard_status"
                             if args[0] == "catalog_empty":
@@ -509,6 +518,7 @@ async def main() -> None:
                                 "scopes": len(active),
                                 "subscriptions": len(subscriptions),
                                 "commands": len(commands),
+                                **reply,
                             }
                         ),
                         flush=True,
