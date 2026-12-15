@@ -1032,7 +1032,6 @@ main.theming > :not(.theme) {
   scrollbar-width: thin;
   scrollbar-color: var(--primary) transparent;
   background: inherit;
-  text-align: left;
   overflow-wrap: anywhere;
 }
 

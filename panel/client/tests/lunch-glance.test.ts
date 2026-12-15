@@ -100,9 +100,11 @@ const markup = card.slice(card.indexOf('</script>'))
 test('the Lunch card scrolls its own rows under a heading that still opens the detail', () => {
   const scroll = /<span class="lunch-scroll"[^>]*>/.exec(markup)
   assert.ok(scroll)
-  for (const part of ['bind:this={scroller}', 'onscroll={measure}', 'data-testid="lunch-scroll"', 'data-overflow={overflow || undefined}']) {
+  for (const part of ['bind:this={scroller}', 'data-testid="lunch-scroll"', 'data-overflow={overflow || undefined}']) {
     assert.ok(scroll[0].includes(part), part)
   }
+  // Only whether the rows overflow is read, when they change. Nothing listens to the scrolling itself.
+  assert.ok(!scroll[0].includes('onscroll'))
   // The heading is before the rows and outside them, so a tap on it is never taken for a scroll.
   assert.ok(markup.indexOf('<span class="head">') < scroll.index)
   assert.ok(markup.indexOf('</span>', markup.indexOf('<span class="head">')) < scroll.index)
