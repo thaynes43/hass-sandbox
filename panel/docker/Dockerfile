@@ -45,6 +45,7 @@ ENV PATH=/opt/panel/venv/bin:$PATH \
 COPY --from=gateway /opt/panel/venv /opt/panel/venv
 # Only the modules the connected runtime imports; the fixture server stays out.
 COPY panel/gateway/panel_gateway/__init__.py \
+     panel/gateway/panel_gateway/board_frame.py \
      panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/clock.py \
      panel/gateway/panel_gateway/config.py \

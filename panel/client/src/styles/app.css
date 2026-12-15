@@ -1107,6 +1107,64 @@ main.theming > :not(.theme) {
   color: var(--primary);
 }
 
+/* Board: six rows of 22 cells, as large as the space allows. The colours are the display's own, the same in every palette. */
+.vb {
+  display: grid;
+  grid-template-columns: repeat(22, auto);
+  place-content: center;
+  gap: 1px;
+  container-type: inline-size;
+}
+
+.group > .vb {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+}
+
+.vb > span {
+  --cell: min(100cqw / 22, 100cqh / 6);
+  width: calc(var(--cell) - 1px);
+  height: calc(var(--cell) - 1px);
+  overflow: hidden;
+  background: #111111;
+  color: #ffffff;
+  font: 600 calc(var(--cell) * 0.68) / calc(var(--cell) - 1px) var(--font);
+  text-align: center;
+}
+
+.vb > [data-color='a'] {
+  background: #e74c3c;
+}
+
+.vb > [data-color='b'] {
+  background: #e67e22;
+}
+
+.vb > [data-color='c'] {
+  background: #f1c40f;
+}
+
+.vb > [data-color='d'] {
+  background: #2ecc71;
+}
+
+.vb > [data-color='e'] {
+  background: #3498db;
+}
+
+.vb > [data-color='f'] {
+  background: #9b59b6;
+}
+
+.vb > [data-color='g'] {
+  background: #ecf0f1;
+}
+
+.vb > [data-color='h'] {
+  background: #2d3436;
+}
+
 /* Calendar detail: seven local days, then later events and calendars with nothing to list. */
 .agenda {
   display: flex;

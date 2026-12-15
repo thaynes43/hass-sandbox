@@ -422,8 +422,77 @@ async function glanceShows(page, label, title, others) {
   }, [label, title, others])
 }
 
+async function checkBoard({ origin, page, home, id, send, faults, requests }) {
+  let boardReading, imageReading
+  page.on('websocket', (ws) => {
+    ws.on('framereceived', ({ payload }) => {
+      const message = JSON.parse(String(payload))
+      const model = message.type === 'snapshot' ? message.model : message.changes
+      if (model?.board_status) boardReading = model.board_status
+      if (model?.board_image) imageReading = model.board_image
+      if (/"(?:current_frame|entity_picture|queue|library)"\s*:|sensor\.vestaboard_configuration_status/.test(payload)) {
+        faults.push('raw upstream board record leaked')
+      }
+    })
+  })
+  await page.goto(origin + '/')
+  await home()
+
+  const card = id('group-board')
+  const detail = id('detail')
+  const back = id('back')
+  // Pairs at columns 22 and 1 cross a row boundary. The final glyph marks row 6, column 22.
+  const initial = 'A1 abcdefgh' + ' '.repeat(10) + '?&' + ' '.repeat(108) + '0'
+  const updated = 'Z9 hgfedcba' + ' '.repeat(10) + '"-' + ' '.repeat(108) + '/'
+  const showsFrame = async (surface, expected) => {
+    const frame = surface.getByTestId('board-frame')
+    await frame.waitFor()
+    await frame.getByText(expected[0], { exact: true }).waitFor()
+    const cells = await frame.locator('*').evaluateAll((elements) => elements
+      .filter((element) => element.children.length === 0)
+      .map((cell) => [cell.textContent, cell.getAttribute('data-color')]))
+    assert.equal(cells.length, 132)
+    assert.deepEqual(cells, [...expected].map((cell) => /^[a-h]$/.test(cell) ? ['', cell] : [cell, null]))
+    assert.equal(boardReading?.boardFrame, expected)
+    assert.deepEqual(boardReading.attributes, {})
+  }
+  const showsReadings = async (surface, prefix, status) => {
+    await surface.getByTestId('board-frame').waitFor({ state: 'detached' })
+    await surface.getByTestId(prefix + '-board_status').getByText(status, { exact: true }).waitFor()
+    await surface.getByTestId(prefix + '-board_image').getByText(/^ok$/i).waitFor()
+    assert.equal(Object.hasOwn(boardReading, 'boardFrame'), false)
+  }
+
+  await showsFrame(card, initial)
+  assert.equal(imageReading?.kind, 'image')
+  assert.equal(Object.hasOwn(imageReading, 'boardFrame'), false)
+  assert.deepEqual(imageReading.attributes, {})
+  await card.tap()
+  await showsFrame(detail, initial)
+  await send('board update')
+  await showsFrame(detail, updated)
+  await back.tap()
+  await showsFrame(card, updated)
+
+  await send('board malformed')
+  await showsReadings(card, 'entry', /^ok$/i)
+  await card.tap()
+  await showsReadings(detail, 'detail', /^ok$/i)
+  await send('board update')
+  await showsFrame(detail, updated)
+  await send('board lost')
+  await showsReadings(detail, 'detail', 'Unavailable')
+  await back.tap()
+  await showsReadings(card, 'entry', 'Unavailable')
+
+  assert.equal((await send('audit')).commands, 0)
+  assert.deepEqual(faults, [])
+  assert.ok(requests.every((url) => url.startsWith(origin + '/') && !url.includes('NeverShowBoardImage')))
+}
+
 // A separate session exercises the production server with synthetic Home sources.
-async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
+async function checkWeek(display) {
+  const { origin, page, cdp, home, id, send, faults, requests } = display
   let photoReading, lunchReport, rotationReport
   page.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
@@ -434,8 +503,7 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
       if (model?.rotation) rotationReport = model.rotation
     })
   })
-  await page.goto(origin + '/')
-  await home()
+  await checkBoard(display)
   const calendar = id('group-calendar')
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
@@ -1042,7 +1110,7 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
 }
 
 
-module.exports = { withDisplay }
+module.exports = { withDisplay, checkBoard }
 
 if (require.main === module) (async () => {
   const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
@@ -1055,7 +1123,7 @@ if (require.main === module) (async () => {
     )
     await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkWeek, true)
-    console.log('Home week, forecast, photo filter, notices, timers, schools and health passed')
+    console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   } finally {
     await browser.close()
