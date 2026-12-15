@@ -118,15 +118,29 @@ async function check() {
     assert.equal(done.scope, 0)
     assert.equal(done.commands, 0)
     assert.deepEqual(failures, [])
+    // A disconnect must release an active subscription on its own, before
+    // any subsequent request can cause a scope refresh.
+    const subscribe = () => page.evaluate(async () => {
+      const res = await fetch('/media/cameras', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ epoch: window.gridInput.epoch, keys: ['feed0'] }),
+      })
+      return res.status
+    })
+    assert.equal(await subscribe(), 204)
+    assert.equal((await audit()).scope, 1)
     await page.evaluate(() => new Promise(resolve => {
       window.socket.onclose = () => resolve()
       window.socket.close()
     }))
-    await denied()
     const closed = await audit()
     assert.equal(closed.scope, 0)
-    assert.equal(closed.commands, 0)
-    assert.equal(closed.reads, done.reads)
+    assert.equal(await subscribe(), 403)
+    await denied()
+    const after = await audit()
+    assert.equal(after.scope, 0)
+    assert.equal(after.commands, 0)
+    assert.equal(after.reads, done.reads)
     assert.deepEqual(failures, [])
     console.log('Scoped grid passed in Chromium 134', { tiles: fetched.size, reads: done.reads, commands: done.commands })
   } finally {

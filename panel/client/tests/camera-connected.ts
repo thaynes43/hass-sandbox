@@ -15,7 +15,7 @@ const PATH = '/media/cameras'
 const KEY = /^[A-Za-z0-9_-]{1,64}$/
 /** Canonical decimal, at most six digits. The byte limit is applied to the number. */
 const LENGTH = /^[1-9][0-9]{0,5}$/
-const MAX_LABEL = 120 // Same UTF-16 limit as the Home view model.
+const MAX_LABEL = 80 // Same code-point limit as the connected camera binding.
 
 /** Same origin only, never from a cache and never through a redirect. */
 const DIRECT = { mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error' } as const
@@ -47,7 +47,7 @@ function checked(cameras: unknown): CameraSource[] {
     if (names.length !== 2 || !names.includes('id') || !names.includes('label')) refuse('camera')
     const { id, label } = camera as Record<string, unknown>
     if (typeof id !== 'string' || !KEY.test(id) || seen.has(id)) refuse('camera id')
-    if (typeof label !== 'string' || label.length > MAX_LABEL || label.trim() === '') refuse('camera label')
+    if (typeof label !== 'string' || label.length > MAX_LABEL * 2 || Array.from(label).length > MAX_LABEL || label.trim() === '') refuse('camera label')
     seen.add(id)
     kept.push({ id, label })
   }

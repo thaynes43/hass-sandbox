@@ -150,7 +150,7 @@ test('inputs that are not exactly a target, an epoch, plain cameras and a callba
     [{ id: 7, label: 'Synthetic 1' }],
     [{ id: 'feed0', label: 7 }],
     [{ id: 'feed0', label: '  ' }],
-    [{ id: 'feed0', label: 'x'.repeat(121) }],
+    [{ id: 'feed0', label: 'x'.repeat(81) }],
   ]
   for (const id of ['', '.', '..', '../ws', 'feed0/x', 'feed0?x=1', 'feed0#x', '%66eed0', 'feed 0', 'feed0\n', '//other.test/x', 'http://other.test/x', '\\other', 'x'.repeat(65)]) {
     cameras.push([{ id, label: 'Synthetic 1' }])
@@ -163,6 +163,14 @@ test('inputs that are not exactly a target, an epoch, plain cameras and a callba
   }
   assert.equal(calls.length, 0)
   assert.equal(mounts.length, 0)
+})
+
+test('legal camera labels can use all 80 code points, including supplementary characters', async () => {
+  const label = 'Camera 📷'.padEnd(81, 'x')
+  assert.equal(Array.from(label).length, 80)
+  const stop = await open(7, [{ id: 'feed0', label }])
+  assert.equal(mounts[0].props.cameras[0].label, label)
+  await stop()
 })
 
 test('demand is accepted before the grid is mounted, and stop removes it once', async () => {
