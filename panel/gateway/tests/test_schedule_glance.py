@@ -1,0 +1,503 @@
+"""scheduleGlance (OP1043 H11): today and next from the published school schedule.
+
+Every name, note and date here is invented; no household data.
+"""
+
+from __future__ import annotations
+
+import ast
+import copy
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+
+from panel_gateway.connected import load_policy, project_view
+from panel_gateway.policy import Policy
+from panel_gateway.schedule_glance import KNOWN_ICONS, schedule_glance
+from panel_gateway.schedule_week import schedule_week
+from panel_gateway.summaries import summary
+from tests.harness import Harness, async_test, of_type
+from tests.test_connected import _item
+from tests.test_home_summary import SCHEDULE, SEASON, _config
+
+APP = Path(__file__).resolve().parents[3] / "appdaemon/apps/school_schedule_app/school_schedule_app.py"
+# Monday 2025-03-10, noon in New York (daylight time began the day before).
+NOW = datetime(2025, 3, 10, 16, tzinfo=UTC)
+ROW_KEYS = {"date", "day", "note", "icons"}
+
+
+def _cls(name: str, icon: str | None = None, **extra: object) -> dict[str, object]:
+    row: dict[str, object] = {"course": f"{name} 6", "short": name, "room": "Private room 101", **extra}
+    if icon is not None:
+        row["icon"] = icon
+    return row
+
+
+def _published() -> dict[str, Any]:
+    """The shape SchoolScheduleApp._build_attributes publishes, with invented values."""
+    return {
+        "school": "Private school label",
+        "cycle_length": 6,
+        "dates": {"2025-03-10": 2, "2025-03-11": 3},
+        "closures": {"2025-03-14": "Private closure"},
+        "notes": {"2025-03-10": "Early release"},
+        "days": {
+            "2025-03-10": {
+                "day": 2,
+                "note": "Early release",
+                "classes": [
+                    _cls("Math", "mdi:calculator-variant"),
+                    _cls("Science", "mdi:flask"),
+                    _cls("Lunch", "mdi:food", hidden="true"),
+                    _cls("Woodshop", "mdi:school"),
+                    _cls("Art", "mdi:palette"),
+                ],
+            },
+        },
+        "cycle": {
+            "2": [_cls("Never used", "mdi:music")],
+            "3": [_cls("History", "mdi:earth"), _cls("Advisory", "mdi:account-group", hidden="true"), _cls("PE", "mdi:run")],
+        },
+        "today": {"date": "2025-03-10", "day": 2, "note": "Early release"},
+        "next": {"date": "2025-03-11", "day": 3},
+        "last_updated": "2025-03-10T05:00:00-04:00",
+        "sources": {"powerschool": {"status": "error", "error": "Private diagnostic"}},
+        "friendly_name": "Private School Schedule",
+        "icon": "mdi:calendar-clock",
+    }
+
+
+def _glance(attrs: dict[str, Any], now: datetime = NOW, state: str | None = "ok") -> Any:
+    return schedule_glance(attrs, now=now, source_state=state)
+
+
+EXPECTED = [
+    {"date": "2025-03-10", "day": 2, "note": "Early release", "icons": ["calculator-variant", "flask", "school", "palette"]},
+    {"date": "2025-03-11", "day": 3, "note": "", "icons": ["earth", "run"]},
+]
+
+
+# --- shape and icons -------------------------------------------------------------------
+
+
+def test_today_then_next_in_the_exact_row_shape() -> None:
+    rows = _glance(_published())
+    assert rows == EXPECTED
+    for row in rows:
+        assert set(row) == ROW_KEYS
+        assert type(row["date"]) is str and (row["day"] is None or type(row["day"]) is int)
+        assert type(row["note"]) is str and all(type(icon) is str for icon in row["icons"])
+    text = repr(rows)
+    for private in ("Private", "room", "Lunch", "Advisory", "mdi:", "Never used", "closure"):
+        assert private not in text
+
+
+def test_known_icons_are_exactly_the_publisher_rules_without_prefix() -> None:
+    tree = ast.parse(APP.read_text(encoding="utf-8"))
+    rules = next(
+        node.value for node in ast.walk(tree)
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+        and node.target.id == "DEFAULT_ICON_RULES" and node.value is not None
+    )
+    icons = {rule["icon"] for rule in ast.literal_eval(rules)}
+    assert all(icon.startswith("mdi:") for icon in icons)
+    assert KNOWN_ICONS == {icon.removeprefix("mdi:") for icon in icons}
+    assert "school" not in KNOWN_ICONS
+
+
+@pytest.mark.parametrize("icon", [
+    None, "", "flask", "mdi:", "mdi:school", "mdi:rocket", "MDI:flask", "mdi:Flask", "mdi:flask ",
+    "mdi:<script>", "mdi:flask\u200b", "https://example.test/icon.png", 7, ["mdi:flask"], {"icon": "mdi:flask"},
+])
+def test_unknown_or_arbitrary_icons_become_school_for_a_safe_name(icon: object) -> None:
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"] = [{"short": "Robotics Lab", "icon": icon}]
+    (today, _) = _glance(attrs)
+    assert today["icons"] == ["school"]
+
+
+@pytest.mark.parametrize("hide", [
+    {"hidden": "true"}, {"hidden": True}, {"hidden": "TRUE"}, {"hidden": 1}, {"hide_on_calendars": "1"},
+    {"private": True}, {"private": "true"}, {"private": None},
+])
+def test_hidden_and_private_classes_are_omitted(hide: dict[str, object]) -> None:
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"] = [_cls("Secret", "mdi:violin", **hide), _cls("Band", "mdi:trumpet")]
+    assert _glance(attrs)[0]["icons"] == ["trumpet"]
+    for shown in ({"hidden": "false"}, {"hidden": False}, {"private": False}, {"private": "false"}):
+        attrs["days"]["2025-03-10"]["classes"][0] = _cls("Orchestra", "mdi:violin", **shown)
+        assert _glance(attrs)[0]["icons"] == ["violin", "trumpet"]
+
+
+# --- class precedence ------------------------------------------------------------------
+
+
+def test_class_precedence_is_by_date_then_summary_then_cycle() -> None:
+    attrs = _published()
+    attrs["today"]["classes"] = [_cls("Health", "mdi:heart-pulse")]
+    assert _glance(attrs)[0]["icons"] == EXPECTED[0]["icons"]
+    attrs["days"]["2025-03-10"]["classes"] = []
+    assert _glance(attrs)[0]["icons"] == ["heart-pulse"]
+    del attrs["today"]["classes"]
+    assert _glance(attrs)[0]["icons"] == ["music"]
+
+
+def test_a_populated_all_hidden_list_never_falls_through() -> None:
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"] = [_cls("Lunch", "mdi:food", hidden="true")]
+    attrs["today"]["classes"] = [_cls("Health", "mdi:heart-pulse")]
+    assert _glance(attrs) == [{**EXPECTED[0], "icons": []}, EXPECTED[1]]
+    # The same for an all-hidden summary list in front of the rotation.
+    attrs["days"]["2025-03-10"]["classes"] = []
+    attrs["today"]["classes"] = [_cls("Advisory", "mdi:account-group", private=True)]
+    assert _glance(attrs) == [{**EXPECTED[0], "icons": []}, EXPECTED[1]]
+
+
+def test_nine_visible_classes_fit_and_a_tenth_omits_the_glance() -> None:
+    attrs = _published()
+    classes = [_cls(f"Course {n}", "mdi:cog") for n in range(9)]
+    attrs["days"]["2025-03-10"]["classes"] = [*classes, _cls("Lunch", "mdi:food", hidden="true")]
+    assert _glance(attrs)[0]["icons"] == ["cog"] * 9
+    attrs["days"]["2025-03-10"]["classes"] = [*classes, _cls("Course 9", "mdi:cog")]
+    assert _glance(attrs) is None
+
+
+@pytest.mark.parametrize("classes", [
+    {"course": "Science"},
+    "Science",
+    [None],
+    ["Science"],
+    [_cls("Math", "mdi:calculator-variant"), {"icon": "mdi:flask", "room": "Private room"}],
+    [{"short": "", "course": "", "icon": "mdi:flask"}],
+    [{"short": "sensor.private_class", "icon": "mdi:flask"}],
+    [{"short": "<b>Science</b>", "icon": "mdi:flask"}],
+    [{"course": "https://example.test/class", "icon": "mdi:flask"}],
+    [{"course": "Science\u202e", "icon": "mdi:flask"}],
+    [{"course": "Science &amp; Lab", "icon": "mdi:flask"}],
+    [{"course": "x" * 1025, "icon": "mdi:flask"}],
+    [_cls("Math", "mdi:calculator-variant")] * 33,
+])
+def test_a_visible_class_that_cannot_be_named_safely_omits_the_glance(classes: object) -> None:
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"] = classes
+    assert _glance(attrs) is None
+
+
+def test_a_safe_course_backs_an_unsafe_short_label() -> None:
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"] = [{"short": "sensor.private_class", "course": "Science", "icon": "mdi:flask"}]
+    assert _glance(attrs)[0]["icons"] == ["flask"]
+
+
+# --- notes, holidays, dates ------------------------------------------------------------
+
+
+def test_holiday_today_keeps_its_published_note() -> None:
+    attrs = _published()
+    del attrs["days"]["2025-03-10"]
+    attrs["today"] = {"date": "2025-03-10", "note": "Spring holiday"}
+    assert _glance(attrs) == [{"date": "2025-03-10", "day": None, "note": "Spring holiday", "icons": []}, EXPECTED[1]]
+
+
+def test_next_may_be_beyond_the_week_and_carries_its_note() -> None:
+    attrs = _published()
+    attrs["today"] = {"date": "2025-03-10", "note": "No school"}
+    del attrs["days"]["2025-03-10"]
+    attrs["next"] = {"date": "2025-03-31", "day": 3, "note": "Classes resume"}
+    rows = _glance(attrs)
+    assert rows == [
+        {"date": "2025-03-10", "day": None, "note": "No school", "icons": []},
+        {"date": "2025-03-31", "day": 3, "note": "Classes resume", "icons": ["earth", "run"]},
+    ]
+    # The weekly detail stays within seven dates; the glance does not change it.
+    assert all(row["date"] <= "2025-03-16" for row in schedule_week(attrs, now=NOW, source_state="ok", season=True))
+
+
+def test_a_hollow_row_is_dropped_never_shown_as_no_school() -> None:
+    attrs = _published()
+    del attrs["days"]["2025-03-10"]
+    attrs["today"] = {"date": "2025-03-10"}
+    assert _glance(attrs) == [EXPECTED[1]]
+    attrs["today"] = {"date": "", "note": None}
+    assert _glance(attrs) == [EXPECTED[1]]
+    # A dated row with a day keeps it even without classes; it never says "no school".
+    attrs["today"] = {"date": "2025-03-10", "day": 4}
+    assert _glance(attrs) == [{"date": "2025-03-10", "day": 4, "note": "", "icons": []}, EXPECTED[1]]
+
+
+@pytest.mark.parametrize(("now", "today"), [
+    # Spring forward: 23:59 EST and 00:00 EDT are both before the 02:00 change.
+    (datetime(2025, 3, 9, 4, 59, tzinfo=UTC), "2025-03-08"),
+    (datetime(2025, 3, 9, 5, 0, tzinfo=UTC), "2025-03-09"),
+    (datetime(2025, 3, 10, 3, 59, tzinfo=UTC), "2025-03-09"),
+    (datetime(2025, 3, 10, 4, 0, tzinfo=UTC), "2025-03-10"),
+    # Fall back: midnight EDT, then midnight EST after the 25-hour day.
+    (datetime(2025, 11, 2, 3, 59, tzinfo=UTC), "2025-11-01"),
+    (datetime(2025, 11, 2, 4, 0, tzinfo=UTC), "2025-11-02"),
+    (datetime(2025, 11, 3, 4, 59, tzinfo=UTC), "2025-11-02"),
+    (datetime(2025, 11, 3, 5, 0, tzinfo=UTC), "2025-11-03"),
+    # An aware clock in another zone is read in New York.
+    (datetime.fromisoformat("2025-11-03T01:30:00+01:00"), "2025-11-02"),
+])
+def test_today_is_the_new_york_civil_date(now: datetime, today: str) -> None:
+    attrs = {
+        "days": {today: {"day": 1, "classes": [_cls("Science", "mdi:flask")]}},
+        "cycle": {},
+        "today": {"date": today, "day": 1},
+        "next": {"date": "2025-12-01", "day": 2},
+    }
+    assert _glance(attrs, now=now) == [
+        {"date": today, "day": 1, "note": "", "icons": ["flask"]},
+        {"date": "2025-12-01", "day": 2, "note": "", "icons": []},
+    ]
+    later = datetime.fromtimestamp(now.timestamp() + 60, UTC)
+    tomorrow_boundary = _glance(attrs, now=later)
+    # One minute later is still the same civil date unless we were at 23:59.
+    if now.astimezone(UTC).minute == 59:
+        assert tomorrow_boundary is None
+    else:
+        assert tomorrow_boundary == _glance(attrs, now=now)
+
+
+@pytest.mark.parametrize("change", [
+    {"today": {"date": "2025-03-09", "day": 2}},  # yesterday's publication
+    {"today": {"date": "2025-03-11", "day": 3}},
+    {"next": {"date": "2025-03-10", "day": 2}},  # not strictly future
+    {"next": {"date": "2025-03-09", "day": 2}},
+    {"today": {"date": "2025-3-10", "day": 2}},
+    {"today": {"date": "20250310", "day": 2}},
+    {"next": {"date": "2025-02-30", "day": 3}},
+    {"next": {"date": "2025-03-11T00:00", "day": 3}},
+    {"next": {"date": 20250311, "day": 3}},
+    {"next": {"date": None, "day": 3}},
+    {"next": {"date": "", "note": "No school days scheduled"}},  # unplaceable note
+    {"next": {"day": 3}},
+])
+def test_a_stale_misplaced_or_undated_row_omits_the_whole_glance(change: dict[str, Any]) -> None:
+    attrs = {**_published(), **change}
+    assert _glance(attrs) is None
+
+
+@pytest.mark.parametrize("note", [
+    "input_text.private_schedule", "<strong>Unsafe</strong>", "See https://example.test", "example.test",
+    "Fish &amp; chips", "Line\nbreak", "Bidi\u202e", "x" * 81, "🎨" * 41, 7, ["note"],
+])
+def test_a_note_that_cannot_be_shown_whole_and_safely_omits_the_glance(note: object) -> None:
+    attrs = _published()
+    attrs["next"]["note"] = note
+    assert _glance(attrs) is None
+
+
+def test_note_limit_is_eighty_utf16_units() -> None:
+    attrs = _published()
+    attrs["next"]["note"] = "🎨" * 40
+    assert _glance(attrs)[1]["note"] == "🎨" * 40
+    attrs["next"]["note"] = "x" * 80
+    assert _glance(attrs)[1]["note"] == "x" * 80
+    attrs["next"]["note"] = "  Snow make-up day  "
+    assert _glance(attrs)[1]["note"] == "Snow make-up day"
+
+
+def test_conflicting_published_values_omit_rather_than_lose_one() -> None:
+    attrs = _published()
+    attrs["today"]["note"] = "Assembly"
+    assert _glance(attrs) is None  # two different notes for one date
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["day"] = 4
+    assert _glance(attrs) is None  # two different days for one date
+    attrs = _published()
+    attrs["days"]["2025-03-10"].pop("note")
+    assert _glance(attrs) == EXPECTED  # one source alone is enough
+
+
+@pytest.mark.parametrize("day", [0, 7, 99, -1, True, False, "2", 2.0, []])
+def test_day_must_be_one_to_six(day: object) -> None:
+    attrs = _published()
+    attrs["today"]["day"] = day
+    attrs["days"]["2025-03-10"].pop("day")
+    assert _glance(attrs) is None
+
+
+# --- source gates and malformed input --------------------------------------------------
+
+
+@pytest.mark.parametrize("state", [None, "unknown", "unavailable", "error", "failed", "stale", "OK", ""])
+def test_only_ok_or_partial_sources(state: str | None) -> None:
+    assert _glance(_published(), state=state) is None
+    assert _glance(_published(), state="partial") == EXPECTED
+
+
+def test_naive_clock_fails_closed() -> None:
+    assert _glance(_published(), now=NOW.replace(tzinfo=None)) is None
+
+
+@pytest.mark.parametrize("damage", [
+    lambda a: a.pop("today"),
+    lambda a: a.pop("next"),
+    lambda a: a.update(today=None),
+    lambda a: a.update(next="2025-03-11"),
+    lambda a: a.update(today=["2025-03-10"]),
+    lambda a: a.pop("days"),
+    lambda a: a.update(days=[]),
+    lambda a: a["days"].update({"2025-03-10": None}),
+    lambda a: a["days"].update({"2025-03-10": "Day 2"}),
+    lambda a: a.pop("cycle"),  # next needs the rotation
+    lambda a: a.update(cycle=[]),
+    lambda a: a["cycle"].update({"3": "History"}),
+    lambda a: a["today"].update(hidden="true"),
+    lambda a: a["next"].update(private=True),
+    lambda a: a["days"]["2025-03-10"].update(hidden=True),
+    lambda a: a["days"].update({"2025-03-11": {"hide_on_calendars": "1"}}),
+])
+def test_invalid_partial_or_hidden_sources_omit_the_whole_glance(damage: Any) -> None:
+    attrs = _published()
+    damage(attrs)
+    assert _glance(attrs) is None
+
+
+@pytest.mark.parametrize("attrs", [
+    # Note-only rows.
+    {"days": {}, "cycle": {}, "today": {"date": "2025-03-10", "note": "No school"}, "next": {"date": "", "note": ""}},
+    # A day without icons, and icons without a day.
+    {
+        "days": {"2025-03-11": {"classes": [_cls("Science", "mdi:flask")]}}, "cycle": {},
+        "today": {"date": "2025-03-10", "day": 1}, "next": {"date": "2025-03-11"},
+    },
+    # Nothing at all.
+    {"days": {}, "cycle": {}, "today": {"date": "2025-03-10"}, "next": {"date": ""}},
+])
+def test_no_valid_day_with_icons_anywhere_omits_the_glance(attrs: dict[str, Any]) -> None:
+    assert _glance(attrs) is None
+
+
+def test_inputs_are_not_mutated_and_old_projections_are_unchanged() -> None:
+    attrs = _published()
+    before = copy.deepcopy(attrs)
+    week = schedule_week(attrs, now=NOW, source_state="ok", season=True)
+    text = summary("schedule", attrs, now=NOW, source_state="ok")
+    assert _glance(attrs) == EXPECTED
+    assert attrs == before
+    assert schedule_week(attrs, now=NOW, source_state="ok", season=True) == week
+    assert summary("schedule", attrs, now=NOW, source_state="ok") == text
+    assert text == "2025-03-10 Day 2 — Math, Science, Woodshop, Art — Early release · 2025-03-11 Day 3 — History, PE"
+
+
+# --- connected projection --------------------------------------------------------------
+
+
+@pytest.fixture
+def glance_policy(monkeypatch: pytest.MonkeyPatch) -> Policy:
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = NOW
+    monkeypatch.setattr("panel_gateway.connected.datetime", clock)
+    return load_policy(_config(SEASON))
+
+
+STATES = {SEASON: "on", SCHEDULE: "ok"}
+
+
+def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_policy: Policy) -> None:
+    model = project_view(glance_policy, "home", STATES, {SCHEDULE: _published()})
+    rotation = model["rotation"]
+    assert rotation["scheduleGlance"] == EXPECTED
+    assert rotation["state"] == summary("schedule", _published(), now=NOW, source_state="ok")
+    assert rotation["schoolDays"] == schedule_week(_published(), now=NOW, source_state="ok", season=True)
+    assert rotation["attributes"] == {}
+    assert set(rotation) == {"label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance"}
+    for private in ("Private", "closure", "powerschool", "calendar-clock", "mdi:"):
+        assert private not in repr(model)
+    partial = project_view(glance_policy, "home", {**STATES, SCHEDULE: "partial"}, {SCHEDULE: _published()})
+    assert partial["rotation"]["state"].startswith("Partial · ")
+    assert partial["rotation"]["scheduleGlance"] == EXPECTED
+    assert {row["status"] for row in partial["rotation"]["schoolDays"]} == {"partial"}
+    # Read-only: the glance adds no command surface.
+    assert glance_policy.actions == {} and glance_policy.allowed_calls == frozenset()
+
+
+@pytest.mark.parametrize("states", [
+    {SEASON: "off", SCHEDULE: "ok"},
+    {SEASON: "unknown", SCHEDULE: "ok"},
+    {SCHEDULE: "ok"},
+    {SEASON: "on", SCHEDULE: "error"},
+    {SEASON: "on", SCHEDULE: "stale"},
+    {SEASON: "on", SCHEDULE: "unavailable"},
+    {SEASON: "on"},
+])
+def test_season_and_source_gates_remove_the_glance(glance_policy: Policy, states: dict[str, str]) -> None:
+    model = project_view(glance_policy, "home", states, {SCHEDULE: _published()})
+    assert "scheduleGlance" not in model["rotation"]
+    assert "calculator-variant" not in repr(model)
+
+
+def test_no_glance_without_a_readable_published_summary(glance_policy: Policy) -> None:
+    attrs = _published()
+    # The glance alone could name this class by course; the summary rejects the URL label.
+    attrs["days"]["2025-03-10"]["classes"] = [{"short": "https://example.test", "course": "Science", "icon": "mdi:flask"}]
+    assert _glance(attrs) is not None
+    model = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})
+    assert model["rotation"]["state"] is None
+    assert "scheduleGlance" not in model["rotation"]
+
+
+def test_only_the_home_schedule_summary_source_carries_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = NOW
+    monkeypatch.setattr("panel_gateway.connected.datetime", clock)
+    data = _config(SEASON)
+    data["views"]["home"] += [
+        _item("as_weather", SCHEDULE, "weather", label="Rotation elsewhere"),
+        _item("as_lunch", "sensor.other_lunch", "lunch", label="Lunch source"),
+        _item("as_text", "input_text.rotation", "schedule", label="Rotation text"),
+    ]
+    data["views"]["rooms/shed"].append(_item("room_rotation", SCHEDULE, "sensors", label="Rotation"))
+    policy = load_policy(data)
+    attributes = {SCHEDULE: _published(), "sensor.other_lunch": _published(), "input_text.rotation": _published()}
+    states = {**STATES, "sensor.other_lunch": "ok", "input_text.rotation": "ok"}
+    model = project_view(policy, "home", states, attributes)
+    assert model["rotation"]["scheduleGlance"] == EXPECTED
+    for key in ("as_weather", "as_lunch", "as_text"):
+        assert "scheduleGlance" not in model[key]
+    room = project_view(policy, "rooms/shed", states, attributes)
+    assert "scheduleGlance" not in room["room_rotation"] and "calculator-variant" not in repr(room)
+
+
+@async_test
+async def test_live_updates_replace_and_remove_the_glance(glance_policy: Policy) -> None:
+    async with Harness(states=dict(STATES), policy=glance_policy) as h:
+        h.ha.attributes = {SCHEDULE: _published()}
+        client = await h.client(view="home")
+        (snap,) = of_type(client.drain(), "snapshot")
+        assert snap["model"]["rotation"]["scheduleGlance"] == EXPECTED
+        assert "Private" not in repr(snap)
+
+        changed = _published()["next"] | {"note": "Field trip"}
+        steps: list[tuple[dict[str, Any], Any]] = [
+            # A new next note replaces the glance.
+            ({"c": {SCHEDULE: {"+": {"a": {"next": changed}}}}}, [EXPECTED[0], {**EXPECTED[1], "note": "Field trip"}]),
+            # A missing dated list is unknown, not empty: the glance goes, nothing is invented.
+            ({"c": {SCHEDULE: {"-": {"a": ["days"]}}}}, None),
+            ({"c": {SCHEDULE: {"+": {"a": {"days": _published()["days"]}}}}}, [EXPECTED[0], {**EXPECTED[1], "note": "Field trip"}]),
+            # A degraded source removes it; recovery restores it.
+            ({"c": {SCHEDULE: {"+": {"s": "error"}}}}, None),
+            ({"c": {SCHEDULE: {"+": {"s": "partial"}}}}, [EXPECTED[0], {**EXPECTED[1], "note": "Field trip"}]),
+            # A hidden today removes the whole glance.
+            ({"c": {SCHEDULE: {"+": {"a": {"today": _published()["today"] | {"hidden": "true"}}}}}}, None),
+            ({"c": {SCHEDULE: {"+": {"a": {"today": _published()["today"]}}}}}, [EXPECTED[0], {**EXPECTED[1], "note": "Field trip"}]),
+            # Season off removes it.
+            ({"c": {SEASON: {"+": {"s": "off"}}}}, None),
+        ]
+        for event, expected in steps:
+            h.ha.push_raw_event(event)
+            await h.clock.advance(0)
+            (diff,) = of_type(client.drain(), "diff")
+            entry = diff["changes"]["rotation"]
+            assert entry.get("scheduleGlance") == expected
+            assert ("scheduleGlance" in entry) is (expected is not None)
+
+        h.ha.push_raw_event({"r": [SCHEDULE]})
+        await h.clock.advance(0)
+        for message in of_type(client.drain(), "diff"):
+            assert "scheduleGlance" not in message["changes"].get("rotation", {})
