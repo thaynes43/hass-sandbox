@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from panel_gateway.board_frame import board_frame
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
@@ -49,6 +50,9 @@ def upstream_value(key: str, raw: object) -> object:
     if key == "categories":
         # Cache only plain display rows. Large artwork fields never enter the view model.
         return listing(raw)
+    if key == "current_frame":
+        # Cache only the derived 132-cell board string; the raw JSON is never kept.
+        return board_frame(raw)
     if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
         if not isinstance(raw, (dict, list)):
             return None

@@ -277,6 +277,15 @@ year and runtime in minutes. Four known categories provide up to twenty visible
 titles each. Filtering precedes caching. Hidden records, posters and raw metadata
 stay out of the model. Errors remove all listings.
 
+For Home Board, only the Vestaboard configuration status publisher supplies a
+frame. Its `current_frame` JSON string of 6 rows of 22 codes becomes `boardFrame`,
+132 ASCII cells in row-major order, using the configuration card's character map
+(code 0 is a space) with colour codes 63 to 70 as `a` to `h`. The frame appears
+only while the publisher reads `ok`. Strict JSON only: an unknown code, a boolean or
+float, the wrong shape or an oversized source drops the frame, and the card keeps
+its reading. The upstream caches only the derived cells, never the raw JSON, queue
+or library.
+
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
 (removed attribute keys), `r` removes. It keeps only allowlisted entities in scope
