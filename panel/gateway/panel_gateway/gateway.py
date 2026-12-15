@@ -21,7 +21,7 @@ from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarL
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.connected import ConnectedFeature
-from panel_gateway.policy import ActionSpec, PolicyError, Profile
+from panel_gateway.policy import ActionSpec, FeatureSpec, PolicyError, Profile
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 
@@ -91,6 +91,7 @@ class Gateway:
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
             forecast_entities=self._forecast_entities,
+            observed_attributes=config.policy.confirm_attributes,
         )
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
         self.calendar: CalendarFeed | None = None
@@ -569,7 +570,17 @@ class Session:
             return "target_unavailable", "rejected"  # never shown as controllable, or HA lacks it
         if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id)):
             return "target_ineligible", "rejected"  # the opted-in rule refuses HA's latest state
+        if not self._admits(action, cmd.args):
+            return "target_ineligible", "rejected"  # the opted-in rule refuses HA's latest value
         return None, "accepted"
+
+    def _admits(self, action: ActionSpec, args: Any) -> bool:
+        """The opted-in ``admit`` rule on the feature's latest value from HA's scoped cache."""
+        if action.admit is None:
+            return True
+        upstream = self.gw.upstream
+        feature = self.gw.config.policy.features[action.feature]
+        return action.admits(args, feature.value(upstream.states, upstream.attributes))
 
     async def _dispatcher(self) -> None:
         while not self._closed:
@@ -612,7 +623,9 @@ class Session:
                 return await self._send(p.result(item.request_id, "rejected"))
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
-            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id)):
+            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id)) or not (
+                self._admits(item.action, item.args)
+            ):
                 self.deny("target_ineligible_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
             dispatch = await self.gw.upstream.call_service(call, item.generation)
@@ -634,9 +647,9 @@ class Session:
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
-            for states in upstream.correlated_states(entity_id, dispatch, item.action.require_context):
-                # Judge the states HA held at this observation, never a mix with the cache now.
-                if item.action.confirm(item.args, feature.value(states)):
+            for value in self._correlated_values(item.action, feature, entity_id, dispatch):
+                # Judge what HA reported at this observation, never a mix with the cache now.
+                if item.action.confirm(item.args, value):
                     return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()
             if remaining <= 0:
@@ -649,3 +662,20 @@ class Session:
             self.identity.display_id,
         )
         await self._send(p.result(item.request_id, "error"))
+
+    def _correlated_values(
+        self, action: ActionSpec, feature: FeatureSpec, entity_id: str, dispatch: Dispatch
+    ) -> list[Any]:
+        """The feature's value at each correlated observation of the target.
+
+        Legacy actions see the observation's states only, exactly as before. An action
+        with ``confirm_attributes`` also sees the target's attributes as that one
+        observation reported them: an observation without them projects without them.
+        """
+        upstream = self.gw.upstream
+        if not action.confirm_attributes:
+            return [feature.value(states) for states in upstream.correlated_states(entity_id, dispatch, action.require_context)]
+        return [
+            feature.value(states, {entity_id: reported})
+            for states, reported in upstream.correlated_observations(entity_id, dispatch, action.require_context)
+        ]
