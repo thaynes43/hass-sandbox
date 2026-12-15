@@ -3,7 +3,8 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
-  import { movieGlance } from '../core/movie-view.ts'
+  import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
+  import { keyStep, swipeStep } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import TimerGlance from './TimerGlance.svelte'
@@ -37,7 +38,9 @@
     ? planGlance(entries, place, $now) : null)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
-  const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room) : null)
+  // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
+  let held: ShelfHold | null = $state(null)
+  const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room, held) : null)
   /** The parts of the scrolling rows this card reads. */
   interface Scroller {
     scrollHeight: number
@@ -60,7 +63,38 @@
     measure()
   })
 
-  function tap(event: { target: unknown }): void {
+  /** The parts of a touch this card reads. */
+  interface Touched {
+    timeStamp: number
+    changedTouches: ArrayLike<{ clientX: number; clientY: number }>
+    preventDefault(): void
+  }
+  let from: { x: number; y: number } | undefined
+  let swiped = -1e3
+
+  // Only the preview pages, and never while the cards are being arranged.
+  function turn(step: number, event: { preventDefault(): void }): boolean {
+    if (!step || !movies || $arrange.on) return false
+    event.preventDefault()
+    held = movieTurn(entries, $now, room, held, step)
+    return true
+  }
+
+  function press(event: Touched): void {
+    const at = event.changedTouches[0]
+    from = at && { x: at.clientX, y: at.clientY }
+  }
+
+  // A sideways swipe pages the titles. The tap a browser may still send after it opens nothing.
+  function release(event: Touched): void {
+    const at = event.changedTouches[0]
+    const step = from && at ? swipeStep(at.clientX - from.x, at.clientY - from.y) : 0
+    from = undefined
+    if (turn(step, event)) swiped = event.timeStamp
+  }
+
+  function tap(event: { target: unknown; timeStamp: number }): void {
+    if (event.timeStamp - swiped < 500) return
     if ($arrange.on) pickGroup(group)
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
     else if (overflow && scroller?.contains(event.target)) return
@@ -79,6 +113,9 @@
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
+  onkeydown={(event) => turn(keyStep(event), event)}
+  ontouchstart={press}
+  ontouchend={release}
 >
   <span class="head">
     <span class="badge tint"><Icon name={group} /></span>
@@ -126,7 +163,7 @@
     {/if}
   {:else if movies}
     <span data-testid="movie-glance">
-      <span class="reading muted">{movies.label}</span>
+      <span class="reading muted">{movies.label}{#if movies.pages > 1}<span data-testid="movie-page">{movies.page + 1}/{movies.pages}</span>{/if}</span>
       {#each movies.titles as title, at (at)}
         <span class="reading"><span class="grow ell">{title}</span></span>
       {/each}
