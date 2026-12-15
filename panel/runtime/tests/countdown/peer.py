@@ -52,7 +52,9 @@ def exercise(path: Path) -> None:
                     key = saved["countdowns"][-1]["id"]
                     module.uuid = SimpleNamespace(uuid4=lambda key=key: key)
                 app.published = None
-                app._on_command("edit", {"command": edit["command"], "payload": payload}, {})
+                app._on_command(
+                    "edit", {"command": edit["command"], "payload": payload}, {}
+                )
         snapshot = Store(path).read()
         compare(snapshot, app)
         print(json.dumps({"result": result, "model": snapshot}), flush=True)
