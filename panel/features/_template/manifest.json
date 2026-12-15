@@ -1,0 +1,9 @@
+{
+  "id": "feature_sample",
+  "schema": 1,
+  "views": ["home"],
+  "slots": ["sample"],
+  "reads": {"sensor.sample": ["state"]},
+  "actions": [],
+  "mockup": "OP1028"
+}
