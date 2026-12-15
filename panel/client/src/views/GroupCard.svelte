@@ -4,7 +4,7 @@
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
-  import { keyStep, swipeStep } from '../core/notice-view.ts'
+  import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import TimerGlance from './TimerGlance.svelte'
@@ -41,6 +41,20 @@
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state(null)
   const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room, held) : null)
+  // Notifications: the text on the display now. A swipe or an arrow key reads the others in the list, and
+  // the text chosen stays through the publisher's rotation until the reader steps back onto the one on
+  // the display, or it is no longer listed. Nothing is sent: the place is kept here only.
+  let pinned: NoticeHold | null = $state(null)
+  const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
+  const paused = $derived(notice?.entry.notificationPaused === true)
+  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, place === 0, perLine, paused || !notice.live) : null)
+  // What a swipe set out to turn. A gesture that ends on something else turns nothing.
+  const mark = $derived(movies?.label ?? noticeMark(notice))
+
+  $effect(() => {
+    // A chosen text that is no longer listed is forgotten, even if it is listed again later.
+    if (pinned && notice?.live !== false) pinned = null
+  })
   /** The parts of the scrolling rows this card reads. */
   interface Scroller {
     scrollHeight: number
@@ -73,15 +87,16 @@
   let from: { x: number; y: number; label: string; id: number } | undefined
 
   function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
-    if (!step || !movies || $arrange.on) return
+    if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
-    held = movieTurn(entries, $now, room, held, step, movieDeadline())
+    if (notice) pinned = noticeTurn(notice, pinned, step)
+    else held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
   function press(event: Gesture): void {
     const at = event.touches[0]
-    from = movies && !$arrange.on && event.touches.length === 1
-      ? { x: at.clientX, y: at.clientY, label: movies.label, id: at.identifier } : undefined
+    from = mark !== undefined && !$arrange.on && event.touches.length === 1
+      ? { x: at.clientX, y: at.clientY, label: mark, id: at.identifier } : undefined
   }
 
   function release(event: Gesture): void {
@@ -92,7 +107,7 @@
     const step = swipeStep(at.clientX - start.x, at.clientY - start.y)
     if (!step) return
     // Cancel only this gesture's click. The next tap must open detail immediately.
-    if (movies?.label === start.label) turn(step, event)
+    if (mark === start.label) turn(step, event)
     else if (event.cancelable) event.preventDefault()
   }
 
@@ -161,6 +176,18 @@
         <span class="grow"></span>
         {#if agenda.later > 0}
           <span class="cal-later" data-testid="calendar-later">{agenda.later} later<Icon name="next" /></span>
+        {/if}
+      </span>
+    {/if}
+  {:else if notice?.shown && fit}
+    <span class="note l{fit.lines}" class:large={place === 0} class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
+    {#if paused || !notice.live}
+      <span class="reading muted">
+        {#if paused}
+          <span class="grow ell" data-testid="notice-paused">Paused</span>
+        {/if}
+        {#if !notice.live}
+          <span data-testid="notice-browsing">{paused ? '' : 'Browsing '}{notice.index + 1}/{notice.notices.length}</span>
         {/if}
       </span>
     {/if}
