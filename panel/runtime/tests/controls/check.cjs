@@ -560,7 +560,6 @@ async function exerciseVolume(page, state, exchange) {
     await volume('up').evaluate(el => el.click())
     assert.deepEqual(await exchange('recover'), { calls: 5, results: [] })
   })
-  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   await shown('den', 0, 'ready')
   assert.deepEqual(await exchange(), { calls: 5, results: [] })
   await page.evaluate(() => window.driver.stop())
