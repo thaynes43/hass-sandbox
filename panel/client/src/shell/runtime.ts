@@ -82,13 +82,10 @@ let rotating = false
 let clockTimer: ReturnType<typeof setTimeout> | null = null
 const entryCache: EntryCache = new WeakMap()
 
-// A page turn may arrive just before the next 15-second update. Use the
-// interaction time for expiry and let the existing clock service that deadline.
-let resumeAt = 0
-export function pauseMovies(): number {
-  resumeAt = Date.now() + HOLD_MS
-  tick()
-  return resumeAt
+// A page turn can land just before a clock boundary. Start the pause at
+// interaction time and resume on the first shared update after 30 seconds.
+export function movieDeadline(): number {
+  return Date.now() + HOLD_MS
 }
 
 function tick(): void {
@@ -96,9 +93,7 @@ function tick(): void {
   const time = Date.now()
   now.set(time)
   const step = everySecond ? 1000 : rotating ? GLANCE_MS : 60_000
-  const next = step - (time % step)
-  const remaining = resumeAt - time
-  clockTimer = setTimeout(tick, (remaining > 0 ? Math.min(next, remaining) : next) + 20)
+  clockTimer = setTimeout(tick, step - (time % step) + 20)
 }
 
 session.state.subscribe((state) => {

@@ -276,7 +276,7 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   // One place turns the page: only the preview, never while arranging, and with the clock every card shares.
   assert.ok(script.includes('if (!step || !movies || $arrange.on) return'))
   assert.equal(script.match(/movieTurn\(/g)?.length, 1)
-  assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, pauseMovies())'))
+  assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
   assert.ok(script.includes('swipeStep(at.clientX - start.x, at.clientY - start.y)'))
   assert.ok(script.includes('if (event.cancelable) event.preventDefault()'))
   assert.ok(script.includes('if (movies?.label === start.label) turn(step, event)'))

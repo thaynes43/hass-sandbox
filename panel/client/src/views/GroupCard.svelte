@@ -10,7 +10,7 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, now, pauseMovies, pickGroup, slotOrder, view } from '../shell/runtime.ts'
+  import { arrange, detail, now, movieDeadline, pickGroup, slotOrder, view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -75,7 +75,7 @@
   function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
     if (!step || !movies || $arrange.on) return
     if (event.cancelable) event.preventDefault()
-    held = movieTurn(entries, $now, room, held, step, pauseMovies())
+    held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
   function press(event: Gesture): void {
