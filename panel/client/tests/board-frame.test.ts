@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import postcss from 'postcss'
+import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
 import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
-import { assertFactCard, factCard } from './fact-card-source.ts'
 
 // The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
 
@@ -156,6 +156,7 @@ test('a frame that is no longer valid is cleared from the view, and the other re
 
 const view = read('../src/views/BoardFrame.svelte')
 const card = read('../src/views/GroupCard.svelte')
+const sheet = read('../src/views/Detail.svelte')
 const app = read('../src/styles/app.css')
 
 /** The cells the shared view draws for a frame, from its own server render: no browser and nothing fetched. */
@@ -163,7 +164,7 @@ async function drawn(frame: string): Promise<{ html: string; cells: { color: str
   const { js, warnings } = compile(view, { filename: 'BoardFrame.svelte', generate: 'server' })
   assert.deepEqual(warnings, [])
   const code = js.code.replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
-  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Parameters<typeof render>[0] }
+  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ frame: string }> }
   const html = render(module.default, { props: { frame } }).body.replaceAll(/<!--[^>]*-->/g, '')
   const unescape = (text: string) => text.replaceAll('&lt;', '<').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
   const found = [...html.matchAll(/<span(?: data-color="([a-h])")?>([^<]*)<\/span>/g)]
@@ -199,21 +200,20 @@ test('the view is text in spans only: nothing to press, load or inject', () => {
 })
 
 test('Home and the detail it opens draw the same view, and fall back to the readings without a frame', () => {
-  for (const [name, source] of [['GroupCard.svelte', card], ['FactCard.svelte', factCard]] as const) {
+  for (const [name, source] of [['GroupCard.svelte', card], ['Detail.svelte', sheet]] as const) {
     assert.deepEqual(compile(source, { filename: name, generate: 'client' }).warnings.map((warning) => warning.code), [], name)
     assert.match(source, /^\s*import BoardFrame from '\.\/BoardFrame\.svelte'$/m, name)
     assert.equal(source.match(/<BoardFrame\b/g)?.length, 1, name)
   }
   // The card keeps its heading and its one button. The grid stands in for the rows only while a frame is valid.
   assert.ok(card.includes('const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)'))
-  assert.match(card, /<\/span>\s*\{#if board\}\s*<BoardFrame frame=\{board\} \/>\s*\{:else if timers\}/)
+  assert.match(card, /\{:else if board\}\s*<BoardFrame frame=\{board\} \/>\s*\{:else if weather\}/)
   assert.equal(card.match(/<button\b/g)?.length, 1)
   assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
-  // The same tap opens the group's detail, where the entry's card shows the grid above its usual reading.
+  // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.
   assert.ok(card.includes('detail.set({ title: label, group })'))
-  assertFactCard("import FactCard from './FactCard.svelte'", /FactCard/)
-  assert.match(factCard, /<h2>\{entry\.label\}<\/h2>\s*\{#if entry\.boardFrame\}\s*<BoardFrame frame=\{entry\.boardFrame\} \/>\s*\{\/if\}\s*<p class=/)
-  assert.ok(factCard.includes('<Facts rows={attributeRows(entry, now)} />'))
+  assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{:else\}/)
+  assert.match(sheet, /<h1 class="grow ell">\{\$detail\?\.title\}<\/h1>/)
   // The grid is the same in each of the thirteen places: nothing in the card sizes it by place.
   assert.equal(EVERYDAY_LAYOUT.slots.length, 13)
   assert.ok(EVERYDAY_LAYOUT.slots.some((slot) => slot.id === 'board'))
