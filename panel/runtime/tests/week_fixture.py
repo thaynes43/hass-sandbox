@@ -7,6 +7,18 @@ from zoneinfo import ZoneInfo
 ZONE = ZoneInfo("America/New_York")
 
 
+def notice_attributes():
+    return {
+        "active_index": 0,
+        "paused": False,
+        "notifications": [
+            {"text": "Recycling day", "icon": "NeverShow"},
+            {"text": "NeverShow", "hidden": True},
+            {"text": "Pool reopening"}, {"text": "Delivery expected"},
+        ],
+    }
+
+
 def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
@@ -39,14 +51,7 @@ def install_week(views, records):
         },
         "hidden_eligible": {"in_theaters": [{"title": "NeverShow"}]},
     })
-    add("bulletin", "sensor.test_notices", "notifications", "3", {
-        "active_index": 0,
-        "notifications": [
-            {"text": "Recycling day", "icon": "NeverShow"},
-            {"text": "NeverShow", "hidden": True},
-            {"text": "Pool reopening"}, {"text": "Delivery expected"},
-        ],
-    })
+    add("bulletin", "sensor.test_notices", "notifications", "3", notice_attributes())
     add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))
     add("right", "cover.test_right", "garage", "closed", {})
     add("ambiguous", "cover.test_other", "garage", "Closed", {})
