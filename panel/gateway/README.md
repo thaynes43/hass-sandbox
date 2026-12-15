@@ -147,6 +147,29 @@ limit in characters and in UTF-8 bytes, up to 4096.
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
   dispatch is `error`. Commands are dropped on disconnect and never replayed.
+- **Bounded level steps (opt-in, OP1228).** Three declarations, all off by
+  default, let a policy offer a fixed volume step. An arg kind `percent`
+  accepts only an `int` in 0..100, never a bool. A `ServiceCall` may carry
+  `volume_level` only for `media_player.volume_set`, as a float in 0.0..1.0,
+  and the upstream sends it as `service_data: {"volume_level": ...}`; every
+  level is its own declared call, so the allowlist stays exact and nothing a
+  display sends is forwarded. An `admit` rule judges the arguments against the
+  feature's latest projected value (cached state and allowlisted attributes) at
+  intake and again just before dispatch, so a stale baseline, a duplicate level
+  or a player that moved while the command was queued is `rejected`.
+  A volume request reserves that player across sessions on the same gateway
+  until the command ends or the initiating session disconnects. Another
+  player may proceed independently. A subscription snapshot can mix fields
+  from earlier events with a newer context, so only a change carrying the
+  volume itself can confirm a step.
+  `confirm_attributes` names attribute keys a confirmation reads from the
+  correlated observation itself: each observation keeps only those keys of its
+  target, and only when its own event reported them, so a state-only or
+  unrelated-attribute event under the right context, or a matching value in the
+  cache, never confirms. Legacy actions keep the state-only path, and a policy
+  without these declarations keeps no attribute history. No production or
+  connected policy declares them; the synthetic two-speaker policy lives in
+  `tests/volume_controls.py`.
 - **Command errors versus protocol errors.** A malformed command with a valid
   `requestId` is answered with `rejected`, and the session stays open. Any
   other malformed message, a binary frame, a second `hello` or an unknown type

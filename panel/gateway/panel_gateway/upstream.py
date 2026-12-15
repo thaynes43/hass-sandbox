@@ -74,6 +74,10 @@ class UpstreamError(Exception):
     pass
 
 
+_Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object]]
+_EMPTY: Mapping[str, object] = {}
+
+
 class UpstreamListener(Protocol):
     def upstream_changed(self) -> None: ...
 
@@ -116,6 +120,7 @@ class Upstream:
         limits: Limits,
         attribute_keys: Mapping[str, frozenset[str]] | None = None,
         forecast_entities: frozenset[str] = frozenset(),
+        observed_attributes: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         self._transport = transport
         self._url = url
@@ -129,6 +134,13 @@ class Upstream:
         # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
         self.attributes: dict[str, dict[str, object]] = {}
+        # Per action target, the allowlisted attribute keys a confirmation reads (OP1228).
+        # Observations keep only these, and only as their own event reported them.
+        self._observed_keys: dict[str, frozenset[str]] = {
+            eid: frozenset(keys) & self._attribute_keys.get(eid, frozenset())
+            for eid, keys in (observed_attributes or {}).items()
+            if eid in entity_ids and frozenset(keys) & self._attribute_keys.get(eid, frozenset())
+        }
         self.available = False
         self.reconnects = 0
         self.failed_attempts = 0
@@ -153,8 +165,9 @@ class Upstream:
         self.generation = 0
         self._obs_seq = 0
         # Per entity, the last few observations: (sequence, HA context, the states HA held once
-        # that observation's event was applied, the target as reported, absent if unusable).
-        self._observations: dict[str, deque[tuple[int, str | None, Mapping[str, str]]]] = {}
+        # that observation's event was applied, the target as reported, absent if unusable,
+        # and the target's observed attribute keys that this event itself reported).
+        self._observations: dict[str, deque[_Observation]] = {}
         # Daily forecasts: only for weather entities the caller authorises that are also
         # allowlisted, desired, subscribed and reporting a usable state. Rows are sanitised
         # (``forecast.py``) and keyed by server-side entity_id.
@@ -214,7 +227,7 @@ class Upstream:
         await asyncio.shield(fut)
 
     async def call_service(self, call: ServiceCall, generation: int) -> Dispatch:
-        if call not in self._allowed_calls or call.entity_id not in self.entity_ids:
+        if call not in self._allowed_calls or call.entity_id not in self.entity_ids or not call.well_formed:
             raise PolicyError("service_not_allowed")
         conn = self._conn
         if conn is None or not self.available:
@@ -225,12 +238,15 @@ class Upstream:
             raise UpstreamError("scope_not_ready")  # HA has not sent the target's first event yet
         if not self.controllable(call.entity_id):
             raise UpstreamError("target_unavailable")  # HA has not reported it, or reports it unavailable
-        msg = {
+        msg: dict[str, Any] = {
             "type": "call_service",
             "domain": call.domain,
             "service": call.service,
             "target": {"entity_id": call.entity_id},
         }
+        data = call.service_data()  # only a declared ``volume_set`` carries any
+        if data is not None:
+            msg["service_data"] = data
         mark = self._obs_seq
         reply = await self._request(conn, msg, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
@@ -273,6 +289,17 @@ class Upstream:
         The target is absent when the observation carried no usable state.
         With ``require_context`` a call HA returned no usable context for has none.
         """
+        return [states for states, _ in self.correlated_observations(entity_id, dispatch, require_context)]
+
+    def correlated_observations(
+        self, entity_id: str, dispatch: Dispatch, require_context: bool = False
+    ) -> list[tuple[Mapping[str, str], Mapping[str, object]]]:
+        """Like ``correlated_states``, each with the target's observed attributes (OP1228).
+
+        The attributes are only the keys declared for confirmation that this
+        observation's own event reported with a valid value: never the cache, so an
+        observation that carried only a state, or only other attributes, reports none.
+        """
         if dispatch.generation != self.generation or not self.available:
             return []
         # A repeated placeholder made of whitespace or control characters is not correlation.
@@ -283,8 +310,8 @@ class Upstream:
         ):
             return []
         return [
-            states
-            for seq, context, states in self._observations.get(entity_id, ())
+            (states, reported)
+            for seq, context, states, reported in self._observations.get(entity_id, ())
             if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id)
         ]
 
@@ -579,7 +606,7 @@ class Upstream:
         invalid state drops the cached one, so it reads as missing rather than stale.
         """
         scope = self.subscribed | self.desired
-        seen: list[tuple[str, object, str | None]] = []
+        seen: list[tuple[str, object, str | None, Mapping[str, object]]] = []
         added = event.get("a")
         if isinstance(added, dict):
             for eid, data in added.items():
@@ -588,7 +615,9 @@ class Upstream:
                     self.attributes.pop(eid, None)
                     if state is not None:
                         self._merge_attributes(eid, data.get("a"))
-                    seen.append((eid, data.get("c"), state))
+                    # A snapshot combines attributes from different events with only
+                    # the entity's latest context. Only a change can prove an attribute.
+                    seen.append((eid, data.get("c"), state, _EMPTY))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
@@ -608,7 +637,7 @@ class Upstream:
                     self.attributes.pop(eid, None)
                 else:
                     self._merge_attributes(eid, plus.get("a"))
-                seen.append((eid, plus.get("c"), state))
+                seen.append((eid, plus.get("c"), state, self._reported(eid, state, plus.get("a"))))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
@@ -718,14 +747,32 @@ class Upstream:
                 else:
                     attrs[key] = value
 
-    def _observe(self, seen: list[tuple[str, object, str | None]]) -> None:
+    def _reported(self, eid: str, state: str | None, delta: object) -> Mapping[str, object]:
+        """The target's confirmation attribute keys this event itself reported, sanitised.
+
+        Empty unless an action declared keys for ``eid``, the event carried a usable
+        state, and the delta held a valid value for the key. Nothing else is retained.
+        """
+        keys = self._observed_keys.get(eid)
+        if not keys or state is None or not isinstance(delta, dict):
+            return _EMPTY
+        reported = {}
+        for key in keys:
+            if key in delta:
+                value = upstream_value(key, delta[key])
+                if value is not None:
+                    reported[key] = value
+        return reported or _EMPTY
+
+    def _observe(self, seen: list[tuple[str, object, str | None, Mapping[str, object]]]) -> None:
         """Record each observation with one consistent copy of the states after its event.
 
         Storage stays bounded: each entity keeps its last few observations, and each
-        copy holds at most the allowlisted entities.
+        copy holds at most the allowlisted entities plus the target's own declared
+        confirmation attributes as that event reported them.
         """
         after = dict(self.states)
-        for eid, context, state in seen:
+        for eid, context, state, reported in seen:
             states: Mapping[str, str] = after
             if after.get(eid) != state:  # the target exactly as this observation reported it
                 own = dict(after)
@@ -735,7 +782,7 @@ class Upstream:
                 states = own
             self._obs_seq += 1
             ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
-            ring.append((self._obs_seq, _context_id(context), states))
+            ring.append((self._obs_seq, _context_id(context), states, reported))
 
     def _store(self, eid: str, state: object) -> str | None:
         """Cache a valid reported state and return it; an invalid one is ignored (``None``)."""
