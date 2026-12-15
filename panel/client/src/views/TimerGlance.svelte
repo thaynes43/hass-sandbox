@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { countdownFallback, timerBoard } from '../core/timer-view.ts'
-  import { describe, type Entry } from '../core/view-model.ts'
+  import type { TimerCard } from '../core/timer-view.ts'
+  import { describe } from '../core/view-model.ts'
 
   // Rendered inside the Timers card's button, after its heading: spans only.
-  let { entries, now, countdown }: { entries: readonly Entry[]; now: number; countdown: readonly Entry[] } = $props()
+  // The card reads the board once and hands it in, so the heading, the tap and these rows agree.
+  let { card, now }: { card: TimerCard; now: number } = $props()
 
-  const board = $derived(timerBoard(entries, now))
-  const plan = $derived(countdownFallback(countdown))
+  const board = $derived(card.board)
+  const plan = $derived(card.stand)
 </script>
 
 {#if board.rows.length > 0}
@@ -23,8 +24,8 @@
       </span>
     {/each}
   </span>
-{:else if board.quiet && countdown.length > 0}
-  <!-- Every timer is idle and no indicator is on or unread: the countdown takes the card, as it reads on its own. -->
+{:else if plan}
+  <!-- All three timers are idle and silent, and the countdown has something to read: it takes the card, as it reads on its own. -->
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, now)}
     {#if reading.note}
@@ -52,7 +53,10 @@
     <span class="reading muted">{plan.hidden} more</span>
   {/if}
 {:else}
-  <span class="reading muted" data-testid="timer-glance-idle">{board.quiet ? 'No timers running' : 'Nothing reported'}</span>
+  <!-- Fewer than three timers reported: what the others are doing is not known, so nothing is said to be off. -->
+  <span class="reading muted" data-testid="timer-glance-idle" data-slots={board.slots.length}>
+    {board.quiet ? 'No timers running' : `${board.slots.length} of 3 timers reported`}
+  </span>
 {/if}
 
 <style>

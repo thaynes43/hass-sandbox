@@ -40,8 +40,21 @@ export interface TimerBoard {
   rows: TimerSlotView[]
   /** Entries of the group that belong to no verified slot, in the order they came in. */
   others: Entry[]
-  /** Every timer is idle and every indicator says off: the countdown may take the card. */
+  /** No timer or indicator of the group is outside a verified slot. */
+  whole: boolean
+  /**
+   * All three slots are verified, each timer says idle and each indicator says
+   * off, and nothing else in the group is a timer or an indicator. Only then is
+   * it known that no timer is running, and only then may the countdown take the card.
+   */
   quiet: boolean
+}
+
+/** What the Timers card shows in place of the plain rows. */
+export interface TimerCard {
+  board: TimerBoard
+  /** The countdown's rows while it stands in for the quiet board, or null. */
+  stand: CardPlan | null
 }
 
 const SLOTS: readonly TimerSlot[] = [1, 2, 3]
@@ -117,12 +130,10 @@ export function timerBoard(entries: readonly Entry[], now: number): TimerBoard {
   const rows = slots
     .filter(({ status }) => status !== 'idle')
     .sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || a.slot - b.slot)
-  return {
-    slots,
-    rows,
-    others: entries.filter((entry) => !used.has(entry)),
-    quiet: slots.length > 0 && rows.length === 0,
-  }
+  const others = entries.filter((entry) => !used.has(entry))
+  const whole = others.every((entry) => entry.kind !== 'timer' && entry.kind !== 'input_boolean')
+  // One or two slots can show what is running, but cannot say that nothing is.
+  return { slots, rows, others, whole, quiet: whole && slots.length === SLOTS.length && rows.length === 0 }
 }
 
 /** True when the group has at least one verified slot, so the board can stand in for the plain card. */
@@ -135,8 +146,23 @@ export function countdownFallback(countdown: readonly Entry[]): CardPlan {
   return planCard(countdown, FALLBACK_ROOM, false, FALLBACK_PER_LINE)
 }
 
+/** True when the countdown group has something to read: an entry that is not missing, unavailable, unknown or blank. */
+export function countdownReady(countdown: readonly Entry[]): boolean {
+  return countdown.some(({ state }) => state !== null && state !== 'unavailable' && state !== 'unknown' && state.trim() !== '')
+}
+
+/**
+ * The Timers card at one moment, or null when the plain card must list the
+ * entries: no verified slot, or a timer or indicator outside one. The countdown
+ * stands in only for a quiet board, and only when it has something to read.
+ */
+export function timerCard(entries: readonly Entry[], countdown: readonly Entry[], now: number): TimerCard | null {
+  const board = timerBoard(entries, now)
+  if (!board.whole || board.slots.length === 0) return null
+  return { board, stand: board.quiet && countdownReady(countdown) ? countdownFallback(countdown) : null }
+}
+
 /** An unmatched timer or ringing indicator must stay visible in the ordinary card. */
 export function useTimerBoard(entries: readonly Entry[]): boolean {
-  const board = timerBoard(entries, 0)
-  return board.slots.length > 0 && board.others.every((entry) => entry.kind !== 'timer' && entry.kind !== 'input_boolean')
+  return timerCard(entries, [], 0) !== null
 }

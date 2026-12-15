@@ -1,6 +1,6 @@
 <script lang="ts">
   import { planGlance } from '../core/weather-view.ts'
-  import { useTimerBoard } from '../core/timer-view.ts'
+  import { timerCard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
@@ -22,11 +22,16 @@
   const PER_LINE = { hero: 46, narrow: 22, lane: 36 }
 
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
-  const label = $derived(
-    [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === group)?.label ?? group,
-  )
   const place = $derived($slotOrder.indexOf(group))
   const entries = $derived($view.byGroup[group] ?? [])
+  // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
+  const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
+  // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
+  // The slot, the place and the arrangement stay those of the group itself.
+  const face = $derived(timers?.stand ? 'countdown' : group)
+  const label = $derived(
+    [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
+  )
   const room = $derived(place >= 0 ? (LINES[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   const perLine = $derived(place === 0 ? PER_LINE.hero : place > 0 && place < WIDE_PLACES ? PER_LINE.narrow : PER_LINE.lane)
   // The first place is the large one: its first entry is set in large type.
@@ -115,7 +120,7 @@
     if ($arrange.on) pickGroup(group)
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
     else if (overflow && scroller?.contains(event.target)) return
-    else if (entries.length > 0) detail.set({ title: label, group })
+    else if (entries.length > 0) detail.set({ title: label, group: face })
   }
 </script>
 
@@ -144,12 +149,12 @@
       <span class="tag">Picked</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
-    {:else if entries.length > 1 && !(group === 'timers' && useTimerBoard(entries))}
+    {:else if entries.length > 1 && !timers}
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if group === 'timers' && useTimerBoard(entries)}
-    <TimerGlance {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
+  {#if timers}
+    <TimerGlance card={timers} now={$now} />
   {:else if weather}
     <WeatherGlance {entries} now={$now} plan={weather} />
   {:else if agenda}
