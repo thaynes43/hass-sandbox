@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parse } from 'svelte/compiler'
 import { cardOrder } from '../src/core/card.ts'
-import { countdownFallback, useTimerBoard, hasTimerSlots, timerBoard, type SlottedEntry, type TimerSlot } from '../src/core/timer-view.ts'
+import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
+import {
+  countdownFallback, countdownReady, hasTimerSlots, timerBoard, timerCard, useTimerBoard, type SlottedEntry, type TimerSlot,
+} from '../src/core/timer-view.ts'
 import { isCountingDown, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 
 // Synthetic data only. Keys are opaque: nothing in them says which timer or indicator they are.
@@ -246,24 +249,172 @@ test('every entry is on the detail board once: in its slot or among the others',
   assert.deepEqual(frozen, entries)
 })
 
-test('the countdown takes the card only while every slot is idle and silent', () => {
-  const countdown: Entry[] = [
-    { key: 'c1', label: 'Sample countdown', group: 'countdown', kind: 'sensor', state: '12 days to go', attributes: {} },
-    { key: 'c2', label: 'Sample second', group: 'countdown', kind: 'sensor', state: '3 weeks to go', attributes: {} },
-  ]
+function countdownEntry(key: string, state: string | null, label = 'Sample countdown'): Entry {
+  return { key, label, group: 'countdown', kind: 'sensor', state, attributes: {} }
+}
+
+const allQuiet = (): Entry[] => [...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'off'), ...pair(3, 'idle', 'off')]
+
+test('the countdown plan lists the countdown entries and leaves the plain card order alone', () => {
+  const countdown = [countdownEntry('c1', '12 days to go'), countdownEntry('c2', '3 weeks to go', 'Sample second')]
   const plan = countdownFallback(countdown)
   assert.equal(plan.lead, null)
   assert.deepEqual(plan.rows.map(({ entry }) => entry.key), ['c1', 'c2'])
   assert.equal(plan.hidden, 0)
   assert.ok(plan.rows.every(({ lines }) => lines >= 1))
   assert.deepEqual(countdownFallback([]).rows, [])
-  // The plain card's order is untouched by the board.
-  const entries = [...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'off')]
-  assert.equal(timerBoard(entries, at).quiet, true)
-  assert.equal(timerBoard([...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'on')], at).quiet, false)
-  assert.equal(timerBoard([...pair(1, 'idle', 'off'), ...pair(2, 'paused', 'off')], at).quiet, false)
-  assert.equal(timerBoard([...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'unavailable')], at).quiet, false)
+  const entries = allQuiet()
   assert.equal(cardOrder(entries).length, entries.length)
+})
+
+test('only three verified slots, all idle and silent, are quiet', () => {
+  assert.equal(timerBoard(allQuiet(), at).quiet, true)
+  assert.equal(timerBoard([...allQuiet()].reverse(), at).quiet, true)
+  // A name helper is neither a timer nor an indicator, so it does not unsettle the board.
+  const named = [...allQuiet(), entry('n1', 'input_text', 'Soup', 'Sample name')]
+  assert.deepEqual([timerBoard(named, at).quiet, timerBoard(named, at).whole], [true, true])
+
+  // One or two slots, however idle, do not say what the missing ones are doing.
+  const partial: Entry[][] = [
+    pair(1, 'idle', 'off'), pair(2, 'idle', 'off'), pair(3, 'idle', 'off'),
+    [...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'off')],
+    [...pair(1, 'idle', 'off'), ...pair(3, 'idle', 'off')],
+    [...pair(2, 'idle', 'off'), ...pair(3, 'idle', 'off')],
+  ]
+  for (const entries of partial) {
+    const board = timerBoard(entries, at)
+    const label = board.slots.map(({ slot }) => slot).join()
+    assert.deepEqual([board.rows.length, board.quiet, board.whole], [0, false, true], label)
+    assert.ok(board.slots.every(({ status }) => status === 'idle'), label)
+  }
+
+  // Any one slot that is running, paused, ringing or unread ends the quiet, whichever slot it is.
+  const loud: [string | null, string | null][] = [
+    ['active', 'off'], ['paused', 'off'], ['idle', 'on'], ['active', 'on'],
+    ['unknown', 'off'], ['unavailable', 'off'], [null, 'off'], ['odd', 'off'],
+    ['idle', 'unknown'], ['idle', 'unavailable'], ['idle', null], ['idle', 'maybe'], [null, null],
+  ]
+  for (const [timerState, ringState] of loud) {
+    for (const slot of [1, 2, 3] as const) {
+      const entries = ([1, 2, 3] as const).flatMap((each) => each === slot ? pair(each, timerState, ringState) : pair(each, 'idle', 'off'))
+      const board = timerBoard(entries, at)
+      const label = `${slot}:${timerState}/${ringState}`
+      assert.equal(board.quiet, false, label)
+      assert.deepEqual(board.rows.map((row) => row.slot), [slot], label)
+    }
+  }
+  assert.equal(timerBoard([], at).quiet, false)
+})
+
+test('a timer or indicator outside a slot is never quiet, and keeps the plain card', () => {
+  const countdown = [countdownEntry('c1', '12 days to go')]
+  const strays: Entry[] = [
+    entry('x1', 'timer', 'active', 'Spare timer', undefined, { finishes_at: ends(45) }),
+    entry('x2', 'timer', 'idle', 'Spare timer'),
+    entry('x3', 'timer', 'unavailable', 'Spare timer'),
+    entry('x4', 'input_boolean', 'on', 'Spare indicator'),
+    entry('x5', 'input_boolean', 'off', 'Spare indicator'),
+    entry('x6', 'input_boolean', null, 'Spare indicator'),
+    // Marked for a slot that already has its pair: the slot is no longer a pair.
+    entry('x7', 'timer', 'idle', 'Extra', 3),
+    entry('x8', 'input_boolean', 'off', 'Extra', 2),
+    // Marked with a slot number the board does not have.
+    entry('x9', 'timer', 'idle', 'Fourth', 4),
+  ]
+  for (const stray of strays) {
+    for (const entries of [[...allQuiet(), stray], [stray, ...allQuiet()]]) {
+      const board = timerBoard(entries, at)
+      assert.deepEqual([board.quiet, board.whole], [false, false], stray.key)
+      assert.ok(board.others.includes(stray), stray.key)
+      assert.equal(timerCard(entries, countdown, at), null, stray.key)
+      assert.equal(useTimerBoard(entries), false, stray.key)
+    }
+  }
+  assert.equal(timerCard([], countdown, at), null)
+  assert.equal(timerCard([entry('n1', 'input_text', 'Soup', 'Sample name')], countdown, at), null)
+})
+
+test('the countdown stands in only for a quiet board, and only with something to read', () => {
+  const ready = [countdownEntry('c1', '12 days to go'), countdownEntry('c2', 'unavailable', 'Sample second')]
+  const quiet = timerCard(allQuiet(), ready, at)
+  assert.ok(quiet?.stand)
+  assert.deepEqual(quiet.stand, countdownFallback(ready))
+  assert.deepEqual(quiet.stand.rows.map(({ entry }) => entry.key), ['c1', 'c2'])
+  assert.deepEqual([quiet.board.quiet, quiet.board.rows.length, quiet.board.slots.length], [true, 0, 3])
+  // The board the card hands on is the one a direct reading gives.
+  assert.deepEqual(quiet.board, timerBoard(allQuiet(), at))
+
+  // No countdown, or none that can be read, leaves the quiet board on the card under its own name.
+  assert.equal(countdownReady(ready), true)
+  for (const state of [null, 'unavailable', 'unknown', '', '   ', 'idle', ' Idle ', 'stale', 'error', 'failed']) {
+    const unread = [countdownEntry('c1', state), countdownEntry('c2', state)]
+    assert.equal(countdownReady(unread), false, String(state))
+    const card = timerCard(allQuiet(), unread, at)
+    assert.deepEqual([card?.stand, card?.board.quiet], [null, true], String(state))
+  }
+  assert.equal(countdownReady([]), false)
+  assert.deepEqual([timerCard(allQuiet(), [], at)?.stand, timerCard(allQuiet(), [], at)?.board.quiet], [null, true])
+
+  // One or two slots still show what is running, and never the countdown, idle or not.
+  const one = timerCard(pair(2, 'active', 'off', 'Tea', { finishes_at: ends(90) }), ready, at)
+  assert.deepEqual([one?.stand, one?.board.rows.map(({ slot, value }) => [slot, value])], [null, [[2, '1:30']]])
+  const two = timerCard([...pair(1, 'idle', 'on', 'Cake'), ...pair(3, 'paused', 'off', 'Rice', { remaining: '0:08:00' })], ready, at)
+  assert.deepEqual([two?.stand, two?.board.rows.map(({ slot, status }) => [slot, status])], [null, [[1, 'ringing'], [3, 'paused']]])
+  for (const entries of [pair(1, 'idle', 'off'), [...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'off')]]) {
+    const card = timerCard(entries, ready, at)
+    assert.deepEqual([card?.stand, card?.board.quiet, card?.board.rows.length], [null, false, 0])
+  }
+  // Three slots with one not quiet: the rows, not the countdown.
+  for (const [timerState, ringState] of [['active', 'off'], ['idle', 'on'], ['unavailable', 'off'], ['idle', 'unknown']]) {
+    const card = timerCard([...pair(1, 'idle', 'off'), ...pair(2, timerState, ringState), ...pair(3, 'idle', 'off')], ready, at)
+    assert.deepEqual([card?.stand, card?.board.rows.length], [null, 1], `${timerState}/${ringState}`)
+  }
+  // The clock decides nothing about quiet.
+  assert.ok(timerCard(allQuiet(), ready, 0)?.stand)
+  assert.equal(useTimerBoard(allQuiet()), true)
+  assert.equal(useTimerBoard(pair(1, 'idle', 'off')), true)
+})
+
+test('the Timers card keeps its slot, names itself for what it shows and opens that detail', () => {
+  const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
+  const labels = Object.fromEntries([...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].map(({ id, label }) => [id, label]))
+  assert.deepEqual([labels.countdown, labels.timers], ['Countdown', 'Timers'])
+  assert.ok(EVERYDAY_LAYOUT.fixed.some(({ id }) => id === 'timers'))
+  // The hook, the slot, the place and the arrangement are those of the group, whatever the card shows.
+  assert.match(card, /data-slot=\{slotId\}\s+data-testid="group-\{group\}"\s+data-arr=\{mode\}\s+data-count=\{entries\.length\}/)
+  assert.match(card, /const place = \$derived\(\$slotOrder\.indexOf\(group\)\)/)
+  assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)/)
+  assert.match(card, /<Icon name=\{group\} \/>/)
+  // The board is read once. The heading and the tap follow the same reading as the rows.
+  assert.equal(card.match(/timerCard\(/g)?.length, 1)
+  assert.equal(/useTimerBoard|timerBoard\(/.test(card), false)
+  assert.match(card, /const timers = \$derived\(group === 'timers' \? timerCard\(entries, \$view\.byGroup\.countdown \?\? \[\], \$now\) : null\)/)
+  assert.match(card, /const face = \$derived\(timers\?\.stand \? 'countdown' : group\)/)
+  assert.match(card, /find\(\(slot\) => slot\.id === face\)\?\.label \?\? face/)
+  assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
+  // The one write the card makes is the detail it opens, and that is the detail of what it shows.
+  assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)\n\s+else open\(event\.target, face\)\n/)
+  assert.match(card, /function open\(target: unknown, group: string\): void \{\n[^\n]*\n\s+if \(overflow && scroller\?\.contains\(target\)\) return\n\s+else if \(entries\.length > 0\) detail\.set\(\{ title: label, group \}\)\n\s+\}/)
+  assert.equal(card.match(/\bopen\(/g)?.length, 2)
+  assert.equal(card.match(/detail\.set\(/g)?.length, 1)
+  assert.match(card, /\{#if timers\}\s+<TimerGlance card=\{timers\} now=\{\$now\} \/>/)
+  // The other groups' branches are as they were.
+  for (const hook of ['calendar-scroll', 'notice-glance', 'movie-glance', 'entry-{row.entry.key}', 'entry-{plan.lead.entry.key}']) {
+    assert.ok(card.includes(`data-testid="${hook}"`), hook)
+  }
+
+  const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
+  assert.equal(glance.match(/data-testid="timer-countdown-\{row\.entry\.key\}"/g)?.length, 3)
+  assert.match(glance, /data-testid="timer-glance" data-rows=\{board\.rows\.length\}/)
+  assert.match(glance, /\{:else if plan\}/)
+  assert.equal(/timerBoard|countdownFallback/.test(glance), false)
+  // Nothing is said to be off unless the board is quiet.
+  assert.match(glance, /\{board\.quiet \? 'No timers running' : `\$\{board\.slots\.length\} of 3 timers reported`\}/)
+  assert.equal(glance.match(/No timers running/g)?.length, 1)
+
+  const detail = readFileSync(new URL('../src/views/TimerDetail.svelte', import.meta.url), 'utf8')
+  assert.match(detail, /\{#if board\.quiet && countdownReady\(countdown\)\}\s+<div class="card quiet" data-testid="timer-countdown">/)
+  assert.match(detail, /data-testid="timer-countdown-\{entry\.key\}"/)
 })
 
 interface MarkupNode {

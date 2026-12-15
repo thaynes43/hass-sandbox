@@ -1019,6 +1019,60 @@ main.theming > :not(.theme) {
   color: inherit;
 }
 
+/* Lunch on Home: the whole menu for the published date, scrolled inside the fixed card (OP1259). */
+.lunch-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: var(--primary) transparent;
+  background: inherit;
+  overflow-wrap: anywhere;
+}
+
+.lunch-scroll[data-overflow] {
+  border-bottom: 2px solid var(--primary);
+}
+
+/* The date and the stale mark stay in view while the menu moves under them. */
+.lunch-day {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 30px;
+  background: inherit;
+  font: var(--label);
+}
+
+.lunch-stale {
+  flex: none;
+  padding: 2px 12px;
+  border-radius: var(--pill);
+  background: var(--error);
+  color: var(--on-error);
+}
+
+.lunch-school {
+  flex: none;
+  margin-top: 6px;
+  color: var(--muted);
+  font: var(--label);
+}
+
+.lunch-menu {
+  flex: none;
+  line-height: 30px;
+  white-space: pre-line;
+}
+
 /* Calendar detail: seven local days, then later events and calendars with nothing to list. */
 .agenda {
   display: flex;

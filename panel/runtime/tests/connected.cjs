@@ -424,12 +424,13 @@ async function glanceShows(page, label, title, others) {
 
 // A separate session exercises the production server with synthetic Home sources.
 async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
-  let photoReading
+  let photoReading, lunchReport
   page.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
       const message = JSON.parse(String(payload))
       const model = message.type === 'snapshot' ? message.model : message.changes
       if (model?.frame) photoReading = model.frame
+      if (model?.menu) lunchReport = model.menu
     })
   })
   await page.goto(origin + '/')
@@ -833,7 +834,9 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await text('66°')
   await text('Heating')
   await id('back').tap()
-  await id('group-countdown').tap()
+  const countdown = id('group-countdown')
+  const countdownTitle = (await countdown.locator('.head .title').innerText()).trim()
+  await countdown.tap()
   await id('countdown-detail').waitFor()
   assert.equal(await id('countdown-row').count(), 2)
   assert.match(await id('countdown-active').innerText(), /Day trip/)
@@ -842,11 +845,33 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   assert.match(await id('countdown-active').innerText(), /NOW/)
   await id('back').tap()
   const timers = id('group-timers')
-  await id('timer-countdown-next').waitFor()
-  assert.match(await timers.innerText(), /Birthday/)
+  const timerTitle = timers.locator('.head .title')
+  const quiet = timers.getByTestId('timer-countdown-next')
+  await quiet.waitFor()
+  assert.match(await quiet.innerText(), /Birthday/)
+  assert.match(await quiet.innerText(), /NOW/)
+  assert.equal((await timerTitle.innerText()).trim(), countdownTitle)
+  await quiet.tap()
+  await id('countdown-detail').waitFor()
+  assert.equal((await detail.getByRole('heading', { level: 1 }).innerText()).trim(), countdownTitle)
+  assert.match(await id('countdown-active').innerText(), /Birthday/)
+  await id('back').tap()
+  await home()
+  // The source can go idle with the last active item still in its attributes.
+  await send('week countdown_idle')
+  await id('timer-glance-idle').waitFor()
+  assert.equal((await timerTitle.innerText()).trim(), 'Timers')
+  assert.equal(await quiet.count(), 0)
+  await timers.tap()
+  await id('timer-detail').waitFor()
+  assert.equal(await id('timer-countdown').count(), 0)
+  await id('back').tap()
+  await send('week birthday')
+  await quiet.waitFor()
   for (const [command, status] of [['pause', 'paused'], ['run', 'active'], ['ring', 'ringing']]) {
     await send('week ' + command)
     await timers.locator('[data-status="' + status + '"]').waitFor()
+    assert.equal((await timerTitle.innerText()).trim(), 'Timers')
     assert.ok(await within(timers), 'three active rows fit the fixed slot')
   }
   assert.equal(await timers.locator('[data-status]').count(), 3)
@@ -856,9 +881,74 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await id('timer-detail').waitFor()
   for (const word of ['Tea', 'Ringing', 'Pasta', 'Bread']) await text(word)
   await id('back').tap()
-  await id('group-lunch').tap()
+  const lunch = id('group-lunch')
+  // A short menu still opens from its body. An overflowing one leaves the swipe to the browser.
+  await lunch.getByText(/\bSoup \d\b/).first().tap()
   await id('school-detail').waitFor()
-  await page.locator('[data-testid^="school-day-menu-"]').nth(6).tap()
+  await id('back').tap()
+  await home()
+  await send('week lunch_long')
+  const menu = lunch.getByTestId('lunch-scroll')
+  await menu.getByText(/\bYogurt cup \d\b/).waitFor()
+  await lunch.getByText(/\bStale\b/i).first().waitFor()
+
+  // The gateway chooses the preview date when it projects the rows, including weekend cutoffs.
+  const date = lunchReport?.state?.match(/\d{4}-\d{2}-\d{2}/)?.[0]
+  assert.ok(date, 'the publisher reported a date for the Home preview')
+  const current = lunchReport.schoolDays.filter(row => row.date === date)
+  assert.equal(current.length, 2)
+  assert.ok(current.every(row => row.status === 'stale'))
+  assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
+  assert.deepEqual(await menu.locator('.lunch-menu').allTextContents(), current.map(row => row.text))
+  const items = /\b(?:Soup|Salad|Fruit bowl|Yogurt cup) \d\b/g
+  const shown = (await menu.innerText()).match(items) ?? []
+  assert.equal(shown.length, 4)
+  assert.deepEqual([...shown].sort(), current.flatMap(row => row.text.match(items) ?? []).sort())
+  const lastItem = shown.at(-1)
+  assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
+
+  const bounds = await menu.boundingBox()
+  const overflow = await menu.evaluate(el => el.scrollHeight - el.clientHeight)
+  assert.ok(bounds && overflow > 1, 'the long menu must overflow the fixed lunch slot')
+  const point = fraction => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height * fraction })
+  const drag = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: fraction === undefined ? [] : [point(fraction)],
+  })
+  const maxSwipes = Math.ceil(overflow / (bounds.height * 0.4)) + 1
+  for (let i = 0; i < maxSwipes; i++) {
+    const top = await menu.evaluate(el => el.scrollTop)
+    if (top >= overflow - 1) break
+    await drag('touchStart', 0.84)
+    await drag('touchMove', 0.62)
+    await drag('touchMove', 0.21)
+    // Let the drag settle so the next tap never has to stop a fling.
+    await delay(160)
+    await drag('touchMove', 0.2)
+    await drag('touchEnd')
+    assert.equal(await detail.count(), 0)
+    await page.waitForFunction(previous =>
+      document.querySelector('[data-testid="lunch-scroll"]')?.scrollTop > previous, top)
+  }
+  await home()
+  assert.ok(await menu.evaluate((el, item) => {
+    const clip = el.getBoundingClientRect()
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const start = node.textContent.indexOf(item)
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, start + item.length)
+      const lines = Array.from(range.getClientRects())
+      return lines.length > 0 && lines.every(line => line.top >= clip.top - 1 && line.bottom <= clip.bottom + 1)
+    }
+    return false
+  }, lastItem), 'the finger scroll must reveal the last item')
+  await lunch.locator('.head').tap()
+  await id('school-detail').waitFor()
+  const later = lunchReport.schoolDays.find(row => row.text.startsWith('Soup 6,'))
+  assert.ok(later, 'the later menu remains available in detail')
+  await id(`school-day-menu-${later.date}`).tap()
   await text('Soup 6')
   await text('Stale')
   await send('week ok')

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
-  import { timerBoard } from '../core/timer-view.ts'
+  import { countdownReady, timerBoard } from '../core/timer-view.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
 
   // Takes the place of the sheets in the detail area, under its header.
@@ -27,7 +27,7 @@
       {/each}
     </div>
   {/if}
-  {#if board.quiet && countdown.length > 0}
+  {#if board.quiet && countdownReady(countdown)}
     <div class="card quiet" data-testid="timer-countdown">
       {#each countdown as entry (entry.key)}
         {@const reading = describe(entry, now)}

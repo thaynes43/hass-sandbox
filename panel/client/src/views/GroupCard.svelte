@@ -1,12 +1,13 @@
 <script lang="ts">
   import { planGlance } from '../core/weather-view.ts'
-  import { useTimerBoard } from '../core/timer-view.ts'
+  import { timerCard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
   import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
+  import { lunchGlance } from '../core/school-view.ts'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -22,11 +23,16 @@
   const PER_LINE = { hero: 46, narrow: 22, lane: 36 }
 
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
-  const label = $derived(
-    [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === group)?.label ?? group,
-  )
   const place = $derived($slotOrder.indexOf(group))
   const entries = $derived($view.byGroup[group] ?? [])
+  // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
+  const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
+  // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
+  // The slot, the place and the arrangement stay those of the group itself.
+  const face = $derived(timers?.stand ? 'countdown' : group)
+  const label = $derived(
+    [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
+  )
   const room = $derived(place >= 0 ? (LINES[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   const perLine = $derived(place === 0 ? PER_LINE.hero : place > 0 && place < WIDE_PLACES ? PER_LINE.narrow : PER_LINE.lane)
   // The first place is the large one: its first entry is set in large type.
@@ -37,6 +43,8 @@
   const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
     ? planGlance(entries, place, $now) : null)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
+  // Lunch: the whole menu for the date of the published summary, scrolled inside the card.
+  const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state(null)
@@ -73,7 +81,7 @@
 
   $effect(() => {
     // Measured again whenever the rows, the place or the mode change.
-    void [agenda, place, mode]
+    void [agenda, lunch, place, mode]
     measure()
   })
 
@@ -112,9 +120,15 @@
   }
 
   function tap(event: { target: unknown }): void {
+    // Arranging always concerns the card's own group, whatever it shows.
     if ($arrange.on) pickGroup(group)
+    else open(event.target, face)
+  }
+
+  /** Opens the detail of the group the card shows: the countdown's while it stands in, its own otherwise. */
+  function open(target: unknown, group: string): void {
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
-    else if (overflow && scroller?.contains(event.target)) return
+    if (overflow && scroller?.contains(target)) return
     else if (entries.length > 0) detail.set({ title: label, group })
   }
 </script>
@@ -144,12 +158,12 @@
       <span class="tag">Picked</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
-    {:else if entries.length > 1 && !(group === 'timers' && useTimerBoard(entries))}
+    {:else if entries.length > 1 && !timers}
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if group === 'timers' && useTimerBoard(entries)}
-    <TimerGlance {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
+  {#if timers}
+    <TimerGlance card={timers} now={$now} />
   {:else if weather}
     <WeatherGlance {entries} now={$now} plan={weather} />
   {:else if agenda}
@@ -179,6 +193,22 @@
         {/if}
       </span>
     {/if}
+  {:else if lunch}
+    <!-- A new date or selection starts again from the top. A refresh of the same menu keeps the place. -->
+    {#key lunch.mark}
+      <span class="lunch-scroll" bind:this={scroller} data-testid="lunch-scroll" data-date={lunch.date} data-overflow={overflow || undefined}>
+        <span class="lunch-day">
+          <span class="grow" data-testid="lunch-date">{lunch.heading}</span>
+          {#if lunch.stale}
+            <span class="lunch-stale" data-testid="lunch-stale">Stale</span>
+          {/if}
+        </span>
+        {#each lunch.rows as row, at (at)}
+          <span class="lunch-school">{row.title}</span>
+          <span class="lunch-menu">{row.text}</span>
+        {/each}
+      </span>
+    {/key}
   {:else if notice?.shown && fit}
     <span class="note l{fit.lines}" class:large={place === 0} class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
     {#if paused || !notice.live}

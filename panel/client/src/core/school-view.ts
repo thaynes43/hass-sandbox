@@ -167,3 +167,40 @@ export function boardNotices(board: Board): BoardNotice[] {
   if (board.partial > 0) notices.push({ status: 'partial', text: `Partial: ${listings(board.partial)} may be incomplete.` })
   return notices
 }
+
+/** The civil date a published lunch summary opens with, after an optional stale mark. */
+const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
+
+export interface LunchGlance {
+  /** The date the publisher chose. The display's clock never moves it. */
+  date: string
+  /** "Tuesday, December 15". */
+  heading: string
+  stale: boolean
+  /** Every selected school's menu for that date, as reported. */
+  rows: readonly SchoolDay[]
+  /** Changes with the date or the schools listed, and with nothing else. */
+  mark: string
+}
+
+/**
+ * The whole menu for the date of the Home summary, for the Lunch card. The
+ * date is read from the summary and from nowhere else. Null when any entry has
+ * no summary date or no row for it, or when two entries name different dates:
+ * the card then shows the summaries as before.
+ */
+export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null {
+  let date = ''
+  let stale = false
+  const rows: SchoolDay[] = []
+  for (const entry of entries) {
+    const match = SUMMARY_DATE.exec(entry.state ?? '')
+    const dated = match ? (entry.schoolDays ?? []).filter((row) => row.date === match[2]) : []
+    if (!match || !dated.length || (date && date !== match[2])) return null
+    date = match[2]
+    stale ||= !!match[1] || dated.some((row) => row.status === 'stale')
+    rows.push(...dated)
+  }
+  const at = civilTime(date)
+  return at === null ? null : { date, heading: fullFormat.format(at), stale, rows, mark: JSON.stringify([date, ...rows.map((row) => row.title)]) }
+}
