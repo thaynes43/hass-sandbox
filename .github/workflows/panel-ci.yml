@@ -126,8 +126,8 @@ jobs:
         run: |
           set -euo pipefail
           nice -n 19 panel/gateway/.venv/bin/ruff check panel/features/countdown
-          nice -n 19 panel/gateway/.venv/bin/mypy --strict --explicit-package-bases panel/features/countdown/server/source.py
-          nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features/countdown -p test_source.py
+          nice -n 19 panel/gateway/.venv/bin/mypy --strict --explicit-package-bases panel/features/countdown/server
+          nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features/countdown -p 'test_*.py'
       - name: Validate the connected runtime and view compiler
         working-directory: .
         env:
@@ -195,6 +195,12 @@ jobs:
           set -euo pipefail
           nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features -p test_generate.py
           nice -n 19 panel/gateway/.venv/bin/python panel/features/check_feature.py
+      - name: Check isolated countdown edits against the existing publisher
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 45 nice -n 19 node panel/runtime/tests/countdown/check.cjs
       - name: Exercise offline controls with the in-memory gateway and timer peer
         timeout-minutes: 1
         run: |
