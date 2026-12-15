@@ -229,7 +229,7 @@ async function exerciseTransport(page, state, exchange) {
     assert.equal(await button.isDisabled(), status === 'pending')
   }
 
-  await select('den')
+  await holdTouch(page, button, () => page.getByTestId('select-den').evaluate(el => el.click()))
   await shown('den', 'playing', 'ready')
   await select('kitchen')
   await shown('kitchen', 'paused', 'ready')
