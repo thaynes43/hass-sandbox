@@ -81,6 +81,12 @@ export type ZonesView = Readonly<Record<Zone, ZoneView>>
 
 export interface ClimateActions {
   readonly view: Readable<ZonesView>
+  /**
+   * Marks the start of a gesture on the button with this ID: a pointer or key going down. The press that
+   * ends it is dropped when, in between, the zone reported another mode or setpoint or the button stopped
+   * taking a press, even if all of that came back. The measured temperature and the other zone do not count.
+   */
+  hold(id: string): void
   /** Handles one press of the button with this ID. True only when the session took a command for it. */
   press(id: string): boolean
   destroy(): void
@@ -215,10 +221,21 @@ export function createClimateActions(session: ClimateSession, capabilities: read
   const idle = (): Memory => ({ sent: null, fault: null, feedbackId: null })
   const memory: Record<Zone, Memory> = { 1: idle(), 2: idle() }
   const store = writable(BLANK_VIEW)
+  /** Gestures begun and not yet ended by a press: button ID to the mode and setpoints it began on, or null once cancelled. */
+  const holds = new Map<string, string | null>()
+  const zoneOf = (id: string): Zone | undefined => BUTTONS.find((button) => button.id === id)?.zone
+  /** The mode and setpoints a gesture on this button is good for now, or null when the button takes no press. */
+  const holdKey = (id: string, zone: Zone): string | null => {
+    const view = store.get()[zone]
+    return view.enabled.includes(id) ? keyOf(view.reading) : null
+  }
 
   const publish = () => {
     const state = latest
-    if (state) store.set(Object.fromEntries(ZONES.map((zone) => [zone, viewOf(state, memory[zone], zone, capabilities)])) as ZonesView)
+    if (!state) return
+    store.set(Object.fromEntries(ZONES.map((zone) => [zone, viewOf(state, memory[zone], zone, capabilities)])) as ZonesView)
+    // Every state passes through here, so a change that is later undone still cancels.
+    for (const [id, key] of holds) if (key !== null && key !== holdKey(id, zoneOf(id) as Zone)) holds.set(id, null)
   }
 
   /** Folds one session state into a zone's memory. */
@@ -256,10 +273,17 @@ export function createClimateActions(session: ClimateSession, capabilities: read
 
   return {
     view: store,
+    hold(id) {
+      const zone = zoneOf(id)
+      if (unsubscribe !== null && zone) holds.set(id, holdKey(id, zone))
+    },
     press(id) {
       const button = BUTTONS.find((candidate) => candidate.id === id)
       const state = latest
-      if (unsubscribe === null || !button || !state) return false
+      // A press ends its gesture either way. One with no gesture, such as a scripted click, stands alone.
+      const cancelled = holds.get(id) === null
+      holds.delete(id)
+      if (unsubscribe === null || !button || !state || cancelled) return false
       const view = store.get()[button.zone]
       const reading = view.reading
       if (!reading || !view.enabled.includes(button.id) || state.epoch === null) return false
@@ -277,6 +301,7 @@ export function createClimateActions(session: ClimateSession, capabilities: read
     destroy() {
       unsubscribe?.()
       unsubscribe = null
+      holds.clear()
     },
   }
 }
