@@ -8,6 +8,7 @@ import {
   countdownFallback, countdownReady, hasTimerSlots, timerBoard, timerCard, useTimerBoard, type SlottedEntry, type TimerSlot,
 } from '../src/core/timer-view.ts'
 import { isCountingDown, type AttributeValue, type Entry } from '../src/core/view-model.ts'
+import { assertFactCard } from './fact-card-source.ts'
 
 // Synthetic data only. Keys are opaque: nothing in them says which timer or indicator they are.
 const at = new Date(2031, 4, 6, 17, 0, 0).getTime()
@@ -444,12 +445,19 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   assert.ok(glance.names.length > 0)
   assert.deepEqual([...new Set(glance.names)], ['span'])
   const detail = elements('TimerDetail.svelte')
+  const factCard = elements('FactCard.svelte')
+  const facts = elements('Facts.svelte')
   const allowed = new Set(['div', 'section', 'article', 'h2', 'p', 'dl', 'dt', 'dd'])
-  assert.deepEqual(detail.names.filter((name) => !allowed.has(name)), [])
   assert.match(detail.source, /data-testid="timer-detail"/)
-  assert.equal(detail.source.match(/data-testid="detail-\{/g)?.length, 3)
-  assert.ok(detail.names.filter((name) => name === 'h2').length >= 3)
-  for (const { attributes, source } of [glance, detail]) {
+  assert.match(detail.source, /data-testid="detail-\{slot\.timer\.key\}"/)
+  assert.match(detail.source, /data-testid="detail-\{slot\.ring\.key\}"/)
+  assert.equal(detail.source.match(/data-testid="detail-\{/g)?.length, 2)
+  assertFactCard(detail.source, /\{#each board\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
+  assert.ok(detail.names.filter((name) => name === 'h2').length >= 2)
+  for (const { names } of [detail, factCard, facts]) {
+    assert.deepEqual(names.filter((name) => !allowed.has(name)), [])
+  }
+  for (const { attributes, source } of [glance, detail, factCard, facts]) {
     assert.equal(attributes.some((name) => /^(?:style|on\w+)$/.test(name)), false)
     assert.equal(/setTimeout|setInterval|requestAnimationFrame|fetch\(|WebSocket|\.send\(|callService|url\(|@keyframes|animation|transition/.test(source), false)
     assert.equal(/\.key\.|\.key\[|split\(|match\(|RegExp|startsWith|endsWith/.test(source), false)

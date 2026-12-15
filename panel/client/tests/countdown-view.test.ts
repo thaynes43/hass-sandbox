@@ -4,6 +4,7 @@ import { env } from 'node:process'
 import test, { after, before } from 'node:test'
 import { MAX_COUNTDOWNS, countdownSheets, targetText, type Countdown, type CountdownEntry } from '../src/core/countdown-view.ts'
 import { describe } from '../src/core/view-model.ts'
+import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -260,9 +261,14 @@ test('several entries each keep their own sheet in the order given', () => {
 test('the view keeps its hooks, its fallback and no clock of its own', () => {
   const source = readFileSync(new URL('../src/views/CountdownDetail.svelte', import.meta.url), 'utf8')
   assert.match(source, /data-testid="countdown-detail"/)
-  assert.equal(source.match(/data-testid="detail-\{entry\.key\}"/g)?.length, 2)
-  assert.equal(source.match(/<h2[^>]*>\{entry\.label\}<\/h2>/g)?.length, 2)
-  assert.match(source, /\{reading\.value\}/)
+  assertFactCard(source, /\{#if rows\.length === 0\}\s*<FactCard \{entry\} \{now\} \{reading\} \/>\s*\{:else\}/)
+  assert.equal(source.match(/<article class="sheet"[^>]*data-testid="detail-\{entry\.key\}"/g)?.length, 1)
+  assert.equal(source.match(/<h2[^>]*>\{entry\.label\}<\/h2>/g)?.length, 1)
+  assert.match(source, /\{:else\}\s*<p class="card muted">This is no longer reported\.<\/p>/)
+  assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
+  assert.match(factCard, /\{shown\.value\}<\/p>/)
   assert.match(source, /entries: readonly Entry\[\]\s+now: number/)
-  assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|Date\.now|\$effect|fetch\(|<img|<button|onclick|url\(/)
+  for (const text of [source, factCard, facts]) {
+    assert.doesNotMatch(text, /setTimeout|setInterval|requestAnimationFrame|Date\.now|\$effect|fetch\(|<img|<button|onclick|url\(/)
+  }
 })

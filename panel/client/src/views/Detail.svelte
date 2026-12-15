@@ -1,8 +1,7 @@
 <script lang="ts">
-  import Facts from './Facts.svelte'
+  import FactCard from './FactCard.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
   import { hasCalendarReadings } from '../core/agenda.ts'
-  import { attributeRows, describe } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, now, view } from '../shell/runtime.ts'
   import NowPlaying from './NowPlaying.svelte'
@@ -64,18 +63,7 @@
   {:else}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}
-        {@const reading = describe(entry, $now)}
-        <article class="card fact" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-          <h2>{entry.label}</h2>
-          <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
-          {#if reading.title !== entry.label}
-            <p>{reading.title}</p>
-          {/if}
-          {#if reading.detail}
-            <p class="muted">{reading.detail}</p>
-          {/if}
-          <Facts rows={attributeRows(entry, $now)} />
-        </article>
+        <FactCard {entry} now={$now} />
       {:else}
         <p class="card muted">This is no longer reported.</p>
       {/each}
