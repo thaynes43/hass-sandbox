@@ -150,7 +150,7 @@ test('inputs that are not exactly a target, an epoch, plain cameras and a callba
     [{ id: 7, label: 'Synthetic 1' }],
     [{ id: 'feed0', label: 7 }],
     [{ id: 'feed0', label: '  ' }],
-    [{ id: 'feed0', label: 'x'.repeat(65) }],
+    [{ id: 'feed0', label: 'x'.repeat(121) }],
   ]
   for (const id of ['', '.', '..', '../ws', 'feed0/x', 'feed0?x=1', 'feed0#x', '%66eed0', 'feed 0', 'feed0\n', '//other.test/x', 'http://other.test/x', '\\other', 'x'.repeat(65)]) {
     cameras.push([{ id, label: 'Synthetic 1' }])
@@ -330,7 +330,7 @@ test('the grid signal and stop both abort a still in flight', async () => {
   assert.equal(calls.length, 4)
 })
 
-test('a demand the gateway does not accept mounts nothing and is not asked again', async () => {
+test('an unconfirmed demand mounts nothing and sends only a withdrawal', async () => {
   const refusals: Reply[] = [
     (call) => reply(call, { status: 200 }),
     (call) => reply(call, { status: 202 }),
@@ -344,9 +344,10 @@ test('a demand the gateway does not accept mounts nothing and is not asked again
     },
   ]
   for (const [index, refusal] of refusals.entries()) {
-    state.reply = refusal
+    state.reply = (call) => call.init.body === JSON.stringify({ epoch: 7, keys: [] }) ? gateway(call) : refusal(call)
     await assert.rejects(open(), `case ${index}`)
-    assert.equal(calls.length, index + 1, `case ${index}`)
+    assert.equal(calls.length, 2 * (index + 1), `case ${index}`)
+    assert.deepEqual(posted(calls[2 * index + 1]), { epoch: 7, keys: [] })
   }
   assert.equal(mounts.length, 0)
   assert.equal(state.canceled, 1)

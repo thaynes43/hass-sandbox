@@ -15,7 +15,7 @@ const PATH = '/media/cameras'
 const KEY = /^[A-Za-z0-9_-]{1,64}$/
 /** Canonical decimal, at most six digits. The byte limit is applied to the number. */
 const LENGTH = /^[1-9][0-9]{0,5}$/
-const MAX_LABEL = 64
+const MAX_LABEL = 120 // Same UTF-16 limit as the Home view model.
 
 /** Same origin only, never from a cache and never through a redirect. */
 const DIRECT = { mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error' } as const
@@ -167,7 +167,9 @@ export async function openCameras(
   try {
     await demand(url, epoch, keys, AbortSignal.any([session.signal, AbortSignal.timeout(LOAD_TIMEOUT_MS)]))
   } catch (error) {
-    // The gateway did not take the demand, so there is none to withdraw.
+    // A lost response can hide a successful subscription. Clear it before
+    // allowing another view to open, without repeating the original request.
+    await withdraw().catch(() => {})
     open = false
     throw error
   }
