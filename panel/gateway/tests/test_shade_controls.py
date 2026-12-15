@@ -263,6 +263,24 @@ def test_stable_group_stays_usable_while_the_other_moves(action: str) -> None:
     run()
 
 
+@async_test
+async def test_scene_admission_uses_live_cover_when_session_model_is_behind() -> None:
+    async with shades() as h:
+        c, epoch = await open_view(h)
+        (session,) = h.gateway._sessions
+        # Keep the last published model still while the upstream cache advances.
+        async with session._send_lock:
+            h.ha.set_state(COVERS["kitchen"], "opening")
+            await h.clock.advance(0)
+            assert session.model["kitchen"] == {"state": "closed"}
+            assert h.gateway.upstream.states[COVERS["kitchen"]] == "opening"
+            await c.send(cmd(epoch, "kitchen.tilt", {}))
+            assert h.gateway.denials == {"target_ineligible": 1}
+        await h.clock.advance(0)
+        assert results(c.drain()) == [("c1", "rejected")]
+        assert calls(h) == []
+
+
 # --- group scenes: judged again just before dispatch ------------------------------------------
 
 
