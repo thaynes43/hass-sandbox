@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Facts from './Facts.svelte'
   import { countdownSheets } from '../core/countdown-view.ts'
   import { attributeRows, type Entry } from '../core/view-model.ts'
 
@@ -25,12 +26,7 @@
         {#if reading.detail}
           <p class="muted">{reading.detail}</p>
         {/if}
-        <dl class="facts">
-          {#each attributeRows(entry, now) as [name, value] (name)}
-            <dt class="muted">{name}</dt>
-            <dd>{value}</dd>
-          {/each}
-        </dl>
+        <Facts rows={attributeRows(entry, now)} />
       </article>
     {:else}
       <article class="sheet" class:split={active !== null} data-testid="detail-{entry.key}">

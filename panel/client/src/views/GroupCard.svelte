@@ -3,13 +3,14 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
-  import { movieGlance } from '../core/movie-view.ts'
+  import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
+  import { keyStep, swipeStep } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, now, pickGroup, slotOrder, view } from '../shell/runtime.ts'
+  import { arrange, detail, now, movieDeadline, pickGroup, slotOrder, view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -37,7 +38,9 @@
     ? planGlance(entries, place, $now) : null)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
-  const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room) : null)
+  // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
+  let held: ShelfHold | null = $state(null)
+  const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room, held) : null)
   /** The parts of the scrolling rows this card reads. */
   interface Scroller {
     scrollHeight: number
@@ -60,6 +63,39 @@
     measure()
   })
 
+  interface Contact { clientX: number; clientY: number; identifier: number }
+  interface Gesture {
+    touches: ArrayLike<Contact>
+    changedTouches: ArrayLike<Contact>
+    cancelable: boolean
+    preventDefault(): void
+  }
+  let from: { x: number; y: number; label: string; id: number } | undefined
+
+  function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
+    if (!step || !movies || $arrange.on) return
+    if (event.cancelable) event.preventDefault()
+    held = movieTurn(entries, $now, room, held, step, movieDeadline())
+  }
+
+  function press(event: Gesture): void {
+    const at = event.touches[0]
+    from = movies && !$arrange.on && event.touches.length === 1
+      ? { x: at.clientX, y: at.clientY, label: movies.label, id: at.identifier } : undefined
+  }
+
+  function release(event: Gesture): void {
+    const start = from
+    from = undefined
+    const at = event.changedTouches[0]
+    if (!start || !at || at.identifier !== start.id || event.touches.length) return
+    const step = swipeStep(at.clientX - start.x, at.clientY - start.y)
+    if (!step) return
+    // Cancel only this gesture's click. The next tap must open detail immediately.
+    if (movies?.label === start.label) turn(step, event)
+    else if (event.cancelable) event.preventDefault()
+  }
+
   function tap(event: { target: unknown }): void {
     if ($arrange.on) pickGroup(group)
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
@@ -79,6 +115,10 @@
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
+  onkeydown={(event) => turn(keyStep(event), event)}
+  ontouchstart={press}
+  ontouchcancel={() => (from = undefined)}
+  ontouchend={release}
 >
   <span class="head">
     <span class="badge tint"><Icon name={group} /></span>
@@ -126,7 +166,7 @@
     {/if}
   {:else if movies}
     <span data-testid="movie-glance">
-      <span class="reading muted">{movies.label}</span>
+      <span class="reading muted">{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}</span>
       {#each movies.titles as title, at (at)}
         <span class="reading"><span class="grow ell">{title}</span></span>
       {/each}

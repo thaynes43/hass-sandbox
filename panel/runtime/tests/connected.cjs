@@ -601,6 +601,52 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
       return el.scrollTop > 0 && bottom <= el.getBoundingClientRect().bottom + 1
     }))
   }
+  // H14: use the full connected feed to page within one category. Advance
+  // the display clock only, never the transport or the test server clock.
+  await id('back').tap()
+  await home()
+  const movies = id('group-movies')
+  const preview = id('movie-glance')
+  const first = startSlot * 15_000 + 2_000
+  await setPanelTime(page, first)
+  const pageOf = async (number, label = 'In theaters') => {
+    await glanceShows(page, label, 'Test feature number ' + number, [])
+    const titles = (await preview.innerText()).match(/Test feature number \d+/g)
+    assert.deepEqual(titles, [number, number + 1, number + 2].map(n => 'Test feature number ' + n))
+    assert.ok(await within(movies))
+    assert.equal(await id('movie-detail').count(), 0)
+  }
+  const swipe = async (from, to) => {
+    const rect = await preview.boundingBox()
+    const point = fraction => ({ x: rect.x + rect.width * fraction, y: rect.y + rect.height / 2 })
+    const move = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [point(x)] : [] })
+    await move('touchStart', from)
+    await move('touchMove', (from + to) / 2)
+    await move('touchMove', to)
+    await move('touchEnd')
+  }
+  await pageOf(1)
+  await swipe(0.8, 0.2)
+  await pageOf(4)
+  await setPanelTime(page, first + 20_000)
+  await pageOf(4)
+  await swipe(0.2, 0.8)
+  await pageOf(1)
+  await movies.press('ArrowRight')
+  await pageOf(4)
+  await movies.press('ArrowLeft')
+  await pageOf(1)
+  await setPanelTime(page, first + 49_999)
+  await pageOf(1)
+  await setPanelTime(page, first + 50_000)
+  await pageOf(1, 'Coming soon')
+  await setPanelTime(page, first + 75_000)
+  await pageOf(1, 'Movies on Plex')
+  await preview.tap()
+  await id('movie-detail').waitFor()
+  assert.equal(await id('movie-row').count(), 80)
+  await setPanelTime(page, null)
+  assert.equal((await send('audit')).commands, 0)
   await send('week catalog_empty')
   await id('movie-shelf-coming_soon').getByText('Nothing listed').waitFor()
   await id('movie-shelf-in_theaters').getByText('Not reported').waitFor()

@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { GLANCE_MS, populatedShelves } from '../core/movie-view.ts'
+import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
@@ -81,6 +81,12 @@ let everySecond = false
 let rotating = false
 let clockTimer: ReturnType<typeof setTimeout> | null = null
 const entryCache: EntryCache = new WeakMap()
+
+// A page turn can land just before a clock boundary. Start the pause at
+// interaction time and resume on the first shared update after 30 seconds.
+export function movieDeadline(): number {
+  return Date.now() + HOLD_MS
+}
 
 function tick(): void {
   if (clockTimer !== null) clearTimeout(clockTimer)
