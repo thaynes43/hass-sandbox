@@ -185,7 +185,7 @@
   {:else if lunch}
     <!-- A new date or selection starts again from the top. A refresh of the same menu keeps the place. -->
     {#key lunch.mark}
-      <span class="lunch-scroll" bind:this={scroller} onscroll={measure} data-testid="lunch-scroll" data-date={lunch.date} data-overflow={overflow || undefined}>
+      <span class="lunch-scroll" bind:this={scroller} data-testid="lunch-scroll" data-date={lunch.date} data-overflow={overflow || undefined}>
         <span class="lunch-day">
           <span class="grow" data-testid="lunch-date">{lunch.heading}</span>
           {#if lunch.stale}
