@@ -1,3 +1,4 @@
+import { DAY_MS, civilTime, civilToday, isoDate, longWeekday, monthDay, shortWeekday } from './civil.ts'
 import { describe, type AttributeValue, type Entry, type Tone } from './view-model.ts'
 
 /**
@@ -49,7 +50,6 @@ export const MAX_DAYS = 7
 export const PLACE_ROWS: readonly number[] = [3, 2, 2, 4, 4, 4, 4, 4, 4, 3, 2, 3, 3]
 /** Places from here on are in the lane, which is wider than a column of the wide area. */
 const LANE_FROM = 9
-const DAY_MS = 86_400_000
 
 const CONDITIONS: ReadonlyMap<string, string> = new Map([
   ['clear-night', 'Clear night'],
@@ -82,39 +82,8 @@ export function conditionName(slug: unknown): string | null {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-const zoneDay = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
-const shortDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
-const longDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long' })
-const monthDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })
-
 /** Today's civil date in New York as YYYY-MM-DD, or null when the clock is not a usable time. */
-export function civilToday(now: number): string | null {
-  if (!Number.isFinite(now) || Math.abs(now) > 8.64e15) return null
-  const parts = zoneDay.formatToParts(now)
-  const part = (type: string): string => parts.find((found) => found.type === type)?.value ?? ''
-  const text = `${part('year')}-${part('month')}-${part('day')}`
-  return civilTime(text) === null ? null : text
-}
-
-/** A civil date as a UTC time used only to name and order days, or null when it is not a real date. */
-function civilTime(date: unknown): number | null {
-  if (typeof date !== 'string') return null
-  const match = /^(\d{4})-(\d\d)-(\d\d)$/.exec(date)
-  if (!match) return null
-  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
-  const time = Date.UTC(year, month - 1, day)
-  const back = new Date(time)
-  return back.getUTCFullYear() === year && back.getUTCMonth() === month - 1 && back.getUTCDate() === day ? time : null
-}
-
-function isoDay(time: number): string {
-  return new Date(time).toISOString().slice(0, 10)
-}
+export { civilToday }
 
 function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -136,7 +105,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
   if (!Array.isArray(raw)) return []
   const today = civilToday(now)
   const todayTime = civilTime(today)
-  const tomorrow = todayTime === null ? null : isoDay(todayTime + DAY_MS)
+  const tomorrow = todayTime === null ? null : isoDate(todayTime + DAY_MS)
   const seen = new Map<string, DayRow>()
   for (const item of raw as readonly unknown[]) {
     if (typeof item !== 'object' || item === null) continue
@@ -152,7 +121,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
     const chance = finite(source.precipitation)
     const known = chance !== null && chance >= 0 && chance <= 100 ? Math.round(chance) : null
     const precipitation = known === null ? null : `${known}%`
-    const name = date === today ? 'Today' : date === tomorrow ? 'Tomorrow' : longDay.format(time)
+    const name = date === today ? 'Today' : date === tomorrow ? 'Tomorrow' : longWeekday.format(time)
     const dated = monthDay.format(time)
     const said = [
       condition,
@@ -162,7 +131,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
     ].filter(Boolean)
     seen.set(date, {
       date,
-      short: date === today ? 'Today' : shortDay.format(time),
+      short: date === today ? 'Today' : shortWeekday.format(time),
       name,
       monthDay: dated,
       condition,

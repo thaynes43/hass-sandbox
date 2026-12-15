@@ -1,3 +1,4 @@
+import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
 import type { Entry, GlanceDay, SchoolDay } from './view-model.ts'
 
 /**
@@ -13,44 +14,17 @@ export type { SchoolDay }
 export type SchoolEntry = Entry
 
 /** The schools publish in this zone, so "today" is its civil date wherever the display is. */
-export const SCHOOL_ZONE = 'America/New_York'
+export const SCHOOL_ZONE = HOME_ZONE
 export const WEEK_DAYS = 7
-
-const DAY_MS = 86_400_000
-const CIVIL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
-
-const zoneDate = new Intl.DateTimeFormat('en-US', { timeZone: SCHOOL_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
-// Labels are read from UTC midnight of the civil date, in UTC, so no offset can shift them.
-const weekdayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
-const monthDayFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })
-const fullFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' })
-
-/** UTC midnight of a civil date, or null when the text is not a real date. */
-function civilTime(date: string): number | null {
-  const match = CIVIL_DATE.exec(date)
-  if (match === null) return null
-  const at = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  // Date normalizes impossible days such as February 30. Only accept a date that reads back the same.
-  return Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== date ? null : at
-}
+const fullFormat = utcFormat({ weekday: 'long', month: 'long', day: 'numeric' })
 
 /** The civil date in the school's zone at this instant, or null without a usable clock. */
-export function civilToday(now: number): string | null {
-  if (!Number.isFinite(now)) return null
-  const parts: Record<string, string> = {}
-  try {
-    for (const { type, value } of zoneDate.formatToParts(now)) parts[type] = value
-  } catch {
-    return null
-  }
-  const date = `${parts.year}-${parts.month}-${parts.day}`
-  return civilTime(date) === null ? null : date
-}
+export { civilToday }
 
 /** The civil date a number of whole days away, or null when the date is not valid. */
 export function shiftDate(date: string, days: number): string | null {
   const at = civilTime(date)
-  return at === null ? null : new Date(at + days * DAY_MS).toISOString().slice(0, 10)
+  return at === null ? null : isoDate(at + days * DAY_MS)
 }
 
 export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later' | 'undated'
@@ -118,8 +92,8 @@ export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number)
     return {
       date,
       relation,
-      weekday: weekdayFormat.format(at),
-      monthDay: monthDayFormat.format(at),
+      weekday: shortWeekday.format(at),
+      monthDay: monthDay.format(at),
       heading: (RELATION_TAG[relation] && `${RELATION_TAG[relation]} · `) + fullFormat.format(at),
       rows: dated,
       status: dayStatus(dated),
@@ -230,7 +204,7 @@ export function scheduleGlance(entries: readonly SchoolEntry[], now: number): Sc
   return {
     rows: days.map((day) => ({
       ...day,
-      when: day.date === today ? RELATION_TAG.today : (day.date < week ? weekdayFormat : monthDayFormat).format(civilTime(day.date) ?? 0),
+      when: day.date === today ? RELATION_TAG.today : (day.date < week ? shortWeekday : monthDay).format(civilTime(day.date) ?? 0),
     })),
     partial: !!entries[0].state?.startsWith('Partial · ') || !!entries[0].schoolDays?.some((row) => row.status === 'partial'),
   }

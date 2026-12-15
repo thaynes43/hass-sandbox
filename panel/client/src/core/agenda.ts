@@ -1,3 +1,4 @@
+import { DAY_MS, HOME_ZONE, isoDate, longWeekday, monthDay, shortWeekday, utcFormat } from './civil.ts'
 import { calendarInstant, type AttributeValue, type Entry, type Tone } from './view-model.ts'
 
 /**
@@ -11,7 +12,6 @@ import { calendarInstant, type AttributeValue, type Entry, type Tone } from './v
  * Nothing here knows whether the gateway sent every event of a calendar, so
  * nothing here says a day or a week is complete.
  */
-const DAY_MS = 86_400_000
 /** Today and the six days after it. */
 export const WEEK_DAYS = 7
 /** Events the Home card aims to show before it completes the last of their days. */
@@ -31,7 +31,7 @@ function civilDay(year: number, month: number, day: number): number {
 // Match the server window even on a PC configured for another time zone.
 // The ISO offsets in a feed event disambiguate both occurrences of a repeated hour.
 const eastern = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+  timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 })
 
@@ -63,7 +63,7 @@ function floating(value: string): number | null {
 
 /** The day as `YYYY-MM-DD`. */
 export function dayIso(day: number): string {
-  return new Date(day * DAY_MS).toISOString().slice(0, 10)
+  return isoDate(day * DAY_MS)
 }
 
 function stamp(value: AttributeValue | undefined): Stamp | null {
@@ -76,10 +76,7 @@ function stamp(value: AttributeValue | undefined): Stamp | null {
   return { at, day: civilDay(year, month, day), dateOnly }
 }
 
-const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
-const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const weekdayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' })
-const shortWeekdayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' })
+const dateFormat = utcFormat({ weekday: 'short', month: 'short', day: 'numeric' })
 
 /** A day for reading, such as `Mon, Dec 7`. */
 export function dateLabel(day: number): string {
@@ -173,7 +170,7 @@ function anchorDay(event: AgendaEvent, today: number): number {
 
 function shortDay(day: number, today: number): string {
   if (day === today) return ''
-  return day - today < WEEK_DAYS ? shortWeekdayFormat.format(day * DAY_MS) : monthFormat.format(day * DAY_MS)
+  return day - today < WEEK_DAYS ? shortWeekday.format(day * DAY_MS) : monthDay.format(day * DAY_MS)
 }
 
 /** When an event is, in the few words a Home row has. */
@@ -299,7 +296,7 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
   const last = today + WEEK_DAYS - 1
   const days: AgendaDay[] = []
   for (let day = today; day <= last; day += 1) {
-    const name = day === today ? 'Today' : day === today + 1 ? 'Tomorrow' : weekdayFormat.format(day * DAY_MS)
+    const name = day === today ? 'Today' : day === today + 1 ? 'Tomorrow' : longWeekday.format(day * DAY_MS)
     days.push({ day, iso: dayIso(day), name, date: dateLabel(day), today: day === today, items: [] })
   }
   const later: AgendaItem[] = []
