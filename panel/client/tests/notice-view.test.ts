@@ -6,16 +6,20 @@ import {
   MAX_NOTICES,
   MAX_NOTICE_CHARS,
   SWIPE_MIN_PX,
+  glanceFit,
   keyStep,
   locate,
+  noticeGlance,
   noticeScale,
   noticeSheet,
+  noticeTurn,
   noticesOf,
   pinAt,
   stepPin,
   swipeStep,
   type Notice,
   type NoticeEntry,
+  type NoticeHold,
   type Pin,
 } from '../src/core/notice-view.ts'
 import type { Entry } from '../src/core/view-model.ts'
@@ -264,4 +268,164 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   // The stage leaves a vertical move to the page, so a swipe never blocks scrolling the text.
   assert.match(source, /\.stage \{[^}]*touch-action: pan-y/)
   assert.match(source, /class="words scroll"/)
+})
+
+// The Home card. A step is 1 or -1, as a swipe or an arrow key gives it.
+
+/** Steps taken one after another on the same entries, and what the card then shows. */
+function browse(entries: readonly Entry[], steps: readonly number[], hold: NoticeHold | null = null) {
+  for (const step of steps) {
+    const sheet = noticeGlance(entries, NOW, hold)
+    hold = sheet ? noticeTurn(sheet, hold, step) : null
+  }
+  return { hold, sheet: noticeGlance(entries, NOW, hold) }
+}
+
+test('the Home card follows the text on the display, from the first list that has one', () => {
+  const live = noticeGlance([sensor(THREE)], NOW)
+  assert.equal(live?.shown?.text, 'Sample two')
+  assert.equal(live?.live, true)
+  // The publisher moves on and the card moves with it.
+  assert.equal(noticeGlance([sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)])], NOW)?.shown?.text, 'Sample three')
+  // A sensor with no list, an empty one or none on the display is passed over for the first that has one.
+  const second = sensor([notice('Sample four', true)], { key: 'notice_002' })
+  for (const first of [sensor(), sensor([]), sensor([notice('Sample one')]), sensor(THREE, { state: 'unavailable' })]) {
+    assert.equal(noticeGlance([first, second], NOW)?.entry.key, 'notice_002')
+  }
+  assert.equal(noticeGlance([sensor(THREE), second], NOW)?.entry.key, 'notice_001')
+})
+
+test('with no text on the display the Home card keeps its usual readings and shows nothing of its own', () => {
+  for (const entries of [[], [sensor()], [sensor([])], [sensor([notice('Sample one')])], [sensor(THREE, { state: null })],
+    [sensor([{ text: 7, active: true }])], [sensor(undefined, { notificationPaused: true })]]) {
+    assert.equal(noticeGlance(entries, NOW), null)
+    assert.equal(browse(entries, [1, -1]).hold, null)
+  }
+})
+
+test('a step on the Home card reads the next or the previous text and stops at either end', () => {
+  const entries = [sensor(THREE)]
+  const next = browse(entries, [1])
+  assert.equal(next.sheet?.shown?.text, 'Sample three')
+  assert.equal(next.sheet?.live, false)
+  assert.deepEqual(next.hold, { key: 'notice_001', pin: { text: 'Sample three', index: 2 } })
+  assert.equal(browse(entries, [-1]).sheet?.shown?.text, 'Sample one')
+  // Past either end nothing changes: the place is kept as it was.
+  assert.deepEqual(browse(entries, [1, 1, 1]).hold, next.hold)
+  assert.equal(browse(entries, [-1, -1]).sheet?.shown?.text, 'Sample one')
+  // A list of one has nowhere to step.
+  const one = [sensor([notice('Sample one', true)])]
+  assert.equal(browse(one, [1]).hold, null)
+  assert.equal(browse(one, [-1]).sheet?.live, true)
+})
+
+test('a step back onto the text on the display follows it again', () => {
+  const entries = [sensor(THREE)]
+  for (const steps of [[1, -1], [-1, 1], [1, 1, -1], [-1, 1, 1, -1]]) {
+    const back = browse(entries, steps)
+    assert.equal(back.hold, null)
+    assert.equal(back.sheet?.live, true)
+    assert.equal(back.sheet?.shown?.text, 'Sample two')
+  }
+})
+
+test('the text chosen on Home stays through rotation, growth and reordering', () => {
+  const { hold } = browse([sensor(THREE)], [1])
+  const rotated = [sensor([notice('Sample one', true), notice('Sample two'), notice('Sample three')])]
+  const grown = [sensor([notice('Sample zero'), notice('Sample one'), notice('Sample two'), notice('Sample three'), notice('Sample four', true)])]
+  for (const entries of [rotated, grown]) {
+    const sheet = noticeGlance(entries, NOW, hold)
+    assert.equal(sheet?.shown?.text, 'Sample three')
+    assert.equal(sheet?.live, false)
+  }
+  // From there the steps count from where the text is now, and reaching the display follows it.
+  assert.equal(browse(grown, [1], hold).hold, null)
+  assert.equal(browse(grown, [-1], hold).sheet?.shown?.text, 'Sample two')
+  assert.equal(browse(rotated, [-1, -1], hold).hold, null)
+})
+
+test('a chosen text that is no longer listed gives way to the display, and a step from there starts afresh', () => {
+  const { hold } = browse([sensor(THREE)], [1])
+  const gone = [sensor([notice('Sample one'), notice('Sample two', true), notice('Sample five')])]
+  const sheet = noticeGlance(gone, NOW, hold)
+  assert.equal(sheet?.live, true)
+  assert.equal(sheet?.lost, true)
+  assert.equal(sheet?.shown?.text, 'Sample two')
+  // The stale place is never handed back, moved or not.
+  assert.deepEqual(browse(gone, [1], hold).hold, { key: 'notice_001', pin: { text: 'Sample five', index: 2 } })
+  assert.equal(browse([sensor([notice('Sample two', true)])], [1], hold).hold, null)
+  // A place belongs to its sensor: the same words under another sensor are not the reader's place.
+  const other = noticeGlance([sensor(THREE, { key: 'notice_002' })], NOW, hold)
+  assert.equal(other?.live, true)
+  assert.equal(other?.shown?.text, 'Sample two')
+  // Nothing is made up when the list clears.
+  assert.equal(noticeGlance([sensor([])], NOW, hold), null)
+})
+
+test('browsing reads the entries it is handed and changes none of them', () => {
+  const entries = Object.freeze([Object.freeze(sensor(Object.freeze(THREE.map((item) => Object.freeze(item)))))])
+  const before = JSON.stringify(entries)
+  const { hold, sheet } = browse(entries, [1, -1, -1])
+  assert.equal(sheet?.shown?.text, 'Sample one')
+  assert.equal(JSON.stringify(entries), before)
+  assert.deepEqual(noticeGlance(entries, NOW, hold), sheet)
+})
+
+test('the text fits the rows of every place on Home, with and without the line under it', () => {
+  // The rows of each place as the card counts them, and the letters to a line there.
+  const places = [3, 2, 2, 4, 4, 4, 4, 4, 4, 3, 2, 3, 3].map((room, place) => ({ room, hero: place === 0, perLine: place === 0 ? 46 : place < 9 ? 22 : 36 }))
+  for (const { room, hero, perLine } of places) {
+    for (const marked of [false, true]) {
+      for (const text of ['Sample', 'x'.repeat(perLine * room), 'x'.repeat(MAX_NOTICE_CHARS)]) {
+        const { lines, dense } = glanceFit(text, room, hero, perLine, marked)
+        assert.ok(Number.isInteger(lines) && lines >= 1 && lines <= 9, `a line class exists for ${lines}`)
+        if (hero) {
+          // Large type on 32 px lines: five and the 32 px the line under them takes are the six the place holds.
+          assert.equal(dense, false)
+          assert.ok(lines * 32 + (marked ? 32 : 0) <= 6 * 32)
+        } else {
+          assert.ok(lines * (dense ? 22 : 30) + (marked ? 30 : 0) <= room * 30, `${lines} lines in ${room} rows`)
+          assert.equal(dense, text.length > (room - (marked ? 1 : 0)) * perLine)
+        }
+      }
+    }
+  }
+  // A place the card cannot count still shows one line.
+  assert.deepEqual(glanceFit('Sample', 0, false, 22, true), { lines: 1, dense: false })
+})
+
+const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
+const cardMarkup = card.replace(/<script[\s\S]*?<\/script>/, '')
+
+test('the Home card wraps the notice in the agreed hooks, as text only', () => {
+  assert.deepEqual(compile(card, { filename: 'GroupCard.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
+  assert.ok(card.includes("group === 'notifications' ? noticeGlance(entries, $now, pinned) : null"))
+  const glance = /\{:else if notice\?\.shown && fit\}([\s\S]*?)\{:else if movies\}/.exec(cardMarkup)?.[1]
+  assert.ok(glance, 'the notice is one branch of the card, before the usual rows')
+  for (const hook of ['notice-glance', 'notice-browsing', 'notice-paused']) {
+    assert.equal(card.split(`data-testid="${hook}"`).length - 1, 1, hook)
+    assert.ok(glance.includes(`data-testid="${hook}"`), hook)
+  }
+  // The words are the published text and nothing else, and the pause line says only what the publisher reports.
+  assert.match(glance, /data-testid="notice-glance">\{notice\.shown\.text\}<\/span>/)
+  assert.match(glance, /\{#if paused\}\s*<span[^>]*data-testid="notice-paused">Paused on Home<\/span>/)
+  assert.match(glance, /\{#if !notice\.live\}\s*<span data-testid="notice-browsing">/)
+  assert.ok(card.includes('notice?.entry.notificationPaused === true'))
+  // Text only: spans inside the card's one button, with no picture, action or link of its own.
+  assert.deepEqual([...new Set([...glance.matchAll(/<([a-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
+  assert.doesNotMatch(glance, /\bon[a-z]+=|href|tabindex|role=|style=|url\(|\{@html/)
+})
+
+test('browsing on Home is kept in the card only: no timer, storage, request or command, and a tap still opens the detail', () => {
+  assert.doesNotMatch(card, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\(|localStorage|sessionStorage|\bsend\(|WebSocket/)
+  assert.equal(cardMarkup.match(/<button\b/g)?.length, 1)
+  assert.equal(card.match(/\bonclick=/g)?.length, 1)
+  assert.ok(card.includes('else if (entries.length > 0) detail.set({ title: label, group })'))
+  // One gesture path serves both cards, and Arrange turns neither.
+  assert.ok(card.includes('if (!step || mark === undefined || $arrange.on) return'))
+  assert.ok(card.includes('if (notice) pinned = noticeTurn(notice, pinned, step)'))
+  assert.ok(card.includes('else held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
+  assert.ok(card.includes('if (pinned && notice?.live !== false) pinned = null'))
+  assert.equal(card.match(/\bontouchend=/g)?.length, 1)
+  assert.equal(card.match(/\bonkeydown=/g)?.length, 1)
 })

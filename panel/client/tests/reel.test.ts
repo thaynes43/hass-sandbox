@@ -273,13 +273,16 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   assert.ok(button.includes('onkeydown={(event) => turn(keyStep(event), event)}'))
   assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
   assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), ['onclick=', 'onkeydown=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart='])
-  // One place turns the page: only the preview, never while arranging, and with the clock every card shares.
-  assert.ok(script.includes('if (!step || !movies || $arrange.on) return'))
+  // One place turns the page: only a card with something to turn, never while arranging, and with the clock
+  // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
+  assert.ok(script.includes('const mark = $derived(movies?.label ?? notice?.shown?.text)'))
+  assert.ok(script.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.equal(script.match(/movieTurn\(/g)?.length, 1)
   assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
   assert.ok(script.includes('swipeStep(at.clientX - start.x, at.clientY - start.y)'))
   assert.ok(script.includes('if (event.cancelable) event.preventDefault()'))
-  assert.ok(script.includes('if (movies?.label === start.label) turn(step, event)'))
+  assert.ok(script.includes('? { x: at.clientX, y: at.clientY, label: mark, id: at.identifier } : undefined'))
+  assert.ok(script.includes('if (mark === start.label) turn(step, event)'))
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state(null)'))
