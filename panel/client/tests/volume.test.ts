@@ -120,7 +120,7 @@ test('a step is kept within 0 to 100 and never asks for the level already report
   assert.equal(commands().length, 2)
   assert.equal(transport.step(1), true)
   assert.deepEqual(commands()[2].args, { from: 0, level: 5 })
-  for (const frame of commands()) assert.deepEqual(Object.keys(frame.args as Model), ['level'])
+  for (const frame of commands()) assert.deepEqual(Object.keys(frame.args as Model), ['from', 'level'])
 })
 
 test('a missing or invalid volume is never read as zero and takes no step, while playback goes on', () => {
