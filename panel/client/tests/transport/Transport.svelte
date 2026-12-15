@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldPress } from '../held-press.ts'
   import {
     BLANK_VIEW,
     SPEAKERS,
@@ -31,6 +32,7 @@
 <section class="transport" data-testid="transport" data-selected={view.selected} aria-label="Speaker playback">
   {#each SPEAKERS as speaker (speaker)}
     <button
+      use:heldPress
       type="button"
       class="choice"
       data-testid="select-{speaker}"
@@ -42,6 +44,7 @@
   {/each}
   {#key view.selected + view.action}
     <button
+      use:heldPress
       type="button"
       class="playback"
       data-testid="playback"
@@ -71,6 +74,7 @@
     <div class="level" data-testid="volume">
       {#key identity}
         <button
+          use:heldPress
           type="button"
           class="step"
           data-testid="volume-down"
@@ -94,6 +98,7 @@
       </p>
       {#key identity}
         <button
+          use:heldPress
           type="button"
           class="step"
           data-testid="volume-up"
