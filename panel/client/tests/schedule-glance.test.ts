@@ -166,7 +166,7 @@ test('the card draws the rows in the agreed hooks, inside its one button and its
   assert.equal(card.match(/<button\b/g)?.length, 1)
 
   const markup = rowsView.replace(/<script[\s\S]*?<\/script>/, '')
-  assert.match(markup, /^\s*<span data-testid="schedule-glance">\s*\{#each rows as row \(row\.date\)\}\s*<span class="reading" data-testid="schedule-row" data-date=\{row\.date\}>/)
+  assert.match(markup, /^\s*<span data-testid="schedule-glance">\s*\{#each rows as row \(row\.date\)\}\s*<span class="reading schedule-row" data-testid="schedule-row" data-date=\{row\.date\}>/)
   assert.ok(markup.includes('<Icon name={icon} set="subject" />'))
   for (const part of ['{row.when}', "{row.day ? `Day ${row.day}` : ''}", '{row.note}']) assert.ok(markup.includes(part), part)
   // Text and local outlines only: nothing to press, load or inject.
@@ -180,7 +180,7 @@ test('the card draws the rows in the agreed hooks, inside its one button and its
   assert.deepEqual(rules.map((rule) => rule[1].trim()), ['.sched-when', '.sched-day', '.sched-icons', '.sched-icons svg'])
   for (const rule of rules.slice(0, 3)) assert.doesNotMatch(rule[2], /height|margin|padding|position|font/, rule[1])
   assert.match(rules[2][2], /overflow: hidden/)
-  assert.match(rules[3][2], /^\s*width: 22px;\s*height: 22px;\s*$/)
+  assert.match(rules[3][2], /^\s*flex: 0 1 22px;\s*min-width: 0;\s*width: 22px;\s*height: 22px;\s*$/)
 })
 
 test('every icon the publisher can name has a local outline, and any other token gets the neutral one', () => {

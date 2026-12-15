@@ -8,7 +8,7 @@
 
 <span data-testid="schedule-glance">
   {#each rows as row (row.date)}
-    <span class="reading" data-testid="schedule-row" data-date={row.date}>
+    <span class="reading schedule-row" data-testid="schedule-row" data-date={row.date}>
       <span class="sched-when">{row.when}</span>
       <span class="val sched-day">{row.day ? `Day ${row.day}` : ''}</span>
       <span class="sched-icons">

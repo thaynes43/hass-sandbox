@@ -1083,32 +1083,25 @@ main.theming > :not(.theme) {
   min-width: 5ch;
 }
 
+.schedule-row {
+  gap: 6px;
+}
+
 .sched-icons {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   overflow: hidden;
 }
 
 .sched-icons svg {
+  flex: 0 1 22px;
+  min-width: 0;
   width: 22px;
   height: 22px;
 }
 
-[data-testid="schedule-row"] {
-  gap: 6px;
-}
-
-[data-testid="schedule-row"] .sched-icons {
-  gap: 2px;
-}
-
-[data-testid="schedule-row"] .sched-icons svg {
-  flex: 0 1 22px;
-  min-width: 0;
-}
-
-[data-testid="schedule-row"] .muted:not(:empty) {
+.schedule-row .muted:not(:empty) {
   min-width: 108px;
   font-size: 17px;
   color: var(--primary);
