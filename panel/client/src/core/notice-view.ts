@@ -170,6 +170,11 @@ export function noticeGlance(entries: readonly Entry[], now: number, hold: Notic
   return first
 }
 
+/** Reject a swipe spanning a publisher change even if the new row has the same words. */
+export function noticeMark(sheet: NoticeSheet | null): string | undefined {
+  return sheet?.shown ? JSON.stringify([sheet.entry.key, sheet.index, sheet.shown.text]) : undefined
+}
+
 /**
  * The place after one step on the Home card. A step onto the text on the
  * display, or from a place that is no longer listed, goes back to following

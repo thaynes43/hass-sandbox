@@ -10,6 +10,7 @@ import {
   keyStep,
   locate,
   noticeGlance,
+  noticeMark,
   noticeScale,
   noticeSheet,
   noticeTurn,
@@ -356,6 +357,16 @@ test('a visible choice survives a filtered active row or an earlier sensor becom
     assert.equal(sheet?.live, false)
   }
   assert.equal(noticeGlance([earlier, { ...filtered, state: null }], NOW, hold)?.entry.key, earlier.key)
+})
+
+test('a swipe can only finish on the same source, row and text', () => {
+  const mark = (active: number, key = 'notice_001', text = 'Same') =>
+    noticeMark(noticeGlance([sensor([notice(text, active === 0), notice('Other'), notice(text, active === 2)], { key })], NOW))
+  assert.equal(noticeMark(null), undefined)
+  assert.equal(mark(0), mark(0))
+  assert.notEqual(mark(0), mark(2))
+  assert.notEqual(mark(0), mark(0, 'notice_002'))
+  assert.notEqual(mark(0), mark(0, 'notice_001', 'Changed'))
 })
 
 test('a chosen text that is no longer listed gives way to the display, and a step from there starts afresh', () => {

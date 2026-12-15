@@ -4,7 +4,7 @@
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
-  import { glanceFit, keyStep, noticeGlance, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
+  import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import TimerGlance from './TimerGlance.svelte'
@@ -49,7 +49,7 @@
   const paused = $derived(notice?.entry.notificationPaused === true)
   const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, place === 0, perLine, paused || !notice.live) : null)
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label ?? notice?.shown?.text)
+  const mark = $derived(movies?.label ?? noticeMark(notice))
 
   $effect(() => {
     // A chosen text that is no longer listed is forgotten, even if it is listed again later.
