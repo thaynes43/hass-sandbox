@@ -65,7 +65,7 @@ def main():
                 assert step["actionId"] == f"zone{zone}.{action}" and step["args"] == args
                 request = step["requestId"]
                 assert zone not in pending
-                assert relay.request(step["actionId"], args, request) == "accepted"
+                assert relay.request(step["actionId"], step["args"], request) == "accepted"
                 pending[zone] = request
                 assert sent[-1] == {
                     "entity_id": f"climate.synthetic_zone{zone}",

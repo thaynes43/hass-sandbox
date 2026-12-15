@@ -335,12 +335,15 @@ def test_send_failure_is_error_and_clears_pending() -> None:
     assert relay.request("zone1.mode", {"mode": "cool"}, "c2") == "accepted"
 
 
-def test_reentrant_observation_can_confirm_before_accepted() -> None:
+@pytest.mark.parametrize("late_error", [False, True])
+def test_reentrant_observation_can_confirm_before_accepted(late_error: bool) -> None:
     relay: ClimateRelay
     outcomes: list[object] = []
 
     def send(c: dict[str, object]) -> None:
         outcomes.append(relay.observe(1, {**HEAT, "mode": "cool"}, "c1"))
+        if late_error:
+            raise RuntimeError("transport failed after resolution")
 
     relay = ClimateRelay(send)
     relay.observe(1, dict(HEAT))

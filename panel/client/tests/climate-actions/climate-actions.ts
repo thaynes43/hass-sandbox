@@ -226,16 +226,16 @@ export function createClimateActions(session: ClimateSession, capabilities: read
     const zoneMemory = memory[zone]
     const feedback = state.feedback
     const reading = readZone(state, zone)
-    const pending = isPending(state, zone)
+    // Only the action sent here can resolve this press. Another consumer may hold the zone.
+    const actionId = BUTTONS.find((button) => button.id === zoneMemory.sent)?.actionId
     // A fault is about the mode and setpoints it happened on. Any other reading of the zone ends it.
     if (zoneMemory.fault && reading && keyOf(reading) !== zoneMemory.fault.key) zoneMemory.fault = null
     if (state.requestedViewId !== CLIMATE_VIEW_ID) {
       zoneMemory.sent = null
       zoneMemory.fault = null
-    } else if (zoneMemory.sent && !pending) {
+    } else if (zoneMemory.sent && actionId && !state.pendingActions.includes(actionId)) {
       // The command sent here left `pendingActions`: it ended in this state, with a fault when the state says why.
       const id = zoneMemory.sent
-      const actionId = BUTTONS.find((button) => button.id === id)?.actionId
       const fresh = feedback !== null && feedback.id !== zoneMemory.feedbackId
       // The session ends every command at once on a lost link or upstream, and reports only the first.
       const mine = fresh && (feedback.actionId === actionId || feedback.reason === 'disconnected' || feedback.reason === 'unavailable')

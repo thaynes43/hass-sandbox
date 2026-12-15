@@ -36,7 +36,8 @@ a fresh 1..64 character ``[A-Za-z0-9_.:-]`` token: a context this relay has ever
 accepted (or failed to send) is rejected. A request is ``rejected`` (nothing sent)
 for any shape, type, value, context or no-change fault, a zone without a valid
 reading, or a second request while one is pending in that zone. ``error`` means
-``send`` raised; nothing stays pending.
+``send`` raised while still pending. A completed observation stands even if
+the callback then raises.
 
 ``accepted`` only means the call was handed to ``send``. A pending request ends:
 
@@ -195,10 +196,11 @@ class ClimateRelay:
         service = "set_hvac_mode" if kind == "mode" else "set_temperature"
         try:
             self._send({"entity_id": ENTITIES[zone], "service": service, "data": data})
-        except Exception:  # noqa: BLE001 - any send failure is a terminal "error"
+        except Exception:  # noqa: BLE001 - a failed send ends a pending request
             if self._pending.get(zone) is item:
                 del self._pending[zone]
-            return "error"
+                return "error"
+            # A reentrant observation already gave this command its terminal result.
         return "accepted"
 
     def observe(

@@ -339,6 +339,19 @@ test('an absent zone is unavailable beside a working one, and an entry out of sh
   assert.equal(commands().length, 1)
 })
 
+test('a different pending command cannot consume the failure of a local press', () => {
+  const { session, press, view, result } = rig()
+  assert.equal(press('zone1-up'), true)
+  assert.equal(session.command('zone1.mode', { mode: 'off' }), 'r3')
+  result('r2', 'rejected')
+  assert.equal(view(1).status, 'pending')
+  result('r3', 'confirmed')
+  assert.equal(view(1).status, 'fault')
+  assert.equal(view(1).reason, 'rejected')
+  assert.equal(view(1).action, 'zone1-up')
+  assert.equal(view(2).status, 'ready')
+})
+
 test('a command for the zone that these controls did not send still holds it', () => {
   const { session, press, see, result, sent } = rig()
   assert.equal(session.command('zone1.mode', { mode: 'off' }), 'r2')
