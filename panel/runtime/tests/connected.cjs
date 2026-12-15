@@ -502,7 +502,7 @@ async function checkDoorTime({ page, id, send }) {
   assert.equal(await time.textContent(), initial)
   assert.equal(await id('detail-right').getByText('Last changed').count(), 0)
   await send('week door_position')
-  await left.getByText('87%', { exact: true }).waitFor()
+  await left.locator('dd').filter({ hasText: /^87%$/ }).waitFor()
   assert.equal(await time.textContent(), initial)
   await send('week door_open')
   await page.locator('[data-testid="detail-left"][data-status="open"]').waitFor()

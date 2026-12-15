@@ -64,8 +64,8 @@ test('a garage cover in a state of its own shows when it last changed as a local
   // The device class is not what earns the row: the kind and the group are.
   const plain = only({ label: 'Sample door', group: 'garage', kind: 'cover', state: 'open', attributes: { last_changed: CHANGED } })
   assert.deepEqual(attributeRows(plain, NOW), [[ROW, timeText(CHANGED_AT)]])
-  // The first and the last second a four-digit year can hold are both real times.
-  for (const edge of ['0000-01-01T00:00:00Z', '9999-12-31T23:59:59Z', '2032-02-29T23:59:59Z']) {
+  // The first and the last second the gateway can send are both real times.
+  for (const edge of ['2000-01-01T00:00:00Z', '2099-12-31T23:59:59Z', '2032-02-29T23:59:59Z']) {
     assert.equal(only(cover('open', edge)).attributes.last_changed, edge, edge)
   }
 })
@@ -133,6 +133,8 @@ test('the weekday is added when the change was on another local day, across midn
 
 test('a time that is not exactly one real UTC second is dropped, and the door reads as before', () => {
   const malformed: unknown[] = [
+    '1999-12-31T23:59:59Z',
+    '2100-01-01T00:00:00Z',
     '',
     ' ',
     'garbage',
@@ -162,7 +164,7 @@ test('a time that is not exactly one real UTC second is dropped, and the door re
     '31-05-06T12:05:09Z',
     '+002031-05-06T12:05:09Z',
     '-000001-05-06T12:05:09Z',
-    '+010000-01-01T00:00:00Z',
+    '+012000-01-01T00:00:00Z',
     '+275760-09-13T00:00:00Z',
     '2031-00-06T12:05:09Z',
     '2031-13-06T12:05:09Z',

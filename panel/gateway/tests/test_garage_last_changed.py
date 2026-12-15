@@ -81,6 +81,7 @@ async def _door(h: Harness, c: Any, event: dict[str, Any]) -> dict[str, Any]:
         (946_684_799.9, None),
         (4_102_444_800, None),
         (LC * 1000, None),  # milliseconds
+        (10**400, None),
         (math.nan, None),
         (math.inf, None),
         ("1765000000", None),
@@ -254,3 +255,32 @@ async def test_reconnect_and_rescope_take_the_fresh_snapshot_only() -> None:
         model = h.gateway.project("home")
         assert model["door"]["attributes"] == {"current_position": 0}
         assert model["side"]["attributes"] == {"last_changed": LC_TEXT}
+
+
+@async_test
+async def test_unrecognized_state_cannot_carry_or_retain_a_change_time() -> None:
+    async with _harness() as h:
+        c = await h.client(view="home")
+        c.drain()
+        for state in ("", "Closed", "jammed"):
+            attrs = await _door(h, c, {"c": {DOOR: {"+": {"s": state, "lc": LC2}}}})
+            assert attrs == {"current_position": 0}
+            assert LAST_CHANGED_MARKER not in h.gateway.upstream.attributes.get(DOOR, {})
+            assert await _door(h, c, {"c": {DOOR: {"+": {"s": "opening", "lc": LC}}}}) == {
+                "current_position": 0, "last_changed": LC_TEXT,
+            }
+
+
+@async_test
+async def test_update_only_does_not_advance_the_wire_sequence() -> None:
+    async with _harness() as h:
+        c = await h.client(view="home")
+        (snap,) = c.drain()
+        h.ha.push_raw_event({"c": {DOOR: {"+": {"lu": LC2}}}})
+        await h.clock.advance(0)
+        assert c.drain() == []
+        h.ha.push_raw_event({"c": {DOOR: {"+": {"a": {"current_position": 14}, "lu": LC2}}}})
+        await h.clock.advance(0)
+        (diff,) = c.drain()
+        assert diff["type"] == "diff" and diff["seq"] == snap["seq"] + 1
+        assert diff["changes"]["door"]["attributes"] == {"current_position": 14, "last_changed": LC_TEXT}

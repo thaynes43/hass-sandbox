@@ -770,14 +770,14 @@ class Upstream:
     def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
         """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
 
-        Only for opted-in entities. A missing, ``unavailable`` or ``unknown`` state clears
+        Only for opted-in garage covers. A missing or unrecognized state clears
         it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
         HA attributes, ``lu`` and receipt time are never read.
         """
         if eid not in self._last_changed:
             return
         seconds: int | None = None
-        if state is not None and state not in _NOT_CONTROLLABLE:
+        if state in ("open", "opening", "closed", "closing"):
             if "lc" in data:
                 seconds = last_changed_seconds(data["lc"])
             elif keep:

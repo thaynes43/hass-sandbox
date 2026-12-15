@@ -43,7 +43,7 @@ def last_changed_seconds(raw: object) -> int | None:
     """
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    if not math.isfinite(raw) or not _LAST_CHANGED_MIN <= raw < _LAST_CHANGED_MAX:
+    if not _LAST_CHANGED_MIN <= raw < _LAST_CHANGED_MAX:
         return None
     return int(raw)
 

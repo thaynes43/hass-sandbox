@@ -223,14 +223,14 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
-  // The length holds the year to four digits.
+  // Match the gateway range of 2000 through 2099.
   const changed = clean.last_changed
   if (
     group !== 'garage' ||
     kind !== 'cover' ||
     !/^(open(ing)?|clos(ed|ing))$/.test(state ?? '') ||
     typeof changed !== 'string' ||
-    changed.length !== 20 ||
+    !changed.startsWith('20') ||
     new Date(changed).toJSON() !== changed.replace('Z', '.000Z')
   ) {
     delete clean.last_changed
