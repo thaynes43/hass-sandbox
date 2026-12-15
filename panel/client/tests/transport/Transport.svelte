@@ -42,7 +42,7 @@
       {SPEAKER_LABELS[speaker]}
     </button>
   {/each}
-  {#key view.selected + view.action}
+  {#key view.selected + view.action + view.canPress}
     <button
       use:heldPress
       type="button"
@@ -70,7 +70,7 @@
   {#if view.volume}
     {@const volume = view.volume}
     <!-- A held button belongs to the speaker and level where the gesture began. -->
-    {@const identity = view.selected + ':' + volume.level}
+    {@const identity = view.selected + ':' + volume.level + ':' + volume.status}
     <div class="level" data-testid="volume">
       {#key identity}
         <button
