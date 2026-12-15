@@ -420,3 +420,25 @@ async def test_revoke_queued_read_before_awaiting_the_new_view() -> None:
             finally:
                 resume.set()
                 await moving
+
+
+@async_test
+async def test_continuous_demand_survives_updates_but_remove_readd_invalidates_a_fetch() -> None:
+    async with rig() as r:
+        _, a = await r.display(TOKEN_A)
+        _, b = await r.display(TOKEN_B)
+        r.views.demand(a, a.epoch, ["cam_front"])
+        r.views.demand(b, b.epoch, ["cam_front"])
+        r.loader.gate = asyncio.Event()
+        kept = asyncio.create_task(r.views.get(a, a.epoch, "cam_front"))
+        revoked = asyncio.create_task(r.views.get(b, b.epoch, "cam_front"))
+        await spin()
+        assert r.loader.calls == [FRONT]
+        for keys in (["cam_front"], ["cam_front", "cam_back"], ["cam_front"]):
+            r.views.demand(a, a.epoch, keys)
+        r.views.demand(b, b.epoch, ["cam_back"])
+        r.views.demand(b, b.epoch, ["cam_back", "cam_front"])
+        r.loader.gate.set()
+        assert await refused(revoked) == "not_authorized"
+        assert (await kept).startswith(b"\xff\xd8")
+        assert r.loader.calls == [FRONT]

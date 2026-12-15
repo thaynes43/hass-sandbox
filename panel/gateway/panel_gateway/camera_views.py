@@ -44,7 +44,7 @@ from __future__ import annotations
 
 import itertools
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -82,11 +82,11 @@ class CameraViewError(Exception):
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _Demand:
-    """What one display wants under one Home epoch. Identity matters: a new one is new demand."""
+    """One marker per continuously requested key within a Home epoch."""
 
     epoch: int
     generation: int
-    keys: frozenset[str]
+    keys: Mapping[str, object]
 
 
 class CameraViews:
@@ -190,7 +190,16 @@ class CameraViews:
         wanted = frozenset(key for key in batch if isinstance(key, str))
         assert isinstance(epoch, int)
         if wanted:
-            self._demands[session] = _Demand(epoch, self._gw.upstream.generation, wanted)
+            generation = self._gw.upstream.generation
+            prior = self._demands.get(session)
+            # Retain a key's marker only across uninterrupted demand. A leave
+            # followed by a re-add cannot revive an old outstanding read.
+            markers: Mapping[str, object] = {}
+            if prior and prior.epoch == epoch and prior.generation == generation:
+                markers = prior.keys
+            self._demands[session] = _Demand(
+                epoch, generation, {key: markers.get(key, object()) for key in wanted},
+            )
         else:
             self._demands.pop(session, None)
         self.refresh()
@@ -224,7 +233,9 @@ class CameraViews:
         """After an await: the same demand must still stand and still qualify."""
         if self._closed:
             raise CameraViewError("closed")
-        if self._demands.get(session) is not demand or not self._authorized(session, demand.epoch):
+        current = self._demands.get(session)
+        if (current is None or current.keys.get(key) is not demand.keys[key]
+                or not self._authorized(session, demand.epoch)):
             raise CameraViewError("not_authorized")
         if demand.generation != self._gw.upstream.generation or not self._usable(key):
             raise CameraViewError("unavailable")
