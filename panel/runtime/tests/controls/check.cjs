@@ -505,6 +505,13 @@ async function exerciseVolume(page, state, exchange) {
     assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   }
   const switchToDen = () => page.getByTestId('select-den').evaluate(el => el.click())
+  // Both selections publish before Svelte renders the next frame.
+  await holdTouch(page, volume('up'), () => page.evaluate(() => {
+    document.querySelector('[data-testid="select-den"]').click()
+    document.querySelector('[data-testid="select-kitchen"]').click()
+  }))
+  await shown('kitchen', 35, 'ready')
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   await holdTouch(page, volume('up'), switchToDen)
   assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   await shown('den', 45, 'ready')

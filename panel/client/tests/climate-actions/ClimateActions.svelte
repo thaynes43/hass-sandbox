@@ -33,15 +33,23 @@
     aria-pressed={pressed}
     aria-busy={zone.status === 'pending' && zone.action === id ? true : undefined}
     disabled={!zone.enabled.includes(id)}
-    onpointerdown={() => actions?.hold(id)}
-    onkeydown={(event) => {
-      // Enter presses on the way down and Space on the way up. A key held down is one press:
-      // its repeats neither restart the gesture nor, for Enter, press again.
-      if (event.key !== 'Enter' && event.key !== ' ') return
-      if (!event.repeat) actions?.hold(id)
-      else if (event.key === 'Enter') event.preventDefault()
+    onpointerdown={(event) => {
+      if (event.isPrimary && event.button === 0) actions?.hold(id, 'pointer')
     }}
-    onclick={() => actions?.press(id)}
+    onpointercancel={() => actions?.cancel(id, 'pointer')}
+    onblur={() => actions?.cancel(id, 'space')}
+    onkeydown={(event) => {
+      if (event.key === 'Enter' && event.repeat) event.preventDefault()
+      if (event.key !== ' ') return
+      event.preventDefault()
+      if (!event.repeat) actions?.hold(id, 'space')
+    }}
+    onkeyup={(event) => {
+      if (event.key !== ' ') return
+      event.preventDefault()
+      actions?.press(id, 'space')
+    }}
+    onclick={(event) => actions?.press(id, event.detail ? 'pointer' : undefined)}
   >
     {text}
   </button>

@@ -365,13 +365,13 @@ test('a command for the zone that these controls did not send still holds it', (
 })
 
 test('a held button is cancelled when its zone changes under it, even when the change is undone', () => {
-  const { net, session, actions, sync, press, see, sent, diff, result } = rig()
+  const { net, session, actions, sync, see, sent, diff, result } = rig()
   let seq = 0
   /** A gesture: the button goes down, things happen, and the release presses it. */
   const held = (id: string, during: () => void) => {
-    actions.hold(id)
+    actions.hold(id, 'pointer')
     during()
-    return press(id)
+    return actions.press(id, 'pointer')
   }
   const back = { zone1: heat(70), zone2: auto(68, 74) }
   const cases: Record<string, [string, () => void]> = {
@@ -390,10 +390,10 @@ test('a held button is cancelled when its zone changes under it, even when the c
   // A command another consumer sent holds the zone and lets it go again.
   assert.equal(held('zone1-up', () => result(session.command('zone1.mode', { mode: 'off' }) ?? '', 'rejected')), false)
   // A second button pressed in the zone while the first is still down.
-  actions.hold('zone2-off')
+  actions.hold('zone2-off', 'pointer')
   assert.equal(held('zone2-low-up', () => {}), true)
   result('r3', 'confirmed')
-  assert.equal(press('zone2-off'), false)
+  assert.equal(actions.press('zone2-off', 'pointer'), false)
   // The link lost and found again, with the same readings on the new epoch.
   assert.equal(held('zone1-up', () => {
     net.last.drop()
@@ -410,7 +410,7 @@ test('a held button is cancelled when its zone changes under it, even when the c
 
 test('a held button still presses after the measured temperature or the other zone changes', () => {
   const { actions, press, sent, diff, result } = rig()
-  actions.hold('zone1-up')
+  actions.hold('zone1-up', 'pointer')
   diff(1, { zone1: heat(70, 69.5) })
   diff(2, { zone2: cool(76) })
   diff(3, { zone2: off() })
@@ -418,16 +418,16 @@ test('a held button still presses after the measured temperature or the other zo
   assert.equal(press('zone2-heat'), true)
   result('r2', 'rejected')
   diff(4, { zone1: heat(70, 71) })
-  assert.equal(press('zone1-up'), true)
+  assert.equal(actions.press('zone1-up', 'pointer'), true)
   // The same on a range, where the reading moves and both ends stay.
   result('r3', 'confirmed')
   diff(5, { zone1: auto(66, 72), zone2: auto(68, 74) })
-  actions.hold('zone1-high-up')
-  actions.hold('zone2-heat')
+  actions.hold('zone1-high-up', 'pointer')
+  actions.hold('zone2-heat', 'pointer')
   diff(6, { zone1: auto(66, 72, 70.2) })
-  assert.equal(press('zone1-high-up'), true)
+  assert.equal(actions.press('zone1-high-up', 'pointer'), true)
   // Zone 1 going pending is not a change of zone 2.
-  assert.equal(press('zone2-heat'), true)
+  assert.equal(actions.press('zone2-heat', 'pointer'), true)
   assert.deepEqual(sent(), [
     ['zone2.mode', { mode: 'heat' }], ['zone1.set', { target: 71 }], ['zone1.set', { low: 66, high: 73 }], ['zone2.mode', { mode: 'heat' }],
   ])
@@ -436,15 +436,15 @@ test('a held button still presses after the measured temperature or the other zo
 test('a cancelled press costs one release: the next press of any kind goes out', () => {
   const { actions, press, see, sent, diff, result } = rig()
   const cancel = (id: string, seq: number) => {
-    actions.hold(id)
+    actions.hold(id, 'pointer')
     diff(seq, { zone1: heat(71) })
     diff(seq + 1, { zone1: heat(70) })
-    assert.equal(press(id), false)
+    assert.equal(actions.press(id, 'pointer'), false)
   }
   // A new gesture on the same button: a pointer or a key going down again.
   cancel('zone1-up', 1)
-  actions.hold('zone1-up')
-  assert.equal(press('zone1-up'), true)
+  actions.hold('zone1-up', 'pointer')
+  assert.equal(actions.press('zone1-up', 'pointer'), true)
   result('r2', 'confirmed')
   diff(3, { zone1: heat(71) })
   // A press with no gesture before it, as a scripted click is.
@@ -452,21 +452,40 @@ test('a cancelled press costs one release: the next press of any kind goes out',
   assert.equal(press('zone1-down'), true)
   result('r3', 'confirmed')
   // A gesture that never ended in a press, cancelled or not, is replaced by the next one on that button.
-  actions.hold('zone1-cool')
+  actions.hold('zone1-cool', 'pointer')
   diff(6, { zone1: heat(72) })
-  actions.hold('zone1-cool')
-  assert.equal(press('zone1-cool'), true)
+  actions.hold('zone1-cool', 'pointer')
+  assert.equal(actions.press('zone1-cool', 'pointer'), true)
   result('r4', 'rejected')
   // A fault is not a reason to refuse, and a button held through nothing presses as before.
   assert.equal(see(1)[0], 'fault')
-  actions.hold('zone1-up')
-  assert.equal(press('zone1-up'), true)
+  actions.hold('zone1-up', 'pointer')
+  assert.equal(actions.press('zone1-up', 'pointer'), true)
   assert.deepEqual(sent(), [['zone1.set', { target: 71 }], ['zone1.set', { target: 69 }], ['zone1.mode', { mode: 'cool' }], ['zone1.set', { target: 73 }]])
   // Unknown buttons and controls that were let go hold nothing.
-  actions.hold('zone3-up')
+  actions.hold('zone3-up', 'pointer')
   actions.destroy()
-  actions.hold('zone2-off')
-  assert.equal(press('zone2-off'), false)
+  actions.hold('zone2-off', 'pointer')
+  assert.equal(actions.press('zone2-off', 'pointer'), false)
+})
+
+test('an abandoned pointer cannot consume Space or standalone activation, or survive a new epoch', () => {
+  const { actions, diff, sync, sent } = rig()
+  const id = 'zone1-up'
+  actions.hold(id, 'pointer')
+  sync(2)
+  assert.equal(actions.press(id, 'pointer'), false)
+  actions.hold(id, 'space')
+  diff(1, { zone1: heat(71) }, [], 2)
+  actions.hold(id, 'pointer')
+  assert.equal(actions.press(id, 'space'), false)
+  actions.cancel(id, 'pointer')
+  assert.equal(actions.press(id, 'pointer'), false)
+  actions.hold(id, 'pointer')
+  diff(2, { zone1: heat(72) }, [], 2)
+  assert.equal(actions.press(id), true)
+  assert.equal(actions.press(id, 'pointer'), false)
+  assert.deepEqual(sent(), [['zone1.set', { target: 73 }]])
 })
 
 test('the component compiles clean on theme roles, keeps the agreed hooks and stays test code', () => {
@@ -485,7 +504,7 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
   for (const hook of [
     'data-testid="climate-actions"', 'data-testid="zone{number}-status"', 'data-status={zone.status}', 'data-mode={reading?.mode}',
     'data-testid="zone{number}-current"', 'data-testid="zone{number}-{setpoint.side}"', 'data-testid={id}', 'disabled={!zone.enabled.includes(id)}',
-    'hidden={degrees === null}', 'onpointerdown={() => actions?.hold(id)}', 'if (!event.repeat) actions?.hold(id)',
+    'hidden={degrees === null}', 'onpointerdown=', 'if (!event.repeat) actions?.hold(id,',
   ]) {
     assert.ok(component.includes(hook), hook)
   }

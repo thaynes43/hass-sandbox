@@ -5,14 +5,17 @@
  */
 export function heldPress(button: HTMLButtonElement) {
   let pointer: number | null = null
-  const reset = () => { pointer = null }
+  const reset = (event: PointerEvent) => {
+    if (event.pointerId === pointer) pointer = null
+  }
   const start = (event: PointerEvent) => {
-    pointer = event.isPrimary && event.button === 0 && !button.disabled ? event.pointerId : null
+    if (event.isPrimary && event.button === 0 && !button.disabled) pointer = event.pointerId
   }
   const check = (event: MouseEvent) => {
+    if (event.detail === 0) return
     const armed = pointer !== null && (!('pointerId' in event) || event.pointerId === pointer)
-    reset()
-    if (event.detail !== 0 && !armed) {
+    if (armed) pointer = null
+    else {
       event.preventDefault()
       event.stopImmediatePropagation()
     }
