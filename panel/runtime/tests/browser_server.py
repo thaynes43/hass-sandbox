@@ -11,6 +11,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 import uvicorn
@@ -22,9 +23,11 @@ from websockets.exceptions import ConnectionClosed
 from panel.runtime.serve import create_app
 from panel.runtime.tests.week_fixture import (
     PHOTO_FRAME,
+    ZONE,
     calendar_events,
     forecast_event,
     install_week,
+    lunch_schools,
     notice_attributes,
 )
 
@@ -363,6 +366,11 @@ async def main() -> None:
                             record["s"] = "NOW"
                             record["a"]["active_countdown"] = record["a"]["countdowns"][2]
                             change = {"s": "NOW", "a": {"active_countdown": record["a"]["active_countdown"]}}
+                        elif cmd == "week" and args[0] == "lunch_long":
+                            key = "sensor.test_menu"
+                            update = {"schools": lunch_schools(datetime.now(ZONE).date(), long=True)}
+                            records[key]["a"].update(update)
+                            change = {"a": update}
                         elif cmd == "week" and args[0] in ("catalog_empty", "catalog_removed"):
                             key = "sensor.media_dashboard_status"
                             if args[0] == "catalog_empty":
