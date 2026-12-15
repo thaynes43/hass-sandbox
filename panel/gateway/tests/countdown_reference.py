@@ -104,8 +104,8 @@ def run(
     rows: list[dict[str, Any]], now: datetime, index: int, *, rotate: bool = False
 ) -> dict[str, Any]:
     """Capture one countdown or rotation tick with a naive local clock."""
-    if now.utcoffset() is not None or index < 0:
-        raise ValueError("expected a naive clock and a nonnegative cursor")
+    if now.utcoffset() is not None or type(index) is not int:
+        raise ValueError("expected a naive clock and an integer cursor")
 
     app = _load_app(now).CountdownApp(rows, index)
     if rotate:

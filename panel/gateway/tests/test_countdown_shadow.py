@@ -124,3 +124,13 @@ def test_wrong_rotation_is_detected_without_changing_the_serving_row() -> None:
     )
     assert issues and set(issues) == {"value"}
     assert [row["active"] for row in served["rows"]] == [True, False]
+
+
+def test_manual_negative_index_selects_from_end_then_wraps_on_rotation() -> None:
+    rows = [entry(1), entry(2)]
+    current = compare(rows, TARGET, -1)
+    assert current["cursor"] == -1
+    assert [row["active"] for row in current["rows"]] == [False, True]
+    rotated = compare(rows, TARGET, current["cursor"], rotate=True)
+    assert rotated["cursor"] == 0
+    assert [row["active"] for row in rotated["rows"]] == [True, False]

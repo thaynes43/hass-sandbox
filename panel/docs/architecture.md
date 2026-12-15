@@ -182,9 +182,9 @@ work stays outside `appdaemon/`, root `docker/`, root `docs/` and
 `home-assistant/`. OP1023 adds `panel/` to `.dockerignore` for AppDaemon.
 
 OP1023 owns `.github/workflows/panel-ci.yml`. Run on every PR to main, on main
-pushes touching `panel/**` or the workflow, on `merge_group`, and on manual
-dispatch. Its local `changes` job uses the PR merge-base diff, `HEAD~1` on
-push, the merge-group base SHA, or forced execution on manual dispatch. Run
+pushes touching `panel/**`, the countdown publisher or the workflow, on
+`merge_group`, and on manual dispatch. The `changes` job uses the PR merge-base
+diff, the previous tip on push, the merge-group base SHA, or forced execution on manual dispatch. Run
 `client` (lint, types, unit and bundle size) and `gateway` (lint, types and
 pytest) for matching changes. The aggregate `panel` always reports, passing
 for successful or deliberately skipped jobs and failing on any failure or
@@ -193,14 +193,15 @@ Panel check. The current up-to-date branch rule serializes merges without a
 merge queue. Image publishing is a separate OP1029 workflow using `panel/VERSION`.
 
 The existing `test`, `docs-build` and `build-and-push` conclude green by skip
-for a panel-only PR. AppDaemon-only changes keep their existing checks and
-skip panel jobs. Mixed paths run both sets. A workflow-only change runs its
+for a panel-only PR. AppDaemon-only changes keep their existing checks.
+A change to `appdaemon/apps/countdown_app/countdown_app.py` also triggers
+the gateway job to compare countdown behavior against the publisher. Other
+AppDaemon-only changes skip panel jobs. Mixed paths run both sets. A workflow-only change runs its
 own jobs. `docs/**` changes run the docs build. An edit to root `README.md`
 alone skips all four workloads. Neither docs case triggers an image build.
 OP1023 verifies these cases, panel-only audit skips, cancellation
 and failure, and a main push that runs panel CI without building AppDaemon.
-An adapter contract check for AppDaemon changes can follow when modules consume
-published data (OP1012 note 11410).
+The countdown comparison is the first publisher contract check (OP1012 note 11410).
 
 ## Device budgets and acceptance (OP1017)
 

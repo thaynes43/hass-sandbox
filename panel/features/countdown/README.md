@@ -19,6 +19,10 @@ nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features
 (cd panel/gateway && nice -n 19 .venv/bin/python -m pytest -q tests/test_countdown_reference.py tests/test_countdown_shadow.py)
 ```
 
+The publisher accepts signed positions. With two visible rows, position -1
+shows the last row. A rotation moves to position zero and shows the first.
+A publisher-only change runs the gateway checks in Panel CI.
+
 Each tick has one fixed local time. A future target under a minute away
 shows zero minutes. The target starts a 24-hour civil window labeled NOW.
 The row expires at the end of that window. Both sources count local days over

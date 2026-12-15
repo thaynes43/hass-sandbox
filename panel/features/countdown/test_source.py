@@ -245,10 +245,11 @@ class Bounds(unittest.TestCase):
         rows = [_row("a", timedelta(hours=1)), _row("b", timedelta(days=9))]
         self.assertEqual(run(rows, NOW, 1, rotate=True), run(rows, NOW, 1, rotate=True))
 
+    def test_negative_cursor(self) -> None:
+        self.assertEqual(run([], NOW, -1)["attributes"]["active_index"], -1)
+
     def test_invalid_arguments(self) -> None:
-        with self.assertRaises(ValueError):
-            run([], NOW, -1)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TypeError):
             run([], NOW, True)
         with self.assertRaises(TypeError):
             run([], NOW.replace(tzinfo=UTC), 0)

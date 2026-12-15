@@ -74,8 +74,8 @@ def run(
         raise TypeError("rows")
     if not isinstance(now, datetime) or now.tzinfo is not None:
         raise TypeError("now")
-    if isinstance(index, bool) or not isinstance(index, int) or index < 0:
-        raise ValueError("index")
+    if type(index) is not int:
+        raise TypeError("index")
 
     texts = [_countdown_text(row.get("target_datetime", ""), now) for row in rows]
     entries = [_entry(row, text) for row, text in zip(rows, texts, strict=True)]
