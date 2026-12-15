@@ -15,13 +15,14 @@ async function run() {
     await check(browser, bundle, 'transport', exerciseTransport)
     await check(browser, bundle, 'shades', exerciseShades)
     await check(browser, bundle, 'timers', exerciseTimers)
+    await check(browser, bundle, 'climate', exerciseClimate)
   } finally {
     await browser.close()
   }
 }
 
 async function check(browser, bundle, suite, exerciseSuite) {
-  const driver = suite === 'timers' ? 'timer_peer.py' : 'peer.py'
+  const driver = { timers: 'timer_peer.py', climate: 'climate_peer.py' }[suite] || 'peer.py'
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/' + driver, suite], {
     env: { PYTHONPATH: 'panel/gateway', PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -65,7 +66,7 @@ async function check(browser, bundle, suite, exerciseSuite) {
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
     await exchange()
-    assert.equal((await state()).viewId, suite === 'timers' ? 'home' : 'rooms/kitchen')
+    assert.equal((await state()).viewId, ['timers', 'climate'].includes(suite) ? 'home' : 'rooms/kitchen')
     assert.equal((await state()).controlsEnabled, true)
     await exerciseSuite(page, state, exchange)
     await page.close()
@@ -369,4 +370,48 @@ async function exerciseTimers(page, state, exchange) {
   assert.deepEqual(await exchange(), { calls: 3, results: [] })
   await page.evaluate(() => window.driver.stop())
   console.log('Kitchen timers passed. Three slots, replacement, cancel boundary, add and stop.')
+}
+
+async function exerciseClimate(page, state, exchange) {
+  const button = id => page.getByTestId('zone' + id)
+  const phase = (zone, status) => page.locator(`[data-testid="zone${zone}-status"][data-status="${status}"]`).waitFor()
+  let calls = 0
+  async function request(zone, action) {
+    const before = (await state()).model
+    const tap = button(zone + '-' + action)
+    await tap.tap()
+    await phase(zone, 'pending')
+    assert.ok(await button(zone + '-off').isDisabled())
+    await tap.evaluate(el => el.click())
+    assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
+    await phase(zone, 'pending')
+    assert.deepEqual((await state()).model, before)
+  }
+  await request(1, 'up')
+  await request(2, 'low-up')
+  assert.deepEqual((await state()).pendingActions.sort(), ['zone1.set', 'zone2.set'])
+  // An unrelated observation at exactly the desired temperature doesn't settle the request.
+  assert.deepEqual(await exchange('other'), { calls, results: [] })
+  await phase(1, 'pending')
+  assert.deepEqual(await exchange('low'), { calls, results: ['confirmed'] })
+  assert.deepEqual((await state()).pendingActions, ['zone1.set'])
+  await phase(1, 'pending')
+  assert.deepEqual(await exchange('heat'), { calls, results: ['confirmed'] })
+  assert.equal((await state()).model.zone1.target, 71)
+  await request(2, 'high-down')
+  assert.deepEqual(await exchange('high'), { calls, results: ['confirmed'] })
+  assert.deepEqual((await state()).model.zone2, { mode: 'auto', current: 71, low: 66, high: 74 })
+  for (const mode of ['cool', 'off', 'auto']) {
+    await request(1, mode)
+    assert.deepEqual(await exchange(mode), { calls, results: ['confirmed'] })
+    assert.equal((await state()).model.zone1.mode, mode)
+  }
+  await request(1, 'heat')
+  assert.deepEqual(await exchange('expire'), { calls, results: ['error'] })
+  await phase(1, 'fault')
+  assert.equal((await state()).model.zone1.mode, 'auto')
+  assert.deepEqual((await state()).pendingActions, [])
+  assert.deepEqual(await exchange(), { calls: 7, results: [] })
+  await page.evaluate(() => window.driver.stop())
+  console.log('Climate passed. Two zones, single and dual targets, modes, unrelated update and expiry.')
 }
