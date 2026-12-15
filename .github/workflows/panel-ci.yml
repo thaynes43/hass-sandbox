@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "panel/**"
+      - "appdaemon/apps/countdown_app/countdown_app.py"
       - ".github/workflows/panel-ci.yml"
   merge_group:
     types: [checks_requested]
@@ -35,7 +36,8 @@ jobs:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          paths=(panel/ .github/workflows/panel-ci.yml)
+          publisher=appdaemon/apps/countdown_app/countdown_app.py
+          paths=(panel/ .github/workflows/panel-ci.yml "$publisher")
           case "$EVENT_NAME" in
             pull_request)
               : "${BASE_REF:?Missing pull request base ref}"
@@ -63,7 +65,9 @@ jobs:
               ;;
           esac
 
-          if [[ -n "$changed" ]]; then
+          if [[ "$changed" == "$publisher" ]]; then
+            echo "should_run=publisher" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$changed" ]]; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
@@ -97,7 +101,7 @@ jobs:
 
   gateway:
     needs: changes
-    if: needs.changes.outputs.should_run == 'true'
+    if: needs.changes.outputs.should_run == 'true' || needs.changes.outputs.should_run == 'publisher'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -117,6 +121,13 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy panel_gateway tests
       - run: uv run --locked pytest
+      - name: Verify the countdown candidate in isolation
+        working-directory: .
+        run: |
+          set -euo pipefail
+          nice -n 19 panel/gateway/.venv/bin/ruff check panel/features/countdown
+          nice -n 19 panel/gateway/.venv/bin/mypy --strict --explicit-package-bases panel/features/countdown/server/source.py
+          nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features/countdown -p test_source.py
       - name: Validate the connected runtime and view compiler
         working-directory: .
         env:
@@ -256,7 +267,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$CHANGES:$SHOULD_RUN:$CLIENT:$GATEWAY:$FIXTURE" in
-            success:true:success:success:success|success:false:skipped:skipped:skipped)
+            success:true:success:success:success|success:publisher:skipped:success:skipped|success:false:skipped:skipped:skipped)
               exit 0
               ;;
             *)
