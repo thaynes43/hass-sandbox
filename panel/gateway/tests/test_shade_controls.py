@@ -2,8 +2,10 @@
 
 Fixed synthetic covers and scenes from ``tests.shade_controls``. The mock HA never
 applies a cover or scene call itself: each test forges the observation, with the
-call's context or another one, so what confirms is explicit. Everything is
-in-process: mock HA, fake clock and ASGI panel client. No network, device or real data.
+call's context or another one, so what confirms is explicit. A group scene is gated on
+its group cover being ``open`` or ``closed`` at intake and again just before dispatch
+(OP1290). Everything is in-process: mock HA, fake clock and ASGI panel client. No
+network, device or real data.
 """
 
 from __future__ import annotations
@@ -94,6 +96,7 @@ def test_policy_declares_fixed_entities_and_calls() -> None:
         assert entity in {c.entity_id for c in policy.actions[action].allowed_calls}
         assert len({c.entity_id for c in policy.actions[action].allowed_calls}) == 1
     assert all(a.require_context and a.eligible is not None for a in policy.actions.values())
+    assert all((policy.actions[a].admit is not None) == (a in GROUP_ACTIONS) for a in ACTION_IDS)
     assert policy.view_entities(READ_ONLY_VIEW) == frozenset()
     assert policy.view_entities(SHADE_VIEW) == SHADE_ENTITIES
     assert policy.profiles["readonly"].actions == frozenset()
@@ -184,39 +187,144 @@ def test_unusable_scene_is_refused_while_the_cover_shows(state: str, reason: str
 # --- group scenes: exact call, never confirmed ------------------------------------------------
 
 
+@pytest.mark.parametrize("stable", ["closed", "open"])
 @pytest.mark.parametrize("action", GROUP_ACTIONS)
-def test_scene_sends_exact_call_and_never_confirms(action: str) -> None:
+def test_scene_sends_exact_call_and_never_confirms(action: str, stable: str) -> None:
     @async_test
     async def run() -> None:
         group, kind = action.split(".")
-        async with shades() as h:
+        moved = "open" if stable == "closed" else "closed"
+        async with shades(shade_states(**{group: stable})) as h:
             c, epoch = await open_view(h)
             await c.send(cmd(epoch, action, {}))
             assert results(c.drain()) == [("c1", "accepted")]
             h.ha.set_state(SCENES[(group, kind)], LATER, CTX)  # own scene, own context: still not proof
-            h.ha.set_state(COVERS[group], "opening", CTX)
-            h.ha.set_state(COVERS[group], "open", CTX)
+            h.ha.set_state(COVERS[group], "opening" if moved == "open" else "closing", CTX)
+            h.ha.set_state(COVERS[group], moved, CTX)
             await h.clock.advance(0)
             assert results(c.drain()) == []
             await h.clock.advance(CONFIRM_WINDOW)
             assert results(c.drain()) == [("c1", "error")]
             assert results(await h.tick(c, 30)) == []
             assert calls(h) == [EXPECTED_CALLS[(action, None)]]
+            assert h.gateway.denials == {}
 
     run()
 
 
 @pytest.mark.parametrize("moving", ["opening", "closing"])
-def test_group_movement_is_not_gated_by_the_server(moving: str) -> None:
-    """``eligible`` sees the scene's state, not the cover's: movement gating lives in the UI."""
+@pytest.mark.parametrize("action", GROUP_ACTIONS)
+def test_scene_refused_while_its_group_moves(action: str, moving: str) -> None:
+    """A moving group is shown but not stable: the server refuses its scenes, not only the UI."""
 
     @async_test
     async def run() -> None:
-        async with shades(shade_states(kitchen=moving)) as h:
+        group = action.split(".")[0]
+        async with shades(shade_states(**{group: moving})) as h:
+            c = await h.client(view=SHADE_VIEW)
+            assert c.drain()[0]["model"][group] == {"state": moving}
+            await refused(h, action, {}, "target_ineligible")
+
+    run()
+
+
+@pytest.mark.parametrize("state", ["unknown", "unavailable", None])  # None: HA lacks the cover
+@pytest.mark.parametrize("action", GROUP_ACTIONS)
+def test_scene_refused_while_its_group_is_unusable_or_absent(action: str, state: str | None) -> None:
+    @async_test
+    async def run() -> None:
+        group = action.split(".")[0]
+        states = shade_states() if state is None else shade_states(**{group: state})
+        if state is None:
+            del states[COVERS[group]]
+        async with shades(states) as h:
+            c = await h.client(view=SHADE_VIEW)
+            assert group not in c.drain()[0]["model"]
+            await refused(h, action, {}, "target_unavailable")
+
+    run()
+
+
+@pytest.mark.parametrize("action", GROUP_ACTIONS)
+def test_stable_group_stays_usable_while_the_other_moves(action: str) -> None:
+    @async_test
+    async def run() -> None:
+        group = action.split(".")[0]
+        other = "dining" if group == "kitchen" else "kitchen"
+        async with shades(shade_states(**{other: "opening"})) as h:
             c, epoch = await open_view(h)
-            await c.send(cmd(epoch, "kitchen.close", {}))
-            assert results(c.drain()) == [("c1", "accepted")]
-            assert calls(h) == [EXPECTED_CALLS[("kitchen.close", None)]]
+            await c.send(cmd(epoch, action, {}))
+            await c.send(cmd(epoch, f"{other}.{action.split('.')[1]}", {}, "c2"))
+            await h.clock.advance(0)
+            assert results(c.drain()) == [("c1", "accepted"), ("c2", "rejected")]
+            assert calls(h) == [EXPECTED_CALLS[(action, None)]]
+            assert h.gateway.denials == {"target_ineligible": 1}
+
+    run()
+
+
+# --- group scenes: judged again just before dispatch ------------------------------------------
+
+
+async def _queue_scene_behind_held_cover(h: Harness, action: str) -> Any:
+    """Block the dispatcher on an individual cover call, then queue an admitted scene."""
+    h.ha.hold_acks = True
+    c, epoch = await open_view(h)
+    await c.send(cmd(epoch, "one.set", {"open": True}, "c-one"))
+    await c.send(cmd(epoch, action, {}, "c-scene"))
+    await h.clock.advance(0)
+    assert c.drain() == [] and len(h.ha.service_calls) == 1  # the scene passed intake and waits
+    return c
+
+
+async def _release(h: Harness) -> None:
+    h.ha.hold_acks = False
+    h.ha.release_acks()
+    await h.clock.advance(0)
+
+
+@pytest.mark.parametrize(("stable", "change"), [
+    ("closed", "opening"), ("open", "closing"), ("closed", "unavailable"), ("open", "unknown"), ("closed", None),
+])
+@pytest.mark.parametrize("action", GROUP_ACTIONS)
+def test_queued_scene_rejected_when_its_group_changes_before_dispatch(
+    action: str, stable: str, change: str | None
+) -> None:
+    @async_test
+    async def run() -> None:
+        group = action.split(".")[0]
+        async with shades(shade_states(**{group: stable})) as h:
+            c = await _queue_scene_behind_held_cover(h, action)
+            if change is None:
+                h.ha.push_raw_event({"r": [COVERS[group]]})  # HA removed the cover
+            else:
+                h.ha.set_state(COVERS[group], change, "ctx-other-actor")  # after intake, before dispatch
+            await h.clock.advance(0)
+            await _release(h)
+            assert results(c.drain()) == [("c-one", "accepted"), ("c-scene", "rejected")]
+            assert calls(h) == [EXPECTED_CALLS[("one.set", True)]]
+            assert h.gateway.denials == {"target_ineligible_at_dispatch": 1}
+
+    run()
+
+
+@pytest.mark.parametrize("stable", ["closed", "open"])
+@pytest.mark.parametrize("action", GROUP_ACTIONS)
+def test_queued_scene_dispatches_when_its_group_stays_stable(action: str, stable: str) -> None:
+    @async_test
+    async def run() -> None:
+        group = action.split(".")[0]
+        other = "dining" if group == "kitchen" else "kitchen"
+        moved = "open" if stable == "closed" else "closed"
+        async with shades(shade_states(**{group: stable})) as h:
+            c = await _queue_scene_behind_held_cover(h, action)
+            h.ha.set_state(COVERS[group], moved, "ctx-other-actor")  # still stable, either way
+            h.ha.set_state(COVERS[other], "closing", "ctx-other-actor")  # the other group moving
+            await h.clock.advance(0)
+            await _release(h)
+            assert results(c.drain()) == [("c-one", "accepted"), ("c-scene", "accepted")]
+            assert calls(h) == [EXPECTED_CALLS[("one.set", True)], EXPECTED_CALLS[(action, None)]]
+            assert h.gateway.denials == {}
 
     run()
 
