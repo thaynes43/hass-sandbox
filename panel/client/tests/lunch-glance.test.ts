@@ -113,7 +113,8 @@ test('the Lunch card scrolls its own rows under a heading that still opens the d
   assert.match(markup, /\{:else if lunch\}\s*(?:<!--[^>]*-->\s*)?\{#key lunch\.mark\}/)
   assert.match(card, /void \[agenda, lunch, place, mode\]/)
   // A touch on rows that scroll is for scrolling. Rows that fit, the heading and the keyboard still open the detail.
-  assert.match(card, /else if \(overflow && scroller\?\.contains\(event\.target\)\) return\n\s*else if \(entries\.length > 0\) detail\.set\(\{ title: label, group \}\)/)
+  assert.match(card, /else open\(event\.target, face\)/)
+  assert.match(card, /if \(overflow && scroller\?\.contains\(target\)\) return\n\s*else if \(entries\.length > 0\) detail\.set\(\{ title: label, group \}\)/)
   // Text only, from the entries the card already holds.
   for (const text of ['{lunch.heading}', '{row.title}', '{row.text}', 'data-testid="lunch-stale"']) assert.ok(markup.includes(text), text)
   assert.doesNotMatch(card, /@html|innerHTML|fetch\(|XMLHttpRequest|WebSocket|localStorage/)
