@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import postcss from 'postcss'
+import { compile } from 'svelte/compiler'
+import { render } from 'svelte/server'
+import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
+import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { assertFactCard, factCard } from './fact-card-source.ts'
+
+// The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
+
+const NOW = new Date(2031, 0, 6, 12, 0, 0).getTime()
+const HOME = new Set(HOME_GROUP_IDS)
+const ROOM = new Set(ROOM_GROUPS.map(([id]) => id))
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+
+// The alphabet is the configuration card's own: its character codes as written, and its eight colours as a to h.
+const cardSource = read('../../../appdaemon/apps/vestaboard_apps/vestaboard_configuration/vestaboard-configuration-card.js')
+function table(name: string): [code: number, value: string][] {
+  const body = new RegExp(`const ${name} = \\{([\\s\\S]*?)\\n\\};`).exec(cardSource)?.[1] ?? ''
+  return [...body.matchAll(/(\d+): (?:"([^"]*)"|'([^']*)')/g)].map((pair) => [Number(pair[1]), pair[2] ?? pair[3]])
+}
+const CHARACTERS = table('CODE_TO_CHAR')
+const COLORS = table('COLOR_MAP')
+const LETTERS = CHARACTERS.map(([, char]) => char).join('')
+const CHIPS = 'abcdefgh'
+const ROWS = 6
+const COLUMNS = 22
+const BLANK = ' '.repeat(ROWS * COLUMNS)
+
+/** A frame of 132 cells: the text from the first cell, then blanks. */
+function cells(text = ''): string {
+  return text + BLANK.slice(text.length)
+}
+
+const FRAME = cells(`${'a'.repeat(COLUMNS)}b MADE-UP BOARD 2031! b${LETTERS}${CHIPS}`)
+
+function raw(patch: Record<string, unknown> = {}): Record<string, unknown> {
+  return { label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {}, boardFrame: FRAME, ...patch }
+}
+
+function board(patch: Record<string, unknown> = {}): Entry {
+  const parsed = parseEntry('board_001', raw(patch), HOME)
+  assert.ok(parsed)
+  return parsed
+}
+
+const PLAIN: Entry = { key: 'board_001', label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {} }
+
+test('the alphabet is the card\'s codes as written and its eight colours as a to h', () => {
+  assert.equal(CHARACTERS.length, 56)
+  assert.deepEqual(CHARACTERS[0], [0, ' '])
+  assert.deepEqual(COLORS.map(([code]) => code), [63, 64, 65, 66, 67, 68, 69, 70])
+  assert.equal(new Set(LETTERS).size, LETTERS.length)
+  // No character of the card is one of the colour letters, so a cell reads one way only.
+  for (const chip of CHIPS) assert.equal(LETTERS.includes(chip), false, chip)
+  // Each of the card's characters and colours is accepted in a cell, and no other ASCII or wider character is.
+  const allowed = new Set(LETTERS + CHIPS)
+  assert.equal(allowed.size, 64)
+  for (let code = 0; code < 256; code += 1) {
+    const char = String.fromCharCode(code)
+    assert.equal(board({ boardFrame: cells(char) }).boardFrame !== undefined, allowed.has(char), `code ${code}`)
+    assert.equal(board({ boardFrame: BLANK.slice(1) + char }).boardFrame !== undefined, allowed.has(char), `last cell, code ${code}`)
+  }
+  for (const char of ['°', '❤', '█', 'é', 'Ａ', ' ', '﻿', ' ']) {
+    assert.equal(board({ boardFrame: cells(char) }).boardFrame, undefined, char)
+  }
+})
+
+test('a frame of exactly 132 allowed cells is kept as sent on an ok board sensor', () => {
+  assert.equal(FRAME.length, 132)
+  assert.deepEqual(board(), { ...PLAIN, boardFrame: FRAME })
+  // A display that is all blank is a frame like any other.
+  assert.equal(board({ boardFrame: BLANK }).boardFrame, BLANK)
+  assert.equal(board({ boardFrame: 'h'.repeat(132) }).boardFrame, 'h'.repeat(132))
+  // The frame adds no reading and no attribute row.
+  assert.deepEqual(describe(board(), NOW), describe(PLAIN, NOW))
+  assert.deepEqual(attributeRows(board(), NOW), [])
+})
+
+test('any other frame is left out and the reading stays as it was', () => {
+  const grid = Array.from({ length: ROWS }, () => Array<number>(COLUMNS).fill(0))
+  const refused: Record<string, unknown> = {
+    missing: undefined,
+    null: null,
+    'a number': 132,
+    true: true,
+    empty: '',
+    'one cell short': BLANK.slice(1),
+    'one cell over': `${BLANK} `,
+    'two frames': BLANK + BLANK,
+    'a trailing line break': `${BLANK}\n`,
+    'a line break for a cell': cells('MADE\nUP'),
+    'rows on lines': Array(ROWS).fill(' '.repeat(COLUMNS)).join('\n'),
+    'a tab': cells('\t'),
+    'a nul': cells('\u0000'),
+    'lower case': cells('made up'),
+    'a colour past h': cells('i'),
+    markup: cells('<b>MADE UP</b>'),
+    'an entity': cells('&amp;'),
+    'a surrogate pair': cells('😀').slice(0, 132),
+    'the code grid': grid,
+    'the code grid as text': JSON.stringify(grid),
+    'a list of cells': [...BLANK],
+    'a list holding the frame': [FRAME],
+    'an object': { frame: FRAME },
+    'a text object': new String(FRAME),
+  }
+  for (const [name, boardFrame] of Object.entries(refused)) {
+    const entry = board({ boardFrame })
+    assert.deepEqual(entry, PLAIN, name)
+    assert.deepEqual(describe(entry, NOW), { title: 'Made-up board', value: 'Ok', detail: '', tone: 'on' }, name)
+  }
+})
+
+test('only a Home board sensor whose state is exactly ok carries a frame', () => {
+  for (const state of [null, 'unavailable', 'unknown', 'OK', 'Ok', 'ok ', ' ok', 'okay', 'error', 'on', '']) {
+    const other = board({ state })
+    assert.equal('boardFrame' in other, false, String(state))
+    assert.equal(other.state, state)
+  }
+  for (const kind of ['input_text', 'binary_sensor', 'media_player', 'camera', 'Sensor']) {
+    assert.equal('boardFrame' in board({ kind }), false, kind)
+  }
+  for (const group of HOME_GROUP_IDS.filter((id) => id !== 'board')) {
+    assert.equal('boardFrame' in board({ group }), false, group)
+  }
+  // A room has no board group, so the entry itself is not accepted there.
+  assert.equal(parseEntry('board_001', raw(), ROOM), null)
+  // Only the top-level field is read. Nothing inside the attributes is a frame, and none of it is kept.
+  const nested = board({ boardFrame: undefined, attributes: { boardFrame: FRAME, current_frame: '[[0]]', queue: 'made-up', library: 'made-up' } })
+  assert.deepEqual(nested, PLAIN)
+  for (const field of ['board_frame', 'frame', 'boardframe', 'BoardFrame', 'current_frame', 'characters']) {
+    assert.equal('boardFrame' in board({ boardFrame: undefined, [field]: FRAME }), false, field)
+  }
+  // Nothing else the gateway might send beside the frame is copied onto the entry.
+  assert.deepEqual(board({ current_frame: '[[0]]', queue: ['made-up'], library: { made: 'up' } }), { ...PLAIN, boardFrame: FRAME })
+})
+
+test('a frame that is no longer valid is cleared from the view, and the other readings are kept', () => {
+  const cache: EntryCache = new WeakMap()
+  const other = raw({ label: 'Made-up note', kind: 'input_text', state: 'Made-up words', boardFrame: undefined })
+  const before = readView('home', { board_001: raw(), other_002: other }, cache)
+  assert.equal(before.byGroup.board[0].boardFrame, FRAME)
+  assert.equal(before.byGroup.board.length, 2)
+  for (const next of [raw({ boardFrame: undefined }), raw({ boardFrame: '' }), raw({ state: 'error' }), raw({ state: null }), raw({ boardFrame: FRAME.slice(1) })]) {
+    const after = readView('home', { board_001: next, other_002: other }, cache)
+    assert.equal(after.byGroup.board.some((entry) => 'boardFrame' in entry), false)
+    assert.equal(after.byGroup.board[1], before.byGroup.board[1])
+    assert.equal(after.skipped, 0)
+  }
+  const changed = readView('home', { board_001: raw({ boardFrame: BLANK }), other_002: other }, cache)
+  assert.equal(changed.byGroup.board[0].boardFrame, BLANK)
+})
+
+const view = read('../src/views/BoardFrame.svelte')
+const card = read('../src/views/GroupCard.svelte')
+const app = read('../src/styles/app.css')
+
+/** The cells the shared view draws for a frame, from its own server render: no browser and nothing fetched. */
+async function drawn(frame: string): Promise<{ html: string; cells: { color: string | undefined; text: string }[] }> {
+  const { js, warnings } = compile(view, { filename: 'BoardFrame.svelte', generate: 'server' })
+  assert.deepEqual(warnings, [])
+  const code = js.code.replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
+  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Parameters<typeof render>[0] }
+  const html = render(module.default, { props: { frame } }).body.replaceAll(/<!--[^>]*-->/g, '')
+  const unescape = (text: string) => text.replaceAll('&lt;', '<').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
+  const found = [...html.matchAll(/<span(?: data-color="([a-h])")?>([^<]*)<\/span>/g)]
+  return { html, cells: found.map((cell) => ({ color: cell[1], text: unescape(cell[2]) })) }
+}
+
+test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {
+  const { html, cells: shown } = await drawn(FRAME)
+  assert.match(html, /^<span class="vb" data-testid="board-frame">(?:<span(?: data-color="[a-h]")?>[^<]*<\/span>){132}<\/span>$/)
+  assert.equal(shown.length, 132)
+  for (const [at, char] of [...FRAME].entries()) {
+    const chip = CHIPS.includes(char)
+    assert.deepEqual(shown[at], { color: chip ? char : undefined, text: chip ? '' : char }, `cell ${at}`)
+  }
+  // A blank cell holds its space, and every colour is drawn at least once.
+  assert.equal(shown.filter((cell) => cell.text === ' ').length, [...FRAME].filter((char) => char === ' ').length)
+  assert.deepEqual([...new Set(shown.flatMap((cell) => cell.color ?? []))].sort(), [...CHIPS])
+  // An all-blank display is 132 cells of one space.
+  const blank = await drawn(BLANK)
+  assert.deepEqual(blank.cells, Array(132).fill({ color: undefined, text: ' ' }))
+})
+
+test('the view is text in spans only: nothing to press, load or inject', () => {
+  assert.deepEqual(compile(view, { filename: 'BoardFrame.svelte', generate: 'client' }).warnings, [])
+  const markup = view.replace(/<script[\s\S]*?<\/script>/, '')
+  assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
+  assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console|<style/)
+  assert.ok(markup.includes('{#each frame as cell, at (at)}'))
+  assert.ok(markup.includes("<span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>"))
+  // Every allowed character sorts at or before Z, and every colour letter after it.
+  for (const char of LETTERS) assert.ok(char <= 'Z', char)
+  for (const chip of CHIPS) assert.ok(chip > 'Z', chip)
+})
+
+test('Home and the detail it opens draw the same view, and fall back to the readings without a frame', () => {
+  for (const [name, source] of [['GroupCard.svelte', card], ['FactCard.svelte', factCard]] as const) {
+    assert.deepEqual(compile(source, { filename: name, generate: 'client' }).warnings.map((warning) => warning.code), [], name)
+    assert.match(source, /^\s*import BoardFrame from '\.\/BoardFrame\.svelte'$/m, name)
+    assert.equal(source.match(/<BoardFrame\b/g)?.length, 1, name)
+  }
+  // The card keeps its heading and its one button. The grid stands in for the rows only while a frame is valid.
+  assert.ok(card.includes('const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)'))
+  assert.match(card, /<\/span>\s*\{#if board\}\s*<BoardFrame frame=\{board\} \/>\s*\{:else if timers\}/)
+  assert.equal(card.match(/<button\b/g)?.length, 1)
+  assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
+  // The same tap opens the group's detail, where the entry's card shows the grid above its usual reading.
+  assert.ok(card.includes('detail.set({ title: label, group })'))
+  assertFactCard("import FactCard from './FactCard.svelte'", /FactCard/)
+  assert.match(factCard, /<h2>\{entry\.label\}<\/h2>\s*\{#if entry\.boardFrame\}\s*<BoardFrame frame=\{entry\.boardFrame\} \/>\s*\{\/if\}\s*<p class=/)
+  assert.ok(factCard.includes('<Facts rows={attributeRows(entry, now)} />'))
+  // The grid is the same in each of the thirteen places: nothing in the card sizes it by place.
+  assert.equal(EVERYDAY_LAYOUT.slots.length, 13)
+  assert.ok(EVERYDAY_LAYOUT.slots.some((slot) => slot.id === 'board'))
+  assert.doesNotMatch(card, /board[^\n]*\b(place|room|perLine)\b/)
+})
+
+test('the grid fits the space it is given: 22 columns and 6 rows of one square cell size', () => {
+  const rules = new Map<string, Record<string, string>>()
+  postcss.parse(app).walkRules(/\.vb\b/, (rule) => {
+    const found: Record<string, string> = {}
+    rule.walkDecls((declaration) => { found[declaration.prop] = declaration.value })
+    rules.set(rule.selector, found)
+  })
+  assert.deepEqual([...rules.keys()], ['.vb', '.group > .vb', '.vb > span', ...[...CHIPS].map((chip) => `.vb > [data-color='${chip}']`)])
+  assert.equal(rules.get('.vb')?.['grid-template-columns'], 'repeat(22, auto)')
+  assert.equal(rules.get('.vb')?.['container-type'], 'inline-size')
+  // On Home the grid takes the rows' space under the heading and is measured both ways.
+  assert.deepEqual(rules.get('.group > .vb'), { flex: '1', 'min-height': '0', 'container-type': 'size' })
+  const cell = rules.get('.vb > span')
+  assert.equal(cell?.['--cell'], 'min(100cqw / 22, 100cqh / 6)')
+  assert.equal(cell?.width, cell?.height)
+  assert.equal(cell?.width, 'calc(var(--cell) - 1px)')
+  assert.equal(rules.get('.vb')?.gap, '1px')
+  // The colours are the card's own, in its order.
+  assert.deepEqual([...CHIPS].map((chip) => rules.get(`.vb > [data-color='${chip}']`)), COLORS.map(([, background]) => ({ background })))
+  for (const found of rules.values()) {
+    assert.doesNotMatch(Object.values(found).join(' '), /url\(|image|transition|animation|blur/)
+  }
+})
