@@ -41,6 +41,7 @@ def main():
                     "measured": (1, {"mode": "heat", "current": 68.5, "target": 70}),
                     "reset": (1, {"mode": "heat", "current": 68.4, "target": 70}),
                     "wider": (2, {"mode": "auto", "current": 71, "low": 65, "high": 77}),
+                    "single": (2, {"mode": "heat", "current": 71, "target": 70}),
                     "normal": (2, {"mode": "auto", "current": 71, "low": 65, "high": 75}),
                     "other": (1, {"mode": "heat", "current": 67, "target": 71}),
                     "heat": (1, {"mode": "heat", "current": 68, "target": 71}),

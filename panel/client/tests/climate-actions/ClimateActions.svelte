@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldPress } from '../held-press.ts'
   import {
     BLANK_VIEW, MODES, MODE_LABELS, SETPOINTS, ZONES, createClimateActions, formatDegrees, setpointOf,
     type ClimateActions, type ClimateSession, type ZoneView, type ZonesView,
@@ -25,6 +26,7 @@
 
 {#snippet control(zone: ZoneView, id: string, text: string, name: string | undefined, pressed: boolean | undefined)}
   <button
+    use:heldPress
     type="button"
     data-testid={id}
     aria-label={name}

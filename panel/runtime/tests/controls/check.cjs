@@ -421,6 +421,16 @@ async function exerciseClimate(page, state, exchange) {
   await hold('2-low-up', 'wider')
   await displayed('2-high', 77)
   assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  // Changing mode can put the single target underneath a held range button.
+  await hold('2-high-up', 'single')
+  await displayed('2-target', 70)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await button('1-up').focus()
+  await page.keyboard.down('Space')
+  await exchange('raised')
+  await page.keyboard.up('Space')
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await exchange('reset')
   // Other zones and a fresh measurement leave this gesture intact.
   await hold('1-up', 'measured', 'normal')
   await phase(1, 'pending')
