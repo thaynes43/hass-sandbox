@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Facts from './Facts.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { toWireMetrics } from '../core/telemetry.ts'
   import { themeLabel } from '../core/theme.ts'
@@ -50,12 +51,7 @@
 <section class="grid scroll" data-view={slotId} data-testid="panel-diagnostics" aria-label="Diagnostics">
   <div class="card stack" style:grid-column="span 8">
     <h1>Diagnostics</h1>
-    <dl class="facts">
-      {#each rows as [name, value] (name)}
-        <dt class="muted">{name}</dt>
-        <dd>{value}</dd>
-      {/each}
-    </dl>
+    <Facts rows={rows} />
   </div>
   <div class="stack" style:grid-column="span 4">
     <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={featureLoader('diagnostics.fault-drill')} />

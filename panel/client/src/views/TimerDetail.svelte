@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Facts from './Facts.svelte'
   import { timerBoard } from '../core/timer-view.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
 
@@ -48,12 +49,7 @@
         {#if reading.detail}
           <p class="muted">{reading.detail}</p>
         {/if}
-        <dl class="facts">
-          {#each attributeRows(entry, now) as [name, value] (name)}
-            <dt class="muted">{name}</dt>
-            <dd>{value}</dd>
-          {/each}
-        </dl>
+        <Facts rows={attributeRows(entry, now)} />
       </article>
     {:else}
       {#if board.slots.length === 0}

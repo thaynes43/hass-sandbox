@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Facts from './Facts.svelte'
   import { accessView } from '../core/access-view.ts'
   import type { Entry } from '../core/view-model.ts'
 
@@ -28,12 +29,7 @@
       {#each tile.lines as line (line)}
         <p class:muted={!tile.flag}>{line}</p>
       {/each}
-      <dl class="facts">
-        {#each tile.rows as [name, value] (name)}
-          <dt class:muted={!tile.flag}>{name}</dt>
-          <dd>{value}</dd>
-        {/each}
-      </dl>
+      <Facts rows={tile.rows} muted={!tile.flag} />
     </article>
   {:else}
     <p class="card muted">This is no longer reported.</p>
