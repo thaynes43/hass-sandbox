@@ -454,6 +454,21 @@ async function exerciseVolume(page, state, exchange) {
     assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
   }
   await shown('kitchen', 35, 'ready')
+  // A held step cannot become a command for another speaker or a different starting level.
+  async function holdThen(change) {
+    await volume('up').hover()
+    await page.mouse.down()
+    await change()
+    await page.mouse.up()
+    assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  }
+  await holdThen(() => page.getByTestId('select-den').evaluate(el => el.click()))
+  await shown('den', 45, 'ready')
+  await select('kitchen')
+  await holdThen(() => exchange('external'))
+  await shown('kitchen', 45, 'ready')
+  await exchange('restore')
+  await shown('kitchen', 35, 'ready')
   await step('up')
   await shown('kitchen', 35, 'pending')
   await select('den')

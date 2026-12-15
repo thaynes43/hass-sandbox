@@ -24,6 +24,8 @@ def main():
                 frames.append({"type": "result", "requestId": request, "status": "error"})
             elif isinstance(step, str):
                 speaker, value, cause = {
+                    "external": ("kitchen", 45, None),
+                    "restore": ("kitchen", 35, None),
                     "other": ("den", 40, "kitchen"),
                     "quieter": ("den", 35, "den"),
                     "louder": ("kitchen", 40, "kitchen"),
@@ -53,7 +55,7 @@ def main():
             else:
                 speaker, level = next(script)
                 assert step["type"] == "command" and step["epoch"] == 1
-                assert step["actionId"] == f"{speaker}.volume" and step["args"] == {"level": level}
+                assert step["actionId"] == f"{speaker}.volume" and step["args"] == {"from": model[speaker]["volume"], "level": level}
                 request = step["requestId"]
                 assert speaker not in pending
                 assert relay.request(step["actionId"], step["args"], request) == "accepted"

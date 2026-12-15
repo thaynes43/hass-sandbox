@@ -40,17 +40,19 @@
       {SPEAKER_LABELS[speaker]}
     </button>
   {/each}
-  <button
-    type="button"
-    class="playback"
-    data-testid="playback"
-    data-status={view.status}
-    aria-busy={view.status === 'pending' ? true : undefined}
-    disabled={!view.canPress}
-    onclick={() => transport?.press()}
-  >
-    {view.action}
-  </button>
+  {#key view.selected + view.action}
+    <button
+      type="button"
+      class="playback"
+      data-testid="playback"
+      data-status={view.status}
+      aria-busy={view.status === 'pending' ? true : undefined}
+      disabled={!view.canPress}
+      onclick={() => transport?.press()}
+    >
+      {view.action}
+    </button>
+  {/key}
   <p
     class="status"
     data-testid="playback-status"
@@ -64,18 +66,22 @@
   </p>
   {#if view.volume}
     {@const volume = view.volume}
+    <!-- A held button belongs to the speaker and level where the gesture began. -->
+    {@const identity = view.selected + ':' + volume.level}
     <div class="level" data-testid="volume">
-      <button
-        type="button"
-        class="step"
-        data-testid="volume-down"
-        data-status={volume.status}
-        aria-label="Volume down"
-        disabled={volume.down === null}
-        onclick={() => transport?.step(-1)}
-      >
-        &minus;
-      </button>
+      {#key identity}
+        <button
+          type="button"
+          class="step"
+          data-testid="volume-down"
+          data-status={volume.status}
+          aria-label="Volume down"
+          disabled={volume.down === null}
+          onclick={() => transport?.step(-1)}
+        >
+          &minus;
+        </button>
+      {/key}
       <p
         class="status"
         data-testid="volume-status"
@@ -86,17 +92,19 @@
         <span class="value ell" data-testid="volume-value">{volume.value}</span>
         <span class="note ell">{volume.note}</span>
       </p>
-      <button
-        type="button"
-        class="step"
-        data-testid="volume-up"
-        data-status={volume.status}
-        aria-label="Volume up"
-        disabled={volume.up === null}
-        onclick={() => transport?.step(1)}
-      >
-        +
-      </button>
+      {#key identity}
+        <button
+          type="button"
+          class="step"
+          data-testid="volume-up"
+          data-status={volume.status}
+          aria-label="Volume up"
+          disabled={volume.up === null}
+          onclick={() => transport?.step(1)}
+        >
+          +
+        </button>
+      {/key}
     </div>
   {/if}
 </section>

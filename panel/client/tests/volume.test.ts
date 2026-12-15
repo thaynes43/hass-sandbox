@@ -64,7 +64,7 @@ test('a step sends one level to the selected speaker, and only the model changes
   assert.deepEqual(net.last.sent, sent)
 
   assert.equal(transport.step(1), true)
-  assert.deepEqual(commands(), [{ type: 'command', requestId: 'r3', epoch: 1, actionId: 'den.volume', args: { level: 65 } }])
+  assert.deepEqual(commands(), [{ type: 'command', requestId: 'r3', epoch: 1, actionId: 'den.volume', args: { from: 60, level: 65 } }])
   // Pending at once and both steps off. The level shown is still the reported one, with no optimistic overlay.
   assert.deepEqual(vol(), ['den', 'pending', '60%', 'Raising', null, null])
   assert.equal(view().volume?.level, 60)
@@ -84,7 +84,7 @@ test('a step sends one level to the selected speaker, and only the model changes
 
   // A step down asks for five less than the level reported now.
   assert.equal(transport.step(-1), true)
-  assert.deepEqual(commands()[1], { type: 'command', requestId: 'r4', epoch: 1, actionId: 'den.volume', args: { level: 60 } })
+  assert.deepEqual(commands()[1], { type: 'command', requestId: 'r4', epoch: 1, actionId: 'den.volume', args: { from: 65, level: 60 } })
   assert.deepEqual(vol(), ['den', 'pending', '65%', 'Lowering', null, null])
   result('r4', 'confirmed')
 
@@ -100,7 +100,7 @@ test('a step is kept within 0 to 100 and never asks for the level already report
   const { transport, vol, commands, diff, result } = rig({ kitchen: { state: 'playing', volume: 98 }, den: { state: 'idle', volume: 3 } })
   assert.deepEqual(vol(), ['kitchen', 'ready', '98%', '', 100, 93])
   assert.equal(transport.step(1), true)
-  assert.deepEqual(commands()[0].args, { level: 100 })
+  assert.deepEqual(commands()[0].args, { from: 98, level: 100 })
   result('r3', 'confirmed')
   diff(1, { kitchen: { state: 'playing', volume: 100 } })
   // At the top a step up is off and sends nothing. A step down still works.
@@ -111,7 +111,7 @@ test('a step is kept within 0 to 100 and never asks for the level already report
   transport.select('den')
   assert.deepEqual(vol(), ['den', 'ready', '3%', '', 8, 0])
   assert.equal(transport.step(-1), true)
-  assert.deepEqual(commands()[1], { type: 'command', requestId: 'r4', epoch: 1, actionId: 'den.volume', args: { level: 0 } })
+  assert.deepEqual(commands()[1], { type: 'command', requestId: 'r4', epoch: 1, actionId: 'den.volume', args: { from: 3, level: 0 } })
   result('r4', 'confirmed')
   diff(2, { den: { state: 'idle', volume: 0 } })
   // At the bottom a step down is off and sends nothing. Zero is a real level, and a step up leaves it.
@@ -119,7 +119,7 @@ test('a step is kept within 0 to 100 and never asks for the level already report
   assert.equal(transport.step(-1), false)
   assert.equal(commands().length, 2)
   assert.equal(transport.step(1), true)
-  assert.deepEqual(commands()[2].args, { level: 5 })
+  assert.deepEqual(commands()[2].args, { from: 0, level: 5 })
   for (const frame of commands()) assert.deepEqual(Object.keys(frame.args as Model), ['level'])
 })
 
@@ -201,7 +201,7 @@ test('volume and playback are granted apart, each by an exact entry for the exac
   assert.equal(only.transport.press(), false)
   assert.deepEqual(only.vol(), ['kitchen', 'ready', '35%', '', 40, 30])
   assert.equal(only.transport.step(1), true)
-  assert.deepEqual(only.commands().map((frame) => [frame.actionId, frame.args]), [['kitchen.volume', { level: 40 }]])
+  assert.deepEqual(only.commands().map((frame) => [frame.actionId, frame.args]), [['kitchen.volume', { from: 35, level: 40 }]])
   // The other speaker has no volume grant: it shows its level, takes no step, and the kitchen's command does not move to it.
   only.transport.select('den')
   assert.deepEqual(only.vol(), ['den', 'denied', '60%', 'Not enabled here', null, null])
@@ -253,7 +253,7 @@ test('a rejection, an error and a timeout each end as a volume fault, show the r
     assert.equal(transport.step(-1), true)
     assert.deepEqual(vol(), ['kitchen', 'pending', '35%', 'Lowering', null, null], ending)
     assert.equal(view().volume?.reason, null)
-    assert.deepEqual(commands()[1].args, { level: 30 })
+    assert.deepEqual(commands()[1].args, { from: 35, level: 30 })
   }
 })
 
@@ -265,7 +265,7 @@ test('a volume command in flight stays with its speaker and its action when the 
   assert.deepEqual(play(), ['ready', 'Paused', true])
   assert.equal(transport.press(), true)
   assert.deepEqual(commands().map((frame) => [frame.actionId, frame.args]), [
-    ['kitchen.volume', { level: 40 }],
+    ['kitchen.volume', { from: 35, level: 40 }],
     ['kitchen.playback', { playing: true }],
   ])
 
@@ -274,7 +274,7 @@ test('a volume command in flight stays with its speaker and its action when the 
   assert.deepEqual(vol(), ['den', 'ready', '60%', '', 65, 55])
   assert.equal(commands().length, 2)
   assert.equal(transport.step(-1), true)
-  assert.deepEqual(commands()[2], { type: 'command', requestId: 'r5', epoch: 1, actionId: 'den.volume', args: { level: 55 } })
+  assert.deepEqual(commands()[2], { type: 'command', requestId: 'r5', epoch: 1, actionId: 'den.volume', args: { from: 60, level: 55 } })
 
   // The kitchen's volume rejection and playback error land while the den is selected: neither shows on the den.
   result('r3', 'rejected')
@@ -332,6 +332,13 @@ test('a gesture that names what it saw is taken only while that speaker and leve
   assert.equal(commands().length, 0)
   // A gesture that still matches is taken once.
   assert.equal(transport.step(1, { speaker: 'kitchen', level: 50 }), true)
-  assert.deepEqual(commands().map((frame) => [frame.actionId, frame.args]), [['kitchen.volume', { level: 55 }]])
+  assert.deepEqual(commands().map((frame) => [frame.actionId, frame.args]), [['kitchen.volume', { from: 50, level: 55 }]])
   assert.deepEqual(vol(), ['kitchen', 'pending', '50%', 'Raising', null, null])
+})
+
+test('volume requires the same two-field reading as the relay', () => {
+  const { transport, commands, vol } = rig({ kitchen: { state: 'playing', volume: 40, muted: false } })
+  assert.equal(transport.step(1), false)
+  assert.equal(commands().length, 0)
+  assert.equal(vol()[1], 'missing')
 })

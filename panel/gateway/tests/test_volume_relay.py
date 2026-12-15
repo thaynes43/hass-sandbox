@@ -73,7 +73,7 @@ def test_allowed_levels_clip_and_differ(volume: int, levels: set[int]) -> None:
 )
 def test_exact_call(speaker: str, state: str, volume: int, level: int) -> None:
     relay, send = make(at(volume, state), speaker)
-    assert relay.request(f"{speaker}.volume", {"level": level}, "c1") == "accepted"
+    assert relay.request(f"{speaker}.volume", {"from": volume, "level": level}, "c1") == "accepted"
     assert send.calls == [
         {
             "entity_id": ENTITIES[speaker],
@@ -87,26 +87,30 @@ def test_exact_call(speaker: str, state: str, volume: int, level: int) -> None:
 @pytest.mark.parametrize(
     ("reading", "action", "args"),
     [
-        (PLAYING, "kitchen.volume", {"level": 40}),  # no change
-        (PLAYING, "kitchen.volume", {"level": 50}),  # stale or double step
-        (PLAYING, "kitchen.volume", {"level": 41}),
-        (PLAYING, "kitchen.volume", {"level": 45.0}),
-        (PLAYING, "kitchen.volume", {"level": "45"}),
-        (PLAYING, "kitchen.volume", {"level": True}),
-        (at(1), "kitchen.volume", {"level": True}),  # True == 1 is still a bool
-        (PLAYING, "kitchen.volume", {"level": 45, "extra": 1}),
+        (PLAYING, "kitchen.volume", {"from": 40, "level": 40}),  # no change
+        (PLAYING, "kitchen.volume", {"from": 40, "level": 50}),  # stale or double step
+        (PLAYING, "kitchen.volume", {"from": 40, "level": 41}),
+        (PLAYING, "kitchen.volume", {"from": 40, "level": 45.0}),
+        (PLAYING, "kitchen.volume", {"from": 40, "level": "45"}),
+        (PLAYING, "kitchen.volume", {"from": 40, "level": True}),
+        (at(1), "kitchen.volume", {"from": 1, "level": True}),  # True == 1 is still a bool
+        (PLAYING, "kitchen.volume", {"from": 40, "level": 45, "extra": 1}),
         (PLAYING, "kitchen.volume", {"volume": 45}),
+        (PLAYING, "kitchen.volume", {"level": 45}),
+        (PLAYING, "kitchen.volume", {"from": 40.0, "level": 45}),
+        (at(0), "kitchen.volume", {"from": False, "level": 5}),
+        (at(45), "kitchen.volume", {"from": 35, "level": 40}),  # stale up would now turn down
         (PLAYING, "kitchen.volume", {}),
         (PLAYING, "kitchen.volume", None),
         (PLAYING, "kitchen.volume", [45]),
-        (at(100), "kitchen.volume", {"level": 105}),
-        (at(0), "kitchen.volume", {"level": -5}),
-        (at(98), "kitchen.volume", {"level": 103}),
-        (at(40, "buffering"), "kitchen.volume", {"level": 45}),
-        (PLAYING, "den.volume", {"level": 45}),  # den never observed
-        (PLAYING, "attic.volume", {"level": 45}),
-        (PLAYING, "kitchen.mute", {"level": 45}),
-        (PLAYING, "", {"level": 45}),
+        (at(100), "kitchen.volume", {"from": 100, "level": 105}),
+        (at(0), "kitchen.volume", {"from": 0, "level": -5}),
+        (at(98), "kitchen.volume", {"from": 98, "level": 103}),
+        (at(40, "buffering"), "kitchen.volume", {"from": 40, "level": 45}),
+        (PLAYING, "den.volume", {"from": 40, "level": 45}),  # den never observed
+        (PLAYING, "attic.volume", {"from": 40, "level": 45}),
+        (PLAYING, "kitchen.mute", {"from": 40, "level": 45}),
+        (PLAYING, "", {"from": 40, "level": 45}),
     ],
 )
 def test_rejected_requests_send_nothing(
@@ -118,55 +122,55 @@ def test_rejected_requests_send_nothing(
     assert relay.pending("kitchen") is None
     # The context was not consumed by a rejection.
     relay.observe("kitchen", dict(PLAYING))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
 
 
 @pytest.mark.parametrize("action", [1, None, ("kitchen", "volume")])
 def test_non_string_action_id_is_rejected(action: object) -> None:
     relay, send = make()
-    assert relay.request(action, {"level": 45}, "c1") == "rejected"  # type: ignore[arg-type]
+    assert relay.request(action, {"from": 40, "level": 45}, "c1") == "rejected"  # type: ignore[arg-type]
     assert send.calls == []
 
 
 @pytest.mark.parametrize("context", ["", None, 7, "has space", "x" * 65, "ü", "a/b"])
 def test_bad_context_is_rejected(context: object) -> None:
     relay, send = make()
-    assert relay.request("kitchen.volume", {"level": 45}, context) == "rejected"  # type: ignore[arg-type]
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, context) == "rejected"  # type: ignore[arg-type]
     assert send.calls == []
 
 
 def test_context_cannot_be_reused_on_any_speaker() -> None:
     relay, send = make()
     relay.observe("den", dict(PLAYING))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
-    assert relay.request("den.volume", {"level": 45}, "c1") == "rejected"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
+    assert relay.request("den.volume", {"from": 40, "level": 45}, "c1") == "rejected"
     assert relay.observe("kitchen", at(45), "c1") == "confirmed"
-    assert relay.request("kitchen.volume", {"level": 50}, "c1") == "rejected"
+    assert relay.request("kitchen.volume", {"from": 45, "level": 50}, "c1") == "rejected"
     assert len(send.calls) == 1
 
 
 def test_second_request_while_pending_is_rejected_other_speaker_proceeds() -> None:
     relay, send = make()
     relay.observe("den", at(20, "paused"))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
-    assert relay.request("kitchen.volume", {"level": 35}, "c2") == "rejected"
-    assert relay.request("den.volume", {"level": 15}, "c3") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 35}, "c2") == "rejected"
+    assert relay.request("den.volume", {"from": 20, "level": 15}, "c3") == "accepted"
     assert [c["entity_id"] for c in send.calls] == [ENTITIES["kitchen"], ENTITIES["den"]]
 
 
 def test_confirm_moves_baseline_and_old_step_goes_stale() -> None:
     relay, _ = make()
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert relay.observe("kitchen", at(45, "paused"), "c1") == "confirmed"
     assert relay.pending("kitchen") is None
-    assert relay.request("kitchen.volume", {"level": 35}, "c2") == "rejected"  # stale
-    assert relay.request("kitchen.volume", {"level": 50}, "c2") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 35}, "c2") == "rejected"  # stale
+    assert relay.request("kitchen.volume", {"from": 45, "level": 50}, "c2") == "accepted"
 
 
 @pytest.mark.parametrize("result", [PLAYING, at(50), at(44), at(46, "idle")])
 def test_wrong_volume_with_context_is_error(result: dict[str, object]) -> None:
     relay, _ = make()
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert relay.observe("kitchen", dict(result), "c1") == "error"
     assert relay.pending("kitchen") is None
 
@@ -174,7 +178,7 @@ def test_wrong_volume_with_context_is_error(result: dict[str, object]) -> None:
 def test_unrelated_context_speaker_or_buffering_neither_confirms_nor_fails() -> None:
     relay, send = make()
     relay.observe("den", dict(PLAYING))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert relay.observe("kitchen", at(45)) is None  # no context
     assert relay.observe("kitchen", at(45), "other") is None
     assert relay.observe("kitchen", at(10), "other") is None
@@ -190,9 +194,9 @@ def test_unrelated_context_speaker_or_buffering_neither_confirms_nor_fails() -> 
 def test_buffering_blocks_requests_until_settled() -> None:
     relay, send = make()
     relay.observe("kitchen", at(40, "buffering"))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "rejected"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "rejected"
     relay.observe("kitchen", at(40, "idle"))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert len(send.calls) == 1
 
 
@@ -221,18 +225,18 @@ def test_buffering_blocks_requests_until_settled() -> None:
 def test_invalid_reading_blocks_requests_and_fails_pending(reading: object) -> None:
     assert parse_reading(reading) is None
     relay, send = make()
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert relay.observe("kitchen", reading, "other") == "error"
     assert relay.pending("kitchen") is None
-    assert relay.request("kitchen.volume", {"level": 45}, "c2") == "rejected"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c2") == "rejected"
     assert relay.observe("kitchen", dict(PLAYING)) is None
-    assert relay.request("kitchen.volume", {"level": 45}, "c2") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c2") == "accepted"
     assert len(send.calls) == 2
 
 
 def test_expire_needs_matching_speaker_and_context() -> None:
     relay, _ = make()
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert relay.expire("den", "c1") is None
     assert relay.expire("kitchen", "c2") is None
     assert relay.expire("kitchen", "") is None
@@ -248,11 +252,11 @@ def test_expire_needs_matching_speaker_and_context() -> None:
 def test_send_failure_is_error_and_spends_context(failure: Exception) -> None:
     relay, send = make()
     send.fail = failure
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "error"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "error"
     assert relay.pending("kitchen") is None
     send.fail = None
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "rejected"
-    assert relay.request("kitchen.volume", {"level": 45}, "c2") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "rejected"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c2") == "accepted"
 
 
 @pytest.mark.parametrize("late_error", [False, True])
@@ -267,7 +271,7 @@ def test_reentrant_observation_can_confirm_before_accepted(late_error: bool) -> 
 
     relay = VolumeRelay(send)
     relay.observe("kitchen", dict(PLAYING))
-    assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
+    assert relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1") == "accepted"
     assert outcomes == ["confirmed"]
     assert relay.pending("kitchen") is None
 
@@ -275,8 +279,8 @@ def test_reentrant_observation_can_confirm_before_accepted(late_error: bool) -> 
 def test_each_call_is_a_fresh_dict() -> None:
     relay, send = make()
     relay.observe("den", dict(PLAYING))
-    relay.request("kitchen.volume", {"level": 45}, "c1")
-    relay.request("den.volume", {"level": 45}, "c2")
+    relay.request("kitchen.volume", {"from": 40, "level": 45}, "c1")
+    relay.request("den.volume", {"from": 40, "level": 45}, "c2")
     assert send.calls[0] is not send.calls[1]
     assert send.calls[0]["data"] is not send.calls[1]["data"]
     assert send.calls[0]["data"] == send.calls[1]["data"] == {"volume_level": 0.45}

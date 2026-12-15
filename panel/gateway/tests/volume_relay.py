@@ -26,7 +26,8 @@ whose last reading is invalid, missing or ``buffering`` accepts no command until
 settled (``playing``/``paused``/``idle``) valid reading arrives.
 
 Action ids are ``kitchen.volume`` and ``den.volume`` with args exactly
-``{"level": n}``, where ``n`` is the last observed volume plus or minus 5, clipped
+``{"from": baseline, "level": n}``, where the baseline must match the latest reading.
+The requested level is that reading plus or minus 5, clipped
 to 0..100, and different from it (so at 100 only 95 is allowed, at 98 only 100 and
 93). ``context`` must be a fresh 1..64 character ``[A-Za-z0-9_.:-]`` token: a
 context this relay has ever accepted (or failed to send) is rejected. A request is
@@ -154,7 +155,9 @@ class VolumeRelay:
         seen = self._seen.get(speaker)
         if seen is None or not seen.settled or speaker in self._pending:
             return "rejected"
-        if not isinstance(args, dict) or set(args) != {"level"}:
+        if not isinstance(args, dict) or set(args) != {"from", "level"}:
+            return "rejected"
+        if not _valid_volume(args["from"]) or args["from"] != seen.volume:
             return "rejected"
         level = args["level"]
         if not _valid_volume(level) or level not in allowed_levels(seen.volume):

@@ -18,7 +18,7 @@ export type PlaybackState = keyof typeof PLAYBACK_LABELS
 /** The playback action of a speaker. Its only argument is `{ playing: boolean }`. */
 export const actionOf = (speaker: Speaker): string => `${speaker}.playback`
 
-/** The volume action of a speaker (OP1225), granted apart from playback. Its only argument is `{ level: integer }`. */
+/** The volume action of a speaker (OP1225), granted apart from playback. It carries the observed level and the requested step. */
 export const volumeActionOf = (speaker: Speaker): string => `${speaker}.volume`
 
 /** One step moves the reported level by this much, kept within 0 to 100. */
@@ -88,7 +88,7 @@ export interface Transport {
   /** Sends at most one command, to the speaker selected now. True only when the session took it. */
   press(): boolean
   /**
-   * Sends at most one volume command, `{ level }`, to the speaker selected now:
+   * Sends at most one volume command, `{ from, level }`, to the speaker selected now:
    * the reported level moved one step and kept within 0 to 100. True only when
    * the session took it. Nothing is sent for a level already reported, or when
    * `seen` is given and is no longer the speaker and level shown.
@@ -145,7 +145,7 @@ export function readSpeaker(state: SessionState, speaker: Speaker): PlaybackStat
 /** The level the authoritative model reports for a speaker: an integer from 0 to 100, or null. Nothing else is read as a level. */
 export function readVolume(state: SessionState, speaker: Speaker): number | null {
   const entry = entryOf(state, speaker)
-  if (entry === null || !Object.hasOwn(entry, 'volume')) return null
+  if (entry === null || Object.keys(entry).length !== 2 || !Object.hasOwn(entry, 'volume')) return null
   const value = entry.volume
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100 ? value : null
 }
@@ -288,11 +288,11 @@ export function createTransport(session: TransportSession, capabilities: readonl
       const volume = view.volume
       if (unsubscribe === null || volume === null || (direction !== 1 && direction !== -1)) return false
       const level = direction === 1 ? volume.up : volume.down
-      if (level === null) return false
+      if (level === null || volume.level === null) return false
       const speaker = view.selected
       if (seen !== undefined && (seen.speaker !== speaker || seen.level !== volume.level)) return false
       levels[speaker] = { ...levels[speaker], inFlight: true, target: direction, fault: null }
-      const requestId = session.command(volumeActionOf(speaker), { level })
+      const requestId = session.command(volumeActionOf(speaker), { from: volume.level, level })
       if (requestId === null) levels[speaker] = { ...levels[speaker], inFlight: false, target: null }
       publish()
       return requestId !== null
