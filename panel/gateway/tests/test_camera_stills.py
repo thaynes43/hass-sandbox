@@ -331,8 +331,7 @@ async def test_late_render_after_remove_and_readd_is_discarded_and_holds_the_slo
     stills, loader, clock = make(render=gated)
     stills.set_scope(["cam_front", "cam_back"])
     old = asyncio.create_task(stills.get("cam_front"))
-    while not started.is_set():
-        await asyncio.sleep(0.005)
+    assert await asyncio.to_thread(started.wait, 5)
     stills.set_scope(["cam_back"])
     stills.set_scope(["cam_front", "cam_back"])  # re-added while the old render runs
     assert await reason(old) == "not_in_scope"
@@ -376,3 +375,29 @@ async def test_close_ends_attempts_and_refuses_further_use() -> None:
     with pytest.raises(StillError):
         stills.set_scope(["cam_front"])
     await stills.close()  # idempotent
+
+
+@async_test
+async def test_waiting_for_another_camera_does_not_consume_the_refresh_window() -> None:
+    loader = Loader()
+    loader.gate = asyncio.Event()
+    stills, _, clock = make(loader)
+    try:
+        stills.set_scope(["cam_front", "cam_back"])
+        front = asyncio.create_task(stills.get("cam_front"))
+        back = asyncio.create_task(stills.get("cam_back"))
+        await tick()
+        assert loader.calls == [FRONT]
+        clock.now += 7
+        loader.fail = RuntimeError("offline")
+        loader.gate.set()
+        assert await reason(front) == await reason(back) == "unavailable"
+        assert loader.calls == [FRONT, BACK]
+        loader.fail = None
+        clock.now += 4
+        assert await reason(stills.get("cam_back")) == "throttled"
+        assert loader.calls == [FRONT, BACK]
+        clock.now += 1
+        assert is_jpeg(await stills.get("cam_back"))
+    finally:
+        await stills.close()

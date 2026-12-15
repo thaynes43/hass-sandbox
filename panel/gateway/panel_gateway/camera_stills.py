@@ -210,7 +210,6 @@ class CameraStills:
                 raise StillError("throttled")
             if len(self._inflight) + len(self._revoked) >= self._max_pending:
                 raise StillError("busy")
-            self._last_attempt[key] = now
             self._frames.pop(key, None)  # once a new attempt starts, the old frame is gone
             task = asyncio.create_task(self._attempt(key, self._cameras[key], epoch))
             self._inflight[key] = task
@@ -259,6 +258,9 @@ class CameraStills:
         try:
             if not self._current(key, epoch):
                 raise StillError("not_in_scope")
+            # Time in the shared queue must not consume the five-second
+            # refresh window. Only a read that actually starts counts.
+            self._last_attempt[key] = self._clock()
             try:
                 source = await asyncio.wait_for(self._loader(entity_id), self._timeout)
             except asyncio.CancelledError:
