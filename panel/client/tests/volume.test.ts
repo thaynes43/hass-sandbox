@@ -340,5 +340,5 @@ test('volume requires the same two-field reading as the relay', () => {
   const { transport, commands, vol } = rig({ kitchen: { state: 'playing', volume: 40, muted: false } })
   assert.equal(transport.step(1), false)
   assert.equal(commands().length, 0)
-  assert.equal(vol()[1], 'missing')
+  assert.equal(vol()?.[1], 'missing')
 })
