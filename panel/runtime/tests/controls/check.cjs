@@ -406,14 +406,9 @@ async function exerciseClimate(page, state, exchange) {
   await displayed('1-current', 68.4)
   // Hold the original button while another user changes this zone. A release
   // must never reinterpret the gesture against the replacement setpoint.
-  const cdp = await page.context().newCDPSession(page)
-  async function hold(id, ...events) {
-    const { x, y, width, height } = await button(id).boundingBox()
-    const point = { x: x + width / 2, y: y + height / 2 }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  const hold = (id, ...events) => holdTouch(page, button(id), async () => {
     for (const event of events) assert.deepEqual(await exchange(event), { calls, results: [] })
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  }
+  })
   await hold('1-up', 'raised')
   await displayed('1-target', 72)
   assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
@@ -428,7 +423,6 @@ async function exerciseClimate(page, state, exchange) {
   assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   // Other zones and a fresh measurement leave this gesture intact.
   await hold('1-up', 'measured', 'normal')
-  await cdp.detach()
   await phase(1, 'pending')
   await displayed('1-current', 68.5)
   assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
