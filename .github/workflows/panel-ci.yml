@@ -117,6 +117,13 @@ jobs:
       - run: uv run --locked ruff check .
       - run: uv run --locked mypy panel_gateway tests
       - run: uv run --locked pytest
+      - name: Verify the countdown candidate in isolation
+        working-directory: .
+        run: |
+          set -euo pipefail
+          nice -n 19 panel/gateway/.venv/bin/ruff check panel/features/countdown
+          nice -n 19 panel/gateway/.venv/bin/mypy --strict --explicit-package-bases panel/features/countdown/server/source.py
+          nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features/countdown -p test_source.py
       - name: Validate the connected runtime and view compiler
         working-directory: .
         env:
