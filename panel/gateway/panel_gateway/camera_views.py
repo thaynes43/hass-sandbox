@@ -94,7 +94,7 @@ class CameraViews:
     def __init__(self, gateway: Gateway, stills: CameraStills, *, profile_id: str = PROFILE_ID) -> None:
         policy = gateway.config.policy
         cameras = home_cameras(policy, profile_id)
-        if frozenset(cameras) != stills.cameras:
+        if not stills.matches(policy, profile_id):
             raise ValueError("the broker must be built from the gateway policy and profile")
         self._gw = gateway
         self._stills = stills

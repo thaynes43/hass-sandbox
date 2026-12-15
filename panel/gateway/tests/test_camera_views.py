@@ -355,3 +355,12 @@ def test_broker_must_match_the_gateway_policy() -> None:
     mismatched = CameraStills(other, Loader(), StillCache())
     with pytest.raises(ValueError):
         CameraViews(r.gateway, mismatched)
+
+
+def test_same_camera_keys_cannot_alias_a_different_entity() -> None:
+    r = Rig()
+    other = binding()
+    other["views"]["home"][0]["entity"] = "camera.synthetic_alternate"
+    mismatched = CameraStills(load_policy(other), Loader(), StillCache())
+    with pytest.raises(ValueError):
+        CameraViews(r.gateway, mismatched)
