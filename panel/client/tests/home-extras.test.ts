@@ -28,3 +28,18 @@ test('bad optional lists fall back to the original reading', () => {
     assert.deepEqual(read('notifications', 'sensor', { notices }), read('notifications', 'sensor', {}))
   }
 })
+
+test('the pause flag is read only as a true boolean beside a valid notification list', () => {
+  const paused = read('notifications', 'sensor', { notices: [note], notificationPaused: true })
+  assert.equal(paused?.notificationPaused, true)
+  assert.deepEqual(paused?.notices, [note])
+  for (const flag of [false, 'true', 1, null, {}, [true]]) {
+    assert.deepEqual(read('notifications', 'sensor', { notices: [note], notificationPaused: flag }), read('notifications', 'sensor', { notices: [note] }))
+  }
+  // Without a valid list the flag is dropped, and no other reading takes it.
+  for (const extra of [{}, { notices: [] }, { notices: [note, note] }, { notices: [note], state: null }]) {
+    assert.equal(read('notifications', 'sensor', { ...extra, notificationPaused: true })?.notificationPaused, undefined)
+  }
+  assert.equal(read('notifications', 'binary_sensor', { notices: [note], notificationPaused: true })?.notificationPaused, undefined)
+  assert.equal(read('weather', 'sensor', { notices: [note], notificationPaused: true })?.notificationPaused, undefined)
+})

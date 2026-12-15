@@ -8,7 +8,8 @@ with all 13 views present and non-empty, and each item exactly
 ``{"id", "entity", "label", "group", "attributes"}``. The model is flat: each key
 is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
 In-season school sensors may also carry sanitized schoolDays rows, notification
-sources may carry notices, and matched kitchen timers and alarms carry timerSlot.
+sources may carry notices (with the publisher's boolean notificationPaused when it
+reports one), and matched kitchen timers and alarms carry timerSlot.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -36,7 +37,13 @@ from panel_gateway.policy import (
     ViewSpec,
 )
 from panel_gateway.schedule_week import schedule_week
-from panel_gateway.summaries import _UNSAFE_TEXT, KEYS, notification_rows, summary
+from panel_gateway.summaries import (
+    _UNSAFE_TEXT,
+    KEYS,
+    notification_paused,
+    notification_rows,
+    summary,
+)
 from panel_gateway.upstream import attribute_value, upstream_value
 
 PROFILE_ID = "everyday"
@@ -149,6 +156,7 @@ class ConnectedFeature(FeatureSpec):
         days: list[dict[str, str]] = []
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
+        paused: bool | None = None
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
@@ -197,6 +205,8 @@ class ConnectedFeature(FeatureSpec):
                         countdowns = countdown_rows(reported)
                     elif self.group == "notifications":
                         notices = notification_rows(reported)
+                        # The pause flag only describes a published list the panel can show.
+                        paused = notification_paused(reported) if notices else None
                     text = summary(
                         self.group, reported, selection=selected, now=now, source_state=state
                     )
@@ -221,6 +231,8 @@ class ConnectedFeature(FeatureSpec):
             result["countdowns"] = countdowns
         if notices:
             result["notices"] = notices
+            if paused is not None:
+                result["notificationPaused"] = paused
         if self.timer_name is not None:
             for slot, (timer, name, ringing) in enumerate(_KITCHEN_TIMER_SLOTS, start=1):
                 if self.timer_name == name and self.entity in (timer, ringing):
@@ -343,7 +355,8 @@ def load_policy(data: object) -> Policy:
                     feature, summary_source=True, selection=selection, season=season,
                     attributes=feature.attributes | KEYS[feature.group] | (
                         {"days", "cycle"} if feature.group == "schedule" else
-                        {"countdowns"} if feature.group == "countdown" else set()
+                        {"countdowns"} if feature.group == "countdown" else
+                        {"paused"} if feature.group == "notifications" else set()
                     ),
                 )
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:

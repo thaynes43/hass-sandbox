@@ -34,6 +34,8 @@ export interface Entry {
   countdowns?: readonly { title: string; text: string; target: string; active: boolean }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
+  /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
+  notificationPaused?: boolean
   timerSlot?: 1 | 2 | 3
   schoolDays?: readonly SchoolDay[]
   key: string
@@ -220,7 +222,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   if (group === 'notifications' && kind === 'sensor' && state !== null) {
     const notices = noticeList(raw.notices)
-    if (notices) entry.notices = notices
+    if (notices) {
+      entry.notices = notices
+      if (raw.notificationPaused === true) entry.notificationPaused = true
+    }
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot
