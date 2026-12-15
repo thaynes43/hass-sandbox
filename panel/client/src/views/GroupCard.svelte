@@ -8,6 +8,7 @@
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
+  import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
@@ -48,6 +49,8 @@
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
   // Schedule: today and the next rotation as two fixed rows. Without them the summary text shows as before.
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
+  // Board: the cells on the display now. Without a valid frame the usual rows show.
+  const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state(null)
@@ -167,7 +170,9 @@
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if timers}
+  {#if board}
+    <BoardFrame frame={board} />
+  {:else if timers}
     <TimerGlance card={timers} now={$now} />
   {:else if weather}
     <WeatherGlance {entries} now={$now} plan={weather} />

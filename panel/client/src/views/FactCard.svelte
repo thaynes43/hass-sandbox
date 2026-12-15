@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BoardFrame from './BoardFrame.svelte'
   import Facts from './Facts.svelte'
   import { attributeRows, describe, type Entry, type Reading } from '../core/view-model.ts'
 
@@ -21,6 +22,9 @@
 
 <article class="card fact" data-testid="detail-{entry.key}" data-tone={shown.tone}>
   <h2>{entry.label}</h2>
+  {#if entry.boardFrame}
+    <BoardFrame frame={entry.boardFrame} />
+  {/if}
   <p class={look ?? (shown.note ? 'full' : 'big')}>{shown.value}</p>
   {#if said !== undefined}
     {#if said}
