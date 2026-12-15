@@ -15,6 +15,11 @@ queue, standard input and output, the gateway ASGI driver and the test HA
 transport. Each control policy declares its own synthetic targets. There is no live
 endpoint. No test file is copied into the runtime image.
 
+The shade check sends a tap while the display still shows a stationary group.
+The peer observes the group moving before it processes that tap. The gateway
+must refuse the scene and leave the service call count unchanged. A reported
+scene timestamp alone cannot prove the shades moved.
+
 Kitchen timer taps use the client session and a separate synthetic Python
 peer over standard input and output. This peer simulates observations and
 relay receipts without the ASGI gateway or HA transport. Chromium checks
