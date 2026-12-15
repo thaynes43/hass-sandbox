@@ -259,7 +259,7 @@ async function exerciseTransport(page, state, exchange) {
   assert.deepEqual(await exchange('deliver', earlyResult), { calls: 2, results: ['confirmed'] })
   await shown('den', 'paused', 'ready')
 
-  await button.tap()
+  await button.press('Space')
   assert.deepEqual(await exchange(), { calls: 3, results: ['accepted'] })
   assert.deepEqual(await exchange('unrelated_resume'), { calls: 3, results: [] })
   await shown('den', 'playing', 'pending')
@@ -527,10 +527,13 @@ async function exerciseVolume(page, state, exchange) {
   }
   assert.deepEqual(await exchange(), { calls: 5, results: [] })
   assert.deepEqual((await state()).pendingActions, [])
-  assert.deepEqual(await exchange('offline'), { calls: 5, results: [] })
-  assert.ok(await volume('up').isDisabled())
-  await volume('up').evaluate(el => el.click())
-  assert.deepEqual(await exchange('recover'), { calls: 5, results: [] })
+  await holdTouch(page, volume('up'), async () => {
+    assert.deepEqual(await exchange('offline'), { calls: 5, results: [] })
+    assert.ok(await volume('up').isDisabled())
+    await volume('up').evaluate(el => el.click())
+    assert.deepEqual(await exchange('recover'), { calls: 5, results: [] })
+  })
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   await shown('den', 0, 'ready')
   assert.deepEqual(await exchange(), { calls: 5, results: [] })
   await page.evaluate(() => window.driver.stop())
