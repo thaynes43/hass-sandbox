@@ -272,16 +272,23 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   // The handlers sit on the card's button, so the arrow keys reach it only while it has the focus.
   assert.ok(button.includes('onkeydown={(event) => turn(keyStep(event), event)}'))
   assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
-  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), ['onclick=', 'onkeydown=', 'onscroll=', 'ontouchend=', 'ontouchstart='])
+  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), ['onclick=', 'onkeydown=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart='])
   // One place turns the page: only the preview, never while arranging, and with the clock every card shares.
-  assert.ok(script.includes('if (!step || !movies || $arrange.on) return false'))
+  assert.ok(script.includes('if (!step || !movies || $arrange.on) return'))
   assert.equal(script.match(/movieTurn\(/g)?.length, 1)
-  assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step)'))
-  assert.ok(script.includes('swipeStep(at.clientX - from.x, at.clientY - from.y)'))
-  // A swipe that paged is not also a tap: the click that may follow it opens and picks nothing.
-  assert.ok(script.includes('if (turn(step, event)) swiped = event.timeStamp'))
-  assert.match(script, /function tap\(event: \{ target: unknown; timeStamp: number \}\): void \{\n\s+if \(event\.timeStamp - swiped < 500\) return\n\s+if \(\$arrange\.on\) pickGroup\(group\)/)
+  assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, pauseMovies())'))
+  assert.ok(script.includes('swipeStep(at.clientX - start.x, at.clientY - start.y)'))
+  assert.ok(script.includes('if (event.cancelable) event.preventDefault()'))
+  assert.ok(script.includes('if (movies?.label === start.label) turn(step, event)'))
+  assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state(null)'))
   assert.doesNotMatch(source, /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group \}\))/)
+})
+
+test('expiry starts at the gesture even with an older displayed clock sample', () => {
+  const until = 14_900 + HOLD_MS
+  const held = movieTurn(LONG, 0, 4, null, 1, until)
+  assert.equal(movieGlance(LONG, until - 1, 4, held)?.page, 1)
+  assert.equal(movieGlance(LONG, until, 4, held)?.page, 0)
 })

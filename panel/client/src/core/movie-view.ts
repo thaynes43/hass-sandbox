@@ -100,7 +100,7 @@ export function movieGlance(entries: readonly MovieEntry[], now: number, room: n
  * The shelf shown is kept for thirty seconds of the same clock, counted from
  * this step. Null when no shelf lists a title.
  */
-export function movieTurn(entries: readonly MovieEntry[], now: number, room: number, hold: ShelfHold | null, step: number): ShelfHold | null {
+export function movieTurn(entries: readonly MovieEntry[], now: number, room: number, hold: ShelfHold | null, step: number, until = now + HOLD_MS): ShelfHold | null {
   const glance = movieGlance(entries, now, room, hold)
-  return glance && { label: glance.label, page: Math.min(glance.pages - 1, Math.max(0, glance.page + step)), until: now + HOLD_MS }
+  return glance && { label: glance.label, page: Math.min(glance.pages - 1, Math.max(0, glance.page + step)), until }
 }

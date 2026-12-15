@@ -10,7 +10,7 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, now, pickGroup, slotOrder, view } from '../shell/runtime.ts'
+  import { arrange, detail, now, pauseMovies, pickGroup, slotOrder, view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -63,38 +63,33 @@
     measure()
   })
 
-  /** The parts of a touch this card reads. */
-  interface Touched {
-    timeStamp: number
-    changedTouches: ArrayLike<{ clientX: number; clientY: number }>
-    preventDefault(): void
-  }
-  let from: { x: number; y: number } | undefined
-  let swiped = -1e3
+  let from: { x: number; y: number; label: string; id: number } | undefined
 
-  // Only the preview pages, and never while the cards are being arranged.
-  function turn(step: number, event: { preventDefault(): void }): boolean {
-    if (!step || !movies || $arrange.on) return false
+  function turn(step: number, event: { preventDefault(): void }): void {
+    if (!step || !movies || $arrange.on) return
     event.preventDefault()
-    held = movieTurn(entries, $now, room, held, step)
-    return true
+    held = movieTurn(entries, $now, room, held, step, pauseMovies())
   }
 
-  function press(event: Touched): void {
-    const at = event.changedTouches[0]
-    from = at && { x: at.clientX, y: at.clientY }
+  function press(event: TouchEvent): void {
+    const at = event.touches[0]
+    from = movies && !$arrange.on && event.touches.length === 1
+      ? { x: at.clientX, y: at.clientY, label: movies.label, id: at.identifier } : undefined
   }
 
-  // A sideways swipe pages the titles. The tap a browser may still send after it opens nothing.
-  function release(event: Touched): void {
-    const at = event.changedTouches[0]
-    const step = from && at ? swipeStep(at.clientX - from.x, at.clientY - from.y) : 0
+  function release(event: TouchEvent): void {
+    const start = from
     from = undefined
-    if (turn(step, event)) swiped = event.timeStamp
+    const at = event.changedTouches[0]
+    if (!start || !at || at.identifier !== start.id || event.touches.length) return
+    const step = swipeStep(at.clientX - start.x, at.clientY - start.y)
+    if (!step) return
+    // Cancel only this gesture's click. The next tap must open detail immediately.
+    if (event.cancelable) event.preventDefault()
+    if (movies?.label === start.label) turn(step, event)
   }
 
-  function tap(event: { target: unknown; timeStamp: number }): void {
-    if (event.timeStamp - swiped < 500) return
+  function tap(event: { target: unknown }): void {
     if ($arrange.on) pickGroup(group)
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
     else if (overflow && scroller?.contains(event.target)) return
@@ -115,6 +110,7 @@
   onclick={tap}
   onkeydown={(event) => turn(keyStep(event), event)}
   ontouchstart={press}
+  ontouchcancel={() => (from = undefined)}
   ontouchend={release}
 >
   <span class="head">

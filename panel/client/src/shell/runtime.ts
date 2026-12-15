@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { GLANCE_MS, populatedShelves } from '../core/movie-view.ts'
+import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
@@ -82,12 +82,23 @@ let rotating = false
 let clockTimer: ReturnType<typeof setTimeout> | null = null
 const entryCache: EntryCache = new WeakMap()
 
+// A page turn may arrive just before the next 15-second update. Use the
+// interaction time for expiry and let the existing clock service that deadline.
+let resumeAt = 0
+export function pauseMovies(): number {
+  resumeAt = Date.now() + HOLD_MS
+  tick()
+  return resumeAt
+}
+
 function tick(): void {
   if (clockTimer !== null) clearTimeout(clockTimer)
   const time = Date.now()
   now.set(time)
   const step = everySecond ? 1000 : rotating ? GLANCE_MS : 60_000
-  clockTimer = setTimeout(tick, step - (time % step) + 20)
+  const next = step - (time % step)
+  const remaining = resumeAt - time
+  clockTimer = setTimeout(tick, (remaining > 0 ? Math.min(next, remaining) : next) + 20)
 }
 
 session.state.subscribe((state) => {
