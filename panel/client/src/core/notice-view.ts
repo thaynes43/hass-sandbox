@@ -146,6 +146,49 @@ export function stepPin(sheet: NoticeSheet, delta: number): Pin | null {
   return sheet.mode === 'list' ? pinAt(sheet.notices, sheet.index + delta) : null
 }
 
+/** The reader's place on the Home card: the sensor it is in and the text chosen there. */
+export interface NoticeHold {
+  readonly key: string
+  readonly pin: Pin
+}
+
+/**
+ * The Home card's notice: the sheet of the first sensor whose list has a text
+ * on the display now, at the reader's place when they chose one in it. Null
+ * when no list has one, and the card then shows its usual readings.
+ */
+export function noticeGlance(entries: readonly Entry[], now: number, hold: NoticeHold | null = null): NoticeSheet | null {
+  for (const entry of entries) {
+    const sheet = noticeSheet(entry, now, hold?.key === entry.key ? hold.pin : null)
+    if (sheet.activeIndex >= 0) return sheet
+  }
+  return null
+}
+
+/**
+ * The place after one step on the Home card. A step onto the text on the
+ * display, or from a place that is no longer listed, goes back to following
+ * it: null. A step past either end of the list changes nothing.
+ */
+export function noticeTurn(sheet: NoticeSheet, hold: NoticeHold | null, delta: number): NoticeHold | null {
+  const pin = stepPin(sheet, delta)
+  if (!pin) return sheet.live ? null : hold
+  return pin.index === sheet.activeIndex ? null : { key: sheet.entry.key, pin }
+}
+
+/**
+ * How the Home card sets one text in `room` 30 px rows, one of them given up
+ * when a `marked` line sits under it. The large place sets it large in the
+ * height six of its lines take. Elsewhere a text too long for its lines at
+ * `perLine` letters each drops to the 22 px type and gains the lines that buys.
+ */
+export function glanceFit(text: string, room: number, hero: boolean, perLine: number, marked: boolean): { lines: number; dense: boolean } {
+  if (hero) return { lines: marked ? 5 : 6, dense: false }
+  const lines = Math.max(1, Math.floor(room) - (marked ? 1 : 0))
+  const dense = text.length > lines * perLine
+  return { lines: dense ? Math.floor((lines * 30) / 22) : lines, dense }
+}
+
 /** A finger must travel this far sideways, and at least twice as far as it moved up or down. */
 export const SWIPE_MIN_PX = 64
 
