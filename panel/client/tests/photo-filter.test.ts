@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { cardOrder, planCard } from '../src/core/card.ts'
 import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // The filter a photo frame has on display (OP1255). Every name, key and label below is made up for the test.
 
@@ -202,8 +203,10 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assert.match(card, /data-testid="group-\{group\}"/)
   assert.match(card, /<span class="grow ell">\{reading\.title\}<\/span>\s*<span class="val ell">\{reading\.glance \?\? reading\.value\}<\/span>/)
   // The sheet shows the value, then the title when it is not the label, under the entry's own test ID.
-  assert.match(sheet, /data-testid="detail-\{entry\.key\}"/)
-  assert.match(sheet, /\{reading\.value\}<\/p>\s*\{#if reading\.title !== entry\.label\}\s*<p>\{reading\.title\}<\/p>/)
+  assertFactCard(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>/)
+  assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
+  assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
   assert.equal(sheet.match(/<button/g)?.length, 1)
-  for (const source of [card, sheet]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
+  for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
+  for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
 })

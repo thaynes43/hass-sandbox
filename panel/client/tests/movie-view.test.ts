@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import { SHELF_ROWS, SHELVES, movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../src/core/movie-view.ts'
 import { attributeRows, describe, type Entry } from '../src/core/view-model.ts'
+import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -122,25 +123,30 @@ test('the component keeps the agreed hooks and adds no poster, action, link, tim
   for (const hook of [
     'data-testid="movie-detail"',
     'data-testid="movie-row"',
-    'data-testid="detail-{entry.key}"',
-    '<h2>{entry.label}</h2>',
     '{#each movieShelves(entries) as shelf (shelf.id)}',
-    '{#each entries as entry (entry.key)}',
-    '{#each attributeRows(entry, now) as [name, value] (name)}',
-    '{reading.value}',
-    '{reading.title}',
-    '{reading.detail}',
     'let { entries, now }: { entries: readonly MovieEntry[]; now: number } = $props()',
   ]) {
     assert.ok(source.includes(hook), `the view keeps ${hook}`)
   }
+  assertFactCard(source, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="title" \/>/)
+  assert.match(factCard, /<p class=\{look \?\? \(shown\.note \? 'full' : 'big'\)\}>\{shown\.value\}<\/p>/)
+  assert.match(factCard, /\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
+  assert.match(factCard, /\{#if shown\.detail\}\s*<p class="muted">\{shown\.detail\}<\/p>/)
+  assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
+  assert.match(facts, /<dl class="facts">\s*\{#each rows as row \(row\[0\]\)\}\s*<dt class:muted>\{row\[0\]\}<\/dt>\s*<dd>\{row\[1\]\}<\/dd>/)
   // Each shelf and the readings column scroll by themselves inside the fixed row.
   assert.equal(source.match(/class="[^"]*\bscroll\b[^"]*"/g)?.length, 2)
-  assert.doesNotMatch(source, /<(?:img|picture|video|canvas|iframe|a|button|input|select|form)\b/)
-  assert.doesNotMatch(source, /\bon[a-z]+=|\$state|\$effect|bind:|style=|url\(/)
-  assert.doesNotMatch(source, /\bfetch\b|WebSocket|XMLHttpRequest|setTimeout|setInterval|requestAnimationFrame|localStorage|sessionStorage|callService|location|import\(/)
-  const imports = [...source.matchAll(/from '([^']+)'/g)].map((match) => match[1])
-  assert.deepEqual(imports, ['../core/movie-view.ts', '../core/view-model.ts'])
+  for (const [text, allowedImports] of [
+    [source, ['../core/movie-view.ts', './FactCard.svelte']],
+    [factCard, ['./Facts.svelte', '../core/view-model.ts']],
+    [facts, []],
+  ] as const) {
+    assert.doesNotMatch(text, /<(?:img|picture|video|canvas|iframe|a|button|input|select|form)\b/)
+    assert.doesNotMatch(text, /\bon[a-z]+=|\$state|\$effect|bind:|style=|url\(/)
+    assert.doesNotMatch(text, /\bfetch\b|WebSocket|XMLHttpRequest|setTimeout|setInterval|requestAnimationFrame|localStorage|sessionStorage|callService|location|import\(/)
+    const imports = [...text.matchAll(/from '([^']+)'/g)].map((match) => match[1])
+    assert.deepEqual(imports, allowedImports)
+  }
 })
 
 test('the reading module is pure: it imports only the entry type', () => {
