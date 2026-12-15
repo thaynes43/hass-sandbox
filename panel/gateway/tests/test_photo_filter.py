@@ -60,7 +60,6 @@ def _model(state: str | None = "playing", raw: dict[str, object] | None = None) 
     "Beach Days",
     "Kids’ Art — 2024!",
     "Mom & Dad's 40th (Anniversary)",
-    "Summer/Fall",
     "Trip: Lake Week",
     "St. Patrick's Day",
     "Café Noël",
@@ -88,6 +87,8 @@ def test_non_string_names_are_absent(value: object) -> None:
     # URLs and URI schemes
     "https://example.test/album", "See www.example.test", "example.test", "mailto:someone",
     "javascript:alert", "data:text", "Visit 192.0.2.1",
+    # Reject ambiguous single-slash labels too, consistent with the client.
+    "Summer/Fall", "photos/list", "\ud800", "\udfff",
     # paths
     "/media/photos", "/local/frame", "./album", "../album", "~/Pictures", "photos/2024/beach",
     "C:\\Pictures", "a\\b", "//server/share",
