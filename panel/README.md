@@ -31,6 +31,9 @@ separate work.
 The original static trial remains an isolated test artifact. The connected
 deployment and pilot have separate gates under OP1029 and OP1076.
 
+For an offline adapter and native source example, follow the
+[feature template guide](features/README.md).
+
 ## Local CI checks
 
 Run each block from the repository root. Use the Node and Python releases

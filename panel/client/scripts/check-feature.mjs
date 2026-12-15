@@ -16,7 +16,7 @@ await build({
   build: {
     ssr: join(view, 'Feature.svelte'),
     outDir,
-    rollupOptions: { output: { entryFileNames: 'view.mjs' } },
+    rolldownOptions: { output: { entryFileNames: 'view.mjs' } },
   },
 })
 const { default: Feature } = await import(pathToFileURL(join(outDir, 'view.mjs')).href)
