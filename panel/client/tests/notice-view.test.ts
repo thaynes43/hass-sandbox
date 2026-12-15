@@ -344,6 +344,20 @@ test('the text chosen on Home stays through rotation, growth and reordering', ()
   assert.equal(browse(rotated, [-1, -1], hold).hold, null)
 })
 
+test('a visible choice survives a filtered active row or an earlier sensor becoming active', () => {
+  const selected = sensor(THREE, { key: 'notice_002' })
+  const { hold } = browse([selected], [1])
+  const filtered = sensor([notice('Sample three')], { key: selected.key })
+  const earlier = sensor(THREE)
+  for (const entries of [[filtered], [earlier, selected], [earlier, filtered]]) {
+    const sheet = noticeGlance(entries, NOW, hold)
+    assert.equal(sheet?.entry.key, selected.key)
+    assert.equal(sheet?.shown?.text, 'Sample three')
+    assert.equal(sheet?.live, false)
+  }
+  assert.equal(noticeGlance([earlier, { ...filtered, state: null }], NOW, hold)?.entry.key, earlier.key)
+})
+
 test('a chosen text that is no longer listed gives way to the display, and a step from there starts afresh', () => {
   const { hold } = browse([sensor(THREE)], [1])
   const gone = [sensor([notice('Sample one'), notice('Sample two', true), notice('Sample five')])]

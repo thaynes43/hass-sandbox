@@ -153,16 +153,21 @@ export interface NoticeHold {
 }
 
 /**
- * The Home card's notice: the sheet of the first sensor whose list has a text
- * on the display now, at the reader's place when they chose one in it. Null
- * when no list has one, and the card then shows its usual readings.
+ * Prefer a still-listed choice even when the publisher turns to a hidden row.
+ * Otherwise follow the first sensor with a visible active text, or fall back
+ * to the card's usual readings when there is none.
  */
 export function noticeGlance(entries: readonly Entry[], now: number, hold: NoticeHold | null = null): NoticeSheet | null {
+  let first: NoticeSheet | null = null
   for (const entry of entries) {
     const sheet = noticeSheet(entry, now, hold?.key === entry.key ? hold.pin : null)
-    if (sheet.activeIndex >= 0) return sheet
+    if (!sheet.live) return sheet
+    if (sheet.activeIndex >= 0) {
+      if (!hold) return sheet
+      first ??= sheet
+    }
   }
-  return null
+  return first
 }
 
 /**
