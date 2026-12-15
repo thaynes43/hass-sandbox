@@ -1,4 +1,4 @@
-import type { Entry, SchoolDay } from './view-model.ts'
+import type { Entry, GlanceDay, SchoolDay } from './view-model.ts'
 
 /**
  * The weekly board of the Lunch and Schedule detail. The gateway sends the
@@ -203,4 +203,35 @@ export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null
   }
   const at = civilTime(date)
   return at === null ? null : { date, heading: fullFormat.format(at), stale, rows, mark: JSON.stringify([date, ...rows.map((row) => row.title)]) }
+}
+
+export interface ScheduleRow extends GlanceDay {
+  /** "Today", the weekday of a date in the next six days, or the month and day of a later one. */
+  when: string
+}
+
+export interface ScheduleGlance {
+  rows: readonly ScheduleRow[]
+  /** The summary or one of the week's rows is marked partial. */
+  partial: boolean
+}
+
+/**
+ * Today and the next rotation for the Schedule card. The rows are the
+ * publisher's. The clock only names them, and only refuses them: null when the
+ * group is not one entry, the clock is not usable or a row is before today in
+ * the school's zone. The card then shows the summary text as before.
+ */
+export function scheduleGlance(entries: readonly SchoolEntry[], now: number): ScheduleGlance | null {
+  const today = civilToday(now)
+  const days = entries[0]?.scheduleGlance
+  if (entries.length !== 1 || !days || today === null || days[0].date < today) return null
+  const week = shiftDate(today, WEEK_DAYS) ?? ''
+  return {
+    rows: days.map((day) => ({
+      ...day,
+      when: day.date === today ? RELATION_TAG.today : (day.date < week ? weekdayFormat : monthDayFormat).format(civilTime(day.date) ?? 0),
+    })),
+    partial: !!entries[0].state?.startsWith('Partial · ') || !!entries[0].schoolDays?.some((row) => row.status === 'partial'),
+  }
 }
