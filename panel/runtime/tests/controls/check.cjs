@@ -393,7 +393,27 @@ async function exerciseClimate(page, state, exchange) {
     assert.equal(await button(id).innerText(), expected + '°')
   }
   await displayed('1-current', 68.4)
-  await request(1, 'up')
+  // Hold the original button while another user changes this zone. A release
+  // must never reinterpret the gesture against the replacement setpoint.
+  async function hold(id, ...events) {
+    await button(id).hover()
+    await page.mouse.down()
+    for (const event of events) assert.deepEqual(await exchange(event), { calls, results: [] })
+    await page.mouse.up()
+  }
+  await hold('1-up', 'raised')
+  await displayed('1-target', 72)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await hold('1-off', 'cool', 'reset')
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await hold('2-low-up', 'wider')
+  await displayed('2-high', 77)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  // Other zones and a fresh measurement leave this gesture intact.
+  await hold('1-up', 'measured', 'normal')
+  await phase(1, 'pending')
+  await displayed('1-current', 68.5)
+  assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
   await displayed('1-target', 70)
   await request(2, 'low-up')
   await displayed('2-low', 65)
