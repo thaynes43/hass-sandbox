@@ -1,6 +1,6 @@
 """Synthetic Home records and calendar replies for the connected browser checks."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -17,6 +17,37 @@ def notice_attributes():
             {"text": "Pool reopening"}, {"text": "Delivery expected"},
         ],
     }
+
+
+def lunch_schools(today: date, *, long: bool = False):
+    def menus(first, last=None):
+        sides = [
+            "Roasted vegetable sandwich with basil dressing",
+            "Brown rice pilaf with toasted pumpkin seeds",
+            "Warm potato wedges with garlic and rosemary",
+            "Steamed broccoli with lemon and cracked pepper",
+            "Whole grain dinner roll with whipped honey butter",
+            "Cucumber and tomato salad with fresh parsley",
+            "Mixed greens with carrots and creamy herb dressing",
+            "Fresh orange slices and chilled pineapple chunks",
+        ]
+        days = []
+        for i in range(7):
+            day = today + timedelta(days=i)
+            names = [f"{first} {i}"]
+            if last is not None:
+                names += sides + [f"{last} {i}"]
+            days.append({
+                "year": day.year, "month": day.month, "day": day.day,
+                "items": [{"role": "option", "name": name} for name in names],
+            })
+        return days
+
+    west = menus("Soup", "Fruit bowl" if long else None)
+    schools = [{"name": "West", "days": west}, {"name": "NeverShow", "days": west}]
+    if long:
+        schools.append({"name": "East", "days": menus("Salad", "Yogurt cup")})
+    return schools
 
 
 def install_week(views, records):
@@ -82,15 +113,10 @@ def install_week(views, records):
         add(f"alarm_{n}", f"input_boolean.kitchen_timer_{n}_ringing", "timers", "off", {})
 
     dates = [today + timedelta(days=i) for i in range(7)]
-    menus = [
-        {"year": d.year, "month": d.month, "day": d.day,
-         "items": [{"role": "option", "name": f"Soup {i}"}]}
-        for i, d in enumerate(dates)
-    ]
     add("season", "binary_sensor.test_season", "lunch", "on", {})
-    add("selection", "input_text.test_selection", "lunch", '["West"]', {})
+    add("selection", "input_text.test_selection", "lunch", '["West", "East"]', {})
     add("menu", "sensor.test_menu", "lunch", "error", {
-        "schools": [{"name": "West", "days": menus}, {"name": "NeverShow", "days": menus}],
+        "schools": lunch_schools(today),
         "show_tomorrow_after": "14:00:00",
     })
     add("rotation", "sensor.test_classes", "schedule", "partial", {
