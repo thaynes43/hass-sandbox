@@ -10,9 +10,13 @@ These tests run without AppDaemon; we mock hassapi and stub the store and thread
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 
 # Mock hassapi before importing door_notify (tests run without AppDaemon)
@@ -774,3 +778,462 @@ class TestDoorNotifyBinarySensor:
             {},
         )
         assert app._pending["binary_sensor.usl_entry_contact"]["ai_run_id"] == "r-bh-99"
+
+
+# ---------------------------------------------------------------------------
+# OP1249: notifications arrive before thumbnails
+# ---------------------------------------------------------------------------
+
+from detection_summary_store import DetectionSummaryStore, StoreConfig  # noqa: E402
+
+_GARAGE_AI_ARGS = {
+    "ai_enabled": True,
+    "ai_bundle_key": "garage",
+    "ai_use_detection_summary_events": True,
+    "ai_wait_timeout_s": 180,
+    "ai_max_bundle_age_s": 900,
+    "ai_window_pad_s": 5,
+    "ai_run_started_lookback_s": 900,
+    "consolidation_delay": 300,
+}
+
+_RUN_URL = "/media/local/detection-summary/garage/{run_id}.png"
+_PROXY_URL = "/api/camera_proxy/camera.garage_detection_summary_generated"
+
+
+def _garage_bundle(
+    run_id: str,
+    created_at: float,
+    *,
+    notify_url: bool = True,
+    capture_ended: Optional[float] = None,
+) -> dict:
+    """A garage bundle; by default its capture ended 60 s before it was published."""
+    generated = {"image_url": _PROXY_URL}
+    if notify_url:
+        generated["notify_image_url"] = _RUN_URL.format(run_id=run_id)
+    return {
+        "run_id": run_id,
+        "created_at_epoch": created_at,
+        "capture_ended_epoch": created_at - 60.0 if capture_ended is None else capture_ended,
+        "best": {"summary": "One person by the car.", "score": 9.0},
+        "run_narrative": {"run_summary": "One person walked to the car."},
+        "generated_image": generated,
+    }
+
+
+def _real_store(tmp_path, monkeypatch, *, forbid_waits: bool = True) -> DetectionSummaryStore:
+    """A real store on disk; by default any wait fails the test (no 180 s stalls)."""
+    store = DetectionSummaryStore(StoreConfig(state_path=tmp_path / "store.json"))
+    if forbid_waits:
+        def _no_wait(*a, **kw):
+            raise AssertionError(f"unexpected wait: args={a} kwargs={kw}")
+
+        monkeypatch.setattr(store, "wait_for_run_id", _no_wait)
+        monkeypatch.setattr(store, "wait_for_bundle", _no_wait)
+    monkeypatch.setattr(sys.modules["door_notify.door_notify"], "DETECTION_SUMMARY_STORE", store)
+    return store
+
+
+class TestRunStartedBundleFilter:
+    """Defect A: a run started for another bundle must not be adopted."""
+
+    def _pending_garage(self, app):
+        app._pending["cover.wagoneer"] = {
+            "state": "open",
+            "timestamp": 100.0,
+            "handle": "h",
+            "door_name": "Wagoneer Garage Door",
+            "from_display": "closed",
+            "ai_run_id": None,
+            "ai_run_started_ts": None,
+        }
+
+    def test_other_bundle_run_is_not_attached(self, monkeypatch):
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        self._pending_garage(app)
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"].time, "time", lambda: 120.0)
+
+        app._on_detection_summary_run_started(
+            "detection_summary/run_started",
+            {"bundle_key": "front_door", "run_id": "93cd547a", "started_ts": 115.0},
+            {},
+        )
+
+        assert app._pending["cover.wagoneer"]["ai_run_id"] is None
+        assert "front_door" not in getattr(app, "_latest_run_started", {})
+        assert app._get_latest_run_id("front_door") is None
+        # A window-path waiter must not switch to it either.
+        assert app._latest_run_id_raw("garage") == ""
+
+    def test_own_bundle_run_is_still_attached_after_a_foreign_one(self, monkeypatch):
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        self._pending_garage(app)
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"].time, "time", lambda: 120.0)
+
+        app._on_detection_summary_run_started(
+            "detection_summary/run_started",
+            {"bundle_key": "front_door", "run_id": "foreign", "started_ts": 110.0},
+            {},
+        )
+        app._on_detection_summary_run_started(
+            "detection_summary/run_started",
+            {"bundle_key": "garage", "run_id": "mine", "started_ts": 115.0},
+            {},
+        )
+
+        assert app._pending["cover.wagoneer"]["ai_run_id"] == "mine"
+        assert app._get_latest_run_id("garage") == "mine"
+
+
+class TestConsumedRunForThisEvent:
+    """Defect B: a summary another notification already consumed for this event is found."""
+
+    def test_sibling_door_consumed_the_attached_run(self, tmp_path, monkeypatch):
+        """The garage has two doors on one camera bundle; both notifications get the image."""
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        window_start = now - 360.0
+        store.publish_bundle("garage", _garage_bundle("fa0bdd36", now - 120.0))
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        tesla = app._get_detection_summary(
+            window_start, now, preferred_run_id="fa0bdd36", door_entity_id="cover.tesla"
+        )
+        wagoneer = app._get_detection_summary(
+            window_start + 40.0, now, preferred_run_id="fa0bdd36", door_entity_id="cover.wagoneer"
+        )
+
+        assert tesla is not None and wagoneer is not None
+        assert tesla["run_id"] == wagoneer["run_id"] == "fa0bdd36"
+        assert wagoneer["image"] == _RUN_URL.format(run_id="fa0bdd36")
+        assert wagoneer["summary"] == "One person walked to the car."
+
+    def test_attached_run_is_reused_even_if_published_before_the_window(self, tmp_path, monkeypatch):
+        """run_started adoption already proved the run belongs to this event."""
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-attached", now - 400.0))
+        store.mark_consumed("garage", "r-attached")
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        got = app._get_detection_summary(now - 300.0, now, preferred_run_id="r-attached")
+
+        assert got is not None and got["run_id"] == "r-attached"
+
+    def test_latest_run_consumed_after_this_event_began_is_reused(self, tmp_path, monkeypatch):
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-latest", now - 60.0))
+        store.mark_consumed("garage", "r-latest")
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        app._latest_run_started = {"garage": {"run_id": "r-latest", "started_ts": now - 200.0}}
+        got = app._get_detection_summary(now - 300.0, now)
+
+        assert got is not None and got["run_id"] == "r-latest"
+
+    def test_latest_run_consumed_before_this_event_is_skipped_without_waiting(self, tmp_path, monkeypatch):
+        """An earlier notification's run is not reused, and nothing waits 180 s for it.
+
+        The window search runs next; the test stops at its first wait.
+        """
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-old", now - 500.0))
+        store.mark_consumed("garage", "r-old")
+        waits = []
+
+        def _record_run_wait(*a, **kw):
+            waits.append("run")
+            return None
+
+        def _stop_window_wait(*a, **kw):
+            waits.append("window")
+            raise _StopAtWindowWait
+
+        monkeypatch.setattr(store, "wait_for_run_id", _record_run_wait)
+        monkeypatch.setattr(store, "wait_for_bundle", _stop_window_wait)
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        app._latest_run_started = {"garage": {"run_id": "r-old", "started_ts": now - 600.0}}
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(now - 300.0, now)
+
+        assert waits == ["window"]
+
+    def test_same_door_never_resends_a_run_its_previous_notification_sent(self, tmp_path, monkeypatch):
+        """Review finding on PR #368: open at T0 sends R1 (published after the close at T0+190
+        began); the close notification must not send R1 again."""
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        now = time.time()
+        t0 = now - 400.0
+        # r1's capture ran until T0+195, past the close at T0+190, and published at T0+200.
+        store.publish_bundle("garage", _garage_bundle("r1", t0 + 200.0, capture_ended=t0 + 195.0))
+        waits = []
+
+        def _stop_window_wait(*a, **kw):
+            waits.append("window")
+            raise _StopAtWindowWait
+
+        monkeypatch.setattr(store, "wait_for_run_id", lambda *a, **kw: waits.append("run"))
+        monkeypatch.setattr(store, "wait_for_bundle", _stop_window_wait)
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        opened = app._get_detection_summary(t0 - 5.0, t0 + 300.0, preferred_run_id="r1", door_entity_id="cover.wagoneer")
+        assert opened["run_id"] == "r1"
+
+        # The close (T0+190) has no attached run; the latest run is r1.
+        app._latest_run_started = {"garage": {"run_id": "r1", "started_ts": t0 + 2.0}}
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(t0 + 185.0, now, door_entity_id="cover.wagoneer")
+        assert waits == ["window"]
+
+        # The other garage door may still use it for the same event.
+        tesla = app._get_detection_summary(t0 + 185.0, now, door_entity_id="cover.tesla")
+        assert tesla is not None and tesla["run_id"] == "r1"
+
+    def test_awaited_run_already_sent_by_this_door_is_not_resent(self, monkeypatch):
+        """A run that arrives consumed after the wait is checked like an immediate hit."""
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+
+        dup = dict(_garage_bundle("r-dup", time.time()), consumed=True)
+
+        class _Store:
+            def get_bundle_by_run_id(self, *a, **kw):
+                return None  # still processing at lookup time
+
+            def wait_for_run_id(self, *a, **kw):
+                return dict(dup)
+
+            def get_best_bundle(self, *a, **kw):
+                return None
+
+            def wait_for_bundle(self, *a, **kw):
+                raise _StopAtWindowWait
+
+            def mark_consumed(self, *a, **kw):
+                return True
+
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"], "DETECTION_SUMMARY_STORE", _Store())
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        app._record_run_sent("r-dup", "cover.wagoneer")
+
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(0.0, time.time(), preferred_run_id="r-dup", door_entity_id="cover.wagoneer")
+        got = app._get_detection_summary(0.0, time.time(), preferred_run_id="r-dup", door_entity_id="cover.tesla")
+        assert got is not None and got["run_id"] == "r-dup"
+
+    def test_sent_runs_are_bounded(self):
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        for i in range(DoorNotify._RUN_SENT_MAX + 20):
+            app._record_run_sent(f"r{i}", "cover.wagoneer")
+        assert len(app._run_sent_by) == DoorNotify._RUN_SENT_MAX
+        assert not app._door_already_sent_run("r0", "cover.wagoneer")
+        assert app._door_already_sent_run(f"r{DoorNotify._RUN_SENT_MAX + 19}", "cover.wagoneer")
+
+    def test_run_captured_before_this_event_is_not_reused_even_if_published_after(self, tmp_path, monkeypatch):
+        """Review finding: publish time is not proof the run saw this event; capture time is."""
+
+        class _StopAtWindowWait(Exception):
+            pass
+
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        now = time.time()
+        t0 = now - 600.0
+        # Tesla opens at T0; r-slow captures T0..T0+50 and publishes late, at T0+250.
+        store.publish_bundle("garage", _garage_bundle("r-slow", t0 + 250.0, capture_ended=t0 + 50.0))
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        tesla = app._get_detection_summary(t0 - 5.0, t0 + 300.0, preferred_run_id="r-slow", door_entity_id="cover.tesla")
+        assert tesla["run_id"] == "r-slow"
+
+        def _stop(*a, **kw):
+            raise _StopAtWindowWait
+
+        monkeypatch.setattr(store, "wait_for_run_id", _stop)
+        monkeypatch.setattr(store, "wait_for_bundle", _stop)
+        # Wagoneer opens at T0+200 with no new run (cooldown): r-slow is not its picture.
+        app._latest_run_started = {"garage": {"run_id": "r-slow", "started_ts": now - 100.0}}
+        with pytest.raises(_StopAtWindowWait):
+            app._get_detection_summary(t0 + 195.0, now, door_entity_id="cover.wagoneer")
+
+    def test_unpublished_run_is_delivered_even_if_a_sibling_consumes_it_first(self, tmp_path, monkeypatch):
+        """Real store, real wait: the run publishes while this notification waits, already consumed."""
+        import threading as _threading
+
+        store = _real_store(tmp_path, monkeypatch, forbid_waits=False)
+        app = _make_app(dict(_GARAGE_AI_ARGS, ai_wait_timeout_s=10))
+        now = time.time()
+        out = {}
+
+        def _waiter():
+            t = time.time()
+            out["got"] = app._get_detection_summary(
+                now - 60.0, now, preferred_run_id="r-late", door_entity_id="cover.wagoneer"
+            )
+            out["elapsed"] = time.time() - t
+
+        th = _threading.Thread(target=_waiter)
+        th.start()
+        time.sleep(0.2)
+        late = _garage_bundle("r-late", time.time(), capture_ended=time.time() - 5.0)
+        late["consumed"] = True  # the Tesla notification got it first
+        store.publish_bundle("garage", late)
+        app._record_run_sent("r-late", "cover.tesla")
+        th.join(timeout=15)
+
+        assert out["got"] is not None and out["got"]["run_id"] == "r-late"
+        assert out["elapsed"] < 5.0
+
+    def test_window_wait_switches_to_a_new_run_even_if_consumed(self, monkeypatch):
+        """A run_started during the window wait is followed with include_consumed=True."""
+        consumed = dict(_garage_bundle("r-new", time.time()), consumed=True)
+        calls = {"wait_for_bundle": 0, "wait_for_run_id": []}
+        app = _make_app(dict(_GARAGE_AI_ARGS, ai_wait_timeout_s=10))
+
+        class _Store:
+            def get_bundle_by_run_id(self, *a, **kw):
+                return None
+
+            def get_best_bundle(self, *a, **kw):
+                return None
+
+            def wait_for_bundle(self, *a, **kw):
+                calls["wait_for_bundle"] += 1
+                if calls["wait_for_bundle"] == 1:
+                    # run_started arrives during the first slice
+                    app._on_detection_summary_run_started(
+                        "detection_summary/run_started",
+                        {"bundle_key": "garage", "run_id": "r-new", "started_ts": time.time()},
+                        {},
+                    )
+                return None
+
+            def wait_for_run_id(self, bundle_key, run_id, *, timeout_s, include_consumed):
+                calls["wait_for_run_id"].append(include_consumed)
+                return dict(consumed) if include_consumed else None
+
+            def mark_consumed(self, *a, **kw):
+                return True
+
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"], "DETECTION_SUMMARY_STORE", _Store())
+        got = app._get_detection_summary(time.time() - 60.0, time.time(), door_entity_id="cover.wagoneer")
+
+        assert got is not None and got["run_id"] == "r-new"
+        assert calls["wait_for_run_id"] == [True]
+        assert calls["wait_for_bundle"] == 1
+
+    def test_two_doors_in_the_window_search_both_get_the_bundle(self, tmp_path, monkeypatch):
+        """Review finding: whichever marks the window bundle consumed first must not leave the other text-only."""
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-win", now - 30.0))
+        app = _make_app(dict(_GARAGE_AI_ARGS, ai_use_detection_summary_events=False, ai_wait_timeout_s=0))
+
+        tesla = app._get_detection_summary(now - 300.0, now, door_entity_id="cover.tesla")
+        wagoneer = app._get_detection_summary(now - 290.0, now, door_entity_id="cover.wagoneer")
+        # Wagoneer's next notification does not send the same run again.
+        again = app._get_detection_summary(now - 280.0, now, door_entity_id="cover.wagoneer")
+
+        assert tesla["run_id"] == wagoneer["run_id"] == "r-win"
+        assert again is None
+
+    def test_unpublished_run_is_awaited_accepting_a_consumed_arrival(self, monkeypatch):
+        bundle = _garage_bundle("r-processing", 0.0)
+        store = _FakeStore(bundle=None, wait_bundle=bundle)
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"], "DETECTION_SUMMARY_STORE", store)
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        got = app._get_detection_summary(100.0, 400.0, preferred_run_id="r-processing")
+
+        assert got is not None and got["run_id"] == "r-processing"
+        lookups = [c for c in store.calls if c[0] == "get_bundle_by_run_id"]
+        assert lookups and lookups[0][2]["include_consumed"] is True
+        waits = [c for c in store.calls if c[0] == "wait_for_run_id"]
+        assert waits and waits[0][2]["include_consumed"] is True
+
+
+class TestStableNotificationImage:
+    """Design fix: the push attaches this run's own image, not the mutable camera proxy."""
+
+    def test_run_image_url_is_preferred_over_camera_proxy(self, tmp_path, monkeypatch):
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("36b0389d", now - 30.0))
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        got = app._get_detection_summary(now - 300.0, now, preferred_run_id="36b0389d")
+
+        assert got["image"] == "/media/local/detection-summary/garage/36b0389d.png"
+        assert got["notify_image_url"] == got["image"]
+        assert got["image_url"] == _PROXY_URL
+
+    def test_window_path_also_prefers_the_run_image(self, tmp_path, monkeypatch):
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-window", now - 30.0))
+
+        app = _make_app(dict(_GARAGE_AI_ARGS, ai_use_detection_summary_events=False))
+        got = app._get_detection_summary(now - 300.0, now)
+
+        assert got["image"] == _RUN_URL.format(run_id="r-window")
+
+    def test_bundle_without_run_image_falls_back_to_camera_proxy(self, tmp_path, monkeypatch):
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-legacy", now - 30.0, notify_url=False))
+
+        app = _make_app(dict(_GARAGE_AI_ARGS))
+        got = app._get_detection_summary(now - 300.0, now, preferred_run_id="r-legacy")
+
+        assert got["image"] == _PROXY_URL
+
+    def test_push_payload_carries_the_run_image(self, tmp_path, monkeypatch):
+        """End to end through _on_delay_expired: the notify call attaches the run URL."""
+        monkeypatch.setattr(sys.modules["door_notify.door_notify"].threading, "Thread", _ImmediateThread)
+        store = _real_store(tmp_path, monkeypatch)
+        now = time.time()
+        store.publish_bundle("garage", _garage_bundle("r-push", now - 30.0))
+
+        app = _make_app(
+            dict(_GARAGE_AI_ARGS, notify_services=["notify.mobile_app_test_phone"]),
+            friendly_name="Wagoneer Garage Door",
+        )
+
+        def run_in_side_effect(cb, delay, **kw):
+            cb(kw)
+            return "h"
+
+        app.run_in.side_effect = run_in_side_effect
+        app._pending["cover.wagoneer"] = {
+            "events": [{"state": "open", "timestamp": now - 300.0}],
+            "state": "open",
+            "timestamp": now - 300.0,
+            "handle": "handle-1",
+            "door_name": "Wagoneer Garage Door",
+            "from_display": "closed",
+            "ai_run_id": "r-push",
+            "ai_run_started_ts": now - 290.0,
+        }
+
+        app._on_delay_expired({"entity_id": "cover.wagoneer"})
+
+        assert app.call_service.call_count == 1
+        args, kwargs = app.call_service.call_args
+        assert args[0] == "notify/mobile_app_test_phone"
+        assert kwargs["data"]["image"] == "/media/local/detection-summary/garage/r-push.png"
+        assert "One person walked to the car." in kwargs["message"]
+        assert app._door_already_sent_run("r-push", "cover.wagoneer")

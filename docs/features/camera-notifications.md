@@ -75,7 +75,7 @@ The `door_notify` app listens for door open/close events (both `binary_sensor` a
 Key features:
 
 - **Consolidation window** — rapid open/close events are batched into a single notification
-- **AI attachment** — when a detection summary is available for the door's camera, the AI description and snapshot are included in the notification
+- **AI attachment** — when a detection summary is available for the door's camera, the AI description and that run's own illustration are included in the notification. The image URL names the run, so opening an older notification never shows a newer scene, and Home Assistant serves it only to authenticated Home Assistant clients.
 - **Multiple doors** — each door gets its own app instance with independent config
 
 ## Architecture

@@ -21,6 +21,7 @@ detection_summary_app/
 ├── bundle.py           — Bundle dict assembly, stable image mirroring, trace artifacts
 ├── narrative.py        — Run-level narrative synthesis (second LLM step)
 ├── retention.py        — Run directory lifecycle (monthly archival and cleanup)
+├── notify_image.py     — Per-run push image under HA's authenticated local media source
 └── prompting/
     ├── schema_specs.py         — ScoreFieldSpec + ScoreSchemaSpec; schema_from_profile()
     ├── score_prompt_builder.py — Scoring instructions for the multimodal LLM
@@ -166,9 +167,15 @@ Consumers (e.g. `DoorNotify`) listen for `detection_summary/run_published` match
 ## Key Home Assistant concepts
 
 - **Snapshots** are written by HA via `camera.snapshot` into `/media/...`
-- Push notifications use a **`local_file` camera** pointing at a stable path:
+- Dashboards use a **`local_file` camera** pointing at a stable path:
   - `/media/detection-summary/<bundle_key>/detection_summary_generated.png`
-  - Notifications attach `/api/camera_proxy/<camera_entity_id>`
+  - `/api/camera_proxy/<camera_entity_id>` always serves the *latest* run, so it is the wrong URL for a push that the phone may fetch later
+- Push notifications attach a **per-run image** instead (OP1249). Each run's `generated.png` is copied to
+  `/media/local/detection-summary/<bundle_key>/<run_id>.png`. The copy is atomic, and the folder keeps the newest `notify_image_keep`.
+  The bundle carries `generated_image.notify_image_url` = `/media/local/detection-summary/<bundle_key>/<run_id>.png`.
+  - HA's `media_dirs.local` is `/media/local` (set in HA `configuration.yaml`). HA serves that directory at `/media/local/...` **with authentication**. The Companion apps send their auth header for this relative URL, and it resolves through the Nabu Casa remote URL.
+  - `/config/www` (`/local/...`) is deliberately not used: HA serves it without authentication.
+  - Every HA user can browse these images under Media › My media › detection-summary. The camera entities already show each bundle's latest image to the same users.
 - The app **self-provisions** `input_text.<bundle_key>_detection_summary` on startup; no manual helper creation needed
 - `local_file` cameras and shell commands must be added to `configuration.yaml` manually
 - The ComfyUI server is a prerequisite the app cannot provision: the default workflow needs **ComfyUI >= 0.37.0**, the three Qwen-Image-2.1 model files on the server (listed in the [ComfyUI provider README](../../providers/ai_providers/comfyui/README.md)), and a **second GPU that ComfyUI enumerates as `gpu:1`** — the bundle default pins the render to that card. All are managed in the haynes-ops repo. A host with only one GPU degrades rather than breaks: ComfyUI rejects the graph and the provider falls back to the GPU-agnostic registry default, paying a rejected `POST /prompt` on every render until the bundle is pointed back at `qwen-image-2.1-2609-25step-edit-3frame`
@@ -410,6 +417,16 @@ ai_provider_conf:
 | `selected_generated_filename` | `detection_summary_selected_generated.png` |
 | `bundle_runs_subdir` | `runs` |
 | `write_bundle_json` | `true` |
+
+#### Notification image (OP1249)
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `notify_image_enabled` | `true` | Copy each run's generated image for push attachments |
+| `notify_image_media_ha_dir` | `/media/local` | HA path of the media source's `local` dir (must match HA `media_dirs.local`) |
+| `notify_image_url_base` | `/media/local` | URL HA serves that dir at |
+| `notify_image_subdir` | `detection-summary/<bundle_key>` | Folder under the media dir; `..` is rejected at startup |
+| `notify_image_keep` | `50` | Newest per-run images kept (about 2.5 MB each) |
 
 #### Run narrative
 
