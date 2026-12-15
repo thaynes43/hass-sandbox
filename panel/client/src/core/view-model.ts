@@ -37,6 +37,8 @@ export interface Entry {
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
   notificationPaused?: boolean
   timerSlot?: 1 | 2 | 3
+  /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
+  photoFilter?: string
   schoolDays?: readonly SchoolDay[]
   key: string
   label: string
@@ -167,6 +169,9 @@ function noticeList(raw: unknown): Notice[] | undefined {
   return notices
 }
 
+// Not a name to read: control and layout characters, slashes, markup, and dotted words such as hosts and entity IDs.
+const NOT_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069<>/\\]|&#?\w+;|(?<![\w.])[a-z_]+(?:\.[a-z0-9_]+)+(?![\w.])/u
+
 /** One entry, or null when any field is not exactly as the contract says. */
 export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>): Entry | null {
   if (!KEY_PATTERN.test(key) || !isModel(raw)) return null
@@ -226,6 +231,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       entry.notices = notices
       if (raw.notificationPaused === true) entry.notificationPaused = true
     }
+  }
+  if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
+    // A bad or missing name leaves the reading as it was. The name is kept as sent.
+    const name = raw.photoFilter
+    if (isText(name, 80) && name.trim() && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot
@@ -618,7 +628,14 @@ export function describe(entry: Entry, now: number): Reading {
           : parsed !== null
             ? withUnit(trim(parsed), a.unit_of_measurement)
             : withUnit(plain, a.unit_of_measurement)
-      return { title: label, value, detail: message ?? '', tone: parsed !== null ? 'idle' : tone }
+      // The filter on display names the row, and the state stays the value. The words do not say it was chosen here.
+      const filter = entry.photoFilter
+      return {
+        title: filter ?? label,
+        value,
+        detail: filter ? join(['Filter on display', message]) : (message ?? ''),
+        tone: parsed !== null ? 'idle' : tone,
+      }
     }
   }
 }
