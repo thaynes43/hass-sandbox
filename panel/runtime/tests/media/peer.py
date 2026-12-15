@@ -11,8 +11,6 @@ from typing import Any
 
 import uvicorn
 from fastapi.responses import HTMLResponse
-from starlette.types import Message, Receive, Scope, Send
-
 from frames import item, synthetic_source
 from panel_gateway.camera_http import mount_camera_http
 from panel_gateway.camera_reader import CameraReader
@@ -23,6 +21,7 @@ from panel_gateway.connected import PROFILE_ID, VIEW_IDS, load_policy
 from panel_gateway.gateway import Gateway
 from panel_gateway.server import create_app
 from panel_gateway.stills import StillCache
+from starlette.types import Message, Receive, Scope, Send
 from tests.fakes import SYNTHETIC_HA_TOKEN, MockHA
 
 LOOPBACK = "127.0.0.1"
