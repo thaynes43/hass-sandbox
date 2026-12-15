@@ -201,6 +201,12 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 45 nice -n 19 node panel/runtime/tests/countdown/check.cjs
+      - name: Verify scoped power controls on all twelve room routes offline
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 75 nice -n 19 node panel/runtime/tests/room_power/check.cjs
       - name: Exercise offline controls with the in-memory gateway and timer peer
         timeout-minutes: 1
         run: |

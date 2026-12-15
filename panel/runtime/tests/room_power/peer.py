@@ -16,9 +16,14 @@ def rooms():
     states = {"sensor.synthetic_temperature": "78"}
     for number, view in enumerate(VIEWS[1:]):
         source[view] = {}
-        for pos, (kind, group) in enumerate((
-            ("light", "lights"), ("light", "lights"), ("switch", "switches"), ("fan", "fans")
-        )):
+        for pos, (kind, group) in enumerate(
+            (
+                ("light", "lights"),
+                ("light", "lights"),
+                ("switch", "switches"),
+                ("fan", "fans"),
+            )
+        ):
             entity = f"{kind}.synthetic_area_{number}_{pos}"
             source[view][entity] = group
             # Adjacent rooms deliberately share the same labels.
@@ -49,7 +54,10 @@ async def main():
         assert client.accepted
         harness.ha.apply_service_calls = False
         expected = None
-        print(json.dumps({"keys": keys, "capabilities": sorted(policy.actions)}), flush=True)
+        print(
+            json.dumps({"keys": keys, "capabilities": sorted(policy.actions)}),
+            flush=True,
+        )
         for line in sys.stdin:
             batch = json.loads(line)
             for frame in batch:
@@ -64,16 +72,25 @@ async def main():
                     harness.ha.set_state(target, "on" if on else "off", context)
                     expected = None
                 elif frame["type"] == "outside":
-                    harness.ha.set_state(targets[frame["key"]], frame["state"], "someone-else")
+                    harness.ha.set_state(
+                        targets[frame["key"]], frame["state"], "someone-else"
+                    )
                 else:
                     if frame["type"] == "command":
                         context = harness.ha.new_context()
                         harness.ha.ack_context = context
-                        expected = targets[frame["actionId"].removesuffix(".set")], frame["args"]["on"], context
+                        expected = (
+                            targets[frame["actionId"].removesuffix(".set")],
+                            frame["args"]["on"],
+                            context,
+                        )
                     await client.send(frame)
                 await harness.clock.advance(0)
-            frames = client.drain() + await harness.tick(client, 0.25, step=0.25)
-            wire = json.dumps({"frames": frames, "calls": len(harness.ha.service_calls)})
+            await harness.clock.advance(0.3)
+            frames = client.drain()
+            wire = json.dumps(
+                {"frames": frames, "calls": len(harness.ha.service_calls)}
+            )
             assert ".synthetic_" not in wire
             print(wire, flush=True)
 
