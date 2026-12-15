@@ -45,6 +45,8 @@ const FIRST_ROWS: ReadonlyMap<string, (entry: Entry) => number> = new Map([
   ['health', ({ healthHeartbeat }: Entry) => (healthHeartbeat ? 0 : 1)],
   // A text summary that has something to read, the locks, a summary with nothing to read, then the rest.
   ['locks', ({ kind, state }: Entry) => (kind === 'input_text' ? (unread(state) ? 2 : 0) : kind === 'lock' ? 1 : 3)],
+  // The frame that names the filter it has on display, then the rest.
+  ['photos', ({ photoFilter }: Entry) => (photoFilter ? 0 : 1)],
   // Indicators that are on, running and paused timers, the other timers, then the rest.
   [
     'timers',
