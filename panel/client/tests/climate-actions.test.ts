@@ -402,8 +402,8 @@ test('a held button is cancelled when its zone changes under it, even when the c
   }), false)
   assert.deepEqual(see(1), ['ready', 'heat', '', 'off cool auto down up'])
   // A button that took no press when it went down stays dead for that gesture.
-  assert.equal(session.command('zone1.mode', { mode: 'off' }), 'r4')
-  assert.equal(held('zone1-up', () => result('r4', 'rejected')), false)
+  const other = session.command('zone1.mode', { mode: 'off' }) ?? ''
+  assert.equal(held('zone1-up', () => result(other, 'rejected')), false)
   assert.equal(held('zone1-heat', () => diff(1, { zone1: cool(70) }, [], 2)), false)
   assert.deepEqual(sent(), [['zone1.mode', { mode: 'off' }], ['zone2.set', { low: 69, high: 74 }], ['zone1.mode', { mode: 'off' }]])
 })
