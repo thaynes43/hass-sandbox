@@ -6,6 +6,7 @@ import postcss from 'postcss'
 import { parse } from 'svelte/compiler'
 import { NOT_REPORTED, comfortView, type Zone } from '../src/core/comfort-view.ts'
 import { attributeRows, describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // Every key, label, state and number below is made up for the test. Nothing here is household data.
 
@@ -297,23 +298,39 @@ const ast = parse(source, { filename: VIEW, modern: true })
 test('the view is read only: plain text elements, the agreed test ids and no action, camera, timer or network', () => {
   const elements = new Set<string>()
   const attributes = new Set<string>()
-  const tags = new Set<string>()
-  walk(ast.fragment, (node) => {
-    if (node.type === 'RegularElement') elements.add(String(node.name))
-    else if (node.type === 'Attribute') attributes.add(String(node.name))
-    else if (node.type) tags.add(node.type)
-  })
+  const forbidden = new Set([
+    'OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'SvelteComponent',
+    'StyleDirective', 'SpreadAttribute',
+  ])
+  for (const [file, text, fragment, expectedComponents] of [
+    [VIEW, source, ast.fragment, ['FactCard', 'Facts']],
+    ['FactCard.svelte', factCard, parse(factCard, { filename: 'FactCard.svelte', modern: true }).fragment, ['Facts']],
+    ['Facts.svelte', facts, parse(facts, { filename: 'Facts.svelte', modern: true }).fragment, []],
+  ] as const) {
+    const components: string[] = []
+    walk(fragment, (node) => {
+      if (node.type === 'RegularElement') {
+        elements.add(String(node.name))
+        for (const attribute of node.attributes as Node[]) {
+          if (attribute.type === 'Attribute') attributes.add(String(attribute.name))
+        }
+      }
+      if (node.type === 'Component') components.push(String(node.name))
+      assert.ok(!forbidden.has(node.type ?? ''), `${file}: ${node.type}`)
+    })
+    assert.deepEqual(components.sort(), expectedComponents, file)
+    const script = text.slice(0, text.indexOf('</script>'))
+    assert.doesNotMatch(script, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|Date\.now|callService|\$effect|\$state/, file)
+    assert.doesNotMatch(text, /°[FC]|fahrenheit|celsius/i, file)
+  }
   assert.deepEqual([...elements].sort(), ['article', 'dd', 'div', 'dl', 'dt', 'h2', 'p', 'span'])
   assert.deepEqual([...attributes].sort(), ['class', 'data-testid', 'data-tone'])
-  for (const type of ['Component', 'OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective']) {
-    assert.ok(!tags.has(type), type)
-  }
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
-  assert.equal(source.match(/<article class="card fact" data-testid="detail-\{(?:zone\.)?entry\.key\}"[^>]*>\s*<h2>\{(?:zone\.)?entry\.label\}<\/h2>/g)?.length, 2)
+  assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 1)
+  assertFactCard(source, /\{#each comfort\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} \/>/)
+  assert.match(source, /import Facts from '\.\/Facts\.svelte'/)
+  assert.match(source, /<Facts rows=\{zone\.rows\} \/>/)
   assert.match(source, /let \{ entries, now \}: \{ entries: readonly Entry\[\]; now: number \} = \$props\(\)/)
-  const script = source.slice(0, source.indexOf('</script>'))
-  assert.doesNotMatch(script, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|Date\.now|callService|\$effect|\$state/)
-  assert.doesNotMatch(source, /°[FC]|fahrenheit|celsius/i)
 })
 
 test('the scoped style uses only role tokens every palette defines, so it follows all four themes', () => {

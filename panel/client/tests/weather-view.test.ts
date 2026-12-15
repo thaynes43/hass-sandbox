@@ -13,6 +13,7 @@ import {
   weatherReading,
   type ForecastDay,
 } from '../src/core/weather-view.ts'
+import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // Every value here is made up for the test: no real place, reading or forecast.
 const NOON = Date.parse('2031-03-10T16:00:00Z') // Monday, noon in New York
@@ -242,11 +243,10 @@ test('the glance is spans inside the card button and the detail keeps its hooks'
 
   const detail = source('src/views/WeatherDetail.svelte')
   assert.match(detail, /data-testid="weather-detail"/)
-  assert.match(detail, /data-testid="detail-\{entry\.key\}"/)
-  assert.match(detail, /<h2>\{entry\.label\}<\/h2>/)
-  assert.match(detail, /attributeRows\(entry, now\)/)
-  assert.match(detail, /\{#each entries as entry \(entry\.key\)\}/)
-  for (const text of [glance, detail]) {
+  assertFactCard(detail, /\{#each entries as entry \(entry\.key\)\}\s*\{@const reading = weatherReading\(entry, now\)\}\s*<FactCard \{entry\} \{now\} \{reading\} said=\{reading\.condition\} \/>/)
+  assert.match(factCard, /\{#if said !== undefined\}\s*\{#if said\}\s*<p class="said">\{said\}<\/p>/)
+  assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
+  for (const text of [glance, detail, factCard, facts]) {
     assert.doesNotMatch(text, /Date\.now|setTimeout|setInterval|fetch\(|import\(|<svg|<img|url\(|animation|transition|filter|\bstyle=/)
   }
 })
