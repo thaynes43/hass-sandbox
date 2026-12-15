@@ -163,7 +163,7 @@ def test_confirm_moves_baseline_and_old_step_goes_stale() -> None:
     assert relay.request("kitchen.volume", {"level": 50}, "c2") == "accepted"
 
 
-@pytest.mark.parametrize("result", [PLAYING, at(50), at(44), at(45 + 1, "idle")])
+@pytest.mark.parametrize("result", [PLAYING, at(50), at(44), at(46, "idle")])
 def test_wrong_volume_with_context_is_error(result: dict[str, object]) -> None:
     relay, _ = make()
     assert relay.request("kitchen.volume", {"level": 45}, "c1") == "accepted"
