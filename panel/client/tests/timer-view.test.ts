@@ -346,7 +346,7 @@ test('the countdown stands in only for a quiet board, and only with something to
 
   // No countdown, or none that can be read, leaves the quiet board on the card under its own name.
   assert.equal(countdownReady(ready), true)
-  for (const state of [null, 'unavailable', 'unknown', '', '   ']) {
+  for (const state of [null, 'unavailable', 'unknown', '', '   ', 'idle', ' Idle ', 'stale', 'error', 'failed']) {
     const unread = [countdownEntry('c1', state), countdownEntry('c2', state)]
     assert.equal(countdownReady(unread), false, String(state))
     const card = timerCard(allQuiet(), unread, at)

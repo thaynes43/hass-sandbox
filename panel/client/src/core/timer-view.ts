@@ -146,9 +146,9 @@ export function countdownFallback(countdown: readonly Entry[]): CardPlan {
   return planCard(countdown, FALLBACK_ROOM, false, FALLBACK_PER_LINE)
 }
 
-/** True when the countdown group has something to read: an entry that is not missing, unavailable, unknown or blank. */
+/** The publisher reports idle when it has no visible countdown. Status words do not replace timers. */
 export function countdownReady(countdown: readonly Entry[]): boolean {
-  return countdown.some(({ state }) => state !== null && state !== 'unavailable' && state !== 'unknown' && state.trim() !== '')
+  return countdown.some(({ state }) => state !== null && !['', 'idle', 'unavailable', 'unknown', 'error', 'failed', 'stale'].includes(state.trim().toLowerCase()))
 }
 
 /**
