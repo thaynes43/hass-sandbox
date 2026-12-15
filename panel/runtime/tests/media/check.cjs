@@ -1,8 +1,21 @@
-// Synthetic image data crosses only the child's stdout and a disconnected browser context.
+// The synthetic proxy runs inside the Python child. Only rendered frames enter the offline browser.
 const { execFileSync } = require('node:child_process')
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
+
+async function seeImage(image, index) {
+  await image.waitFor()
+  // Check pixels independently of the displayed ID or generated URL.
+  const [width, height, red] = await image.evaluate(async el => {
+    await el.decode()
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.drawImage(el, 10, 10, 1, 1, 0, 0, 1, 1)
+    return [el.naturalWidth, el.naturalHeight, ctx.getImageData(0, 0, 1, 1).data[0]]
+  })
+  assert.deepEqual([width, height], [1920, 1080])
+  assert.ok(Math.abs(red - (20 + 10 * index)) < 4, `unexpected image for source ${index}`)
+}
 
 async function run() {
   const python = process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python'
@@ -10,8 +23,9 @@ async function run() {
     env: { PATH: process.env.PATH, PYTHONPATH: 'panel/gateway' },
     maxBuffer: 4_000_000,
   }))
+  assert.equal(frames.length, 9)
   assert.equal(new Set(frames).size, 9)
-  console.log('Nine synthetic stills, including generation and encoding', { cpuMs, peakKiB })
+  console.log('Nine loopback camera stills, including generation and encoding', { cpuMs, peakKiB })
   const bundle = await script('camera-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   try {
@@ -30,25 +44,25 @@ async function run() {
     const audit = () => page.evaluate(() => window.audit())
     const tile = i => page.getByTestId('camera-feed' + i)
     const back = page.getByTestId('camera-back')
+    const expandedImage = page.getByTestId('cameras-expanded').locator('img')
     await tile(8).waitFor()
     assert.equal(await page.locator('[data-testid^="camera-feed"]').count(), 9)
     for (let i = 0; i < 8; i++) {
-      const img = tile(i).locator('img')
-      await img.waitFor()
-      await img.evaluate(el => el.decode())
-      assert.deepEqual(await img.evaluate(el => [el.naturalWidth, el.naturalHeight]), [1920, 1080])
+      await seeImage(tile(i).locator('img'), i)
     }
+    await page.locator('[data-testid="camera-feed8"][data-status="unavailable"]').waitFor()
     assert.equal((await audit()).calls.length, 9)
     await page.clock.fastForward(4999)
     assert.equal((await audit()).calls.length, 9)
     await page.clock.fastForward(1)
-    await tile(8).locator('img').waitFor()
-    await tile(8).locator('img').evaluate(el => el.decode())
+    await seeImage(tile(8).locator('img'), 8)
     await tile(0).tap()
     await back.waitFor()
+    await seeImage(expandedImage, 0)
     await back.tap()
     await tile(1).tap()
     await back.waitFor()
+    await seeImage(expandedImage, 1)
     await page.clock.fastForward(60000)
     await back.waitFor({ state: 'hidden' })
     const snapshot = await audit()
@@ -58,6 +72,7 @@ async function run() {
     await page.clock.fastForward(60000)
     assert.equal((await audit()).exits, 1)
     await page.evaluate(() => window.stopGrid())
+    assert.equal(await page.getByTestId('cameras').count(), 0)
     const done = await audit()
     const last = new Map()
     for (const [id, time] of done.calls) {
@@ -75,18 +90,9 @@ async function run() {
     const photos = (idle, corrupt = false) => page.evaluate(
       args => window.showPhotos(...args), [frames.slice(0, 3), idle, corrupt],
     )
-    async function seePhoto(index) {
-      const image = page.locator('[data-testid="frame-photo"][data-photo="photo' + index + '"]')
-      await image.waitFor()
-      await image.evaluate(el => el.decode())
-      // Verify actual content, independently of the displayed ID or generated URL.
-      const red = await image.evaluate(el => {
-        const ctx = document.createElement('canvas').getContext('2d')
-        ctx.drawImage(el, 10, 10, 1, 1, 0, 0, 1, 1)
-        return ctx.getImageData(0, 0, 1, 1).data[0]
-      })
-      assert.ok(Math.abs(red - (20 + 10 * index)) < 4, 'unexpected photo')
-    }
+    const seePhoto = index => seeImage(
+      page.locator('[data-testid="frame-photo"][data-photo="photo' + index + '"]'), index,
+    )
     async function closePhotos() {
       await page.evaluate(() => window.stopPhotos())
       const end = await photoAudit()

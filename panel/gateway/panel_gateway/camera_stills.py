@@ -127,6 +127,7 @@ class CameraStills:
             raise ValueError("timeout must be positive and finite")
         if not 1 <= max_pending <= MAX_CAMERAS:
             raise ValueError("max_pending must be between one and nine")
+        self._profile_id = profile_id
         self._cameras = home_cameras(policy, profile_id)
         self._loader = loader
         self._cache = cache
@@ -144,6 +145,10 @@ class CameraStills:
         self._slot = asyncio.Semaphore(1)
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="camera-stills")
         self._closed = False
+
+    def matches(self, policy: Policy, profile_id: str) -> bool:
+        """Require the same profile and every key-to-entity binding, without exposing IDs."""
+        return self._profile_id == profile_id and self._cameras == home_cameras(policy, profile_id)
 
     @property
     def cameras(self) -> frozenset[str]:
