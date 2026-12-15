@@ -37,8 +37,10 @@ This checks command handling in software. Physical feedback timing, scene
 effects and permission for live control require separate evidence.
 
 The volume test mounts the same speaker selector with volume grants only.
-A dedicated offline peer verifies the selected speaker and the normalized
-volume payload against a fixed sequence. It keeps each request pending
-until the matching observation or deadline. The five-point step and exact
+The peer passes client frames to the ASGI gateway. The in-memory HA
+transport records the speaker and normalized payload and provides separate
+attribute updates. An acknowledgement alone cannot move the displayed
+level. The browser checks independent speakers, a held gesture, timeout,
+both ends of the scale and recovery without a retry. The five-point step and exact
 integer feedback describe the synthetic players. Real speaker rounding and
 context propagation require separate checks. The live service remains read-only.
