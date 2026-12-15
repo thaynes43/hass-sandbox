@@ -39,8 +39,15 @@ def check(root: Path) -> None:
     with tempfile.TemporaryDirectory(dir=CLIENT / "tests", prefix="generated-") as work:
         view = Path(work) / "view"
         shutil.copytree(module / "client", view)
-        for command in (["eslint", "--max-warnings=0", str(view)], ["svelte-check", "--workspace", str(view), "--no-tsconfig", "--fail-on-warnings"]):
-            subprocess.run([CLIENT / "node_modules/.bin" / command[0], *command[1:]], cwd=CLIENT, check=True)
+        tools = CLIENT / "node_modules/.bin"
+        subprocess.run(
+            [tools / "eslint", "--max-warnings=0", view], cwd=CLIENT, check=True
+        )
+        subprocess.run(
+            [tools / "svelte-check", "--workspace", view, "--no-tsconfig", "--fail-on-warnings"],
+            cwd=CLIENT,
+            check=True,
+        )
         subprocess.run(
             ["node", "scripts/check-feature.mjs", str(view)],
             input=json.dumps(models),
