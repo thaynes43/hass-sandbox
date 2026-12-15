@@ -43,8 +43,8 @@ Limitations:
   is not a secret: anyone who knows an entity ID can compute its key. Authority comes
   only from the grant list and the profile, never from knowing a key.
 * Only on/off. Brightness, speed and other data are out of scope.
-* A grant list compiled for an older binding fails closed (``grant_unbound`` or
-  ``grant_entity``); it is never re-mapped.
+* A grant fails closed if its item disappears, moves or no longer matches.
+  An unrelated edit or label change leaves an exact grant intact.
 """
 
 from __future__ import annotations

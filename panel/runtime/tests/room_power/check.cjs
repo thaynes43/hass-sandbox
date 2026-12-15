@@ -111,6 +111,7 @@ async function run() {
     await down()
     await visit(views[1])
     await status(keys[views[1]][0], 'ready')
+    assert.equal(await button(light).count(), 0)
     await up()
     await exchange()
     await visit(views[0])
@@ -134,6 +135,7 @@ async function run() {
       await press(key, true)
     }
     await visit('home')
+    assert.equal(await page.locator('button[data-testid^="power-"]').count(), 0)
     await deniedOnWire(light)
     assert.equal(calls, 15)
     assert.deepEqual(faults, [])
