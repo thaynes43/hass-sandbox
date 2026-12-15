@@ -81,7 +81,7 @@ def test_non_string_names_are_absent(value: object) -> None:
 
 
 @pytest.mark.parametrize("name", [
-    "", "   ", "\t\n",
+    "", "   ", "\t\n", "\u200d \u200c", "\ufe0f",
     "unknown", "Unavailable", "none", "NULL",
     "x" * 81, "😀" * 40 + "x", " " + "x" * 81,
     # URLs and URI schemes

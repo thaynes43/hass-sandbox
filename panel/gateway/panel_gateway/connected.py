@@ -292,6 +292,8 @@ def photo_filter(value: object) -> str | None:
         return None
     if not _valid_label_text(text) or text.casefold() in _NO_STATE | {"none", "null"}:
         return None
+    if not any(unicodedata.category(ch)[0] in "LNPS" for ch in text):
+        return None
     if len(text.encode("utf-16-le")) > 2 * _PHOTO_FILTER_UNITS:
         return None
     if any(unicodedata.category(ch) == "Cf" and ch not in _PHOTO_FILTER_JOINERS for ch in text):

@@ -64,6 +64,7 @@ test('a name that is not plain display text is left out and the reading stays', 
   const refused: unknown[] = [
     // Not a text, or blank.
     undefined, null, 7, true, [NAME], { name: NAME }, '', ' ', '\u00a0', ' \u2003 ',
+    '\u200d \u200c', '\ufe0f',
     // Controls, line breaks, direction overrides and broken letters.
     'Line\nbreak', 'Tab\there', 'Nul\u0000', 'Bell\u0007', 'Del\u007f', 'C1\u0085', 'Sep\u2028', 'Para\u2029', 'Flip\u202eped', 'Iso\u2066late', 'Half\ud83d', '\ude00Half',
     // Addresses.
