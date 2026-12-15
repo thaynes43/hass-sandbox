@@ -1,8 +1,9 @@
 <script lang="ts">
-  let { name }: { name: string } = $props()
+  // A set is a vocabulary of its own. A name outside it gets the set's neutral shape, never one of the shapes below it.
+  let { name, set }: { name: string; set?: 'subject' } = $props()
 </script>
 
-<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon={name} /></svg>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon={name} data-set={set} /></svg>
 
 <style>
   /* Static geometry on a 24-unit grid. Unknown names use the panel outline. */
@@ -61,4 +62,27 @@
   path[data-icon="cloffice"] { d: path("M6 3h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM12 12v4M2 16h20M4 16v5m16-5v5"); }
   path[data-icon="kids-bedrooms"] { d: path("M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z"); }
   path[data-icon="bed-bath-beyond"] { d: path("M2 11h20M4 11v3q0 5 5 5h6q5 0 5-5v-3M7 19l-1 2m11-2 1 2M5 11V5a3 3 0 0 1 6 0"); }
+
+  /* School subjects, by the publisher's icon token. The first rule is the neutral ring for any other token. */
+  path[data-set][data-icon] { d: path("M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"); }
+  path[data-set][data-icon="school"] { d: path("M2 9l10-5 10 5-10 5ZM6 11v5q6 4 12 0v-5M22 9v6"); }
+  path[data-set][data-icon="food"] { d: path("M3 3v5q0 4 4 4t4-4V3M7 3v18M20 3q-5 1-5 11h5Zm0 11v7"); }
+  path[data-set][data-icon="account-group"] { d: path("M12 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM6 20v-1a6 6 0 0 1 12 0v1M5 8a2.5 2.5 0 1 0 0 5M2 19a4 4 0 0 1 2.5-3.7M19 8a2.5 2.5 0 1 1 0 5M22 19a4 4 0 0 0-2.5-3.7"); }
+  path[data-set][data-icon="drama-masks"] { d: path("M4 4h16v7a8 8 0 0 1-16 0ZM8 9h2m4 0h2M9 14q3 2 6 0"); }
+  path[data-set][data-icon="palette"] { d: path("M12 3a9 9 0 0 0 0 18c1.4 0 2-.9 2-1.9 0-.6-.3-1-.6-1.5-.3-.4-.5-.8-.5-1.3 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.2-4-7.5-9-7.5ZM7.5 11.5h.1M10 7.5h.1M14.5 7.5h.1M17.3 10.5h.1"); }
+  path[data-set][data-icon="calculator-variant"] { d: path("M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM8 7h8M8 12h.1m3.9 0h.1m3.9 0h.1M8 16h.1m3.9 0h.1m3.9 0h.1"); }
+  path[data-set][data-icon="book-open-page-variant"] { d: path("M2 5q5-2 10 1 5-3 10-1v15q-5-2-10 1-5-3-10-1Zm10 1v15"); }
+  path[data-set][data-icon="flask"] { d: path("M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3M7.5 15h9"); }
+  path[data-set][data-icon="earth"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3 12h18M12 3q-4 4.5-4 9t4 9m0-18q4 4.5 4 9t-4 9"); }
+  path[data-set][data-icon="translate"] { d: path("M3 5h10M8 3v2m3.5 0Q10 11 4 14m2-6q2 4 6 5.5M13 21l4-10 4 10m-6.5-3h5"); }
+  path[data-set][data-icon="run"] { d: path("M12 4a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 11l2-3 4-.5 3.5 2.5 2.5-1M13 7.5 11 13l3.5 2.5-.5 5M11 13l-2.5 4h-4"); }
+  path[data-set][data-icon="heart-pulse"] { d: path("M12 20C5 15 3 11.5 3 8.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 9 1.5c0 3-2 6.5-9 11.5ZM6 12h3l2-3 2 5 1.5-2H18"); }
+  path[data-set][data-icon="cog"] { d: path("M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"); }
+  path[data-set][data-icon="laptop"] { d: path("M5 5h14a1 1 0 0 1 1 1v10H4V6a1 1 0 0 1 1-1ZM2 19h20"); }
+  path[data-set][data-icon="trumpet"] { d: path("M2 12h13q4-1 6-5v10q-2-4-6-5M7 8v4m2.5-4v4M12 8v4M5 12v2a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2v-2"); }
+  path[data-set][data-icon="microphone-variant"] { d: path("M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"); }
+  path[data-set][data-icon="violin"] { d: path("M12 2v7M10 2h4M12 9c-3 0-4 2-3 4-2 1-3 3-3 5a6 4 0 0 0 12 0c0-2-1-4-3-5 1-2 0-4-3-4ZM10 16h4"); }
+  path[data-set][data-icon="music"] { d: path("M9 17V6l12-3v12M9 10l12-3M3 17a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0M15 15a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0"); }
+  path[data-set][data-icon="library"] { d: path("M3 9l9-6 9 6ZM5 9v9m4.7-9v9m4.6-9v9M19 9v9M4 18h16M3 21h18"); }
+  path[data-set][data-icon="puzzle-outline"] { d: path("M4 7h4.5a2.5 2.5 0 1 1 5 0H18v4.5a2.5 2.5 0 1 1 0 5V21H4Z"); }
 </style>

@@ -1073,6 +1073,28 @@ main.theming > :not(.theme) {
   white-space: pre-line;
 }
 
+/* Schedule on Home: today and the next rotation, one fixed row each. The date and the day line up, the icons are clipped before they push the row wider, and the note takes what is left. */
+.sched-when {
+  flex: none;
+  min-width: 6ch;
+}
+
+.sched-day {
+  min-width: 5ch;
+}
+
+.sched-icons {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sched-icons svg {
+  width: 22px;
+  height: 22px;
+}
+
 /* Calendar detail: seven local days, then later events and calendars with nothing to list. */
 .agenda {
   display: flex;
