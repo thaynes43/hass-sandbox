@@ -112,7 +112,8 @@
     letter-spacing: -0.5px;
   }
 
-  .dated {
+  .dated,
+  .said {
     font: var(--body);
     letter-spacing: 0;
   }
