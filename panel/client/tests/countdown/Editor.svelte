@@ -255,6 +255,59 @@
     {/if}
   </div>
 
+  <div class="card rotation" role="group" aria-labelledby="{uid}-rotation-heading">
+    <h3 id="{uid}-rotation-heading">Rotation</h3>
+    <label for="{uid}-rotation">Seconds on each countdown</label>
+    <div class="stepper">
+      <button type="button" data-testid="rotation-down" aria-label="One second less" disabled={engaged || (rotationSeconds ?? ROTATION_MIN) <= ROTATION_MIN} onclick={() => stepRotation(-1)}>
+        −
+      </button>
+      <input
+        id="{uid}-rotation"
+        type="number"
+        data-testid="rotation"
+        inputmode="numeric"
+        required
+        min={ROTATION_MIN}
+        max={ROTATION_MAX}
+        step="1"
+        disabled={engaged}
+        aria-invalid={rotationSeconds === null ? true : undefined}
+        aria-describedby="{uid}-rotation-hint"
+        value={rotationShown}
+        oninput={(event) => typeRotation(event.currentTarget.value)}
+      />
+      <button type="button" data-testid="rotation-up" aria-label="One second more" disabled={engaged || (rotationSeconds ?? ROTATION_MAX) >= ROTATION_MAX} onclick={() => stepRotation(1)}>
+        +
+      </button>
+      <button
+        type="button"
+        class="primary"
+        data-testid="apply-rotation"
+        disabled={!canApplyRotation}
+        aria-busy={sending === 'rotation' ? true : undefined}
+        onclick={applyRotation}
+      >
+        Apply
+      </button>
+    </div>
+    <p
+      class="hint"
+      id="{uid}-rotation-hint"
+      data-testid="rotation-hint"
+      data-error={rotationSeconds === null || rotationStale ? '' : undefined}
+      aria-live="polite"
+    >
+      {#if rotationSeconds === null}
+        Enter a whole number from {ROTATION_MIN} to {ROTATION_MAX}.
+      {:else if rotationStale}
+        The countdowns changed on another screen. It is now {model.rotation_interval_s} seconds. Change the number to continue.
+      {:else}
+        Now {model.rotation_interval_s} seconds. From {ROTATION_MIN} to {ROTATION_MAX}.
+      {/if}
+    </p>
+  </div>
+
   <div class="side">
     <p class="notice" data-testid="notice" data-kind={notice?.kind} role="status" aria-live="polite">{notice?.text ?? ''}</p>
 
@@ -396,59 +449,6 @@
     {:else}
       <p class="card idle">Choose a countdown to edit, or add a new one.</p>
     {/if}
-
-    <div class="card rotation" role="group" aria-labelledby="{uid}-rotation-heading">
-      <h3 id="{uid}-rotation-heading">Rotation</h3>
-      <label for="{uid}-rotation">Seconds on each countdown</label>
-      <div class="stepper">
-        <button type="button" data-testid="rotation-down" aria-label="One second less" disabled={engaged || (rotationSeconds ?? ROTATION_MIN) <= ROTATION_MIN} onclick={() => stepRotation(-1)}>
-          −
-        </button>
-        <input
-          id="{uid}-rotation"
-          type="number"
-          data-testid="rotation"
-          inputmode="numeric"
-          required
-          min={ROTATION_MIN}
-          max={ROTATION_MAX}
-          step="1"
-          disabled={engaged}
-          aria-invalid={rotationSeconds === null ? true : undefined}
-          aria-describedby="{uid}-rotation-hint"
-          value={rotationShown}
-          oninput={(event) => typeRotation(event.currentTarget.value)}
-        />
-        <button type="button" data-testid="rotation-up" aria-label="One second more" disabled={engaged || (rotationSeconds ?? ROTATION_MAX) >= ROTATION_MAX} onclick={() => stepRotation(1)}>
-          +
-        </button>
-        <button
-          type="button"
-          class="primary"
-          data-testid="apply-rotation"
-          disabled={!canApplyRotation}
-          aria-busy={sending === 'rotation' ? true : undefined}
-          onclick={applyRotation}
-        >
-          Apply
-        </button>
-      </div>
-      <p
-        class="hint"
-        id="{uid}-rotation-hint"
-        data-testid="rotation-hint"
-        data-error={rotationSeconds === null || rotationStale ? '' : undefined}
-        aria-live="polite"
-      >
-        {#if rotationSeconds === null}
-          Enter a whole number from {ROTATION_MIN} to {ROTATION_MAX}.
-        {:else if rotationStale}
-          The countdowns changed on another screen. It is now {model.rotation_interval_s} seconds. Change the number to continue.
-        {:else}
-          Now {model.rotation_interval_s} seconds. From {ROTATION_MIN} to {ROTATION_MAX}.
-        {/if}
-      </p>
-    </div>
   </div>
 </section>
 
@@ -476,10 +476,11 @@
     color-scheme: dark;
     box-sizing: border-box;
     display: grid;
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 760px;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 760px;
     grid-template-areas:
       'top top'
-      'list side';
+      'list side'
+      'rotation side';
     gap: var(--cd-gap);
     inline-size: 100%;
     max-inline-size: 1920px;
@@ -634,7 +635,7 @@
   .side {
     grid-area: side;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
     gap: 16px;
     min-block-size: 0;
   }
@@ -718,9 +719,13 @@
   .subject {
     overflow-wrap: anywhere;
   }
+  .rotation {
+    grid-area: rotation;
+  }
   .stepper {
     display: grid;
-    grid-template-columns: var(--cd-tap) minmax(0, 1fr) var(--cd-tap) auto;
+    grid-template-columns: var(--cd-tap) 200px var(--cd-tap) auto;
+    justify-content: start;
     gap: 12px;
   }
   .stepper button:not(.primary) {
