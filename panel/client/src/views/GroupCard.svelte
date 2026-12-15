@@ -63,21 +63,28 @@
     measure()
   })
 
+  interface Contact { clientX: number; clientY: number; identifier: number }
+  interface Gesture {
+    touches: ArrayLike<Contact>
+    changedTouches: ArrayLike<Contact>
+    cancelable: boolean
+    preventDefault(): void
+  }
   let from: { x: number; y: number; label: string; id: number } | undefined
 
-  function turn(step: number, event: { preventDefault(): void }): void {
+  function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
     if (!step || !movies || $arrange.on) return
-    event.preventDefault()
+    if (event.cancelable) event.preventDefault()
     held = movieTurn(entries, $now, room, held, step, pauseMovies())
   }
 
-  function press(event: TouchEvent): void {
+  function press(event: Gesture): void {
     const at = event.touches[0]
     from = movies && !$arrange.on && event.touches.length === 1
       ? { x: at.clientX, y: at.clientY, label: movies.label, id: at.identifier } : undefined
   }
 
-  function release(event: TouchEvent): void {
+  function release(event: Gesture): void {
     const start = from
     from = undefined
     const at = event.changedTouches[0]
@@ -85,8 +92,8 @@
     const step = swipeStep(at.clientX - start.x, at.clientY - start.y)
     if (!step) return
     // Cancel only this gesture's click. The next tap must open detail immediately.
-    if (event.cancelable) event.preventDefault()
     if (movies?.label === start.label) turn(step, event)
+    else if (event.cancelable) event.preventDefault()
   }
 
   function tap(event: { target: unknown }): void {

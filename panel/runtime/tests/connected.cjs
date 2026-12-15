@@ -609,8 +609,8 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   const preview = id('movie-glance')
   const first = startSlot * 15_000 + 2_000
   await setPanelTime(page, first)
-  const pageOf = async (number) => {
-    await glanceShows(page, 'In theaters', 'Test feature number ' + number, [])
+  const pageOf = async (number, label = 'In theaters') => {
+    await glanceShows(page, label, 'Test feature number ' + number, [])
     const titles = (await preview.innerText()).match(/Test feature number \d+/g)
     assert.deepEqual(titles, [number, number + 1, number + 2].map(n => 'Test feature number ' + n))
     assert.ok(await within(movies))
@@ -636,8 +636,12 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await pageOf(4)
   await movies.press('ArrowLeft')
   await pageOf(1)
+  await setPanelTime(page, first + 49_999)
+  await pageOf(1)
+  await setPanelTime(page, first + 50_000)
+  await pageOf(1, 'Coming soon')
   await setPanelTime(page, first + 75_000)
-  await glanceShows(page, 'Movies on Plex', 'Test feature number 1', [])
+  await pageOf(1, 'Movies on Plex')
   await preview.tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 80)
