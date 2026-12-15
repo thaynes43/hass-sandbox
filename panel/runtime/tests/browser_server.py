@@ -24,6 +24,7 @@ from panel.runtime.tests.week_fixture import (
     calendar_events,
     forecast_event,
     install_week,
+    notice_attributes,
 )
 
 LAN_DISPLAY = b"10.254.123.10"
@@ -399,6 +400,19 @@ async def main() -> None:
                             records[key]["a"]["categories"] = rows
                             records[key]["s"] = "partial"
                             change = {"s": "partial", "a": {"categories": rows}}
+                        elif cmd == "week" and args[0] in ("notice_rotate_paused", "notice_remove", "notice_restore"):
+                            key = "sensor.test_notices"
+                            attrs = records[key]["a"]
+                            if args[0] == "notice_rotate_paused":
+                                update = {"active_index": 3, "paused": True}
+                            elif args[0] == "notice_remove":
+                                items = attrs["notifications"]
+                                # Remove Pool reopening. Delivery expected stays active at its new raw index.
+                                update = {"active_index": 2, "notifications": items[:2] + items[3:]}
+                            else:
+                                update = notice_attributes()
+                            attrs.update(update)
+                            change = {"a": update}
                         elif cmd == "week" and args[0] in ("rotate", "remove", "return"):
                             key = "sensor.test_notices"
                             if args[0] == "rotate":
