@@ -123,7 +123,7 @@ test('the Home card reads the preview from the shared clock and wraps it in the 
   assert.ok(glance.includes('{#each movies.titles as title, at (at)}'))
   assert.ok(glance.includes('{title}'))
   // The page cue is text beside the shelf's name, and only when the shelf has a second page.
-  assert.ok(glance.includes('{movies.label}{#if movies.pages > 1}<span data-testid="movie-page">{movies.page + 1}/{movies.pages}</span>{/if}'))
+  assert.ok(glance.includes("{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}"))
   // Text only: spans inside the card's one button, with no picture, action or link of its own.
   assert.deepEqual([...new Set([...glance.matchAll(/<([a-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
   assert.doesNotMatch(glance, /\bon[a-z]+=|href|tabindex|role=|style=|url\(|\{@html/)

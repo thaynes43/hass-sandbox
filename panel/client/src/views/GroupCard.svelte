@@ -163,7 +163,7 @@
     {/if}
   {:else if movies}
     <span data-testid="movie-glance">
-      <span class="reading muted">{movies.label}{#if movies.pages > 1}<span data-testid="movie-page">{movies.page + 1}/{movies.pages}</span>{/if}</span>
+      <span class="reading muted">{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}</span>
       {#each movies.titles as title, at (at)}
         <span class="reading"><span class="grow ell">{title}</span></span>
       {/each}
