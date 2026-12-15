@@ -41,6 +41,14 @@ from .population import compute_population_bounds, compute_population_consensus
 from .narrative import NarrativeConfig, synthesize_run_narrative
 from .publish_gate import should_publish_bundle
 from .retention import delete_run_dir
+from .notify_image import (
+    NotifyImageConfig,
+    notify_image_filename,
+    notify_image_ha_dir,
+    notify_image_url,
+    prune_notify_images,
+    publish_notify_image,
+)
 from .profiles import (
     DetectionProfile,
     load_default_profile,
@@ -196,6 +204,15 @@ class DetectionSummary(hass.Hass):
         "media_fs_root": "/media",
         "write_bundle_json": True,
         "debug_preserve_run_dirs": False,
+        # Per-run notification image (OP1249): each run's generated image is copied
+        # into Home Assistant's local media source so a push can attach a URL that
+        # names that run (`/media/local/...`, authenticated) instead of the mutable
+        # `/api/camera_proxy/<camera>`. media_ha_dir must match HA's media_dirs.local.
+        "notify_image_enabled": True,
+        "notify_image_media_ha_dir": "/media/local",
+        "notify_image_url_base": "/media/local",
+        "notify_image_subdir": None,  # default: detection-summary/<bundle_key>
+        "notify_image_keep": 50,
         # local_file camera for stable generated
         "generated_image_camera_entity_id": None,
         # Optional: local_file camera for the *best* image.
@@ -305,6 +322,21 @@ class DetectionSummary(hass.Hass):
                 default=self.DEFAULTS["media_fs_root"],
             )
         ).rstrip("/") or "/media"
+
+        notify_subdir = self.args.get("notify_image_subdir", self.DEFAULTS["notify_image_subdir"])
+        self._notify_image_cfg = NotifyImageConfig(
+            enabled=_as_bool(
+                self.args.get("notify_image_enabled", self.DEFAULTS["notify_image_enabled"]), default=True
+            ),
+            media_ha_dir=_normalize_posix_path(
+                str(self.args.get("notify_image_media_ha_dir") or self.DEFAULTS["notify_image_media_ha_dir"])
+            ),
+            url_base=str(self.args.get("notify_image_url_base") or self.DEFAULTS["notify_image_url_base"]),
+            subdir=str(notify_subdir).strip("/") if notify_subdir else f"detection-summary/{self.bundle_key}",
+            keep=max(1, int(self.args.get("notify_image_keep", self.DEFAULTS["notify_image_keep"]))),
+        )
+        # Fail at startup, not on the first run, if the subdir would escape the media dir.
+        notify_image_ha_dir(self._notify_image_cfg)
 
         self.write_bundle_json: bool = _as_bool(self.args.get("write_bundle_json", self.DEFAULTS["write_bundle_json"]), default=True)
         self.debug_preserve_run_dirs: bool = _as_bool(
@@ -430,6 +462,40 @@ class DetectionSummary(hass.Hass):
         if remainder is None:
             return Path(ha_path)
         return Path(self.media_fs_root) / remainder
+
+    def _publish_notify_image(self, run_id: str, src: Path) -> Optional[str]:
+        """Copy this run's generated image to the media source; return its URL or None.
+
+        Never raises: a failed copy only means the notification falls back to the
+        camera proxy URL.
+        """
+        cfg = getattr(self, "_notify_image_cfg", None)
+        if cfg is None or not cfg.enabled:
+            return None
+        try:
+            filename = notify_image_filename(run_id, src.suffix)
+            if not filename:
+                self.log(
+                    f"DetectionSummary[{self.bundle_key}]: notify image skipped, unsafe run_id={run_id!r}",
+                    level="WARNING",
+                )
+                return None
+            folder = self._ha_path_to_local_fs(notify_image_ha_dir(cfg))
+            publish_notify_image(src=src, dest=folder / filename)
+            pruned = prune_notify_images(folder, cfg.keep)
+            url = notify_image_url(cfg, filename)
+            self.log(
+                f"DetectionSummary[{self.bundle_key}]: notify image published run_id={run_id} "
+                f"url={url} pruned={pruned}",
+                level="INFO",
+            )
+            return url
+        except Exception as e:
+            self.log(
+                f"DetectionSummary[{self.bundle_key}]: notify image publish failed run_id={run_id}: {e!r}",
+                level="WARNING",
+            )
+            return None
 
     def _patch_summary_json_cooldown(self, run_id: str, cooldown_state: dict) -> None:
         """Patch an existing summary.json with cooldown_state after _finalize computes the new cooldown."""
@@ -1261,6 +1327,10 @@ class DetectionSummary(hass.Hass):
                             f"DetectionSummary[{self.bundle_key}]: image gen mirrored run_id={run_id} stable={stable_local}",
                             level="INFO",
                         )
+                    if out_path.exists() and isinstance(generated_image, dict):
+                        notify_url = self._publish_notify_image(run_id, out_path)
+                        if notify_url:
+                            generated_image["notify_image_url"] = notify_url
                 except ExternalImageGenError as e:
                     self.log(f"DetectionSummary[{self.bundle_key}]: image generation failed: {e!r}", level="WARNING")
 

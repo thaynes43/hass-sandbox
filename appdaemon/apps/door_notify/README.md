@@ -66,9 +66,15 @@ garage_door_notify:
 When `ai_enabled: true`, the app coordinates with `detection_summary_app` via:
 
 1. **Event-driven** (preferred): Listens for `detection_summary/run_started` events and waits for the specific `run_id` to complete.
-2. **Window-based** (fallback): Searches the bundle store for bundles created within the door event time window.
+   - Only runs whose `bundle_key` matches this app's `ai_bundle_key` are adopted. Every DetectionSummary instance fires the event, and a run for another bundle would never arrive in this store.
+   - A run that another notification already consumed is still used when it belongs to this event. This covers two garage doors that share one camera bundle. A run belongs to this event when it was adopted during this notification's window or published after the event began. A run consumed before this event goes straight to the window search instead of a full-timeout wait.
+2. **Window-based** (fallback): Searches the bundle store for unconsumed bundles created within the door event time window.
 
-The generated illustration is attached as an image in the push notification.
+The generated illustration is attached as an image in the push notification. The attachment is the run's own image,
+`generated_image.notify_image_url` = `/media/local/detection-summary/<bundle_key>/<run_id>.png`. HA serves it
+authenticated, the Companion app sends its auth header, and it resolves through the Nabu Casa remote URL, so a late
+fetch or a retry still shows this event's picture. Bundles published without it fall back to the mutable
+`/api/camera_proxy/<camera>` (OP1249).
 
 ## Upstream dependencies
 

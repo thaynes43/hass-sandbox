@@ -110,6 +110,11 @@ class DoorNotify(hass.Hass):
             started_ts = float(data.get("started_ts") or 0.0)
             if not bundle_key or not run_id:
                 return
+            # Every DetectionSummary instance fires this event. A run for another
+            # bundle never lands in this app's store, so adopting it would make the
+            # notification wait the full timeout for nothing (OP1249).
+            if bundle_key != self._ai_bundle_key():
+                return
             latest = getattr(self, "_latest_run_started", None)
             if latest is None:
                 self._latest_run_started = {}
@@ -420,6 +425,85 @@ class DoorNotify(hass.Hass):
             return message
         return f"{message}\n\n{summary}"
 
+    def _summary_from_bundle(self, bundle: dict, run_id: str) -> dict:
+        """Build the {run_id, summary, image, ...} result for a bundle (generated image only).
+
+        ``notify_image_url`` names this run's own image (a ``/media/local/...``
+        media-source URL), so a late or retried fetch on the phone still gets this
+        event's picture. ``image_url`` is the mutable ``/api/camera_proxy/<camera>``
+        and is only the fallback, for bundles published without a notify image.
+        """
+        best = bundle.get("best") or {}
+        generated = bundle.get("generated_image") or {}
+        if not isinstance(generated, dict):
+            generated = {}
+        run_narrative = bundle.get("run_narrative") or {}
+        notify_url = str(generated.get("notify_image_url") or "").strip()
+        gen_url = str(generated.get("image_url") or "").strip()
+        gen_web_path = str(generated.get("image_web_path") or "").strip()
+        run_summary = ""
+        if isinstance(run_narrative, dict):
+            run_summary = str(run_narrative.get("run_summary") or "").strip()
+        return {
+            "run_id": run_id,
+            "summary": run_summary or (best.get("summary") or ""),
+            "image_url": gen_url,
+            "image_web_path": gen_web_path,
+            "notify_image_url": notify_url,
+            "image": notify_url or gen_url or gen_web_path,
+        }
+
+    @staticmethod
+    def _image_kind(result: dict) -> str:
+        if result.get("notify_image_url"):
+            return "run"
+        if result.get("image"):
+            return "camera_proxy"
+        return "none"
+
+    def _find_event_run_bundle(
+        self,
+        bundle_key: str,
+        run_id: str,
+        *,
+        window_start_epoch: float,
+        attached: bool,
+    ) -> tuple[Optional[dict], bool]:
+        """Look up the run chosen for this notification, consumed or not.
+
+        Two doors can share one camera bundle (the garage), so the other door's
+        notification may already have consumed this event's run. Returns
+        ``(bundle, wait)``:
+
+        - unconsumed: use it.
+        - consumed, and attached to this notification (run_started during its
+          window) or published after this event began: it is this event's run; use it.
+        - consumed and published before this event: an earlier notification's run;
+          ``(None, False)`` so the caller goes straight to the window search
+          instead of waiting the full timeout for a run that will never come back.
+        - not published yet: ``(None, True)``; still processing, so wait for it.
+        """
+        bundle = DETECTION_SUMMARY_STORE.get_bundle_by_run_id(bundle_key, run_id, include_consumed=True)
+        if not bundle:
+            return None, True
+        if not bundle.get("consumed"):
+            return bundle, False
+        try:
+            created = float(bundle.get("created_at_epoch") or 0.0)
+        except (TypeError, ValueError):
+            created = 0.0
+        if attached or created >= float(window_start_epoch):
+            self.log(
+                f"AI summary(event): run_id={run_id} already consumed by another notification for this event; reusing it",
+                level="INFO",
+            )
+            return bundle, False
+        self.log(
+            f"AI summary(event): run_id={run_id} was consumed before this event; skipping to window search",
+            level="INFO",
+        )
+        return None, False
+
     def _get_detection_summary(
         self,
         window_start_epoch: float,
@@ -429,7 +513,7 @@ class DoorNotify(hass.Hass):
     ) -> Optional[dict]:
         """
         If enabled, fetch or wait briefly for a detection summary bundle and return:
-        {summary, image_web_path, run_id}.
+        {summary, image, image_url, image_web_path, notify_image_url, run_id}.
         """
         if not self._ai_enabled():
             return None
@@ -440,49 +524,44 @@ class DoorNotify(hass.Hass):
 
         # Event-driven path: if we have (or later discover) a run_id, wait specifically for that run_id.
         if self._ai_use_events():
-            run_id = (preferred_run_id or "").strip() or self._get_latest_run_id(bundle_key)
+            attached_run_id = (preferred_run_id or "").strip()
+            run_id = attached_run_id or self._get_latest_run_id(bundle_key)
             if run_id:
                 self.log(
-                    f"AI summary(event): start bundle_key={bundle_key} run_id={run_id} timeout_s={self._ai_wait_timeout_s():.0f}",
+                    f"AI summary(event): start bundle_key={bundle_key} run_id={run_id} "
+                    f"attached={bool(attached_run_id)} timeout_s={self._ai_wait_timeout_s():.0f}",
                     level="INFO",
                 )
-                bundle = DETECTION_SUMMARY_STORE.get_bundle_by_run_id(bundle_key, run_id, include_consumed=False)
-                if not bundle:
+                bundle, should_wait = self._find_event_run_bundle(
+                    bundle_key,
+                    run_id,
+                    window_start_epoch=window_start_epoch,
+                    attached=bool(attached_run_id),
+                )
+                if not bundle and should_wait:
                     timeout_s = self._ai_wait_timeout_s()
                     if timeout_s > 0:
                         self.log(
                             f"AI summary(event): waiting bundle_key={bundle_key} run_id={run_id} timeout_s={timeout_s:.0f}",
                             level="INFO",
                         )
+                        # The run is still processing, so whatever publishes is this
+                        # event's run even if a sibling door's notification consumes it first.
                         bundle = DETECTION_SUMMARY_STORE.wait_for_run_id(
                             bundle_key,
                             run_id,
                             timeout_s=timeout_s,
-                            include_consumed=False,
+                            include_consumed=True,
                         )
                 if bundle:
-                    best = bundle.get("best") or {}
-                    generated = bundle.get("generated_image") or {}
-                    run_narrative = bundle.get("run_narrative") or {}
                     DETECTION_SUMMARY_STORE.mark_consumed(bundle_key, run_id)
-
-                    gen_url = (generated.get("image_url") or "").strip()
-                    gen_web_path = (generated.get("image_web_path") or "").strip()
-                    run_summary = ""
-                    if isinstance(run_narrative, dict):
-                        run_summary = str(run_narrative.get("run_summary") or "").strip()
+                    result = self._summary_from_bundle(bundle, run_id)
                     self.log(
                         f"AI summary(event): run_id={run_id} waited={time.time()-t0:.3f}s "
-                        f"image={'generated' if gen_url or gen_web_path else 'none'}",
+                        f"image={self._image_kind(result)}",
                         level="INFO",
                     )
-                    return {
-                        "run_id": run_id,
-                        "summary": run_summary or (best.get("summary") or ""),
-                        "image_url": gen_url,
-                        "image_web_path": gen_web_path,
-                        "image": gen_url or gen_web_path,
-                    }
+                    return result
 
         bundle = DETECTION_SUMMARY_STORE.get_best_bundle(
             bundle_key,
@@ -540,11 +619,13 @@ class DoorNotify(hass.Hass):
                                     f"AI summary(switch): run_started observed during window-wait; switching to run_id={run_id}",
                                     level="INFO",
                                 )
+                                # This run started while this notification waited, so it
+                                # belongs to this event even if a sibling door consumed it.
                                 bundle = DETECTION_SUMMARY_STORE.wait_for_run_id(
                                     bundle_key,
                                     run_id,
                                     timeout_s=max(0.0, deadline - time.time()),
-                                    include_consumed=False,
+                                    include_consumed=True,
                                 )
                                 break
 
@@ -566,33 +647,19 @@ class DoorNotify(hass.Hass):
             return None
 
         best = bundle.get("best") or {}
-        generated = bundle.get("generated_image") or {}
-        run_narrative = bundle.get("run_narrative") or {}
         run_id = str(bundle.get("run_id", ""))
         # Mark consumed so the next door event prefers a fresh bundle.
         if run_id:
             DETECTION_SUMMARY_STORE.mark_consumed(bundle_key, run_id)
 
-        # Prefer generated image only (notifications use the illustration).
-        gen_url = (generated.get("image_url") or "").strip()
-        gen_web_path = (generated.get("image_web_path") or "").strip()
-        image_url = gen_url
-        image_web_path = gen_web_path
-        run_summary = ""
-        if isinstance(run_narrative, dict):
-            run_summary = str(run_narrative.get("run_summary") or "").strip()
+        # Generated image only (notifications use the illustration).
+        result = self._summary_from_bundle(bundle, run_id)
         self.log(
             f"AI summary: run_id={run_id} waited={time.time()-t0:.3f}s summary_len={len(str(best.get('summary') or ''))} "
-            f"image={'generated' if gen_url or gen_web_path else 'none'}",
+            f"image={self._image_kind(result)}",
             level="INFO",
         )
-        return {
-            "run_id": run_id,
-            "summary": run_summary or (best.get("summary") or ""),
-            "image_url": image_url,
-            "image_web_path": image_web_path,
-            "image": image_url or image_web_path,
-        }
+        return result
 
     def _send_notifications_with_optional_ai_async(
         self,

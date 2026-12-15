@@ -1088,3 +1088,121 @@ def test_no_note_claims_primary_when_the_best_frame_never_materialised() -> None
         "- Image 2 t=1.0s: the same scene at another moment, with 3 animals more than Image 1: "
         "add only those, each once; everyone and everything else in it is already in Image 1.",
     ]
+
+
+# ---------- OP1249: per-run notification image ----------
+
+
+def _drive_image_gen_writing_output(
+    app: DetectionSummary, run_id: str, content: bytes
+) -> Dict[str, Any]:
+    """Like _drive_image_gen, but the fake provider writes the generated file."""
+    run = _one_frame_run(app, run_id)
+    fake_provider = MagicMock()
+    fake_provider.capabilities = MagicMock(supports_image_to_image=True, max_input_images=None)
+    fake_provider.workflow_name = _TUNED
+    fake_provider.workflow_source = SOURCE_APP_CONFIG
+
+    def _edit_image(*, input_image_paths, prompt, output_image_path):
+        Path(output_image_path).write_bytes(content)
+        return dict(_EDIT_META)
+
+    fake_provider.edit_image.side_effect = _edit_image
+    with patch("detection_summary_app.manager.adaptive_select_and_score", side_effect=lambda **kw: _fake_score(**kw)), \
+         patch("detection_summary_app.manager.should_publish_bundle", return_value=True), \
+         patch("detection_summary_app.manager.build_image_provider", return_value=fake_provider), \
+         patch("detection_summary_app.manager.delete_run_dir", return_value=False):
+        bundle = app._build_bundle(run)
+    assert bundle is not None
+    return bundle
+
+
+def test_each_run_publishes_its_own_notification_image() -> None:
+    app = _make_app(_args())
+    _initialize(app)
+
+    first = _drive_image_gen_writing_output(app, "run-one", b"\x89PNG one")
+    second = _drive_image_gen_writing_output(app, "run-two", b"\x89PNG two")
+
+    assert first["generated_image"]["notify_image_url"] == "/media/local/detection-summary/garage/run-one.png"
+    assert second["generated_image"]["notify_image_url"] == "/media/local/detection-summary/garage/run-two.png"
+    folder = Path(_MEDIA_ROOT) / "local" / "detection-summary" / "garage"
+    # The first run's image is untouched by the second run (unlike the stable file).
+    assert (folder / "run-one.png").read_bytes() == b"\x89PNG one"
+    assert (folder / "run-two.png").read_bytes() == b"\x89PNG two"
+    stable = app._ha_path_to_local_fs(f"{app.snapshot_ha_dir}/{app.published_generated_filename}")
+    assert stable.read_bytes() == b"\x89PNG two"
+
+
+def test_notification_images_are_pruned_to_keep() -> None:
+    app = _make_app(_args(notify_image_keep=2))
+    _initialize(app)
+    folder = Path(_MEDIA_ROOT) / "local" / "detection-summary" / "garage"
+
+    for i in range(3):
+        _drive_image_gen_writing_output(app, f"run-{i}", b"img")
+        # Distinct mtimes without sleeping.
+        os.utime(folder / f"run-{i}.png", (1000 + i, 1000 + i))
+
+    remaining = sorted(p.name for p in folder.iterdir())
+    assert len(remaining) == 2
+    assert "run-2.png" in remaining
+
+
+def test_notification_image_can_be_disabled() -> None:
+    app = _make_app(_args(notify_image_enabled=False))
+    _initialize(app)
+
+    bundle = _drive_image_gen_writing_output(app, "run-off", b"img")
+
+    assert "notify_image_url" not in bundle["generated_image"]
+    assert not (Path(_MEDIA_ROOT) / "local").exists()
+
+
+def test_a_failed_notification_copy_does_not_fail_the_run() -> None:
+    app = _make_app(_args())
+    _initialize(app)
+
+    with patch("detection_summary_app.manager.publish_notify_image", side_effect=OSError("nfs gone")):
+        bundle = _drive_image_gen_writing_output(app, "run-fail", b"img")
+
+    assert "notify_image_url" not in bundle["generated_image"]
+    assert any(
+        "notify image publish failed" in str(c.args[0]) and c.kwargs.get("level") == "WARNING"
+        for c in app.log.call_args_list
+    )
+
+
+def test_an_escaping_notify_subdir_stops_the_app_at_startup() -> None:
+    app = _make_app(_args(notify_image_subdir="../../config/www"))
+    with pytest.raises(ValueError):
+        _initialize(app)
+
+
+def test_finalize_keeps_the_run_image_beside_the_camera_proxy() -> None:
+    """_finalize still sets the camera proxy URL; door_notify picks notify_image_url first."""
+    app = _make_app(
+        _args(
+            hass_entities={
+                "camera_entity_id": "camera.garage",
+                "trigger_entity_id": "binary_sensor.garage_person",
+                "generated_image_camera_entity_id": "camera.garage_detection_summary_generated",
+            }
+        )
+    )
+    _initialize(app)
+    bundle = _drive_image_gen_writing_output(app, "run-fin", b"img")
+    run = _one_frame_run(app, "run-fin")
+    run.bundle = bundle
+    app._active = run
+    app.fire_event = MagicMock()
+
+    published: List[Dict[str, Any]] = []
+    fake_store = MagicMock()
+    fake_store.publish_bundle.side_effect = lambda key, b: published.append(b)
+    with patch("detection_summary_app.manager.DETECTION_SUMMARY_STORE", fake_store):
+        app._finalize({"run_id": "run-fin"})
+
+    gen = published[0]["generated_image"]
+    assert gen["image_url"] == "/api/camera_proxy/camera.garage_detection_summary_generated"
+    assert gen["notify_image_url"] == "/media/local/detection-summary/garage/run-fin.png"
