@@ -15,7 +15,7 @@ from datetime import date, datetime
 from typing import TypedDict
 
 from .schedule_week import _ID_IN_TEXT
-from .summaries import _SCHOOL_ZONE, _InvalidField, _plain, _visible
+from .summaries import _SCHOOL_ZONE, _InvalidField, _plain, _schedule_visible
 
 # The icons SchoolScheduleApp assigns from DEFAULT_ICON_RULES, without the "mdi:" prefix.
 # tests/test_schedule_glance.py checks this set against the app's source.
@@ -60,11 +60,6 @@ class _Omit(Exception):
     """The glance cannot be represented safely and whole."""
 
 
-def _shown(entry: Mapping[str, object]) -> bool:
-    private = entry.get("private", False)
-    return _visible(entry) and (private is False or private == "false")
-
-
 def _mapping(value: object) -> Mapping[str, object]:
     if not isinstance(value, Mapping):
         raise _Omit
@@ -106,7 +101,7 @@ def _icons(classes: object) -> list[str]:
     icons: list[str] = []
     for raw_class in classes:
         school_class = _mapping(raw_class)
-        if not _shown(school_class):
+        if not _schedule_visible(school_class):
             continue
         # A visible class the glance could not stand behind by name is never dropped silently.
         if not _name(school_class):
@@ -133,7 +128,7 @@ def _date(value: object) -> date:
 
 def _published(value: object, attrs: Mapping[str, object], *, today: date, is_next: bool) -> GlanceRow | None:
     row = _mapping(value)  # the publisher always sends both; a missing one is unknown, not empty
-    if not _shown(row):
+    if not _schedule_visible(row):
         raise _Omit
     stamp = row.get("date")
     if stamp in (None, ""):
@@ -148,7 +143,7 @@ def _published(value: object, attrs: Mapping[str, object], *, today: date, is_ne
 
     days = _mapping(attrs.get("days"))
     by_date = _mapping(days.get(iso, {}))
-    if not _shown(by_date):
+    if not _schedule_visible(by_date):
         raise _Omit
 
     numbers = {number for number in (_day(row.get("day")), _day(by_date.get("day"))) if number is not None}

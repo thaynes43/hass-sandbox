@@ -399,6 +399,27 @@ def glance_policy(monkeypatch: pytest.MonkeyPatch) -> Policy:
 STATES = {SEASON: "on", SCHEDULE: "ok"}
 
 
+@pytest.mark.parametrize("flag", [True, "true", 1, None, "invalid"])
+def test_private_class_absent_from_all_surfaces(glance_policy: Policy, flag: object) -> None:
+    attrs = _published()
+    attrs["days"]["2025-03-10"]["classes"].append(_cls("NeverShow", "mdi:run", private=flag))
+    actual = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})
+    baseline = project_view(glance_policy, "home", STATES, {SCHEDULE: _published()})
+    assert actual == baseline
+
+
+@pytest.mark.parametrize("source", ["today", "days"])
+def test_private_date_does_not_fall_through_to_another_source(glance_policy: Policy, source: str) -> None:
+    attrs = _published()
+    row = attrs["today"] if source == "today" else attrs["days"]["2025-03-10"]
+    row["private"] = True
+    model = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"]
+    assert "scheduleGlance" not in model
+    assert "Math" not in str(model)
+    assert "Early release" not in str(model)
+    assert "History" in str(model)
+
+
 def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_policy: Policy) -> None:
     model = project_view(glance_policy, "home", STATES, {SCHEDULE: _published()})
     rotation = model["rotation"]

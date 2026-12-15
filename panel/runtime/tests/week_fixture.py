@@ -62,7 +62,8 @@ def schedule_attributes(today: date):
     ]
     days[dates[1]]["classes"] = [
         {"short": "Art", "icon": "mdi:palette"},
-        {"short": "NeverShowPrivateClass", "icon": "mdi:run", "hide_on_calendars": "1"},
+        {"short": "NeverShowCalendarClass", "icon": "mdi:run", "hide_on_calendars": "1"},
+        {"short": "NeverShowPrivateClass", "icon": "mdi:earth", "private": True},
     ]
     return {
         "today": {"date": dates[0], "day": 1}, "next": {"date": dates[1], "day": 2},
