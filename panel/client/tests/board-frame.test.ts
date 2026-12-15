@@ -173,7 +173,9 @@ async function drawn(frame: string): Promise<{ html: string; cells: { color: str
 
 test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {
   const { html, cells: shown } = await drawn(FRAME)
-  assert.match(html, /^<span class="vb" data-testid="board-frame">(?:<span(?: data-color="[a-h]")?>[^<]*<\/span>){132}<\/span>$/)
+  assert.match(html, /^<span class="vb" data-testid="board-frame" role="img" aria-label="[^"]+">(?:<span(?: data-color="[a-h]")?>[^<]*<\/span>){132}<\/span>$/)
+  assert.match(html, /aria-label="red {2}orange {2}MADE-UP BOARD 2031!/)
+  assert.match(card, /aria-label=\{board \? label : undefined\}/)
   assert.equal(shown.length, 132)
   for (const [at, char] of [...FRAME].entries()) {
     const chip = CHIPS.includes(char)
@@ -184,6 +186,7 @@ test('the grid has 132 cells in order: one character each, and a colour in place
   assert.deepEqual([...new Set(shown.flatMap((cell) => cell.color ?? []))].sort(), [...CHIPS])
   // An all-blank display is 132 cells of one space.
   const blank = await drawn(BLANK)
+  assert.match(blank.html, /aria-label="Blank board"/)
   assert.deepEqual(blank.cells, Array(132).fill({ color: undefined, text: ' ' }))
 })
 
@@ -191,7 +194,7 @@ test('the view is text in spans only: nothing to press, load or inject', () => {
   assert.deepEqual(compile(view, { filename: 'BoardFrame.svelte', generate: 'client' }).warnings, [])
   const markup = view.replace(/<script[\s\S]*?<\/script>/, '')
   assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
-  assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console|<style/)
+  assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console|<style/)
   assert.ok(markup.includes('{#each frame as cell, at (at)}'))
   assert.ok(markup.includes("<span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>"))
   // Every allowed character sorts at or before Z, and every colour letter after it.

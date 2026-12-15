@@ -147,6 +147,7 @@
   data-testid="group-{group}"
   data-arr={mode}
   data-count={entries.length}
+  aria-label={board ? label : undefined}
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
