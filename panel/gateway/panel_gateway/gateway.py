@@ -21,7 +21,13 @@ from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarL
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.connected import ConnectedFeature
-from panel_gateway.policy import ActionSpec, FeatureSpec, PolicyError, Profile, ServiceCall
+from panel_gateway.policy import (
+    ActionSpec,
+    FeatureSpec,
+    PolicyError,
+    Profile,
+    ServiceCall,
+)
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 
