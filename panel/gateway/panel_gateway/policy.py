@@ -6,15 +6,21 @@ service calls an action declares. Anything not declared here does not exist.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-ArgKind = Literal["bool"]
+# ``percent`` is an opt-in whole number 0..100 (never a bool), for bounded level steps.
+ArgKind = Literal["bool", "percent"]
 Model = dict[str, Any]
 AttributeValue = str | int | float | bool
 Attributes = Mapping[str, Mapping[str, object]]
 Eligible = Callable[[Mapping[str, Any], str], bool]
+Admit = Callable[[Mapping[str, Any], Any], bool]
+
+# The only service that may carry data, and the only data it may carry (OP1228).
+VOLUME_SET = ("media_player", "volume_set")
 
 # Raw HA states that are never a usable target, whatever an eligibility rule says.
 _NO_USABLE_STATE = frozenset({"", "unavailable", "unknown"})
@@ -29,6 +35,21 @@ class ServiceCall:
     domain: str
     service: str
     entity_id: str
+    # Opt-in fixed payload, only for ``media_player.volume_set``: HA's ``volume_level``
+    # (0.0..1.0). Each allowed level is its own declared call, so the allowlist stays
+    # exact; nothing a display sends is forwarded.
+    volume_level: float | None = None
+
+    @property
+    def well_formed(self) -> bool:
+        """``volume_level`` is present exactly on ``volume_set``, as a float in 0.0..1.0."""
+        if (self.domain, self.service) != VOLUME_SET:
+            return self.volume_level is None
+        level = self.volume_level
+        return type(level) is float and math.isfinite(level) and 0.0 <= level <= 1.0
+
+    def service_data(self) -> dict[str, float] | None:
+        return None if self.volume_level is None else {"volume_level": self.volume_level}
 
 
 @dataclass(frozen=True)
@@ -45,6 +66,24 @@ class ActionSpec:
     # non-empty, well-formed context HA returned for the call: no contextless fallback.
     eligible: Eligible | None = None
     require_context: bool = False
+    # Opt-in (OP1228). ``admit`` judges the validated args against the feature's latest
+    # projected value (HA's cached state and allowlisted attributes), at intake and again
+    # just before dispatch; a missing value, a raise or anything but ``True`` refuses.
+    # ``confirm_attributes`` are attribute keys a confirmation reads from the correlated
+    # observation itself: only keys that observation's own event reported, never the cache.
+    admit: Admit | None = None
+    confirm_attributes: frozenset[str] = frozenset()
+
+    def admits(self, args: Mapping[str, Any], value: Any) -> bool:
+        """Whether ``admit`` allows the call against the feature's latest ``value``."""
+        if self.admit is None:
+            return True
+        if value is None:
+            return False
+        try:
+            return self.admit(args, value) is True
+        except Exception:  # noqa: BLE001 - a broken rule refuses; it never dispatches
+            return False
 
     def permits(self, args: Mapping[str, Any], state: str | None) -> bool:
         """Whether ``eligible`` allows the call on the target's raw ``state`` (``None``: unknown).
@@ -66,13 +105,16 @@ class ActionSpec:
         if not isinstance(args, dict) or set(args) != set(self.args):
             raise PolicyError("args_shape")
         for name, kind in self.args.items():
-            if kind == "bool" and type(args[name]) is not bool:
+            value = args[name]
+            if kind == "bool" and type(value) is not bool:
+                raise PolicyError("args_type")
+            if kind == "percent" and (type(value) is not int or not 0 <= value <= 100):
                 raise PolicyError("args_type")
         return args
 
     def service_call(self, args: Mapping[str, Any]) -> ServiceCall:
         call = self.resolve(args)
-        if call not in self.allowed_calls:
+        if not isinstance(call, ServiceCall) or call not in self.allowed_calls:
             raise PolicyError("service_not_allowed")
         return call
 
@@ -119,6 +161,10 @@ class Policy:
                     raise PolicyError("action_declaration")
                 if any(call.entity_id not in feature.entities for call in action.allowed_calls):
                     raise PolicyError("action_target_undeclared")
+                if not all(call.well_formed for call in action.allowed_calls):
+                    raise PolicyError("action_declaration")
+                if not action.confirm_attributes <= feature.attributes:
+                    raise PolicyError("action_attributes_undeclared")
                 actions[action.action_id] = action
         for view_id, view in self.views.items():
             if view_id != view.view_id or any(f not in self.features for f in view.features):
@@ -141,6 +187,16 @@ class Policy:
         for feature in self.features.values():
             for entity in feature.entities:
                 keys[entity] = keys.get(entity, frozenset()) | feature.attributes
+        return keys
+
+    @property
+    def confirm_attributes(self) -> Mapping[str, frozenset[str]]:
+        """Per action target, the attribute keys its confirmations read from observations."""
+        keys: dict[str, frozenset[str]] = {}
+        for action in self.actions.values():
+            if action.confirm_attributes:
+                for call in action.allowed_calls:
+                    keys[call.entity_id] = keys.get(call.entity_id, frozenset()) | action.confirm_attributes
         return keys
 
     @property
