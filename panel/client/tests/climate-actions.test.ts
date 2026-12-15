@@ -364,6 +364,111 @@ test('a command for the zone that these controls did not send still holds it', (
   assert.equal(sent().length, 1)
 })
 
+test('a held button is cancelled when its zone changes under it, even when the change is undone', () => {
+  const { net, session, actions, sync, press, see, sent, diff, result } = rig()
+  let seq = 0
+  /** A gesture: the button goes down, things happen, and the release presses it. */
+  const held = (id: string, during: () => void) => {
+    actions.hold(id)
+    during()
+    return press(id)
+  }
+  const back = { zone1: heat(70), zone2: auto(68, 74) }
+  const cases: Record<string, [string, () => void]> = {
+    'target': ['zone1-up', () => diff(++seq, { zone1: heat(71) })],
+    'mode': ['zone1-up', () => diff(++seq, { zone1: cool(70) })],
+    'target under a mode button': ['zone1-off', () => diff(++seq, { zone1: heat(69) })],
+    'one end of the range': ['zone2-low-up', () => diff(++seq, { zone2: auto(68, 75) })],
+    'no setpoints': ['zone2-high-down', () => diff(++seq, { zone2: off() })],
+    'entry out of shape': ['zone1-up', () => diff(++seq, { zone1: { mode: 'heat', current: 68 } })],
+    'entry gone': ['zone1-cool', () => diff(++seq, {}, ['zone1'])],
+  }
+  for (const [name, [id, change]] of Object.entries(cases)) {
+    assert.equal(held(id, () => (change(), diff(++seq, back))), false, name)
+    assert.deepEqual([see(1), see(2)], [['ready', 'heat', '', 'off cool auto down up'], ['ready', 'auto', '', 'off heat cool low-down low-up high-down high-up']], name)
+  }
+  // A command another consumer sent holds the zone and lets it go again.
+  assert.equal(held('zone1-up', () => result(session.command('zone1.mode', { mode: 'off' }) ?? '', 'rejected')), false)
+  // A second button pressed in the zone while the first is still down.
+  actions.hold('zone2-off')
+  assert.equal(held('zone2-low-up', () => {}), true)
+  result('r3', 'confirmed')
+  assert.equal(press('zone2-off'), false)
+  // The link lost and found again, with the same readings on the new epoch.
+  assert.equal(held('zone1-up', () => {
+    net.last.drop()
+    mock.timers.tick(DEFAULT_TIMINGS.backoffBaseMs)
+    sync(2)
+  }), false)
+  assert.deepEqual(see(1), ['ready', 'heat', '', 'off cool auto down up'])
+  // A button that took no press when it went down stays dead for that gesture.
+  assert.equal(session.command('zone1.mode', { mode: 'off' }), 'r4')
+  assert.equal(held('zone1-up', () => result('r4', 'rejected')), false)
+  assert.equal(held('zone1-heat', () => diff(1, { zone1: cool(70) }, [], 2)), false)
+  assert.deepEqual(sent(), [['zone1.mode', { mode: 'off' }], ['zone2.set', { low: 69, high: 74 }], ['zone1.mode', { mode: 'off' }]])
+})
+
+test('a held button still presses after the measured temperature or the other zone changes', () => {
+  const { actions, press, sent, diff, result } = rig()
+  actions.hold('zone1-up')
+  diff(1, { zone1: heat(70, 69.5) })
+  diff(2, { zone2: cool(76) })
+  diff(3, { zone2: off() })
+  // The other zone is pressed and settles while this one is still down.
+  assert.equal(press('zone2-heat'), true)
+  result('r2', 'rejected')
+  diff(4, { zone1: heat(70, 71) })
+  assert.equal(press('zone1-up'), true)
+  // The same on a range, where the reading moves and both ends stay.
+  result('r3', 'confirmed')
+  diff(5, { zone1: auto(66, 72), zone2: auto(68, 74) })
+  actions.hold('zone1-high-up')
+  actions.hold('zone2-heat')
+  diff(6, { zone1: auto(66, 72, 70.2) })
+  assert.equal(press('zone1-high-up'), true)
+  // Zone 1 going pending is not a change of zone 2.
+  assert.equal(press('zone2-heat'), true)
+  assert.deepEqual(sent(), [
+    ['zone2.mode', { mode: 'heat' }], ['zone1.set', { target: 71 }], ['zone1.set', { low: 66, high: 73 }], ['zone2.mode', { mode: 'heat' }],
+  ])
+})
+
+test('a cancelled press costs one release: the next press of any kind goes out', () => {
+  const { actions, press, see, sent, diff, result } = rig()
+  const cancel = (id: string, seq: number) => {
+    actions.hold(id)
+    diff(seq, { zone1: heat(71) })
+    diff(seq + 1, { zone1: heat(70) })
+    assert.equal(press(id), false)
+  }
+  // A new gesture on the same button: a pointer or a key going down again.
+  cancel('zone1-up', 1)
+  actions.hold('zone1-up')
+  assert.equal(press('zone1-up'), true)
+  result('r2', 'confirmed')
+  diff(3, { zone1: heat(71) })
+  // A press with no gesture before it, as a scripted click is.
+  cancel('zone1-down', 4)
+  assert.equal(press('zone1-down'), true)
+  result('r3', 'confirmed')
+  // A gesture that never ended in a press, cancelled or not, is replaced by the next one on that button.
+  actions.hold('zone1-cool')
+  diff(6, { zone1: heat(72) })
+  actions.hold('zone1-cool')
+  assert.equal(press('zone1-cool'), true)
+  result('r4', 'rejected')
+  // A fault is not a reason to refuse, and a button held through nothing presses as before.
+  assert.equal(see(1)[0], 'fault')
+  actions.hold('zone1-up')
+  assert.equal(press('zone1-up'), true)
+  assert.deepEqual(sent(), [['zone1.set', { target: 71 }], ['zone1.set', { target: 69 }], ['zone1.mode', { mode: 'cool' }], ['zone1.set', { target: 73 }]])
+  // Unknown buttons and controls that were let go hold nothing.
+  actions.hold('zone3-up')
+  actions.destroy()
+  actions.hold('zone2-off')
+  assert.equal(press('zone2-off'), false)
+})
+
 test('the component compiles clean on theme roles, keeps the agreed hooks and stays test code', () => {
   const dir = new URL('./climate-actions/', import.meta.url)
   const sources = Object.fromEntries(readdirSync(dir).map((name) => [name, readFileSync(new URL(name, dir), 'utf8')]))
@@ -380,11 +485,12 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
   for (const hook of [
     'data-testid="climate-actions"', 'data-testid="zone{number}-status"', 'data-status={zone.status}', 'data-mode={reading?.mode}',
     'data-testid="zone{number}-current"', 'data-testid="zone{number}-{setpoint.side}"', 'data-testid={id}', 'disabled={!zone.enabled.includes(id)}',
-    'hidden={degrees === null}',
+    'hidden={degrees === null}', 'onpointerdown={() => actions?.hold(id)}', 'if (!event.repeat) actions?.hold(id)',
   ]) {
     assert.ok(component.includes(hook), hook)
   }
   assert.equal(component.match(/onclick=/g)?.length, 1, 'one handler, and it only presses the button it is on')
+  assert.doesNotMatch(component, /\{#key|\.focus\(/, 'a cancelled gesture replaces no button, so focus stays where it is')
   const { warnings, css } = compile(component, { filename: 'ClimateActions.svelte', generate: 'client' })
   assert.deepEqual(warnings.map((warning) => warning.code), [])
   const app = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8')
