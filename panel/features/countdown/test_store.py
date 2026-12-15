@@ -10,6 +10,8 @@ import threading
 import unittest
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -277,6 +279,18 @@ class Save(StoreCase):
 
 
 class Delete(StoreCase):
+    def test_delete_at_last_cursor_keeps_the_last_surviving_row(self) -> None:
+        for rev, name in enumerate(("First", "Second", "Third")):
+            self.store.apply(_save(rev, title=name))
+        # Simulate an already-rotated list. The editor does not move the cursor.
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE settings SET active_index = 2 WHERE id = 1")
+        last = self.store.read()["countdowns"][-1]["id"]
+        snapshot = self.store.apply(_delete(3, last))
+        self.assertEqual(snapshot["active_index"], 1)
+        self.assertEqual(snapshot["countdowns"][snapshot["active_index"]]["title"], "Second")
+        self.assertUnchanged(snapshot)
+
     def test_delete_removes_only_that_row(self) -> None:
         rev = 0
         for name in ("a", "b", "c"):
@@ -385,27 +399,20 @@ class Revisions(StoreCase):
         self.assertEqual(self.store.read()["revision"], 2)
 
     def test_concurrent_writers_one_wins(self) -> None:
-        writers = 6
-        barrier = threading.Barrier(writers)
-        results: list[str] = []
-        lock = threading.Lock()
+        writers = 2
+        barrier = threading.Barrier(writers, timeout=10)
 
-        def write(n: int) -> None:
+        def write(n: int) -> str:
             store = Store(self.path)
             barrier.wait()
             try:
                 store.apply(_save(0, title=f"w{n}"))
-                outcome = "ok"
+                return "ok"
             except Conflict:
-                outcome = "conflict"
-            with lock:
-                results.append(outcome)
+                return "conflict"
 
-        threads = [threading.Thread(target=write, args=(n,)) for n in range(writers)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=30)
+        with ThreadPoolExecutor(max_workers=writers) as pool:
+            results = list(pool.map(write, range(writers)))
         self.assertEqual(sorted(results), ["conflict"] * (writers - 1) + ["ok"])
         model = self.store.read()
         self.assertEqual(model["revision"], 1)

@@ -44,6 +44,10 @@ def exercise(path: Path) -> None:
                 # Replay independently via the checked-in handlers. Use the same
                 # generated id so we can compare the next edit without a mapping.
                 payload = edit["payload"].copy()
+                # Compare the same editor inputs. The legacy handler itself
+                # would retain surrounding whitespace on a raw title.
+                if edit["command"] == "save_countdown":
+                    payload["title"] = payload["title"].strip()
                 if edit["command"] == "save_countdown" and not payload["id"]:
                     key = saved["countdowns"][-1]["id"]
                     module.uuid = SimpleNamespace(uuid4=lambda key=key: key)

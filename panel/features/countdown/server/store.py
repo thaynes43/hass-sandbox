@@ -47,7 +47,7 @@ roll back on any error. All SQL is constant text with bound parameters.
 
 Limits: the store cannot tell whether a civil time falls in a daylight-saving
 gap or overlap, since it carries no zone. ``active_index`` is persisted but no
-edit changes it, apart from resetting it to 0 when a delete leaves it out of range.
+edit changes it, apart from clamping to the last surviving position on delete, or 0 when empty.
 """
 
 from __future__ import annotations
@@ -331,6 +331,6 @@ class Store:
         if cursor.rowcount != 1:
             raise Conflict("unknown_id")
         conn.execute(
-            "UPDATE settings SET active_index = 0 WHERE id = 1"
-            " AND active_index >= (SELECT count(*) FROM countdowns)"
+            "UPDATE settings SET active_index = min(active_index,"
+            " (SELECT max(0, count(*) - 1) FROM countdowns)) WHERE id = 1"
         )
