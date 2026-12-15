@@ -43,6 +43,8 @@ def main():
                 if result:
                     frames.append({"type": "result", "requestId": pending.pop(speaker), "status": result})
             elif step["type"] == "hello":
+                assert step["viewId"] == "home"
+            elif step["type"] == "view":
                 assert step["viewId"] == "rooms/kitchen"
                 frames.append({
                     "type": "snapshot", "requestId": step["requestId"], "viewId": step["viewId"],
