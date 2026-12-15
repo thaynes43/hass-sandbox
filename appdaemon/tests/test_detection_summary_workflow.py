@@ -1173,8 +1173,9 @@ def test_a_failed_notification_copy_does_not_fail_the_run() -> None:
     )
 
 
-def test_an_escaping_notify_subdir_stops_the_app_at_startup() -> None:
-    app = _make_app(_args(notify_image_subdir="../../config/www"))
+@pytest.mark.parametrize("subdir", ["../../config/www", "/", "."])
+def test_a_bad_notify_subdir_stops_the_app_at_startup(subdir: str) -> None:
+    app = _make_app(_args(notify_image_subdir=subdir))
     with pytest.raises(ValueError):
         _initialize(app)
 

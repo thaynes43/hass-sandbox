@@ -20,14 +20,17 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Optional
 from urllib.parse import quote
 
 # Run ids are uuid4 strings; anything else could escape the directory.
-_SAFE_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+_SAFE_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+# A temp file older than this was left by a crash mid-copy.
+_STALE_TMP_S = 3600.0
 
 
 @dataclass(frozen=True)
@@ -51,16 +54,21 @@ def _clean_rel(path: str) -> str:
 
 
 def notify_image_ha_dir(cfg: NotifyImageConfig) -> str:
-    """Home Assistant path of the folder that holds this bundle's notification images."""
-    base = str(PurePosixPath(cfg.media_ha_dir))
+    """Home Assistant path of the folder that holds this bundle's notification images.
+
+    The subdir must name a folder of its own: pruning deletes every image in it
+    but the newest ``keep``, so it must never be the media dir itself.
+    """
     rel = _clean_rel(cfg.subdir)
-    return f"{base}/{rel}" if rel else base
+    if not rel:
+        raise ValueError(f"notify image subdir must name a folder under the media dir: {cfg.subdir!r}")
+    return f"{PurePosixPath(cfg.media_ha_dir)}/{rel}"
 
 
 def notify_image_filename(run_id: str, suffix: str) -> Optional[str]:
     """``<run_id><suffix>``, or None when run_id is not a safe single path segment."""
     rid = str(run_id or "").strip()
-    if not _SAFE_RUN_ID.match(rid):
+    if not _SAFE_RUN_ID.fullmatch(rid):
         return None
     ext = str(suffix or "").lower()
     if ext not in _IMAGE_SUFFIXES:
@@ -72,8 +80,9 @@ def notify_image_url(cfg: NotifyImageConfig, filename: str) -> str:
     """Relative, URL-encoded media-source URL for ``filename`` in this bundle's folder."""
     base = "/" + str(cfg.url_base or "").strip("/")
     rel = _clean_rel(cfg.subdir)
-    path = f"{rel}/{filename}" if rel else filename
-    return f"{base}/{quote(path, safe='/')}"
+    if not rel:
+        raise ValueError(f"notify image subdir must name a folder under the media dir: {cfg.subdir!r}")
+    return f"{base}/{quote(f'{rel}/{filename}', safe='/')}"
 
 
 def publish_notify_image(*, src: Path, dest: Path) -> None:
@@ -91,13 +100,26 @@ def publish_notify_image(*, src: Path, dest: Path) -> None:
                 pass
 
 
-def prune_notify_images(folder: Path, keep: int) -> int:
-    """Delete all but the ``keep`` newest images in ``folder``. Returns the deleted count."""
+def prune_notify_images(folder: Path, keep: int, *, now: Optional[float] = None) -> int:
+    """Delete all but the ``keep`` newest images in ``folder``, and stale temp files.
+
+    Returns the deleted count.
+    """
     keep = max(1, int(keep))
     if not folder.is_dir():
         return 0
+    now = time.time() if now is None else float(now)
     images = []
+    deleted = 0
     for p in folder.iterdir():
+        if p.name.startswith(".") and p.name.endswith(".tmp"):
+            try:
+                if p.is_file() and now - p.stat().st_mtime > _STALE_TMP_S:
+                    p.unlink()
+                    deleted += 1
+            except OSError:
+                pass
+            continue
         if p.name.startswith(".") or p.suffix.lower() not in _IMAGE_SUFFIXES or not p.is_file():
             continue
         try:
@@ -105,7 +127,6 @@ def prune_notify_images(folder: Path, keep: int) -> int:
         except OSError:
             continue
     images.sort(reverse=True)
-    deleted = 0
     for _mtime, _name, p in images[keep:]:
         try:
             p.unlink()

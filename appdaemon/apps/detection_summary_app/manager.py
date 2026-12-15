@@ -335,8 +335,10 @@ class DetectionSummary(hass.Hass):
             subdir=str(notify_subdir).strip("/") if notify_subdir else f"detection-summary/{self.bundle_key}",
             keep=max(1, int(self.args.get("notify_image_keep", self.DEFAULTS["notify_image_keep"]))),
         )
-        # Fail at startup, not on the first run, if the subdir would escape the media dir.
-        notify_image_ha_dir(self._notify_image_cfg)
+        # Fail at startup, not on the first run, if the subdir would escape the media
+        # dir or be the media dir itself (pruning would then sweep the whole folder).
+        if self._notify_image_cfg.enabled:
+            notify_image_ha_dir(self._notify_image_cfg)
 
         self.write_bundle_json: bool = _as_bool(self.args.get("write_bundle_json", self.DEFAULTS["write_bundle_json"]), default=True)
         self.debug_preserve_run_dirs: bool = _as_bool(

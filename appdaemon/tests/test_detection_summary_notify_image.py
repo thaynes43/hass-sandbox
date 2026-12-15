@@ -65,7 +65,15 @@ class TestPaths:
         with pytest.raises(ValueError):
             notify_image_url(_cfg(subdir="detection-summary/../../config"), "r1.png")
 
-    @pytest.mark.parametrize("run_id", ["", "../x", "a/b", ".hidden", "x" * 200, None])
+    @pytest.mark.parametrize("subdir", ["", ".", "/", "./", None])
+    def test_subdir_must_not_be_the_media_dir_itself(self, subdir):
+        """Pruning keeps only `keep` images, so the media dir itself must never be the folder."""
+        with pytest.raises(ValueError):
+            notify_image_ha_dir(_cfg(subdir=subdir))
+        with pytest.raises(ValueError):
+            notify_image_url(_cfg(subdir=subdir), "r1.png")
+
+    @pytest.mark.parametrize("run_id", ["", "../x", "a/b", ".hidden", "x" * 200, None, "r1\nx", "r1/"])
     def test_unsafe_run_ids_get_no_filename(self, run_id):
         assert notify_image_filename(run_id, ".png") is None
 
@@ -109,10 +117,21 @@ class TestPublishAndPrune:
         (tmp_path / ".r9.png.tmp").write_bytes(b"in flight")
         (tmp_path / "notes.txt").write_text("not an image")
 
-        deleted = prune_notify_images(tmp_path, keep=3)
+        deleted = prune_notify_images(tmp_path, keep=3, now=os.stat(tmp_path / ".r9.png.tmp").st_mtime)
 
         assert deleted == 2
         assert sorted(p.name for p in tmp_path.iterdir()) == [".r9.png.tmp", "notes.txt", "r2.png", "r3.png", "r4.png"]
+
+    def test_prune_removes_only_stale_temp_files(self, tmp_path):
+        stale = tmp_path / ".r1.png.tmp"
+        fresh = tmp_path / ".r2.png.tmp"
+        for p in (stale, fresh):
+            p.write_bytes(b"partial")
+        os.utime(stale, (1000, 1000))
+        os.utime(fresh, (5000, 5000))
+
+        assert prune_notify_images(tmp_path, keep=3, now=5000 + 60) == 1
+        assert sorted(p.name for p in tmp_path.iterdir()) == [".r2.png.tmp"]
 
     def test_prune_of_a_missing_folder_is_a_no_op(self, tmp_path):
         assert prune_notify_images(tmp_path / "nope", keep=3) == 0

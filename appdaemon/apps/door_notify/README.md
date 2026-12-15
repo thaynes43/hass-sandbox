@@ -67,8 +67,11 @@ When `ai_enabled: true`, the app coordinates with `detection_summary_app` via:
 
 1. **Event-driven** (preferred): Listens for `detection_summary/run_started` events and waits for the specific `run_id` to complete.
    - Only runs whose `bundle_key` matches this app's `ai_bundle_key` are adopted. Every DetectionSummary instance fires the event, and a run for another bundle would never arrive in this store.
-   - A run that another notification already consumed is still used when it belongs to this event. This covers two garage doors that share one camera bundle. A run belongs to this event when it was adopted during this notification's window or published after the event began. A run consumed before this event goes straight to the window search instead of a full-timeout wait.
-2. **Window-based** (fallback): Searches the bundle store for unconsumed bundles created within the door event time window.
+   - A run that another notification already consumed is still used when it belongs to this event. This covers the two garage doors, which share one instance and one camera bundle. A run belongs to this event when it was adopted during this notification's window, or when its capture was still running when the event began.
+   - Capture time is used, not publish time. A slow run can publish after the next event begins even though it only saw the previous one.
+   - A door never sends a run its own previous notification already sent. The app keeps a bounded per-door record of sent runs.
+   - A consumed run captured before this event, or one already sent for this door, goes straight to the window search instead of a full-timeout wait.
+2. **Window-based** (fallback): Searches the bundle store for bundles created within the door event time window. It prefers unconsumed bundles, and also accepts one consumed for this event under the same rules, so two doors searching at once both get it. If a `run_started` arrives during the wait, it switches to waiting for that run.
 
 The generated illustration is attached as an image in the push notification. The attachment is the run's own image,
 `generated_image.notify_image_url` = `/media/local/detection-summary/<bundle_key>/<run_id>.png`. HA serves it
