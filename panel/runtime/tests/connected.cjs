@@ -491,6 +491,33 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
 }
 
 // A separate session exercises the production server with synthetic Home sources.
+// Start with the garage detail open. An attribute update is not a door transition.
+async function checkDoorTime({ page, id, send }) {
+  const left = id('detail-left')
+  const label = left.getByText('Last changed', { exact: true })
+  const time = left.locator('dt').filter({ hasText: 'Last changed' }).locator('+ dd')
+  const expected = seconds => page.evaluate(at => new Intl.DateTimeFormat(undefined,
+    { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(at * 1000), seconds)
+  const initial = await expected(1735835400)
+  await label.waitFor()
+  assert.equal(await time.textContent(), initial)
+  assert.equal(await id('detail-right').getByText('Last changed').count(), 0)
+  await send('week door_position')
+  await left.getByText('87%', { exact: true }).waitFor()
+  assert.equal(await time.textContent(), initial)
+  await send('week door_open')
+  await page.locator('[data-testid="detail-left"][data-status="open"]').waitFor()
+  assert.equal(await time.textContent(), await expected(1735836600))
+  await send('week door_closed')
+  await page.locator('[data-testid="detail-left"][data-status="closed"]').waitFor()
+  assert.equal(await label.count(), 0)
+  await send('week door_open')
+  await label.waitFor()
+  await send('week door_lost')
+  await label.waitFor({ state: 'detached' })
+  assert.equal((await send('audit')).commands, 0)
+}
+
 async function checkWeek(display) {
   const { origin, page, cdp, home, id, send, faults, requests } = display
   let photoReading, lunchReport, rotationReport
@@ -832,8 +859,7 @@ async function checkWeek(display) {
   await status('right', 'closed')
   await status('ambiguous', 'unknown')
   assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
-  await send('week arrived')
-  await status('left', 'open')
+  await checkDoorTime(display)
   await id('back').tap()
 
   await id('group-locks').tap()
@@ -1110,7 +1136,7 @@ async function checkWeek(display) {
 }
 
 
-module.exports = { withDisplay, checkBoard }
+module.exports = { withDisplay, checkBoard, checkDoorTime }
 
 if (require.main === module) (async () => {
   const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
