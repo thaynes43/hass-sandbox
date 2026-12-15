@@ -120,10 +120,16 @@
   }
 
   function tap(event: { target: unknown }): void {
+    // Arranging always concerns the card's own group, whatever it shows.
     if ($arrange.on) pickGroup(group)
+    else open(event.target, face)
+  }
+
+  /** Opens the detail of the group the card shows: the countdown's while it stands in, its own otherwise. */
+  function open(target: unknown, group: string): void {
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
-    else if (overflow && scroller?.contains(event.target)) return
-    else if (entries.length > 0) detail.set({ title: label, group: face })
+    if (overflow && scroller?.contains(target)) return
+    else if (entries.length > 0) detail.set({ title: label, group })
   }
 </script>
 
