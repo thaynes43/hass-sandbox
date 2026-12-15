@@ -1,4 +1,4 @@
-"""Offline-only shade policy for gateway tests (OP1202).
+"""Offline-only shade policy for gateway tests (OP1202, OP1290).
 
 Test support, not production: built from the real ``panel_gateway.policy`` types
 and fixed synthetic covers and scenes that exist only in the in-process mock HA.
@@ -18,9 +18,11 @@ A group action runs a scene. A scene's HA state is only the time it last ran, so
 no observation proves the shades moved: group actions never confirm, not even on a
 new scene timestamp under the call's own context. They end ``accepted`` then
 ``error`` at the confirmation window (the protocol v1 limit noted in
-``tests.room_controls``). The gateway judges ``eligible`` on the call target's own
-state, here the scene, so it can refuse an unusable scene but cannot gate a group
-action on its cover moving. That gating stays in the UI.
+``tests.room_controls``). Two rules gate a group action, each at intake and again
+just before dispatch: ``eligible`` on the scene's own state (a timestamp, so an
+unusable scene is refused) and ``admit`` on the group's projected value, which must
+be ``open`` or ``closed``. A moving, unknown, unavailable or absent group cover makes
+no call; the other group, judged on its own cover, stays usable.
 
 An individual action is eligible only from the opposite stable state (open from
 ``closed``, close from ``open``) and confirms only when its own cover is observed in
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from typing import Any
 
 from panel_gateway.policy import (
     ActionSpec,
@@ -55,6 +58,7 @@ SHADE_VIEW = "rooms/kitchen"
 READ_ONLY_VIEW = "home"
 
 SHOWN_STATES = frozenset({"open", "closed", "opening", "closing"})
+STABLE_STATES = frozenset({"open", "closed"})  # a group scene may run only from one of these
 SCENE_LAST_ACTIVATED = "2026-01-01T00:00:00+00:00"  # a healthy synthetic scene state
 
 GROUP_ACTIONS = tuple(f"{group}.{kind}" for group in GROUPS for kind in SCENE_KINDS)
@@ -92,6 +96,11 @@ def _project(entity_id: str) -> Callable[[Mapping[str, str]], dict[str, str] | N
     return project
 
 
+def _group_is_stable(_args: Mapping[str, Any], value: Any) -> bool:
+    """A scene may run only while its group cover is observed ``open`` or ``closed``."""
+    return isinstance(value, dict) and value.get("state") in STABLE_STATES
+
+
 def _is_timestamp(state: str) -> bool:
     try:
         return datetime.fromisoformat(state).tzinfo is not None
@@ -109,6 +118,7 @@ def _group_feature(group: str) -> FeatureSpec:
             resolve=lambda _args: call,
             confirm=lambda _args, _value: False,  # no HA state proves a scene was applied
             eligible=lambda _args, state: _is_timestamp(state),
+            admit=_group_is_stable,
             require_context=True,
             allowed_calls=frozenset({call}),
         )
