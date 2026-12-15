@@ -5,8 +5,10 @@ from typing import Any
 import pytest
 
 from panel_gateway.connected import load_policy, project_view
-from panel_gateway.summaries import notification_rows, summary
-from tests.test_connected import _item, _timer_binding, binding
+from panel_gateway.policy import PolicyError
+from panel_gateway.summaries import notification_paused, notification_rows, summary
+from tests.harness import Harness, async_test, of_type
+from tests.test_connected import TEMP, _item, _timer_binding, binding
 
 
 @pytest.mark.parametrize("index", [True, False, -1, 1, 0.0, "0", None])
@@ -82,13 +84,15 @@ def test_connected_notices_only_include_display_fields_from_summary_sensor() -> 
             {"text": "Water the plants", "active": False},
             {"text": "Check the oven", "active": True},
         ],
+        "notificationPaused": True,
     }
-    assert "notices" not in model["status"]
+    assert "notices" not in model["status"] and "notificationPaused" not in model["status"]
 
     for state in ("error", "failed", "stale", "unavailable", "unknown", None):
         states = {sensor: state} if state is not None else {}
         projection = project_view(policy, "home", states, attrs)
         assert "notices" not in projection["source"]
+        assert "notificationPaused" not in projection["source"]
         assert projection["source"]["state"] == (state if state in {"error", "failed", "stale"} else None)
 
 
@@ -104,3 +108,146 @@ def test_timer_slots_only_appear_on_verified_timer_and_ringing_entries() -> None
         "reading_a": 1, "bell_a": 1, "reading_c": 3, "bell_c": 3,
     }
     assert "timerSlot" not in project_view(policy, "rooms/shed", states, {})["room_timer"]
+
+
+# --- notificationPaused (OP1251) ------------------------------------------------------
+# DashboardNotifyApp._update_sensor publishes ``paused: self._paused`` (a bool) beside
+# ``notifications`` and ``active_index`` on sensor.dashboard_notify_status. Synthetic IDs here.
+
+_PAUSE_SOURCE = "sensor.synthetic_notices"
+_PAUSE_OTHER = "sensor.synthetic_weather"
+_PAUSE_SWITCH = "input_boolean.synthetic_notices"
+_MISTYPED_PAUSE = ["true", "false", "True", "on", "off", "", 1, 0, 1.0, None, [], {}, [True], {"paused": True}]
+
+
+def _pause_policy() -> Any:
+    data = binding()
+    data["views"]["home"] += [
+        _item("source", _PAUSE_SOURCE, "notifications", label="Notifications"),
+        _item("status", _PAUSE_SWITCH, "notifications", label="Notice status"),
+        _item("other", _PAUSE_OTHER, "weather", label="Weather"),
+    ]
+    return load_policy(data)
+
+
+def _published(**extra: object) -> dict[str, object]:
+    return {"notifications": [{"text": "Water the plants"}, {"text": "Check the oven"}], "active_index": 0, **extra}
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_notification_paused_reads_only_a_real_boolean(value: bool) -> None:
+    assert notification_paused({"paused": value}) is value
+
+
+@pytest.mark.parametrize("value", _MISTYPED_PAUSE)
+def test_notification_paused_never_coerces_a_mistyped_flag(value: object) -> None:
+    assert notification_paused({"paused": value}) is None
+    assert notification_paused({}) is None
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_published_list_carries_the_publisher_pause_flag(value: bool) -> None:
+    policy = _pause_policy()
+    raw = _published(paused=value)
+    attrs = {_PAUSE_SOURCE: raw, _PAUSE_SWITCH: raw, _PAUSE_OTHER: raw}
+    states = {_PAUSE_SOURCE: "2 notifications", _PAUSE_SWITCH: "on", _PAUSE_OTHER: "sunny"}
+    model = project_view(policy, "home", states, attrs)
+    assert model["source"]["notificationPaused"] is value
+    assert model["source"]["state"] == "Water the plants"
+    assert model["source"]["attributes"] == {}  # the raw flag never leaks as an attribute
+    assert len(model["source"]["notices"]) == 2
+    for key in ("status", "other"):
+        assert "notificationPaused" not in model[key] and "paused" not in repr(model[key])
+
+
+@pytest.mark.parametrize("value", _MISTYPED_PAUSE)
+def test_absent_or_mistyped_flag_leaves_notices_without_a_pause_reading(value: object) -> None:
+    policy = _pause_policy()
+    for raw in (_published(paused=value), _published()):
+        model = project_view(policy, "home", {_PAUSE_SOURCE: "2 notifications"}, {_PAUSE_SOURCE: raw})
+        assert model["source"]["notices"] and "notificationPaused" not in model["source"]
+
+
+@pytest.mark.parametrize("raw", [
+    {"notifications": [], "active_index": 0, "paused": True},  # producer's empty list
+    {"notifications": [], "active_index": None, "paused": True},
+    {"notifications": "Water the plants", "active_index": 0, "paused": True},
+    {"notifications": {"0": {"text": "Water the plants"}}, "active_index": 0, "paused": True},
+    {"notifications": [{"text": "Water"}], "active_index": 1, "paused": True},
+    {"notifications": [{"text": "Water"}], "paused": True},
+    {"active_index": 0, "paused": True},
+    {"notifications": [{"text": "Private", "private": True}, None], "active_index": 0, "paused": False},
+    {"notifications": [{"text": "Water"}] * 129, "active_index": 0, "paused": True},
+    {"paused": True},
+])
+def test_flag_needs_a_published_list_with_a_visible_notice(raw: dict[str, object]) -> None:
+    model = project_view(_pause_policy(), "home", {_PAUSE_SOURCE: "1 notification"}, {_PAUSE_SOURCE: raw})
+    assert "notices" not in model["source"] and "notificationPaused" not in model["source"]
+
+
+@pytest.mark.parametrize("state", ["error", "failed", "stale", "unavailable", "unknown", None])
+def test_flag_needs_an_explicit_usable_source_state(state: str | None) -> None:
+    states = {_PAUSE_SOURCE: state} if state is not None else {}
+    model = project_view(_pause_policy(), "home", states, {_PAUSE_SOURCE: _published(paused=True)})
+    assert "notificationPaused" not in model["source"] and "notices" not in model["source"]
+
+
+def test_only_eligible_notice_sensors_retain_the_raw_pause_key() -> None:
+    policy = _pause_policy()
+    assert policy.entity_attributes[_PAUSE_SOURCE] == {"notifications", "active_index", "paused"}
+    assert "paused" not in policy.entity_attributes[_PAUSE_SWITCH]
+    assert "paused" not in policy.entity_attributes[_PAUSE_OTHER]
+    # A notifications binding outside Home is rejected, so no room view can ask for it.
+    data = binding()
+    data["views"]["rooms/shed"].append(_item("room_notice", _PAUSE_SOURCE, "notifications"))
+    with pytest.raises(PolicyError, match="item_group"):
+        load_policy(data)
+    # Read-only: the flag adds no command surface.
+    assert policy.actions == {} and policy.allowed_calls == frozenset()
+
+
+@async_test
+async def test_pause_only_updates_reach_the_panel_without_a_summary_change() -> None:
+    policy = _pause_policy()
+    async with Harness(states={_PAUSE_SOURCE: "2 notifications", TEMP: "20"}, policy=policy) as h:
+        h.ha.attributes = {_PAUSE_SOURCE: _published(paused=False, carousel_interval_s=30, pause_resume_at=None)}
+        client = await h.client(view="home")
+        (snap,) = client.drain()
+        assert snap["model"]["source"]["notificationPaused"] is False
+        assert "carousel_interval_s" not in repr(snap) and "pause_resume_at" not in repr(snap)
+        summary_text = snap["model"]["source"]["state"]
+
+        steps: list[tuple[dict[str, Any], bool | None]] = [
+            ({"c": {_PAUSE_SOURCE: {"+": {"a": {"paused": True}}}}}, True),
+            ({"c": {_PAUSE_SOURCE: {"+": {"a": {"paused": "false"}}}}}, None),
+            ({"c": {_PAUSE_SOURCE: {"+": {"a": {"paused": False}}}}}, False),
+            ({"c": {_PAUSE_SOURCE: {"-": {"a": ["paused"]}}}}, None),
+            ({"c": {_PAUSE_SOURCE: {"+": {"a": {"paused": True}}}}}, True),
+        ]
+        for event, expected in steps:
+            h.ha.push_raw_event(event)
+            await h.clock.advance(0)
+            (diff,) = of_type(client.drain(), "diff")
+            entry = diff["changes"]["source"]
+            assert entry["state"] == summary_text
+            assert entry.get("notificationPaused") is expected
+            assert ("notificationPaused" in entry) is (expected is not None)
+
+        # The same flag after the list empties, or the source fails, is no reading.
+        h.ha.push_raw_event({"c": {_PAUSE_SOURCE: {"+": {"a": {"notifications": [], "active_index": 0}}}}})
+        await h.clock.advance(0)
+        (emptied,) = of_type(client.drain(), "diff")
+        assert "notificationPaused" not in emptied["changes"]["source"]
+        h.ha.push_raw_event({"a": {_PAUSE_SOURCE: {"s": "unavailable", "a": _published(paused=True)}}})
+        await h.clock.advance(0)
+        (gone,) = of_type(client.drain(), "diff")
+        assert gone["changes"]["source"]["state"] is None
+        assert "notificationPaused" not in gone["changes"]["source"]
+
+        await client.send({
+            "type": "command", "requestId": "c1", "epoch": snap["epoch"],
+            "actionId": "notifications.toggle_pause", "args": {},
+        })
+        assert of_type(client.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "rejected"}]
+        assert h.ha.service_calls == []
+        assert h.ha.subscriptions[-1] == sorted({_PAUSE_SOURCE, _PAUSE_SWITCH, _PAUSE_OTHER, TEMP, "sensor.synthetic_missing"})

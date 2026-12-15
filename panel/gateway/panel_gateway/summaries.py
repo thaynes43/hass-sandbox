@@ -136,6 +136,16 @@ def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool]
     return rows
 
 
+def notification_paused(attrs: Mapping[str, object]) -> bool | None:
+    """The publisher's own carousel pause flag, only when it is a real boolean.
+
+    ``DashboardNotifyApp`` publishes ``paused`` beside ``notifications``. Absent,
+    string, numeric or null values are not a reading, so nothing is inferred.
+    """
+    paused = attrs.get("paused")
+    return paused if type(paused) is bool else None
+
+
 def _lunch_date(cutoff: object, now: datetime | None) -> date:
     if not isinstance(cutoff, str) or len(cutoff) != 8 or not _CUTOFF.fullmatch(cutoff):
         raise _InvalidField
