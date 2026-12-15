@@ -47,7 +47,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from panel_gateway.camera_stills import HOME_VIEW, MAX_CAMERAS, CameraStills, StillError, home_cameras
+from panel_gateway.camera_stills import (
+    HOME_VIEW,
+    MAX_CAMERAS,
+    CameraStills,
+    StillError,
+    home_cameras,
+)
 from panel_gateway.connected import PROFILE_ID
 from panel_gateway.gateway import Gateway, Session
 

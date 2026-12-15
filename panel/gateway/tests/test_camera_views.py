@@ -65,7 +65,9 @@ class Rig:
         return client, session
 
     async def switch(self, client: PanelClient, view: str) -> None:
-        await client.send({"type": "view", "viewId": view, "requestId": f"r-{view}"})
+        await client.send({"type": "view", "viewId": view, "requestId": f"r-{view.replace('/', '-')}"})
+        assert not [m for m in client.drain() if m["type"] not in {"snapshot", "heartbeat"}]
+        assert client.close_code is None
         await self.clock.advance(0)
         self.views.refresh()  # the mount's post-_activate hook
 
@@ -141,8 +143,9 @@ async def test_refuses_bad_epochs_keys_and_requests_without_demand() -> None:
             assert sync_refused(r.views.demand, a, bad, ["cam_front"]) == "not_authorized"
         for keys in (["camera_front"], [FRONT], ["room_cam"], ["cam_sensor"], ["weather_now"], [1]):
             assert sync_refused(r.views.demand, a, epoch, keys) == "unknown_camera"
-        for keys in ("cam_front", b"cam_front", 5, ["cam_front"] * 10):
-            assert sync_refused(r.views.demand, a, epoch, keys) == "invalid_request"
+        malformed: tuple[Any, ...] = ("cam_front", b"cam_front", 5, ["cam_front"] * 10)
+        for batch in malformed:
+            assert sync_refused(r.views.demand, a, epoch, batch) == "invalid_request"
         assert r.views.displays == 0 and r.stills.scope == frozenset()
         r.views.demand(a, epoch, ["cam_front"])
         assert await refused(r.views.get(a, True, "cam_front")) == "not_authorized"
@@ -268,16 +271,16 @@ async def test_camera_unavailable_and_back() -> None:
         r.ha.set_state(FRONT, "unavailable")  # the upstream listener re-scopes; no hook needed
         await r.clock.advance(0)
         assert r.stills.scope == {"cam_back"} and r.loader.cancelled == 1
-        assert await refused(pending) in {"unavailable", "not_authorized"}
-        if a.epoch is not None and r.views.displays:
-            assert await refused(r.views.get(a, a.epoch, "cam_front")) == "unavailable"
+        epoch = a.epoch
+        assert await refused(pending) == "unavailable"
+        assert r.views.displays == 1  # the display keeps its demand; only the camera is unusable
+        assert await refused(r.views.get(a, epoch, "cam_front")) == "unavailable"
         r.loader.gate = None
         r.ha.set_state(FRONT, "idle")
         await r.clock.advance(0)
+        assert a.epoch == epoch and r.stills.scope == {"cam_front", "cam_back"}
+        assert await refused(r.views.get(a, epoch, "cam_front")) == "throttled"
         r.still_clock.now += 5
-        if r.views.displays == 0:  # a re-snapshot opened a new epoch: demand is declared again
-            r.views.demand(a, a.epoch, ["cam_front"])
-        assert r.stills.scope >= {"cam_front"}
         assert (await r.views.get(a, a.epoch, "cam_front"))[:3] == b"\xff\xd8\xff"
 
 
@@ -321,6 +324,7 @@ async def test_close_detaches_and_empties_the_broker_scope() -> None:
         await spin()
         r.views.close()
         r.views.close()
+        await spin()
         assert r.views not in r.gateway.upstream._listeners
         assert r.stills.scope == frozenset() and r.loader.cancelled == 1 and not r.stills.closed
         assert await refused(pending) == "closed"
