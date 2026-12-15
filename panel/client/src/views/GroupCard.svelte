@@ -170,10 +170,10 @@
       <span class="muted">{entries.length}</span>
     {/if}
   </span>
-  {#if board}
-    <BoardFrame frame={board} />
-  {:else if timers}
+  {#if timers}
     <TimerGlance card={timers} now={$now} />
+  {:else if board}
+    <BoardFrame frame={board} />
   {:else if weather}
     <WeatherGlance {entries} now={$now} plan={weather} />
   {:else if agenda}
