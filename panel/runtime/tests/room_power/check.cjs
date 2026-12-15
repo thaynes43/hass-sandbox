@@ -7,7 +7,7 @@ const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 
 async function run() {
-  const bundle = await script('room-power/driver.ts')
+  const bundle = await script('room-power-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/room_power/peer.py'], {
     env: { PYTHONPATH: 'panel/gateway:panel', PATH: process.env.PATH },
