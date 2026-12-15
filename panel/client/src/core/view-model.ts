@@ -15,6 +15,14 @@ export interface SchoolDay {
   status: 'normal' | 'stale' | 'partial'
 }
 
+/** One row of the Schedule card: today or the next rotation, with the publisher's icon tokens. */
+export interface GlanceDay {
+  date: string
+  day: number | null
+  note: string
+  icons: readonly string[]
+}
+
 export interface ForecastDay {
   date: string
   condition: string
@@ -40,6 +48,8 @@ export interface Entry {
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
   schoolDays?: readonly SchoolDay[]
+  /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
+  scheduleGlance?: readonly GlanceDay[]
   key: string
   label: string
   group: string
@@ -130,6 +140,29 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
   return rows
 }
 
+// Not plain text: control and layout characters and lone surrogates.
+const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
+
+// One or two rows in date order, none of them empty and at least one with a day
+// and its icons. Any fault drops the whole list, and the summary text shows as before.
+function scheduleGlance(raw: unknown): GlanceDay[] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 2) return
+  const rows: GlanceDay[] = []
+  let classes = false
+  for (const row of raw) {
+    if (!isModel(row)) return
+    const { date, day, note, icons } = row
+    if (!isText(date, 10) || calendarInstant(date) === null || (rows.length && date <= rows[0].date)) return
+    if (!bounded(day, 1, 6) || !Number.isInteger(day ?? 1) || !isText(note, 80) || NOT_PLAIN.test(note)) return
+    // A token is a short lower-case word. Its shape is looked up in the stylesheet, never fetched.
+    if (!Array.isArray(icons) || icons.length > 9 || !icons.every((icon) => isText(icon, 24) && /^[a-z]+(-[a-z]+)*$/.test(icon))) return
+    if (day === null && !note.trim() && !icons.length) return
+    classes ||= day !== null && icons.length > 0
+    rows.push({ date, day, note, icons })
+  }
+  return classes ? rows : undefined
+}
+
 const conditions = new Set([
   'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
   'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
@@ -191,6 +224,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
+  if (group === 'schedule' && kind === 'sensor' && state !== null && !/^un(available|known)$/.test(state)) {
+    const glance = scheduleGlance(raw.scheduleGlance)
+    if (glance) entry.scheduleGlance = glance
+  }
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
     if (forecast) entry.forecast = forecast

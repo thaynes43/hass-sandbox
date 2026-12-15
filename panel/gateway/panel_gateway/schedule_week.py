@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 
-from .summaries import _SCHOOL_ZONE, _InvalidField, _plain, _visible
+from .summaries import _SCHOOL_ZONE, _InvalidField, _plain, _schedule_visible
 
 _ID_IN_TEXT = re.compile(
     r"\b(?:[a-z_][a-z0-9_]*\.[a-z0-9_]+|"
@@ -35,7 +35,7 @@ def _class_names(classes: object) -> str:
     names: dict[str, None] = {}
     for raw_class in classes:
         school_class = _row(raw_class)
-        if not _visible(school_class):
+        if not _schedule_visible(school_class):
             continue
         name = _display_text(school_class.get("short")) or _display_text(
             school_class.get("course")
@@ -79,7 +79,7 @@ def schedule_week(
         stamp = (today + timedelta(days=offset)).isoformat()
         published = _row(days.get(stamp))
         matching = [entry for entry in summaries if entry.get("date") == stamp]
-        if not _visible(published) or any(not _visible(entry) for entry in matching):
+        if not _schedule_visible(published) or any(not _schedule_visible(entry) for entry in matching):
             continue
         day: int | None = None
         note = ""

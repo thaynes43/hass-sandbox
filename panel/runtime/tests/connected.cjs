@@ -424,13 +424,14 @@ async function glanceShows(page, label, title, others) {
 
 // A separate session exercises the production server with synthetic Home sources.
 async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
-  let photoReading, lunchReport
+  let photoReading, lunchReport, rotationReport
   page.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
       const message = JSON.parse(String(payload))
       const model = message.type === 'snapshot' ? message.model : message.changes
       if (model?.frame) photoReading = model.frame
       if (model?.menu) lunchReport = model.menu
+      if (model?.rotation) rotationReport = model.rotation
     })
   })
   await page.goto(origin + '/')
@@ -957,14 +958,69 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await text('Soup', false)
   await id('back').tap()
 
-  await id('group-schedule').tap()
+  const schedule = id('group-schedule')
+  const scheduleGlance = schedule.getByTestId('schedule-glance')
+  const rows = scheduleGlance.getByTestId('schedule-row')
+  const scheduleRow = date => rows.and(scheduleGlance.locator(`[data-date="${date}"]`))
+  // Republish just before checking Home. The rest of the week test may have crossed New York midnight.
+  let { scheduleDates } = await send('week schedule_current')
+  const nyDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short' })
+  const stillCurrent = () => nyDate.format(Date.now()) === nyDate.format(new Date(`${scheduleDates[0]}T12:00:00Z`))
+  try {
+    await scheduleRow(scheduleDates[0]).waitFor()
+  } catch (error) {
+    if (stillCurrent()) throw error
+  }
+  if (!stillCurrent()) {
+    ({ scheduleDates } = await send('week schedule_current'))
+    await scheduleRow(scheduleDates[0]).waitFor()
+  }
+  const [today, next] = scheduleDates
+  await setPanelTime(page, Date.parse(`${today}T12:00:00Z`))
+  const expectedSchedule = [
+    { date: today, day: 1, note: 'Early release', icons: ['flask', 'earth', 'run', 'music', 'laptop', 'cog', 'trumpet', 'library', 'violin'] },
+    { date: next, day: 2, note: '', icons: ['palette'] },
+  ]
+  assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
+  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
+  assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
+  assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
+  for (const { date, day, icons } of expectedSchedule) {
+    const row = scheduleRow(date)
+    await row.getByText(`Day ${day}`, { exact: true }).waitFor()
+    await row.locator(`[data-icon="${icons[0]}"]`).waitFor()
+    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)), icons)
+  }
+  const dense = scheduleRow(today)
+  assert.ok(await dense.getByText('Early release', { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+    'a short note fits beside all nine icons')
+  assert.ok(await dense.locator('.sched-icons').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+    [...el.querySelectorAll('svg')].every(icon => icon.getBoundingClientRect().width >= 12)),
+    'all nine icons remain visible')
+  await schedule.getByText(/^Partial$/i).waitFor()
+  assert.ok(await within(schedule), 'the two schedule rows fit the fixed slot')
+  assert.doesNotMatch(await schedule.innerText(), /NeverShow/)
+  await rows.first().tap()
   await id('school-detail').waitFor()
-  await page.locator('[data-testid^="school-day-rotation-"]').nth(6).tap()
+  const schoolRows = id('school-rows-rotation')
+  await id(`school-day-rotation-${today}`).tap()
+  await schoolRows.getByText(/Science.*Period 9.*Early release/).waitFor()
+  await id(`school-day-rotation-${next}`).tap()
+  await schoolRows.getByText('Art', { exact: true }).waitFor()
+  await id(`school-day-rotation-${scheduleDates.at(-1)}`).tap()
   await text('Lab 6')
   await text('Partial')
+  assert.doesNotMatch(await detail.innerText(), /NeverShow/)
   await send('week summer')
   await text('Lab', false)
+  assert.equal(rotationReport?.state, null)
+  assert.equal(Object.hasOwn(rotationReport, 'scheduleGlance'), false)
+  assert.equal(Object.hasOwn(rotationReport, 'schoolDays'), false)
   await id('back').tap()
+  await home()
+  await scheduleGlance.waitFor({ state: 'detached' })
+  await setPanelTime(page, null)
 
   await id('group-health').tap()
   await id('health-detail').waitFor()

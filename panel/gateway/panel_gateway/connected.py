@@ -7,7 +7,9 @@ The binding is supplied at runtime from outside the repository. Its shape is exa
 with all 13 views present and non-empty, and each item exactly
 ``{"id", "entity", "label", "group", "attributes"}``. The model is flat: each key
 is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
-In-season school sensors may also carry sanitized schoolDays rows, notification
+In-season school sensors may also carry sanitized schoolDays rows, and the Home
+schedule sensor a scheduleGlance of one or two rows when it has a readable summary
+(OP1043 H11; see schedule_glance), notification
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name.
@@ -37,6 +39,7 @@ from panel_gateway.policy import (
     Profile,
     ViewSpec,
 )
+from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
 from panel_gateway.summaries import (
     _UNSAFE_TEXT,
@@ -173,6 +176,7 @@ class ConnectedFeature(FeatureSpec):
         state = states.get(self.entity)
         label = self.label
         days: list[dict[str, str]] = []
+        glance: list[GlanceRow] | None = None
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
         paused: bool | None = None
@@ -220,6 +224,7 @@ class ConnectedFeature(FeatureSpec):
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
                         days = schedule_week(reported, now=now, source_state=state, season=True)
+                        glance = schedule_glance(reported, now=now, source_state=state)
                     elif self.group == "countdown" and state != "idle":
                         countdowns = countdown_rows(reported)
                     elif self.group == "notifications":
@@ -231,9 +236,11 @@ class ConnectedFeature(FeatureSpec):
                     )
                     if text:
                         state = text
-                    elif school_summary and not lunch_error:
-                        state = None
-                        attrs.clear()
+                    else:
+                        glance = None  # Only beside a readable published summary.
+                        if school_summary and not lunch_error:
+                            state = None
+                            attrs.clear()
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
@@ -246,6 +253,8 @@ class ConnectedFeature(FeatureSpec):
                 result["movieCategories"] = list(movies.reported)
         if days:
             result["schoolDays"] = days
+        if glance:
+            result["scheduleGlance"] = glance
         if countdowns:
             result["countdowns"] = countdowns
         if notices:

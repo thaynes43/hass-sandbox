@@ -51,6 +51,33 @@ def lunch_schools(today: date, *, long: bool = False):
     return schools
 
 
+def schedule_attributes(today: date):
+    dates = [(today + timedelta(days=i)).isoformat() for i in range(7)]
+    days = {stamp: {
+        "day": i % 6 + 1, "classes": [{"short": f"Lab {i}"}],
+    } for i, stamp in enumerate(dates)}
+    days[dates[0]]["classes"] = [
+        {"short": "Science", "icon": "mdi:flask"},
+        {"short": "NeverShowHiddenClass", "icon": "mdi:food", "hidden": "true"},
+    ]
+    days[dates[0]]["note"] = "Early release"
+    for n, token in enumerate(("earth", "run", "music", "laptop", "cog", "trumpet", "library", "violin")):
+        days[dates[0]]["classes"].append({"short": f"Period {n + 2}", "icon": f"mdi:{token}"})
+    days[dates[1]]["classes"] = [
+        {"short": "Art", "icon": "mdi:palette"},
+        {"short": "NeverShowCalendarClass", "icon": "mdi:run", "hide_on_calendars": "1"},
+        {"short": "NeverShowPrivateClass", "icon": "mdi:earth", "private": True},
+    ]
+    return {
+        "today": {"date": dates[0], "day": 1}, "next": {"date": dates[1], "day": 2},
+        "days": days,
+        "cycle": {
+            "1": [{"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant"}],
+            "2": [{"short": "NeverShowCycleMusic", "icon": "mdi:music"}],
+        },
+    }
+
+
 def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
@@ -122,19 +149,13 @@ def install_week(views, records):
         add(f"title_{n}", f"input_text.kitchen_timer_{n}_name", "timers", name, {})
         add(f"alarm_{n}", f"input_boolean.kitchen_timer_{n}_ringing", "timers", "off", {})
 
-    dates = [today + timedelta(days=i) for i in range(7)]
     add("season", "binary_sensor.test_season", "lunch", "on", {})
     add("selection", "input_text.test_selection", "lunch", '["West", "East"]', {})
     add("menu", "sensor.test_menu", "lunch", "error", {
         "schools": lunch_schools(today),
         "show_tomorrow_after": "14:00:00",
     })
-    add("rotation", "sensor.test_classes", "schedule", "partial", {
-        "today": {"date": today.isoformat(), "day": 1}, "next": {"date": dates[1].isoformat(), "day": 2},
-        "days": {d.isoformat(): {
-            "day": i + 1, "classes": [{"short": f"Lab {i}"}, {"short": "NeverShow", "hidden": "true"}],
-        } for i, d in enumerate(dates)},
-    })
+    add("rotation", "sensor.test_classes", "schedule", "partial", schedule_attributes(today))
     add("checks", "sensor.test_status", "health", "ok", {})
     add("pulse", "input_datetime.test_beat", "health", "2001-12-21 14:33:22", {})
     add("family", "calendar.test_family", "calendar", "off", {}, ("message", "start_time", "end_time"))

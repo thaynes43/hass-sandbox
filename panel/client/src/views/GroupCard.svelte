@@ -7,7 +7,8 @@
   import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
-  import { lunchGlance } from '../core/school-view.ts'
+  import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
+  import ScheduleGlance from './ScheduleGlance.svelte'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -45,6 +46,8 @@
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch: the whole menu for the date of the published summary, scrolled inside the card.
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
+  // Schedule: today and the next rotation as two fixed rows. Without them the summary text shows as before.
+  const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state(null)
@@ -158,6 +161,8 @@
       <span class="tag">Picked</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
+    {:else if schedule?.partial}
+      <span class="school-flag" data-testid="schedule-partial">Partial</span>
     {:else if entries.length > 1 && !timers}
       <span class="muted">{entries.length}</span>
     {/if}
@@ -209,6 +214,8 @@
         {/each}
       </span>
     {/key}
+  {:else if schedule}
+    <ScheduleGlance rows={schedule.rows} />
   {:else if notice?.shown && fit}
     <span class="note l{fit.lines}" class:large={place === 0} class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
     {#if paused || !notice.live}

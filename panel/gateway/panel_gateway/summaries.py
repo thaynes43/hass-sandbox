@@ -240,6 +240,12 @@ def _lunch(
     return f"{target.isoformat()} · {' · '.join(parts)}" if parts else ""
 
 
+def _schedule_visible(entry: Mapping[str, object]) -> bool:
+    """Use one disclosure rule for the schedule summary, weekly detail and icons."""
+    private = entry.get("private", False)
+    return _visible(entry) and (private is False or private == "false")
+
+
 def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     if value is None:
         return ""
@@ -247,6 +253,8 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     day = row.get("day")
     if day is not None and (type(day) is not int or not 1 <= day <= 999):
         raise _InvalidField
+    if not _schedule_visible(row):
+        return ""
     note = _plain(row.get("note"), optional=True)
     if _INTERNAL_NAME.search(note):
         note = ""
@@ -255,14 +263,21 @@ def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:
     stamp = row.get("date")
     days = _object(attrs.get("days", {}))
     by_date = _object(days.get(stamp, {})) if isinstance(stamp, str) else {}
-    if not _visible(row) or not _visible(by_date):
+    # A malformed feed can repeat one date with conflicting privacy flags.
+    # Match the weekly projection: a hidden copy suppresses that entire date.
+    if stamp and any(
+        isinstance(other, Mapping) and other.get("date") == stamp and not _schedule_visible(other)
+        for other in (attrs.get("today"), attrs.get("next"))
+    ):
+        return ""
+    if not _schedule_visible(by_date):
         return ""
     classes = by_date.get("classes") or row.get("classes") or []
     if not classes and day is not None:
         classes = _object(attrs.get("cycle", {})).get(str(day), [])
     for raw_class in _array(classes, 32):
         school_class = _object(raw_class)
-        if not _visible(school_class):
+        if not _schedule_visible(school_class):
             continue
         short = _plain(school_class.get("short"), optional=True)
         name = short or _plain(school_class.get("course"))
