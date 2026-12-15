@@ -464,3 +464,18 @@ def test_module_is_excluded_from_the_image_and_unused_by_the_runtime() -> None:
     for module in (root / "panel_gateway").glob("*.py"):
         if module.name != "room_power.py":
             assert "room_power" not in module.read_text()
+
+
+@async_test
+async def test_a_matching_reading_without_a_call_context_cannot_confirm() -> None:
+    async with harness() as h:
+        h.ha.apply_service_calls = False
+        h.ha.ack_has_context = False
+        c, snap = await open_view(h)
+        await c.send(cmd(snap["epoch"], k(FAN) + ".set", {"on": True}))
+        await h.clock.advance(0)
+        h.ha.set_state(FAN, "on", CTX)
+        await h.clock.advance(0)
+        assert [s for _, s in results(c.drain())] == ["accepted"]
+        assert [s for _, s in results(await h.tick(c, CONFIRM_WINDOW + 1))] == ["error"]
+        assert calls(h) == [("fan", "turn_on", FAN)]

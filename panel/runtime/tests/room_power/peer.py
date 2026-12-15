@@ -79,11 +79,10 @@ async def main():
                     if frame["type"] == "command":
                         context = harness.ha.new_context()
                         harness.ha.ack_context = context
-                        expected = (
-                            targets[frame["actionId"].removesuffix(".set")],
-                            frame["args"]["on"],
-                            context,
-                        )
+                        # Negative frames must reach the policy unchanged too.
+                        target = targets.get(frame["actionId"].removesuffix(".set"))
+                        wanted = frame["args"].get("on")
+                        expected = (target, wanted, context)
                     await client.send(frame)
                 await harness.clock.advance(0)
             await harness.clock.advance(0.3)

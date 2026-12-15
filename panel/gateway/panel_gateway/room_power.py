@@ -38,7 +38,7 @@ Limitations:
 * No in-flight reservation. The gateway's only reservation is for ``volume_set``
   calls; on/off calls cannot opt into it without a runtime change. Two displays can
   send the same toggle at once; the second is refused at dispatch only if HA has
-  already reported the first. Duplicate turn_on/turn_off calls are idempotent in HA.
+  already reported the first. Even a repeated request for the same state can trigger automation.
 * A key is a hash of the view and entity, so it hides the entity ID from the client but
   is not a secret: anyone who knows an entity ID can compute its key. Authority comes
   only from the grant list and the profile, never from knowing a key.
@@ -93,7 +93,7 @@ def _grant(raw: object) -> tuple[str, str, str]:
         raise PolicyError("grant_shape")
     if view not in ROOM_VIEW_IDS:
         raise PolicyError("grant_view")
-    if len(entity) > MAX_ENTITY_LEN or not _ENTITY_ID.match(entity):
+    if len(entity) > MAX_ENTITY_LEN or not _ENTITY_ID.fullmatch(entity):
         raise PolicyError("grant_entity")
     if key != item_key(view, entity):
         raise PolicyError("grant_key")

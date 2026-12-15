@@ -76,6 +76,11 @@ async function run() {
       await page.evaluate(key => window.driver.tryAction(key), key)
       assert.deepEqual(await exchange([], [key + '.set', { on: true }]), ['rejected'])
     }
+    const epoch = (await state()).epoch
+    assert.deepEqual(await exchange([{
+      type: 'command', actionId: light + '.set', args: { on: true, unexpected: true },
+      requestId: 'extra-field', epoch,
+    }]), ['rejected'])
     await deniedOnWire(denied)
     await deniedOnWire(keys[views[1]][0])
     const point = await button(light).boundingBox()
@@ -90,7 +95,10 @@ async function run() {
     await exchange()
     await button(light).focus()
     await page.keyboard.down('Space')
+    const before = (await state()).seq
     await exchange([outside(light, 'off'), outside(light, 'on')])
+    assert.equal((await state()).seq, before + 2)
+    assert.equal((await state()).model[light].state, 'on')
     await page.keyboard.up('Space')
     await exchange()
     await down()
@@ -106,6 +114,11 @@ async function run() {
     await up()
     await exchange()
     await visit(views[0])
+    assert.ok((await state()).epoch > epoch)
+    assert.deepEqual(await exchange([{
+      type: 'command', actionId: light + '.set', args: { on: false },
+      requestId: 'old-epoch', epoch,
+    }]), ['rejected'])
     await press(light, false, async () => {
       await down()
       await exchange([outside(denied, 'on')])
