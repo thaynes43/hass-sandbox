@@ -182,6 +182,15 @@ jobs:
           nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
+      - name: Generate a feature and render both sources offline
+        timeout-minutes: 1
+        env:
+          PYTHONPATH: panel/gateway
+          RAYON_NUM_THREADS: "1"
+        run: |
+          set -euo pipefail
+          nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features -p test_generate.py
+          nice -n 19 panel/gateway/.venv/bin/python panel/features/check_feature.py
       - name: Exercise offline controls with the in-memory gateway and timer peer
         timeout-minutes: 1
         run: |
