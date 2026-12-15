@@ -13,6 +13,8 @@ schedule sensor a scheduleGlance of one or two rows when it has a readable summa
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name.
+The Home board binding of the Vestaboard configuration publisher may carry boardFrame,
+its current frame as 132 cells (OP1043 H12; see board_frame).
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -27,6 +29,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
+from panel_gateway.board_frame import valid_frame
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
 from panel_gateway.movie_rows import MovieListing
@@ -142,6 +145,11 @@ _PHOTO_FILTER_UNSAFE = re.compile(
     r"|\.(?:jpe?g|png|gif|webp|heic|heif|tiff?|bmp|avif|dng|raw|mp4|mov|m4v)\b",
     re.ASCII | re.IGNORECASE,
 )
+# VestaboardConfigurationApp publishes this sensor with state "ok" and current_frame, a
+# JSON string of 6x22 codes, beside the queue, library and automations. Only that key is
+# retained, as the derived 132-cell string (OP1043 H12).
+_BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
+_BOARD_FRAME_KEY = "current_frame"
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
@@ -265,6 +273,10 @@ class ConnectedFeature(FeatureSpec):
             name = photo_filter((attributes or {}).get(self.entity, {}).get(_PHOTO_FILTER_KEY))
             if name is not None:
                 result["photoFilter"] = name
+        if self.entity == _BOARD_PUBLISHER and self.group == "board" and state == "ok":
+            frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
+            if valid_frame(frame):
+                result["boardFrame"] = frame
         if self.timer_name is not None:
             for slot, (timer, name, ringing) in enumerate(_KITCHEN_TIMER_SLOTS, start=1):
                 if self.timer_name == name and self.entity in (timer, ringing):
@@ -418,6 +430,8 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY})
+            if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
+                feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY})
             if feature.key in features:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature
