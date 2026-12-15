@@ -200,6 +200,17 @@ async function exerciseAccess(page, state, exchange) {
   console.log('Access controls passed. Four confirmed transitions, cancellation, movement and jam checks.')
 }
 
+// Touch release can click the replacement node even if the original was removed.
+async function holdTouch(page, button, change) {
+  const cdp = await page.context().newCDPSession(page)
+  const { x, y, width, height } = await button.boundingBox()
+  const point = { x: x + width / 2, y: y + height / 2 }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  await change()
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await cdp.detach()
+}
+
 async function exerciseTransport(page, state, exchange) {
   const select = speaker => page.getByTestId('select-' + speaker).tap()
   const button = page.getByTestId('playback')
@@ -218,7 +229,7 @@ async function exerciseTransport(page, state, exchange) {
     assert.equal(await button.isDisabled(), status === 'pending')
   }
 
-  await select('den')
+  await holdTouch(page, button, () => page.getByTestId('select-den').evaluate(el => el.click()))
   await shown('den', 'playing', 'ready')
   await select('kitchen')
   await shown('kitchen', 'paused', 'ready')
@@ -248,7 +259,7 @@ async function exerciseTransport(page, state, exchange) {
   assert.deepEqual(await exchange('deliver', earlyResult), { calls: 2, results: ['confirmed'] })
   await shown('den', 'paused', 'ready')
 
-  await button.tap()
+  await button.press('Space')
   assert.deepEqual(await exchange(), { calls: 3, results: ['accepted'] })
   assert.deepEqual(await exchange('unrelated_resume'), { calls: 3, results: [] })
   await shown('den', 'playing', 'pending')
@@ -393,7 +404,38 @@ async function exerciseClimate(page, state, exchange) {
     assert.equal(await button(id).innerText(), expected + '°')
   }
   await displayed('1-current', 68.4)
-  await request(1, 'up')
+  // Hold the original button while another user changes this zone. A release
+  // must never reinterpret the gesture against the replacement setpoint.
+  const hold = (id, ...events) => holdTouch(page, button(id), async () => {
+    for (const event of events) assert.deepEqual(await exchange(event), { calls, results: [] })
+  })
+  await hold('1-up', 'raised')
+  await displayed('1-target', 72)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await button('1-off').hover()
+  await page.mouse.down()
+  await exchange('cool')
+  await exchange('reset')
+  await page.mouse.up()
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await hold('2-low-up', 'wider')
+  await displayed('2-high', 77)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  // Changing mode can put the single target underneath a held range button.
+  await hold('2-high-up', 'single')
+  await displayed('2-target', 70)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await button('1-up').focus()
+  await page.keyboard.down('Space')
+  await exchange('raised')
+  await page.keyboard.up('Space')
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await exchange('reset')
+  // Other zones and a fresh measurement leave this gesture intact.
+  await hold('1-up', 'measured', 'normal')
+  await phase(1, 'pending')
+  await displayed('1-current', 68.5)
+  assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
   await displayed('1-target', 70)
   await request(2, 'low-up')
   await displayed('2-low', 65)
@@ -432,7 +474,7 @@ async function exerciseClimate(page, state, exchange) {
   await displayed('1-high', 76)
   assert.deepEqual(await exchange(), { calls: 7, results: [] })
   await page.evaluate(() => window.driver.stop())
-  console.log('Climate passed. Two zones, single and dual targets, modes, unrelated update and expiry.')
+  console.log('Climate passed. Held gestures, two zones, single and dual targets, modes, unrelated update and expiry.')
 }
 
 async function exerciseVolume(page, state, exchange) {
@@ -462,9 +504,25 @@ async function exerciseVolume(page, state, exchange) {
     await page.mouse.up()
     assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   }
-  await holdThen(() => page.getByTestId('select-den').evaluate(el => el.click()))
+  const switchToDen = () => page.getByTestId('select-den').evaluate(el => el.click())
+  // Both selections publish before Svelte renders the next frame.
+  await holdTouch(page, volume('up'), () => page.evaluate(() => {
+    document.querySelector('[data-testid="select-den"]').click()
+    document.querySelector('[data-testid="select-kitchen"]').click()
+  }))
+  await shown('kitchen', 35, 'ready')
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await holdTouch(page, volume('up'), switchToDen)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   await shown('den', 45, 'ready')
   await select('kitchen')
+  await holdThen(switchToDen)
+  await shown('den', 45, 'ready')
+  await select('kitchen')
+  await holdTouch(page, volume('up'), () => exchange('external'))
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await shown('kitchen', 45, 'ready')
+  await exchange('restore')
   await holdThen(() => exchange('external'))
   await shown('kitchen', 45, 'ready')
   await exchange('restore')
@@ -507,10 +565,12 @@ async function exerciseVolume(page, state, exchange) {
   }
   assert.deepEqual(await exchange(), { calls: 5, results: [] })
   assert.deepEqual((await state()).pendingActions, [])
-  assert.deepEqual(await exchange('offline'), { calls: 5, results: [] })
-  assert.ok(await volume('up').isDisabled())
-  await volume('up').evaluate(el => el.click())
-  assert.deepEqual(await exchange('recover'), { calls: 5, results: [] })
+  await holdTouch(page, volume('up'), async () => {
+    assert.deepEqual(await exchange('offline'), { calls: 5, results: [] })
+    assert.ok(await volume('up').isDisabled())
+    await volume('up').evaluate(el => el.click())
+    assert.deepEqual(await exchange('recover'), { calls: 5, results: [] })
+  })
   await shown('den', 0, 'ready')
   assert.deepEqual(await exchange(), { calls: 5, results: [] })
   await page.evaluate(() => window.driver.stop())

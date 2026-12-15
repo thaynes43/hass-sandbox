@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldPress } from '../held-press.ts'
   import {
     BLANK_VIEW,
     SPEAKERS,
@@ -15,13 +16,33 @@
   let transport: Transport | null = null
   let view = $state.raw<TransportView>(BLANK_VIEW)
 
+  // The session can deliver a change and its reversal before the next DOM update.
+  // Give each run of identical controls its own key, even within one render.
+  let playbackKey = $state(0)
+  let levelKey = $state(0)
+  let revision = 0
+
   // One control per session and grant. A change of either starts a fresh one.
   $effect(() => {
     const next = createTransport(session, capabilities)
-    const stop = next.view.subscribe((value) => (view = value))
+    let previous: TransportView | undefined
+    let epoch: number | null | undefined
+    const stopEpoch = session.state.subscribe((state) => {
+      if (epoch !== state.epoch) {
+        playbackKey = levelKey = ++revision
+        epoch = state.epoch
+      }
+    })
+    const stop = next.view.subscribe((value) => {
+      const changed = value.selected !== previous?.selected
+      if (changed || value.action !== previous?.action || value.canPress !== previous?.canPress) playbackKey = ++revision
+      if (changed || value.volume?.level !== previous?.volume?.level || value.volume?.status !== previous?.volume?.status) levelKey = ++revision
+      previous = view = value
+    })
     transport = next
     return () => {
       stop()
+      stopEpoch()
       next.destroy()
       if (transport === next) transport = null
     }
@@ -31,6 +52,7 @@
 <section class="transport" data-testid="transport" data-selected={view.selected} aria-label="Speaker playback">
   {#each SPEAKERS as speaker (speaker)}
     <button
+      use:heldPress
       type="button"
       class="choice"
       data-testid="select-{speaker}"
@@ -40,8 +62,9 @@
       {SPEAKER_LABELS[speaker]}
     </button>
   {/each}
-  {#key view.selected + view.action}
+  {#key playbackKey}
     <button
+      use:heldPress
       type="button"
       class="playback"
       data-testid="playback"
@@ -67,10 +90,10 @@
   {#if view.volume}
     {@const volume = view.volume}
     <!-- A held button belongs to the speaker and level where the gesture began. -->
-    {@const identity = view.selected + ':' + volume.level}
     <div class="level" data-testid="volume">
-      {#key identity}
+      {#key levelKey}
         <button
+          use:heldPress
           type="button"
           class="step"
           data-testid="volume-down"
@@ -92,8 +115,9 @@
         <span class="value ell" data-testid="volume-value">{volume.value}</span>
         <span class="note ell">{volume.note}</span>
       </p>
-      {#key identity}
+      {#key levelKey}
         <button
+          use:heldPress
           type="button"
           class="step"
           data-testid="volume-up"

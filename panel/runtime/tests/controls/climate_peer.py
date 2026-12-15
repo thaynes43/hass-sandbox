@@ -37,6 +37,12 @@ def main():
                     frames.append({"type": "result", "requestId": request, "status": "error"})
                     continue
                 zone, reading = {
+                    "raised": (1, {"mode": "heat", "current": 68.4, "target": 72}),
+                    "measured": (1, {"mode": "heat", "current": 68.5, "target": 70}),
+                    "reset": (1, {"mode": "heat", "current": 68.4, "target": 70}),
+                    "wider": (2, {"mode": "auto", "current": 71, "low": 65, "high": 77}),
+                    "single": (2, {"mode": "heat", "current": 71, "target": 70}),
+                    "normal": (2, {"mode": "auto", "current": 71, "low": 65, "high": 75}),
                     "other": (1, {"mode": "heat", "current": 67, "target": 71}),
                     "heat": (1, {"mode": "heat", "current": 68, "target": 71}),
                     "low": (2, {"mode": "auto", "current": 71, "low": 66, "high": 75}),
@@ -45,7 +51,7 @@ def main():
                     "off": (1, {"mode": "off", "current": 69}),
                     "auto": (1, {"mode": "auto", "current": 69, "low": 67, "high": 76}),
                 }[step]
-                request = pending[zone]
+                request = pending.get(zone, "external")
                 status = relay.observe(zone, reading, "unrelated" if step == "other" else request)
                 seq += 1
                 key = f"zone{zone}"

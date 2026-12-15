@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldPress } from '../held-press.ts'
   import {
     BLANK_VIEW, MODES, MODE_LABELS, SETPOINTS, ZONES, createClimateActions, formatDegrees, setpointOf,
     type ClimateActions, type ClimateSession, type ZoneView, type ZonesView,
@@ -25,13 +26,30 @@
 
 {#snippet control(zone: ZoneView, id: string, text: string, name: string | undefined, pressed: boolean | undefined)}
   <button
+    use:heldPress
     type="button"
     data-testid={id}
     aria-label={name}
     aria-pressed={pressed}
     aria-busy={zone.status === 'pending' && zone.action === id ? true : undefined}
     disabled={!zone.enabled.includes(id)}
-    onclick={() => actions?.press(id)}
+    onpointerdown={(event) => {
+      if (event.isPrimary && event.button === 0) actions?.hold(id, 'pointer')
+    }}
+    onpointercancel={() => actions?.cancel(id, 'pointer')}
+    onblur={() => actions?.cancel(id, 'space')}
+    onkeydown={(event) => {
+      if (event.key === 'Enter' && event.repeat) event.preventDefault()
+      if (event.key !== ' ') return
+      event.preventDefault()
+      if (!event.repeat) actions?.hold(id, 'space')
+    }}
+    onkeyup={(event) => {
+      if (event.key !== ' ') return
+      event.preventDefault()
+      actions?.press(id, 'space')
+    }}
+    onclick={(event) => actions?.press(id, event.detail ? 'pointer' : undefined)}
   >
     {text}
   </button>
