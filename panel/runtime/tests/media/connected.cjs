@@ -118,7 +118,16 @@ async function check() {
     assert.equal(done.scope, 0)
     assert.equal(done.commands, 0)
     assert.deepEqual(failures, [])
-    await page.evaluate(() => window.socket.close())
+    await page.evaluate(() => new Promise(resolve => {
+      window.socket.onclose = () => resolve()
+      window.socket.close()
+    }))
+    await denied()
+    const closed = await audit()
+    assert.equal(closed.scope, 0)
+    assert.equal(closed.commands, 0)
+    assert.equal(closed.reads, done.reads)
+    assert.deepEqual(failures, [])
     console.log('Scoped grid passed in Chromium 134', { tiles: fetched.size, reads: done.reads, commands: done.commands })
   } finally {
     if (child.exitCode === null && child.stdin.writable) child.stdin.end('finish\n')
