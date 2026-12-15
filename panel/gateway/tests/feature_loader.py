@@ -10,8 +10,8 @@ is not one of the three declared shapes.
 
 The checks are a contract gate for reviewed code, not a sandbox. The import
 allowlist stops a sample from reaching the gateway or the network by accident.
-It cannot contain code that sets out to escape it. Every failure raises
-``FeatureError`` with a fixed code and never echoes file content.
+Contract checks use fixed FeatureError codes. Exceptions from file access,
+executing trusted module code or calling the source can propagate to the caller.
 """
 
 from __future__ import annotations
@@ -83,6 +83,8 @@ def valid_model(model: object) -> TypeGuard[dict[str, object]]:
     """True only for the ready, unavailable and error shapes of schema 1."""
     if type(model) is not dict or set(model) != {"status", "count"}:
         return False
+    if any(type(key) is not str for key in model) or type(model["status"]) is not str:
+        return False
     status, count = model["status"], model["count"]
     if status == "ready":
         return type(count) is int and 0 <= count <= MAX_COUNT
@@ -121,10 +123,10 @@ def _load_project(source_path: Path) -> Callable[[object, str], object]:
     text = _read_text(source_path, MAX_SOURCE_BYTES)
     try:
         tree = ast.parse(text, filename=str(source_path))
+        _check_imports(tree)
+        code = compile(tree, str(source_path), "exec", dont_inherit=True)
     except SyntaxError:
         raise FeatureError("source") from None
-    _check_imports(tree)
-    code = compile(tree, str(source_path), "exec", dont_inherit=True)
     module = types.ModuleType("panel_feature_sample")
     module.__file__ = str(source_path)
     exec(code, module.__dict__)  # noqa: S102 - reviewed source, validated above

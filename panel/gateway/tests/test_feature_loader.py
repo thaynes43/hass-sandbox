@@ -185,6 +185,14 @@ def test_invalid_models(model: object) -> None:
     assert not valid_model(model)
 
 
+def test_shadow_requires_plain_json_strings() -> None:
+    class Status(str):
+        pass
+
+    assert not valid_model({"status": Status("ready"), "count": 3})
+    assert not valid_model({Status("status"): "ready", "count": 3})
+
+
 def test_a_source_returning_an_invalid_model_is_rejected(copy: Path) -> None:
     source = copy / "server" / "source.py"
     source.write_text(
@@ -452,6 +460,7 @@ def test_fixture_data_is_checked_before_import(copy: Path, text: str, code: str)
         "from . import sibling\n",
         "def project(fixture, mode):\n    import subprocess\n",
         "def broken(:\n",
+        "return 1\n",
     ],
 )
 def test_source_outside_the_import_allowlist_never_runs(copy: Path, source: str) -> None:
