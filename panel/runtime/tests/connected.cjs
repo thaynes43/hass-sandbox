@@ -978,7 +978,7 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   const [today, next] = scheduleDates
   await setPanelTime(page, Date.parse(`${today}T12:00:00Z`))
   const expectedSchedule = [
-    { date: today, day: 1, note: '', icons: ['flask'] },
+    { date: today, day: 1, note: 'Early release', icons: ['flask', 'earth', 'run', 'music', 'laptop', 'cog', 'trumpet', 'library', 'violin'] },
     { date: next, day: 2, note: '', icons: ['palette'] },
   ]
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
@@ -992,6 +992,12 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
     await row.locator(`[data-icon="${icons[0]}"]`).waitFor()
     assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)), icons)
   }
+  const dense = scheduleRow(today)
+  assert.ok(await dense.getByText('Early release', { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth + 1),
+    'a short note fits beside all nine icons')
+  assert.ok(await dense.locator('.sched-icons').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+    [...el.querySelectorAll('svg')].every(icon => icon.getBoundingClientRect().width >= 12)),
+    'all nine icons remain visible')
   await schedule.getByText(/^Partial$/i).waitFor()
   assert.ok(await within(schedule), 'the two schedule rows fit the fixed slot')
   assert.doesNotMatch(await schedule.innerText(), /NeverShow/)
@@ -999,7 +1005,7 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await id('school-detail').waitFor()
   const schoolRows = id('school-rows-rotation')
   await id(`school-day-rotation-${today}`).tap()
-  await schoolRows.getByText('Science', { exact: true }).waitFor()
+  await schoolRows.getByText(/Science.*Period 9.*Early release/).waitFor()
   await id(`school-day-rotation-${next}`).tap()
   await schoolRows.getByText('Art', { exact: true }).waitFor()
   await id(`school-day-rotation-${scheduleDates.at(-1)}`).tap()

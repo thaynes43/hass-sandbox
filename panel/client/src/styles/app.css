@@ -1073,7 +1073,7 @@ main.theming > :not(.theme) {
   white-space: pre-line;
 }
 
-/* Schedule on Home: today and the next rotation, one fixed row each. The date and the day line up, the icons are clipped before they push the row wider, and the note takes what is left. */
+/* Schedule on Home: today and the next rotation, one fixed row each. Let dense rows shrink their icons together. Reserve space for the start of a note, with the full text in detail. */
 .sched-when {
   flex: none;
   min-width: 6ch;
@@ -1093,6 +1093,25 @@ main.theming > :not(.theme) {
 .sched-icons svg {
   width: 22px;
   height: 22px;
+}
+
+[data-testid="schedule-row"] {
+  gap: 6px;
+}
+
+[data-testid="schedule-row"] .sched-icons {
+  gap: 2px;
+}
+
+[data-testid="schedule-row"] .sched-icons svg {
+  flex: 0 1 22px;
+  min-width: 0;
+}
+
+[data-testid="schedule-row"] .muted:not(:empty) {
+  min-width: 108px;
+  font-size: 17px;
+  color: var(--primary);
 }
 
 /* Calendar detail: seven local days, then later events and calendars with nothing to list. */

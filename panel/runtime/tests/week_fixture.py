@@ -60,6 +60,9 @@ def schedule_attributes(today: date):
         {"short": "Science", "icon": "mdi:flask"},
         {"short": "NeverShowHiddenClass", "icon": "mdi:food", "hidden": "true"},
     ]
+    days[dates[0]]["note"] = "Early release"
+    for n, token in enumerate(("earth", "run", "music", "laptop", "cog", "trumpet", "library", "violin")):
+        days[dates[0]]["classes"].append({"short": f"Period {n + 2}", "icon": f"mdi:{token}"})
     days[dates[1]]["classes"] = [
         {"short": "Art", "icon": "mdi:palette"},
         {"short": "NeverShowCalendarClass", "icon": "mdi:run", "hide_on_calendars": "1"},
