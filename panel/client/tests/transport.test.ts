@@ -229,7 +229,20 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
   for (const hook of ['data-testid="select-{speaker}"', 'data-testid="playback"', 'data-testid="playback-status"', 'disabled={!view.canPress}']) {
     assert.ok(component.includes(hook), hook)
   }
-  assert.equal(component.match(/onclick=/g)?.length, 2, 'one selector handler and one playback handler')
+  // Volume steps (OP1225): the agreed hooks, each button off exactly when its step is not taken.
+  for (const hook of [
+    'data-testid="volume-up"',
+    'data-testid="volume-down"',
+    'data-testid="volume-value"',
+    'data-testid="volume-status"',
+    'disabled={volume.up === null}',
+    'disabled={volume.down === null}',
+    '{#if view.volume}',
+  ]) {
+    assert.ok(component.includes(hook), hook)
+  }
+  assert.equal(component.match(/onclick=/g)?.length, 4, 'one selector handler, one playback handler and two volume steps')
+  assert.deepEqual(component.match(/transport\?\.step\([^)]*\)/g), ['transport?.step(-1)', 'transport?.step(1)'])
   const { warnings, css } = compile(component, { filename: 'Transport.svelte', generate: 'client' })
   assert.deepEqual(warnings.map((warning) => warning.code), [])
   const app = readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8')
