@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Facts from './Facts.svelte'
   import { keyStep, noticeSheet, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
   import { attributeRows, type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -175,12 +176,7 @@
         {#if sheet.mode === 'empty'}
           <p class="muted" data-testid="notice-none">No notices are listed right now.</p>
         {/if}
-        <dl class="facts">
-          {#each attributeRows(entry, now) as [name, value] (name)}
-            <dt class="muted">{name}</dt>
-            <dd>{value}</dd>
-          {/each}
-        </dl>
+        <Facts rows={attributeRows(entry, now)} />
       </article>
     {/if}
   {:else}

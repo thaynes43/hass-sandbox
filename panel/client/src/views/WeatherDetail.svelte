@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Facts from './Facts.svelte'
   import { attributeRows, type Entry } from '../core/view-model.ts'
   import { forecastSections, weatherReading } from '../core/weather-view.ts'
 
@@ -21,12 +22,7 @@
         {#if reading.detail}
           <p class="muted">{reading.detail}</p>
         {/if}
-        <dl class="facts">
-          {#each attributeRows(entry, now) as [name, value] (name)}
-            <dt class="muted">{name}</dt>
-            <dd>{value}</dd>
-          {/each}
-        </dl>
+        <Facts rows={attributeRows(entry, now)} />
       </article>
     {:else}
       <p class="card muted">This is no longer reported.</p>
