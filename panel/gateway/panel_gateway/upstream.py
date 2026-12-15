@@ -615,7 +615,9 @@ class Upstream:
                     self.attributes.pop(eid, None)
                     if state is not None:
                         self._merge_attributes(eid, data.get("a"))
-                    seen.append((eid, data.get("c"), state, self._reported(eid, state, data.get("a"))))
+                    # A snapshot combines attributes from different events with only
+                    # the entity's latest context. Only a change can prove an attribute.
+                    seen.append((eid, data.get("c"), state, _EMPTY))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():

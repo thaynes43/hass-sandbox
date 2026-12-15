@@ -399,9 +399,10 @@ async def test_reconnect_after_dispatch_never_confirms() -> None:
         h.ha.contexts[KITCHEN_PLAYER] = CTX  # the new connection's first event even carries the context
         for conn in list(h.ha.connections):
             conn.drop()
-        await h.tick(c, CONFIRM_WINDOW + 2)
-        assert ("c1", "confirmed") not in results(c.drain())
+        msgs = await h.tick(c, CONFIRM_WINDOW + 2)
+        assert results(msgs) == [("c1", "accepted"), ("c1", "error")]
         assert h.gateway.upstream.generation == 2
+        assert len(calls(h)) == 1
 
 
 # --- rejection and refusal at intake -----------------------------------------------------------
@@ -580,3 +581,63 @@ async def test_legacy_policy_observations_carry_no_attributes() -> None:
         assert h.gateway.upstream._observed_keys == {}
         assert all(attrs == {} for ring in h.gateway.upstream._observations.values() for *_, attrs in ring)
         assert h.gateway.upstream.attributes == {}
+
+
+@async_test
+async def test_pending_step_reserves_the_player_across_clients_until_timeout() -> None:
+    async with volume() as h:
+        c, epoch = await open_view(h)
+        d, other_epoch = await open_view(h, request_id="hello-2")
+        await c.send(step("kitchen", 40, "one", epoch))
+        await h.clock.advance(0)
+        assert results(c.drain()) == [("one", "accepted")]
+        await c.send(step("kitchen", 40, "again", epoch))
+        await d.send(step("kitchen", 30, "opposite", other_epoch))
+        await d.send(step("den", 50, "another", other_epoch))
+        await h.clock.advance(0)
+        assert results(c.drain()) == [("again", "rejected")]
+        assert results(d.drain()) == [("opposite", "rejected"), ("another", "accepted")]
+        assert calls(h) == [expected("kitchen", 40), expected("den", 50)]
+        await h.clock.advance(CONFIRM_WINDOW + 0.1)
+        assert results(c.drain()) == [("one", "error")]
+        assert results(d.drain()) == [("another", "error")]
+        await d.send(step("kitchen", 30, "retry", other_epoch))
+        await h.clock.advance(0)
+        assert results(d.drain()) == [("retry", "accepted")]
+
+
+@async_test
+async def test_disconnect_releases_the_player_for_the_other_session() -> None:
+    async with volume() as h:
+        c, epoch = await open_view(h)
+        d, other_epoch = await open_view(h, request_id="hello-2")
+        await c.send(step("kitchen", 40, "one", epoch))
+        await h.clock.advance(0)
+        assert results(c.drain()) == [("one", "accepted")]
+        await c.disconnect()
+        await d.send(step("kitchen", 30, "two", other_epoch))
+        await h.clock.advance(0)
+        assert results(d.drain()) == [("two", "accepted")]
+
+
+@async_test
+async def test_resubscription_snapshot_cannot_prove_a_volume_change() -> None:
+    async with volume() as h:
+        c = await send_step(h, "kitchen", 40)
+        assert results(c.drain()) == [("c1", "accepted")]
+        # The latest state and the latest volume came from different events. A new
+        # subscription includes both fields and the context of only the last event.
+        report(h, "kitchen", level=0.4, context="elsewhere")
+        report(h, "kitchen", state="playing", context=CTX)
+        await h.clock.advance(0)
+        h.ha.attributes = volume_attributes(kitchen=0.4)
+        h.ha.states[KITCHEN_PLAYER] = "playing"
+        h.ha.contexts[KITCHEN_PLAYER] = CTX
+        for request, view in (("away", READ_ONLY_VIEW), ("back", VOLUME_VIEW)):
+            await c.send({"type": "view", "requestId": request, "viewId": view})
+            await h.clock.advance(0)
+        await h.clock.advance(CONFIRM_WINDOW + 0.1)
+        frames = c.drain()
+        assert [m["viewId"] for m in of_type(frames, "snapshot")] == [READ_ONLY_VIEW, VOLUME_VIEW]
+        assert results(frames) == [("c1", "error")]
+        assert len(calls(h)) == 1

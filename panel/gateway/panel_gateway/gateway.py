@@ -21,7 +21,7 @@ from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarL
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
 from panel_gateway.connected import ConnectedFeature
-from panel_gateway.policy import ActionSpec, FeatureSpec, PolicyError, Profile
+from panel_gateway.policy import ActionSpec, FeatureSpec, PolicyError, Profile, ServiceCall
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 
@@ -56,6 +56,8 @@ class _Queued:
     generation: int
     action: ActionSpec
     args: Any
+    call: ServiceCall | None = None
+    confirming: bool = False
 
 
 class Gateway:
@@ -277,6 +279,8 @@ class Session:
         self._commands = TokenBucket(gw.clock, limits.command_burst, limits.command_per_second)
         self._queue: asyncio.Queue[_Queued] = asyncio.Queue(maxsize=limits.command_queue)
         self._tasks: set[asyncio.Task[None]] = set()
+        # A second display may share a player. Sessions leave the gateway on disconnect.
+        self._volume_pending: set[str] = set()
 
     # -- upstream callbacks (synchronous) --------------------------------------------
 
@@ -527,52 +531,59 @@ class Session:
     # -- commands --------------------------------------------------------------------
 
     async def _command(self, cmd: p.Command) -> None:
-        reason, status = self._check_command(cmd)
+        reason, status, call = self._check_command(cmd)
         if reason is not None:
             self.deny(reason)
             return await self._send(p.result(cmd.request_id, status))
         action = self.gw.config.policy.actions[cmd.action_id]
-        assert self.generation is not None
+        assert self.generation is not None and call is not None
+        # Reserve at intake, before yielding, including time spent behind another queued call.
+        if call.volume_level is not None and any(call.entity_id in s._volume_pending for s in self.gw._sessions):
+            self.deny("volume_pending")
+            return await self._send(p.result(cmd.request_id, "rejected"))
         try:
-            self._queue.put_nowait(_Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args))
+            self._queue.put_nowait(_Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call))
+            if call.volume_level is not None:
+                self._volume_pending.add(call.entity_id)
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
 
-    def _check_command(self, cmd: p.Command) -> tuple[str | None, str]:
+    def _check_command(self, cmd: p.Command) -> tuple[str | None, str, ServiceCall | None]:
         if not self.gw.first_use(self.identity.display_id, cmd.request_id):
-            return "duplicate_request", "rejected"
+            return "duplicate_request", "rejected", None
         if not self._commands.take():
-            return "command_rate", "rejected"
+            return "command_rate", "rejected", None
         if cmd.epoch != self.epoch:
-            return "stale_epoch", "rejected"
+            return "stale_epoch", "rejected", None
         action = self.gw.config.policy.actions.get(cmd.action_id)
         if action is None or cmd.action_id not in self.profile.actions:
-            return "action_not_allowed", "rejected"
+            return "action_not_allowed", "rejected", None
         assert self.view_id is not None
         if action.feature not in self.gw.config.policy.views[self.view_id].features:
-            return "action_not_in_view", "rejected"
+            return "action_not_in_view", "rejected", None
         try:
             action.validate_args(cmd.args)
             call = action.service_call(cmd.args)
         except PolicyError as exc:
-            return str(exc), "rejected"
+            return str(exc), "rejected", None
         if not self.gw.upstream.available:
-            return "upstream_unavailable", "error"
+            return "upstream_unavailable", "error", None
         if self.generation != self.gw.upstream.generation:
             return (
                 "stale_generation",
                 "rejected",
+                None,
             )  # snapshot predates the current HA connection
         if not self.ready or not self._scope_ready():
-            return "scope_not_ready", "error"  # HA has not sent this view's first event yet
+            return "scope_not_ready", "error", None  # HA has not sent this view's first event yet
         if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id):
-            return "target_unavailable", "rejected"  # never shown as controllable, or HA lacks it
+            return "target_unavailable", "rejected", None  # never shown as controllable, or HA lacks it
         if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id)):
-            return "target_ineligible", "rejected"  # the opted-in rule refuses HA's latest state
+            return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest state
         if not self._admits(action, cmd.args):
-            return "target_ineligible", "rejected"  # the opted-in rule refuses HA's latest value
-        return None, "accepted"
+            return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
+        return None, "accepted", call
 
     def _admits(self, action: ActionSpec, args: Any) -> bool:
         """The opted-in ``admit`` rule on the feature's latest value from HA's scoped cache."""
@@ -596,6 +607,13 @@ class Session:
                     self.identity.display_id,
                 )
                 await self._send(p.result(item.request_id, "error"))
+            finally:
+                if not item.confirming:
+                    self._release_volume(item)
+
+    def _release_volume(self, item: _Queued) -> None:
+        if item.call is not None and item.call.volume_level is not None:
+            self._volume_pending.discard(item.call.entity_id)
 
     async def _dispatch(self, item: _Queued) -> None:
         # Re-check policy and connection state at dispatch, before any service call.
@@ -618,6 +636,8 @@ class Session:
             return await self._send(p.result(item.request_id, "error"))
         try:
             call = item.action.service_call(item.args)
+            if item.call is not None and item.call != call:
+                raise PolicyError("call_changed")
             if not self.gw.upstream.controllable(call.entity_id):
                 self.deny("target_unavailable_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
@@ -637,8 +657,15 @@ class Session:
             return await self._send(p.result(item.request_id, "error"))
         await self._send(p.result(item.request_id, "accepted"))
         self._spawn(self._confirm(item, call.entity_id, dispatch))
+        item.confirming = True
 
     async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
+        try:
+            await self._await_observation(item, entity_id, dispatch)
+        finally:
+            self._release_volume(item)
+
+    async def _await_observation(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
         clock = self.gw.clock
         upstream = self.gw.upstream
@@ -676,6 +703,6 @@ class Session:
         if not action.confirm_attributes:
             return [feature.value(states) for states in upstream.correlated_states(entity_id, dispatch, action.require_context)]
         return [
-            feature.value(states, {entity_id: reported})
+            feature.value(states, {entity_id: {k: v for k, v in reported.items() if k in action.confirm_attributes}})
             for states, reported in upstream.correlated_observations(entity_id, dispatch, action.require_context)
         ]

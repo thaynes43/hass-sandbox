@@ -157,6 +157,11 @@ limit in characters and in UTF-8 bytes, up to 4096.
   feature's latest projected value (cached state and allowlisted attributes) at
   intake and again just before dispatch, so a stale baseline, a duplicate level
   or a player that moved while the command was queued is `rejected`.
+  A volume request reserves that player across sessions on the same gateway
+  until the command ends or the initiating session disconnects. Another
+  player may proceed independently. A subscription snapshot can mix fields
+  from earlier events with a newer context, so only a change carrying the
+  volume itself can confirm a step.
   `confirm_attributes` names attribute keys a confirmation reads from the
   correlated observation itself: each observation keeps only those keys of its
   target, and only when its own event reported them, so a state-only or
