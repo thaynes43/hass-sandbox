@@ -200,6 +200,17 @@ async function exerciseAccess(page, state, exchange) {
   console.log('Access controls passed. Four confirmed transitions, cancellation, movement and jam checks.')
 }
 
+// Touch release can click the replacement node even if the original was removed.
+async function holdTouch(page, button, change) {
+  const cdp = await page.context().newCDPSession(page)
+  const { x, y, width, height } = await button.boundingBox()
+  const point = { x: x + width / 2, y: y + height / 2 }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  await change()
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await cdp.detach()
+}
+
 async function exerciseTransport(page, state, exchange) {
   const select = speaker => page.getByTestId('select-' + speaker).tap()
   const button = page.getByTestId('playback')
@@ -489,9 +500,18 @@ async function exerciseVolume(page, state, exchange) {
     await page.mouse.up()
     assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   }
-  await holdThen(() => page.getByTestId('select-den').evaluate(el => el.click()))
+  const switchToDen = () => page.getByTestId('select-den').evaluate(el => el.click())
+  await holdTouch(page, volume('up'), switchToDen)
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
   await shown('den', 45, 'ready')
   await select('kitchen')
+  await holdThen(switchToDen)
+  await shown('den', 45, 'ready')
+  await select('kitchen')
+  await holdTouch(page, volume('up'), () => exchange('external'))
+  assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  await shown('kitchen', 45, 'ready')
+  await exchange('restore')
   await holdThen(() => exchange('external'))
   await shown('kitchen', 45, 'ready')
   await exchange('restore')
