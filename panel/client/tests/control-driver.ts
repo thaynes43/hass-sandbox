@@ -35,6 +35,10 @@ function mountSuite(suite: string | undefined) {
       'dining.tilt', 'dining.open', 'dining.close', 'one.set', 'two.set',
     ],
   })
+  if (suite === 'volume') return mountTransport(document.body, {
+    session,
+    capabilities: ['kitchen.volume', 'den.volume'],
+  })
   if (suite === 'transport') return mountTransport(document.body, { session, capabilities: ['kitchen.playback', 'den.playback'] })
   if (suite === 'access') return mountAccessControls(document.body, { session, capabilities: ['lock.set', 'garage.set'] })
   return mountRoomControls(document.body, { session, capabilities: Object.values(ACTION_IDS) })

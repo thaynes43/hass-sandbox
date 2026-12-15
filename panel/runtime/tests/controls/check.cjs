@@ -13,6 +13,7 @@ async function run() {
     await check(browser, bundle, 'room', exercise)
     await check(browser, bundle, 'access', exerciseAccess)
     await check(browser, bundle, 'transport', exerciseTransport)
+    await check(browser, bundle, 'volume', exerciseVolume)
     await check(browser, bundle, 'shades', exerciseShades)
     await check(browser, bundle, 'timers', exerciseTimers)
     await check(browser, bundle, 'climate', exerciseClimate)
@@ -22,7 +23,7 @@ async function run() {
 }
 
 async function check(browser, bundle, suite, exerciseSuite) {
-  const driver = { timers: 'timer_peer.py', climate: 'climate_peer.py' }[suite] || 'peer.py'
+  const driver = { timers: 'timer_peer.py', climate: 'climate_peer.py', volume: 'volume_peer.py' }[suite] || 'peer.py'
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/' + driver, suite], {
     env: { PYTHONPATH: 'panel/gateway', PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'inherit'],
