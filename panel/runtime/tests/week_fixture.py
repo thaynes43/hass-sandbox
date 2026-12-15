@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
 ZONE = ZoneInfo("America/New_York")
+PHOTO_FRAME = "sensor.wall_display_photo_frame_status"
 
 
 def notice_attributes():
@@ -23,7 +24,7 @@ def install_week(views, records):
     today = datetime.now(ZONE).date()
     home = views["home"]
     replaced = {"lunch", "schedule", "calendar", "health", "weather", "notifications", "timers", "countdown",
-                "garage", "locks", "climate", "movies", "music"}
+                "garage", "locks", "climate", "movies", "music", "photos"}
     home[:] = [item for item in home if item["group"] not in replaced]
 
     def add(key, entity, group, state, attrs, fields=()):
@@ -50,6 +51,15 @@ def install_week(views, records):
             "coming_soon": [{"title": "The Jetty"}, {"title": "NeverShow", "private": True}],
         },
         "hidden_eligible": {"in_theaters": [{"title": "NeverShow"}]},
+    })
+    add("frame", PHOTO_FRAME, "photos", "playing", {
+        "displaying_filter_name": "Sea & Sky",
+        "image_url": "/local/NeverShowPhoto.jpg",
+        "cache_bust": 42,
+        "current_gen": "NeverShowGeneration",
+    })
+    add("fetcher", "sensor.immich_fetcher_status", "photos", "idle", {
+        "last_fetch_filter": "NeverShowFetchedAlbum",
     })
     add("bulletin", "sensor.test_notices", "notifications", "3", notice_attributes())
     add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))

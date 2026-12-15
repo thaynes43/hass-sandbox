@@ -21,6 +21,7 @@ from websockets.exceptions import ConnectionClosed
 
 from panel.runtime.serve import create_app
 from panel.runtime.tests.week_fixture import (
+    PHOTO_FRAME,
     calendar_events,
     forecast_event,
     install_week,
@@ -371,6 +372,19 @@ async def main() -> None:
                                 removed = "categories"
                                 records[key]["a"].pop(removed, None)
                                 change = {}
+                        elif cmd == "week" and args[0] in ("photo_rename", "photo_invalid", "photo_clear"):
+                            assert week
+                            key = PHOTO_FRAME
+                            attrs = records[key]["a"]
+                            name = "displaying_filter_name"
+                            if args[0] == "photo_clear":
+                                removed = name
+                                del attrs[name]
+                                change = {}
+                            else:
+                                value = "Road (B&W)" if args[0] == "photo_rename" else {"name": "NeverShowMalformedFilter"}
+                                attrs[name] = value
+                                change = {"a": {name: value}}
                         elif cmd == "week" and args[0] in ("no_current", "no_high", "restore_targets"):
                             key = "climate.test_range"
                             if args[0] == "restore_targets":
@@ -436,6 +450,7 @@ async def main() -> None:
                                 "player_idle": ("media_player.test_speaker", "idle"),
                                 "player_unknown": ("media_player.test_speaker", "unknown"),
                                 "player_lost": ("media_player.test_speaker", "unavailable"),
+                                "photo_pause": (PHOTO_FRAME, "paused"),
                                 "lock_lost": ("lock.test_lock_3", "unavailable"),
                                 "lock_back": ("lock.test_lock_3", "locked"),
                                 "zone_unknown": ("climate.test_zone_1", "unknown"),

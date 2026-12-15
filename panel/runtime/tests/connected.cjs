@@ -422,9 +422,16 @@ async function glanceShows(page, label, title, others) {
   }, [label, title, others])
 }
 
-// A separate session exercises the same production server, with synthetic
-// calendar HTTP responses and school/heartbeat changes over the HA socket.
+// A separate session exercises the production server with synthetic Home sources.
 async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }) {
+  let photoReading
+  page.on('websocket', (ws) => {
+    ws.on('framereceived', ({ payload }) => {
+      const message = JSON.parse(String(payload))
+      const model = message.type === 'snapshot' ? message.model : message.changes
+      if (model?.frame) photoReading = model.frame
+    })
+  })
   await page.goto(origin + '/')
   await home()
   const calendar = id('group-calendar')
@@ -466,6 +473,45 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   await id('arrange').tap()
   await id('arrange-reset').tap()
   await id('arrange').tap()
+
+  // H15: the frame's displayed filter may change even when playback does not.
+  const photos = id('group-photos')
+  const initialFilter = 'Sea & Sky'
+  const renamedFilter = 'Road (B&W)'
+  const photoShows = async (surface, playback, filter) => {
+    await id(surface).waitFor()
+    await page.waitForFunction(({ surface, playback, filters, filter }) => {
+      const text = document.querySelector(`[data-testid="${surface}"]`)?.innerText
+      return text?.includes(playback) && filters.every((name) => text.includes(name) === (name === filter))
+    }, { surface, playback, filters: [initialFilter, renamedFilter], filter })
+    assert.equal(photoReading?.state, playback.toLowerCase())
+    assert.equal(photoReading?.photoFilter, filter)
+    assert.equal(Object.hasOwn(photoReading, 'photoFilter'), filter !== undefined)
+    assert.deepEqual(photoReading.attributes, {})
+    assert.equal(await id(surface).locator('img, picture, video, audio, canvas').count(), 0)
+  }
+  await photoShows('group-photos', 'Playing', initialFilter)
+  await photos.tap()
+  await photoShows('detail-frame', 'Playing', initialFilter)
+  await send('week photo_rename')
+  await photoShows('detail-frame', 'Playing', renamedFilter)
+  await id('back').tap()
+  await photoShows('group-photos', 'Playing', renamedFilter)
+  await send('week photo_pause')
+  await photoShows('group-photos', 'Paused', renamedFilter)
+  await photos.tap()
+  await photoShows('detail-frame', 'Paused', renamedFilter)
+  await send('week photo_invalid')
+  await photoShows('detail-frame', 'Paused')
+  await send('week photo_rename')
+  await photoShows('detail-frame', 'Paused', renamedFilter)
+  await send('week photo_clear')
+  await photoShows('detail-frame', 'Paused')
+  await id('back').tap()
+  await photoShows('group-photos', 'Paused')
+  assert.ok(!requests.some((url) => url.includes('NeverShowPhoto')))
+  assert.equal((await send('audit')).commands, 0)
+  assert.deepEqual(faults, [])
 
   // H3: the Home card browses one notice at a time without changing the publisher.
   const notices = id('group-notifications')
@@ -863,7 +909,7 @@ if (require.main === module) (async () => {
     )
     await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkWeek, true)
-    console.log('Home week, forecast, notices, timers, schools and health passed')
+    console.log('Home week, forecast, photo filter, notices, timers, schools and health passed')
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   } finally {
     await browser.close()
