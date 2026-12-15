@@ -1,0 +1,263 @@
+"""Per-display demand for Home camera stills over one shared broker (OP1276).
+
+Source-only adapter, not mounted: nothing in the gateway imports it, and it adds no
+endpoint, message, dependency or thread. It sits between the real :class:`Gateway`
+sessions and one shared :class:`~panel_gateway.camera_stills.CameraStills`. The
+broker sees only the union of keys that authorised displays want now; each display
+is checked again on its own before it receives a frame.
+
+A display may want or receive a still only while all of these hold, re-checked
+before and after every await:
+
+* its :class:`Session` is still admitted by the gateway and not closing, and its
+  profile is the broker's profile and allows Home;
+* its active view is Home and the caller names the exact epoch of its open Home
+  snapshot, which was taken with the Home scope ready;
+* HA is available, the snapshot's generation is the current one, and the Home scope
+  is initialised on this connection;
+* the key is a Home camera key this display declared under that epoch, and HA
+  reports a usable state for its entity.
+
+Demand is dropped on view change (new epoch), disconnect, upstream availability loss
+and generation change. A fetch that completes after its display stopped qualifying is
+refused even when another display still wants that camera and receives the same
+frame. Callers pass only a session object the gateway built, an epoch and opaque
+keys; entity IDs, URLs and upstream detail never leave this module or the broker.
+Errors carry one fixed reason from :data:`REASONS`.
+
+Lifecycle hooks a future mount must invoke (the gateway is not changed here):
+
+* :meth:`CameraViews.attach` once after the gateway starts. It registers this object
+  as an upstream listener, so availability, generation and entity state changes
+  re-scope the broker automatically.
+* :meth:`CameraViews.refresh` after a session's ``_activate`` (view change) and after
+  the gateway's ``handle`` removes a session (disconnect). :meth:`CameraViews.leave`
+  does the same for one session explicitly. A missed call never releases a frame,
+  because every request re-checks its own session, but it keeps the broker scope (and
+  so an upstream read) alive until the next refresh.
+* :meth:`CameraViews.close` before the broker is closed. The broker belongs to its
+  owner; this adapter only empties its scope.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Final, Literal
+
+from panel_gateway.camera_stills import HOME_VIEW, MAX_CAMERAS, CameraStills, StillError, home_cameras
+from panel_gateway.connected import PROFILE_ID
+from panel_gateway.gateway import Gateway, Session
+
+log = logging.getLogger("panel_gateway.camera_views")
+
+Reason = Literal[
+    "not_authorized", "invalid_request", "unknown_camera", "not_in_scope",
+    "throttled", "busy", "unavailable", "closed",
+]
+REASONS: Final[frozenset[str]] = frozenset(
+    {
+        "not_authorized", "invalid_request", "unknown_camera", "not_in_scope",
+        "throttled", "busy", "unavailable", "closed",
+    }
+)
+
+
+class CameraViewError(Exception):
+    """A still is refused; ``reason`` is one fixed value from :data:`REASONS`."""
+
+    def __init__(self, reason: Reason) -> None:
+        super().__init__(reason)
+        self.reason: Reason = reason
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Demand:
+    """What one display wants under one Home epoch. Identity matters: a new one is new demand."""
+
+    epoch: int
+    generation: int
+    keys: frozenset[str]
+
+
+class CameraViews:
+    """Gate one shared :class:`CameraStills` broker by live gateway session state."""
+
+    def __init__(self, gateway: Gateway, stills: CameraStills, *, profile_id: str = PROFILE_ID) -> None:
+        policy = gateway.config.policy
+        cameras = home_cameras(policy, profile_id)
+        if frozenset(cameras) != stills.cameras:
+            raise ValueError("the broker must be built from the gateway policy and profile")
+        self._gw = gateway
+        self._stills = stills
+        self._profile_id = profile_id
+        self._cameras = cameras
+        self._home_entities = policy.view_entities(HOME_VIEW)
+        self._demands: dict[Session, _Demand] = {}
+        self._attached = False
+        self._closed = False
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    @property
+    def displays(self) -> int:
+        """How many sessions currently hold demand (state is never kept beyond that)."""
+        return len(self._demands)
+
+    # --- lifecycle hooks ------------------------------------------------------------
+
+    def attach(self) -> None:
+        """Listen to the upstream so availability, generation and state changes re-scope."""
+        if self._closed:
+            raise CameraViewError("closed")
+        if not self._attached:
+            self._gw.upstream.add_listener(self)
+            self._attached = True
+        self.refresh()
+
+    def close(self) -> None:
+        """Stop listening, forget every display and empty the broker scope. Idempotent."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._attached:
+            self._gw.upstream.remove_listener(self)
+            self._attached = False
+        self._demands.clear()
+        self._apply(frozenset())
+
+    def leave(self, session: Session) -> None:
+        """Forget one display's demand now (view left, disconnect) and re-scope the broker."""
+        if self._demands.pop(session, None) is not None:
+            self.refresh()
+
+    def refresh(self) -> frozenset[str]:
+        """Drop demand that no longer qualifies and give the broker what remains.
+
+        Synchronous and cheap (sessions x nine keys). Returns the broker scope applied.
+        """
+        if self._closed:
+            return frozenset()
+        generation = self._gw.upstream.generation
+        for session, demand in list(self._demands.items()):
+            if demand.generation != generation or not self._authorized(session, demand.epoch):
+                del self._demands[session]
+        wanted = frozenset(
+            key for demand in self._demands.values() for key in demand.keys if self._usable(key)
+        )
+        return self._apply(wanted)
+
+    # Upstream listener (synchronous, called from the upstream task: must never raise).
+
+    def upstream_changed(self) -> None:
+        self._safe_refresh()
+
+    def upstream_availability(self, available: bool) -> None:
+        self._safe_refresh()
+
+    # --- display requests -----------------------------------------------------------
+
+    def demand(self, session: Session, epoch: object, keys: Iterable[object]) -> frozenset[str]:
+        """Replace what ``session`` wants under its open Home ``epoch``; empty clears it."""
+        if self._closed or self._stills.closed:
+            raise CameraViewError("closed")
+        if not self._authorized(session, epoch):
+            self.leave(session)
+            raise CameraViewError("not_authorized")
+        if isinstance(keys, (str, bytes)):
+            raise CameraViewError("invalid_request")
+        try:
+            batch = list(itertools.islice(iter(keys), MAX_CAMERAS + 1))
+        except TypeError:
+            raise CameraViewError("invalid_request") from None
+        if len(batch) > MAX_CAMERAS:
+            raise CameraViewError("invalid_request")
+        if not all(isinstance(key, str) and key in self._cameras for key in batch):
+            raise CameraViewError("unknown_camera")
+        wanted = frozenset(key for key in batch if isinstance(key, str))
+        assert isinstance(epoch, int)
+        if wanted:
+            self._demands[session] = _Demand(epoch, self._gw.upstream.generation, wanted)
+        else:
+            self._demands.pop(session, None)
+        self.refresh()
+        return wanted
+
+    async def get(self, session: Session, epoch: object, key: object) -> bytes:
+        """One still for ``key`` if ``session`` still qualifies once it is ready."""
+        if self._closed or self._stills.closed:
+            raise CameraViewError("closed")
+        self.refresh()
+        demand = self._demands.get(session)
+        if demand is None or demand.epoch != epoch or not self._authorized(session, epoch):
+            raise CameraViewError("not_authorized")
+        if not isinstance(key, str) or key not in self._cameras:
+            raise CameraViewError("unknown_camera")
+        if key not in demand.keys:
+            raise CameraViewError("not_in_scope")
+        if not self._usable(key):
+            raise CameraViewError("unavailable")
+        try:
+            data = await self._stills.get(key)
+        except StillError as exc:
+            self._recheck(session, demand, key)  # a stale display learns it is stale, not why the fetch failed
+            raise CameraViewError(exc.reason) from None
+        self._recheck(session, demand, key)
+        return data
+
+    # --- internals ------------------------------------------------------------------
+
+    def _recheck(self, session: Session, demand: _Demand, key: str) -> None:
+        """After an await: the same demand must still stand and still qualify."""
+        if self._closed:
+            raise CameraViewError("closed")
+        if self._demands.get(session) is not demand or not self._authorized(session, demand.epoch):
+            raise CameraViewError("not_authorized")
+        if demand.generation != self._gw.upstream.generation or not self._usable(key):
+            raise CameraViewError("unavailable")
+
+    def _authorized(self, session: Session, epoch: object) -> bool:
+        gw = self._gw
+        upstream = gw.upstream
+        # The gateway's own admission record: a session leaves it on disconnect, and is
+        # marked closed while it shuts down. Both are read, never changed.
+        if session not in gw._sessions or session._closed:
+            return False
+        profile = session.profile
+        if profile.profile_id != self._profile_id or session.identity.profile_id != self._profile_id:
+            return False
+        if gw.config.policy.profiles.get(self._profile_id) is not profile or HOME_VIEW not in profile.views:
+            return False
+        if type(epoch) is not int or session.view_id != HOME_VIEW or session.epoch != epoch:
+            return False
+        if not session.ready or session.generation != upstream.generation:
+            return False
+        return upstream.scope_ready(self._home_entities)
+
+    def _usable(self, key: str) -> bool:
+        return self._gw.upstream.controllable(self._cameras[key])
+
+    def _apply(self, scope: frozenset[str]) -> frozenset[str]:
+        if self._stills.closed:
+            self._demands.clear()
+            return frozenset()
+        try:
+            return self._stills.set_scope(scope)
+        except StillError:
+            self._demands.clear()
+            return frozenset()
+
+    def _safe_refresh(self) -> None:
+        try:
+            self.refresh()
+        except Exception:  # noqa: BLE001 - a listener fault must not break the upstream; fail closed
+            log.warning("camera views refresh failed; demand cleared")
+            self._demands.clear()
+            try:
+                self._apply(frozenset())
+            except Exception:  # noqa: BLE001
+                log.warning("camera views could not empty the broker scope")
