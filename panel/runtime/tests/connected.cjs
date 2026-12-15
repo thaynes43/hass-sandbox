@@ -898,6 +898,8 @@ async function checkWeek({ origin, page, cdp, home, id, send, faults, requests }
   const current = lunchReport.schoolDays.filter(row => row.date === date)
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
+  assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
+  assert.deepEqual(await menu.locator('.lunch-menu').allTextContents(), current.map(row => row.text))
   const items = /\b(?:Soup|Salad|Fruit bowl|Yogurt cup) \d\b/g
   const shown = (await menu.innerText()).match(items) ?? []
   assert.equal(shown.length, 4)
