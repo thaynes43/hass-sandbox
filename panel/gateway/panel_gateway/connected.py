@@ -9,7 +9,8 @@ with all 13 views present and non-empty, and each item exactly
 is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
 In-season school sensors may also carry sanitized schoolDays rows, notification
 sources may carry notices (with the publisher's boolean notificationPaused when it
-reports one), and matched kitchen timers and alarms carry timerSlot.
+reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
+binding of the wall photo frame publisher may carry photoFilter, its displayed filter name.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -120,6 +121,24 @@ _FEATURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # trailing or doubled underscores.
 _ENTITY_ID = re.compile(r"^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$")
 _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
+# PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
+# album title it shows as displaying_filter_name (OP1256). Only that key is retained.
+_PHOTO_PUBLISHER = "sensor.wall_display_photo_frame_status"
+_PHOTO_FILTER_KEY = "displaying_filter_name"
+_PHOTO_STATES = frozenset({"playing", "paused"})
+_PHOTO_FILTER_UNITS = 80  # UTF-16 code units; longer names are dropped, never truncated.
+_PHOTO_FILTER_JOINERS = frozenset({"\u200c", "\u200d"})  # ZWNJ/ZWJ inside scripts and emoji
+_PHOTO_FILTER_UNSAFE = re.compile(
+    r"[\\`{}]|[/\\]{2}|(?<!\S)(?:~|\.{1,2})?/|/\S*/|\b[a-z]:[/\\]"  # templates, paths
+    r"|\b[a-z][a-z0-9+.-]*:(?://|[^\s\d])"  # URL and URI schemes
+    r"|\b\w+_\w+\b"  # identifiers such as snake_case object IDs
+    r"|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"  # UUIDs
+    r"|\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{16,}\b"  # token-like runs
+    r"|\b[0-9a-f]{12,}\b|\d{8,}"  # hex blobs and long numeric IDs
+    r"|\b(?:img|dsc|dscn|dscf|pxl|mvimg|vid|pano|screenshot)[_-]?\d"  # camera file names
+    r"|\.(?:jpe?g|png|gif|webp|heic|heif|tiff?|bmp|avif|dng|raw|mp4|mov|m4v)\b",
+    re.ASCII | re.IGNORECASE,
+)
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
@@ -233,6 +252,10 @@ class ConnectedFeature(FeatureSpec):
             result["notices"] = notices
             if paused is not None:
                 result["notificationPaused"] = paused
+        if self.entity == _PHOTO_PUBLISHER and self.group == "photos" and state in _PHOTO_STATES:
+            name = photo_filter((attributes or {}).get(self.entity, {}).get(_PHOTO_FILTER_KEY))
+            if name is not None:
+                result["photoFilter"] = name
         if self.timer_name is not None:
             for slot, (timer, name, ringing) in enumerate(_KITCHEN_TIMER_SLOTS, start=1):
                 if self.timer_name == name and self.entity in (timer, ringing):
@@ -253,6 +276,25 @@ def calendar_title(value: object) -> str | None:
     if len(text) > 120 or not _valid_label_text(text) or _ENTITY_ID_IN_TEXT.search(text):
         return None
     if _UNSAFE_TEXT.search(text) or any(unicodedata.category(ch) == "Cf" for ch in text):
+        return None
+    return text
+
+
+def photo_filter(value: object) -> str | None:
+    """The photo frame's displayed filter name as a plain label, or ``None`` (fail closed).
+
+    Whole names only: a name over the limit or with any unsafe part is dropped, never cut.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text.encode("utf-16-le")) // 2 > _PHOTO_FILTER_UNITS:
+        return None
+    if not _valid_label_text(text) or text.casefold() in _NO_STATE | {"none", "null"}:
+        return None
+    if any(unicodedata.category(ch) == "Cf" and ch not in _PHOTO_FILTER_JOINERS for ch in text):
+        return None
+    if _ENTITY_ID_IN_TEXT.search(text) or _UNSAFE_TEXT.search(text) or _PHOTO_FILTER_UNSAFE.search(text):
         return None
     return text
 
@@ -361,6 +403,8 @@ def load_policy(data: object) -> Policy:
                 )
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
+            if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
+                feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY})
             if feature.key in features:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature
