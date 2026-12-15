@@ -202,5 +202,5 @@ export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null
     rows.push(...dated)
   }
   const at = civilTime(date)
-  return at === null ? null : { date, heading: fullFormat.format(at), stale, rows, mark: date + rows.map((row) => row.title) }
+  return at === null ? null : { date, heading: fullFormat.format(at), stale, rows, mark: JSON.stringify([date, ...rows.map((row) => row.title)]) }
 }
