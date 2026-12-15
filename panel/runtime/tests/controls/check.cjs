@@ -13,6 +13,7 @@ async function run() {
     await check(browser, bundle, 'room', exercise)
     await check(browser, bundle, 'access', exerciseAccess)
     await check(browser, bundle, 'transport', exerciseTransport)
+    await check(browser, bundle, 'volume', exerciseVolume)
     await check(browser, bundle, 'shades', exerciseShades)
     await check(browser, bundle, 'timers', exerciseTimers)
     await check(browser, bundle, 'climate', exerciseClimate)
@@ -22,7 +23,7 @@ async function run() {
 }
 
 async function check(browser, bundle, suite, exerciseSuite) {
-  const driver = { timers: 'timer_peer.py', climate: 'climate_peer.py' }[suite] || 'peer.py'
+  const driver = { timers: 'timer_peer.py', climate: 'climate_peer.py', volume: 'volume_peer.py' }[suite] || 'peer.py'
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/' + driver, suite], {
     env: { PYTHONPATH: 'panel/gateway', PATH: process.env.PATH },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -432,4 +433,80 @@ async function exerciseClimate(page, state, exchange) {
   assert.deepEqual(await exchange(), { calls: 7, results: [] })
   await page.evaluate(() => window.driver.stop())
   console.log('Climate passed. Two zones, single and dual targets, modes, unrelated update and expiry.')
+}
+
+async function exerciseVolume(page, state, exchange) {
+  const volume = part => page.getByTestId('volume-' + part)
+  const select = speaker => page.getByTestId('select-' + speaker).tap()
+  const shown = async (speaker, level, status) => {
+    assert.equal(await page.getByTestId('transport').getAttribute('data-selected'), speaker)
+    assert.equal(await volume('status').getAttribute('data-status'), status)
+    assert.equal(await volume('value').innerText(), level + '%')
+    assert.equal(await volume('up').isDisabled(), status === 'pending' || level === 100)
+    assert.equal(await volume('down').isDisabled(), status === 'pending' || level === 0)
+    assert.ok(await page.getByTestId('playback').isDisabled())
+  }
+  let calls = 0
+  const step = async direction => {
+    const tap = volume(direction)
+    await tap.tap()
+    await tap.evaluate(el => el.click())
+    assert.deepEqual(await exchange(), { calls: ++calls, results: ['accepted'] })
+  }
+  await shown('kitchen', 35, 'ready')
+  // A held step cannot become a command for another speaker or a different starting level.
+  async function holdThen(change) {
+    await volume('up').hover()
+    await page.mouse.down()
+    await change()
+    await page.mouse.up()
+    assert.deepEqual(await page.evaluate(() => window.driver.drain()), [])
+  }
+  await holdThen(() => page.getByTestId('select-den').evaluate(el => el.click()))
+  await shown('den', 45, 'ready')
+  await select('kitchen')
+  await holdThen(() => exchange('external'))
+  await shown('kitchen', 45, 'ready')
+  await exchange('restore')
+  await shown('kitchen', 35, 'ready')
+  await step('up')
+  await shown('kitchen', 35, 'pending')
+  await select('den')
+  await shown('den', 45, 'ready')
+  // Same context and desired value, wrong speaker. Kitchen must remain pending.
+  assert.deepEqual(await exchange('other'), { calls, results: [] })
+  await shown('den', 40, 'ready')
+  await step('down')
+  await shown('den', 40, 'pending')
+  assert.deepEqual((await state()).pendingActions.sort(), ['den.volume', 'kitchen.volume'])
+  assert.deepEqual(await exchange('quieter'), { calls, results: ['confirmed'] })
+  await shown('den', 35, 'ready')
+  await select('kitchen')
+  await shown('kitchen', 35, 'pending')
+  assert.deepEqual(await exchange('louder'), { calls, results: ['confirmed'] })
+  await shown('kitchen', 40, 'ready')
+  await step('up')
+  await select('den')
+  assert.deepEqual(await exchange('expire'), { calls, results: ['error'] })
+  await shown('den', 35, 'ready')
+  await select('kitchen')
+  await shown('kitchen', 40, 'fault')
+  await select('den')
+  assert.deepEqual(await exchange('missing'), { calls, results: [] })
+  assert.ok(await volume('up').isDisabled())
+  assert.ok(await volume('down').isDisabled())
+  assert.doesNotMatch(await volume('value').innerText(), /\d/)
+  for (const [end, action, start, limit] of [['top', 'up', 98, 100], ['bottom', 'down', 2, 0]]) {
+    assert.deepEqual(await exchange('near_' + end), { calls, results: [] })
+    await shown('den', start, 'ready')
+    await step(action)
+    await shown('den', start, 'pending')
+    assert.deepEqual(await exchange(end), { calls, results: ['confirmed'] })
+    await shown('den', limit, 'ready')
+    await volume(action).evaluate(el => el.click())
+  }
+  assert.deepEqual(await exchange(), { calls: 5, results: [] })
+  assert.deepEqual((await state()).pendingActions, [])
+  await page.evaluate(() => window.driver.stop())
+  console.log('Volume passed. Two speakers, independent receipts, expiry, missing volume and both limits.')
 }

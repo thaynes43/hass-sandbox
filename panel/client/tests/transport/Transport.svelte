@@ -9,7 +9,7 @@
     type TransportView,
   } from './playback.ts'
 
-  // Test-mounted only (OP1190). The session is always injected, never imported.
+  // Test-mounted only (OP1190, volume steps OP1225). The session is always injected, never imported.
   let { session, capabilities }: { session: TransportSession; capabilities: readonly string[] } = $props()
 
   let transport: Transport | null = null
@@ -40,17 +40,19 @@
       {SPEAKER_LABELS[speaker]}
     </button>
   {/each}
-  <button
-    type="button"
-    class="playback"
-    data-testid="playback"
-    data-status={view.status}
-    aria-busy={view.status === 'pending' ? true : undefined}
-    disabled={!view.canPress}
-    onclick={() => transport?.press()}
-  >
-    {view.action}
-  </button>
+  {#key view.selected + view.action}
+    <button
+      type="button"
+      class="playback"
+      data-testid="playback"
+      data-status={view.status}
+      aria-busy={view.status === 'pending' ? true : undefined}
+      disabled={!view.canPress}
+      onclick={() => transport?.press()}
+    >
+      {view.action}
+    </button>
+  {/key}
   <p
     class="status"
     data-testid="playback-status"
@@ -62,6 +64,49 @@
     <span class="value ell">{view.value}</span>
     <span class="note ell">{view.note}</span>
   </p>
+  {#if view.volume}
+    {@const volume = view.volume}
+    <!-- A held button belongs to the speaker and level where the gesture began. -->
+    {@const identity = view.selected + ':' + volume.level}
+    <div class="level" data-testid="volume">
+      {#key identity}
+        <button
+          type="button"
+          class="step"
+          data-testid="volume-down"
+          data-status={volume.status}
+          aria-label="Volume down"
+          disabled={volume.down === null}
+          onclick={() => transport?.step(-1)}
+        >
+          &minus;
+        </button>
+      {/key}
+      <p
+        class="status"
+        data-testid="volume-status"
+        data-status={volume.status}
+        data-reason={volume.reason ?? undefined}
+        aria-live="polite"
+      >
+        <span class="value ell" data-testid="volume-value">{volume.value}</span>
+        <span class="note ell">{volume.note}</span>
+      </p>
+      {#key identity}
+        <button
+          type="button"
+          class="step"
+          data-testid="volume-up"
+          data-status={volume.status}
+          aria-label="Volume up"
+          disabled={volume.up === null}
+          onclick={() => transport?.step(1)}
+        >
+          +
+        </button>
+      {/key}
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -87,12 +132,20 @@
     background-color: var(--selected);
     color: var(--on-selected);
   }
-  .playback:disabled {
+  .level {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template: var(--tap) / var(--tap) minmax(0, 1fr) var(--tap);
+    gap: var(--gap);
+  }
+  .playback:disabled,
+  .step:disabled {
     border-style: dashed;
     background-color: var(--high);
     color: var(--muted);
   }
-  .playback[data-status='pending'] {
+  .playback[data-status='pending'],
+  .step[data-status='pending'] {
     border-color: var(--attention);
     background-color: var(--attention);
     color: var(--on-attention);
