@@ -354,6 +354,7 @@ async def main() -> None:
                             await ws.close(code=1012)
                     if cmd in ("delta", "week"):
                         change = None
+                        removed = None
                         if cmd == "week" and args[0] == "birthday":
                             key = "sensor.test_countdown"
                             record = records[key]
@@ -366,7 +367,18 @@ async def main() -> None:
                                 records[key]["a"]["categories"] = {"coming_soon": []}
                                 change = {"a": {"categories": {"coming_soon": []}}}
                             else:
-                                records[key]["a"].pop("categories", None)
+                                removed = "categories"
+                                records[key]["a"].pop(removed, None)
+                                change = {}
+                        elif cmd == "week" and args[0] in ("no_current", "no_high", "restore_targets"):
+                            key = "climate.test_range"
+                            if args[0] == "restore_targets":
+                                update = {"current_temperature": 68, "target_temp_high": 74}
+                                records[key]["a"].update(update)
+                                change = {"a": update}
+                            else:
+                                removed = "current_temperature" if args[0] == "no_current" else "target_temp_high"
+                                records[key]["a"].pop(removed)
                                 change = {}
                         elif cmd == "week" and args[0] == "catalog_full":
                             key = "sensor.media_dashboard_status"
@@ -415,6 +427,8 @@ async def main() -> None:
                                 "zone_unknown": ("climate.test_zone_1", "unknown"),
                                 "zone_back": ("climate.test_zone_1", "heat"),
                                 "zone_lost": ("climate.test_zone_1", "unavailable"),
+                                "range_lost": ("climate.test_range", "unavailable"),
+                                "range_back": ("climate.test_range", "heat_cool"),
                                 "pause": ("timer.kitchen_timer_1", "paused"),
                                 "run": ("timer.kitchen_timer_2", "active"),
                                 "ring": ("input_boolean.kitchen_timer_3_ringing", "on"),
@@ -427,7 +441,7 @@ async def main() -> None:
                         if change is None:
                             records[key]["s"] = value
                             change = {"s": value}
-                        delta = {"-": {"a": ["categories"]}} if cmd == "week" and args[0] == "catalog_removed" else {"+": change}
+                        delta = {"-": {"a": [removed]}} if removed else {"+": change}
                         for (ws, mid), ids in list(active.items()):
                             if not outage and key in ids:
                                 await ws.send(

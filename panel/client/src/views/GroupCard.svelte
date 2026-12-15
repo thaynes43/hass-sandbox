@@ -173,7 +173,7 @@
   {/each}
   {#if entries.length === 0}
     <span class="reading muted">Nothing reported</span>
-  {:else if plan.hidden > 0}
+  {:else if plan.hidden > 0 && plan.rows.length < room}
     <span class="reading more">{plan.hidden} more<Icon name="next" /></span>
   {/if}
   {/if}
