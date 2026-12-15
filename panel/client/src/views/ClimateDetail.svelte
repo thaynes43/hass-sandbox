@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Facts from './Facts.svelte'
   import { NOT_REPORTED, comfortView } from '../core/comfort-view.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
 
@@ -33,7 +32,12 @@
               <dd>{value}</dd>
             {/each}
           </dl>
-          <Facts rows={zone.rows} />
+          <dl class="facts">
+            {#each zone.rows as [name, value] (name)}
+              <dt class="muted">{name}</dt>
+              <dd>{value}</dd>
+            {/each}
+          </dl>
         </article>
       {/each}
     </div>
@@ -51,7 +55,12 @@
           {#if reading.detail}
             <p class="muted">{reading.detail}</p>
           {/if}
-          <Facts rows={attributeRows(entry, now)} />
+          <dl class="facts">
+            {#each attributeRows(entry, now) as [name, value] (name)}
+              <dt class="muted">{name}</dt>
+              <dd>{value}</dd>
+            {/each}
+          </dl>
         </article>
       {/each}
     </div>
