@@ -92,7 +92,7 @@ async function check(browser, bundle, transact) {
 }
 
 async function run() {
-  const bundle = await script('countdown/driver.svelte.ts')
+  const bundle = await script('countdown/driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/countdown/peer.py'], {
     env: { PYTHONPATH: 'panel/gateway:panel/features/countdown', PATH: process.env.PATH },

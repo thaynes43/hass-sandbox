@@ -1,5 +1,6 @@
 // Injected only in the offline editor test. No endpoint or live persistence.
 import { mount, tick, type ComponentProps } from 'svelte'
+import { fromStore, writable } from 'svelte/store'
 import Editor from './Editor.svelte'
 
 type Props = ComponentProps<typeof Editor>
@@ -14,16 +15,16 @@ declare global {
   }
 }
 
-let snapshot = $state.raw(window.initial)
-window.refreshModel = model => { snapshot = model }
-window.shownRevision = () => snapshot.revision
+const snapshot = fromStore(writable(window.initial))
+window.refreshModel = model => { snapshot.current = model }
+window.shownRevision = () => snapshot.current.revision
 mount(Editor, {
   target: document.body,
   props: {
-    get model() { return snapshot },
+    get model() { return snapshot.current },
     async submit(edit: Edit) {
       const reply = await window.exchange(edit)
-      snapshot = reply.model
+      snapshot.current = reply.model
       await tick()
       return reply.result === 'saved'
     },
