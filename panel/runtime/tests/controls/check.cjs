@@ -41,7 +41,12 @@ async function check(browser, bundle, suite, exerciseSuite) {
     const state = () => page.evaluate(() => window.driver.state())
     async function exchange(step, beforeDiff) {
       const batch = await page.evaluate(() => window.driver.drain())
-      if (step) batch.push(step)
+      // The last visible reading can be stale by the time a tap reaches the gateway.
+      if (step === 'motion_before_tap') {
+        assert.equal(batch.length, 1)
+        assert.equal(batch[0].actionId, 'kitchen.tilt')
+        batch.unshift('shade_moving')
+      } else if (step) batch.push(step)
       peer.stdin.write(JSON.stringify(batch) + '\n')
       const { done, value } = await stream.next()
       assert.ok(!done, 'test peer closed')
@@ -315,7 +320,12 @@ async function exerciseShades(page, state, exchange) {
     assert.ok((await button(key + '-status').innerText()).toLowerCase().includes(after[key].state))
     assert.equal(await button(key + '-' + next).isDisabled(), true)
   }
-  assert.deepEqual(await exchange('shade_moving'), { calls, results: [] })
+  // Tap while the display still shows a stationary group. The peer sees
+  // motion before it receives this command, and must reject it without a call.
+  await button('kitchen-tilt').tap()
+  await status('kitchen', 'pending')
+  assert.deepEqual(await exchange('motion_before_tap'), { calls, results: ['rejected'] })
+  assert.deepEqual((await state()).pendingActions, [])
   await status('kitchen', 'moving')
   await status('one', 'moving')
   assert.equal(await button('two-close').isEnabled(), true)
