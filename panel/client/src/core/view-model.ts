@@ -170,7 +170,7 @@ function noticeList(raw: unknown): Notice[] | undefined {
 }
 
 // Not a name to read: control and layout characters, slashes, markup, and dotted words such as hosts and entity IDs.
-const NOT_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069<>/\\]|&#?\w+;|(?<![\w.])[a-z_]+(?:\.[a-z0-9_]+)+(?![\w.])/u
+const NOT_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069<>/\\]|&#?\w+;|\b[a-z_]\w*\.\w+\b|\b\w+_\w+\b/iu
 
 /** One entry, or null when any field is not exactly as the contract says. */
 export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>): Entry | null {

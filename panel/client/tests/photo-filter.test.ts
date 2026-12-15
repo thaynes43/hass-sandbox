@@ -51,7 +51,7 @@ test('the filter name is read only from a playing or paused photos sensor', () =
 })
 
 test('the filter name is kept as sent, up to 80 UTF-16 units', () => {
-  for (const name of ['A', 'a'.repeat(80), 'Été à la mer', '夏の思い出', 'Kids 👨‍👩‍👧 2031', "Nana's 80th", 'Tom & Jerry', 'Best of 2031: July', 'No. 5', 'Vol. 2', 'v1.2', 'e.g. lake', '100%', 'Made-up (wide) [set] #3', '  Padded  ']) {
+  for (const name of ['A', 'a'.repeat(80), 'Été à la mer', '夏の思い出', 'Kids 👨‍👩‍👧 2031', "Nana's 80th", 'Tom & Jerry', 'Best of 2031: July', 'No. 5', 'Vol. 2', 'Sea & Sky', 'Road (B&W)', '100%', 'Made-up (wide) [set] #3', '  Padded  ']) {
     assert.equal(named(name), name, name)
   }
   // The limit counts UTF-16 units, so an astral letter is two.
@@ -70,6 +70,8 @@ test('a name that is not plain display text is left out and the reading stays', 
     'https://example.invalid/album', 'HTTP://EXAMPLE.INVALID', 'see //example.invalid', 'www.example.invalid', 'example.invalid', 'made-up at mail.example.invalid', 'who@example.invalid',
     // Paths.
     '/made/up/folder', 'made/up', 'Made/Up', '../up', 'C:\\made\\up', 'made\\up', '~/made-up',
+    // Ambiguous names also excluded by the gateway's identifier guard.
+    'v1.2', 'e.g. lake', 'made_up lower case',
     // Entity IDs.
     'sensor.made_up_frame', 'media_player.made_up', 'input_text.made_up_1', 'Frame sensor.made_up_frame now', '(sensor.made_up_frame)', 'camera.made_up.jpg',
     // Markup.
@@ -88,7 +90,7 @@ test('the reading names the filter on display beside Playing or Paused, in the w
   assert.deepEqual(describe(frame(), NOW), { title: NAME, value: 'Playing', detail: 'Filter on display', tone: 'on' })
   assert.deepEqual(describe(frame({ state: 'paused' }), NOW), { title: NAME, value: 'Paused', detail: 'Filter on display', tone: 'idle' })
   // Nothing is trimmed, cut, cased or reworded.
-  for (const name of ['made_up lower case', '  Padded  ', 'a'.repeat(80), 'PLAYING', '42']) {
+  for (const name of ['made-up lower case', '  Padded  ', 'a'.repeat(80), 'PLAYING', '42']) {
     const reading = describe(frame({ photoFilter: name }), NOW)
     assert.equal(reading.title, name)
     assert.equal(reading.value, 'Playing')

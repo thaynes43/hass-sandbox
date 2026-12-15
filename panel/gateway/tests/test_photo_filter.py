@@ -57,7 +57,7 @@ def _model(state: str | None = "playing", raw: dict[str, object] | None = None) 
 
 
 @pytest.mark.parametrize("name", [
-    "Beach Days",
+    "Beach Days", "Sea & Sky", "Road (B&W)",
     "Kids’ Art — 2024!",
     "Mom & Dad's 40th (Anniversary)",
     "Trip: Lake Week",
@@ -99,7 +99,7 @@ def test_non_string_names_are_absent(value: object) -> None:
     "Beach\ufeff", "Beach\u2028Days", "Beach\ue000", "Beach\U000E0041",
     # identifiers
     "sensor.wall_display_photo_frame_status", "input_select.photo_album", "camera.front",
-    "photo_frame_album", "Album album_id",
+    "photo_frame_album", "Album album_id", "v1.2", "e.g. lake", "made_up lower case",
     "57a96470-a794-4a94-99b8-394fbdcb8141", "Album 57A96470-A794-4A94-99B8-394FBDCB8141",
     "a1b2c3d4e5f6a7b8c9d0", "Token abcdef0123456789xyz", "deadbeefcafe1234", "Album 1234567890",
     # image names
