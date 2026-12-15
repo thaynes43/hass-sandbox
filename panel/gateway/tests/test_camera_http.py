@@ -23,7 +23,7 @@ from panel_gateway.connected import load_policy
 from panel_gateway.gateway import Gateway, Session
 from panel_gateway.server import create_app
 from panel_gateway.stills import StillCache
-from tests.fakes import SYNTHETIC_HA_TOKEN, FakeClock, MockHA, PanelClient, settle
+from tests.fakes import SYNTHETIC_HA_TOKEN, FakeClock, MockHA, PanelClient
 from tests.harness import ORIGIN, async_test
 from tests.test_camera_stills import BACK, FRONT, LEAK, Clock, Loader, binding
 
@@ -108,7 +108,7 @@ async def call(
     r: Rig, method: str, path: str, headers: Headers, chunks: list[bytes] | None = None, query: bytes = b"",
 ) -> Reply:
     sent: list[dict[str, Any]] = []
-    queue = list(chunks or [b""])
+    queue = list(chunks if chunks is not None else [b""])
     scope = {
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
         "scheme": "http", "path": path, "raw_path": path.encode(), "root_path": "",
@@ -124,11 +124,8 @@ async def call(
     async def send(msg: MutableMapping[str, Any]) -> None:
         sent.append(dict(msg))
 
-    task = asyncio.ensure_future(r.app(scope, receive, send))
-    while not task.done():
-        await r.clock.advance(0)
-        await settle()
-    task.result()
+    async with asyncio.timeout(5):
+        await r.app(scope, receive, send)
     reply = Reply(sent)
     assert reply.header("cache-control") == ["no-store"]
     assert not reply.header("location") and not 300 <= reply.status < 400
@@ -334,3 +331,16 @@ def test_mount_refuses_a_gateway_without_lan_ingress_or_foreign_views() -> None:
     r = Rig()
     with pytest.raises(ValueError):
         mount_camera_http(r.app, r.gateway, CameraViews(gw, stills))
+
+
+@async_test
+async def test_only_an_admitted_address_can_start_a_bounded_body_read() -> None:
+    from unittest.mock import patch
+
+    async with rig() as r:
+        await r.display(IP_A)
+        with patch("panel_gateway.camera_http.BODY_TIMEOUT", 0):
+            for address, expected in [(IP_STRANGER, 403), (IP_A, 408)]:
+                reply = await call(r, "POST", "/media/cameras", post_headers(address, b"x"), [])
+                assert (reply.status, reply.body) == (expected, b"")
+        assert not r.stills.scope and not r.loader.calls

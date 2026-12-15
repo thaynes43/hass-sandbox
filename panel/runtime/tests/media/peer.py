@@ -74,7 +74,7 @@ async def main() -> None:
         "version": 1,
         "views": {
             "home": [
-                item(f"feed{i}", entity, f"Camera {i + 1}", "cameras")
+                item(f"feed{i}", entity, "C" * 80 if i == 0 else f"Camera {i + 1}", "cameras")
                 for i, entity in enumerate(cameras)
             ],
             **{

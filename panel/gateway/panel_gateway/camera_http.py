@@ -24,6 +24,7 @@ state other than camera demand, or reveals why a request was refused.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable
@@ -41,6 +42,7 @@ from panel_gateway.gateway import Gateway, Session
 
 DEMAND_PATH: Final = "/media/cameras"
 STILL_PATH: Final = "/media/cameras/{key}"
+BODY_TIMEOUT: Final = 3.0
 MAX_BODY: Final = 512  # nine short keys and an epoch fit with room to spare
 MAX_STILL: Final = 300_000
 _JPEG: Final = b"\xff\xd8\xff"
@@ -140,10 +142,13 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews) -> Non
             raise _Refused(413)
         data = bytearray()
         try:
-            async for chunk in request.stream():
-                data += chunk
-                if len(data) > size:
-                    raise _Refused(400)
+            async with asyncio.timeout(BODY_TIMEOUT):
+                async for chunk in request.stream():
+                    if len(chunk) > size - len(data):
+                        raise _Refused(400)
+                    data += chunk
+        except TimeoutError:
+            raise _Refused(408) from None
         except ClientDisconnect:
             raise _Refused(400) from None
         if len(data) != size:
@@ -169,6 +174,8 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews) -> Non
             if request.method != "POST":
                 raise _Refused(405)
             common(request, origin_required=True)
+            if gateway.config.via_ingress(request.headers.getlist("x-forwarded-for")) is None:
+                raise _Refused(403)
             ctype = _one(request, "content-type")
             if ctype is None or ctype.strip().lower() not in ("application/json", "application/json; charset=utf-8"):
                 raise _Refused(415)
