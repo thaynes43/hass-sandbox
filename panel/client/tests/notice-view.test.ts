@@ -408,7 +408,7 @@ test('the Home card wraps the notice in the agreed hooks, as text only', () => {
   }
   // The words are the published text and nothing else, and the pause line says only what the publisher reports.
   assert.match(glance, /data-testid="notice-glance">\{notice\.shown\.text\}<\/span>/)
-  assert.match(glance, /\{#if paused\}\s*<span[^>]*data-testid="notice-paused">Paused on Home<\/span>/)
+  assert.match(glance, /\{#if paused\}\s*<span[^>]*data-testid="notice-paused">Paused<\/span>/)
   assert.match(glance, /\{#if !notice\.live\}\s*<span data-testid="notice-browsing">/)
   assert.ok(card.includes('notice?.entry.notificationPaused === true'))
   // Text only: spans inside the card's one button, with no picture, action or link of its own.
