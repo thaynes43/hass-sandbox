@@ -223,6 +223,14 @@ jobs:
           nice -n 19 uv sync --directory panel/gateway --locked
           timeout 60 nice -n 19 node panel/runtime/tests/media/check.cjs
 
+      - name: Exercise the camera grid through a loopback display session
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
+          timeout 60 nice -n 19 node panel/runtime/tests/media/connected.cjs
+
   panel:
     needs: [changes, client, gateway, fixture]
     if: always()
