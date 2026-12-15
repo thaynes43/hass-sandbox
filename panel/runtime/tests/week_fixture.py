@@ -121,6 +121,7 @@ def install_week(views, records):
     })
     add("bulletin", "sensor.test_notices", "notifications", "3", notice_attributes())
     add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))
+    records["cover.test_left"]["lc"] = 1735835400.25
     add("right", "cover.test_right", "garage", "closed", {})
     add("ambiguous", "cover.test_other", "garage", "Closed", {})
     for n, state in enumerate(("locked", "unlocked", "jammed", "unavailable", "unknown"), 1):

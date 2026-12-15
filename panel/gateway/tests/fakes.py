@@ -119,6 +119,7 @@ class MockHA:
         self._held_sub_events: list[tuple[MockHAConnection, int]] = []
         self._ctx = itertools.count(1)
         self.attributes: dict[str, dict[str, Any]] = {}  # initial-event attributes per entity
+        self.last_changed: dict[str, Any] = {}  # initial-event top-level ``lc`` per entity
         self.contexts: dict[str, str] = {e: self.new_context() for e in self.states}
 
     def new_context(self) -> str:
@@ -194,6 +195,7 @@ class MockHA:
                 "s": s,
                 "a": {"friendly_name": "x", **self.attributes.get(e, {})},
                 "c": self.contexts.get(e, "ctx-0"),
+                **({"lc": self.last_changed[e]} if e in self.last_changed else {}),
             }
             for e, s in self.states.items()
             if e in ids

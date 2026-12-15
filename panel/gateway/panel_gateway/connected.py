@@ -15,6 +15,9 @@ reports one), and matched kitchen timers and alarms carry timerSlot. The Home ph
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name.
 The Home board binding of the Vestaboard configuration publisher may carry boardFrame,
 its current frame as 132 cells (OP1043 H12; see board_frame).
+Home garage covers with a valid reported state may carry attributes.last_changed, the UTC
+time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from the
+compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -34,6 +37,7 @@ from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
 from panel_gateway.movie_rows import MovieListing
 from panel_gateway.policy import (
+    LAST_CHANGED_MARKER,
     Attributes,
     AttributeValue,
     FeatureSpec,
@@ -41,6 +45,7 @@ from panel_gateway.policy import (
     PolicyError,
     Profile,
     ViewSpec,
+    last_changed_seconds,
 )
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
@@ -208,6 +213,10 @@ class ConnectedFeature(FeatureSpec):
                         value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
+            if self.last_changed and self.group == "garage" and self.kind == "cover":
+                changed = last_changed_text(reported.get(LAST_CHANGED_MARKER))
+                if changed is not None:
+                    attrs["last_changed"] = changed
             if self.kind == "media_player":
                 # Some stopped players still report the last track. Keep the card and detail consistent.
                 if state not in ("playing", "paused", "buffering"):
@@ -283,6 +292,14 @@ class ConnectedFeature(FeatureSpec):
                     result["timerSlot"] = slot
                     break
         return result
+
+
+def last_changed_text(value: object) -> str | None:
+    """HA's last-changed epoch seconds as ``YYYY-MM-DDTHH:MM:SSZ`` UTC; ``None`` when invalid."""
+    seconds = last_changed_seconds(value)
+    if seconds is None:
+        return None
+    return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _no_project(states: Mapping[str, str]) -> None:
@@ -426,6 +443,8 @@ def load_policy(data: object) -> Policy:
                         {"paused"} if feature.group == "notifications" else set()
                     ),
                 )
+            if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
+                feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:

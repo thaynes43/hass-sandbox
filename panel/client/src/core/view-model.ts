@@ -113,6 +113,7 @@ const ATTRIBUTE_LABELS: Readonly<Record<string, string>> = {
   end_time: 'Ends',
   remaining: 'Remaining',
   finishes_at: 'Finishes',
+  last_changed: 'Last changed',
   duration: 'Duration',
   device_class: 'Type',
   hvac_action: 'Activity',
@@ -219,6 +220,20 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (isText(value) || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
       clean[name] = value
     }
+  }
+  // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
+  // A real date reads back as it was written, so text a date parser would repair is dropped.
+  // Match the gateway range of 2000 through 2099.
+  const changed = clean.last_changed
+  if (
+    group !== 'garage' ||
+    kind !== 'cover' ||
+    !/^(open(ing)?|clos(ed|ing))$/.test(state ?? '') ||
+    typeof changed !== 'string' ||
+    !changed.startsWith('20') ||
+    new Date(changed).toJSON() !== changed.replace('Z', '.000Z')
+  ) {
+    delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
   if (state === null && raw.unknown === true && (kind === 'media_player' || ['climate', 'garage', 'locks'].includes(group))) {
@@ -842,7 +857,7 @@ export function attributeRows(entry: Entry, now: number): [name: string, value: 
     else if (name.endsWith('temperature') || name === 'target_temp_low' || name === 'target_temp_high') text = degrees(value)
     else if (name === 'start_time' || name === 'end_time') {
       text = entry.kind === 'calendar' ? calendarClockText(value, now) : clockText(value, now)
-    } else if (name === 'finishes_at') text = clockText(value, now)
+    } else if (name === 'finishes_at' || name === 'last_changed') text = clockText(value, now)
     else if (name === 'device_class' || name === 'hvac_action') text = words(String(value))
     else text = typeof value === 'number' ? trim(value) : value
     rows.push([ATTRIBUTE_LABELS[name] ?? words(name), text ?? String(value)])

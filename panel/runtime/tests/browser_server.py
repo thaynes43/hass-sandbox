@@ -402,6 +402,19 @@ async def main() -> None:
                                 }[args[0]]
                                 record["a"]["current_frame"] = attr
                                 change = {"a": {"current_frame": attr}}
+                        elif cmd == "week" and args[0].startswith("door_"):
+                            assert week
+                            key = "cover.test_left"
+                            record = records[key]
+                            if args[0] == "door_position":
+                                record["a"]["current_position"] = 87
+                                change = {"lu": 1735835700, "a": {"current_position": 87}}
+                            elif args[0] == "door_open":
+                                change = {"s": "open", "lc": 1735836600}
+                                record.update(change)
+                            else:
+                                value = {"door_closed": "closed", "door_lost": "unavailable"}[args[0]]
+                                record.pop("lc", None)
                         elif cmd == "week" and args[0] == "birthday":
                             key = "sensor.test_countdown"
                             record = records[key]
@@ -500,7 +513,6 @@ async def main() -> None:
                                 "ok": ("sensor.test_menu", "ok"),
                                 "hide": ("input_text.test_selection", "[]"),
                                 "summer": ("binary_sensor.test_season", "off"),
-                                "arrived": ("cover.test_left", "open"),
                                 "film_back": ("sensor.media_dashboard_status", "ok"),
                                 "film_error": ("sensor.media_dashboard_status", "error"),
                                 "player_pause": ("media_player.test_speaker", "paused"),

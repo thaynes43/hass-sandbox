@@ -267,6 +267,18 @@ Older bindings continue to show their existing readings until updated.
 Attributes are only the item's bound keys with bounded scalar
 values (strings up to 255, finite numbers, booleans).
 
+A Home `garage` item of kind `cover` with a usable state may also carry
+`attributes.last_changed`, the UTC time HA last changed its state, as
+`YYYY-MM-DDTHH:MM:SSZ` (OP1043 H4p). It comes only from the top-level `lc`
+of HA's compact `subscribe_entities` events, in whole epoch seconds between
+2000 and 2100. Milliseconds, booleans and other values are rejected. The
+gateway never reads it from `lu`, receipt time, nested HA attributes or other
+entities. Changes that only update `lu`, update attributes or repeat the
+current state keep the time. A replacement state without `lc`, a malformed
+`lc`, `unavailable` or `unknown`, removal, a rescope or a reconnect clears it
+until HA reports a new one. The time is never kept for other entities or shown
+in other groups, including the same cover in a room view.
+
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
 The display receives no record IDs, artwork, prompts or raw source objects.

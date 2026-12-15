@@ -19,7 +19,13 @@ from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
 from panel_gateway.forecast import Row, sanitize_daily
 from panel_gateway.movie_rows import listing
-from panel_gateway.policy import AttributeValue, PolicyError, ServiceCall
+from panel_gateway.policy import (
+    LAST_CHANGED_MARKER,
+    AttributeValue,
+    PolicyError,
+    ServiceCall,
+    last_changed_seconds,
+)
 from panel_gateway.transport import Connection, Transport
 
 log = logging.getLogger("panel_gateway.upstream")
@@ -125,6 +131,7 @@ class Upstream:
         attribute_keys: Mapping[str, frozenset[str]] | None = None,
         forecast_entities: frozenset[str] = frozenset(),
         observed_attributes: Mapping[str, frozenset[str]] | None = None,
+        last_changed_entities: frozenset[str] = frozenset(),
     ) -> None:
         self._transport = transport
         self._url = url
@@ -138,6 +145,8 @@ class Upstream:
         # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
         self.attributes: dict[str, dict[str, object]] = {}
+        # Entities whose validated HA ``lc`` is kept under LAST_CHANGED_MARKER (OP1291).
+        self._last_changed = frozenset(last_changed_entities) & entity_ids
         # Per action target, the allowlisted attribute keys a confirmation reads (OP1228).
         # Observations keep only these, and only as their own event reported them.
         self._observed_keys: dict[str, frozenset[str]] = {
@@ -619,6 +628,7 @@ class Upstream:
                     self.attributes.pop(eid, None)
                     if state is not None:
                         self._merge_attributes(eid, data.get("a"))
+                    self._track_last_changed(eid, data, state, keep=False)
                     # A snapshot combines attributes from different events with only
                     # the entity's latest context. Only a change can prove an attribute.
                     seen.append((eid, data.get("c"), state, _EMPTY))
@@ -630,17 +640,23 @@ class Upstream:
                 plus, minus = data.get("+"), data.get("-")
                 if isinstance(minus, dict) and isinstance(minus.get("a"), list):
                     attrs = self.attributes.get(eid)
+                    allowed = self._attribute_keys.get(eid, frozenset())
                     for key in minus["a"]:
-                        if attrs is not None and isinstance(key, str):
+                        # Only allowlisted HA keys are ever cached, so only they can be removed.
+                        if attrs is not None and isinstance(key, str) and key in allowed:
                             attrs.pop(key, None)
                 if not isinstance(plus, dict):
                     continue
+                previous = self.states.get(eid)
                 # An attribute-only change leaves the state as it was when HA reported it.
-                state = self._store(eid, plus.get("s")) if "s" in plus else self.states.get(eid)
+                state = self._store(eid, plus.get("s")) if "s" in plus else previous
                 if state is None:
                     self.attributes.pop(eid, None)
                 else:
                     self._merge_attributes(eid, plus.get("a"))
+                # A last-updated-only, attribute-only or same-state change keeps the time.
+                same = "s" not in plus or (previous is not None and state == previous)
+                self._track_last_changed(eid, plus, state, keep=same)
                 seen.append((eid, plus.get("c"), state, self._reported(eid, state, plus.get("a"))))
         removed = event.get("r")
         if isinstance(removed, list):
@@ -750,6 +766,28 @@ class Upstream:
                     attrs.pop(key, None)
                 else:
                     attrs[key] = value
+
+    def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
+        """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
+
+        Only for opted-in garage covers. A missing or unrecognized state clears
+        it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
+        HA attributes, ``lu`` and receipt time are never read.
+        """
+        if eid not in self._last_changed:
+            return
+        seconds: int | None = None
+        if state in ("open", "opening", "closed", "closing"):
+            if "lc" in data:
+                seconds = last_changed_seconds(data["lc"])
+            elif keep:
+                return
+        if seconds is None:
+            attrs = self.attributes.get(eid)
+            if attrs is not None:
+                attrs.pop(LAST_CHANGED_MARKER, None)
+        else:
+            self.attributes.setdefault(eid, {})[LAST_CHANGED_MARKER] = seconds
 
     def _reported(self, eid: str, state: str | None, delta: object) -> Mapping[str, object]:
         """The target's confirmation attribute keys this event itself reported, sanitised.
