@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { cardOrder, planCard } from '../src/core/card.ts'
-import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry } from '../src/core/view-model.ts'
+import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
 // The filter a photo frame has on display (OP1255). Every name, key and label below is made up for the test.
 
@@ -128,7 +128,7 @@ test('without a name the reading is the one shown before, in every state', () =>
 })
 
 test('a name that is no longer sent is cleared from the view', () => {
-  const cache = new WeakMap()
+  const cache: EntryCache = new WeakMap()
   const other = raw({ label: 'Made-up counter', state: '12', photoFilter: undefined })
   const before = readView('home', { frame_001: raw(), other_002: other }, cache)
   assert.equal(before.byGroup.photos[0].photoFilter, NAME)
