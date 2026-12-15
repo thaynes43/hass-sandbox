@@ -63,15 +63,44 @@ export function populatedShelves(entries: readonly MovieEntry[]) {
   return movieShelves(entries).flatMap(({ label, rows }) => (rows?.length ? [{ label, rows }] : []))
 }
 
+/** How long the card stays on a shelf after a swipe or an arrow key before the shelves take turns again. */
+export const HOLD_MS = 30_000
+
+/** The shelf the card was last paged on, by name, the page it was left at and when the stay ends. */
+export interface ShelfHold {
+  readonly label: string
+  readonly page: number
+  readonly until: number
+}
+
 /**
- * The Home card's preview at a clock time: one shelf's name and its first
+ * The Home card's preview at a clock time: one shelf's name and a page of its
  * titles. The shelves that list a title take turns in shelf order, one for each
  * fifteen seconds of the clock handed in, and the first follows the last. `room`
- * is the rows the card has, one of them for the name: one to three titles show.
- * Null when no shelf lists a title, and the card then shows its usual readings.
+ * is the rows the card has, one of them for the name: one to three titles show,
+ * and that count is one page. A turn starts on the first page. While a `hold`
+ * lasts and its shelf still lists a title, that shelf stays and shows the held
+ * page, or its last page when titles have gone. Null when no shelf lists a
+ * title, and the card then shows its usual readings.
  */
-export function movieGlance(entries: readonly MovieEntry[], now: number, room: number): { label: string; titles: string[] } | null {
+export function movieGlance(entries: readonly MovieEntry[], now: number, room: number, hold?: ShelfHold | null) {
   const shelves = populatedShelves(entries)
-  const shelf = shelves[Math.floor(now / GLANCE_MS) % shelves.length] ?? shelves[0]
-  return shelf ? { label: shelf.label, titles: shelf.rows.slice(0, Math.min(3, Math.max(1, room - 1))).map((row) => row.title) } : null
+  const held = hold && now < hold.until ? shelves.find((shelf) => shelf.label === hold.label) : undefined
+  const shelf = held ?? shelves[Math.floor(now / GLANCE_MS) % shelves.length] ?? shelves[0]
+  if (!shelf) return null
+  const size = Math.min(3, Math.max(1, room - 1))
+  const pages = Math.ceil(shelf.rows.length / size) || 1
+  const page = (held && Math.min(pages - 1, Math.max(0, Math.floor(hold?.page ?? 0)))) || 0
+  return { label: shelf.label, titles: shelf.rows.slice(page * size, page * size + size).map((row) => row.title), page, pages }
+}
+
+/**
+ * The hold after one step from what the card shows now: 1 for the next page of
+ * the shelf, -1 for the one before. A step past either end stays on that end.
+ * The shelf shown is kept for thirty seconds of the same clock, counted from
+ * this step. Null when no shelf lists a title.
+ */
+export function movieTurn(entries: readonly MovieEntry[], now: number, room: number, hold: ShelfHold | null, step: number): ShelfHold | null {
+  const glance = movieGlance(entries, now, room, hold)
+  return glance && { label: glance.label, page: Math.min(glance.pages - 1, Math.max(0, glance.page + step)), until: now + HOLD_MS }
 }
