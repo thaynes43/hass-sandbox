@@ -288,7 +288,16 @@ def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch:
     client.cookies.set("panel_session", DISPLAY_TOKEN)
     for forwarded in ([], ["192.168.1.4"], ["192.168.1.2, 192.168.1.4"], ["192.168.1.2", "192.168.1.3"]):
         headers = [("X-Forwarded-For", ip) for ip in forwarded]
-        assert client.get("/", headers=headers).status_code == 403
+        denied = client.get("/", headers=headers)
+        assert denied.status_code == 403
+        assert denied.headers["content-type"].startswith("text/html")
+        assert denied.headers["cache-control"] == "no-store"
+        assert "default-src 'none'" in denied.headers["content-security-policy"]
+        assert "set-cookie" not in denied.headers
+        assert "<title>Panel access denied</title>" in denied.text
+        assert "<script" not in denied.text and "Panel test" not in denied.text
+        assert all(address not in denied.text for address in (*displays, *forwarded))
+        assert client.head("/", headers=headers).content == b""
         assert client.head("/session", headers=headers).status_code == 401
         assert client.get("/assets/index-AbCd_9-x.js", headers=headers).status_code == 403
         with (
