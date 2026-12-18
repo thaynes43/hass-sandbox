@@ -394,8 +394,13 @@ async function checkLan(display) {
   await id('theme-close').tap()
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
+  const socketCount = sockets.length
   const denied = await page.reload()
   assert.equal(denied.status(), 403)
+  assert.equal(await page.title(), 'Panel access denied')
+  await page.getByRole('heading', { name: 'Panel access denied' }).waitFor()
+  assert.equal(await page.locator('script, link, img, iframe, form').count(), 0)
+  assert.equal(sockets.length, socketCount)
   assert.equal(new URL(page.url()).pathname, '/')
   assert.equal(await id('panel-home').count(), 0)
   assert.deepEqual(await ctx.cookies(), [])

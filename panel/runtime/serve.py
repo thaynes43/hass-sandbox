@@ -46,6 +46,19 @@ _ACTIVATION_HEADERS = {
     # A no-referrer form submits Origin: null in Chromium. Keep same-origin validation.
     "Referrer-Policy": "same-origin",
 }
+_DENIED_PAGE = """<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Panel access denied</title>
+<main>
+  <h1>Panel access denied</h1>
+  <p>This connection is outside the allowed network or device list.</p>
+  <p>Connect to your home network and try again.</p>
+</main>
+</html>
+"""
 _ACTIVATION_FORM = """<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -253,7 +266,15 @@ def create_app() -> FastAPI:
         # to activation before loading the client or starting a retry loop.
         if not recognized(request):
             if config.lan_displays:
-                return Response(status_code=403, headers=_NO_STORE)
+                return HTMLResponse(
+                    _DENIED_PAGE,
+                    status_code=403,
+                    headers={
+                        **_NO_STORE,
+                        "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                        "Referrer-Policy": "no-referrer",
+                    },
+                )
             return RedirectResponse("/activate", status_code=303, headers=_NO_STORE)
         response = _file_response(dist / "index.html", "text/html")
         response.headers["Content-Security-Policy"] = "frame-ancestors 'none'; base-uri 'none'"
