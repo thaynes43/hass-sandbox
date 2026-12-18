@@ -398,7 +398,7 @@ test('browsing reads the entries it is handed and changes none of them', () => {
 
 test('the text fits the rows of every place on Home, with and without the line under it', () => {
   // The rows of each place as the card counts them, and the letters to a line there.
-  const places = [3, 2, 2, 4, 4, 4, 4, 4, 4, 3, 2, 3, 3].map((room, place) => ({ room, hero: place === 0, perLine: place === 0 ? 46 : place < 9 ? 22 : 36 }))
+  const places = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3].map((room, place) => ({ room, hero: place === 0, perLine: place === 0 ? 46 : place < 8 ? 22 : 36 }))
   for (const { room, hero, perLine } of places) {
     for (const marked of [false, true]) {
       for (const text of ['Sample', 'x'.repeat(perLine * room), 'x'.repeat(MAX_NOTICE_CHARS)]) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { EVERYDAY_LAYOUT, swapSlots } from '../src/core/layout.ts'
+import { EVERYDAY_LAYOUT, resolveOrder, swapSlots } from '../src/core/layout.ts'
 import { ROOMS, ROUTES } from '../src/core/router.ts'
 import { DENIED_CLOSE_CODES, PanelSession } from '../src/core/session.ts'
 import { planCard } from '../src/core/card.ts'
@@ -285,12 +285,16 @@ test('calendar and attribute times are shown in local time, and unreadable ones 
 
 // Home order
 
-test('Home groups are the sixteen stable IDs: thirteen movable, and timers, lunch and schedule fixed', () => {
+test('Home groups are one shared Countdown and Timers slot, twelve movable places and three fixed', () => {
   const movable = EVERYDAY_LAYOUT.slots.map((slot) => slot.id)
   const fixed = EVERYDAY_LAYOUT.fixed.map((slot) => slot.id)
   assert.deepEqual(fixed, ['timers', 'lunch', 'schedule'])
-  assert.equal(movable.length, 13)
-  assert.deepEqual([...movable, ...fixed].sort(), [...HOME_GROUP_IDS].sort())
+  assert.equal(movable.length, 12)
+  assert.deepEqual(movable.slice(0, 2), ['weather', 'calendar'])
+  assert.ok(!movable.includes('countdown'))
+  const saved = ['music', 'countdown', 'weather', 'calendar']
+  assert.deepEqual(resolveOrder(movable, saved).slice(0, 3), ['music', 'weather', 'calendar'])
+  assert.deepEqual([...movable, ...fixed, 'countdown'].sort(), [...HOME_GROUP_IDS].sort())
 })
 
 test('a swap exchanges two places, and a fixed or unknown group cannot be moved', () => {

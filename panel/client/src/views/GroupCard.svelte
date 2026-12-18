@@ -18,27 +18,27 @@
   let { slotId }: { slotId: string } = $props()
 
   // Rows that fit under the heading in each place, and in each fixed card.
-  const LINES = [3, 2, 2, 4, 4, 4, 4, 4, 4, 3, 2, 3, 3]
+  const LINES = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3]
   const FIXED_LINES: Record<string, number> = { timers: 6, lunch: 7, schedule: 2 }
-  // About how many letters of a text fit on one line: the large place, a narrow column, a lane.
-  const WIDE_PLACES = 9
-  const PER_LINE = { hero: 46, narrow: 22, lane: 36 }
+  // All four columns now have similar widths.
+  const perLine = 32
 
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
   const place = $derived($slotOrder.indexOf(group))
-  const entries = $derived($view.byGroup[group] ?? [])
+  const source = $derived($view.byGroup[group] ?? [])
+  const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
+  const entries = $derived(onlyCountdown ? $view.byGroup.countdown : source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
   // The slot, the place and the arrangement stay those of the group itself.
-  const face = $derived(timers?.stand ? 'countdown' : group)
+  const face = $derived(timers?.stand || onlyCountdown ? 'countdown' : group)
   const label = $derived(
-    [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
+    face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
   const room = $derived(place >= 0 ? (LINES[place] ?? 3) : (FIXED_LINES[group] ?? 3))
-  const perLine = $derived(place === 0 ? PER_LINE.hero : place > 0 && place < WIDE_PLACES ? PER_LINE.narrow : PER_LINE.lane)
-  // The first place is the large one: its first entry is set in large type.
-  const plan = $derived(planCard(entries, room, place === 0, perLine))
+  // The first two places have the same width. Only Weather needs a special lead.
+  const plan = $derived(planCard(entries, room, false, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
@@ -61,7 +61,7 @@
   let pinned: NoticeHold | null = $state(null)
   const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
   const paused = $derived(notice?.entry.notificationPaused === true)
-  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, place === 0, perLine, paused || !notice.live) : null)
+  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, false, perLine, paused || !notice.live) : null)
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
   const mark = $derived(movies?.label ?? noticeMark(notice))
 
@@ -70,7 +70,7 @@
     if (pinned && notice?.live !== false) pinned = null
   })
   /** The parts of the scrolling rows this card reads. */
-  interface Scroller {
+  type Scroller = globalThis.Element & {
     scrollHeight: number
     clientHeight: number
     scrollTop: number
@@ -89,6 +89,10 @@
     // Measured again whenever the rows, the place or the mode change.
     void [agenda, lunch, place, mode]
     measure()
+    if (!scroller) return
+    const observer = new globalThis.ResizeObserver(measure)
+    observer.observe(scroller)
+    return () => observer.disconnect()
   })
 
   interface Contact { clientX: number; clientY: number; identifier: number }
@@ -142,7 +146,7 @@
 <button
   type="button"
   class="card group"
-  class:hero={place === 0}
+  class:hero={place === 0 && group === 'weather'}
   data-slot={slotId}
   data-testid="group-{group}"
   data-arr={mode}
@@ -157,7 +161,7 @@
   ontouchend={release}
 >
   <span class="head">
-    <span class="badge tint"><Icon name={group} /></span>
+    <span class="badge tint"><Icon name={face} /></span>
     <span class="title grow ell">{label}</span>
     {#if mode === 'fixed'}
       <span class="tag quiet">Stays here</span>
@@ -165,10 +169,10 @@
       <span class="tag">Picked</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
+    {:else if group === 'climate' && plan.hidden && plan.rows.length === room}
+      <span class="muted">{plan.hidden} more</span>
     {:else if schedule?.partial}
       <span class="school-flag" data-testid="schedule-partial">Partial</span>
-    {:else if entries.length > 1 && !timers}
-      <span class="muted">{entries.length}</span>
     {/if}
   </span>
   {#if timers}
@@ -207,7 +211,7 @@
   {:else if lunch}
     <!-- A new date or selection starts again from the top. A refresh of the same menu keeps the place. -->
     {#key lunch.mark}
-      <span class="lunch-scroll" bind:this={scroller} data-testid="lunch-scroll" data-date={lunch.date} data-overflow={overflow || undefined}>
+      <span class="lunch-scroll" bind:this={scroller} data-testid="lunch-scroll" data-date={lunch.date} onscroll={measure} data-end={atEnd || undefined} data-overflow={overflow || undefined}>
         <span class="lunch-day">
           <span class="grow" data-testid="lunch-date">{lunch.heading}</span>
           {#if lunch.stale}
@@ -223,7 +227,7 @@
   {:else if schedule}
     <ScheduleGlance rows={schedule.rows} />
   {:else if notice?.shown && fit}
-    <span class="note l{fit.lines}" class:large={place === 0} class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
+    <span class="note l{fit.lines}" class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
     {#if paused || !notice.live}
       <span class="reading muted">
         {#if paused}
@@ -242,22 +246,6 @@
       {/each}
     </span>
   {:else}
-  {#if plan.lead}
-    {@const reading = describe(plan.lead.entry, $now)}
-    {#if reading.note}
-      <span class="note large l{plan.lead.lines}" data-testid="entry-{plan.lead.entry.key}" data-tone={reading.tone}>
-        {reading.value}
-      </span>
-    {:else}
-      <span class="lead" data-testid="entry-{plan.lead.entry.key}" data-tone={reading.tone}>
-        <span class="big ell">{reading.value}</span>
-        <span class="ell">{reading.title}</span>
-        {#if reading.detail}
-          <span class="muted ell">{reading.detail}</span>
-        {/if}
-      </span>
-    {/if}
-  {/if}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
     {#if reading.note}

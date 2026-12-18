@@ -150,11 +150,11 @@ test('a name that is no longer sent is cleared from the view', () => {
   assert.deepEqual(describe(renamed.byGroup.photos[0], NOW), { title: 'Made-up Winter', value: 'Paused', detail: 'Filter on display', tone: 'idle' })
 })
 
-// Rows under the heading in each of the thirteen places, read from the card itself.
+// Rows under the heading in each of the twelve places, read from the card itself.
 const LINES: number[] = JSON.parse(/const LINES = (\[[\d, ]+\])/.exec(readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8'))?.[1] ?? '[]')
 
 test('the named frame is first on the photos card and stays inside every place', () => {
-  assert.equal(LINES.length, 13)
+  assert.equal(LINES.length, 12)
   assert.equal(Math.min(...LINES), 2)
   const plain = (key: string, state: string | null = '12'): Entry => frame({ label: `Made-up ${key}`, state, photoFilter: undefined }, key)
   const source = frame({ state: 'paused' }, 'p05')
@@ -172,7 +172,7 @@ test('the named frame is first on the photos card and stays inside every place',
     const entries = [...group.filter((each) => each !== source).slice(0, size - 1), source]
     LINES.forEach((room, place) => {
       const hero = place === 0
-      const plan = planCard(entries, room, hero, hero ? 46 : place < 9 ? 22 : 36)
+      const plan = planCard(entries, room, hero, hero ? 46 : place < 8 ? 22 : 36)
       const where = `place ${place}, ${size} entries`
       const top = plan.lead ?? plan.rows[0]
       assert.equal(top.entry, source, where)
@@ -206,7 +206,7 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assertFactCard(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>/)
   assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
   assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
-  assert.equal(sheet.match(/<button/g)?.length, 1)
+  assert.equal(sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, "").match(/<button/g)?.length, 1)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
   for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
 })

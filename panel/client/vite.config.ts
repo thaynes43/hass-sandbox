@@ -4,6 +4,7 @@ import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { iconSprite } from './icon-sprite.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 
@@ -15,7 +16,7 @@ const root = fileURLToPath(new URL('.', import.meta.url))
  * served client can.
  */
 function buildVersion(env: Record<string, string>): string {
-  const files = ['index.html', 'package-lock.json', 'vite.config.ts']
+  const files = ['icon-sprite.ts', 'index.html', 'package-lock.json', 'vite.config.ts']
   for (const entry of readdirSync(join(root, 'src'), { recursive: true, withFileTypes: true })) {
     if (entry.isFile()) files.push(relative(root, join(entry.parentPath, entry.name)).replaceAll('\\', '/'))
   }
@@ -47,7 +48,8 @@ export default defineConfig(({ mode }) => {
     // Relative asset URLs: the build carries no origin or mount path.
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
-    plugins: [svelte(), versionFile(version)],
+    // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
+    plugins: [iconSprite(), svelte(), versionFile(version)],
     build: {
       target: 'chrome134',
       // Every chrome134 browser supports modulepreload natively, so the polyfill

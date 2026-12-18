@@ -22,7 +22,7 @@
       <article class="sheet" class:split={active !== null} data-testid="detail-{entry.key}">
         {#if active}
           <div class="card hero feature" data-testid="countdown-active">
-            <span class="tag">On Home now</span>
+            <span class="tag">Active countdown</span>
             <p class="name clamp2 l3">{active.title}</p>
             <p class="count clamp2" class:warn={active.now}>{active.text}</p>
             {#if active.when}
@@ -44,7 +44,7 @@
                 {/if}
               </div>
               {#if row.active}
-                <span class="tag">On Home</span>
+                <span class="tag">Active</span>
               {/if}
               <span class="left" class:warn={row.now}>{row.text}</span>
             </div>

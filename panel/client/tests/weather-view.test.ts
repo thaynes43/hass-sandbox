@@ -165,17 +165,17 @@ test('current conditions read the temperature first and name the condition', () 
 
 test('the smallest Home place fits current conditions and one day', () => {
   const entries = [entry('w', { forecast: WEEK.map((date) => day(date)) })]
-  for (const place of [1, 2, 10]) {
+  for (const place of [2, 3, 9]) {
     const plan = planGlance(entries, place, NOON)
     assert.equal(plan.primary?.key, 'w')
     assert.equal(plan.hero, false)
     assert.deepEqual(plan.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10']])
   }
-  assert.equal(planGlance(entries, 1, NOON).roomy, false)
-  assert.equal(planGlance(entries, 10, NOON).roomy, true)
+  assert.equal(planGlance(entries, 2, NOON).roomy, false)
+  assert.equal(planGlance(entries, 9, NOON).roomy, true)
 })
 
-test('roomier places list more days, and the large place two columns of them', () => {
+test('roomier places list more days, and the lead place a three-day strip', () => {
   const sensor = entry('s', { kind: 'sensor', state: '12', attributes: {} })
   const entries = [sensor, entry('w', { forecast: WEEK.map((date) => day(date)) })]
   const four = planGlance(entries, 4, NOON)
@@ -189,7 +189,6 @@ test('roomier places list more days, and the large place two columns of them', (
   assert.equal(hero.hero, true)
   assert.deepEqual(hero.columns.map((column) => column.map(({ id }) => id)), [
     ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'],
-    ['day:2031-03-13', 'day:2031-03-14', 'day:2031-03-15'],
   ])
 
   // A short forecast leaves its spare rows to the group's other readings.
