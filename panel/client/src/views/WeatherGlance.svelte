@@ -137,20 +137,30 @@
     font-size: 0.86em;
   }
 
-  :global(.group.hero) .day .name,
+  :global(.group.hero) .day .name {
+    min-width: 0;
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  :global(.group.hero) .day .rain {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
   :global(.group.hero) .day .cond {
     grid-column: 1 / -1;
     min-width: 0;
   }
 
   :global(.group.hero) .day .temp {
+    grid-row: 2;
     font-size: 1.04em;
     line-height: 1.25;
     min-width: 0;
     text-align: left;
   }
 
-  :global(.group.hero) .day .rain,
   :global(.group.hero) .day :global(.grow:not(.cond)) {
     display: none;
   }

@@ -571,6 +571,7 @@ async function checkWeek(display) {
   const within = (card) => card.evaluate((el) =>
     el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1)
   assert.ok(await within(weather), 'default forecast must fit')
+  await id('forecast-days').locator('.rain').filter({ hasText: '43%' }).first().waitFor()
   await weather.tap()
   await id('weather-detail').waitFor()
   await text('43%')
@@ -904,6 +905,7 @@ async function checkWeek(display) {
   await id('group-notifications').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
+  assert.match(await climate.locator('.head').innerText(), /2 more/)
   for (const row of [range, id('entry-zone_1')]) {
     assert.ok(await row.locator('.val').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   }

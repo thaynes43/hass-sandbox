@@ -169,6 +169,8 @@
       <span class="tag">Picked</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
+    {:else if group === 'climate' && plan.hidden && plan.rows.length === room}
+      <span class="muted">{plan.hidden} more</span>
     {:else if schedule?.partial}
       <span class="school-flag" data-testid="schedule-partial">Partial</span>
     {/if}
