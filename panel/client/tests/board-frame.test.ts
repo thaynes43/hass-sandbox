@@ -217,8 +217,8 @@ test('Home and the detail it opens draw the same view, and fall back to the read
   assert.ok(card.includes('detail.set({ title: label, group })'))
   assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{:else\}/)
   assert.match(sheet, /<h1 class="grow ell">\{\$detail\?\.title\}<\/h1>/)
-  // The grid is the same in each of the thirteen places: nothing in the card sizes it by place.
-  assert.equal(EVERYDAY_LAYOUT.slots.length, 13)
+  // The grid is the same in each of the twelve places: nothing in the card sizes it by place.
+  assert.equal(EVERYDAY_LAYOUT.slots.length, 12)
   assert.ok(EVERYDAY_LAYOUT.slots.some((slot) => slot.id === 'board'))
   assert.doesNotMatch(card, /board[^\n]*\b(place|room|perLine)\b/)
 })

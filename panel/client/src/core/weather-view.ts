@@ -47,9 +47,9 @@ export const MAX_DAYS = 7
  * Rows under the heading in each Home place. The same numbers as LINES in
  * GroupCard.svelte: a test holds the two together.
  */
-export const PLACE_ROWS: readonly number[] = [3, 2, 2, 4, 4, 4, 4, 4, 4, 3, 2, 3, 3]
+export const PLACE_ROWS: readonly number[] = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3]
 /** Places from here on are in the lane, which is wider than a column of the wide area. */
-const LANE_FROM = 9
+const LANE_FROM = 8
 
 const CONDITIONS: ReadonlyMap<string, string> = new Map([
   ['clear-night', 'Clear night'],

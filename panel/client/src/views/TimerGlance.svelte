@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { TimerCard } from '../core/timer-view.ts'
-  import { describe } from '../core/view-model.ts'
+  import { countdownSheets } from '../core/countdown-view.ts'
 
   // Rendered inside the Timers card's button, after its heading: spans only.
   // The card reads the board once and hands it in, so the heading, the tap and these rows agree.
@@ -25,29 +25,16 @@
     {/each}
   </span>
 {:else if plan}
-  <!-- All three timers are idle and silent, and the countdown has something to read: it takes the card, as it reads on its own. -->
-  {#each plan.rows as row (row.entry.key)}
-    {@const reading = describe(row.entry, now)}
-    {#if reading.note}
-      <span class="note l{row.lines}" class:dense={row.dense} data-testid="timer-countdown-{row.entry.key}" data-tone={reading.tone}>
-        {reading.value}
-      </span>
-    {:else if plan.tall}
-      <span class="reading tall" data-testid="timer-countdown-{row.entry.key}" data-tone={reading.tone}>
-        <span class="ell">{reading.title}</span>
-        <span class="sub">
-          <span class="val ell">{reading.value}</span>
-          {#if reading.detail}
-            <span class="muted grow ell">{reading.detail}</span>
-          {/if}
-        </span>
-      </span>
-    {:else}
-      <span class="reading" data-testid="timer-countdown-{row.entry.key}" data-tone={reading.tone}>
-        <span class="grow ell">{reading.title}</span>
-        <span class="val ell">{reading.glance ?? reading.value}</span>
-      </span>
-    {/if}
+  {#each countdownSheets(plan.rows.map(row => row.entry), now) as sheet (sheet.entry.key)}
+    <span class="event" data-testid="timer-countdown-{sheet.entry.key}">
+      {#if sheet.active}
+        <span class="clamp2">{sheet.active.title}</span>
+        <span class="remaining ell">{sheet.active.text}</span>
+        <span class="muted ell">{sheet.active.when}</span>
+      {:else}
+        <span class="clamp2">{sheet.reading.value}</span>
+      {/if}
+    </span>
   {/each}
   {#if plan.hidden > 0}
     <span class="reading muted">{plan.hidden} more</span>

@@ -206,7 +206,7 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assertFactCard(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>/)
   assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
   assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
-  assert.equal(sheet.match(/<button/g)?.length, 1)
+  assert.equal(sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, "").match(/<button/g)?.length, 1)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
   for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
 })

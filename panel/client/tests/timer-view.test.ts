@@ -379,18 +379,19 @@ test('the countdown stands in only for a quiet board, and only with something to
 test('the Timers card keeps its slot, names itself for what it shows and opens that detail', () => {
   const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
   const labels = Object.fromEntries([...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].map(({ id, label }) => [id, label]))
-  assert.deepEqual([labels.countdown, labels.timers], ['Countdown', 'Timers'])
+  assert.deepEqual([labels.countdown, labels.timers], [undefined, 'Timers'])
   assert.ok(EVERYDAY_LAYOUT.fixed.some(({ id }) => id === 'timers'))
   // The hook, the slot, the place and the arrangement are those of the group, whatever the card shows.
   assert.match(card, /data-slot=\{slotId\}\s+data-testid="group-\{group\}"\s+data-arr=\{mode\}\s+data-count=\{entries\.length\}/)
   assert.match(card, /const place = \$derived\(\$slotOrder\.indexOf\(group\)\)/)
   assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)/)
-  assert.match(card, /<Icon name=\{group\} \/>/)
+  assert.match(card, /<Icon name=\{face\} \/>/)
   // The board is read once. The heading and the tap follow the same reading as the rows.
   assert.equal(card.match(/timerCard\(/g)?.length, 1)
   assert.equal(/useTimerBoard|timerBoard\(/.test(card), false)
   assert.match(card, /const timers = \$derived\(group === 'timers' \? timerCard\(entries, \$view\.byGroup\.countdown \?\? \[\], \$now\) : null\)/)
   assert.match(card, /const face = \$derived\(timers\?\.stand \? 'countdown' : group\)/)
+  assert.match(card, /face === 'countdown' \? 'Countdown'/)
   assert.match(card, /find\(\(slot\) => slot\.id === face\)\?\.label \?\? face/)
   assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
   // The one write the card makes is the detail it opens, and that is the detail of what it shows.
@@ -405,7 +406,8 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   }
 
   const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
-  assert.equal(glance.match(/data-testid="timer-countdown-\{row\.entry\.key\}"/g)?.length, 3)
+  assert.match(glance, /data-testid="timer-countdown-\{sheet\.entry\.key\}"/)
+  assert.match(glance, /sheet\.active\.text/)
   assert.match(glance, /data-testid="timer-glance" data-rows=\{board\.rows\.length\}/)
   assert.match(glance, /\{:else if plan\}/)
   assert.equal(/timerBoard|countdownFallback/.test(glance), false)

@@ -25,6 +25,9 @@
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     return $view.byGroup[target.group ?? ''] ?? []
   })
+  // Both views stay reachable when the other one occupies the shared Home slot.
+  const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
+    : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
   const agenda = $derived(
     $view.viewId === 'home' && $detail?.group === 'calendar' && !$detail.key && hasCalendarReadings(entries),
@@ -37,6 +40,9 @@
       <Icon name="back" />Back
     </button>
     <h1 class="grow ell">{$detail?.title}</h1>
+    {#if alternate && $view.byGroup[alternate.group]?.length}
+      <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
+    {/if}
     <span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>
   </div>
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}

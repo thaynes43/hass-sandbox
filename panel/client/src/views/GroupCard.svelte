@@ -18,10 +18,10 @@
   let { slotId }: { slotId: string } = $props()
 
   // Rows that fit under the heading in each place, and in each fixed card.
-  const LINES = [3, 2, 2, 4, 4, 4, 4, 4, 4, 3, 2, 3, 3]
+  const LINES = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3]
   const FIXED_LINES: Record<string, number> = { timers: 6, lunch: 7, schedule: 2 }
   // About how many letters of a text fit on one line: the large place, a narrow column, a lane.
-  const WIDE_PLACES = 9
+  const WIDE_PLACES = 8
   const PER_LINE = { hero: 46, narrow: 22, lane: 36 }
 
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
@@ -32,7 +32,7 @@
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
   // The slot, the place and the arrangement stay those of the group itself.
   const face = $derived(timers?.stand ? 'countdown' : group)
-  const label = $derived(
+  const label = $derived(face === 'countdown' ? 'Countdown' :
     [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
   const room = $derived(place >= 0 ? (LINES[place] ?? 3) : (FIXED_LINES[group] ?? 3))
@@ -157,7 +157,7 @@
   ontouchend={release}
 >
   <span class="head">
-    <span class="badge tint"><Icon name={group} /></span>
+    <span class="badge tint"><Icon name={face} /></span>
     <span class="title grow ell">{label}</span>
     {#if mode === 'fixed'}
       <span class="tag quiet">Stays here</span>
@@ -167,8 +167,6 @@
       <span class="muted">{weather.hidden} more</span>
     {:else if schedule?.partial}
       <span class="school-flag" data-testid="schedule-partial">Partial</span>
-    {:else if entries.length > 1 && !timers}
-      <span class="muted">{entries.length}</span>
     {/if}
   </span>
   {#if timers}

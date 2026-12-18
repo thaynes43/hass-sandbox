@@ -12,8 +12,8 @@
   const live = session.state
   const load = featureLoader('home.group')
   const labels = new Map([...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].map((slot) => [slot.id, slot.label]))
-  // The first nine places are the wide area, the rest the right lane.
-  const WIDE = 9
+  // The first eight places are the wide area, the rest the right lane.
+  const WIDE = 8
 
   // Only the Home model is shown here. A snapshot for another view never is.
   const shown = $derived($view.viewId === 'home' && showsReadings($live, 'home'))
