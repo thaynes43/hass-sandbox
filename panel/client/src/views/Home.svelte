@@ -34,7 +34,7 @@
   {:else}
     <div class="wide">
       {#each $slotOrder.slice(0, WIDE) as id, place (id)}
-        <div class="place p{place}" data-place={place}>
+        <div class="place" data-place={place}>
           <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />
         </div>
       {/each}

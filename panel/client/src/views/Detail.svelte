@@ -58,7 +58,7 @@
   {:else if $view.viewId === 'home' && $detail?.group === 'countdown' && !$detail.key}
     <CountdownDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && useTimerBoard(entries)}
-    <TimerDetail {entries} now={$now} countdown={$view.byGroup.countdown ?? []} />
+    <TimerDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />
   {:else if $view.viewId === 'home' && $detail?.group === 'notifications' && !$detail.key}

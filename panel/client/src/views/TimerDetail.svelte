@@ -1,10 +1,10 @@
 <script lang="ts">
   import FactCard from './FactCard.svelte'
-  import { countdownReady, timerBoard } from '../core/timer-view.ts'
-  import { describe, type Entry } from '../core/view-model.ts'
+  import { timerBoard } from '../core/timer-view.ts'
+  import { type Entry } from '../core/view-model.ts'
 
   // Takes the place of the sheets in the detail area, under its header.
-  let { entries, now, countdown }: { entries: readonly Entry[]; now: number; countdown: readonly Entry[] } = $props()
+  let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   const board = $derived(timerBoard(entries, now))
 </script>
@@ -24,16 +24,6 @@
             <p>{slot.status === 'ringing' ? 'Alarm on' : slot.ringText}</p>
           </article>
         </section>
-      {/each}
-    </div>
-  {/if}
-  {#if board.quiet && countdownReady(countdown)}
-    <div class="card quiet" data-testid="timer-countdown">
-      {#each countdown as entry (entry.key)}
-        {@const reading = describe(entry, now)}
-        <p class="ell" data-testid="timer-countdown-{entry.key}" data-tone={reading.tone}>
-          {reading.note ? reading.value : `${reading.title} · ${reading.value}`}
-        </p>
       {/each}
     </div>
   {/if}
@@ -155,12 +145,6 @@
 
   [data-status='ringing'] .ring {
     border-top-color: currentColor;
-  }
-
-  .quiet {
-    flex: none;
-    max-height: 96px;
-    overflow: hidden;
   }
 
   /* Whatever is in the group but in no slot, such as the name helpers, stays readable here. */

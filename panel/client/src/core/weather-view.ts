@@ -213,11 +213,11 @@ export type GlanceCell = { id: string; day: DayRow; entry?: undefined } | { id: 
 export interface GlancePlan {
   /** The weather entry whose current conditions lead the card, or null. */
   primary: Entry | null
-  /** The large place: current conditions set large above two columns of rows. */
+  /** The lead place shows conditions above three forecast cells. */
   hero: boolean
   /** The rows are wide enough to always show a known chance of precipitation. */
   roomy: boolean
-  /** Rows under the current conditions: one column, or two in the large place. */
+  /** Rows under the current conditions: a strip in the large place and a list elsewhere. */
   columns: GlanceCell[][]
   /** Entries that did not fit and are behind the card. */
   hidden: number
@@ -233,7 +233,7 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
   const primary = weather.find((entry) => forecastDays(entry, now).length > 0) ?? weather[0] ?? null
   const hero = place === 0
   const room = Math.max(0, PLACE_ROWS[place] ?? 3)
-  const space = hero ? room * 2 : Math.max(0, room - (primary ? 1 : 0))
+  const space = hero ? room : Math.max(0, room - (primary ? 1 : 0))
   const days = primary ? forecastDays(primary, now).slice(0, space) : []
   const rest = entries.filter((entry) => entry !== primary)
   const others = rest.slice(0, space - days.length)
@@ -241,7 +241,7 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
     ...days.map((day): GlanceCell => ({ id: `day:${day.date}`, day })),
     ...others.map((entry): GlanceCell => ({ id: `entry:${entry.key}`, entry })),
   ]
-  const columns = hero ? [cells.slice(0, room), cells.slice(room)] : [cells]
+  const columns = [cells]
   return {
     primary,
     hero,

@@ -947,6 +947,9 @@ async function checkWeek(display) {
   await id('back').tap()
   assert.equal(await id('group-countdown').count(), 0)
   assert.equal(await page.getByText('Countdown', {exact:true}).count(), 1)
+  const icons = page.locator('.frame svg path[data-icon]')
+  assert.ok(await icons.evaluateAll(paths => paths.length >= 31 &&
+    paths.every(path => path.hasAttribute('d') && path.getTotalLength() > 0)), 'Home icons have native SVG geometry')
   const countdown = id('group-timers')
   const countdownTitle = (await countdown.locator('.head .title').innerText()).trim()
   await countdown.tap()
@@ -1027,6 +1030,7 @@ async function checkWeek(display) {
   const bounds = await menu.boundingBox()
   const overflow = await menu.evaluate(el => el.scrollHeight - el.clientHeight)
   assert.ok(bounds && overflow > 1, 'the long menu must overflow the fixed lunch slot')
+  assert.equal(await menu.getAttribute('data-end'), null)
   const point = fraction => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height * fraction })
   const drag = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: fraction === undefined ? [] : [point(fraction)],
@@ -1061,6 +1065,8 @@ async function checkWeek(display) {
     }
     return false
   }, lastItem), 'the finger scroll must reveal the last item')
+  await menu.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await page.locator('.lunch-scroll[data-end]').waitFor({ timeout: 2000 })
   await lunch.locator('.head').tap()
   await id('school-detail').waitFor()
   const later = lunchReport.schoolDays.find(row => row.text.startsWith('Soup 6,'))

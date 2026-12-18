@@ -136,15 +136,17 @@ unknown age. When local clocks turn back, the same helper time can refer
 to two instants. Once both are possible, the age reads “Unknown” until
 both are overdue. It then reads “Stale” without guessing an elapsed time.
 
-**Home** is the Everyday layout: a wide area of nine places, a lane that keeps
-its place (Timers, Lunch, Schedule) and a free lane of four. Each of the
-sixteen groups is one card that lists as many lines as fit and then says how
-many more there are. A card with rows to spare gives each reading a second
-line for its value and supporting text. In Lunch, Schedule, Countdown and
-Notifications a sensor's state is a short text: it is shown in its own words as
-wrapped lines, without its label, and ends in an ellipsis when it is longer
-than the card (the detail sheet has all of it). A climate row shows current and
-target together. The header clock is local `h:mm` with no AM or PM. A tap opens the group's detail sheet in the same area,
+**Home** uses the Everyday layout. Weather leads with three forecast days beside
+the calendar. Two columns of four cards and the right column of four cards
+can be rearranged. Timers, Lunch and Schedule stay in the third column.
+Timers and Countdown share a single card. Active timers take precedence.
+Both details remain accessible from the same sheet. Saved orders retain the
+relative order of the twelve movable cards and drop the old Countdown slot.
+The calendar and lunch menu can scroll within their cards. Tap the heading
+to read the full detail. Icons use native SVG path attributes in the built
+client so their shapes are available in Safari.
+
+The header clock is local `h:mm` with no AM or PM. A tap opens the group's detail sheet in the same area,
 with every entry, every attribute sent and a Back button. **Arrange** swaps two
 movable cards between places (tap one, then the other). A swap never resizes a
 place. Undo steps back through the changes of this visit, Reset restores the
@@ -177,7 +179,7 @@ shows the pane and none of the earlier readings.
 | --- | --- |
 | `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
 | `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
-| `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `12`, or `fixed`). |
+| `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
 | `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
