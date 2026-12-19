@@ -4,7 +4,7 @@ Read-only. :class:`PhotoFrame` serves exactly one image: the frame the bound
 PhotoFrameViewerApp publisher reports *now*, as a bounded portrait JPEG (at most
 600x800 and 100000 bytes, upright, every metadata block dropped). It uses the
 gateway's existing upstream cache, so it adds no HA subscription: the publisher is
-only readable while an admitted display has Home open.
+eligible as a still source only while an admitted display has Home open.
 
 A request names a revision (:func:`~panel_gateway.photo_reference.photo_revision`),
 never a path. It is served only while that revision is the current one and HA is
@@ -15,10 +15,9 @@ token, no cookies, no redirect (only 200), JPEG only, bounded size and time.
 
 Only the current frame is cached (one entry); a newer frame replaces it and an
 older one is never returned. Concurrent reads share one fetch. A failed revision is
-remembered so it is not fetched again. Fetches and misses (wrong, stale, denied)
-each draw on a token bucket; when the miss bucket is empty, every request that is
-not a cache hit is refused as ``throttled``. Errors carry a fixed reason only and
-nothing here logs a path, URL or upstream error text.
+remembered so it is not fetched again. Fetches and refusals (wrong, stale, denied)
+draw on separate token buckets so refusals cannot delay a valid current read.
+Errors carry a fixed reason only and nothing here logs a path, URL or upstream error text.
 """
 
 from __future__ import annotations
@@ -104,10 +103,6 @@ class _Bucket:
         self._tokens = min(self._burst, self._tokens + (now - self._at) * self._rate)
         self._at = now
 
-    def empty(self) -> bool:
-        self._refill()
-        return self._tokens < 1.0
-
     def take(self) -> bool:
         self._refill()
         if self._tokens >= 1.0:
@@ -165,7 +160,8 @@ class PhotoFrame:
     def current(self) -> tuple[str, str] | None:
         """``(revision, path)`` of the frame published now, or ``None`` (fail closed)."""
         entity = self._entity
-        if entity is None or self._closed:
+        # Room bindings and an outgoing HA subscription can keep the same entity ready.
+        if entity is None or self._closed or not self._gw.home_active:
             return None
         upstream = self._gw.upstream
         if not upstream.scope_ready(frozenset({entity})) or upstream.states.get(entity) not in _PHOTO_STATES:
@@ -174,11 +170,6 @@ class PhotoFrame:
         return None if path is None else (photo_revision(path), path)
 
     async def get(self, revision: str) -> bytes:
-        if self._misses.empty():
-            cached = self._cached
-            now = self.current()
-            if cached is None or now is None or cached[0] != now[0] or revision != now[0]:
-                raise FrameError("throttled")
         now = self.current()
         if now is None or not REVISION.fullmatch(revision) or revision != now[0]:
             if self._cached is not None and (now is None or self._cached[0] != now[0]):

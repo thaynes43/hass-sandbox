@@ -133,6 +133,7 @@ class _Gateway:
     def __init__(self) -> None:
         self.config = _Config()
         self.upstream = _Upstream()
+        self.home_active = True
 
 
 class _Reader:
@@ -203,7 +204,7 @@ def _reason(frame: PhotoFrame, revision: str) -> str:
     return str(run(go()))
 
 
-@pytest.mark.parametrize("mutate", ["unavailable", "not_ready", "idle", "missing", "malformed"])
+@pytest.mark.parametrize("mutate", ["unavailable", "not_ready", "inactive_home", "idle", "missing", "malformed"])
 def test_loss_or_malformed_reference_fails_closed(mutate: str) -> None:
     frame, gw, reader, _ = _frame()
     up = gw.upstream
@@ -211,6 +212,8 @@ def test_loss_or_malformed_reference_fails_closed(mutate: str) -> None:
         up.available = False
     elif mutate == "not_ready":
         up.ready = False
+    elif mutate == "inactive_home":
+        gw.home_active = False
     elif mutate == "idle":
         up.publish(PATH, state="idle")
     elif mutate == "missing":
@@ -268,11 +271,15 @@ def test_frame_changing_during_fetch_is_dropped_as_stale() -> None:
     assert frame._cached is None
 
 
-def test_loss_during_fetch_is_dropped() -> None:
+@pytest.mark.parametrize("loss", ["upstream", "home"])
+def test_loss_during_fetch_is_dropped(loss: str) -> None:
     frame, gw, reader, _ = _frame()
 
     async def lose() -> None:
-        gw.upstream.available = False
+        if loss == "upstream":
+            gw.upstream.available = False
+        else:
+            gw.home_active = False
 
     reader.hook = lose
     assert _reason(frame, photo_revision(PATH)) == "not_found"
@@ -298,15 +305,16 @@ def test_oversize_source_is_refused() -> None:
     frame.close()
 
 
-def test_repeated_misses_are_clamped() -> None:
+def test_repeated_misses_are_clamped_without_blocking_current_frames() -> None:
     frame, _, reader, clock = _frame()
     reasons = [_reason(frame, "f" * 24) for _ in range(30)]
     assert reasons[0] == "not_found" and reasons[-1] == "throttled"
-    # Once throttled even the current revision is not fetched until the bucket refills.
-    assert _reason(frame, photo_revision(PATH)) == "throttled"
     assert reader.calls == []
-    clock.t += 120
     assert _reason(frame, photo_revision(PATH)) == "ok"
+    assert reader.calls == [PATH]
+    assert _reason(frame, "f" * 24) == "throttled"
+    clock.t += 120
+    assert _reason(frame, "f" * 24) == "not_found"
     frame.close()
 
 

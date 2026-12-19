@@ -49,6 +49,9 @@ def _bind(config_dir: Path) -> None:
         for i, view in enumerate(VIEWS)
     }
     views["home"].append({"id": "frame", "entity": FRAME, "label": "Photo frame", "group": "photos", "attributes": []})
+    views["rooms/shed"].append({
+        "id": "frame_status", "entity": FRAME, "label": "Photo frame status", "group": "sensors", "attributes": [],
+    })
     (config_dir.parent / "bindings.json").write_text(json.dumps({"version": 1, "views": views}))
 
 
@@ -127,6 +130,12 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                 assert client.get("/frame/%2e%2e%2flocal", headers=GOOD).status_code == 404
                 assert fetched == []
 
+                refused = [
+                    client.get(path, headers={**GOOD, "Sec-Fetch-Site": "cross-site"}).status_code
+                    for _ in range(30)
+                ]
+                assert refused[-1] == 429
+                assert fetched == []
                 ok = client.get(path, headers={**GOOD, "Origin": ORIGIN})
                 assert ok.status_code == 200, ok.status_code
                 assert ok.headers["content-type"] == "image/jpeg"
@@ -146,11 +155,23 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                 # A new generation: the old revision is gone, the new one is read once.
                 asyncio.run_coroutine_threadsafe(publish["send"](SECOND), loop).result(5)
                 new = snapshot_rev(ws, want_change_from=rev)
-                assert client.get(path, headers=GOOD).status_code == 404
+                assert client.get(path, headers=GOOD).status_code in (404, 429)
                 fresh = client.get(f"/frame/{new}", headers=GOOD)
                 assert fresh.status_code == 200 and fresh.content != ok.content
                 assert [p for p, _ in fetched] == [FIRST, SECOND]
-            # The view is gone: the reference is out of scope, so nothing is served.
+                # The room still subscribes to the publisher, but has no photo demand.
+                ws.send_json({"type": "view", "viewId": "rooms/shed", "requestId": "shed"})
+                for _ in range(12):
+                    room = ws.receive_json()
+                    if room.get("requestId") == "shed" and room.get("type") == "snapshot":
+                        assert room["available"]
+                        assert room["model"]["frame_status"]["state"] == "playing"
+                        assert "photoRevision" not in room["model"]["frame_status"]
+                        break
+                else:
+                    pytest.fail("no shed snapshot")
+                assert client.get(f"/frame/{new}", headers=GOOD).status_code in (404, 429)
+            # Closing the socket also releases the room subscription.
             assert client.get(f"/frame/{new}", headers=GOOD).status_code in (404, 429)
 
     async def exercise() -> None:

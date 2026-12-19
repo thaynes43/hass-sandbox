@@ -161,10 +161,15 @@ class Gateway:
         policy = self.config.policy
         return frozenset(e for s in self._sessions if s.view_id is not None for e in policy.view_entities(s.view_id))
 
+    @property
+    def home_active(self) -> bool:
+        """Whether an admitted display currently has Home open."""
+        return any(session.view_id == "home" for session in self._sessions)
+
     async def refresh_scope(self) -> None:
         scope = self.scope()
         # Rooms can bind the same entities. Only an active Home view needs their detail.
-        home = any(s.view_id == "home" for s in self._sessions)
+        home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
         await self.upstream.set_scope(scope, forecast_demand=self._forecast_entities if home else frozenset())
