@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { EVERYDAY_LAYOUT } from '../core/layout.ts'
+  import { EVERYDAY_LAYOUT, leadingPlaces } from '../core/layout.ts'
   import { showsReadings } from '../core/status.ts'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
@@ -12,8 +12,9 @@
   const live = session.state
   const load = featureLoader('home.group')
   const labels = new Map([...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].map((slot) => [slot.id, slot.label]))
-  // The first eight places are the wide area, the rest the right lane.
-  const WIDE = 8
+  // Places before the fixed groups: the first two columns. The rest follow them.
+  const LEAD = leadingPlaces(EVERYDAY_LAYOUT)
+  const fitOf = (place: number) => EVERYDAY_LAYOUT.places[place]?.fit ?? 'regular'
 
   // Only the Home model is shown here. A snapshot for another view never is.
   const shown = $derived($view.viewId === 'home' && showsReadings($live, 'home'))
@@ -32,23 +33,24 @@
   {:else if $detail}
     <Detail />
   {:else}
+    <!-- The three lanes are in reading order. kitchen.css sets each place on the four columns. -->
     <div class="wide">
-      {#each $slotOrder.slice(0, WIDE) as id, place (id)}
-        <div class="place" data-place={place}>
+      {#each $slotOrder.slice(0, LEAD) as id, place (id)}
+        <div class="place" data-place={place} data-fit={fitOf(place)}>
           <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />
         </div>
       {/each}
     </div>
     <div class="lane keep">
       {#each EVERYDAY_LAYOUT.fixed as slot (slot.id)}
-        <div class="place" data-place="fixed">
+        <div class="place" data-place="fixed" data-keep={slot.id} data-fit={EVERYDAY_LAYOUT.keep.fit}>
           <ModuleSlot slotId="home.{slot.id}" label={slot.label} {load} />
         </div>
       {/each}
     </div>
     <div class="lane free">
-      {#each $slotOrder.slice(WIDE) as id, index (id)}
-        <div class="place" data-place={WIDE + index}>
+      {#each $slotOrder.slice(LEAD) as id, index (id)}
+        <div class="place" data-place={LEAD + index} data-fit={fitOf(LEAD + index)}>
           <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />
         </div>
       {/each}
