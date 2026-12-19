@@ -68,6 +68,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/upstream.py \
      /app/panel/gateway/panel_gateway/
 COPY panel/runtime/serve.py /app/panel/runtime/serve.py
+COPY panel/client/Roboto-LICENSE.txt /app/licenses/Roboto.txt
 COPY --from=client /src/panel/client/dist /app/dist
 # Compile bytecode at build time so a read-only root filesystem needs no writes,
 # and fail the build if the zone database the summaries rely on is missing.

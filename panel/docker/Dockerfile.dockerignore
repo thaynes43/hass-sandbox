@@ -5,6 +5,7 @@
 !panel/VERSION
 !panel/client/package.json
 !panel/client/package-lock.json
+!panel/client/Roboto-LICENSE.txt
 !panel/client/index.html
 !panel/client/vite.config.ts
 !panel/client/icon-sprite.ts

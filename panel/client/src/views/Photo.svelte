@@ -21,18 +21,29 @@
     const controller = new globalThis.AbortController()
     const signal = controller.signal
     let owned = ''
-    fetch('./assets/frame/' + revision, {
-      signal, mode: 'same-origin', redirect: 'error',
-      cache: 'no-store', headers: { 'X-Panel-Frame': '1' },
-    }).then(async (response) => {
-      if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return
-      const image = await response.blob()
-      if (!signal.aborted && image.size && image.size <= 100000) {
-        owned = URL.createObjectURL(image)
-        url = owned
+    const path = './assets/frame/' + revision
+    let retry: ReturnType<typeof setTimeout> | undefined
+    async function load() {
+      try {
+        const response = await fetch(path, {
+          signal, mode: 'same-origin', redirect: 'error',
+          cache: 'no-store', headers: { 'X-Panel-Frame': '1' },
+        })
+        if (response.status === 429 || response.status === 503) throw new Error()
+        if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return
+        const image = await response.blob()
+        if (!signal.aborted && image.size && image.size <= 24_000) {
+          owned = URL.createObjectURL(image)
+          url = owned
+        }
+      } catch {
+        // One retry for a transient fault, after the gateway's failure cache.
+        if (!signal.aborted && !retry) retry = setTimeout(load, 6000)
       }
-    }).catch(() => { /* Keep the published playback state and filter visible. */ })
+    }
+    void load()
     return () => {
+      clearTimeout(retry)
       controller.abort()
       if (owned) URL.revokeObjectURL(owned)
       url = ''

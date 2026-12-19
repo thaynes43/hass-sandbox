@@ -259,7 +259,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   const before = [sockets.length, snapshots.length]
   await page.emulateMedia({ colorScheme: 'light' })
   const navy = await canvas()
-  assert.equal(navy, 'rgb(36, 46, 66)')
+  assert.equal(navy, 'rgb(16, 24, 39)')
   await open.focus()
   await page.keyboard.press('Enter')
   await id('theme-noctis').waitFor()

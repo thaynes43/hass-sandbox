@@ -510,3 +510,15 @@ def test_reported_empty_categories_differ_from_missing_or_malformed() -> None:
     item = project_view(load_policy(data), "home", {key: "ok"}, attrs)["catalog"]
     assert item["movieRows"] == []
     assert item["movieCategories"] == ["plex_movies", "coming_soon"]
+
+@pytest.mark.parametrize("state", ["unavailable", "unknown"])
+def test_missing_door_reading_keeps_only_the_declared_contact_type(state: str) -> None:
+    cfg = binding()
+    door = "binary_sensor.test_door"
+    cfg["views"]["home"].append(_item("door_001", door, "locks", ["device_class", "message"]))
+    attrs = {door: {"device_class": "door", "message": "old"}}
+    row = project_view(load_policy(cfg), "home", {door: state}, attrs)["door_001"]
+    assert row["state"] is None and row.get("unknown", False) == (state == "unknown")
+    assert row["attributes"] == {"device_class": "door"}
+    cfg["views"]["home"][-1]["attributes"] = []
+    assert not project_view(load_policy(cfg), "home", {door: state}, attrs)["door_001"]["attributes"]

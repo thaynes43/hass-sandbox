@@ -260,6 +260,13 @@ class ConnectedFeature(FeatureSpec):
                         if school_summary and not lunch_error:
                             state = None
                             attrs.clear()
+        # The declared contact type is needed even with no reading. Never keep
+        # a previous measurement or message alongside unknown/unavailable.
+        if (state is None and self.group in ("garage", "locks") and self.kind == "binary_sensor"
+                and "device_class" in self.attributes):
+            contact = (attributes or {}).get(self.entity, {}).get("device_class")
+            if isinstance(contact, str) and contact in ("door", "garage_door", "window", "opening", "lock"):
+                attrs["device_class"] = contact
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }

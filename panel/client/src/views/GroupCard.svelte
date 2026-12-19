@@ -180,11 +180,14 @@
   </span>
   {#if timers}
     <TimerGlance card={timers} now={$now} />
+  {:else if group === 'cameras' && entries.length}
+    <span class="counts">{describe(entries.find((entry) => !entry.state) ?? entries[0], $now).value}</span>
   {:else if counts.length}
     <span class="counts">
       <span class={counts[0].flag}>{counts[0].text}</span>
       {#if counts.length > 1}
-        <span>+{counts.slice(1).reduce((sum, item) => sum + item.count, 0)}</span>
+        {@const rest = counts.slice(1).filter((item) => item.flag).reduce((sum, item) => sum + item.count, 0)}
+        {#if rest}<span class="warn">+{rest} alerts</span>{/if}
       {/if}
     </span>
   {:else if frame?.photoRevision}

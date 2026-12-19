@@ -143,7 +143,7 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                 assert ok.headers["x-content-type-options"] == "nosniff"
                 assert ok.headers["cross-origin-resource-policy"] == "same-origin"
                 assert "access-control-allow-origin" not in ok.headers and "location" not in ok.headers
-                assert len(ok.content) <= 100_000 and b"SyntheticCam" not in ok.content
+                assert len(ok.content) <= 24_000 and b"SyntheticCam" not in ok.content
                 im = Image.open(io.BytesIO(ok.content))
                 assert im.width <= 600 and im.height <= 800
                 assert client.get(path, headers=GOOD).content == ok.content

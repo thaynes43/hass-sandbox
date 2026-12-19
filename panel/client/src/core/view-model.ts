@@ -238,7 +238,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
   if (state === null && raw.unknown === true && (kind === 'media_player' || ['climate', 'garage', 'locks'].includes(group))) {
-    return { ...entry, state: 'unknown', attributes: {} }
+    const device = clean.device_class
+    const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
+    return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days

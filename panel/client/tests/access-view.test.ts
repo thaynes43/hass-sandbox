@@ -372,3 +372,13 @@ test('the component is read-only and marks its root, summary and every item', ()
     assert.doesNotMatch(text, /setInterval|setTimeout|requestAnimationFrame|fetch\(|WebSocket|XMLHttpRequest|localStorage|Date\.now|new Date/)
   }
 })
+
+test('a lost contact stays in the totals even beside a locked door', () => {
+  for (const unknown of [false, true]) {
+    const entries = readView('home', {
+      door: { ...raw('binary_sensor', null, { device_class: 'door' }), unknown },
+      latch: raw('lock', 'locked'),
+    }).byGroup.locks
+    assert.deepEqual(accessView(entries, NOW).counts.map(({ text }) => text), [unknown ? '1 unknown' : '1 unavailable', '1 locked'])
+  }
+})

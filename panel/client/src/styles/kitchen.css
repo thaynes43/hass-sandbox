@@ -211,8 +211,8 @@
 }
 .counts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 0.94em; }
 .counts span { padding: 0.22em 0.6em; border-radius: var(--pill); }
-.home .place[data-fit='half'] .counts span { padding: 0.16em 0.42em; }
-.home .place[data-fit='half'] .counts { gap: 1px; font-size: 0.9em; }
+.home .place[data-fit='half'] .counts span { padding: 0.16em 0.28em; }
+.home .place[data-fit='half'] .counts { gap: 2px; font-size: max(12px, 0.84em); }
 .home .place[data-fit='compact'] .group:has(.counts) {
   flex-direction: row;
   align-items: center;
@@ -224,11 +224,10 @@
 .home .place[data-fit='half'] .group .reading .val { display: block; max-width: none; }
 .home .place[data-fit='half'] .group .badge { width: 1.5em; height: 1.5em; }
 .home .place[data-fit='half'] .group .title { font-size: 1em; }
-.home .place[data-fit='half'] .group[data-slot='home.cameras'] .reading { display: none; }
-.home .place[data-fit='half'] .group[data-slot='home.cameras'] { justify-content: center; }
-.home .place[data-fit='half'] .group[data-slot='home.cameras'] .head::after {
+.home .place[data-fit='half'] .group[data-slot='home.cameras']:not([aria-disabled]) .head::after {
   content: '›';
-  font-size: 1.5em;
+  line-height: 1;
+  font-size: 1.4em;
   color: var(--primary);
 }
 .home .place[data-keep='schedule'] .group { justify-content: center; }
