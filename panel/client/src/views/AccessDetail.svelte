@@ -25,6 +25,7 @@
       data-status={tile.status}
     >
       <h2>{tile.entry.label}</h2>
+      {#if tile.note}<p class="muted">Reported note</p>{/if}
       <p class={tile.note ? 'full' : 'big'}>{tile.value}</p>
       {#each tile.lines as line (line)}
         <p class:muted={!tile.flag}>{line}</p>

@@ -1,4 +1,4 @@
-import { attributeRows, describe, type Entry, type Tone } from './view-model.ts'
+import { accessState, attributeRows, describe, type AccessStatus, type Entry, type Tone } from './view-model.ts'
 
 /**
  * The read-only status of Home's garage and locks groups. A lock, a cover and
@@ -8,7 +8,7 @@ import { attributeRows, describe, type Entry, type Tone } from './view-model.ts'
  * closed. Every other entry is shown as reported. Nothing here says a group is
  * secure: it counts what each entry reports and no more.
  */
-export type AccessStatus = 'jammed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
+export type { AccessStatus } from './view-model.ts'
 /** The stylesheet class that sets a status apart: a fault, one to notice, one not known, or none. */
 export type AccessFlag = 'fail' | 'warn' | 'quiet' | ''
 
@@ -24,26 +24,15 @@ export const ACCESS_ORDER: readonly (readonly [AccessStatus, AccessFlag])[] = [
   ['closed', ''],
 ]
 const FLAGS = new Map(ACCESS_ORDER)
+const RANKS = new Map(ACCESS_ORDER.map(([status], index) => [status, index]))
 
-type States = ReadonlyMap<string, AccessStatus>
-const table = (states: Record<string, AccessStatus>): States => new Map(Object.entries(states))
+export function accessException(status: AccessStatus | null): boolean {
+  return status !== null && status !== 'locked' && status !== 'closed'
+}
 
-const LOCK = table({ locked: 'locked', unlocked: 'unlocked', jammed: 'jammed', open: 'open', locking: 'moving', unlocking: 'moving', opening: 'moving' })
-const COVER = table({ open: 'open', closed: 'closed', opening: 'moving', closing: 'moving' })
-const OPENING = table({ on: 'open', off: 'closed' })
-const LATCH = table({ on: 'unlocked', off: 'locked' })
-const SENSORS: ReadonlyMap<unknown, readonly [string, States]> = new Map([
-  ['door', ['Door sensor', OPENING]],
-  ['garage_door', ['Garage door sensor', OPENING]],
-  ['window', ['Window sensor', OPENING]],
-  ['opening', ['Opening sensor', OPENING]],
-  ['lock', ['Lock sensor', LATCH]],
-])
-
-function typed({ kind, attributes }: Entry): readonly [what: string, states: States] | undefined {
-  if (kind === 'lock') return ['Lock', LOCK]
-  if (kind === 'cover') return [attributes.device_class === 'garage' ? 'Garage door' : 'Cover', COVER]
-  return kind === 'binary_sensor' ? SENSORS.get(attributes.device_class) : undefined
+export function accessRank(status: AccessStatus | null): number {
+  if (status === null) return ACCESS_ORDER.length
+  return RANKS.get(status === 'closed' ? 'locked' : status) ?? ACCESS_ORDER.length
 }
 
 export interface AccessTile {
@@ -70,7 +59,7 @@ export interface AccessCount {
 }
 
 export interface AccessView {
-  /** Locks, covers and door sensors, then every other entry, each in the order they came. */
+  /** Typed exceptions first, followed by locked or closed readings and helpers. */
   tiles: AccessTile[]
   /** One count for each status reported, most urgent first. Empty when no entry is typed. */
   counts: AccessCount[]
@@ -78,31 +67,29 @@ export interface AccessView {
 
 export function accessView(entries: readonly Entry[], now: number): AccessView {
   const tiles: AccessTile[] = []
-  const reported: AccessTile[] = []
   const tally = new Map<AccessStatus, number>()
   for (const entry of entries) {
     const reading = describe(entry, now)
     const { state } = entry
-    const kind = typed(entry)
+    const access = accessState(entry)
+    const status = access?.status ?? null
     // A blank state has nothing to read, even when a unit would be set beside it.
     const blank = (state ?? reading.value).replaceAll('_', ' ').trim() === '' || reading.value.trim() === ''
-    let status: AccessStatus | null = null
     let flag: AccessFlag = ''
     let tone: Tone = blank ? 'na' : reading.tone
-    if (kind) {
-      status = state === null || state === 'unavailable' ? 'unavailable' : (kind[1].get(state) ?? 'unknown')
+    if (status !== null) {
       flag = FLAGS.get(status) ?? ''
       // A flagged tile sets its own colors, so its text takes no tone of its own.
       tone = flag === 'quiet' ? 'na' : 'idle'
       tally.set(status, (tally.get(status) ?? 0) + 1)
     }
     // A text helper is read as written, not reshaped into a state word.
-    const note = !kind && entry.kind === 'input_text' && tone !== 'na'
-    const lines = [kind?.[0], reading.title !== entry.label && reading.title, reading.detail]
-    ;(kind ? tiles : reported).push({
+    const note = status === null && entry.kind === 'input_text' && tone !== 'na'
+    const lines = [access?.label, reading.title !== entry.label && reading.title, reading.detail]
+    tiles.push({
       entry,
       status,
-      value: status === 'unknown' ? 'Unknown' : blank ? 'Nothing reported' : note ? (state ?? '').trim() : reading.value,
+      value: status === null && blank ? 'Nothing reported' : note ? (state ?? '').trim() : reading.value,
       lines: [...new Set(lines.filter((line): line is string => Boolean(line)))],
       tone,
       flag: flag === 'quiet' ? '' : flag,
@@ -115,5 +102,6 @@ export function accessView(entries: readonly Entry[], now: number): AccessView {
     const count = tally.get(status)
     if (count) counts.push({ status, flag, count, text: `${count} ${status}` })
   }
-  return { tiles: [...tiles, ...reported], counts }
+  tiles.sort((a, b) => accessRank(a.status) - accessRank(b.status))
+  return { tiles, counts }
 }

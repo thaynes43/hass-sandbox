@@ -555,36 +555,38 @@ test('a climate card shows both thermostats before the helper sensors, in any pl
   assert.equal(describe(lone.rows[0].entry, NOW).glance, undefined)
 })
 
-test('a locks card shows the reported summary and the lock states before helper rows', () => {
+test('a locks card puts verified exceptions first and keeps a conflicting summary in detail', () => {
   const group = [
     item('b01', 'locks', 'binary_sensor', 'off', { device_class: 'door' }),
     item('b02', 'locks', 'input_select', 'made_up_choice'),
     item('b03', 'locks', 'lock', 'locked'),
-    item('b04', 'locks', 'input_text', 'Made-up summary'),
+    item('b04', 'locks', 'input_text', 'All locked'),
     item('b05', 'locks', 'lock', 'unlocked'),
     item('b06', 'locks', 'binary_sensor', 'on', { device_class: 'lock' }),
     item('b07', 'locks', 'lock', 'unavailable'),
   ]
   const plan = planCard(group, PLACE.locks, false, 22)
-  assert.deepEqual([shown(plan), plan.hidden], [['b04', 'b03', 'b05'], 4])
+  assert.deepEqual([shown(plan), plan.hidden, plan.hiddenAttention], [['b05', 'b06', 'b07'], 4, undefined])
   const compact = planCard(group, PLACE.compact, false, 22)
-  assert.deepEqual([shown(compact), compact.hidden], [['b04'], 6])
-  assert.deepEqual(shown(planCard(group, 40, false, 22)), ['b04', 'b03', 'b05', 'b07', 'b01', 'b02', 'b06'])
-  // Every state is the one sent: an unlocked or unavailable lock is not moved, hidden or reworded.
+  assert.deepEqual([shown(compact), compact.hidden, compact.hiddenAttention], [['b05'], 6, 2])
   const all = planCard(group, 40, false, 22)
-  assert.deepEqual(all.rows.map((row) => describe(row.entry, NOW).value), ['Made-up summary', 'Locked', 'Unlocked', 'Unavailable', 'Closed', 'Made up choice', 'Unlocked'])
-  assert.deepEqual(all.rows.map((row) => row.entry), [group[3], group[2], group[4], group[6], group[0], group[1], group[5]])
+  assert.deepEqual(all.rows.map((row) => describe(row.entry, NOW).value), ['Unlocked', 'Unlocked', 'Unavailable', 'Closed', 'Locked', 'Made up choice'])
+  assert.deepEqual(all.rows.map((row) => row.entry), [group[4], group[5], group[6], group[0], group[2], group[1]])
+  assert.equal(all.hidden, 1)
 
-  // A summary with nothing to read does not push a lock state off the card. It still comes before the other helpers.
+  // An unreadable summary has no effect on the order or count.
   for (const state of [null, 'unavailable', 'unknown', '', '   ', '__', ' _ _ ']) {
     const empty = group.map((each) => (each.key === 'b04' ? { ...each, state } : each))
-    assert.deepEqual(shown(planCard(empty, PLACE.locks, false, 22)), ['b03', 'b05', 'b07'], String(state))
-    assert.deepEqual(shown(planCard(empty, 40, false, 22)), ['b03', 'b05', 'b07', 'b04', 'b01', 'b02', 'b06'], String(state))
+    assert.deepEqual(shown(planCard(empty, PLACE.locks, false, 22)), ['b05', 'b06', 'b07'], String(state))
+    assert.deepEqual(shown(planCard(empty, 40, false, 22)), shown(all), String(state))
   }
-  // No summary sent: none is made up, and the locks lead.
   const none = group.filter((each) => each.kind !== 'input_text')
   const plain = planCard(none, PLACE.locks, false, 22)
-  assert.deepEqual([shown(plain), plain.hidden], [['b03', 'b05', 'b07'], 3])
+  assert.deepEqual([shown(plain), plain.hidden], [['b05', 'b06', 'b07'], 3])
+  const recovered = group.map((each) => each.kind === 'lock' ? { ...each, state: 'locked' }
+    : each.key === 'b06' ? { ...each, state: 'off' } : each)
+  const quiet = planCard(recovered, 40, false, 22)
+  assert.deepEqual([shown(quiet), quiet.hidden], [['b01', 'b03', 'b05', 'b06', 'b07', 'b02', 'b04'], 0])
 })
 
 test('a timers card shows on indicators, then running and paused timers, then the other timers', () => {
@@ -636,7 +638,7 @@ test('card order keeps ties as they came, leaves other groups alone and never ch
   const odd = [item('e01', 'climate', 'made_up_kind', 'made_up'), item('e02', 'climate', 'sensor', '5'), item('e03', 'climate', 'climate', 'off')]
   assert.deepEqual(shown(planCard(odd, 40, false, 22)), ['e03', 'e01', 'e02'])
   // A rule belongs to its own group: the same kinds elsewhere stay in the order they came.
-  for (const name of HOME_GROUP_IDS.filter((id) => !['climate', 'locks', 'timers'].includes(id))) {
+  for (const name of HOME_GROUP_IDS.filter((id) => !['climate', 'garage', 'locks', 'timers'].includes(id))) {
     const mixed = [
       item('f01', name, 'binary_sensor', 'on'),
       item('f02', name, 'input_boolean', 'on'),

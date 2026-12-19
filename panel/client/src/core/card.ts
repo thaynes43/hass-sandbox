@@ -1,4 +1,5 @@
-import { isNote, type Entry } from './view-model.ts'
+import { accessException, accessRank } from './access-view.ts'
+import { accessState, isNote, type Entry } from './view-model.ts'
 
 /**
  * How one Home card spends its fixed height. A place holds a set number of
@@ -19,6 +20,8 @@ export interface CardPlan {
   rows: CardRow[]
   /** Entries that did not fit and are behind the card. */
   hidden: number
+  /** Hidden typed access exceptions. */
+  hiddenAttention?: number
   /** Each reading has a second line for its value and supporting text. */
   tall: boolean
 }
@@ -28,9 +31,8 @@ const DENSE_PX = 22
 /** Rows left under a text set large, and its lines with and without other entries below it. */
 const LEAD_NOTE = { rows: 2, lines: 4, alone: 6 }
 
-/** True when the state has nothing to read: not sent, unavailable, unknown or blank. */
-function unread(state: string | null): boolean {
-  return state === null || state === 'unavailable' || state === 'unknown' || state.replaceAll('_', ' ').trim() === ''
+function accessRow(entry: Entry): number {
+  return accessRank(accessState(entry)?.status ?? null)
 }
 
 /**
@@ -43,8 +45,8 @@ const FIRST_ROWS: ReadonlyMap<string, (entry: Entry) => number> = new Map([
   ['climate', ({ kind }: Entry) => (kind === 'climate' ? 0 : 1)],
   // Keep the heartbeat and its stale warning visible even in a compact place.
   ['health', ({ healthHeartbeat }: Entry) => (healthHeartbeat ? 0 : 1)],
-  // A text summary that has something to read, the locks, a summary with nothing to read, then the rest.
-  ['locks', ({ kind, state }: Entry) => (kind === 'input_text' ? (unread(state) ? 2 : 0) : kind === 'lock' ? 1 : 3)],
+  ['garage', accessRow],
+  ['locks', accessRow],
   // The frame that names the filter it has on display, then the rest.
   ['photos', ({ photoFilter }: Entry) => (photoFilter ? 0 : 1)],
   // Indicators that are on, running and paused timers, the other timers, then the rest.
@@ -67,8 +69,14 @@ export function cardOrder(entries: readonly Entry[]): Entry[] {
 
 export function planCard(entries: readonly Entry[], room: number, hero: boolean, perLine: number): CardPlan {
   const ordered = cardOrder(entries)
+  const group = ordered[0]?.group
+  const exceptions = group === 'garage' || group === 'locks'
+    ? ordered.filter((entry) => accessException(accessState(entry)?.status ?? null)).length
+    : 0
   const first = hero ? ordered[0] : undefined
   const rest = first ? ordered.slice(1) : ordered
+  // A text helper can repeat an old all-clear. Keep it in the detail when any typed reading needs attention.
+  const candidates = exceptions ? rest.filter((entry) => entry.kind !== 'input_text') : rest
   let lead: CardRow | null = null
   let space = Math.max(0, room)
   if (first && isNote(first)) {
@@ -79,8 +87,9 @@ export function planCard(entries: readonly Entry[], room: number, hero: boolean,
   }
   // In the smallest Climate slots keep both thermostats. The header already counts all readings.
   const reserve = !hero && space === 2 && rest[1]?.kind === 'climate' && rest[1].group === 'climate' ? 0 : 1
-  const visible = rest.length > space ? rest.slice(0, Math.max(0, space - reserve)) : rest
+  const visible = rest.length > space ? candidates.slice(0, Math.max(0, space - reserve)) : candidates
   const hidden = rest.length - visible.length
+  const hiddenAttention = Math.max(0, exceptions - visible.length - (first ? 1 : 0))
   const notes = visible.filter(isNote).length
   const spare = Math.max(0, space - visible.length - (hidden > 0 ? 1 : 0))
   const extra = notes > 0 ? Math.floor(spare / notes) : 0
@@ -91,5 +100,5 @@ export function planCard(entries: readonly Entry[], room: number, hero: boolean,
     return { entry, lines: dense ? Math.floor((lines * ROW_PX) / DENSE_PX) : lines, dense }
   })
   const tall = notes === 0 && hidden === 0 && visible.length > 0 && visible.length * 2 <= space
-  return { lead, rows, hidden, tall }
+  return { lead, rows, hidden, tall, ...(hiddenAttention > 0 ? { hiddenAttention } : {}) }
 }
