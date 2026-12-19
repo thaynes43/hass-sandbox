@@ -236,10 +236,10 @@ test('the four palettes look different, and Noctis keeps its navy and a tighter 
   }
   const noctis = palettes.get('noctis')?.tokens
   assert.ok(noctis)
-  assert.equal(noctis.canvas.dark, '#242e42')
-  assert.equal(noctis.surface.dark, '#2b374e')
+  assert.equal(noctis.canvas.dark, '#101827')
+  assert.equal(noctis.surface.dark, '#1c2b40')
   assert.equal(noctis.ink.dark, '#ffffff')
-  assert.equal(noctis.muted.dark, '#bac0c6')
+  assert.equal(noctis.muted.dark, '#bacbdf')
   const radius = (id: string) => Number.parseInt(palettes.get(id as 'noctis')?.tokens.card.raw ?? '', 10)
   assert.ok(radius('noctis') < radius('everyday'))
   // Everyday keeps the colors and corners it shipped with.

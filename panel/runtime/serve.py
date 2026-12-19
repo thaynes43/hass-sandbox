@@ -310,8 +310,10 @@ def create_app() -> FastAPI:
             return Response(status_code=_FRAME_STATUS.get(err.reason, 404), headers=_FRAME_HEADERS)
         return Response(data, media_type="image/jpeg", headers=_FRAME_HEADERS)
 
+    # The LAN ingress already routes /assets/. This dynamic subroute always
+    # checks Home admission and sends no-store, unlike the immutable build.
     app.add_api_route(
-        "/frame/{revision}", frame_still, include_in_schema=False,
+        "/assets/frame/{revision}", frame_still, include_in_schema=False,
         methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     )
 

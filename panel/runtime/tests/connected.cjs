@@ -605,6 +605,35 @@ async function checkWeek(display) {
     assert.equal(await id(surface).locator('img, picture, video, audio, canvas').count(), 0)
   }
   await photoShows('group-photos', 'Playing', initialFilter)
+  // The real same-origin endpoint follows only the current frame. No browser
+  // access to HA, filenames or an album. Never keep obsolete frames on screen.
+  const currentFrame = async (portrait) => {
+    await page.waitForFunction((portrait) => {
+      const frame = document.querySelector('img.photo')
+      return frame?.complete && frame.naturalWidth > 0 && frame.naturalHeight > 0 &&
+        (frame.naturalHeight > frame.naturalWidth) === portrait
+    }, portrait)
+    assert.equal(await page.locator('img').count(), 1)
+    assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
+    assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
+  }
+  await send('week portrait')
+  await currentFrame(true)
+  const firstRevision = photoReading.photoRevision
+  await photos.tap()
+  await id('detail').waitFor()
+  await currentFrame(true)
+  await send('week landscape')
+  await currentFrame(false)
+  assert.notEqual(photoReading.photoRevision, firstRevision)
+  await id('back').tap()
+  await currentFrame(false)
+  await send('week no_photo')
+  await photos.locator('img.photo').waitFor({ state: 'detached' })
+  assert.equal(photoReading.photoRevision, undefined)
+  assert.ok(!requests.some((url) => url.includes('/local/')))
+  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 4)
+  await photoShows('group-photos', 'Playing', initialFilter)
   await photos.tap()
   await photoShows('detail-frame', 'Playing', initialFilter)
   await send('week photo_rename')
@@ -879,7 +908,10 @@ async function checkWeek(display) {
   await checkDoorTime(display)
   await id('back').tap()
 
-  await id('group-locks').tap()
+  const locks = id('group-locks')
+  assert.match(await locks.innerText(), /1 jammed/i)
+  assert.doesNotMatch(await locks.innerText(), /all ok/i)
+  await locks.tap()
   await status('lock_1', 'locked')
   await status('lock_2', 'unlocked')
   await status('lock_3', 'jammed')
@@ -902,7 +934,7 @@ async function checkWeek(display) {
   await id('entry-zone_1').getByText('66° → 70°', { exact: true }).waitFor()
   await id('arrange').tap()
   await climate.tap()
-  await id('group-notifications').tap()
+  await id('group-garage').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.match(await climate.locator('.head').innerText(), /2 more/)
@@ -1162,7 +1194,12 @@ async function checkWeek(display) {
   assert.equal(report.commands, 0)
   assert.equal(report.scopes, 1)
   assert.deepEqual(faults, [])
-  assert.ok(requests.every(url => url.startsWith(origin + '/')))
+  // Chromium also reports local object URL loads as requests. Only a JPEG
+  // created by this same-origin renderer may use one, never an HTTP redirect.
+  const blobs = requests.filter(url => url.startsWith('blob:'))
+  assert.ok(blobs.length <= 4)
+  assert.ok(blobs.every(url => url.startsWith('blob:' + origin + '/') && /^[-a-f0-9]{36}$/.test(url.split('/').pop())))
+  assert.ok(requests.every(url => url.startsWith(origin + '/') || blobs.includes(url)))
 }
 
 

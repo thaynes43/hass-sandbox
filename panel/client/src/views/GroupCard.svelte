@@ -182,9 +182,10 @@
     <TimerGlance card={timers} now={$now} />
   {:else if counts.length}
     <span class="counts">
-      {#each counts as count (count.status)}
-        <span class={count.flag}>{count.text}</span>
-      {/each}
+      <span class={counts[0].flag}>{counts[0].text}</span>
+      {#if counts.length > 1}
+        <span>+{counts.slice(1).reduce((sum, item) => sum + item.count, 0)}</span>
+      {/if}
     </span>
   {:else if frame?.photoRevision}
     {@const reading = describe(frame, $now)}

@@ -21,7 +21,7 @@
     const controller = new globalThis.AbortController()
     const signal = controller.signal
     let owned = ''
-    fetch('./frame/' + revision, {
+    fetch('./assets/frame/' + revision, {
       signal, mode: 'same-origin', redirect: 'error',
       cache: 'no-store', headers: { 'X-Panel-Frame': '1' },
     }).then(async (response) => {
