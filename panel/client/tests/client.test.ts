@@ -205,6 +205,16 @@ test('room scenes show activation history and preserve unknown versus unavailabl
   assert.equal(scene(null, true).tone, 'na')
 })
 
+test('a scene outside the scenes group keeps its generic reading', () => {
+  const read = (state: string | null) => {
+    const item = parseEntry('item_001', raw({ kind: 'scene', group: 'sensors', state, unknown: true }), ROOM)
+    assert.ok(item)
+    return describe(item, NOW)
+  }
+  assert.deepEqual(read('on'), { title: 'Test item', value: 'On', detail: '', tone: 'on' })
+  assert.equal(read(null).value, 'Unavailable')
+})
+
 test('readings use the entry state and attributes and nothing else', () => {
   const read = (patch: Partial<Entry>) => describe(entry(patch), NOW)
   assert.deepEqual(read({ attributes: { brightness: 128 } }), { title: 'Test item', value: 'On', detail: '50%', tone: 'on' })

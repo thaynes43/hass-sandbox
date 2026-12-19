@@ -237,7 +237,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
-  if (state === null && raw.unknown === true && (kind === 'media_player' || kind === 'scene' || ['climate', 'garage', 'locks'].includes(group))) {
+  if (state === null && raw.unknown === true && (kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
     return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
@@ -649,9 +649,10 @@ export function describe(entry: Entry, now: number): Reading {
       note: true,
     }
   }
+  if (kind === 'scene' && entry.group === 'scenes') {
+    return { title: label, value: state, detail: 'Last activated', tone: 'idle' }
+  }
   switch (kind) {
-    case 'scene':
-      return { title: label, value: state, detail: 'Last activated', tone: 'idle' }
     case 'light':
       return { title: label, value: plain, detail: state === 'on' ? (percent(a.brightness, 100 / 255) ?? '') : '', tone }
     case 'fan':
