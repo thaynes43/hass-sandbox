@@ -12,7 +12,8 @@ schedule sensor a scheduleGlance of one or two rows when it has a readable summa
 (OP1043 H11; see schedule_glance), notification
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
-binding of the wall photo frame publisher may carry photoFilter, its displayed filter name.
+binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
+and photoRevision, an opaque name for its current frame (OP1310; see photo_reference).
 The Home board binding of the Vestaboard configuration publisher may carry boardFrame,
 its current frame as 132 cells (OP1043 H12; see board_frame).
 Home garage covers with a valid reported state may carry attributes.last_changed, the UTC
@@ -36,6 +37,7 @@ from panel_gateway.board_frame import valid_frame
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
 from panel_gateway.movie_rows import MovieListing
+from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     Attributes,
@@ -282,6 +284,10 @@ class ConnectedFeature(FeatureSpec):
             name = photo_filter((attributes or {}).get(self.entity, {}).get(_PHOTO_FILTER_KEY))
             if name is not None:
                 result["photoFilter"] = name
+            # OP1310: an opaque name for the current frame. The path itself stays on the server.
+            path = photo_reference((attributes or {}).get(self.entity, {}).get(PHOTO_URL_KEY))
+            if path is not None:
+                result["photoRevision"] = photo_revision(path)
         if self.entity == _BOARD_PUBLISHER and self.group == "board" and state == "ok":
             frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
             if valid_frame(frame):
@@ -448,7 +454,7 @@ def load_policy(data: object) -> Policy:
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
-                feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY})
+                feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY, PHOTO_URL_KEY})
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY})
             if feature.key in features:

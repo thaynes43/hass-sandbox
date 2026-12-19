@@ -72,7 +72,7 @@ def test_revision_is_opaque_lower_hex_and_changes_with_the_frame() -> None:
 
 def _home(state: str | None, url: object) -> dict[str, Any]:
     attrs = {"displaying_filter_name": "Beach Days", "image_url": url, "current_gen": "7", "cache_bust": 3}
-    clean = {k: v for k, v in attrs.items() if (v := upstream_value(k, v)) is not None}
+    clean = {k: c for k, r in attrs.items() if (c := upstream_value(k, r)) is not None}
     states = {FRAME: state, OTHER_FRAME: "playing"} if state else {OTHER_FRAME: "playing"}
     return project_view(_policy(), "home", states, {FRAME: clean, OTHER_FRAME: clean})
 
@@ -200,7 +200,7 @@ def _reason(frame: PhotoFrame, revision: str) -> str:
         except FrameError as err:
             return err.reason
         return "ok"
-    return run(go())
+    return str(run(go()))
 
 
 @pytest.mark.parametrize("mutate", ["unavailable", "not_ready", "idle", "missing", "malformed"])
@@ -311,7 +311,7 @@ def test_repeated_misses_are_clamped() -> None:
 
 
 def test_upstream_fetches_are_rate_limited_across_generations() -> None:
-    frame, gw, reader, clock = _frame()
+    frame, gw, reader, _ = _frame()
     results = []
     for gen in range(20):
         path = f"/local/photo-frame/live/{gen}/photo_0001.jpg"
@@ -322,8 +322,8 @@ def test_upstream_fetches_are_rate_limited_across_generations() -> None:
 
 
 def test_only_the_bound_home_publisher_is_eligible() -> None:
-    from tests.test_connected import binding
     from panel_gateway.connected import load_policy
+    from tests.test_connected import binding
     gw = _Gateway()
     gw.config.policy = load_policy(binding())  # no photo publisher bound
     frame = PhotoFrame(gw, _Reader(_jpeg()), clock=_Clock())  # type: ignore[arg-type]

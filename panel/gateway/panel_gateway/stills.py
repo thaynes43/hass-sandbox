@@ -7,8 +7,8 @@ pixel count are checked from the header before any pixel is decoded, and anythin
 does not decode cleanly raises ``ValueError`` with a fixed message that carries none of
 the input.
 
-The library is synchronous and isolated: it is not imported by the gateway runtime, and
-Pillow is a dev-only dependency until a coordinator wires it in. A caller on an event
+The library is synchronous. The connected runtime imports it only for the photo frame still (OP1310), and
+Pillow is a runtime dependency for that. A caller on an event
 loop should run :meth:`StillCache.get` in a worker thread; the cache is thread-safe.
 
 Encoding is a fixed ladder of at most four encodes, never an open-ended search: one at
