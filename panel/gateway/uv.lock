@@ -254,6 +254,7 @@ version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "pillow" },
     { name = "websockets" },
 ]
 
@@ -261,7 +262,6 @@ dependencies = [
 dev = [
     { name = "httpx2" },
     { name = "mypy" },
-    { name = "pillow" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -269,6 +269,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi" },
+    { name = "pillow", specifier = ">=13.0.0" },
     { name = "websockets", specifier = ">=15" },
 ]
 
@@ -276,7 +277,6 @@ requires-dist = [
 dev = [
     { name = "httpx2" },
     { name = "mypy" },
-    { name = "pillow", specifier = ">=13.0.0" },
     { name = "pytest" },
     { name = "ruff" },
 ]

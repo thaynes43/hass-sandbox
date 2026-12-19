@@ -18,7 +18,15 @@ from websockets.http11 import Request as WsRequest
 from websockets.http11 import Response as WsResponse
 
 from panel.runtime.serve import create_app
-from panel.runtime.tests.test_serve import DISPLAY_TOKEN, ENTITY, HA_TOKEN, ORIGIN, SOCKET, VIEWS, config  # noqa: F401
+from panel.runtime.tests.test_serve import (  # noqa: F401
+    DISPLAY_TOKEN,
+    ENTITY,
+    HA_TOKEN,
+    ORIGIN,
+    SOCKET,
+    VIEWS,
+    config,
+)
 
 FRAME = "sensor.wall_display_photo_frame_status"
 FIRST = "/local/photo-frame/live/7/photo_0002.jpg"

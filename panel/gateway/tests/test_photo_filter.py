@@ -157,7 +157,10 @@ def test_missing_or_unsafe_filter_fails_closed(raw: dict[str, object]) -> None:
 
 def test_only_the_publisher_binding_retains_the_raw_key() -> None:
     policy = _policy(_item("frame_status", "input_select.synthetic_photo_album", "photos", label="Album"))
-    assert policy.entity_attributes[FRAME] == {KEY}
+    # OP1310: the server-only image reference is retained beside it, for this binding only.
+    assert policy.entity_attributes[FRAME] == {KEY, "image_url"}
+    assert "image_url" not in policy.entity_attributes[OTHER_FRAME]
+    assert "image_url" not in policy.entity_attributes[TEMP]
     assert KEY not in policy.entity_attributes[OTHER_FRAME]
     assert KEY not in policy.entity_attributes["input_select.synthetic_photo_album"]
     assert KEY not in policy.entity_attributes[TEMP]
