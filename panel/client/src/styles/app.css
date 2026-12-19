@@ -1651,9 +1651,3 @@ main.theming > :not(.theme) {
 .group[data-slot='home.timers'] .time { font-size: min(1.75vw, 3.2vh); }
 .group[data-slot='home.timers'] [data-rows='1'] .time { font-size: min(3.2vw, 6vh); }
 .group[data-slot='home.timers'] .name { font-size: var(--text); }
-
-/* A partial line fades into the card until the final item is fully in view. */
-.lunch-scroll[data-overflow]:not([data-end]) {
-  -webkit-mask-image: linear-gradient(currentColor calc(100% - 1.45em), transparent);
-  mask-image: linear-gradient(currentColor calc(100% - 1.45em), transparent);
-}
