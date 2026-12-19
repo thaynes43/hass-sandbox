@@ -1,0 +1,84 @@
+/*
+ * Kitchen Home (OP1309): four equal columns on the content area, in the order
+ * of the household's own dashboard. Imported after app.css. Every rule here is
+ * keyed to a place, never to a group, so a swapped card takes the size and the
+ * fit of the place it lands in.
+ *
+ * The grid has eight half-columns and 48 row steps. A column is two
+ * half-columns, so Locks and Cameras can share one row. A place that spans k
+ * steps is k/48 of the height less one gap, whatever the screen size.
+ *
+ *   column 1      column 2           column 3      column 4
+ *   0 lead   20   3 compact     6    7        12   10 portrait 35
+ *   1        14   4 | 5 halves  6    8        22   11          13
+ *   2        14   6 snug        8    9        14
+ *                 timers       10
+ *                 lunch        10
+ *                 schedule      8
+ */
+.home {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(48, minmax(0, 1fr));
+  gap: min(12px, var(--gap));
+}
+
+/* The lanes keep the reading order. Their places sit on the Home grid itself. */
+.home > .wide,
+.home > .keep,
+.home > .free {
+  display: contents;
+}
+
+.home > .pane,
+.home > .detail {
+  grid-row: 1 / -1;
+}
+
+.home .place[data-place='0'] { grid-area: 1 / 1 / span 20 / span 2; }
+.home .place[data-place='1'] { grid-area: 21 / 1 / span 14 / span 2; }
+.home .place[data-place='2'] { grid-area: 35 / 1 / span 14 / span 2; }
+
+.home .place[data-place='3'] { grid-area: 1 / 3 / span 6 / span 2; }
+.home .place[data-place='4'] { grid-area: 7 / 3 / span 6 / span 1; }
+.home .place[data-place='5'] { grid-area: 7 / 4 / span 6 / span 1; }
+.home .place[data-place='6'] { grid-area: 13 / 3 / span 8 / span 2; }
+.home .place[data-keep='timers'] { grid-area: 21 / 3 / span 10 / span 2; }
+.home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 10 / span 2; }
+.home .place[data-keep='schedule'] { grid-area: 41 / 3 / span 8 / span 2; }
+
+.home .place[data-place='7'] { grid-area: 1 / 5 / span 12 / span 2; }
+.home .place[data-place='8'] { grid-area: 13 / 5 / span 22 / span 2; }
+.home .place[data-place='9'] { grid-area: 35 / 5 / span 14 / span 2; }
+
+.home .place[data-place='10'] { grid-area: 1 / 7 / span 35 / span 2; }
+.home .place[data-place='11'] { grid-area: 36 / 7 / span 13 / span 2; }
+
+/* Noctis type: Roboto regular for readings, medium for headings and values. */
+.home .place > .group .title,
+.home .place > .group .val {
+  font-weight: 500;
+}
+
+/* Short places: a tighter box, so a heading and its rows still fit after a swap. */
+.home .place[data-fit='snug'] > .group,
+.home .place[data-fit='compact'] > .group,
+.home .place[data-fit='half'] > .group {
+  --pad: clamp(6px, 1vh, 11px);
+  --badge: clamp(22px, 2.8vh, 30px);
+  padding-block: var(--pad);
+}
+
+.home .place[data-fit='snug'] > .group > .head,
+.home .place[data-fit='compact'] > .group > .head,
+.home .place[data-fit='half'] > .group > .head {
+  margin-bottom: 2px;
+}
+
+/* Half a column is narrow: less side padding and a closer heading. */
+.home .place[data-fit='half'] > .group {
+  padding-inline: clamp(9px, 0.7vw, 14px);
+}
+
+.home .place[data-fit='half'] > .group > .head {
+  gap: 7px;
+}

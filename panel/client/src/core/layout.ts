@@ -11,6 +11,18 @@ export interface SlotDefinition {
   label: string
 }
 
+/**
+ * How much room a place gives the card in it. The fit belongs to the place,
+ * never to the group: a swapped card takes the fit of the place it lands in.
+ */
+export type PlaceFit = 'lead' | 'regular' | 'snug' | 'compact' | 'half' | 'portrait'
+
+export interface PlaceDefinition {
+  /** Home column, 1 to 4, left to right. */
+  column: 1 | 2 | 3 | 4
+  fit: PlaceFit
+}
+
 export interface LayoutDefinition {
   id: string
   version: number
@@ -18,30 +30,61 @@ export interface LayoutDefinition {
   slots: readonly SlotDefinition[]
   /** Groups that always keep their place and are never part of the order. */
   fixed: readonly SlotDefinition[]
+  /** Movable places by index, in reading order: down each column, columns left to right. */
+  places: readonly PlaceDefinition[]
+  /** The column and fit shared by the fixed groups, which follow the movable places of that column. */
+  keep: PlaceDefinition
 }
 
+/**
+ * Four equal columns. The first holds the weather lead, music and notifications.
+ * The second holds the compact garage row, locks and cameras side by side, climate,
+ * then the fixed timers, lunch and schedule. The third holds the board, the calendar
+ * and movies. The fourth holds the portrait photo above health.
+ */
 export const EVERYDAY_LAYOUT: LayoutDefinition = {
   id: 'everyday',
-  version: 3,
+  version: 4,
   slots: [
     { id: 'weather', label: 'Weather' },
-    { id: 'calendar', label: 'Calendar' },
+    { id: 'music', label: 'Music' },
     { id: 'notifications', label: 'Notifications' },
-    { id: 'cameras', label: 'Cameras' },
     { id: 'garage', label: 'Garage' },
     { id: 'locks', label: 'Locks' },
-    { id: 'music', label: 'Music' },
-    { id: 'movies', label: 'Movies' },
+    { id: 'cameras', label: 'Cameras' },
     { id: 'climate', label: 'Climate' },
+    { id: 'board', label: 'Board' },
+    { id: 'calendar', label: 'Calendar' },
+    { id: 'movies', label: 'Movies' },
     { id: 'photos', label: 'Photos' },
     { id: 'health', label: 'Health' },
-    { id: 'board', label: 'Board' },
   ],
   fixed: [
     { id: 'timers', label: 'Timers' },
     { id: 'lunch', label: 'Lunch' },
     { id: 'schedule', label: 'Schedule' },
   ],
+  places: [
+    { column: 1, fit: 'lead' },
+    { column: 1, fit: 'regular' },
+    { column: 1, fit: 'regular' },
+    { column: 2, fit: 'compact' },
+    { column: 2, fit: 'half' },
+    { column: 2, fit: 'half' },
+    { column: 2, fit: 'snug' },
+    { column: 3, fit: 'regular' },
+    { column: 3, fit: 'regular' },
+    { column: 3, fit: 'regular' },
+    { column: 4, fit: 'portrait' },
+    { column: 4, fit: 'regular' },
+  ],
+  keep: { column: 2, fit: 'snug' },
+}
+
+/** Movable places that come before the fixed groups in reading order: the first two columns. */
+export function leadingPlaces(layout: LayoutDefinition): number {
+  const next = layout.places.findIndex((place) => place.column > layout.keep.column)
+  return next < 0 ? layout.places.length : next
 }
 
 export interface StorageLike {
