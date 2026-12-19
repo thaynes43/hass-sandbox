@@ -453,6 +453,10 @@ def _feature(view_id: str, item: object) -> ConnectedFeature:
         or len(set(attributes)) != len(attributes)
     ):
         raise PolicyError("item_attributes")
+    # Some integrations publish the bare object name as the friendly name.
+    # Match the compiler's fallback for these room rows. Keep custom labels verbatim.
+    if view_id != "home" and "_" in label and label == entity.partition(".")[2]:
+        label = label.replace("_", " ").title()
     return ConnectedFeature(
         key=feature_id,
         entities=frozenset({entity}),
