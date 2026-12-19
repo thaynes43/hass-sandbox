@@ -8,7 +8,10 @@
   let visible = $state(!document.hidden)
   let url = $state<string | null>(null)
   let owned = ''
+  let expiry: ReturnType<typeof setTimeout> | undefined
   function show(next: string | null) {
+    clearTimeout(expiry)
+    expiry = undefined
     if (owned) URL.revokeObjectURL(owned)
     owned = next ?? ''
     url = next
@@ -51,7 +54,9 @@
       }
       clearTimeout(limit)
     }
-    // Bound how long a stalled rotation may leave its predecessor visible.
+    // A new revision cancels its predecessor's request, never the original
+    // grace period for the last good image.
+    if (owned) expiry ??= setTimeout(() => show(''), 18_000)
     const limit = setTimeout(() => { controller.abort(); show('') }, 18_000)
     void load()
     return () => {

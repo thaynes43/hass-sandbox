@@ -100,6 +100,7 @@
 
   interface Contact { clientX: number; clientY: number; identifier: number }
   interface Gesture {
+    target: unknown
     touches: ArrayLike<Contact>
     changedTouches: ArrayLike<Contact>
     cancelable: boolean
@@ -132,7 +133,7 @@
     if (!step) {
       if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
         event.preventDefault()
-        open(null, face)
+        tap(event)
       }
       return
     }
