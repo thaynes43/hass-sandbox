@@ -1,0 +1,23 @@
+{
+  "purpose": "Rollback copy of the Bliss (tropical) Get Jolly Hue scenes, read live 2026-12-19 ~17:25 ET before the traditional Christmas recolor (OP946). Restore with ha_config_set_scene using these entity maps.",
+  "scene.hue_calla_christmas": {"id": "1757282164689-christmas", "config_hash_before": "7845dda305a204ce", "entities": {
+    "light.front_yard_left_hue_calla_01": {"state": "on", "brightness": 217, "hs_color": [320, 75]},
+    "light.front_yard_left_hue_calla_02": {"state": "on", "brightness": 217, "hs_color": [178, 85]},
+    "light.front_yard_left_hue_calla_03": {"state": "on", "brightness": 217, "hs_color": [40, 15]},
+    "light.front_yard_left_hue_calla_04": {"state": "on", "brightness": 217, "hs_color": [320, 75]},
+    "light.front_yard_right_hue_calla_01": {"state": "on", "brightness": 217, "hs_color": [320, 75]},
+    "light.front_yard_right_hue_calla_02": {"state": "on", "brightness": 217, "hs_color": [178, 85]},
+    "light.front_yard_right_hue_calla_03": {"state": "on", "brightness": 217, "hs_color": [40, 15]},
+    "light.front_yard_right_hue_calla_04": {"state": "on", "brightness": 217, "hs_color": [320, 75]}}},
+  "scene.hue_lily_christmas": {"id": "1757282610293-christmas", "config_hash_before": "76e163dabdbce005", "entities": {
+    "light.front_yard_left_hue_lily_01": {"state": "on", "brightness": 230, "hs_color": [320, 75]},
+    "light.front_yard_left_hue_lily_02": {"state": "on", "brightness": 230, "hs_color": [275, 45]},
+    "light.front_yard_left_hue_lily_03": {"state": "on", "brightness": 230, "hs_color": [178, 85]},
+    "light.front_yard_right_hue_lily_01": {"state": "on", "brightness": 230, "hs_color": [178, 85]},
+    "light.front_yard_right_hue_lily_02": {"state": "on", "brightness": 230, "hs_color": [275, 45]},
+    "light.front_yard_right_hue_lily_03": {"state": "on", "brightness": 230, "hs_color": [320, 75]}}},
+  "scene.front_porch_recessed_lights_christmas": {"id": "1757282880385-christmas", "config_hash_before": "538fa23e675ac130", "entities": {
+    "light.outdoor_front_porch_hue_recessed_01": {"state": "on", "brightness": 166, "hs_color": [320, 75]},
+    "light.outdoor_front_porch_hue_recessed_02": {"state": "on", "brightness": 255, "hs_color": [40, 15]},
+    "light.outdoor_front_porch_hue_recessed_03": {"state": "on", "brightness": 166, "hs_color": [320, 75]}}}
+}

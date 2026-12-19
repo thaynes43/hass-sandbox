@@ -45,19 +45,26 @@ minute (this happened on 2026-11-22). It makes two passes, 10 s apart.
 | `light.front_yard_oak` | Front_Yard_Oak | New 2026, TWS250SPP2 |
 | `light.front_yard_cherry_blossom` | Front_Yard_Cherry_Blossom | New 2026, TWS250SPP2 |
 
-Tom picked the Twinkly **Bliss** movie for the outdoor Twinkly lights on November 22, 2026. The three
-`scene.*_christmas` scenes were recolored live to match Bliss: pink/magenta, teal/aqua, lavender and soft
-white. Two earlier palettes that day were replaced. Last year's gold/orange/warm-white read as fall, and
-red/green/gold didn't match Bliss.
+**Current palette: traditional Christmas (December 19, 2026).** Tom set the seven outdoor Twinkly lights
+to the **Glow** movie (classic multicolor strings and white deer) and asked for the Hue lights to match with
+traditional Christmas colors, replacing the tropical Bliss look. The three `scene.*_christmas` scenes were
+recolored live to red HS 0/100, green HS 120/100 and warm white HS 38/30. Brightness was not changed.
 
 | Scene | Lights | Brightness |
 | --- | --- | --- |
-| `scene.hue_calla_christmas` (walkway) | each side 01→04: pink HS 320/75, teal 178/85, soft white 40/15, pink | 217 (85%) |
-| `scene.hue_lily_christmas` (house uplights) | left 01→03: pink, lavender HS 275/45, teal · right 01→03: teal, lavender, pink | 230 (90%) |
-| `scene.front_porch_recessed_lights_christmas` | pink, soft white, pink: brightest and lightest in the middle (Tom) | 166 / 255 / 166 |
+| `scene.hue_calla_christmas` (walkway) | each side 01→04: red, green, warm white, red | 217 (85%) |
+| `scene.hue_lily_christmas` (house uplights) | left 01→03: red, warm white, green · right 01→03: green, warm white, red (mirrored) | 230 (90%) |
+| `scene.front_porch_recessed_lights_christmas` | red, warm white, red: brightest and lightest in the middle (Tom) | 166 / 255 / 166 |
 
-The lamp post is warm white (2700 K, 75%) for Get Jolly. Tom said the fall amber read as orange. Fall and
-Christmas Colors still use the amber. If Tom changes the Twinkly movie, re-match these scenes.
+Get Jolly is still the only seasonal sunset owner and its automation was not edited; it applies these
+scenes. The lamp post stays warm white (2700 K, 75%), only when its photocell has it on. Tom said the fall
+amber read as orange. Fall and Christmas Colors still use the amber. If Tom changes the Twinkly movie,
+re-match these scenes.
+
+Earlier palettes: on November 22, 2026, last year's gold/orange/warm-white read as fall, and
+red/green/gold didn't match the Bliss movie Tom chose then. The Hue scenes were then set to Bliss
+pink/teal/lavender/soft white. That Bliss configuration is saved for rollback in
+`.agents/plans/seasonal-lighting-2026-evidence/bliss-scenes-before-2026-12-19.json`.
 
 Changes from last year's Get Jolly:
 - It no longer turns the front-door lanterns on. They stay visitor-only, and the
