@@ -170,6 +170,31 @@ def test_room_labels_only_expand_matching_object_names(name: str, label: str, ex
     assert not policy.actions and not policy.allowed_calls
 
 
+@pytest.mark.parametrize(("state", "expected", "unknown"), [
+    ("2026-12-31T04:10:21.123456+00:00", "Dec 30, 2026 · 11:10 PM", False),
+    ("2026-07-22T04:00:00Z", "Jul 22, 2026 · 12:00 AM", False),
+    ("2026-03-08T07:00:00Z", "Mar 8, 2026 · 3:00 AM", False),
+    ("2026-11-01T01:15:00-04:00", "Nov 1, 2026 · 1:15 AM", False),
+    ("unknown", None, True),
+    ("unavailable", None, False),
+    (None, None, False),
+    ("<bad>", None, True),
+    ("2026-02-30T00:00:00Z", None, True),
+    ("2026-02-03T01:02:00", None, True),
+    ("2026-02-03T01:02:00+00:60", None, True),
+])
+def test_room_scene_activation_times(state: str | None, expected: str | None, unknown: bool) -> None:
+    data = binding()
+    key = "scene.synthetic_shade"
+    data["views"]["rooms/shed"] = [_item("item_010", key, "scenes", label="Close shade")]
+    policy = load_policy(data)
+    row = project_view(policy, "rooms/shed", {key: state} if state is not None else {}, {})["item_010"]
+    assert row["state"] == expected
+    assert (row.get("unknown") is True) == unknown
+    assert row["label"] == "Close shade" and not row["attributes"]
+    assert not policy.actions and not policy.allowed_calls
+
+
 def test_home_preserves_a_publisher_label_that_matches_its_object_name() -> None:
     data = binding()
     data["views"]["home"][0]["label"] = "synthetic_temp"

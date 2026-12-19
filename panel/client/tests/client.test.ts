@@ -190,6 +190,21 @@ test('a missing, unavailable or unknown state is never shown as off, closed or c
   }
 })
 
+test('room scenes show activation history and preserve unknown versus unavailable', () => {
+  const scene = (state: string | null, unknown = false) => {
+    const item = parseEntry('item_001', raw({ kind: 'scene', group: 'scenes', state, unknown }), ROOM)
+    assert.ok(item)
+    return describe(item, NOW)
+  }
+  assert.deepEqual(scene('Dec 30, 2026 · 11:10 PM'), {
+    title: 'Test item', value: 'Dec 30, 2026 · 11:10 PM', detail: 'Last activated', tone: 'idle',
+  })
+  assert.equal(scene(null, true).value, 'Unknown')
+  assert.equal(scene(null).value, 'Unavailable')
+  assert.equal(scene(null).detail, '')
+  assert.equal(scene(null, true).tone, 'na')
+})
+
 test('readings use the entry state and attributes and nothing else', () => {
   const read = (patch: Partial<Entry>) => describe(entry(patch), NOW)
   assert.deepEqual(read({ attributes: { brightness: 128 } }), { title: 'Test item', value: 'On', detail: '50%', tone: 'on' })
