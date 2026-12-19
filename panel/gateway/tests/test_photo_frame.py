@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import random
 import re
 from typing import Any
 
@@ -172,12 +173,28 @@ def test_current_read_is_bounded_portrait_and_stripped() -> None:
 
     data = run(go())
     assert reader.calls == [PATH]
-    assert 0 < len(data) <= 100_000 and data.startswith(b"\xff\xd8\xff")
+    assert 0 < len(data) <= 24_000 and data.startswith(b"\xff\xd8\xff")
     im = Image.open(io.BytesIO(data))
     assert im.width <= 600 and im.height <= 800 and im.height > im.width  # orientation applied
     assert not im.getexif() and "comment" not in im.info and "icc_profile" not in im.info and "exif" not in im.info
     assert b"SyntheticCam" not in data and b"synthetic-comment" not in data
-    assert FRAME_LIMITS.max_width == 600 and FRAME_LIMITS.max_height == 800 and FRAME_LIMITS.max_output_bytes == 100_000
+    assert FRAME_LIMITS.max_width == 600 and FRAME_LIMITS.max_height == 800 and FRAME_LIMITS.max_output_bytes == 24_000
+
+
+def test_detailed_frame_fits_the_cold_load_budget() -> None:
+    pixels = random.Random(42).randbytes(600 * 800 * 3)
+    buf = io.BytesIO()
+    Image.frombytes("RGB", (600, 800), pixels).save(buf, "JPEG", quality=90)
+    assert buf.tell() > 24_000
+    frame, _, _, _ = _frame(buf.getvalue())
+
+    async def go() -> bytes:
+        try:
+            return await frame.get(photo_revision(PATH))
+        finally:
+            frame.close()
+
+    assert 0 < len(run(go())) <= 24_000
 
 
 def test_repeat_reads_use_the_one_cached_current_frame() -> None:
@@ -192,6 +209,84 @@ def test_repeat_reads_use_the_one_cached_current_frame() -> None:
 
     out = run(go())
     assert len(set(out)) == 1 and reader.calls == [PATH]
+
+
+def test_returning_to_a_pending_revision_shares_its_fetch() -> None:
+    frame, gw, reader, _ = _frame()
+
+    async def go() -> None:
+        started = {path: asyncio.Event() for path in (PATH, NEXT)}
+        release = {path: asyncio.Event() for path in (PATH, NEXT)}
+        return_requested = asyncio.Event()
+
+        async def hold_read() -> None:
+            path = reader.calls[-1]
+            started[path].set()
+            await release[path].wait()
+
+        async def read(path: str) -> bytes | str:
+            try:
+                return await frame.get(photo_revision(path))
+            except FrameError as err:
+                return err.reason
+
+        async def read_returning_frame() -> bytes | str:
+            return_requested.set()
+            return await read(PATH)
+
+        reader.hook = hold_read
+        try:
+            async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+                first = group.create_task(read(PATH))
+                await started[PATH].wait()
+                gw.upstream.publish(NEXT)
+                second = group.create_task(read(NEXT))
+                await started[NEXT].wait()
+                gw.upstream.publish(PATH)
+                returning = group.create_task(read_returning_frame())
+                await return_requested.wait()
+                release[PATH].set()
+                release[NEXT].set()
+            assert isinstance(first.result(), bytes) and first.result() == returning.result()
+            assert second.result() == "not_found"
+            assert reader.calls == [PATH, NEXT]
+        finally:
+            frame.close()
+
+    run(go())
+
+
+def test_pending_read_capacity_is_bounded_even_after_rate_budget_refills() -> None:
+    frame, gw, reader, clock = _frame()
+
+    async def go() -> None:
+        started: asyncio.Queue[str] = asyncio.Queue()
+        release = asyncio.Event()
+        tasks: list[asyncio.Task[bytes]] = []
+
+        async def hold_read() -> None:
+            started.put_nowait(reader.calls[-1])
+            await release.wait()
+
+        reader.hook = hold_read
+        try:
+            async with asyncio.timeout(2):
+                for gen in range(3):
+                    path = f"/local/photo-frame/live/{gen}/photo_0001.jpg"
+                    gw.upstream.publish(path)
+                    tasks.append(asyncio.create_task(frame.get(photo_revision(path))))
+                    assert await started.get() == path
+                clock.t += 20
+                gw.upstream.publish(NEXT)
+                with pytest.raises(FrameError, match="throttled"):
+                    await frame.get(photo_revision(NEXT))
+                assert len(reader.calls) == 3
+        finally:
+            frame.close()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+        assert all(isinstance(result, asyncio.CancelledError) for result in results)
+
+    run(go())
 
 
 def _reason(frame: PhotoFrame, revision: str) -> str:
@@ -289,13 +384,21 @@ def test_loss_during_fetch_is_dropped(loss: str) -> None:
 @pytest.mark.parametrize("data", [
     b"", b"not a jpeg", b"\xff\xd8\xff" + b"\x00" * 64, ValueError("boom /local/secret"),
 ])
-def test_malformed_or_failed_source_is_unavailable_and_not_refetched(data: bytes | Exception) -> None:
-    frame, _, reader, _ = _frame(data)
+def test_failed_source_can_recover_after_cooldown(data: bytes | Exception) -> None:
+    frame, gw, reader, clock = _frame(data)
+    gw.upstream.publish(PATH, state="paused")
     rev = photo_revision(PATH)
-    assert _reason(frame, rev) == "unavailable"
-    assert _reason(frame, rev) == "unavailable"
-    assert len(reader.calls) == 1  # the failed revision is remembered; no retry storm
-    frame.close()
+    try:
+        assert _reason(frame, rev) == "unavailable"
+        reader.data = _jpeg()
+        clock.t += 4.9
+        assert _reason(frame, rev) == "unavailable"
+        assert reader.calls == [PATH]
+        clock.t = 5.0
+        assert _reason(frame, rev) == "ok"
+        assert reader.calls == [PATH, PATH]
+    finally:
+        frame.close()
 
 
 def test_oversize_source_is_refused() -> None:

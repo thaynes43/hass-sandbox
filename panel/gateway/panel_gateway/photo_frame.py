@@ -2,7 +2,7 @@
 
 Read-only. :class:`PhotoFrame` serves exactly one image: the frame the bound
 PhotoFrameViewerApp publisher reports *now*, as a bounded portrait JPEG (at most
-600x800 and 100000 bytes, upright, every metadata block dropped). It uses the
+600x800 and 24000 bytes, upright, every metadata block dropped). It uses the
 gateway's existing upstream cache, so it adds no HA subscription: the publisher is
 eligible as a still source only while an admitted display has Home open.
 
@@ -14,8 +14,9 @@ the fetch and render. The upstream read is one unauthenticated GET of the saniti
 token, no cookies, no redirect (only 200), JPEG only, bounded size and time.
 
 Only the current frame is cached (one entry); a newer frame replaces it and an
-older one is never returned. Concurrent reads share one fetch. A failed revision is
-remembered so it is not fetched again. Fetches and refusals (wrong, stale, denied)
+older one is never returned. Concurrent reads of a revision share a fetch, with at
+most three fetches in flight. Failed revisions can be fetched again after a
+five-second cooldown. Fetches and refusals (wrong, stale, denied)
 draw on separate token buckets so refusals cannot delay a valid current read.
 Errors carry a fixed reason only and nothing here logs a path, URL or upstream error text.
 """
@@ -25,6 +26,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import TYPE_CHECKING, Final, Protocol
 
 from panel_gateway.camera_reader import MAX_CAMERA_BYTES, CameraReader, CameraReadError
@@ -47,7 +49,16 @@ if TYPE_CHECKING:
     from panel_gateway.gateway import Gateway
 
 _JPEG: Final = b"\xff\xd8\xff"
-FRAME_LIMITS: Final = StillLimits(max_input_bytes=MAX_CAMERA_BYTES, max_width=600, max_height=800, max_output_bytes=100_000)
+_MAX_INFLIGHT: Final = 3
+_FAILURE_COOLDOWN: Final = 5.0
+FRAME_LIMITS: Final = StillLimits(
+    max_input_bytes=MAX_CAMERA_BYTES,
+    max_width=600,
+    max_height=800,
+    max_output_bytes=24_000,
+    quality=77,
+    fallback_quality=68,
+)
 REASONS: Final = frozenset({"not_found", "unavailable", "throttled"})
 
 
@@ -136,13 +147,13 @@ class PhotoFrame:
             for key in (home.features if home is not None else ())
         )
         self._entity: str | None = _PHOTO_PUBLISHER if bound else None
-        clock = clock or MonotonicClock()
-        self._fetches = _Bucket(clock, burst=3, per_second=0.2)
-        self._misses = _Bucket(clock, burst=20, per_second=0.5)
+        self._clock = clock or MonotonicClock()
+        self._fetches = _Bucket(self._clock, burst=3, per_second=0.2)
+        self._misses = _Bucket(self._clock, burst=20, per_second=0.5)
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="photo-frame")
         self._cached: tuple[str, bytes] | None = None
-        self._failed: str | None = None
-        self._inflight: tuple[str, asyncio.Future[bytes]] | None = None
+        self._failed_until: dict[str, float] = {}
+        self._inflight: dict[str, asyncio.Task[bytes]] = {}
         self._closed = False
 
     def permits(self, profile_id: str) -> bool:
@@ -180,15 +191,17 @@ class PhotoFrame:
             if self._cached[0] == revision:
                 return self._cached[1]
             self._cached = None  # obsolete: never returned again
-        if self._failed == revision:
-            raise FrameError("unavailable")
-        if self._inflight is not None and self._inflight[0] == revision:
-            task = self._inflight[1]
-        else:
-            if not self._fetches.take():
+        if (retry_at := self._failed_until.get(revision)) is not None:
+            if self._clock.now() < retry_at:
+                raise FrameError("unavailable")
+            del self._failed_until[revision]
+        task = self._inflight.get(revision)
+        if task is None:
+            if len(self._inflight) >= _MAX_INFLIGHT or not self._fetches.take():
                 raise FrameError("throttled")
-            task = asyncio.ensure_future(self._load(revision, path))
-            self._inflight = (revision, task)
+            task = asyncio.create_task(self._load(revision, path))
+            self._inflight[revision] = task
+            task.add_done_callback(partial(self._load_finished, revision))
         try:
             data = await asyncio.shield(task)
         except FrameError:
@@ -199,36 +212,37 @@ class PhotoFrame:
             raise FrameError("not_found")  # changed while this caller waited
         return data
 
+    def _load_finished(self, revision: str, task: asyncio.Task[bytes]) -> None:
+        if self._inflight.get(revision) is task:
+            del self._inflight[revision]
+        # A waiting HTTP request can be canceled while the shared task finishes.
+        if not task.cancelled():
+            task.exception()
+
     async def _load(self, revision: str, path: str) -> bytes:
         try:
-            try:
-                raw = await self._reader(path)
-                fresh = self.current() == (revision, path)
-                data = b""
-                if fresh:
-                    loop = asyncio.get_running_loop()
-                    data = await loop.run_in_executor(self._worker, self._render, raw, self._limits)
-                del raw
-            except Exception:  # noqa: BLE001 - reader and decoder faults are not logged or exposed
-                if self.current() == (revision, path):
-                    self._failed = revision
-                    raise FrameError("unavailable") from None
-                raise FrameError("not_found") from None
-            if self.current() != (revision, path):
-                raise FrameError("not_found")  # stale after the fetch or render: drop it
-            if not 0 < len(data) <= self._limits.max_output_bytes or not data.startswith(_JPEG):
-                self._failed = revision
-                raise FrameError("unavailable")
-            self._cached = (revision, data)
-            return data
-        finally:
-            if self._inflight is not None and self._inflight[0] == revision:
-                self._inflight = None
+            raw = await self._reader(path)
+            data = None
+            if self.current() == (revision, path):
+                loop = asyncio.get_running_loop()
+                data = await loop.run_in_executor(self._worker, self._render, raw, self._limits)
+        except Exception:  # noqa: BLE001 - reader and decoder faults are not logged or exposed
+            data = None
+        if self.current() != (revision, path):
+            raise FrameError("not_found")  # stale after the fetch or render: drop it
+        if not data or len(data) > self._limits.max_output_bytes or not data.startswith(_JPEG):
+            now = self._clock.now()
+            self._failed_until = {key: until for key, until in self._failed_until.items() if now < until}
+            self._failed_until[revision] = now + _FAILURE_COOLDOWN
+            raise FrameError("unavailable")
+        self._cached = (revision, data)
+        return data
 
     def close(self) -> None:
         self._closed = True
         self._cached = None
-        inflight, self._inflight = self._inflight, None
-        if inflight is not None:
-            inflight[1].cancel()
+        self._failed_until.clear()
+        for task in self._inflight.values():
+            task.cancel()
+        self._inflight.clear()
         self._worker.shutdown(wait=False, cancel_futures=True)
