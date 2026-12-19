@@ -391,7 +391,7 @@ export type Tone = 'on' | 'idle' | 'na'
 
 /** Home groups whose state is a short text written to be read, not a measurement. */
 export const NOTE_GROUPS: ReadonlySet<string> = new Set(['lunch', 'schedule', 'countdown', 'notifications'])
-const SHAPED_KINDS = new Set(['light', 'fan', 'binary_sensor', 'climate', 'weather', 'cover', 'media_player', 'timer', 'calendar'])
+const SHAPED_KINDS = new Set(['light', 'fan', 'binary_sensor', 'climate', 'weather', 'cover', 'lock', 'media_player', 'timer', 'calendar'])
 
 /** True when the entry's state is such a text: it is shown as wrapped lines, in its own words. */
 export function isNote(entry: Entry): boolean {
@@ -539,13 +539,38 @@ function describeHeartbeat(label: string, state: string, now: number): Reading {
   }
 }
 
-/** Words for a binary sensor by device class: [on, off]. */
+export type AccessStatus = 'jammed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
+
+type AccessStates = ReadonlyMap<string, AccessStatus>
+const stateTable = (states: Record<string, AccessStatus>): AccessStates => new Map(Object.entries(states))
+const LOCK_STATES = stateTable({ locked: 'locked', unlocked: 'unlocked', jammed: 'jammed', open: 'open', locking: 'moving', unlocking: 'moving', opening: 'moving' })
+const COVER_STATES = stateTable({ open: 'open', closed: 'closed', opening: 'moving', closing: 'moving' })
+const OPENING_STATES = stateTable({ on: 'open', off: 'closed' })
+const LATCH_STATES = stateTable({ on: 'unlocked', off: 'locked' })
+const ACCESS_ENTITIES: ReadonlyMap<unknown, readonly [string, AccessStates]> = new Map([
+  ['lock', ['Lock', LOCK_STATES]],
+  ['cover', ['Cover', COVER_STATES]],
+])
+const ACCESS_SENSORS: ReadonlyMap<unknown, readonly [string, AccessStates]> = new Map([
+  ['door', ['Door sensor', OPENING_STATES]],
+  ['garage_door', ['Garage door sensor', OPENING_STATES]],
+  ['window', ['Window sensor', OPENING_STATES]],
+  ['opening', ['Opening sensor', OPENING_STATES]],
+  ['lock', ['Lock sensor', LATCH_STATES]],
+])
+
+/** The state comes from exact values for this kind and device class. */
+export function accessState({ kind, state, attributes }: Entry): { label: string; status: AccessStatus } | null {
+  const type = kind === 'binary_sensor' ? ACCESS_SENSORS.get(attributes.device_class) : ACCESS_ENTITIES.get(kind)
+  if (!type) return null
+  return {
+    label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : type[0],
+    status: state === null || state === 'unavailable' ? 'unavailable' : (type[1].get(state) ?? 'unknown'),
+  }
+}
+
+/** Words for other binary sensors by device class: [on, off]. */
 const BINARY: Readonly<Record<string, readonly [string, string]>> = {
-  door: ['Open', 'Closed'],
-  garage_door: ['Open', 'Closed'],
-  window: ['Open', 'Closed'],
-  opening: ['Open', 'Closed'],
-  lock: ['Unlocked', 'Locked'],
   motion: ['Motion', 'Clear'],
   occupancy: ['Occupied', 'Clear'],
   presence: ['Home', 'Away'],
@@ -576,12 +601,23 @@ export function isCountingDown(entry: Entry): boolean {
 export function describe(entry: Entry, now: number): Reading {
   const { label, kind, state, attributes: a } = entry
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
-  if (state === null || state === 'unavailable' || state === 'unknown') {
-    return { title: label, value: state === 'unknown' ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
+  const access = accessState(entry)
+  const unknown = state === 'unknown' || access?.status === 'unknown'
+  if (state === null || state === 'unavailable' || unknown) {
+    return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
   if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)
   const tone: Tone = QUIET.has(state) ? 'idle' : 'on'
   const plain = words(state)
+  if (access) {
+    const { status } = access
+    return {
+      title: label,
+      value: kind === 'binary_sensor' ? words(status) : plain,
+      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind === 'lock' ? (message ?? '') : '',
+      tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
+    }
+  }
   if (isNote(entry)) {
     // The text is shown as written. A blank one says so instead of leaving a gap.
     const status = state.trim()
@@ -639,8 +675,6 @@ export function describe(entry: Entry, now: number): Reading {
         tone: 'idle',
       }
     }
-    case 'cover':
-      return { title: label, value: plain, detail: percent(a.current_position) ?? '', tone }
     case 'media_player': {
       const title = typeof a.media_title === 'string' && a.media_title !== '' ? a.media_title : null
       const volume = percent(a.volume_level, 100)

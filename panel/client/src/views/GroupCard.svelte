@@ -272,7 +272,9 @@
   {#if entries.length === 0}
     <span class="reading muted">Nothing reported</span>
   {:else if plan.hidden > 0 && plan.rows.length < room}
-    <span class="reading more">{plan.hidden} more<Icon name="next" /></span>
+    <span class="reading more">
+      {plan.hidden} more{plan.hiddenAttention ? ` · ${plan.hiddenAttention} need${plan.hiddenAttention === 1 ? 's' : ''} attention` : ''}<Icon name="next" />
+    </span>
   {/if}
   {/if}
 </button>
