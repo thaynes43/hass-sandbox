@@ -168,7 +168,7 @@ _FETCH_KEYS = ("last_fetch", "next_fetch", "last_fetch_count")
 _FETCH_STATES = frozenset({"idle", "fetching", "error"})
 _FETCH_COUNT_MAX = 100_000
 _FETCH_TIME = re.compile(
-    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", re.ASCII
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)", re.ASCII
 )
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")

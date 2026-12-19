@@ -125,9 +125,17 @@
     from = undefined
     const at = event.changedTouches[0]
     if (!start || !at || at.identifier !== start.id || event.touches.length) return
-    const step = swipeStep(at.clientX - start.x, at.clientY - start.y)
-    if (!step) return
-    // Cancel only this gesture's click. The next tap must open detail immediately.
+    const dx = at.clientX - start.x, dy = at.clientY - start.y
+    const step = swipeStep(dx, dy)
+    // Chromium may suppress the synthetic click of a tap right after a swipe.
+    // Handle a stationary touch here on the two paging cards, exactly once.
+    if (!step) {
+      if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
+        event.preventDefault()
+        open(null, face)
+      }
+      return
+    }
     if (mark === start.label) turn(step, event)
     else if (event.cancelable) event.preventDefault()
   }

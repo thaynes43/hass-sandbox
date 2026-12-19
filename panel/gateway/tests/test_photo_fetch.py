@@ -80,7 +80,7 @@ def test_aware_times_normalize_to_utc_seconds(raw: str, expected: str) -> None:
     "2026-12-32T18:04:05Z", "2026-12-19T25:04:05Z", "2026-12-19T18:04:05+24:00",
     "2026-12-19T18:04:05.1234567Z", "unknown", "unavailable", "never", "error: synthetic",
     "１２３４-12-19T18:04:05Z", "1999-12-31T23:59:59Z", "0001-01-01T00:00:00+01:00",
-    "9999-12-31T23:59:59-01:00", "2026-12-19T18:04:05+0000",
+    "9999-12-31T23:59:59-01:00", "2026-12-19T18:04:05+0000", "2026-12-19T18:04:05+01:60",
 ])
 def test_invalid_times_are_absent(value: object) -> None:
     assert fetch_time(value) is None

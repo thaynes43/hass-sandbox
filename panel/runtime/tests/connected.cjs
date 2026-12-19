@@ -395,13 +395,20 @@ async function checkLan(display) {
   await id('theme-close').tap()
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
-  const socketCount = sockets.length
   const denied = await page.reload()
   assert.equal(denied.status(), 403)
   assert.equal(await page.title(), 'Panel access denied')
   await page.getByRole('heading', { name: 'Panel access denied' }).waitFor()
   assert.equal(await page.locator('script, link, img, iframe, form').count(), 0)
-  assert.equal(sockets.length, socketCount)
+  // The outgoing app can still retry up to navigation commit. Check the denied
+  // document's own policy and observe a fresh visit with no previous app.
+  assert.equal(denied.headers()['content-security-policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+  const fresh = await ctx.newPage()
+  const attempts = []
+  fresh.on('websocket', socket => attempts.push(socket.url()))
+  assert.equal((await fresh.goto(origin)).status(), 403)
+  assert.deepEqual(attempts, [])
+  await fresh.close()
   assert.equal(new URL(page.url()).pathname, '/')
   assert.equal(await id('panel-home').count(), 0)
   assert.deepEqual(await ctx.cookies(), [])
@@ -628,7 +635,14 @@ async function checkWeek(display) {
   await fetcher.getByText('Next fetch', {exact: true}).waitFor()
   await fetcher.getByText('12', {exact: true}).waitFor()
   assert.doesNotMatch(await fetcher.innerText(), /NeverShow/)
+  // During a transient failure, keep the last good image until the bounded retry.
+  const oldFrame = await page.locator('img.photo').getAttribute('src')
+  await page.route('**/assets/frame/*', route => route.fulfill({ status: 503 }), { times: 1 })
+  const transient = page.waitForResponse(r => r.url().includes('/assets/frame/') && r.status() === 503)
   await send('week landscape')
+  await transient
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await page.locator('img.photo').getAttribute('src'), oldFrame)
   await currentFrame(false)
   assert.notEqual(photoReading.photoRevision, firstRevision)
   await id('back').tap()
@@ -637,7 +651,7 @@ async function checkWeek(display) {
   await photos.locator('img.photo').waitFor({ state: 'detached' })
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
-  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 4)
+  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 5)
   await photoShows('group-photos', 'Playing', initialFilter)
   await photos.tap()
   await photoShows('detail-frame', 'Playing', initialFilter)
@@ -799,6 +813,16 @@ async function checkWeek(display) {
   await id('back').tap()
   await id('back').tap()
   await home()
+
+  // A half-width slot has room for one title. Do not spend that line on the shelf name.
+  await id('arrange').tap()
+  await id('group-movies').tap()
+  await id('group-cameras').tap()
+  await id('arrange').tap()
+  await page.locator('[data-fit="half"] [data-testid="movie-glance"] .reading:not(.muted)').first().waitFor()
+  await id('arrange').tap()
+  await id('arrange-reset').tap()
+  await id('arrange').tap()
 
   // H14: the Home card rotates one published shelf every 15 s of the panel clock.
   const shelves = [

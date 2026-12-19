@@ -44,13 +44,18 @@
         if (!signal.aborted) show(image.size && image.size <= 24_000 ? URL.createObjectURL(image) : '')
       } catch {
         if (signal.aborted) return
-        show('')
+        if (retry) return show('')
         // One retry for a transient fault, after the gateway's failure cache.
-        if (!retry) retry = setTimeout(load, 6000)
+        retry = setTimeout(load, 6000)
+        return
       }
+      clearTimeout(limit)
     }
+    // Bound how long a stalled rotation may leave its predecessor visible.
+    const limit = setTimeout(() => { controller.abort(); show('') }, 18_000)
     void load()
     return () => {
+      clearTimeout(limit)
       clearTimeout(retry)
       controller.abort()
     }

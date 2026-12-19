@@ -300,12 +300,13 @@
 .home .place[data-fit='half'] .group[data-arr='picked'] .tag { padding: 0 6px; font-size: 12px; }
 .home .place[data-fit='half'] .group[data-arr='picked'] > :not(.head) { display: none; }
 .home .place[data-fit='half'] .group .reading { gap: 3px; font-size: max(12px, 0.89em); }
-.home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) .reading ~ .reading { display: none; }
+.home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) > .reading ~ .reading,
+.home .place:is([data-fit='half'], [data-fit='compact']) .group[data-slot='home.movies'] .reading.muted,
+.home .place:is([data-fit='half'], [data-fit='compact']) .group .cal-row .val { display: none; }
 .home .place[data-fit='half'] .group:has(.photo) .reading { display: none; }
 .home .place[data-fit='half'] .group .badge { flex: none; }
 .home .group .photo.muted { display: grid; place-items: center; }
 .home .place[data-fit='half'] .group .reading.tall .sub .muted,
-.home .place[data-fit='half'] .group .cal-foot .cal-cue,
 .home .place[data-fit='half'] .group[data-slot='home.climate'] .reading + .reading,
 .home .place[data-fit='half'] .group[data-slot='home.climate'] .reading .grow,
 .home .place[data-fit='half'] .group .head > .muted { display: none; }
