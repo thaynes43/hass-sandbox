@@ -151,7 +151,7 @@ test('a name that is no longer sent is cleared from the view', () => {
 })
 
 // Rows under the heading in each of the twelve places, read from the card itself.
-const LINES: number[] = JSON.parse(/const LINES = (\[[\d, ]+\])/.exec(readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8'))?.[1] ?? '[]')
+import { PLACE_ROWS as LINES } from '../src/core/weather-view.ts'
 
 test('the named frame is first on the photos card and stays inside every place', () => {
   assert.equal(LINES.length, 12)

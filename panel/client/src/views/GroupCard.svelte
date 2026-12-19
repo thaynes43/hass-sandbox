@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { planGlance } from '../core/weather-view.ts'
+  import { accessView } from '../core/access-view.ts'
+  import { planGlance, PLACE_ROWS } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
@@ -19,7 +20,6 @@
   let { slotId }: { slotId: string } = $props()
 
   // Rows that fit under the heading in each place, and in each fixed card.
-  const LINES = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3]
   const FIXED_LINES: Record<string, number> = { timers: 6, lunch: 7, schedule: 2 }
   // All four columns now have similar widths.
   const perLine = 32
@@ -37,8 +37,9 @@
   const label = $derived(
     face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
-  const room = $derived(place >= 0 ? (LINES[place] ?? 3) : (FIXED_LINES[group] ?? 3))
+  const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // The first two places have the same width. Only Weather needs a special lead.
+  const counts = $derived(group === 'locks' || group === 'garage' ? accessView(entries, $now).counts : [])
   const plan = $derived(planCard(entries, room, false, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
@@ -179,11 +180,18 @@
   </span>
   {#if timers}
     <TimerGlance card={timers} now={$now} />
+  {:else if counts.length}
+    <span class="counts">
+      {#each counts as count (count.status)}
+        <span class={count.flag}>{count.text}</span>
+      {/each}
+    </span>
   {:else if frame?.photoRevision}
+    {@const reading = describe(frame, $now)}
     <Photo revision={frame.photoRevision} />
     <span class="reading" data-testid="entry-{frame.key}">
-      <span class="grow ell">{frame.photoFilter ?? frame.label}</span>
-      <span class="val">{describe(frame, $now).value}</span>
+      <span class="grow ell">{reading.title}</span>
+      <span class="val">{reading.value}</span>
     </span>
   {:else if board}
     <BoardFrame frame={board} />

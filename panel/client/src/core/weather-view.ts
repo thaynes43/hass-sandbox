@@ -44,12 +44,9 @@ export interface DayRow {
 export const MAX_DAYS = 7
 
 /**
- * Rows under the heading in each Home place. The same numbers as LINES in
- * GroupCard.svelte: a test holds the two together.
+ * Reading rows beneath the heading, shared with the Home card.
  */
-export const PLACE_ROWS: readonly number[] = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3]
-/** Places from here on are in the lane, which is wider than a column of the wide area. */
-const LANE_FROM = 8
+export const PLACE_ROWS: readonly number[] = [5, 4, 4, 2, 2, 2, 2, 3, 6, 4, 6, 4]
 
 const CONDITIONS: ReadonlyMap<string, string> = new Map([
   ['clear-night', 'Clear night'],
@@ -213,7 +210,7 @@ export type GlanceCell = { id: string; day: DayRow; entry?: undefined } | { id: 
 export interface GlancePlan {
   /** The weather entry whose current conditions lead the card, or null. */
   primary: Entry | null
-  /** The lead place shows conditions above three forecast cells. */
+  /** The lead place shows conditions above five forecast rows. */
   hero: boolean
   /** The rows are wide enough to always show a known chance of precipitation. */
   roomy: boolean
@@ -245,7 +242,7 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
   return {
     primary,
     hero,
-    roomy: place >= LANE_FROM,
+    roomy: place !== 4 && place !== 5,
     columns: columns.filter((column) => column.length > 0),
     hidden: rest.length - others.length,
   }
