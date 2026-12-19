@@ -11,7 +11,8 @@ const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
 const ICON = 'src/shell/Icon.svelte'
-const homeTemplates = [HOME, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
+const PHOTO = 'src/views/Photo.svelte'
+const homeTemplates = [HOME, PHOTO, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
@@ -134,6 +135,7 @@ function inspectHome(files, components, scripts, report) {
   const complain = (file, message) => report('R11', file, message)
   const visited = new Set()
   const lanes = []
+  let photos = 0
   let elements = 0
   let entryScripts = 0
   let slotViews = 0
@@ -206,7 +208,10 @@ function inspectHome(files, components, scripts, report) {
         elements += 1
         const name = node.name.toLowerCase()
         const allowed = file === ENTRY ? entryElements : plainElements
-        if (!allowed.has(name)) complain(file, `unsupported <${name}>`)
+        const frame = file === PHOTO && name === 'img' && ++photos === 1 &&
+          attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
+          node.attributes.every((item) => ['class', 'src', 'alt', 'decoding', 'onerror'].includes(item.name))
+        if (!frame && !allowed.has(name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -287,7 +292,11 @@ const boxRules = new Map([
 function inspectStyles(file, root, home, report) {
   const found = new Set()
   let declarations = 0
+  // Only the bundled Latin face can load on Home. No remote fonts or CSS images.
+  const localFont = (rule) => file === 'src/styles/kitchen.css' && rule.name === 'font-face' &&
+    compact(rule.toString()) === "@font-face{font-family:Roboto;src:url('./Roboto.woff2')format('woff2');font-weight:100900;font-display:swap;}"
   root.walkAtRules((rule) => {
+    if (localFont(rule)) return
     if (home && /^(?:import|font-face)$/i.test(rule.name)) report('R11', file, `unsupported @${rule.name}`)
     if (!/^(?:-webkit-)?keyframes$/i.test(rule.name)) return
     rule.walkDecls((declaration) => {
@@ -300,6 +309,7 @@ function inspectStyles(file, root, home, report) {
     const value = declaration.value.toLowerCase()
     const tokens = value.replace(cssStringsAndComments, '')
     if (home && /\b(?:url|(?:-webkit-)?image-set|image)\s*\(/i.test(tokens)) {
+      if (prop === 'src' && localFont(declaration.parent)) return
       report('R11', file, `CSS asset in ${declaration.prop}`)
     }
     if (prop === 'backdrop-filter' || /\bblur\s*\(/i.test(tokens)) {

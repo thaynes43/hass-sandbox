@@ -210,3 +210,14 @@ test('the card and the detail sheet show the reading with no new control', () =>
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
   for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
 })
+
+test('only an active photo sensor can carry a bounded frame reference', () => {
+  const photoRevision = '0123456789abcdef01234567'
+  for (const state of ['paused', 'playing']) assert.equal(frame({ state, photoRevision }).photoRevision, photoRevision)
+  for (const patch of [{ state: 'idle' }, { kind: 'input_text' }, { group: 'music' }]) {
+    assert.equal(frame({ photoRevision, ...patch }).photoRevision, undefined)
+  }
+  for (const value of [photoRevision + '/', photoRevision.toUpperCase(), photoRevision.slice(1), 'file.jpg', ['a'], null]) {
+    assert.equal(frame({ photoRevision: value }).photoRevision, undefined)
+  }
+})

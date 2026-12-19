@@ -47,6 +47,7 @@ export interface Entry {
   timerSlot?: 1 | 2 | 3
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
+  photoRevision?: string
   schoolDays?: readonly SchoolDay[]
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
@@ -288,6 +289,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
     // A bad or missing name leaves the reading as it was. The name is kept as sent.
+    const revision = raw.photoRevision
+    if (typeof revision === 'string' && /^[a-f0-9]{24}$/.test(revision)) entry.photoRevision = revision
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }

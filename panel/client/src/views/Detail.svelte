@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
   import { useTimerBoard } from '../core/timer-view.ts'
@@ -73,6 +74,9 @@
         <FactCard {entry} now={$now} />
         {#if entry.boardFrame}
           <article class="card"><BoardFrame frame={entry.boardFrame} /></article>
+        {/if}
+        {#if entry.photoRevision}
+          <article class="card portrait"><Photo revision={entry.photoRevision} /></article>
         {/if}
       {:else}
         <p class="card muted">This is no longer reported.</p>
