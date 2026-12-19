@@ -1090,6 +1090,31 @@ async function checkWeek(display) {
   const lastItem = shown.at(-1)
   assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
 
+  // A long menu should start with whole lines, including when a stale badge
+  // takes room. The first school must show some food before the first swipe.
+  for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const preview = await menu.evaluate(el => {
+      const clip = el.getBoundingClientRect()
+      const lines = []
+      for (const row of el.querySelectorAll('.lunch-school, .lunch-menu')) {
+        const range = document.createRange()
+        range.selectNodeContents(row)
+        for (const rect of range.getClientRects()) {
+          if (rect.height && rect.width && rect.bottom > clip.top + 1 && rect.top < clip.bottom - 1) {
+            lines.push({ meal: row.classList.contains('lunch-menu'), bottom: rect.bottom - clip.bottom })
+          }
+        }
+      }
+      return {
+        mask: getComputedStyle(el).maskImage,
+        food: lines.some(line => line.meal && line.bottom <= 1),
+        clipped: lines.some(line => line.bottom > 1),
+      }
+    })
+    assert.deepEqual(preview, { mask: 'none', food: true, clipped: false }, 'lunch preview at ' + width)
+  }
+
   const bounds = await menu.boundingBox()
   const overflow = await menu.evaluate(el => el.scrollHeight - el.clientHeight)
   assert.ok(bounds && overflow > 1, 'the long menu must overflow the fixed lunch slot')
