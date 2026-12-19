@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { planGlance } from '../core/weather-view.ts'
+  import { accessView } from '../core/access-view.ts'
+  import { planGlance, PLACE_ROWS } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
@@ -8,6 +9,7 @@
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { describe } from '../core/view-model.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
+  import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import TimerGlance from './TimerGlance.svelte'
@@ -18,7 +20,6 @@
   let { slotId }: { slotId: string } = $props()
 
   // Rows that fit under the heading in each place, and in each fixed card.
-  const LINES = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3]
   const FIXED_LINES: Record<string, number> = { timers: 6, lunch: 7, schedule: 2 }
   // All four columns now have similar widths.
   const perLine = 32
@@ -36,8 +37,9 @@
   const label = $derived(
     face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
-  const room = $derived(place >= 0 ? (LINES[place] ?? 3) : (FIXED_LINES[group] ?? 3))
+  const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // The first two places have the same width. Only Weather needs a special lead.
+  const counts = $derived(group === 'locks' || group === 'garage' ? accessView(entries, $now).counts : [])
   const plan = $derived(planCard(entries, room, false, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
@@ -50,6 +52,7 @@
   // Schedule: today and the next rotation as two fixed rows. Without them the summary text shows as before.
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   // Board: the cells on the display now. Without a valid frame the usual rows show.
+  const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
@@ -97,6 +100,7 @@
 
   interface Contact { clientX: number; clientY: number; identifier: number }
   interface Gesture {
+    target: unknown
     touches: ArrayLike<Contact>
     changedTouches: ArrayLike<Contact>
     cancelable: boolean
@@ -122,9 +126,17 @@
     from = undefined
     const at = event.changedTouches[0]
     if (!start || !at || at.identifier !== start.id || event.touches.length) return
-    const step = swipeStep(at.clientX - start.x, at.clientY - start.y)
-    if (!step) return
-    // Cancel only this gesture's click. The next tap must open detail immediately.
+    const dx = at.clientX - start.x, dy = at.clientY - start.y
+    const step = swipeStep(dx, dy)
+    // Chromium may suppress the synthetic click of a tap right after a swipe.
+    // Handle a stationary touch here on the two paging cards, exactly once.
+    if (!step) {
+      if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
+        event.preventDefault()
+        tap(event)
+      }
+      return
+    }
     if (mark === start.label) turn(step, event)
     else if (event.cancelable) event.preventDefault()
   }
@@ -177,6 +189,23 @@
   </span>
   {#if timers}
     <TimerGlance card={timers} now={$now} />
+  {:else if group === 'cameras' && entries.length}
+    <span class="counts">{describe(entries.find((entry) => !entry.state) ?? entries[0], $now).value}</span>
+  {:else if counts.length}
+    <span class="counts">
+      <span class={counts[0].flag}>{counts[0].text}</span>
+      {#if counts.length > 1}
+        {@const rest = counts.slice(1).filter((item) => item.flag).reduce((sum, item) => sum + item.count, 0)}
+        {#if rest}<span class="warn">+{rest} alert{rest === 1 ? '' : 's'}</span>{/if}
+      {/if}
+    </span>
+  {:else if frame?.photoRevision}
+    {@const reading = describe(frame, $now)}
+    <Photo revision={frame.photoRevision} />
+    <span class="reading" data-testid="entry-{frame.key}">
+      <span class="grow ell">{reading.title}</span>
+      <span class="val">{reading.value}</span>
+    </span>
   {:else if board}
     <BoardFrame frame={board} />
   {:else if weather}
@@ -272,7 +301,9 @@
   {#if entries.length === 0}
     <span class="reading muted">Nothing reported</span>
   {:else if plan.hidden > 0 && plan.rows.length < room}
-    <span class="reading more">{plan.hidden} more<Icon name="next" /></span>
+    <span class="reading more">
+      {plan.hidden} more{plan.hiddenAttention ? ` · ${plan.hiddenAttention} need${plan.hiddenAttention === 1 ? 's' : ''} attention` : ''}<Icon name="next" />
+    </span>
   {/if}
   {/if}
 </button>

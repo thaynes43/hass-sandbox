@@ -4,11 +4,12 @@ version = "0.0.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "fastapi",
+    "pillow>=13.0.0",
     "websockets>=15",
 ]
 
 [dependency-groups]
-dev = ["httpx2", "mypy", "pillow>=13.0.0", "pytest", "ruff"]
+dev = ["httpx2", "mypy", "pytest", "ruff"]
 
 [tool.mypy]
 strict = true

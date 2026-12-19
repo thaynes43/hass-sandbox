@@ -1,0 +1,319 @@
+/*
+ * Kitchen Home (OP1309): four equal columns on the content area, in the order
+ * of the household's own dashboard. Imported after app.css. Every rule here is
+ * keyed to a place, never to a group, so a swapped card takes the size and the
+ * fit of the place it lands in.
+ *
+ * The grid has eight half-columns and 48 row steps. A column is two
+ * half-columns, so Locks and Cameras can share one row. A place that spans k
+ * steps is k/48 of the height less one gap, whatever the screen size.
+ *
+ *   column 1      column 2           column 3      column 4
+ *   0 lead   20   3 compact     6    7        12   10 portrait 35
+ *   1        14   4 | 5 halves  6    8        22   11          13
+ *   2        14   6 snug        8    9        14
+ *                 timers       10
+ *                 lunch        10
+ *                 schedule      8
+ */
+.home {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(48, minmax(0, 1fr));
+  gap: min(12px, var(--gap));
+}
+
+/* The lanes keep the reading order. Their places sit on the Home grid itself. */
+.home > .wide,
+.home > .keep,
+.home > .free {
+  display: contents;
+}
+
+.home > .pane,
+.home > .detail {
+  grid-row: 1 / -1;
+}
+
+.home .place[data-place='0'] { grid-area: 1 / 1 / span 20 / span 2; }
+.home .place[data-place='1'] { grid-area: 21 / 1 / span 14 / span 2; }
+.home .place[data-place='2'] { grid-area: 35 / 1 / span 14 / span 2; }
+
+.home .place[data-place='3'] { grid-area: 1 / 3 / span 6 / span 2; }
+.home .place[data-place='4'] { grid-area: 7 / 3 / span 6 / span 1; }
+.home .place[data-place='5'] { grid-area: 7 / 4 / span 6 / span 1; }
+.home .place[data-place='6'] { grid-area: 13 / 3 / span 8 / span 2; }
+.home .place[data-keep='timers'] { grid-area: 21 / 3 / span 10 / span 2; }
+.home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 10 / span 2; }
+.home .place[data-keep='schedule'] { grid-area: 41 / 3 / span 8 / span 2; }
+
+.home .place[data-place='7'] { grid-area: 1 / 5 / span 12 / span 2; }
+.home .place[data-place='8'] { grid-area: 13 / 5 / span 22 / span 2; }
+.home .place[data-place='9'] { grid-area: 35 / 5 / span 14 / span 2; }
+
+.home .place[data-place='10'] { grid-area: 1 / 7 / span 35 / span 2; }
+.home .place[data-place='11'] { grid-area: 36 / 7 / span 13 / span 2; }
+
+/* Noctis type: Roboto regular for readings, medium for headings and values. */
+.home .place > .group .title,
+.home .place > .group .val {
+  font-weight: 500;
+}
+
+/* Short places: a tighter box, so a heading and its rows still fit after a swap. */
+.home .place[data-fit='snug'] > .group,
+.home .place[data-fit='compact'] > .group,
+.home .place[data-fit='half'] > .group {
+  --pad: clamp(6px, 1vh, 11px);
+  --badge: clamp(22px, 2.8vh, 30px);
+  padding-block: var(--pad);
+}
+
+.home .place[data-fit='snug'] > .group > .head,
+.home .place[data-fit='compact'] > .group > .head,
+.home .place[data-fit='half'] > .group > .head {
+  margin-bottom: 2px;
+}
+
+/* Half a column is narrow: less side padding and a closer heading. */
+.home .place[data-fit='half'] > .group {
+  padding-inline: clamp(9px, 0.7vw, 14px);
+}
+
+.home .place[data-fit='half'] > .group > .head {
+  gap: 7px;
+}
+
+/* Roboto Latin variable, @fontsource-variable/roboto 5.3.1. See Roboto-LICENSE.txt. */
+@font-face {
+  font-family: Roboto;
+  src: url('./Roboto.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.group .photo,
+.portrait .photo {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 9px;
+  background: var(--canvas);
+}
+.portrait { display: flex; height: min(62vh, 650px); }
+.group .photo + .reading { margin-top: 0.38em; }
+
+/* Short fields take their own lines. Long reports scroll inside the card
+ * instead of losing the end of a label, event or menu. */
+.frame {
+  grid-template-rows: clamp(50px, 5.7vh, 68px) minmax(0, 1fr) clamp(74px, 8.5vh, 104px);
+  padding: 0.65vh 1.05vw 1.3vh;
+  --gap: clamp(8px, 1.1vh, 12px);
+}
+.frame header .chip { min-height: clamp(48px, 5vh, 58px); }
+.frame .clock { font-size: clamp(38px, 4.9vh, 56px); font-weight: 500; }
+.frame .date { font-size: clamp(16px, 1.82vh, 20px); }
+.rail {
+  background: transparent;
+  gap: var(--gap);
+}
+.rail a {
+  --tint: #64dbb2;
+  background: color-mix(in srgb, var(--tint) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tint) 18%, var(--surface));
+  font-size: clamp(13px, min(1vw, 1.65vh), 18px);
+  padding: clamp(4px, 1vh, 10px) 3px 2px;
+  gap: 0.5vh;
+  overflow-wrap: anywhere;
+  line-height: 1.06;
+}
+.rail a:nth-child(3n+2) { --tint: #e7b674; }
+.rail a:nth-child(3n) { --tint: #cbb7ff; }
+.rail a:nth-child(4n) { --tint: #85baff; }
+.rail span { color: inherit; height: clamp(24px, 3vh, 32px); }
+.rail svg { width: clamp(23px, 2.6vh, 32px); height: auto; }
+
+.home .group {
+  --text: clamp(14px, min(1.14vw, 1.9vh), 20px);
+  --row: max(1.24em, 2.3vh);
+  --badge: clamp(22px, 3.1vh, 34px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  touch-action: pan-y;
+}
+.home .group .title { font-size: 1.12em; letter-spacing: 0; }
+.home .group .head { flex: none; height: auto; min-height: var(--badge); }
+.home .group .ell, .home .group .note, .home .group .clamp2,
+.room .ell, .detail .ell, .room .clamp2, .detail .clamp2 {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+.home .group .reading, .home .group .reading.tall,
+.home .group .sub, .home .group .note {
+  height: auto;
+  min-height: var(--row);
+  line-height: 1.22;
+}
+.home .group .reading > .val { max-width: 64%; }
+.home .group .reading.cal-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.2em;
+  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
+  padding: 0.32em 0.69em;
+  border-radius: 0 9px 9px 0;
+  font-weight: 500;
+}
+.home .group .cal-row .val { max-width: none; font-weight: 400; }
+.home .group .cal-scroll { gap: 0.54vh; }
+.home .group .cal-foot { min-height: 1.2em; }
+.home .group .event {
+  flex: 1 0 auto;
+  overflow: visible;
+  text-align: center;
+  align-items: center;
+  gap: 0.18em;
+  font-size: 1.04em;
+}
+.home .group .event .remaining { font-size: 1.72em; line-height: 1.13; }
+.home .group[data-slot='home.timers'] {
+  background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--surface), #a464ab 21%));
+}
+.home .group[data-slot='home.timers'] .head { margin-bottom: 0; }
+.home .group .timers { flex: 1 0 auto; grid-auto-rows: auto; }
+.home .group .timer { min-height: 1.4em; padding: 0 5px; overflow: visible; }
+.home .group .timer .who { flex-direction: row; gap: 6px; align-items: baseline; }
+.home .group .timer .time { line-height: 1.1; }
+.home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
+.home .group .lunch-day { min-height: 1.35em; line-height: 1.2; }
+.home .group .lunch-school { margin-top: 0.36em; font-weight: 500; color: var(--primary); line-height: 1.3; }
+.home .group .lunch-menu { line-height: 1.28; }
+.home .group .lunch-stale { padding: 2px 7px; }
+.home .group > .vb { width: 100%; }
+.home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
+.home .group[data-slot='home.board']:has(.vb) { background: color-mix(in srgb, var(--canvas) 80%, black); }
+.home .group[data-slot='home.weather'].hero {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--selected), var(--surface) 34%), var(--surface));
+  color: var(--ink);
+}
+.home .group.hero .muted, .home .group.hero .badge { color: inherit; }
+.home .group.hero .lead { flex: none; }
+.home .group.hero .lead .big { color: var(--ink); }
+.home .group[data-slot='home.notifications'] .note {
+  margin-block: auto;
+  font-size: 1.19em;
+  font-weight: 400;
+  line-height: 1.36;
+}
+.counts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 0.94em; }
+.counts span { padding: 0.22em 0.6em; border-radius: var(--pill); }
+.home .place[data-fit='half'] .counts span { padding: 0.16em 0.28em; }
+.home .place[data-fit='half'] .counts { gap: 2px; font-size: max(12px, 0.84em); }
+.home .place[data-fit='compact'] .group:has(.counts) {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+}
+.home .place[data-fit='compact'] .counts { justify-content: flex-end; }
+.home .place[data-fit='half'] .group .badge { width: 1.5em; height: 1.5em; }
+.home .place[data-fit='half'] .group .title { font-size: 1em; }
+.home .place[data-fit='half'] .group[data-slot='home.cameras']:not([aria-disabled]) .head::after {
+  content: '›';
+  line-height: 1;
+  font-size: 1.4em;
+  color: var(--primary);
+}
+.home .place[data-keep='schedule'] .group { justify-content: center; }
+.home .place[data-keep='schedule'] .group .reading { min-height: 1.25em; gap: 0.3em; }
+.room, .home > .detail {
+  margin-inline: 2vw;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+  border-radius: calc(var(--card) + 8px);
+  padding: var(--gap) 1.2vw;
+  border: 1px solid var(--line);
+}
+.room .roomhead { min-height: var(--tap); height: auto; }
+.room .glance { max-height: none; overflow: visible; font-size: clamp(16px, 1.1vw, 21px); }
+.room .roomhead h1, .detail h1 { font-size: clamp(23px, 1.8vw, 34px); line-height: 1.1; }
+.room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
+.home > .detail, .room > .detail { min-height: 0; }
+@media (max-height: 850px) {
+  .home .place[data-keep] > .group { --pad: 6px; --badge: 20px; padding-inline: 10px; }
+  .home .group[data-slot='home.timers']:not([data-arr]) .head { display: none; }
+  .home .group .cal-scroll { gap: 3px; }
+  .home .group .reading.cal-row { padding-block: 0.19em; gap: 1px; }
+  .home .group .schedule-row .val { max-width: none; }
+}
+
+/* The single running timer stays readable from across the kitchen. */
+.home .group .timers[data-rows='1'] .timer .time {
+  font-size: min(3.2vw, 6vh);
+  line-height: 1.08;
+}
+.home .group .timers[data-rows='3'] .time { font-size: min(1.68vw, 2.84vh); }
+.home .group .reading.cal-row .val,
+.home .group .reading.cal-foot,
+.home .group .reading.more,
+.home .group .reading.schedule-row .muted:not(:empty),
+.home .group .timer .hint,
+.home .group .sub, .home .group .reading .muted {
+  font-size: max(12px, 0.88em);
+}
+.home .place:is([data-fit='half'], [data-fit='compact']) > .group {
+  padding-block: clamp(4px, 0.68vh, 8px);
+  gap: 1px;
+}
+.home .place[data-fit='compact'] > .group[data-slot='home.climate'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 7px;
+}
+.home .place[data-fit='compact'] .group[data-slot='home.climate'] .head {
+  grid-column: 1 / -1;
+  font-size: 0.88em;
+  margin: 0;
+}
+.home .place[data-fit='compact'] .group[data-slot='home.climate'] .reading {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 0;
+  font-size: max(12px, 0.92em);
+  border: none;
+}
+.home .place[data-fit='compact'] .group[data-slot='home.climate'] .reading > * {
+  flex: none;
+  max-width: 100%;
+}
+.home .place[data-fit='compact'] .group[data-slot='home.climate'] .badge { display: none; }
+.home .place[data-fit='compact'] .group[data-slot='home.climate'] .head { min-height: 1.25em; }
+.home .place[data-fit='half'] .group[data-arr='picked'] .badge { display: none; }
+.home .place[data-fit='half'] .group[data-arr='picked'] .head { flex-wrap: wrap; gap: 2px; }
+.home .place[data-fit='half'] .group[data-arr='picked'] .title { flex: 1 0 100%; }
+.home .place[data-fit='half'] .group[data-arr='picked'] .tag { padding: 0 6px; font-size: 12px; }
+.home .place[data-fit='half'] .group[data-arr='picked'] > :not(.head) { display: none; }
+.home .place[data-fit='half'] .group .reading { gap: 3px; font-size: max(12px, 0.89em); }
+.home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) > .reading ~ .reading,
+.home .place:is([data-fit='half'], [data-fit='compact']) .group[data-slot='home.movies'] .reading.muted,
+.home .place:is([data-fit='half'], [data-fit='compact']) .group .cal-row .val { display: none; }
+.home .place[data-fit='half'] .group:has(.photo) .reading { display: none; }
+.home .place[data-fit='half'] .group .badge { flex: none; }
+.home .group .photo.muted { display: grid; place-items: center; }
+.home .place[data-fit='half'] .group .reading.tall .sub .muted,
+.home .place[data-fit='half'] .group[data-slot='home.climate'] .reading + .reading,
+.home .place[data-fit='half'] .group[data-slot='home.climate'] .reading .grow,
+.home .place[data-fit='half'] .group .head > .muted { display: none; }
+.home .place[data-fit='half'] .group .reading.tall { flex-direction: row; align-items: baseline; justify-content: space-between; }
+.home .place[data-fit='half'] .group .reading.tall > .ell { font-size: 1em; line-height: 1.14; }
+.home .place[data-fit='half'] .group .sub { flex: none; }
+.home .place[data-fit='half'] .group .reading .val { max-width: 100%; }
+.home .place[data-fit='half'] .group .cal-foot { display: none; }
+.home .place[data-fit='half'] .group[data-slot='home.calendar'] .cal-scroll { min-height: 0; }
+.home .place[data-fit='half'] .group[data-slot='home.calendar'] .head::after { content: '›'; }

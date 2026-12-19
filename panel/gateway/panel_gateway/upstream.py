@@ -19,6 +19,7 @@ from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
 from panel_gateway.forecast import Row, sanitize_daily
 from panel_gateway.movie_rows import listing
+from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     AttributeValue,
@@ -56,6 +57,9 @@ def upstream_value(key: str, raw: object) -> object:
     if key == "categories":
         # Cache only plain display rows. Large artwork fields never enter the view model.
         return listing(raw)
+    if key == PHOTO_URL_KEY:
+        # The photo frame's path is kept only in its exact format; it never reaches a browser.
+        return photo_reference(raw)
     if key == "current_frame":
         # Cache only the derived 132-cell board string; the raw JSON is never kept.
         return board_frame(raw)

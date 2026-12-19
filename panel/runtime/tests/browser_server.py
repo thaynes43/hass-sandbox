@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
+from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
@@ -115,6 +117,19 @@ async def main() -> None:
     async def calendar_http(connection, request):
         if request.path == "/api/websocket":
             return None
+        if week and request.path in {"/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"}:
+            # Exercise the real reader and thumbnailer, with distinct shapes to prove rotation.
+            assert "Authorization" not in request.headers
+            buffer = io.BytesIO()
+            size = (720, 960) if request.path.endswith("1.jpg") else (960, 720)
+            Image.new("RGB", size, color="#314f67").save(buffer, format="JPEG")
+            response = connection.respond(200, "")
+            response.body = buffer.getvalue()
+            del response.headers["Content-Type"]
+            del response.headers["Content-Length"]
+            response.headers["Content-Type"] = "image/jpeg"
+            response.headers["Content-Length"] = str(len(response.body))
+            return response
         assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
         response = connection.respond(200, json.dumps(calendar_events(request.path)))
         del response.headers["Content-Type"]
@@ -442,6 +457,13 @@ async def main() -> None:
                                 removed = "categories"
                                 records[key]["a"].pop(removed, None)
                                 change = {}
+                        elif cmd == "week" and args[0] in ("portrait", "landscape", "no_photo"):
+                            assert week
+                            key = PHOTO_FRAME
+                            name = {"portrait": "photo_0001.jpg", "landscape": "photo_0002.jpg", "no_photo": "invalid.png"}[args[0]]
+                            path = "/local/photo-frame/live/5/" + name
+                            records[key]["a"]["image_url"] = path
+                            change = {"a": {"image_url": path}}
                         elif cmd == "week" and args[0] in ("photo_rename", "photo_invalid", "photo_clear"):
                             assert week
                             key = PHOTO_FRAME

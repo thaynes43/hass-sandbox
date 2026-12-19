@@ -117,7 +117,8 @@ def install_week(views, records):
         "current_gen": "NeverShowGeneration",
     })
     add("fetcher", "sensor.immich_fetcher_status", "photos", "idle", {
-        "last_fetch_filter": "NeverShowFetchedAlbum",
+        "last_fetch": "2026-11-03T17:15:20+00:00", "last_fetch_count": 12,
+        "next_fetch": "2026-11-05T17:15:20+00:00", "last_fetch_filter": "NeverShowFetchedAlbum",
     })
     add("bulletin", "sensor.test_notices", "notifications", "3", notice_attributes())
     add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))

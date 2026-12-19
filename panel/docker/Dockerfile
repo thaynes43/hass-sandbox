@@ -47,23 +47,28 @@ COPY --from=gateway /opt/panel/venv /opt/panel/venv
 COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/board_frame.py \
      panel/gateway/panel_gateway/calendar_feed.py \
+     panel/gateway/panel_gateway/camera_reader.py \
      panel/gateway/panel_gateway/clock.py \
      panel/gateway/panel_gateway/config.py \
      panel/gateway/panel_gateway/connected.py \
      panel/gateway/panel_gateway/forecast.py \
      panel/gateway/panel_gateway/countdown_rows.py \
      panel/gateway/panel_gateway/movie_rows.py \
+     panel/gateway/panel_gateway/photo_frame.py \
+     panel/gateway/panel_gateway/photo_reference.py \
      panel/gateway/panel_gateway/gateway.py \
      panel/gateway/panel_gateway/lunch_week.py \
      panel/gateway/panel_gateway/policy.py \
      panel/gateway/panel_gateway/protocol.py \
      panel/gateway/panel_gateway/schedule_glance.py \
      panel/gateway/panel_gateway/schedule_week.py \
+     panel/gateway/panel_gateway/stills.py \
      panel/gateway/panel_gateway/summaries.py \
      panel/gateway/panel_gateway/transport.py \
      panel/gateway/panel_gateway/upstream.py \
      /app/panel/gateway/panel_gateway/
 COPY panel/runtime/serve.py /app/panel/runtime/serve.py
+COPY panel/client/Roboto-LICENSE.txt /app/licenses/Roboto.txt
 COPY --from=client /src/panel/client/dist /app/dist
 # Compile bytecode at build time so a read-only root filesystem needs no writes,
 # and fail the build if the zone database the summaries rely on is missing.

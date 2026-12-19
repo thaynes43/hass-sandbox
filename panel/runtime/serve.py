@@ -28,6 +28,7 @@ from panel_gateway.config import (
     token_digest,
 )
 from panel_gateway.gateway import SESSION_COOKIE, Gateway
+from panel_gateway.photo_frame import FrameError, FrameReader, PhotoFrame
 from panel_gateway.policy import PolicyError
 from panel_gateway.transport import WebSocketsTransport
 from starlette.requests import ClientDisconnect
@@ -40,6 +41,13 @@ _TOKEN_FORM = re.compile(rb"token=([A-Za-z0-9_-]{43})")
 _TOKEN_FORM_BYTES = len(b"token=") + 43
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _IMMUTABLE = {**_NO_STORE, "Cache-Control": "public, max-age=31536000, immutable"}
+_FRAME_STATUS = {"not_found": 404, "unavailable": 503, "throttled": 429}
+_FRAME_HEADERS = {
+    **_NO_STORE,
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+}
 _ACTIVATION_HEADERS = {
     **_NO_STORE,
     "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -239,6 +247,7 @@ def create_app() -> FastAPI:
         if path.suffix in (".js", ".css") and _ASSET.fullmatch(path.name) and _client_file(path)
     }
     config = gateway.config
+    frame = PhotoFrame(gateway, FrameReader(config.ha_url))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -246,6 +255,7 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
+            frame.close()
             await gateway.stop()
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
@@ -255,6 +265,57 @@ def create_app() -> FastAPI:
             return config.via_ingress(request.headers.getlist("x-forwarded-for")) is not None
         token = request.cookies.get(SESSION_COOKIE, "")
         return len(token) == 43 and token_digest(token) in config.displays
+
+    def display_profile(request: Request) -> str | None:
+        if not recognized(request):
+            return None
+        if config.lan_displays:
+            identity = config.via_ingress(request.headers.getlist("x-forwarded-for"))
+        else:
+            identity = config.displays.get(token_digest(request.cookies.get(SESSION_COOKIE, "")))
+        return identity.profile_id if identity is not None else None
+
+    def frame_refusal(request: Request) -> int | None:
+        """A same-origin, admitted, Home-permitted read of no caller-chosen path, or a status."""
+        if request.method != "GET":
+            return 405
+        if request.scope.get("query_string") or request.headers.getlist("transfer-encoding"):
+            return 400
+        if request.headers.getlist("content-length") not in ([], ["0"]):
+            return 400
+        # A custom header forces a CORS preflight that is never answered, so no other
+        # origin can send this request from a browser; Fetch Metadata and Origin, when
+        # present, must agree. No CORS header is ever sent.
+        if request.headers.getlist("x-panel-frame") != ["1"]:
+            return 403
+        site = request.headers.getlist("sec-fetch-site")
+        origin = request.headers.getlist("origin")
+        if site not in ([], ["same-origin"]) or (origin and (len(origin) != 1 or origin[0] not in config.allowed_origins)):
+            return 403
+        profile = display_profile(request)
+        if profile is None or not frame.permits(profile):
+            return 403
+        return None
+
+    async def frame_still(request: Request) -> Response:
+        refusal = frame_refusal(request)
+        if refusal is not None:
+            if refusal == 403 and frame.deny() == "throttled":
+                refusal = 429
+            headers = {**_FRAME_HEADERS, "Allow": "GET"} if refusal == 405 else _FRAME_HEADERS
+            return Response(status_code=refusal, headers=headers)
+        try:
+            data = await frame.get(request.path_params.get("revision", ""))
+        except FrameError as err:
+            return Response(status_code=_FRAME_STATUS.get(err.reason, 404), headers=_FRAME_HEADERS)
+        return Response(data, media_type="image/jpeg", headers=_FRAME_HEADERS)
+
+    # The LAN ingress already routes /assets/. This dynamic subroute always
+    # checks Home admission and sends no-store, unlike the immutable build.
+    app.add_api_route(
+        "/assets/frame/{revision}", frame_still, include_in_schema=False,
+        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    )
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:

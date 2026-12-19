@@ -215,7 +215,7 @@ test('Home and the detail it opens draw the same view, and fall back to the read
   assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
   // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.
   assert.ok(card.includes('detail.set({ title: label, group })'))
-  assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{:else\}/)
+  assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{#if entry\.photoRevision\}/)
   assert.match(sheet, /<h1 class="grow ell">\{\$detail\?\.title\}<\/h1>/)
   // The grid is the same in each of the twelve places: nothing in the card sizes it by place.
   assert.equal(EVERYDAY_LAYOUT.slots.length, 12)

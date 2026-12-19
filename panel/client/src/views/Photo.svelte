@@ -1,0 +1,74 @@
+<script lang="ts">
+  import { staleNotice } from '../core/status.ts'
+  import { session } from '../shell/runtime.ts'
+
+  let { revision }: { revision: string } = $props()
+  const live = session.state
+  const current = $derived(!staleNotice($live, 'home'))
+  let visible = $state(!document.hidden)
+  let url = $state<string | null>(null)
+  let owned = ''
+  let expiry: ReturnType<typeof setTimeout> | undefined
+  function show(next: string | null) {
+    clearTimeout(expiry)
+    expiry = undefined
+    if (owned) URL.revokeObjectURL(owned)
+    owned = next ?? ''
+    url = next
+  }
+
+  $effect(() => {
+    const change = () => { visible = !document.hidden }
+    document.addEventListener('visibilitychange', change)
+    return () => {
+      document.removeEventListener('visibilitychange', change)
+      show(null)
+    }
+  })
+
+  // A revision is an opaque reference to the current frame. No file name,
+  // upstream URL, photo library access or independent polling in the browser.
+  $effect(() => {
+    if (!visible || !current) return show(null)
+    const controller = new globalThis.AbortController()
+    const signal = controller.signal
+    const path = './assets/frame/' + revision
+    let retry: ReturnType<typeof setTimeout> | undefined
+    async function load() {
+      try {
+        const response = await fetch(path, {
+          signal, mode: 'same-origin', redirect: 'error',
+          cache: 'no-store', headers: { 'X-Panel-Frame': '1' },
+        })
+        if (response.status === 429 || response.status === 503) throw new Error()
+        if (signal.aborted) return
+        if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
+        const image = await response.blob()
+        if (!signal.aborted) show(image.size && image.size <= 24_000 ? URL.createObjectURL(image) : '')
+      } catch {
+        if (signal.aborted) return
+        if (retry) return show('')
+        // One retry for a transient fault, after the gateway's failure cache.
+        retry = setTimeout(load, 6000)
+        return
+      }
+      clearTimeout(limit)
+    }
+    // A new revision cancels its predecessor's request, never the original
+    // grace period for the last good image.
+    if (owned) expiry ??= setTimeout(() => show(''), 18_000)
+    const limit = setTimeout(() => { controller.abort(); show('') }, 18_000)
+    void load()
+    return () => {
+      clearTimeout(limit)
+      clearTimeout(retry)
+      controller.abort()
+    }
+  })
+</script>
+
+{#if url}
+  <img class="photo" src={url} alt="Current Immich selection" decoding="async" onerror={() => show('')} />
+{:else}
+  <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
+{/if}

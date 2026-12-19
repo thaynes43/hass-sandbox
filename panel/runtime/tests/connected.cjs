@@ -259,7 +259,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   const before = [sockets.length, snapshots.length]
   await page.emulateMedia({ colorScheme: 'light' })
   const navy = await canvas()
-  assert.equal(navy, 'rgb(36, 46, 66)')
+  assert.equal(navy, 'rgb(16, 24, 39)')
   await open.focus()
   await page.keyboard.press('Enter')
   await id('theme-noctis').waitFor()
@@ -395,13 +395,20 @@ async function checkLan(display) {
   await id('theme-close').tap()
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
-  const socketCount = sockets.length
   const denied = await page.reload()
   assert.equal(denied.status(), 403)
   assert.equal(await page.title(), 'Panel access denied')
   await page.getByRole('heading', { name: 'Panel access denied' }).waitFor()
   assert.equal(await page.locator('script, link, img, iframe, form').count(), 0)
-  assert.equal(sockets.length, socketCount)
+  // The outgoing app can still retry up to navigation commit. Check the denied
+  // document's own policy and observe a fresh visit with no previous app.
+  assert.equal(denied.headers()['content-security-policy'], "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+  const fresh = await ctx.newPage()
+  const attempts = []
+  fresh.on('websocket', socket => attempts.push(socket.url()))
+  assert.equal((await fresh.goto(origin)).status(), 403)
+  assert.deepEqual(attempts, [])
+  await fresh.close()
   assert.equal(new URL(page.url()).pathname, '/')
   assert.equal(await id('panel-home').count(), 0)
   assert.deepEqual(await ctx.cookies(), [])
@@ -605,6 +612,47 @@ async function checkWeek(display) {
     assert.equal(await id(surface).locator('img, picture, video, audio, canvas').count(), 0)
   }
   await photoShows('group-photos', 'Playing', initialFilter)
+  // The real same-origin endpoint follows only the current frame. No browser
+  // access to HA, filenames or an album. Never keep obsolete frames on screen.
+  const currentFrame = async (portrait) => {
+    await page.waitForFunction((portrait) => {
+      const frame = document.querySelector('img.photo')
+      return frame?.complete && frame.naturalWidth > 0 && frame.naturalHeight > 0 &&
+        (frame.naturalHeight > frame.naturalWidth) === portrait
+    }, portrait)
+    assert.equal(await page.locator('img').count(), 1)
+    assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
+    assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
+  }
+  await send('week portrait')
+  await currentFrame(true)
+  const firstRevision = photoReading.photoRevision
+  await photos.tap()
+  await id('detail').waitFor()
+  await currentFrame(true)
+  const fetcher = id('detail-fetcher')
+  await fetcher.getByText('Last fetch', {exact: true}).waitFor()
+  await fetcher.getByText('Next fetch', {exact: true}).waitFor()
+  await fetcher.getByText('12', {exact: true}).waitFor()
+  assert.doesNotMatch(await fetcher.innerText(), /NeverShow/)
+  // During a transient failure, keep the last good image until the bounded retry.
+  const oldFrame = await page.locator('img.photo').getAttribute('src')
+  await page.route('**/assets/frame/*', route => route.fulfill({ status: 503 }), { times: 1 })
+  const transient = page.waitForResponse(r => r.url().includes('/assets/frame/') && r.status() === 503)
+  await send('week landscape')
+  await transient
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await page.locator('img.photo').getAttribute('src'), oldFrame)
+  await currentFrame(false)
+  assert.notEqual(photoReading.photoRevision, firstRevision)
+  await id('back').tap()
+  await currentFrame(false)
+  await send('week no_photo')
+  await photos.locator('img.photo').waitFor({ state: 'detached' })
+  assert.equal(photoReading.photoRevision, undefined)
+  assert.ok(!requests.some((url) => url.includes('/local/')))
+  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 5)
+  await photoShows('group-photos', 'Playing', initialFilter)
   await photos.tap()
   await photoShows('detail-frame', 'Playing', initialFilter)
   await send('week photo_rename')
@@ -766,6 +814,16 @@ async function checkWeek(display) {
   await id('back').tap()
   await home()
 
+  // A half-width slot has room for one title. Do not spend that line on the shelf name.
+  await id('arrange').tap()
+  await id('group-movies').tap()
+  await id('group-cameras').tap()
+  await id('arrange').tap()
+  await page.locator('[data-fit="half"] [data-testid="movie-glance"] .reading:not(.muted)').first().waitFor()
+  await id('arrange').tap()
+  await id('arrange-reset').tap()
+  await id('arrange').tap()
+
   // H14: the Home card rotates one published shelf every 15 s of the panel clock.
   const shelves = [
     ['In theaters', 'Paper Birds'],
@@ -879,7 +937,10 @@ async function checkWeek(display) {
   await checkDoorTime(display)
   await id('back').tap()
 
-  await id('group-locks').tap()
+  const locks = id('group-locks')
+  assert.match(await locks.innerText(), /1 jammed/i)
+  assert.doesNotMatch(await locks.innerText(), /all ok/i)
+  await locks.tap()
   await status('lock_1', 'locked')
   await status('lock_2', 'unlocked')
   await status('lock_3', 'jammed')
@@ -902,7 +963,7 @@ async function checkWeek(display) {
   await id('entry-zone_1').getByText('66° → 70°', { exact: true }).waitFor()
   await id('arrange').tap()
   await climate.tap()
-  await id('group-notifications').tap()
+  await id('group-garage').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.match(await climate.locator('.head').innerText(), /2 more/)
@@ -1162,7 +1223,12 @@ async function checkWeek(display) {
   assert.equal(report.commands, 0)
   assert.equal(report.scopes, 1)
   assert.deepEqual(faults, [])
-  assert.ok(requests.every(url => url.startsWith(origin + '/')))
+  // Chromium also reports local object URL loads as requests. Only a JPEG
+  // created by this same-origin renderer may use one, never an HTTP redirect.
+  const blobs = requests.filter(url => url.startsWith('blob:'))
+  assert.ok(blobs.length <= 4)
+  assert.ok(blobs.every(url => url.startsWith('blob:' + origin + '/') && /^[-a-f0-9]{36}$/.test(url.split('/').pop())))
+  assert.ok(requests.every(url => url.startsWith(origin + '/') || blobs.includes(url)))
 }
 
 

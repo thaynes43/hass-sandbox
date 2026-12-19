@@ -151,7 +151,7 @@ test('a name that is no longer sent is cleared from the view', () => {
 })
 
 // Rows under the heading in each of the twelve places, read from the card itself.
-const LINES: number[] = JSON.parse(/const LINES = (\[[\d, ]+\])/.exec(readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8'))?.[1] ?? '[]')
+import { PLACE_ROWS as LINES } from '../src/core/weather-view.ts'
 
 test('the named frame is first on the photos card and stays inside every place', () => {
   assert.equal(LINES.length, 12)
@@ -209,4 +209,29 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assert.equal(sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, "").match(/<button/g)?.length, 1)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
   for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
+})
+
+test('only an active photo sensor can carry a bounded frame reference', () => {
+  const photoRevision = '0123456789abcdef01234567'
+  for (const state of ['paused', 'playing']) assert.equal(frame({ state, photoRevision }).photoRevision, photoRevision)
+  for (const patch of [{ state: 'idle' }, { kind: 'input_text' }, { group: 'music' }]) {
+    assert.equal(frame({ photoRevision, ...patch }).photoRevision, undefined)
+  }
+  for (const value of [photoRevision + '/', photoRevision.toUpperCase(), photoRevision.slice(1), 'file.jpg', ['a'], null]) {
+    assert.equal(frame({ photoRevision: value }).photoRevision, undefined)
+  }
+})
+
+test('fetcher facts keep last and next runs separate from the filter on display', () => {
+  const payload = {
+    state: 'idle', lastFetch: '2030-12-31T00:00:00Z', lastFetchCount: 0, nextFetch: '2031-01-06T22:45:00Z',
+  }
+  const rows = (patch = {}) => attributeRows(frame({ ...payload, ...patch }), NOW)
+  assert.deepEqual(rows().map(([name]) => name), ['Last fetch', 'Photos fetched', 'Next fetch'])
+  assert.equal(rows()[1][1], '0')
+  assert.deepEqual(rows({ lastFetchCount: -1 }).map(([name]) => name), ['Last fetch', 'Next fetch'])
+  assert.deepEqual(rows({ lastFetch: '2030-02-30T12:00:00Z' }).map(([name]) => name), ['Next fetch'])
+  assert.deepEqual(rows({ state: 'playing' }), [])
+  assert.deepEqual(rows({ state: null }), [])
+  assert.deepEqual(rows({ group: 'music' }), [])
 })

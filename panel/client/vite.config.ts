@@ -42,6 +42,30 @@ function versionFile(version: string): Plugin {
   }
 }
 
+/** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
+function browserRuntime(): Plugin {
+  return {
+    name: 'panel-browser-runtime',
+    apply: 'build',
+    enforce: 'post',
+    applyToEnvironment: (environment) => environment.config.consumer === 'client',
+    transform(code, id) {
+      if (id.endsWith('/node_modules/svelte/src/internal/client/dom/hydration.js')) {
+        // main.ts uses mount. Svelte's mutable flag otherwise retains hydration branches.
+        const flag = 'export let hydrating = false;'
+        const setter = '\thydrating = value;'
+        if (!code.includes(flag) || !code.includes(setter)) {
+          this.error('Revalidate the Panel hydration setting after upgrading Svelte')
+        }
+        return code.replace(flag, 'export const hydrating = false;').replace(
+          setter,
+          "if (value) throw new Error('This Panel build uses client-side mounting')",
+        )
+      }
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const version = buildVersion(loadEnv(mode, root, 'VITE_'))
   return {
@@ -49,7 +73,7 @@ export default defineConfig(({ mode }) => {
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
-    plugins: [iconSprite(), svelte(), versionFile(version)],
+    plugins: [iconSprite(), svelte(), browserRuntime(), versionFile(version)],
     build: {
       target: 'chrome134',
       // Every chrome134 browser supports modulepreload natively, so the polyfill

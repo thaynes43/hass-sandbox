@@ -62,7 +62,7 @@
 {/if}
 
 <style>
-  /* The leading weather card uses the first three days in a horizontal strip. */
+  /* The five forecast days share the weather card with current conditions. */
   .cols {
     display: flex;
     flex: none;
@@ -107,68 +107,12 @@
   }
 
   :global(.group.hero) .cols {
-    gap: 0;
-    margin-top: auto;
-  }
-
-  :global(.group.hero) .col {
-    flex-direction: row;
-    gap: 0;
-  }
-
-  :global(.group.hero) .col > .reading:not(.day) {
-    min-width: 0;
     flex: 1;
-    flex-direction: column;
-    align-items: start;
-    gap: 0;
-    height: auto;
-    font-size: 0.82em;
+    margin-top: 0.4vh;
   }
-  :global(.group.hero) .col > .reading:not(.day) > span { max-width: 100%; flex: none; }
-  :global(.group.hero) .day {
-    flex: 1;
-    display: grid;
-    grid-template-columns: auto auto;
-    justify-content: start;
-    gap: 2px 9px;
-    min-width: 0;
-    height: auto;
-    font-size: 0.86em;
-  }
-
-  :global(.group.hero) .day .name {
-    min-width: 0;
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  :global(.group.hero) .day .rain {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  :global(.group.hero) .day .cond {
-    grid-column: 1 / -1;
-    min-width: 0;
-  }
-
-  :global(.group.hero) .day .temp {
-    grid-row: 2;
-    font-size: 1.04em;
-    line-height: 1.25;
-    min-width: 0;
-    text-align: left;
-  }
-
-  :global(.group.hero) .day :global(.grow:not(.cond)) {
-    display: none;
-  }
-
-  :global(.group.hero) .day .cond {
-    font-size: 0.95em;
-    line-height: 1.15;
-  }
+  :global(.group.hero) .col { justify-content: space-evenly; }
+  :global(.group.hero) .day { font-size: 0.97em; }
+  :global(.group.hero) .cond { font-size: 0.93em; }
 
   /* Read aloud with the card, not drawn. */
   .sr {

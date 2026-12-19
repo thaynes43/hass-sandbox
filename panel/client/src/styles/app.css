@@ -44,11 +44,11 @@
 /* Noctis: navy, after the Noctis theme of the Movies and Vestaboard pages. Tighter corners. */
 :root,
 [data-palette='noctis'] {
-  --canvas: light-dark(#e8ecf4, #242e42);
-  --surface: light-dark(#ffffff, #2b374e);
+  --canvas: light-dark(#e8ecf4, #101827);
+  --surface: light-dark(#ffffff, #1c2b40);
   --high: light-dark(#d7dfed, #35445f);
   --ink: light-dark(#18212f, #ffffff);
-  --muted: light-dark(#465369, #bac0c6);
+  --muted: light-dark(#465369, #bacbdf);
   --line: light-dark(#c3cddd, #4a5b7c);
   --primary: light-dark(#0b5cb8, #74b9ff);
   --on-primary: light-dark(#ffffff, #06203d);

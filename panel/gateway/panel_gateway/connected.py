@@ -12,9 +12,13 @@ schedule sensor a scheduleGlance of one or two rows when it has a readable summa
 (OP1043 H11; see schedule_glance), notification
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
-binding of the wall photo frame publisher may carry photoFilter, its displayed filter name.
+binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
+and photoRevision, an opaque name for its current frame (OP1310; see photo_reference).
 The Home board binding of the Vestaboard configuration publisher may carry boardFrame,
 its current frame as 132 cells (OP1043 H12; see board_frame).
+The Home photos binding of the Immich fetcher publisher may carry lastFetch and nextFetch
+(UTC ``YYYY-MM-DDTHH:MM:SSZ``) and lastFetchCount (0..100000, only beside a valid
+lastFetch), only while it reports idle, fetching or error (OP1311; see fetch_time).
 Home garage covers with a valid reported state may carry attributes.last_changed, the UTC
 time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from the
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
@@ -36,6 +40,7 @@ from panel_gateway.board_frame import valid_frame
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
 from panel_gateway.movie_rows import MovieListing
+from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     Attributes,
@@ -155,6 +160,16 @@ _PHOTO_FILTER_UNSAFE = re.compile(
 # retained, as the derived 132-cell string (OP1043 H12).
 _BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
 _BOARD_FRAME_KEY = "current_frame"
+# ImmichFetcherApp publishes this sensor with state "idle", "fetching" or "error" and
+# timezone-aware ISO last_fetch / next_fetch beside an int last_fetch_count, people,
+# album, filter and path details. Only these three keys are retained (OP1311).
+_FETCH_PUBLISHER = "sensor.immich_fetcher_status"
+_FETCH_KEYS = ("last_fetch", "next_fetch", "last_fetch_count")
+_FETCH_STATES = frozenset({"idle", "fetching", "error"})
+_FETCH_COUNT_MAX = 100_000
+_FETCH_TIME = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)", re.ASCII
+)
 _NO_STATE = frozenset({"unavailable", "unknown"})
 _HTML_OR_URL = re.compile(r"<\s*[A-Za-z/!?]|://|&#|&[A-Za-z]+;")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
@@ -258,6 +273,13 @@ class ConnectedFeature(FeatureSpec):
                         if school_summary and not lunch_error:
                             state = None
                             attrs.clear()
+        # The declared contact type is needed even with no reading. Never keep
+        # a previous measurement or message alongside unknown/unavailable.
+        if (state is None and self.group in ("garage", "locks") and self.kind == "binary_sensor"
+                and "device_class" in self.attributes):
+            contact = (attributes or {}).get(self.entity, {}).get("device_class")
+            if isinstance(contact, str) and contact in ("door", "garage_door", "window", "opening", "lock"):
+                attrs["device_class"] = contact
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
@@ -282,6 +304,22 @@ class ConnectedFeature(FeatureSpec):
             name = photo_filter((attributes or {}).get(self.entity, {}).get(_PHOTO_FILTER_KEY))
             if name is not None:
                 result["photoFilter"] = name
+            # OP1310: an opaque name for the current frame. The path itself stays on the server.
+            path = photo_reference((attributes or {}).get(self.entity, {}).get(PHOTO_URL_KEY))
+            if path is not None:
+                result["photoRevision"] = photo_revision(path)
+        if self.entity == _FETCH_PUBLISHER and self.group == "photos" and state in _FETCH_STATES:
+            reported = (attributes or {}).get(self.entity, {})
+            last = fetch_time(reported.get("last_fetch"))
+            upcoming = fetch_time(reported.get("next_fetch"))
+            if last is not None:
+                result["lastFetch"] = last
+                count = reported.get("last_fetch_count")
+                # A count only describes the fetch it came from; 0 is a real result.
+                if type(count) is int and 0 <= count <= _FETCH_COUNT_MAX:
+                    result["lastFetchCount"] = count
+            if upcoming is not None:
+                result["nextFetch"] = upcoming
         if self.entity == _BOARD_PUBLISHER and self.group == "board" and state == "ok":
             frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
             if valid_frame(frame):
@@ -300,6 +338,25 @@ def last_changed_text(value: object) -> str | None:
     if seconds is None:
         return None
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_time(value: object) -> str | None:
+    """A timezone-aware ISO time as ``YYYY-MM-DDTHH:MM:SSZ`` UTC; ``None`` otherwise (fail closed)."""
+    if not isinstance(value, str) or not _FETCH_TIME.fullmatch(value):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    try:
+        utc = parsed.astimezone(UTC)
+    except (OverflowError, ValueError):
+        return None
+    if not 2000 <= utc.year <= 2999:
+        return None
+    return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _no_project(states: Mapping[str, str]) -> None:
@@ -448,7 +505,9 @@ def load_policy(data: object) -> Policy:
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
-                feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY})
+                feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY, PHOTO_URL_KEY})
+            if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
+                feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY})
             if feature.key in features:

@@ -165,20 +165,20 @@ test('current conditions read the temperature first and name the condition', () 
 
 test('the smallest Home place fits current conditions and one day', () => {
   const entries = [entry('w', { forecast: WEEK.map((date) => day(date)) })]
-  for (const place of [2, 3, 9]) {
+  for (const place of [3, 4, 5, 6]) {
     const plan = planGlance(entries, place, NOON)
     assert.equal(plan.primary?.key, 'w')
     assert.equal(plan.hero, false)
     assert.deepEqual(plan.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10']])
   }
-  assert.equal(planGlance(entries, 2, NOON).roomy, false)
+  assert.equal(planGlance(entries, 4, NOON).roomy, false)
   assert.equal(planGlance(entries, 9, NOON).roomy, true)
 })
 
-test('roomier places list more days, and the lead place a three-day strip', () => {
+test('roomier places list more days, and the lead place five days', () => {
   const sensor = entry('s', { kind: 'sensor', state: '12', attributes: {} })
   const entries = [sensor, entry('w', { forecast: WEEK.map((date) => day(date)) })]
-  const four = planGlance(entries, 4, NOON)
+  const four = planGlance(entries, 1, NOON)
   assert.equal(four.primary?.key, 'w')
   assert.deepEqual(four.columns.map((column) => column.map(({ id }) => id)), [
     ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'],
@@ -188,11 +188,11 @@ test('roomier places list more days, and the lead place a three-day strip', () =
   const hero = planGlance(entries, 0, NOON)
   assert.equal(hero.hero, true)
   assert.deepEqual(hero.columns.map((column) => column.map(({ id }) => id)), [
-    ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'],
+    ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12', 'day:2031-03-13', 'day:2031-03-14'],
   ])
 
   // A short forecast leaves its spare rows to the group's other readings.
-  const short = planGlance([sensor, entry('w', { forecast: [day('2031-03-10')] })], 4, NOON)
+  const short = planGlance([sensor, entry('w', { forecast: [day('2031-03-10')] })], 1, NOON)
   assert.deepEqual(short.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10', 'entry:s']])
   assert.equal(short.hidden, 0)
   for (let place = -1; place < 15; place += 1) {
@@ -224,9 +224,8 @@ const root = new URL('../', import.meta.url)
 const source = (file: string): string => readFileSync(new URL(file, root), 'utf8')
 
 test('the row table matches the Home card it is planned for', () => {
-  const lines = /const LINES = \[([\d,\s]+)\]/.exec(source('src/views/GroupCard.svelte'))
-  assert.ok(lines)
-  assert.deepEqual(lines[1].split(',').map(Number), [...PLACE_ROWS])
+  assert.match(source('src/views/GroupCard.svelte'), /PLACE_ROWS\[place\]/)
+  assert.equal(PLACE_ROWS.length, 12)
 })
 
 test('the glance is spans inside the card button and the detail keeps its hooks', () => {

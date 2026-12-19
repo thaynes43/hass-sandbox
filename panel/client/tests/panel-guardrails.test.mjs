@@ -25,6 +25,9 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 })
 
 const regressions = [
+  ['a second photo', 'src/views/Photo.svelte', '</script>', '</script><img src={url} />', /R11.*Photo.*<img>/],
+  ['an image path', 'src/views/Photo.svelte', 'src={url}', 'src="/other.jpg"', /R11.*Photo.*<img>/],
+  ['a replaced font', 'src/styles/kitchen.css', './Roboto.woff2', '/external.woff2', /R11.*kitchen.*font-face/],
   ['live video', 'src/views/Home.svelte', '</section>', '<video autoplay></video></section>', /R11.*Home\.svelte.*<video>/],
   ['refreshing stills and posters', 'src/views/GroupCard.svelte', '</button>', '<img src={poster}></button>', /R11.*GroupCard\.svelte.*<img>/],
   ['an embedded browser', 'src/views/Detail.svelte', '</h1>', '</h1><iframe src="/camera"></iframe>', /R11.*Detail\.svelte.*<iframe>/],
