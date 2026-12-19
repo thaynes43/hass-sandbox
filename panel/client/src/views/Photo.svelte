@@ -6,21 +6,29 @@
   const live = session.state
   const current = $derived(!staleNotice($live, 'home'))
   let visible = $state(!document.hidden)
-  let url = $state('')
+  let url = $state<string | null>(null)
+  let owned = ''
+  function show(next: string | null) {
+    if (owned) URL.revokeObjectURL(owned)
+    owned = next ?? ''
+    url = next
+  }
 
   $effect(() => {
     const change = () => { visible = !document.hidden }
     document.addEventListener('visibilitychange', change)
-    return () => document.removeEventListener('visibilitychange', change)
+    return () => {
+      document.removeEventListener('visibilitychange', change)
+      show(null)
+    }
   })
 
   // A revision is an opaque reference to the current frame. No file name,
   // upstream URL, photo library access or independent polling in the browser.
   $effect(() => {
-    if (!visible || !current) return
+    if (!visible || !current) return show(null)
     const controller = new globalThis.AbortController()
     const signal = controller.signal
-    let owned = ''
     const path = './assets/frame/' + revision
     let retry: ReturnType<typeof setTimeout> | undefined
     async function load() {
@@ -30,29 +38,27 @@
           cache: 'no-store', headers: { 'X-Panel-Frame': '1' },
         })
         if (response.status === 429 || response.status === 503) throw new Error()
-        if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return
+        if (signal.aborted) return
+        if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
         const image = await response.blob()
-        if (!signal.aborted && image.size && image.size <= 24_000) {
-          owned = URL.createObjectURL(image)
-          url = owned
-        }
+        if (!signal.aborted) show(image.size && image.size <= 24_000 ? URL.createObjectURL(image) : '')
       } catch {
+        if (signal.aborted) return
+        show('')
         // One retry for a transient fault, after the gateway's failure cache.
-        if (!signal.aborted && !retry) retry = setTimeout(load, 6000)
+        if (!retry) retry = setTimeout(load, 6000)
       }
     }
     void load()
     return () => {
       clearTimeout(retry)
       controller.abort()
-      if (owned) URL.revokeObjectURL(owned)
-      url = ''
     }
   })
 </script>
 
 {#if url}
-  <img class="photo" src={url} alt="Current Immich selection" decoding="async" onerror={() => url = ''} />
+  <img class="photo" src={url} alt="Current Immich selection" decoding="async" onerror={() => show('')} />
 {:else}
-  <span class="muted">Photo unavailable</span>
+  <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
 {/if}

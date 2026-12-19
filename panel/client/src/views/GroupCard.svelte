@@ -187,7 +187,7 @@
       <span class={counts[0].flag}>{counts[0].text}</span>
       {#if counts.length > 1}
         {@const rest = counts.slice(1).filter((item) => item.flag).reduce((sum, item) => sum + item.count, 0)}
-        {#if rest}<span class="warn">+{rest} alerts</span>{/if}
+        {#if rest}<span class="warn">+{rest} alert{rest === 1 ? '' : 's'}</span>{/if}
       {/if}
     </span>
   {:else if frame?.photoRevision}

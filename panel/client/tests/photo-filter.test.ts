@@ -221,3 +221,17 @@ test('only an active photo sensor can carry a bounded frame reference', () => {
     assert.equal(frame({ photoRevision: value }).photoRevision, undefined)
   }
 })
+
+test('fetcher facts keep last and next runs separate from the filter on display', () => {
+  const payload = {
+    state: 'idle', lastFetch: '2030-12-31T00:00:00Z', lastFetchCount: 0, nextFetch: '2031-01-06T22:45:00Z',
+  }
+  const rows = (patch = {}) => attributeRows(frame({ ...payload, ...patch }), NOW)
+  assert.deepEqual(rows().map(([name]) => name), ['Last fetch', 'Photos fetched', 'Next fetch'])
+  assert.equal(rows()[1][1], '0')
+  assert.deepEqual(rows({ lastFetchCount: -1 }).map(([name]) => name), ['Last fetch', 'Next fetch'])
+  assert.deepEqual(rows({ lastFetch: '2030-02-30T12:00:00Z' }).map(([name]) => name), ['Next fetch'])
+  assert.deepEqual(rows({ state: 'playing' }), [])
+  assert.deepEqual(rows({ state: null }), [])
+  assert.deepEqual(rows({ group: 'music' }), [])
+})

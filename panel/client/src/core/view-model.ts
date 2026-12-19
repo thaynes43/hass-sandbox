@@ -289,6 +289,17 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       if (raw.notificationPaused === true) entry.notificationPaused = true
     }
   }
+  // Only the publisher's normalized run times and count, never its settings.
+  if (group === 'photos' && kind === 'sensor' && ['idle', 'fetching', 'error'].includes(state ?? '')) {
+    for (const [field, name] of [['lastFetch', 'Last fetch'], ['nextFetch', 'Next fetch']]) {
+      const stamp = raw[field]
+      if (!isText(stamp, 20) || new Date(stamp).toJSON() !== stamp.replace('Z', '.000Z')) continue
+      clean[name] = stamp
+      if (field === 'lastFetch' && raw.lastFetchCount !== null && bounded(raw.lastFetchCount, 0, 100000) && Number.isInteger(raw.lastFetchCount)) {
+        clean['Photos fetched'] = raw.lastFetchCount
+      }
+    }
+  }
   if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
     // A bad or missing name leaves the reading as it was. The name is kept as sent.
     const revision = raw.photoRevision
@@ -896,7 +907,7 @@ export function attributeRows(entry: Entry, now: number): [name: string, value: 
     else if (name.endsWith('temperature') || name === 'target_temp_low' || name === 'target_temp_high') text = degrees(value)
     else if (name === 'start_time' || name === 'end_time') {
       text = entry.kind === 'calendar' ? calendarClockText(value, now) : clockText(value, now)
-    } else if (name === 'finishes_at' || name === 'last_changed') text = clockText(value, now)
+    } else if (name === 'finishes_at' || name === 'last_changed' || name.endsWith(' fetch')) text = clockText(value, now)
     else if (name === 'device_class' || name === 'hvac_action') text = words(String(value))
     else text = typeof value === 'number' ? trim(value) : value
     rows.push([ATTRIBUTE_LABELS[name] ?? words(name), text ?? String(value)])
