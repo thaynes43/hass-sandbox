@@ -314,7 +314,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
 
 // A room sits above Home. Its items and Theme are separate layers.
 // Re-selecting a destination may leave the hash unchanged, so exercise real taps.
-async function checkDismissal({ page, id, home, slugs, snapshots, sockets }) {
+async function checkDismissal({ page, id, home, slugs, snapshots, sockets, requests }) {
   const top = id('nav-home')
   const detail = id('detail')
   const hidden = { state: 'hidden' }
@@ -375,6 +375,23 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets }) {
   await id('entry-row_2_0').waitFor()
   await escape()
   await home()
+
+  // Diagnostics owns its fault drill. It still needs a separate failure
+  // boundary, but opening it should only fetch one on-demand script.
+  const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
+  const loaded = scripts()
+  await id('nav-diagnostics').tap()
+  await id('fault-drill').waitFor()
+  assert.equal(scripts(), loaded + 1)
+  await id('seed-fault').tap()
+  const fault = page.locator('[data-slot="diagnostics.fault-drill"][data-state="faulted"]')
+  await fault.waitFor()
+  await id('seed-fault').tap()
+  await fault.getByRole('button', { name: 'Try again' }).tap()
+  await id('fault-drill').waitFor()
+  await top.tap()
+  await home()
+  assert.equal(scripts(), loaded + 1)
   assert.equal(sockets.length, initial)
 }
 
