@@ -120,6 +120,16 @@ async function run() {
     await slider(denied).dispatchEvent('keydown', { key: 'ArrowRight' })
     await slider(denied).dispatchEvent('keyup', { key: 'ArrowRight' })
     await exchange()
+    // Touch at compact and full viewport sizes still needs a usable, readable track.
+    for (const [width, height] of [[1280, 720], [1728, 1072], [1920, 1080]]) {
+      await page.setViewportSize({ width, height })
+      const dimensions = await slider(light).evaluate(el => {
+        const box = el.getBoundingClientRect()
+        return { height: box.height, right: box.right, overflow: el.scrollWidth - el.clientWidth }
+      })
+      assert.ok(dimensions.height >= 64 && dimensions.right <= width + 1 && dimensions.overflow <= 1)
+      assert.equal(await slider(light).getAttribute('role'), 'slider')
+    }
     const epoch = (await state()).epoch
     for (const [index, args] of [{ percent: 101 }, { percent: 40, extra: true }].entries()) {
       assert.deepEqual(await exchange([{
