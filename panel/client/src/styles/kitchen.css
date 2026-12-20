@@ -324,32 +324,25 @@
 .home .place[data-fit='half'] .group[data-slot='home.calendar'] .cal-scroll { min-height: 0; }
 .home .place[data-fit='half'] .group[data-slot='home.calendar'] .head::after { content: '›'; }
 
-/* Room scroll opens on a whole line (OP1316). The four stacks share one
- * scrollport, so its bottom edge crosses a different row in each column.
- * Every room line is one module L = 22px (3L = 66px tap): text lines, row
- * padding and the space between groups are whole modules, and each wrapped
- * line adds one. The scrollport is a size container, so the stacks start
- * mod(height - 6px, L) lower and the bottom edge of the opening frame falls
- * between two lines in every column. Without mod() and container units the
- * block is skipped and rooms keep the earlier layout. */
-@supports (margin-top: mod(100cqh - 6px, 22px)) {
-  .room .banks { --room-line: 22px; container-type: size; }
+/* At room open the four columns share a single scroll edge. Set the first
+ * line 8px (bank) + 16px (row) into the stack, then add a full 32px line
+ * for each wrap. Two bank insets and the gap also add up to one line.
+ * The gap above each stack accounts for the actual height below the room
+ * summary. Browsers without mod() keep the ordinary scrolling layout. */
+@supports (margin-top: mod(100cqh - 24px, 32px)) {
+  .room .banks { --room-line: 32px; container-type: size; }
   .room .banks > .stack {
-    margin-top: mod(100cqh - 6px, var(--room-line));
-    row-gap: calc(var(--room-line) - 12px);
+    margin-top: mod(100cqh - 24px, var(--room-line));
+    row-gap: 16px;
   }
-  .room .bank { padding-block: 6px; }
   .room .bank .unit {
     align-items: start;
-    min-height: calc(3 * var(--room-line));
-    padding-block: var(--room-line);
+    padding-block: 16px;
   }
-  /* The 1px divider is part of the row, so it comes off the top padding. */
-  .room .bank .unit + .unit { padding-top: calc(var(--room-line) - 1px); }
-  .room .bank .unit, .room .bank .unit * { line-height: var(--room-line); }
-  /* The badge and arrow stay centered and never add height to the head row. */
+  .room .bank .unit + .unit { padding-top: 15px; } /* plus the 1px divider */
+  .room .bank :is(.unit, .title, .val, small) { line-height: var(--room-line); }
   .room .bank .bankhead > :is(.badge, svg) {
     align-self: center;
-    margin-block: calc(-1 * var(--room-line));
+    margin-block: -4px; /* keep the 40px badge from stretching a 32px line */
   }
 }
