@@ -85,7 +85,7 @@ function room(capabilities: readonly string[] = GRANT, model: Model = MODEL, vie
 }
 
 test('every light and fan reading is listed in model order, granted or not, and nothing else is', () => {
-  const { rows, shown, see, commands } = room()
+  const { rows, shown, commands } = room()
   assert.deepEqual(rows().map((row) => [row.key, row.kind, row.label, row.value]), [
     [K.island, 'light', 'Island', 'Off'],
     [K.sink, 'light', 'Sink', '50%'],
