@@ -312,6 +312,72 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   assert.equal(await canvas(), navy)
 }
 
+// A room sits above Home. Its items and Theme are separate layers.
+// Re-selecting a destination may leave the hash unchanged, so exercise real taps.
+async function checkDismissal({ page, id, home, slugs, snapshots, sockets }) {
+  const top = id('nav-home')
+  const detail = id('detail')
+  const hidden = { state: 'hidden' }
+  const room = (slug) => id('nav-' + slug)
+  const escape = () => page.keyboard.press('Escape')
+  const initial = sockets.length
+  await home()
+  assert.equal(new URL(page.url()).hash, '#/')
+  const start = snapshots.length
+  for (const group of ['weather', 'garage', 'locks', 'climate', 'photos']) {
+    await id('group-' + group).tap()
+    await detail.waitFor()
+    await top.tap()
+    await detail.waitFor(hidden)
+    await home()
+  }
+  await id('arrange').tap()
+  await id('arrange-bar').waitFor()
+  await top.tap()
+  await id('arrange-bar').waitFor(hidden)
+  await id('arrange').tap()
+  await id('arrange-bar').waitFor()
+  await escape()
+  await id('arrange-bar').waitFor(hidden)
+  assert.equal(snapshots.length, start)
+
+  for (const [index, slug] of slugs.entries()) {
+    const current = room(slug)
+    const before = snapshots.length
+    await current.tap()
+    await id('entry-row_' + (index + 1) + '_0').waitFor()
+    assert.equal(await current.getAttribute('aria-current'), 'page')
+    assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+    if (index % 2) {
+      await id('group-lights-detail').tap()
+      await detail.waitFor()
+    }
+    await current.tap()
+    await home()
+    assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
+  }
+
+  await room(slugs[0]).tap()
+  await id('entry-row_1_0').tap()
+  await detail.waitFor()
+  await room(slugs[1]).tap()
+  await id('entry-row_2_0').tap()
+  await detail.waitFor()
+  await id('theme-open').tap()
+  await id('theme').waitFor()
+  await page.keyboard.down('Escape')
+  await id('theme').waitFor(hidden)
+  await page.keyboard.down('Escape') // holding the key must not dismiss the layer underneath
+  await page.keyboard.up('Escape')
+  assert.equal(await detail.isVisible(), true)
+  await escape()
+  await detail.waitFor(hidden)
+  await id('entry-row_2_0').waitFor()
+  await escape()
+  await home()
+  assert.equal(sockets.length, initial)
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -366,6 +432,7 @@ async function checkLan(display) {
     await home()
   }
 
+  await checkDismissal(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
   const oldReading = weather.getByText('20°C', { exact: true })
