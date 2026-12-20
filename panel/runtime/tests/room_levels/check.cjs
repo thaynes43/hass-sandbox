@@ -145,7 +145,8 @@ async function run() {
     await touch('touchCancel')
     await exchange()
     await startDrag(light, 10, 80)
-    assert.equal(await slider(light).getAttribute('aria-valuenow'), '80')
+    assert.equal(await slider(light).getAttribute('data-preview'), '80')
+    assert.equal(await slider(light).getAttribute('aria-valuenow'), '0')
     const before = (await state()).seq
     await exchange([outside(light, 45)])
     assert.equal((await state()).model[light].attributes.brightness, 115)
