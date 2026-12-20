@@ -6,6 +6,20 @@ const { createInterface } = require('node:readline')
 const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 
+async function bounded(promise, task) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout during ' + task)), 10000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function run() {
   const bundle = await script('room-level-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
@@ -14,10 +28,11 @@ async function run() {
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const exit = once(peer, 'exit')
+  let completed = false
   try {
     const stream = createInterface({ input: peer.stdout })[Symbol.asyncIterator]()
     async function next() {
-      const { done, value } = await stream.next()
+      const { done, value } = await bounded(stream.next(), 'level peer read')
       assert.ok(!done, 'level peer closed')
       return JSON.parse(value)
     }
@@ -101,6 +116,10 @@ async function run() {
     const [light, denied, fan] = keys[views[0]]
     await status(light, 'ready')
     await status(denied, 'disabled')
+    assert.ok(await slider(denied).isDisabled())
+    await slider(denied).dispatchEvent('keydown', { key: 'ArrowRight' })
+    await slider(denied).dispatchEvent('keyup', { key: 'ArrowRight' })
+    await exchange()
     const epoch = (await state()).epoch
     for (const [index, args] of [{ percent: 101 }, { percent: 40, extra: true }].entries()) {
       assert.deepEqual(await exchange([{
@@ -168,11 +187,18 @@ async function run() {
     await deniedOnWire(light)
     assert.equal(calls, 26)
     assert.deepEqual(faults, [])
-    console.log('12 rooms, 26 confirmed level changes. No commands on drag preview, cancellation or revoked access.')
+    completed = true
   } finally {
     peer.stdin.end()
     await browser.close()
-    assert.deepEqual(await exit, [0, null])
+    try {
+      const result = await bounded(exit, 'level peer exit')
+      if (completed) assert.deepEqual(result, [0, null])
+    } catch (error) {
+      if (peer.exitCode === null && peer.signalCode === null) peer.kill()
+      if (completed) throw error
+    }
   }
+  console.log('12 rooms, 26 confirmed level changes. No commands on drag preview, cancellation or revoked access.')
 }
 run().catch(error => { console.error(error); process.exitCode = 1 })
