@@ -9,6 +9,9 @@
   import {
     arrange,
     closeTheme,
+    detail,
+    dismissLayers,
+    goHome,
     now,
     openTheme,
     resetLayout,
@@ -52,7 +55,52 @@
     closeTheme()
     document.getElementById('theme-open')?.focus()
   }
+
+  // Only what the handlers read of a click and of a key press.
+  interface Tap {
+    button: number
+    metaKey: boolean
+    ctrlKey: boolean
+    shiftKey: boolean
+    altKey: boolean
+    preventDefault: () => void
+  }
+  interface Press {
+    key: string
+    repeat: boolean
+    defaultPrevented: boolean
+  }
+
+  // A click with a modifier or another button opens the link's own address elsewhere. It is left to the browser.
+  function plain(event: Tap): boolean {
+    return event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+  }
+
+  // Home always lands on a bare Home. On Home the address does not change, so nothing else would close the layers.
+  function tapHome(event: Tap): void {
+    if (plain(event) && $route.kind === 'home') dismissLayers()
+  }
+
+  // The dock works like a switcher: the room on screen closes back to Home, from its detail too.
+  // Any other room is a plain link, and the address change opens it.
+  function tapRoom(event: Tap, slug: string): void {
+    if (!plain(event) || $route.slug !== slug) return
+    event.preventDefault()
+    goHome()
+  }
+
+  // Escape closes the top layer only: the picker, then a detail, then Arrange or the room.
+  // A held key repeats, and a repeat closes nothing more.
+  function onkeydown(event: Press): void {
+    if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return
+    if ($themeOpen) shutTheme()
+    else if ($detail) detail.set(null)
+    else if ($arrange.on) toggleArrange()
+    else if ($route.kind === 'room') goHome()
+  }
 </script>
+
+<svelte:window {onkeydown} />
 
 <div class="frame">
   <header class="line">
@@ -110,7 +158,7 @@
         href={hrefFor('home')}
         data-testid="nav-home"
         aria-current={$route.kind === 'home' ? 'page' : undefined}
-        onclick={closeTheme}
+        onclick={tapHome}
       >
         <Icon name="home" />Home
       </a>
@@ -142,7 +190,8 @@
         href={hrefFor(`rooms/${slug}`)}
         data-testid="nav-{slug}"
         aria-current={$route.slug === slug ? 'page' : undefined}
-        onclick={closeTheme}
+        title={$route.slug === slug ? 'Open. Select again to go Home.' : undefined}
+        onclick={(event) => tapRoom(event, slug)}
       >
         <span><Icon name={slug} /></span>
         {label}
