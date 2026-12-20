@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
-import { resolveRoute, type Route } from '../core/router.ts'
+import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
@@ -175,6 +175,23 @@ export function toggleArrange(): void {
   arrange.set({ on: !arrange.get().on, picked: null, undo: [] })
 }
 
+/** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
+export function dismissLayers(): void {
+  if (detail.get() !== null) detail.set(null)
+  closeTheme()
+  if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+}
+
+/**
+ * Home from anywhere. On another route only the address moves, and the hash
+ * handler below does the rest, so the view is asked for once. On Home the
+ * address stays the same and no event follows, so the layers close here.
+ */
+export function goHome(): void {
+  if (route.get().kind === 'home') dismissLayers()
+  else window.location.hash = hrefFor('home')
+}
+
 /** First tap picks a group, the second swaps the two places. Tapping the picked one lets go. */
 export function pickGroup(groupId: string): void {
   const state = arrange.get()
@@ -230,9 +247,7 @@ export function startRuntime(): void {
 
   window.addEventListener('hashchange', () => {
     const next = resolveRoute(window.location.hash)
-    detail.set(null)
-    closeTheme()
-    if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+    dismissLayers()
     route.set(next)
     if (next.viewId !== null) session.setView(next.viewId)
   })
