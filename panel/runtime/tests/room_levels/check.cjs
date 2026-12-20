@@ -72,6 +72,16 @@ async function run() {
       calls++
       assert.deepEqual(await exchange([], [key + '.level', { percent }]), ['accepted'])
       await status(key, 'pending')
+      if (calls === 1) {
+        // A second display can report the intended level before this request
+        // takes effect. Neither that nor a wrong level in our context confirms.
+        assert.deepEqual(await exchange([outside(key, percent)]), [])
+        assert.equal((await state()).model[key].attributes.brightness, Math.round(255 * percent / 100))
+        await status(key, 'pending')
+        assert.deepEqual(await exchange(['mismatch']), [])
+        assert.equal((await state()).model[key].attributes.brightness, Math.round(255 * 12 / 100))
+        await status(key, 'pending')
+      }
       assert.deepEqual(await exchange(['deliver']), ['confirmed'])
       await status(key, 'confirmed')
       assert.equal(await slider(key).getAttribute('aria-valuenow'), String(percent))
@@ -92,6 +102,11 @@ async function run() {
     await status(light, 'ready')
     await status(denied, 'disabled')
     const epoch = (await state()).epoch
+    for (const [index, args] of [{ percent: 101 }, { percent: 40, extra: true }].entries()) {
+      assert.deepEqual(await exchange([{
+        type: 'command', actionId: light + '.level', args, requestId: 'invalid-' + index, epoch,
+      }]), ['rejected'])
+    }
     await deniedOnWire(denied)
     await deniedOnWire(keys[views[1]][0])
     await startDrag(denied, 20, 70)
@@ -101,7 +116,13 @@ async function run() {
     await touch('touchCancel')
     await exchange()
     await startDrag(light, 10, 80)
-    await exchange([outside(light, 45), outside(light, 0)])
+    assert.equal(await slider(light).getAttribute('aria-valuenow'), '80')
+    const before = (await state()).seq
+    await exchange([outside(light, 45)])
+    assert.equal((await state()).model[light].attributes.brightness, 115)
+    await exchange([outside(light, 0)])
+    assert.equal((await state()).seq, before + 2)
+    assert.equal((await state()).model[light].state, 'off')
     await touch('touchEnd')
     await exchange()
     assert.equal(await slider(light).getAttribute('aria-valuenow'), '0')

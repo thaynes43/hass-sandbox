@@ -82,6 +82,10 @@ async def main():
                     assert pending is not None
                     observe(h.ha, *pending)
                     pending = None
+                elif frame == "mismatch":
+                    assert pending is not None
+                    entity, wanted, context = pending
+                    observe(h.ha, entity, 12 if wanted != 12 else 13, context)
                 elif frame["type"] == "outside":
                     observe(h.ha, targets[frame["key"]], frame["percent"], "another-display")
                 else:
