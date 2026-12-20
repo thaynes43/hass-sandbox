@@ -200,6 +200,19 @@ test('a drag previews locally, sends one exact absolute level at release and onl
   assert.deepEqual(shown(K.vent), ['ready', 33, '', true])
 })
 
+test('relative steps wait for the reading after an early confirmation, including across unrelated changes', () => {
+  const { net, levels, commands, drag } = room()
+  assert.equal(drag(K.ceiling, 40, 67), true)
+  net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
+  assert.equal(levels.step(K.ceiling, 'increase'), false)
+  net.last.push(diff(1, { [K.sink]: light('Sink', 'on', 130) }))
+  assert.equal(levels.step(K.ceiling, 'decrease'), false)
+  assert.equal(commands().length, 1)
+  net.last.push(diff(2, { [K.ceiling]: fan('Ceiling fan', 'on', 67) }))
+  assert.equal(levels.step(K.ceiling, 'increase'), true)
+  assert.deepEqual(commands()[1].args, { percent: 68 })
+})
+
 test('zero turns off, no change sends nothing, and keys step by one or go to either end', () => {
   const { net, levels, commands, shown, drag } = room()
   // Released where it reads: no action, for a tap or after a round trip.

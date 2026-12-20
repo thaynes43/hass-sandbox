@@ -83,7 +83,7 @@ export interface Levels {
 
 type Outcome =
   | { status: 'confirmed'; target: number }
-  | { status: 'awaiting'; target: number; epoch: number; seq: number }
+  | { status: 'awaiting'; target: number; epoch: number; entry: unknown }
   | { status: 'fault'; reason: FeedbackReason }
 
 /** What is remembered about one row between session states. */
@@ -205,7 +205,7 @@ function observe(memory: Memory, state: SessionState, key: string, percent: numb
       outcome = { status: 'confirmed', target: memory.target }
     } else if (percent !== null) {
       // The confirmation can precede the corresponding diff. The requested level is never shown early.
-      outcome = { status: 'awaiting', target: memory.target, epoch: state.epoch, seq: state.seq }
+      outcome = { status: 'awaiting', target: memory.target, epoch: state.epoch, entry: state.model?.[key] }
     } else {
       outcome = null
     }
@@ -214,11 +214,12 @@ function observe(memory: Memory, state: SessionState, key: string, percent: numb
   }
 
   if (outcome?.status === 'awaiting') {
-    // Only the immediately following diff on this live epoch can complete the pair.
+    // Diffs replace only the entries they contain. A different row changing
+    // cannot establish a fresh starting level for this slider.
     if (state.stale || !state.available || !state.controlsEnabled || state.epoch !== outcome.epoch || percent === null) {
       outcome = null
-    } else if (state.seq !== outcome.seq) {
-      outcome = state.seq === outcome.seq + 1 && percent === outcome.target ? { status: 'confirmed', target: outcome.target } : null
+    } else if (state.model?.[key] !== outcome.entry) {
+      outcome = percent === outcome.target ? { status: 'confirmed', target: outcome.target } : null
     }
   }
   if (outcome?.status === 'confirmed') {
@@ -358,6 +359,9 @@ export function createLevels(session: LevelSession, capabilities: readonly strin
       // A key stands alone, and never competes with a finger on the same row.
       const row = rowAt(key)
       if (drags.has(key) || !row || row.percent === null) return false
+      // A confirmed request can still be ahead of the displayed reading.
+      // An absolute drag or endpoint remains unambiguous during that interval.
+      if ((step === 'increase' || step === 'decrease') && memory.get(key)?.outcome?.status === 'awaiting') return false
       const target = step === 'min' ? 0 : step === 'max' ? 100 : row.percent + (step === 'increase' ? 1 : -1)
       return send(key, Math.min(100, Math.max(0, target)))
     },
