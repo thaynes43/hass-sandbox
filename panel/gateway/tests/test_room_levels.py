@@ -516,6 +516,24 @@ async def test_unconfirmed_off_releases_the_target_for_the_other_display(ending:
 
 
 @async_test
+async def test_level_send_error_frees_target_for_another_session_after_reconnect() -> None:
+    async with harness() as h:
+        a, first = await open_view(h)
+        b, _ = await open_view(h)
+        h.ha.fail_send_on_call = ConnectionError("closed")
+        await a.send(cmd(first["epoch"], act(FAN), {"percent": 80}, "failed"))
+        await h.clock.advance(0)
+        assert results(a.drain()) == [("failed", "error")]
+        assert sent(h) == []
+        (fresh,) = of_type(await h.tick(b, 5, step=0.25), "snapshot")
+        assert a.close_code is None
+        await b.send(cmd(fresh["epoch"], act(FAN), {"percent": 80}, "retry"))
+        await h.clock.advance(0)
+        assert results(b.drain()) == [("retry", "accepted")]
+        assert sent(h) == [("fan", "set_percentage", FAN, {"percentage": 80})]
+
+
+@async_test
 async def test_queued_level_is_reserved_then_released_if_its_reading_changes() -> None:
     async with harness() as h:
         a, first = await open_view(h)
