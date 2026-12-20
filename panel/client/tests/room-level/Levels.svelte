@@ -27,17 +27,27 @@
     }
   })
 
+  /** The parts of a pointer event on a slider, and of a key event, that are read here. */
+  type Point = {
+    clientX: number
+    pointerId: number
+    isPrimary: boolean
+    button: number
+    currentTarget: { getBoundingClientRect(): { left: number; width: number }; setPointerCapture(pointer: number): void }
+  }
+  type Key = { key: string; repeat: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean; preventDefault(): void }
+
   /** Where the pointer is across the whole slider, left edge 0 and right edge 100. Not a number on a slider of no width. */
-  function at(event: PointerEvent & { currentTarget: HTMLElement }): number {
+  function at(event: Point): number {
     const rect = event.currentTarget.getBoundingClientRect()
     return Math.min(100, Math.max(0, Math.round(((event.clientX - rect.left) * 100) / rect.width)))
   }
 
-  const mine = (row: LevelRow, event: PointerEvent) => active?.key === row.key && active.pointer === event.pointerId
+  const mine = (row: LevelRow, event: Point) => active?.key === row.key && active.pointer === event.pointerId
   const shown = (row: LevelRow) => row.preview ?? row.percent
   const text = (row: LevelRow) => (row.preview === null ? row.value : row.preview === 0 ? 'Off' : `${row.preview}%`)
 
-  function down(row: LevelRow, event: PointerEvent & { currentTarget: HTMLElement }) {
+  function down(row: LevelRow, event: Point) {
     if (!event.isPrimary || event.button !== 0) return
     if (active) levels?.cancel(active.key)
     active = null
@@ -51,20 +61,20 @@
     }
   }
 
-  function up(row: LevelRow, event: PointerEvent & { currentTarget: HTMLElement }) {
+  function up(row: LevelRow, event: Point) {
     if (!mine(row, event)) return
     active = null
     levels?.commit(row.key, at(event))
   }
 
   /** The browser took the gesture (a vertical scroll), or the pointer was lost: nothing is sent. */
-  function drop(row: LevelRow, event: PointerEvent) {
+  function drop(row: LevelRow, event: Point) {
     if (!mine(row, event)) return
     active = null
     levels?.cancel(row.key)
   }
 
-  function key(row: LevelRow, event: KeyboardEvent) {
+  function key(row: LevelRow, event: Key) {
     const step = KEYS[event.key]
     if (!step || !Object.hasOwn(KEYS, event.key) || event.altKey || event.ctrlKey || event.metaKey || !row.canSet) return
     event.preventDefault()
