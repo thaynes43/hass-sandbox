@@ -530,6 +530,47 @@ async function checkDoorTime({ page, id, send }) {
   assert.equal((await send('audit')).commands, 0)
 }
 
+// Check actual glyph boxes at the room boundary, including wrapped titles,
+// secondary lines and values. Element overflow alone misses a half-visible row.
+async function checkRoomLines({ page, id }) {
+  const port = id('room-scroll')
+  const last = id('entry-window_15')
+  await last.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const metrics = await port.evaluate(el => {
+      el.scrollTop = 0
+      const bounds = el.getBoundingClientRect()
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      let partial = 0
+      while (walker.nextNode()) {
+        if (!walker.currentNode.textContent.trim()) continue
+        range.selectNodeContents(walker.currentNode)
+        for (const line of range.getClientRects()) {
+          if (line.width && line.top < bounds.bottom - 2 && line.bottom > bounds.bottom + 2) partial++
+        }
+      }
+      return {
+        partial,
+        overflow: el.scrollWidth - el.clientWidth,
+        scrolls: el.scrollHeight > el.clientHeight,
+        tap: Math.min(...Array.from(el.querySelectorAll('button'), b => b.getBoundingClientRect().height)),
+      }
+    })
+    assert.equal(metrics.partial, 0, 'partial room text at ' + width)
+    assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 64)
+    await port.evaluate(el => { el.scrollTop = el.scrollHeight })
+    const end = await last.boundingBox()
+    const frame = await port.boundingBox()
+    assert.ok(end.y >= frame.y && end.y + end.height <= frame.y + frame.height + 1)
+  }
+  await last.tap()
+  await id('detail-window_15').waitFor()
+  await id('back').tap()
+}
+
 // A separate session exercises the production server with synthetic Home sources.
 async function checkWeek(display) {
   const { origin, page, cdp, home, id, send, faults, requests } = display
@@ -800,6 +841,7 @@ async function checkWeek(display) {
   await id('group-music').waitFor()
 
   await id('nav-kitchen-dining').tap()
+  await checkRoomLines(display)
   await id('entry-room_player').tap()
   await id('now-playing').waitFor()
   await text('Kitchen speaker')
