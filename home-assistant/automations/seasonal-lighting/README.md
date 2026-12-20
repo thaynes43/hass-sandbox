@@ -52,7 +52,7 @@ recolored live to red HS 0/100, green HS 120/100 and warm white HS 38/30. Bright
 
 | Scene | Lights | Brightness |
 | --- | --- | --- |
-| `scene.hue_calla_christmas` (walkway) | each side 01→04: red, green, warm white, red | 217 (85%) |
+| `scene.hue_calla_christmas` (walkway path lights) | each side 01→04: red, green, red, green; no white (Tom, December 19) | 217 (85%) |
 | `scene.hue_lily_christmas` (house uplights) | left 01→03: red, warm white, green · right 01→03: green, warm white, red (mirrored) | 230 (90%) |
 | `scene.front_porch_recessed_lights_christmas` | red, warm white, red: brightest and lightest in the middle (Tom) | 166 / 255 / 166 |
 
