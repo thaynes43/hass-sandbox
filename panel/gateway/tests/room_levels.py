@@ -46,8 +46,9 @@ Blocked, and why:
 * Runtime ``ServiceCall`` carries data only for ``media_player.volume_set``; brightness
   and percentage need ``LevelCall``, a test-only subclass. A runtime level action
   needs a reviewed runtime change.
-* No in-flight reservation for level calls (only ``volume_set`` has one), so two
-  displays can race; the second is refused at dispatch only once HA has reported the first.
+* A level change reserves its target across sessions of one gateway until
+  confirmation or failure. Disconnect releases the reservation. This cannot
+  serialize independent gateway processes or external controllers.
 * A light that quantises brightness can report a value displaying as another percent;
   that confirms ``error``, never a false ``confirmed``.
 * Nothing here proves a physical device supports dimming or speed steps.
@@ -172,6 +173,7 @@ def _level_action(key: str, entity: str, kind: str) -> ActionSpec:
         allowed_calls=frozenset(calls.values()),
         eligible=eligible,
         require_context=True,
+        reserve_target=True,
         admit=admit,
         confirm_attributes=frozenset({attribute}),
     )

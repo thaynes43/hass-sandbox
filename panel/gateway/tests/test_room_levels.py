@@ -458,36 +458,85 @@ async def test_a_contextless_ack_cannot_confirm() -> None:
 
 
 @async_test
-async def test_a_queued_duplicate_is_refused_at_dispatch_once_ha_reports_the_first() -> None:
-    async with harness() as h:
+async def test_duplicate_and_conflicting_levels_refused_before_ack_and_until_observation() -> None:
+    async with harness(command_burst=10) as h:
         h.ha.ack_context = CTX
         h.ha.hold_acks = True
-        c, snap = await open_view(h)
-        await c.send(cmd(snap["epoch"], act(FAN), {"percent": 80}, "first"))
-        await c.send(cmd(snap["epoch"], act(FAN), {"percent": 80}, "second"))
+        a, first = await open_view(h)
+        b, other = await open_view(h)
+        await a.send(cmd(first["epoch"], act(FAN), {"percent": 80}, "first"))
+        await a.send(cmd(first["epoch"], act(FAN), {"percent": 80}, "same"))
+        await b.send(cmd(other["epoch"], act(FAN), {"percent": 0}, "opposite"))
         await h.clock.advance(0)
+        assert results(a.drain()) == [("same", "rejected")]
+        assert results(b.drain()) == [("opposite", "rejected")]
         h.ha.hold_acks = False
         h.ha.release_acks()
-        report(h, FAN, CTX, percentage=80)  # HA reports the first right behind its ACK
-        msgs = c.drain() + await h.tick(c, 1.0)
-        assert sorted(results(msgs)) == sorted([("first", "accepted"), ("first", "confirmed"), ("second", "rejected")])
-        assert sent(h) == [("fan", "set_percentage", FAN, {"percentage": 80})]
-        assert h.gateway.denials == {"target_ineligible_at_dispatch": 1}
+        await h.clock.advance(0)
+        assert results(a.drain()) == [("first", "accepted")]
+        await b.send(cmd(other["epoch"], act(FAN), {"percent": 80}, "second"))
+        await b.send(cmd(other["epoch"], act(LAMP), {"percent": 0}, "another"))
+        await h.clock.advance(0)
+        assert results(b.drain()) == [("second", "rejected"), ("another", "accepted")]
+        assert h.gateway.denials == {"target_pending": 3}
+        assert sent(h) == [
+            ("fan", "set_percentage", FAN, {"percentage": 80}),
+            ("light", "turn_off", LAMP, None),
+        ]
+        report(h, FAN, CTX, percentage=80)
+        await h.clock.advance(0)
+        assert results(a.drain()) == [("first", "confirmed")]
+        await b.send(cmd(other["epoch"], act(FAN), {"percent": 0}, "after"))
+        await h.clock.advance(0)
+        assert results(b.drain()) == [("after", "accepted")]
+        assert sent(h)[-1] == ("fan", "turn_off", FAN, None)
+
+
+@pytest.mark.parametrize("ending", ["timeout", "disconnect"])
+@async_test
+async def test_unconfirmed_off_releases_the_target_for_the_other_display(ending: str) -> None:
+    async with harness() as h:
+        a, first = await open_view(h)
+        b, other = await open_view(h)
+        await a.send(cmd(first["epoch"], act(LAMP), {"percent": 0}, "off"))
+        await h.clock.advance(0)
+        assert results(a.drain()) == [("off", "accepted")]
+        await b.send(cmd(other["epoch"], act(LAMP), {"percent": 70}, "early"))
+        assert results(b.drain()) == [("early", "rejected")]
+        assert len(sent(h)) == 1
+        if ending == "timeout":
+            await h.clock.advance(CONFIRM_WINDOW + 0.1)
+            assert results(a.drain()) == [("off", "error")]
+        else:
+            await a.disconnect()
+        await b.send(cmd(other["epoch"], act(LAMP), {"percent": 70}, "later"))
+        await h.clock.advance(0)
+        assert results(b.drain()) == [("later", "accepted")]
+        assert len(sent(h)) == 2
 
 
 @async_test
-async def test_without_a_reservation_a_duplicate_racing_ha_is_sent_twice() -> None:
-    """Documented limit: no in-flight reservation, so the dispatch re-check sees only HA's report."""
+async def test_queued_level_is_reserved_then_released_if_its_reading_changes() -> None:
     async with harness() as h:
+        a, first = await open_view(h)
+        b, other = await open_view(h)
         h.ha.hold_acks = True
-        c, snap = await open_view(h)
-        await c.send(cmd(snap["epoch"], act(FAN), {"percent": 80}, "first"))
-        await c.send(cmd(snap["epoch"], act(FAN), {"percent": 80}, "second"))
+        await a.send(cmd(first["epoch"], act(LAMP), {"percent": 10}, "blocking"))
+        await a.send(cmd(first["epoch"], act(FAN), {"percent": 80}, "queued"))
+        await b.send(cmd(other["epoch"], act(FAN), {"percent": 60}, "early"))
+        await h.clock.advance(0)
+        assert results(b.drain()) == [("early", "rejected")]
+        report(h, FAN, "outside", percentage=80)
         await h.clock.advance(0)
         h.ha.hold_acks = False
         h.ha.release_acks()
         await h.clock.advance(0)
-        assert sent(h) == [("fan", "set_percentage", FAN, {"percentage": 80})] * 2
+        assert results(a.drain()) == [("blocking", "accepted"), ("queued", "rejected")]
+        assert len(sent(h)) == 1
+        await b.send(cmd(other["epoch"], act(FAN), {"percent": 60}, "after"))
+        await h.clock.advance(0)
+        assert results(b.drain()) == [("after", "accepted")]
+        assert sent(h)[-1] == ("fan", "set_percentage", FAN, {"percentage": 60})
 
 
 @async_test

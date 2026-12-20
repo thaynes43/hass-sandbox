@@ -65,6 +65,12 @@ class _Queued:
     call: ServiceCall | None = None
     confirming: bool = False
 
+    @property
+    def reserved_target(self) -> str | None:
+        if self.call is None or (self.call.volume_level is None and not self.action.reserve_target):
+            return None
+        return self.call.entity_id
+
 
 class Gateway:
     def __init__(
@@ -291,8 +297,8 @@ class Session:
         self._commands = TokenBucket(gw.clock, limits.command_burst, limits.command_per_second)
         self._queue: asyncio.Queue[_Queued] = asyncio.Queue(maxsize=limits.command_queue)
         self._tasks: set[asyncio.Task[None]] = set()
-        # A second display may share a player. Sessions leave the gateway on disconnect.
-        self._volume_pending: set[str] = set()
+        # Other sessions may target this same entity. Disconnect removes this session.
+        self._reserved_targets: set[str] = set()
 
     # -- upstream callbacks (synchronous) --------------------------------------------
 
@@ -549,14 +555,17 @@ class Session:
             return await self._send(p.result(cmd.request_id, status))
         action = self.gw.config.policy.actions[cmd.action_id]
         assert self.generation is not None and call is not None
-        # Reserve at intake, before yielding, including time spent behind another queued call.
-        if call.volume_level is not None and any(call.entity_id in s._volume_pending for s in self.gw._sessions):
-            self.deny("volume_pending")
+        # Check and reserve without yielding. The reservation covers time
+        # waiting in the queue as well as dispatch and confirmation.
+        item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call)
+        target = item.reserved_target
+        if target is not None and any(target in s._reserved_targets for s in self.gw._sessions):
+            self.deny("volume_pending" if call.volume_level is not None else "target_pending")
             return await self._send(p.result(cmd.request_id, "rejected"))
         try:
-            self._queue.put_nowait(_Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call))
-            if call.volume_level is not None:
-                self._volume_pending.add(call.entity_id)
+            self._queue.put_nowait(item)
+            if target is not None:
+                self._reserved_targets.add(target)
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
@@ -621,11 +630,11 @@ class Session:
                 await self._send(p.result(item.request_id, "error"))
             finally:
                 if not item.confirming:
-                    self._release_volume(item)
+                    self._release_target(item)
 
-    def _release_volume(self, item: _Queued) -> None:
-        if item.call is not None and item.call.volume_level is not None:
-            self._volume_pending.discard(item.call.entity_id)
+    def _release_target(self, item: _Queued) -> None:
+        if (target := item.reserved_target) is not None:
+            self._reserved_targets.discard(target)
 
     async def _dispatch(self, item: _Queued) -> None:
         # Re-check policy and connection state at dispatch, before any service call.
@@ -675,7 +684,7 @@ class Session:
         try:
             await self._await_observation(item, entity_id, dispatch)
         finally:
-            self._release_volume(item)
+            self._release_target(item)
 
     async def _await_observation(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
