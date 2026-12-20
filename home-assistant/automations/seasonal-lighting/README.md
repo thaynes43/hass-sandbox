@@ -48,7 +48,9 @@ minute (this happened on 2026-11-22). It makes two passes, 10 s apart.
 **Current palette: traditional Christmas (December 19, 2026).** Tom set the seven outdoor Twinkly lights
 to the **Glow** movie (classic multicolor strings and white deer) and asked for the Hue lights to match with
 traditional Christmas colors, replacing the tropical Bliss look. The three `scene.*_christmas` scenes were
-recolored live to red HS 0/100, green HS 120/100 and warm white HS 38/30. Brightness was not changed.
+recolored live to red HS 0/100, green HS 140/100 and warm white HS 38/30. Brightness was not changed.
+The green was first HS 120/100, but on these Hue bulbs that renders as a yellowish lime (Tom). HS 140/100
+(xy 0.168/0.670) is a deeper emerald closer to the Twinkly Glow green.
 
 | Scene | Lights | Brightness |
 | --- | --- | --- |
