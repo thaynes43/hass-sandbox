@@ -1140,12 +1140,15 @@ main.theming > :not(.theme) {
   color: var(--primary);
 }
 
-/* Board: six rows of 22 cells, as large as the space allows. The colours are the display's own, the same in every palette. */
+/* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
+ * Keep the gaps inside that budget so every row and column stays visible. */
 .vb {
   display: grid;
   grid-template-columns: repeat(22, auto);
+  grid-template-rows: repeat(6, auto);
   place-content: center;
   gap: 1px;
+  min-width: 0;
   container-type: inline-size;
 }
 
@@ -1156,46 +1159,50 @@ main.theming > :not(.theme) {
 }
 
 .vb > span {
-  --cell: min(100cqw / 22, 100cqh / 6);
-  width: calc(var(--cell) - 1px);
-  height: calc(var(--cell) - 1px);
-  overflow: hidden;
-  background: #111111;
+  --cell-width: min((100cqw - 21px) / 22, (100cqh - 5px) / 6 * 0.58);
+  display: grid;
+  place-items: center;
+  width: var(--cell-width);
+  height: calc(var(--cell-width) / 0.58);
+  min-width: 0;
+  border-radius: 1px;
+  background-color: #111111;
+  background-image: linear-gradient(to bottom, #ffffff08, transparent 47%, #0007 49%, #0007 51%, transparent 53%);
   color: #ffffff;
-  font: 500 calc(var(--cell) * 0.68) / calc(var(--cell) - 1px) var(--font);
+  font: 600 calc(var(--cell-width) * 1.04) / 1 var(--font);
   text-align: center;
 }
 
 .vb > [data-color='a'] {
-  background: #e74c3c;
+  background-color: #e74c3c;
 }
 
 .vb > [data-color='b'] {
-  background: #e67e22;
+  background-color: #e67e22;
 }
 
 .vb > [data-color='c'] {
-  background: #f1c40f;
+  background-color: #f1c40f;
 }
 
 .vb > [data-color='d'] {
-  background: #2ecc71;
+  background-color: #2ecc71;
 }
 
 .vb > [data-color='e'] {
-  background: #3498db;
+  background-color: #3498db;
 }
 
 .vb > [data-color='f'] {
-  background: #9b59b6;
+  background-color: #9b59b6;
 }
 
 .vb > [data-color='g'] {
-  background: #ecf0f1;
+  background-color: #ecf0f1;
 }
 
 .vb > [data-color='h'] {
-  background: #2d3436;
+  background-color: #2d3436;
 }
 
 /* Calendar detail: seven local days, then later events and calendars with nothing to list. */
