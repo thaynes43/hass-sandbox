@@ -12,13 +12,14 @@ ever an origin, a path, a URL or a credential, and the long-lived token goes to 
 WebSocket alone. The caller owns authorization and passes one trusted camera entity.
 
 Every failure, whatever its cause, is the same :class:`VideoError`, which carries no
-detail. This module logs nothing.
+detail. This module logs nothing, and it silences the WebSocket client it opens.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import re
 import ssl
@@ -104,6 +105,17 @@ class _Segment(NamedTuple):
 class _Playlist(NamedTuple):
     target: float
     segments: tuple[_Segment, ...]
+
+
+class _Silent(logging.Logger):
+    """A logger that can never be switched on: the socket's frames carry the credential."""
+
+    def isEnabledFor(self, level: int) -> bool:
+        return False
+
+
+# Deliberately not registered with the logging manager, so no configuration reaches it.
+_SILENT = _Silent("camera_video")
 
 
 class _Connect(connect):
@@ -472,6 +484,7 @@ class CameraVideoReader:
                 compression=None,
                 proxy=None,
                 user_agent_header=None,
+                logger=_SILENT,
                 **options,
             )
             try:
