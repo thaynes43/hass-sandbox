@@ -9,6 +9,8 @@ from datetime import date, datetime, time, timedelta
 from html import unescape
 from zoneinfo import ZoneInfo
 
+from panel_gateway.art_reference import ART_KEY, IMAGE_URL_KEY, art_revision, notice_art
+
 KEYS: dict[str, frozenset[str]] = {
     "countdown": frozenset({"active_countdown"}),
     "notifications": frozenset({"notifications", "active_index"}),
@@ -112,7 +114,11 @@ def _notification(attrs: Mapping[str, object]) -> str:
 
 
 def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool]]:
-    """Project visible display text in publisher order, retaining a valid active row."""
+    """Project visible display text in publisher order, retaining a valid active row.
+
+    A row whose published image is in the exact approved shape also carries ``art``, an
+    opaque name for that image; any other row is exactly ``{text, active}``.
+    """
     try:
         notifications, active_index = _notification_source(attrs)
     except _InvalidField:
@@ -132,8 +138,28 @@ def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool]
             text = encoded[: (_NOTICE_TEXT_UNITS - 1) * 2].decode("utf-16-le", errors="ignore").rstrip() + "…"
         if len(rows) == _MAX_NOTICE_ROWS:
             rows.pop()  # Reserve the last row for a valid active item beyond the cap.
-        rows.append({"text": text, "active": active})
+        row: dict[str, str | bool] = {"text": text, "active": active}
+        art = art_revision(notice_art(_object(item).get(IMAGE_URL_KEY)))
+        if art is not None:
+            row[ART_KEY] = art
+        rows.append(row)
     return rows
+
+
+def compact_notifications(raw: object) -> object:
+    """The published list with any image path that is not the exact approved shape removed.
+
+    Only that one field changes: order, length and every other field stay as published,
+    so the active index and the text rules read the same list.
+    """
+    if not isinstance(raw, list):
+        return raw
+    return [
+        {key: value for key, value in item.items() if key != IMAGE_URL_KEY}
+        if isinstance(item, dict) and IMAGE_URL_KEY in item and notice_art(item[IMAGE_URL_KEY]) is None
+        else item
+        for item in raw
+    ]
 
 
 def notification_paused(attrs: Mapping[str, object]) -> bool | None:

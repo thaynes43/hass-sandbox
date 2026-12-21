@@ -14,6 +14,10 @@ sources may carry notices (with the publisher's boolean notificationPaused when 
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
 and photoRevision, an opaque name for its current frame (OP1310; see photo_reference).
+A movieRows, countdowns or notices row may carry art, the same kind of opaque name for
+that row's published image, only when its path is exactly an approved publisher shape;
+a row without one keeps its earlier shape and the path never leaves the server (OP1327;
+see art_reference).
 The Home board binding of the Vestaboard configuration publisher may carry boardFrame,
 its current frame as 132 cells (OP1043 H12; see board_frame).
 The Home photos binding of the Immich fetcher publisher may carry lastFetch and nextFetch
@@ -42,7 +46,7 @@ from zoneinfo import ZoneInfo
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
-from panel_gateway.movie_rows import MovieListing
+from panel_gateway.movie_rows import MovieListing, art_rows
 from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
@@ -304,7 +308,8 @@ class ConnectedFeature(FeatureSpec):
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
             movies = (attributes or {}).get(self.entity, {}).get("categories")
             if isinstance(movies, MovieListing):
-                result["movieRows"] = movies.rows
+                # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
+                result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
         if days:
             result["schoolDays"] = days
