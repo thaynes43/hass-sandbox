@@ -26,8 +26,18 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 
 const regressions = [
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
+  ['a changed school import', 'src/views/Detail.svelte', "void import('./SchoolDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component SchoolDetail/],
+  ['a changed movie import', 'src/views/Detail.svelte', "void import('./MovieDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component MovieDetail/],
   ['a second camera image', 'src/views/CameraDetail.svelte', '</section>', '<img src={url} /></section>', /R11.*CameraDetail.*<img>/],
   ['a direct camera image', 'src/views/CameraDetail.svelte', 'src={url}', 'src="/camera.jpg"', /R11.*CameraDetail.*<img>/],
+  ['camera video without an active still feed', 'src/views/CameraDetail.svelte', '{#if selected && frames && epoch}', '{#if selected && epoch}', /R11.*CameraDetail.*CameraVideo/],
+  ['camera video with a direct URL', 'src/views/CameraVideo.svelte', 'muted playsinline', 'muted playsinline src="/camera.mp4"', /R11.*CameraVideo.*<video>/],
+  ['camera video without muted inline playback', 'src/views/CameraVideo.svelte', 'muted playsinline', 'muted', /R11.*CameraVideo.*<video>/],
+  ['a second camera video element', 'src/views/CameraVideo.svelte', '</video>', "</video><video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>", /R11.*CameraVideo.*<video>/],
+  ['a camera object URL from a different source', 'src/views/camera-video.ts', 'const source = new MediaSource()', 'const source = new Blob()', /R11.*camera-video.*one object URL/],
+  ['a second camera object URL', 'src/views/camera-video.ts', 'url = URL.createObjectURL(source)', 'url = URL.createObjectURL(source)\n        URL.createObjectURL(source)', /R11.*camera-video.*one object URL/],
+  ['a camera video set to a manual URL', 'src/views/camera-video.ts', 'video.src = url', 'video.src = "/camera.mp4"', /R11.*camera-video.*source must be set/],
+  ['a camera video tag given a URL from the component script', 'src/views/CameraVideo.svelte', 'if (active)', 'video.setAttribute("src", "/camera.mp4")\n    if (active)', /R11.*camera-video.*source must be set/],
   ['a second photo', 'src/views/Photo.svelte', '</script>', '</script><img src={url} />', /R11.*Photo.*<img>/],
   ['an image path', 'src/views/Photo.svelte', 'src={url}', 'src="/other.jpg"', /R11.*Photo.*<img>/],
   ['a replaced font', 'src/styles/kitchen.css', './Roboto.woff2', '/external.woff2', /R11.*kitchen.*font-face/],
