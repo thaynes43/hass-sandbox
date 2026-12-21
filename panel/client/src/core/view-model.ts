@@ -40,9 +40,10 @@ export interface Notice {
 export interface Entry {
   /** The gateway selects and names room readings. Neither field supplies a value. */
   glanceLabel?: string
+  glanceOrder?: number
+  /** Position of a direct card in the Connect subpage. */
   roomOrder?: number
   roomSection?: string
-  glanceOrder?: number
   expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]

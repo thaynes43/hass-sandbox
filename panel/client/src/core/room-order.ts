@@ -12,6 +12,8 @@ export interface RoomSection<T extends RoomOrderEntry = RoomOrderEntry> {
   entries: readonly T[]
   /** Available entries omitted by the reference dashboard, offered in the editor. */
   hiddenByDefault?: readonly string[]
+  /** Summary-only sources whose header visibility can be chosen independently. */
+  summaryKeys?: readonly string[]
 }
 
 export interface RoomPreference {
@@ -20,6 +22,8 @@ export interface RoomPreference {
   /** All currently available keys, including hidden entries, in section order. */
   order: string[]
   hidden: string[]
+  /** Eligible summary-only keys explicitly hidden in the room header. */
+  muted?: string[]
 }
 
 const OPAQUE_KEY = /^[a-z][a-z0-9_]{0,39}$/
@@ -87,7 +91,11 @@ export function resolveRoomPreference(
     }
   })
   const order = sectionOrder.flatMap(index => ordered[index])
-  return { v: 1, room, order, hidden: order.filter(key => hidden.has(key)) }
+  const summaryKeys = new Set(available.flatMap(section => section.entries
+    .filter(entry => section.summaryKeys?.includes(entry.key)).map(entry => entry.key)))
+  const savedMuted = new Set(Array.isArray(valid?.muted) ? valid.muted : [])
+  const muted = order.filter(key => summaryKeys.has(key) && savedMuted.has(key))
+  return { v: 1, room, order, hidden: order.filter(key => hidden.has(key)), ...(muted.length ? { muted } : {}) }
 }
 
 /** The same sections and entries, reordered by opaque key, with hidden rows optionally included. */
@@ -159,6 +167,23 @@ export function toggleRoomEntry(
   if (hidden.has(key)) hidden.delete(key)
   else hidden.add(key)
   return { ...clean, hidden: clean.order.filter(key => hidden.has(key)) }
+}
+
+/** Summary visibility is independent of whether the source is also shown as a tile. */
+export function toggleRoomSummary(
+  room: string,
+  sections: readonly RoomSection[],
+  preference: RoomPreference,
+  key: string,
+): RoomPreference {
+  const clean = resolveRoomPreference(room, sections, preference)
+  const eligible = eligibleSections(sections).some(section => section.summaryKeys?.includes(key)
+    && section.entries.some(entry => entry.key === key))
+  if (!eligible) return clean
+  const muted = new Set(clean.muted ?? [])
+  if (muted.has(key)) muted.delete(key)
+  else muted.add(key)
+  return resolveRoomPreference(room, sections, { ...clean, muted: [...muted] })
 }
 
 export function loadRoomPreference(

@@ -163,6 +163,18 @@ async def main() -> None:
 
     if art:
         assert week
+        # Only this browser session has a curated room. Use the published
+        # identifiers to exercise the real projection with local test values.
+        views["rooms/kitchen-dining"] = []
+        for entity, group, key, value in (
+            ("cover.kitchen_shade", "covers", "a_shade", "closed"),
+            ("light.downstairs_kitchen_lights", "lights", "z_light", "off"),
+            ("sensor.ecobee_dining_room_sensor_temperature", "sensors", "meter", "20"),
+        ):
+            views["rooms/kitchen-dining"].append({
+                "entity": entity, "id": key, "label": "Meter", "group": group, "attributes": [],
+            })
+            records[entity] = {"s": value, "a": {}}
         popup = (Path(__file__).resolve().parents[3] /
                  "home-assistant/cards/wall-display/dock-bar/front-yard-popup.yaml").read_text()
         uploads = re.findall(r"image_upload/([a-f0-9]{32})", popup)

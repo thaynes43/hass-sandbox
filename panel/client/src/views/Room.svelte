@@ -68,10 +68,10 @@
     return filled
   })
   // A summary-only reading can appear above the cards without a duplicate tile.
-  const facts = $derived(curated ? [...rows, ...$view.entries.filter(e =>
-    !e.roomOrder && e.glanceOrder && !rows.includes(e))] : rows)
+  const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
+  const facts = $derived(curated && named ? $view.entries.filter(e =>
+    e.glanceOrder && e.glanceLabel && (e.roomOrder ? rows.includes(e) : !preference.muted?.includes(e.key))) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
-  const named = $derived(facts.some(entry => entry.glanceOrder && entry.glanceLabel))
 </script>
 
 {#snippet bank(section: RoomSection<Entry>)}
@@ -153,6 +153,10 @@
 </section>
 
 <style>
+  /* Keep the bottom row inside the sheet on the wall display. */
+  @media (min-height: 960px) {
+    .room:has(.curated) { bottom: 20px; }
+  }
   .room .banks.curated {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: clamp(18px, 1.5vw, 32px);

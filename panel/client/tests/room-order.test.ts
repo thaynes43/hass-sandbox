@@ -11,6 +11,7 @@ import {
   roomSections,
   saveRoomPreference,
   toggleRoomEntry,
+  toggleRoomSummary,
   type RoomSection,
 } from '../src/core/room-order.ts'
 
@@ -157,4 +158,68 @@ test('only the first available occurrence of a key is editable and raw entity id
   const preference = resolveRoomPreference(ROOM, duplicates, null)
   assert.deepEqual(preference.order, ['safe_key', 'other_key'])
   assert.deepEqual(roomSections(duplicates, preference).map(section => section.entries.map(entry => entry.label)), [['First'], ['Other']])
+})
+
+const summarySections: readonly RoomSection[] = [
+  sections[0],
+  {
+    id: 'readings', label: 'Readings',
+    entries: [{ key: 'temperature', label: 'Temperature' }, { key: 'humidity', label: 'Humidity' }],
+    hiddenByDefault: ['temperature', 'humidity'], summaryKeys: ['temperature', 'humidity'],
+  },
+]
+
+test('summary and tile visibility toggle independently and empty muted choices are omitted', () => {
+  const initial = resolveRoomPreference(ROOM, summarySections, null)
+  assert.equal('muted' in initial, false)
+  assert.deepEqual(initial.hidden, ['temperature', 'humidity'])
+  const muted = toggleRoomSummary(ROOM, summarySections, initial, 'temperature')
+  assert.deepEqual(muted.muted, ['temperature'])
+  assert.deepEqual(muted.hidden, initial.hidden)
+  const shown = toggleRoomEntry(ROOM, summarySections, muted, 'temperature')
+  assert.deepEqual(shown.hidden, ['humidity'])
+  assert.deepEqual(shown.muted, ['temperature'])
+  const restored = toggleRoomSummary(ROOM, summarySections, shown, 'temperature')
+  assert.equal('muted' in restored, false)
+  assert.deepEqual(restored.hidden, ['humidity'])
+  assert.equal('muted' in initial, false)
+  assert.deepEqual(toggleRoomSummary(ROOM, summarySections, muted, 'a'), muted)
+  assert.deepEqual(toggleRoomSummary(ROOM, summarySections, muted, 'missing'), muted)
+})
+
+test('summary choices survive save, reload and heading moves using only eligible opaque keys', () => {
+  const storage = memory()
+  let preference = toggleRoomSummary(ROOM, summarySections, resolveRoomPreference(ROOM, summarySections, null), 'humidity')
+  preference = moveRoomSection(ROOM, summarySections, preference, 'readings', -1)
+  assert.equal(saveRoomPreference(storage, 'browser', ROOM, summarySections, preference), true)
+  assert.deepEqual(loadRoomPreference(storage, 'browser', ROOM, summarySections), preference)
+  assert.deepEqual(JSON.parse(storage.data.get(roomOrderKey('browser', ROOM))!).muted, ['humidity'])
+  const restored = toggleRoomSummary(ROOM, summarySections, preference, 'humidity')
+  assert.equal(saveRoomPreference(storage, 'browser', ROOM, summarySections, restored), true)
+  assert.equal('muted' in JSON.parse(storage.data.get(roomOrderKey('browser', ROOM))!), false)
+})
+
+test('summary reconciliation rejects unknown, removed, invalid and non-summary muted keys', () => {
+  const initial = resolveRoomPreference(ROOM, summarySections, null)
+  const saved = { ...initial, muted: ['humidity', 'humidity', 'removed', 'sensor.private', 'a', false, 7] }
+  assert.deepEqual(resolveRoomPreference(ROOM, summarySections, saved).muted, ['humidity'])
+  const noHumidity = summarySections.map(section => ({ ...section, entries: section.entries.filter(entry => entry.key !== 'humidity') }))
+  assert.equal('muted' in resolveRoomPreference(ROOM, noHumidity, saved), false)
+  const noSummary = summarySections.map(section => ({ ...section, summaryKeys: [] }))
+  assert.equal('muted' in resolveRoomPreference(ROOM, noSummary, saved), false)
+  assert.equal('muted' in resolveRoomPreference(ROOM, summarySections, { ...initial, muted: 'humidity' }), false)
+})
+
+test('staged summary reset leaves storage intact and saved reset restores both visibility defaults', () => {
+  const storage = memory()
+  const initial = resolveRoomPreference(ROOM, summarySections, null)
+  const changed = toggleRoomEntry(ROOM, summarySections,
+    toggleRoomSummary(ROOM, summarySections, initial, 'humidity'), 'temperature')
+  assert.equal(saveRoomPreference(storage, 'browser', ROOM, summarySections, changed), true)
+  const staged = resolveRoomPreference(ROOM, summarySections, null)
+  assert.deepEqual(staged, initial)
+  assert.deepEqual(loadRoomPreference(storage, 'browser', ROOM, summarySections), changed)
+  assert.deepEqual(resetRoomPreference(storage, 'browser', ROOM, summarySections), { preference: initial, saved: true })
+  assert.deepEqual(loadRoomPreference(storage, 'browser', ROOM, summarySections), initial)
+  assert.equal(storage.data.has(roomOrderKey('browser', ROOM)), false)
 })

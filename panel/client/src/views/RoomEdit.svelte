@@ -6,6 +6,7 @@
     resolveRoomPreference,
     roomSections,
     toggleRoomEntry,
+    toggleRoomSummary,
     type RoomPreference,
     type RoomSection,
   } from '../core/room-order.ts'
@@ -28,6 +29,7 @@
   const current = $derived(resolveRoomPreference(room, sections, reset ? null : draft))
   const ordered = $derived(roomSections(sections, current, true))
   const hidden = $derived(new Set(current.hidden))
+  const muted = $derived(new Set(current.muted ?? []))
   const total = $derived(current.order.length)
   const visible = $derived(total - current.hidden.length)
 
@@ -68,6 +70,13 @@
     reset = true
     announcement = 'Reference order and visibility restored. Save to keep these changes.'
   }
+
+  function toggleSummary(key: string, name: string) {
+    const wasMuted = muted.has(key)
+    draft = toggleRoomSummary(room, sections, current, key)
+    reset = false
+    announcement = `${name} ${wasMuted ? 'shown in' : 'hidden from'} summary.`
+  }
 </script>
 
 {#snippet arrow(down = false)}
@@ -81,7 +90,7 @@
       <h2 id="room-edit-title" bind:this={title} tabindex="-1">Arrange {label}</h2>
       <p>Choose what appears. Move items within a heading, or move the whole heading.</p>
     </div>
-    <span class="shown-count" data-testid="room-edit-count">{visible} of {total} shown</span>
+    <span class="shown-count" data-testid="room-edit-count">{visible} of {total} tiles</span>
   </header>
 
   <div class="edit-scroll" role="region" aria-label="Room items">
@@ -90,7 +99,7 @@
         <header class="section-head">
           <div class="section-title">
             <h3>{section.label}</h3>
-            <span>{section.entries.filter(entry => !hidden.has(entry.key)).length} shown</span>
+            <span>{section.entries.filter(entry => !hidden.has(entry.key)).length} of {section.entries.length} tiles</span>
           </div>
           <div class="arrows" role="group" aria-label={`${section.label} heading order`}>
             <button type="button" aria-label={`Move ${section.label} heading up`} disabled={sectionIndex === 0} onclick={(event) => moveHeading(section.id, section.label, -1, event.currentTarget)}>
@@ -106,17 +115,31 @@
             {@const isHidden = hidden.has(entry.key)}
             <li class:hidden={isHidden} data-edit-entry={entry.key}>
               <span class="entry-label">{entry.label}</span>
+              {#if section.summaryKeys?.includes(entry.key)}
+                <button
+                  type="button"
+                  class="visibility"
+                  class:visible={!muted.has(entry.key)}
+                  aria-label={`${muted.has(entry.key) ? 'Show' : 'Hide'} ${entry.label} in summary`}
+                  aria-pressed={!muted.has(entry.key)}
+                  data-testid={`room-edit-summary-${entry.key}`}
+                  onclick={() => toggleSummary(entry.key, entry.label)}
+                >
+                  <span class="visibility-dot" aria-hidden="true"></span>
+                  Summary
+                </button>
+              {/if}
               <button
                 type="button"
                 class="visibility"
                 class:visible={!isHidden}
-                aria-label={`${isHidden ? 'Show' : 'Hide'} ${entry.label}`}
+                aria-label={`${isHidden ? 'Show' : 'Hide'} ${entry.label}${section.id === 'readings' ? ' tile' : ''}`}
                 aria-pressed={!isHidden}
                 data-testid={`room-edit-visibility-${entry.key}`}
                 onclick={() => toggle(entry.key, entry.label)}
               >
                 <span class="visibility-dot" aria-hidden="true"></span>
-                {isHidden ? 'Hidden' : 'Shown'}
+                {section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown'}
               </button>
               <div class="arrows" role="group" aria-label={`${entry.label} order`}>
                 <button type="button" aria-label={`Move ${entry.label} up`} disabled={index === 0} onclick={(event) => move(entry.key, entry.label, -1, event.currentTarget)}>

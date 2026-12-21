@@ -26,7 +26,10 @@ export function roomLayout(view: ViewData): RoomSection<Entry>[] {
   // reference dashboard's cards. They do not become actions on this panel.
   for (const [id, label] of [['readings', 'Other readings'], ['scenes', 'Scenes']]) {
     const entries = view.entries.filter(e => !e.roomOrder && (e.group === 'scenes') === (id === 'scenes'))
-    if (entries.length) result.push({ id, label, entries, hiddenByDefault: entries.map(e => e.key) })
+    if (entries.length) result.push({
+      id, label, entries, hiddenByDefault: entries.map(e => e.key),
+      summaryKeys: entries.filter(e => e.glanceOrder && e.glanceLabel).map(e => e.key),
+    })
   }
   return result
 }

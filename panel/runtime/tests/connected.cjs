@@ -1206,6 +1206,7 @@ async function checkArtwork(display) {
   await id('group-timers').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
   await checkYard(display)
+  await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
   assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
@@ -1277,6 +1278,35 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await home()
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
+}
+
+async function checkCuratedSummary({ page, id, home }) {
+  await id('nav-kitchen-dining').tap()
+  const cards = page.locator('.cluster .tile')
+  const initial = ['entry-z_light', 'entry-a_shade']
+  const order = () => cards.evaluateAll(items => items.map(node => node.dataset.testid))
+  const meter = id('room-status').locator('[data-glance="fact-meter"]')
+  await meter.waitFor()
+  assert.deepEqual(await order(), initial)
+  assert.match(await cards.first().innerText(), /Kitchen Main Lights/)
+  await id('room-arrange').tap()
+  await id('room-edit-summary-meter').tap()
+  await id('room-edit-visibility-meter').tap()
+  await id('room-edit-save').tap()
+  await id('entry-meter').waitFor()
+  assert.equal(await meter.count(), 0)
+  await id('nav-home').tap()
+  await home()
+  await id('nav-kitchen-dining').tap()
+  await id('entry-meter').waitFor()
+  assert.equal(await meter.count(), 0)
+  await id('room-arrange').tap()
+  await id('room-edit-reset').tap()
+  await id('room-edit-save').tap()
+  await meter.waitFor()
+  assert.deepEqual(await order(), initial)
+  await id('nav-home').tap()
+  await home()
 }
 
 async function checkWeek(display) {
