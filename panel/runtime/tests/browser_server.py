@@ -122,7 +122,7 @@ async def main() -> None:
         for n, items in enumerate(paths.values(), 1):
             poster = f"/local/media-dashboard/posters/tmdb-{n}.jpg?t=10"
             items[0]["poster"] = poster
-            images[poster] = ("JPEG", (240, 360))
+            images[poster] = ("PNG" if n == 2 else "JPEG", (240, 360))
         notice = "/local/dashboard-notify/test_notice.png?v=1"
         records["sensor.test_notices"]["a"]["notifications"][0]["image_url"] = notice
         trip = "/local/countdown/images/11111111-2222-4333-8444-555555555555.png"
@@ -145,7 +145,8 @@ async def main() -> None:
             response.body = buffer.getvalue()
             del response.headers["Content-Type"]
             del response.headers["Content-Length"]
-            response.headers["Content-Type"] = "image/" + fmt.lower()
+            # HA serves the filename's type even if the poster cache holds PNG bytes.
+            response.headers["Content-Type"] = "image/jpeg" if ".jpg" in request.path else "image/png"
             response.headers["Content-Length"] = str(len(response.body))
             return response
         assert week and request.headers.get("Authorization") == f"Bearer {upstream}"

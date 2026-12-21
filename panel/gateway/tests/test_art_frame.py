@@ -549,3 +549,26 @@ def test_reader_gets_only_approved_local_paths_without_credentials(published: _P
         lowered = head.lower()
         assert b"authorization" not in lowered and b"cookie" not in lowered
         assert head.startswith(b"GET /local/synthetic-art/")
+
+
+def test_png_in_jpeg_cache_is_limited_to_actual_poster_paths() -> None:
+    png = _image("PNG", 342, 513)
+    poster = "/local/media-dashboard/posters/plex-5.jpg?t=10"
+    notice = "/local/dashboard-notify/front.png?v=1"
+    other = "/local/media-dashboard/posters/tmdb-1.jpg?t=10"
+    replies = {
+        poster: _ok("image/jpeg", png),
+        notice: _ok("image/jpeg", png),
+        other: _ok("image/jpeg", b"<html>not art</html>"),
+    }
+
+    async def go() -> None:
+        async with await _serve(replies, []) as server:
+            port = server.sockets[0].getsockname()[1]
+            read = ArtReader(f"ws://127.0.0.1:{port}/api/websocket")
+            assert await read(poster) == png
+            for path in [notice, other]:
+                with pytest.raises(CameraReadError, match="image"):
+                    await read(path)
+
+    asyncio.run(go())

@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Final
 
 from PIL import Image, ImageOps
 
-from panel_gateway.art_reference import MAX_PATH_SEGMENT
+from panel_gateway.art_reference import MAX_PATH_SEGMENT, poster_art
 from panel_gateway.camera_reader import MAX_CAMERA_BYTES, CameraReader, CameraReadError
 from panel_gateway.clock import Clock, MonotonicClock
 from panel_gateway.connected import PROFILE_ID
@@ -158,6 +158,10 @@ class ArtReader(CameraReader):
 
     _signatures: Mapping[bytes, bytes] = {b"image/jpeg": _JPEG, b"image/png": _PNG, b"image/webp": _RIFF}
 
+    # The existing poster cache can store a PNG under a .jpg name. HA
+    # labels it by extension. Only that publisher gets the extra prefix.
+    _poster_signatures: Mapping[bytes, bytes | tuple[bytes, ...]] = {**_signatures, b"image/jpeg": (_JPEG, _PNG)}
+
     def __init__(self, ws_url: str, *, timeout: float = 5.0, max_bytes: int = MAX_CAMERA_BYTES) -> None:
         super().__init__(ws_url, lambda: "", frozenset(), timeout=timeout, max_bytes=max_bytes)
 
@@ -167,7 +171,8 @@ class ArtReader(CameraReader):
             raise CameraReadError("path")
         try:
             async with asyncio.timeout(self._timeout):
-                body = await self._fetch(self._art_request(path))
+                signatures = self._poster_signatures if poster_art(path) else self._signatures
+                body = await self._fetch(self._art_request(path), signatures=signatures)
         except TimeoutError:
             reason = "timeout"
         except (OSError, EOFError, UnicodeError, asyncio.LimitOverrunError):

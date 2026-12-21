@@ -814,6 +814,7 @@ async function checkArtwork({ page, id, home, origin, send, requests, faults }) 
   await home()
   const start = Math.floor(Date.now() / 60_000) * 60_000
   await setPanelTime(page, start + 1000)
+  await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
   await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
   const notice = id('group-notifications').locator('img.art')
@@ -842,6 +843,7 @@ async function checkArtwork({ page, id, home, origin, send, requests, faults }) 
   assert.equal(await src(posters), first)
   assert.equal(count(), initial)
   await id('back').tap()
+  await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
   await page.waitForFunction(url => {
     const poster = document.querySelector('[data-testid="group-movies"] img.art')
     return poster?.naturalWidth && poster.src !== url
