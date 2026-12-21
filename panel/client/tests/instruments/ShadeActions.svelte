@@ -146,8 +146,9 @@
     heldKey = null
     if (gesture?.kind !== 'key' || gesture.key !== event.key || gesture.target !== event.currentTarget) return
     const invoke = gesture.invoke
-    gesture.invoke = null
-    gesture.released = true
+    // Both key events suppress native activation. The next independent
+    // assistive click must not be swallowed by a completed keyboard gesture.
+    gesture = null
     invoke?.()
   }
 
