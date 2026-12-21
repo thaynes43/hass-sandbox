@@ -223,7 +223,7 @@ test('Home and the detail it opens draw the same view, and fall back to the read
   assert.doesNotMatch(card, /board[^\n]*\b(place|room|perLine)\b/)
 })
 
-test('the grid fits the space it is given: 22 columns and 6 rows of one square cell size', () => {
+test('the grid fits the space it is given: 22 columns and 6 rows of portrait flaps including gaps', () => {
   const rules = new Map<string, Record<string, string>>()
   postcss.parse(app).walkRules(/\.vb\b/, (rule) => {
     const found: Record<string, string> = {}
@@ -236,12 +236,13 @@ test('the grid fits the space it is given: 22 columns and 6 rows of one square c
   // On Home the grid takes the rows' space under the heading and is measured both ways.
   assert.deepEqual(rules.get('.group > .vb'), { flex: '1', 'min-height': '0', 'container-type': 'size' })
   const cell = rules.get('.vb > span')
-  assert.equal(cell?.['--cell'], 'min(100cqw / 22, 100cqh / 6)')
-  assert.equal(cell?.width, cell?.height)
-  assert.equal(cell?.width, 'calc(var(--cell) - 1px)')
+  assert.equal(rules.get('.vb')?.['grid-template-rows'], 'repeat(6, auto)')
+  assert.equal(cell?.['--cell-width'], 'min((100cqw - 21px) / 22, (100cqh - 5px) / 6 * 0.58)')
+  assert.equal(cell?.width, 'var(--cell-width)')
+  assert.equal(cell?.height, 'calc(var(--cell-width) / 0.58)')
   assert.equal(rules.get('.vb')?.gap, '1px')
   // The colours are the card's own, in its order.
-  assert.deepEqual([...CHIPS].map((chip) => rules.get(`.vb > [data-color='${chip}']`)), COLORS.map(([, background]) => ({ background })))
+  assert.deepEqual([...CHIPS].map((chip) => rules.get(`.vb > [data-color='${chip}']`)), COLORS.map(([, background]) => ({ 'background-color': background })))
   for (const found of rules.values()) {
     assert.doesNotMatch(Object.values(found).join(' '), /url\(|image|transition|animation|blur/)
   }

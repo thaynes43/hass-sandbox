@@ -214,7 +214,7 @@
 .home .group .lunch-stale { padding: 0 7px; line-height: 1.15; }
 .home .group > .vb { width: 100%; }
 .home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
-.home .group[data-slot='home.board']:has(.vb) { background: color-mix(in srgb, var(--canvas) 80%, black); }
+.home .group[data-slot='home.board']:has(.vb) { background: #171717; }
 .home .group[data-slot='home.weather'].hero {
   background: linear-gradient(145deg, color-mix(in srgb, var(--selected), var(--surface) 34%), var(--surface));
   color: var(--ink);

@@ -894,8 +894,47 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
     await surface.getByTestId(prefix + '-board_image').getByText(/^ok$/i).waitFor()
     assert.equal(Object.hasOwn(boardReading, 'boardFrame'), false)
   }
+  const fitsHome = async () => {
+    const metrics = await card.getByTestId('board-frame').evaluate(frame => {
+      const bounds = frame.getBoundingClientRect()
+      const tile = frame.parentElement.getBoundingClientRect()
+      const cells = [...frame.children].map(cell => cell.getBoundingClientRect())
+      const inside = (inner, outer) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1 &&
+        inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1
+      const active = {
+        left: Math.min(...cells.map(cell => cell.left)), right: Math.max(...cells.map(cell => cell.right)),
+        top: Math.min(...cells.map(cell => cell.top)), bottom: Math.max(...cells.map(cell => cell.bottom)),
+      }
+      const range = document.createRange()
+      const glyphs = [...frame.children].filter(cell => cell.textContent.trim())
+      return {
+        heightFill: (active.bottom - active.top) / tile.height,
+        widthFill: (active.right - active.left) / tile.width,
+        grid: cells.length === 132 && cells.every((cell, at) =>
+          Math.abs(cell.left - cells[at % 22].left) < 1 &&
+          Math.abs(cell.top - cells[Math.floor(at / 22) * 22].top) < 1 &&
+          (at % 22 === 0 || cell.left >= cells[at - 1].right - 1) &&
+          (at < 22 || cell.top >= cells[at - 22].bottom - 1)),
+        portrait: cells.every(cell => cell.width > 0 && cell.height > cell.width),
+        fits: cells.every(cell => inside(cell, bounds)) && inside(active, tile) &&
+          inside(active, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }),
+        glyphsFit: glyphs.length > 0 && glyphs.every(cell => {
+          range.selectNodeContents(cell)
+          return inside(range.getBoundingClientRect(), cell.getBoundingClientRect())
+        }),
+        fontSize: Math.min(...glyphs.map(cell => parseFloat(getComputedStyle(cell).fontSize))),
+      }
+    })
+    const width = page.viewportSize().width
+    assert.ok(metrics.heightFill > 0.7, 'active board fills Home tile height at ' + width)
+    assert.ok(metrics.widthFill > 0.75, 'active board fills Home tile width at ' + width)
+    assert.ok(metrics.grid && metrics.portrait, 'board retains 22 columns and 6 portrait rows at ' + width)
+    assert.ok(metrics.fits && metrics.glyphsFit, 'board cells and glyphs remain unclipped at ' + width)
+    assert.ok(metrics.fontSize >= (width === 1920 ? 14 : 10), 'readable board glyphs at ' + width)
+  }
 
   await showsFrame(card, initial)
+  await fitsHome()
   assert.equal(imageReading?.kind, 'image')
   assert.equal(Object.hasOwn(imageReading, 'boardFrame'), false)
   assert.deepEqual(imageReading.attributes, {})
@@ -903,8 +942,11 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
   await showsFrame(detail, initial)
   await send('board update')
   await showsFrame(detail, updated)
+  await page.setViewportSize({ width: 1280, height: 720 })
   await back.tap()
   await showsFrame(card, updated)
+  await fitsHome()
+  await page.setViewportSize({ width: 1920, height: 1080 })
 
   await send('board malformed')
   await showsReadings(card, 'entry', /^ok$/i)
