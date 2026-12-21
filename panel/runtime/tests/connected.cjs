@@ -819,6 +819,13 @@ async function checkArtwork(display) {
   await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
   const notice = id('group-notifications').locator('img.art')
+  assert.ok(await id('notice-glance').evaluate(text => {
+    const card = text.closest('.group').getBoundingClientRect()
+    const image = text.previousElementSibling.getBoundingClientRect()
+    const note = text.getBoundingClientRect()
+    return image.height > 0 && image.bottom <= note.top && note.bottom <= card.bottom + 1 &&
+      text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1
+  }), 'illustration leaves the entire notice visible')
   const timer = id('group-timers').locator('img.art')
   const src = async (el) => {
     const url = await el.getAttribute('src')
@@ -1051,14 +1058,34 @@ async function checkWeek(display) {
           rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
       })
     }), 'four calendar events must fit above the footer at ' + width)
-    // The middle of column one now holds the illustrated notice, as on the HA wall.
-    const notice = await id('group-notifications').boundingBox()
-    const lead = await id('group-weather').boundingBox()
-    const health = await id('group-health').boundingBox()
-    assert.ok(notice.height > height * 0.28 && notice.height < height * 0.38)
-    assert.ok(lead.y + lead.height < notice.y && notice.y + notice.height < health.y)
-    assert.equal(lead.x, notice.x)
-    assert.equal(notice.x, health.x)
+    // UniFi Connect Home, measured on screen independent of DOM order.
+    const box = await homeCards.evaluateAll(cards => Object.fromEntries(cards.map(card =>
+      [card.dataset.slot.slice('home.'.length), card.getBoundingClientRect().toJSON()])))
+    const columns = [
+      ['weather', 'music', 'notifications'],
+      ['garage', 'locks', 'climate', 'timers', 'lunch', 'schedule'],
+      ['board', 'calendar', 'movies'],
+      ['photos', 'health'],
+    ]
+    let edge = 0
+    for (const column of columns) {
+      const top = box[column[0]]
+      assert.ok(top.left > edge && top.top === box.weather.top, column[0])
+      edge = top.right
+      let bottom = 0
+      for (const tile of column) {
+        assert.ok(box[tile].left === top.left && box[tile].top > bottom, tile)
+        bottom = box[tile].bottom
+      }
+      assert.ok(Math.abs(bottom - box.notifications.bottom) <= 1, column.at(-1))
+    }
+    assert.ok(box.locks.right < box.cameras.left && box.locks.top === box.cameras.top)
+    assert.equal(box.cameras.right, box.garage.right)
+    assert.ok(box.notifications.height > height * 0.28 && box.notifications.height < height * 0.38)
+    assert.ok(box.music.height < box.notifications.height && box.health.height < box.photos.height)
+    const rooms = await id('rail').locator('a').evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()))
+    assert.equal(rooms.length, 12)
+    assert.ok(rooms.every(room => room.top > box.health.bottom && room.bottom <= height && room.left >= 0 && room.right <= width))
   }
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
@@ -1487,6 +1514,9 @@ async function checkWeek(display) {
   await id('back').tap()
   await id('group-movies').waitFor()
   assert.equal(await id('movie-glance').count(), 0)
+  const doors = () => id('group-garage').locator('.doors > span').evaluateAll(items =>
+    items.map(item => item.innerText.trim().replace(/\s+/g, ' ')))
+  assert.deepEqual(await doors(), ['Ambiguous Unknown', 'Left Opening', 'Right Closed'])
   await id('group-garage').tap()
   await id('access-detail').waitFor()
   await status('left', 'moving')
@@ -1495,6 +1525,7 @@ async function checkWeek(display) {
   assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
   await checkDoorTime(display)
   await id('back').tap()
+  assert.deepEqual(await doors(), ['Ambiguous Unknown', 'Left Unavailable', 'Right Closed'])
 
   const locks = id('group-locks')
   assert.match(await locks.innerText(), /1 jammed/i)

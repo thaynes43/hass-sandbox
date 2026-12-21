@@ -28,8 +28,8 @@
 }
 
 .home .place[data-place='0'] { grid-area: 1 / 1 / span 16 / span 2; }
-.home .place[data-place='1'] { grid-area: 17 / 1 / span 20 / span 2; }
-.home .place[data-place='2'] { grid-area: 37 / 1 / span 12 / span 2; }
+.home .place[data-place='1'] { grid-area: 17 / 1 / span 12 / span 2; }
+.home .place[data-place='2'] { grid-area: 29 / 1 / span 20 / span 2; }
 
 .home .place[data-place='3'] { grid-area: 1 / 3 / span 5 / span 2; }
 .home .place[data-place='4'] { grid-area: 6 / 3 / span 5 / span 1; }
@@ -246,6 +246,7 @@
   flex: 1;
   min-width: 0;
   font-size: max(12px, 0.84em);
+  line-height: 1.1;
   text-align: center;
   overflow-wrap: anywhere;
 }
