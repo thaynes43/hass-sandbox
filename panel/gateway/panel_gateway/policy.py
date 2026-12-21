@@ -95,6 +95,9 @@ class ActionSpec:
     # observation itself: only keys that observation's own event reported, never the cache.
     admit: Admit | None = None
     confirm_attributes: frozenset[str] = frozenset()
+    # Opt-in serialization by bound entity across sessions. This confers
+    # no authority and does not add to the allowed service payloads.
+    reserve_target: bool = False
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""
