@@ -6,6 +6,7 @@ import postcss from 'postcss'
 import { parse } from 'svelte/compiler'
 import { nowPlaying, type NowPlaying } from '../src/core/now-playing.ts'
 import type { AttributeValue, Entry } from '../src/core/view-model.ts'
+import { hasThemeRole } from './theme-source.ts'
 
 // Every key, label, state, title and number below is made up for the test. Nothing here is household data.
 
@@ -168,23 +169,14 @@ test('the title and artist are only rendered when there is one, and long text is
   for (const shared of ['card', 'ell', 'clamp2', 'muted']) assert.match(sheet, new RegExp(`^\\.${shared}\\b`, 'm'), shared)
 })
 
-test('the scoped style uses only role tokens every palette defines, so it follows all four themes', () => {
-  const sheet = postcss.parse(readFileSync(join(client, 'src/styles/app.css'), 'utf8'))
-  const palettes: string[][] = []
-  const shared = new Set<string>()
-  sheet.walkRules((rule) => {
-    const tokens = rule.nodes.flatMap((node) => (node.type === 'decl' && node.prop.startsWith('--') ? [node.prop] : []))
-    if (/\[data-palette=/.test(rule.selector)) palettes.push(tokens)
-    else if (rule.selector === ':root') tokens.forEach((token) => shared.add(token))
-  })
-  assert.equal(palettes.length, 4)
+test('the scoped style uses only role tokens every palette defines', () => {
   const style = postcss.parse(ast.css?.content.styles ?? '')
   let declarations = 0
   style.walkDecls((declaration) => {
     declarations += 1
     assert.doesNotMatch(declaration.value, /#|rgb|hsl|light-dark|\b(?:white|black|red|green|blue|gray|grey)\b/i, declaration.prop)
     for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) {
-      assert.ok(shared.has(token) || palettes.every((palette) => palette.includes(token)), token)
+      assert.ok(hasThemeRole(token), token)
     }
     if (declaration.prop === 'font') assert.match(declaration.value, /^var\(--(?:display|headline|value)\)$/, 'big type from the shared scale')
   })

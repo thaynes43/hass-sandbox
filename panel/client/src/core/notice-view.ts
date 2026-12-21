@@ -1,4 +1,4 @@
-import { describe, type Entry, type Reading } from './view-model.ts'
+import { describe, rowArt, type Entry, type Reading } from './view-model.ts'
 
 /**
  * The notification center's reading of one sensor: the current list of display
@@ -14,6 +14,7 @@ export const MAX_NOTICE_CHARS = 512
 export interface Notice {
   readonly text: string
   readonly active: boolean
+  readonly art?: string
 }
 
 /** An entry that may carry the list. The parser owns the field: this file only reads it. */
@@ -42,7 +43,7 @@ export function noticesOf(entry: Entry): readonly Notice[] | null {
     const text = whole.length > MAX_NOTICE_CHARS ? Array.from(whole).slice(0, MAX_NOTICE_CHARS).join('').trimEnd() : whole
     const active: boolean = !live && field(item, 'active') === true
     live ||= active
-    list.push({ text, active })
+    list.push({ text, active, ...rowArt(field(item, 'art')) })
   }
   return list
 }

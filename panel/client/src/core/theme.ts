@@ -1,8 +1,8 @@
 /**
- * The display's color theme: one of four palettes, in a light, dark or
- * system-following mode. The colors themselves live in the stylesheet, as one
- * block of role tokens per palette. This file only names the choices, validates
- * them and keeps the choice for this browser, apart from the layout order.
+ * The display pairs a palette with a light, dark or system-following mode.
+ * The stylesheets define one block of color roles per palette. This file
+ * names and validates the choices and keeps this browser's preference
+ * separate from its layout order.
  */
 import type { StorageLike } from './layout.ts'
 
@@ -11,6 +11,8 @@ export const PALETTES = [
   { id: 'ha', label: 'Home Assistant', note: 'Cyan and amber' },
   { id: 'graphite', label: 'Graphite', note: 'Charcoal gray' },
   { id: 'everyday', label: 'Everyday', note: 'Soft green' },
+  { id: 'glass', label: 'Liquid Glass', note: 'Midnight blue' },
+  { id: 'christmas', label: 'Christmas', note: 'Pine and gold' },
 ] as const
 
 export const MODES = [

@@ -12,6 +12,7 @@ export interface MovieRow {
   readonly year: string
   /** Whole minutes in digits, or empty when the runtime is not known. */
   readonly runtime: string
+  readonly art?: string
 }
 
 /** An entry that may carry the rows. The parser owns the field: this file only reads it. */
@@ -91,7 +92,10 @@ export function movieGlance(entries: readonly MovieEntry[], now: number, room: n
   const size = Math.min(3, Math.max(1, room - 1))
   const pages = Math.ceil(shelf.rows.length / size) || 1
   const page = (held && Math.min(pages - 1, Math.max(0, Math.floor(hold?.page ?? 0)))) || 0
-  return { label: shelf.label, titles: shelf.rows.slice(page * size, page * size + size).map((row) => row.title), page, pages }
+  // Take both fields from the same page, even when two movies share a title.
+  const rows = shelf.rows.slice(page * size, page * size + size)
+  const art = rows.map((row) => row.art)
+  return { label: shelf.label, titles: rows.map((row) => row.title), page, pages, ...(art.some(Boolean) && { art }) }
 }
 
 /**

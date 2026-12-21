@@ -315,7 +315,7 @@ test('Home groups are one shared Countdown and Timers slot, twelve movable place
   const fixed = EVERYDAY_LAYOUT.fixed.map((slot) => slot.id)
   assert.deepEqual(fixed, ['timers', 'lunch', 'schedule'])
   assert.equal(movable.length, 12)
-  assert.deepEqual(movable.slice(0, 2), ['weather', 'music'])
+  assert.deepEqual(movable.slice(0, 2), ['weather', 'notifications'])
   assert.ok(!movable.includes('countdown'))
   const saved = ['music', 'countdown', 'weather', 'calendar']
   assert.deepEqual(resolveOrder(movable, saved).slice(0, 3), ['music', 'weather', 'calendar'])

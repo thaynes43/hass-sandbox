@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -306,6 +307,45 @@ def test_lan_excludes_cookie_auth_and_rechecks_socket(config: Path, monkeypatch:
         ):
             pass
     assert client.get("/version.json").status_code == 200
+
+
+def _denied(client: TestClient, headers: dict[str, str]) -> int:
+    with pytest.raises(WebSocketDisconnect) as refused, client.websocket_connect(SOCKET, headers=headers):
+        pass
+    return refused.value.code
+
+
+def test_lan_admits_bounded_browsers_per_address_and_releases_them(
+    config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Chrome and Safari on one laptop share an address: six sockets, the global cap still 16."""
+    monkeypatch.setenv("PANEL_ADMISSION", "lan")
+    laptops = {f"192.168.1.{n}": f"laptop-{n}" for n in range(10, 14)}
+    (config.parent / "displays.json").write_text(json.dumps(laptops))
+    with TestClient(create_app(), base_url=ORIGIN, follow_redirects=False) as client, ExitStack() as open_sockets:
+        first, second, third, fourth = ({"Origin": ORIGIN, "X-Forwarded-For": addr} for addr in laptops)
+        for _ in range(6):
+            open_sockets.enter_context(client.websocket_connect(SOCKET, headers=first))
+        assert _denied(client, first) == 1013  # per-address cap
+        assert _denied(client, {"Origin": ORIGIN, "X-Forwarded-For": "192.168.1.99"}) == 4401
+        assert _denied(client, {"X-Forwarded-For": "192.168.1.11"}) == 4403
+        for headers in (second, second, second, second, second, second, third, third, third, third):
+            open_sockets.enter_context(client.websocket_connect(SOCKET, headers=headers))
+        assert _denied(client, fourth) == 1013  # the global cap of 16 is unchanged
+        open_sockets.close()  # every browser disconnects
+        with ExitStack() as reopened:
+            for _ in range(6):
+                reopened.enter_context(client.websocket_connect(SOCKET, headers=fourth))
+            assert _denied(client, fourth) == 1013
+            reopened.enter_context(client.websocket_connect(SOCKET, headers=first))
+
+
+def test_token_displays_keep_two_sockets_each(config: Path) -> None:
+    with TestClient(create_app(), base_url=ORIGIN, follow_redirects=False) as client, ExitStack() as open_sockets:
+        client.cookies.set("panel_session", DISPLAY_TOKEN)
+        for _ in range(2):
+            open_sockets.enter_context(client.websocket_connect(SOCKET, headers={"Origin": ORIGIN}))
+        assert _denied(client, {"Origin": ORIGIN}) == 1013
 
 
 def test_only_immutable_scripts_and_styles_negotiate_gzip(config: Path) -> None:

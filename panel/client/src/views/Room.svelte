@@ -37,11 +37,14 @@
 <section class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} aria-label={$route.label}>
   {#if !shown}
     <StatePane label={$route.label} />
-  {:else if $detail}
-    <Detail />
   {:else}
-    <div class="line roomhead">
-      <a class="chip" href={hrefFor('home')} data-testid="back"><Icon name="back" />Back</a>
+    {#if $detail}
+      <Detail />
+    {/if}
+    <div class="line roomhead" inert={!!$detail}>
+      {#if !$detail}
+        <a class="chip" href={hrefFor('home')} data-testid="back"><Icon name="back" />Back to Home</a>
+      {/if}
       <h1 class="grow ell">{$route.label}</h1>
       {#if glance.length > 0}
         <span class="glance muted" data-testid="room-status">
@@ -52,7 +55,7 @@
         {$view.entries.length === 1 ? '1 item' : `${$view.entries.length} items`}
       </span>
     </div>
-    <div class="bank-window">
+    <div class="bank-window" inert={!!$detail}>
       <div class="banks" data-testid="room-scroll">
         {#each columns as column, index (index)}
           <div class="stack">

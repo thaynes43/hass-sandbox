@@ -6,7 +6,7 @@ import asyncio
 import math
 import re
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
 MAX_CAMERA_BYTES = 4 * 1024 * 1024
@@ -22,6 +22,7 @@ _TOKEN = re.compile(r"[\x21-\x7e]{1,4096}")
 _OK_STATUS = re.compile(rb"HTTP/1\.[01] 200 [\x09\x20-\x7e\x80-\xff]*")
 _HEADER = re.compile(rb"([!#$%&'*+.^_`|~0-9A-Za-z-]+):([\x09\x20-\x7e\x80-\xff]*)")
 _RESPONSE_FIELDS = frozenset({b"content-type", b"content-length", b"content-encoding", b"transfer-encoding"})
+_Prefixes = Mapping[bytes, bytes | tuple[bytes, ...]]
 _SIGNATURES = {b"image/jpeg": b"\xff\xd8\xff", b"image/png": b"\x89PNG\r\n\x1a\n"}
 
 
@@ -109,7 +110,7 @@ class CameraReader:
             "Cache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n"
         ).encode("ascii")
 
-    async def _fetch(self, request: bytes) -> bytes:
+    async def _fetch(self, request: bytes, *, signatures: _Prefixes = _SIGNATURES) -> bytes:
         reader, writer = await asyncio.open_connection(
             self._host,
             self._port,
@@ -119,12 +120,12 @@ class CameraReader:
         try:
             writer.write(request)
             await writer.drain()
-            return await self._read_image(reader)
+            return await self._read_image(reader, signatures)
         finally:
             # This connection is never reused. Tear it down without waiting on the peer.
             writer.transport.abort()
 
-    async def _read_image(self, reader: asyncio.StreamReader) -> bytes:
+    async def _read_image(self, reader: asyncio.StreamReader, signatures: _Prefixes) -> bytes:
         head = await reader.readuntil(b"\r\n\r\n")
         if len(head) > _MAX_HEAD_BYTES:
             raise CameraReadError("response")
@@ -144,7 +145,7 @@ class CameraReader:
                 headers[name] = value.strip().lower()
         if b"transfer-encoding" in headers or headers.get(b"content-encoding", b"identity") != b"identity":
             raise CameraReadError("encoding")
-        signature = _SIGNATURES.get(headers.get(b"content-type", b""))
+        signature = signatures.get(headers.get(b"content-type", b""))
         if signature is None:
             raise CameraReadError("content_type")
 

@@ -6,6 +6,9 @@ serialised with its computed ``countdown_text`` ("XD YH ZM", "NOW", or "" once
 expired) and ``active_countdown`` holds the one the wall card is showing. This
 module is read-only and keeps AppDaemon authoritative: it never computes its own
 remaining time, never invents a countdown, and drops anything it cannot vouch for.
+A visible row whose published image is in the exact approved shape also carries
+``art``, an opaque name for that image; the path itself stays on the server
+(see art_reference).
 """
 
 from __future__ import annotations
@@ -14,6 +17,13 @@ from collections.abc import Mapping
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from panel_gateway.art_reference import (
+    ART_KEY,
+    IMAGE_URL_KEY,
+    IMAGE_VERSION_KEY,
+    art_revision,
+    countdown_art,
+)
 from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _InvalidField, _plain
 
 MAX_ROWS = 32
@@ -84,14 +94,20 @@ def _visible(entry: object) -> Row | None:
         target = _target(entry.get("target_datetime"))
     except _InvalidField:
         return None
-    return {"title": title, "text": remaining, "target": target, "active": False}
+    row: Row = {"title": title, "text": remaining, "target": target, "active": False}
+    art = art_revision(countdown_art(entry))
+    if art is not None:
+        row[ART_KEY] = art
+    return row
 
 
-def compact_countdown(entry: object) -> dict[str, object] | None:
+def compact_countdown(entry: object, *, art: bool = True) -> dict[str, object] | None:
     """Keep only what a row or the summary reads from one published countdown.
 
-    Prompts, image fields and other metadata are dropped so they cannot push the
-    list past the upstream size bound. A hidden, private or expired entry keeps only
+    Prompts, unapproved image fields and other metadata are dropped so they cannot
+    push the list past the upstream size bound. A visible entry keeps its image path
+    and version only when together they are the exact approved shape, and not at all
+    with ``art=False``. A hidden, private or expired entry keeps only
     its id and flags: enough to stay out of the rows and to keep id matching honest.
     A field that is present but cannot be vouched for (too long, not a string)
     becomes ``False``, which every reader rejects, so compaction never turns a bad
@@ -117,14 +133,22 @@ def compact_countdown(entry: object) -> dict[str, object] | None:
             out[field] = (
                 value if value is None or (isinstance(value, str) and len(value) <= _FIELD_LIMIT) else False
             )
+    if art and countdown_art(entry) is not None:
+        out[IMAGE_URL_KEY] = entry[IMAGE_URL_KEY]
+        out[IMAGE_VERSION_KEY] = entry[IMAGE_VERSION_KEY]
     return out
 
 
-def compact_countdowns(entries: object) -> list[dict[str, object] | None] | None:
+def compact_countdowns(entries: object, *, art: bool = True) -> list[dict[str, object] | None] | None:
     """Compact the published list, or ``None`` when it is not a bounded list."""
     if not isinstance(entries, list) or len(entries) > _MAX_ENTRIES:
         return None
-    return [compact_countdown(entry) for entry in entries]
+    return [compact_countdown(entry, art=art) for entry in entries]
+
+
+def _identity(entry: Mapping[str, object]) -> dict[str, object]:
+    """An entry as compared for the active match: image fields never decide it."""
+    return {k: v for k, v in entry.items() if k not in (IMAGE_URL_KEY, IMAGE_VERSION_KEY)}
 
 
 def _active_position(entries: list[object], rows: list[Row | None], active: object) -> int | None:
@@ -136,15 +160,15 @@ def _active_position(entries: list[object], rows: list[Row | None], active: obje
     """
     if not isinstance(active, Mapping) or not active or _visible(active) is None:
         return None
-    wanted = dict(active)
+    wanted = _identity(active)
     active_id = wanted.get("id")
     mappings = [(i, e) for i, e in enumerate(entries) if isinstance(e, Mapping)]
     if isinstance(active_id, str) and active_id:
         candidates = [(i, e) for i, e in mappings if e.get("id") == active_id]
         if len(candidates) > 1:
-            candidates = [(i, e) for i, e in candidates if dict(e) == wanted]
+            candidates = [(i, e) for i, e in candidates if _identity(e) == wanted]
     else:
-        candidates = [(i, e) for i, e in mappings if dict(e) == wanted]
+        candidates = [(i, e) for i, e in mappings if _identity(e) == wanted]
     if len(candidates) != 1 or rows[candidates[0][0]] is None:
         return None
     return candidates[0][0]
@@ -153,7 +177,8 @@ def _active_position(entries: list[object], rows: list[Row | None], active: obje
 def countdown_rows(attrs: Mapping[str, object]) -> list[Row]:
     """Return up to ``MAX_ROWS`` visible countdown rows in published order.
 
-    Each row is exactly ``{title, text, target, active}``. ``active`` is True on
+    Each row is exactly ``{title, text, target, active}``, plus ``art`` only when the
+    entry has an approved image. ``active`` is True on
     at most one row: the visible entry matching ``active_countdown`` (not the raw
     ``active_index``, which the publisher keeps counting over visible rows). When
     the list is longer than the bound, the active row is kept in place of the

@@ -30,25 +30,26 @@
 >
   {#if !shown}
     <StatePane label="Home" />
-  {:else if $detail}
-    <Detail />
   {:else}
+    {#if $detail}
+      <Detail />
+    {/if}
     <!-- The three lanes are in reading order. kitchen.css sets each place on the four columns. -->
-    <div class="wide">
+    <div class="wide" inert={!!$detail}>
       {#each $slotOrder.slice(0, LEAD) as id, place (id)}
         <div class="place" data-place={place} data-fit={fitOf(place)}>
           <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />
         </div>
       {/each}
     </div>
-    <div class="lane keep">
+    <div class="lane keep" inert={!!$detail}>
       {#each EVERYDAY_LAYOUT.fixed as slot (slot.id)}
         <div class="place" data-place="fixed" data-keep={slot.id} data-fit={EVERYDAY_LAYOUT.keep.fit}>
           <ModuleSlot slotId="home.{slot.id}" label={slot.label} {load} />
         </div>
       {/each}
     </div>
-    <div class="lane free">
+    <div class="lane free" inert={!!$detail}>
       {#each $slotOrder.slice(LEAD) as id, index (id)}
         <div class="place" data-place={LEAD + index} data-fit={fitOf(LEAD + index)}>
           <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />

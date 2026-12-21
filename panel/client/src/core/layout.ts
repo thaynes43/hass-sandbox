@@ -37,18 +37,18 @@ export interface LayoutDefinition {
 }
 
 /**
- * Four equal columns. The first holds the weather lead, music and notifications.
+ * Four equal columns. The first holds the weather lead, notifications and health.
  * The second holds the compact garage row, locks and cameras side by side, climate,
  * then the fixed timers, lunch and schedule. The third holds the board, the calendar
- * and movies. The fourth holds the portrait photo above health.
+ * and movies. The fourth holds the portrait photo above music.
  */
 export const EVERYDAY_LAYOUT: LayoutDefinition = {
   id: 'everyday',
-  version: 4,
+  version: 5,
   slots: [
     { id: 'weather', label: 'Weather' },
-    { id: 'music', label: 'Music' },
     { id: 'notifications', label: 'Notifications' },
+    { id: 'health', label: 'Health' },
     { id: 'garage', label: 'Garage' },
     { id: 'locks', label: 'Locks' },
     { id: 'cameras', label: 'Cameras' },
@@ -57,7 +57,7 @@ export const EVERYDAY_LAYOUT: LayoutDefinition = {
     { id: 'calendar', label: 'Calendar' },
     { id: 'movies', label: 'Movies' },
     { id: 'photos', label: 'Photos' },
-    { id: 'health', label: 'Health' },
+    { id: 'music', label: 'Music' },
   ],
   fixed: [
     { id: 'timers', label: 'Timers' },

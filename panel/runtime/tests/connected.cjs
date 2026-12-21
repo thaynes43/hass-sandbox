@@ -20,6 +20,7 @@ async function withDisplay(browser, admission, check, week = false) {
         PYTHONPATH: '.:panel/gateway',
         PANEL_ADMISSION: admission,
         PANEL_TEST_WEEK: week ? '1' : '0',
+        PANEL_TEST_ART: week === 'art' ? '1' : '0',
       },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
@@ -265,7 +266,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('theme-noctis').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-noctis')
   const colors = new Set()
-  for (const palette of ['noctis', 'ha', 'everyday', 'graphite']) {
+  for (const palette of ['noctis', 'ha', 'everyday', 'glass', 'christmas', 'graphite']) {
     await id('theme-' + palette).tap()
     await id('mode-dark').tap()
     const dark = await canvas()
@@ -280,7 +281,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
     await page.emulateMedia({ colorScheme: 'light' })
     assert.equal(await canvas(), light)
   }
-  assert.equal(colors.size, 4)
+  assert.equal(colors.size, 6)
   await id('mode-dark').tap()
   const graphite = await canvas()
   await close.tap()
@@ -406,6 +407,74 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   assert.equal(sockets.length, initial)
 }
 
+// Multiple browsers on one LAN computer share a display identity. The HTML
+// can return 200 even when the gateway refuses the third WebSocket.
+async function checkSharedAddress({ ctx, origin, page, send }) {
+  const tabs = []
+  try {
+    for (let i = 0; i < 2; i++) {
+      const tab = await ctx.newPage()
+      tabs.push(tab)
+      assert.equal((await tab.goto(origin + '/')).status(), 200)
+      const home = tab.getByTestId('group-weather')
+      const failure = tab.getByTestId('panel-state').getByText('The panel cannot reach the house')
+      await home.or(failure).first().waitFor({ timeout: 8000 })
+      assert.ok(await home.isVisible(), 'tab ' + (i + 2) + ' loaded the shell but could not get a Home reading')
+    }
+    // A visible card alone could contain an offline placeholder. Require a
+    // fresh update in every tab, then restore the fixture before outage tests.
+    for (const temp of [42, 20]) {
+      await send('delta ' + temp)
+      for (const tab of [page, ...tabs]) {
+        await tab.getByTestId('group-weather').getByText(temp + '°C', { exact: true }).waitFor({ timeout: 8000 })
+        assert.equal(await tab.getByTestId('stale-banner').isVisible(), false)
+      }
+    }
+    assert.deepEqual(await ctx.cookies(), [])
+  } finally {
+    for (const tab of tabs) await tab.close()
+    await page.bringToFront()
+  }
+}
+
+async function checkMargins({ page, id, home, slugs }) {
+  const sheet = id('detail')
+  const room = id('panel-room')
+  const tapOutside = async (layer, side) => {
+    const box = await layer.boundingBox()
+    assert.ok(box.x >= 48 && box.x + box.width <= 1872)
+    const x = side ? box.x + box.width + 20 : box.x - 20
+    const y = box.y + box.height / 2
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).classList.contains('scrim'), [x, y]), true)
+    await page.touchscreen.tap(x, y)
+    await layer.waitFor({ state: 'hidden' })
+  }
+  await id('group-weather').tap()
+  await sheet.waitFor()
+  await tapOutside(sheet, false)
+  await home()
+  for (const [i, slug] of slugs.entries()) {
+    await id('nav-' + slug).tap()
+    const light = id('entry-row_' + (i + 1) + '_0')
+    await light.waitFor()
+    if (slug === 'kitchen-dining') {
+      await light.tap()
+      await sheet.waitFor()
+      await tapOutside(sheet, true)
+      assert.ok(await light.isVisible())
+      assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+      await light.tap()
+      await sheet.waitFor()
+      await page.locator('main > .close').tap()
+      await sheet.waitFor({ state: 'hidden' })
+    }
+    await tapOutside(room, i % 2)
+    await home()
+    assert.equal(new URL(page.url()).hash, '#/')
+    assert.equal(await sheet.count(), 0)
+  }
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -460,7 +529,9 @@ async function checkLan(display) {
     await home()
   }
 
+  await checkSharedAddress(display)
   await checkDismissal(display)
+  await checkMargins(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
   const oldReading = weather.getByText('20°C', { exact: true })
@@ -732,6 +803,60 @@ async function checkRoomLines({ page, id }) {
 }
 
 // A separate session exercises the production server with synthetic Home sources.
+// Exercise the actual publisher projection, image route and object URL lifecycle.
+// Force several clock updates within a single shelf and while a sheet covers it.
+async function checkArtwork({ page, id, home, origin, send, requests, faults }) {
+  const count = () => requests.filter(url => url.startsWith(origin + '/assets/art/')).length
+  const stable = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  }
+  await page.goto(origin + '/')
+  await home()
+  const start = Math.floor(Date.now() / 60_000) * 60_000
+  await setPanelTime(page, start + 1000)
+  await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  const posters = id('group-movies').locator('img.art')
+  const notice = id('group-notifications').locator('img.art')
+  const timer = id('group-timers').locator('img.art')
+  const src = async (el) => {
+    const url = await el.getAttribute('src')
+    assert.ok(url.startsWith('blob:' + origin + '/'))
+    return url
+  }
+  const first = await src(posters)
+  const current = await src(notice)
+  const trip = await src(timer)
+  const initial = count()
+  for (const seconds of [2, 3, 4]) {
+    await setPanelTime(page, start + seconds * 1000)
+    await stable()
+    assert.equal(await src(notice), current)
+    assert.equal(await src(timer), trip)
+    assert.equal(await src(posters), first)
+  }
+  assert.equal(count(), initial)
+  await id('group-weather').tap()
+  await id('detail').waitFor()
+  await setPanelTime(page, start + 16_000)
+  await stable()
+  assert.equal(await src(posters), first)
+  assert.equal(count(), initial)
+  await id('back').tap()
+  await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
+  await page.waitForFunction(url => {
+    const poster = document.querySelector('[data-testid="group-movies"] img.art')
+    return poster?.naturalWidth && poster.src !== url
+  }, first)
+  assert.equal(count(), initial + 1)
+  await send('week birthday')
+  await id('group-timers').getByText('Birthday').waitFor()
+  assert.equal(await timer.count(), 0)
+  assert.equal((await send('audit')).commands, 0)
+  assert.deepEqual(faults, [])
+  assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
+}
+
 async function checkWeek(display) {
   const { origin, page, cdp, home, id, send, faults, requests } = display
   let photoReading, lunchReport, rotationReport
@@ -754,7 +879,24 @@ async function checkWeek(display) {
       .filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
       .map(el => el.dataset.slot)), [], 'clipped cards at ' + width)
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
-    assert.ok((await id('group-notifications').boundingBox()).height < height * 0.25)
+    // Card dimensions alone miss clipped text inside the scrolling calendar.
+    await calendar.getByText('Late evening', { exact: true }).waitFor()
+    assert.ok(await id('calendar-scroll').evaluate(list => {
+      const bounds = list.getBoundingClientRect()
+      return [...list.querySelectorAll('.cal-row > span')].every(el => {
+        const rect = el.getBoundingClientRect()
+        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+      })
+    }), 'four calendar events must fit above the footer at ' + width)
+    // The middle of column one now holds the illustrated notice, as on the HA wall.
+    const notice = await id('group-notifications').boundingBox()
+    const lead = await id('group-weather').boundingBox()
+    const health = await id('group-health').boundingBox()
+    assert.ok(notice.height > height * 0.28 && notice.height < height * 0.38)
+    assert.ok(lead.y + lead.height < notice.y && notice.y + notice.height < health.y)
+    assert.equal(lead.x, notice.x)
+    assert.equal(notice.x, health.x)
   }
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
@@ -1473,6 +1615,7 @@ if (require.main === module) (async () => {
       browser.version(),
     )
     await withDisplay(browser, 'lan', checkLan)
+    await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')

@@ -1,0 +1,69 @@
+/* Keep the current conditions and the card heading together above the five days. */
+.home .group.hero:has(.forecast) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: 0.8em;
+  padding-block: 1vh;
+}
+.hero:has(.forecast) .head {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  margin: 0;
+  font-size: 0.75em;
+}
+.home .hero:has(.forecast) .badge { width: 6vh; height: 5vh; }
+.hero:has(.forecast) .badge svg { width: 100%; height: 100%; }
+.home .group.hero .lead[data-sky] { grid-template-columns: minmax(0, max-content) minmax(40%, 1fr); }
+
+/* The regular heading has a sun. Use a thermometer for other conditions
+   unless we have a more specific shape for the reading. */
+.hero:has(:where(.lead):not([data-sky='sunny'])) .badge path {
+  d: path("M8 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM11 10v8M18 5h3m-3 4h2");
+}
+.hero:has([data-sky$='cloudy']) .badge path {
+  d: path("M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z");
+}
+.hero:has([data-sky$='rainy'], [data-sky='pouring']) .badge path {
+  d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM8 18l-1 2m6-2-2 4m6-4-1 2");
+}
+
+/* Subgrid keeps every day's numbers and track on the same scale. */
+.forecast {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: max-content fit-content(6em) max-content max-content 1fr max-content;
+  column-gap: 0.32em;
+  align-content: space-evenly;
+  font-variant-numeric: tabular-nums;
+}
+.forecast:not(:has([data-from])) { grid-template-columns: max-content 1fr max-content max-content 0 max-content; }
+.forecast > span { grid-column: 1 / -1; }
+.group .forecast .day { display: grid; grid-template-columns: subgrid; column-gap: normal; }
+.forecast .rain { grid-column: 3; text-align: right; }
+.forecast .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@supports (left: attr(data-from %)) {
+  .range[data-from] {
+    height: 0.62em;
+    border-radius: var(--pill);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+  }
+  .range[data-from]::before {
+    content: '';
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    margin-left: attr(data-from %);
+    margin-right: calc(100% - attr(data-to %));
+    background: linear-gradient(90deg, #80bff3, #69d5b4);
+  }
+}

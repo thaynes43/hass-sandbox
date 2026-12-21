@@ -14,7 +14,7 @@ import {
 
 // The default order before the kitchen Home (layout version 3), kept here as a saved order would hold it.
 const BEFORE = ['weather', 'calendar', 'notifications', 'cameras', 'garage', 'locks', 'music', 'movies', 'climate', 'photos', 'health', 'board']
-const AFTER = ['weather', 'music', 'notifications', 'garage', 'locks', 'cameras', 'climate', 'board', 'calendar', 'movies', 'photos', 'health']
+const AFTER = ['weather', 'notifications', 'health', 'garage', 'locks', 'cameras', 'climate', 'board', 'calendar', 'movies', 'photos', 'music']
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -35,7 +35,7 @@ test('the default Home order follows the kitchen dashboard, with the same twelve
   assert.deepEqual([...order].sort(), [...BEFORE].sort())
   assert.deepEqual(EVERYDAY_LAYOUT.fixed.map((slot) => slot.id), ['timers', 'lunch', 'schedule'])
   assert.deepEqual(EVERYDAY_LAYOUT.slots.map((slot) => slot.label), [
-    'Weather', 'Music', 'Notifications', 'Garage', 'Locks', 'Cameras', 'Climate', 'Board', 'Calendar', 'Movies', 'Photos', 'Health',
+    'Weather', 'Notifications', 'Health', 'Garage', 'Locks', 'Cameras', 'Climate', 'Board', 'Calendar', 'Movies', 'Photos', 'Music',
   ])
 })
 
@@ -51,7 +51,7 @@ test('an order saved before the change still loads as saved, a swap is kept, and
   // A swap on the new default is saved and read back unchanged.
   const swapped = swapSlots(AFTER, 'garage', 'health')
   assert.equal(swapped[3], 'health')
-  assert.equal(swapped[11], 'garage')
+  assert.equal(swapped[2], 'garage')
   assert.equal(saveOrder(storage, 'd1', EVERYDAY_LAYOUT, swapped), true)
   assert.deepEqual(JSON.parse(storage.data.get(key)!), { v: 1, order: swapped })
   assert.deepEqual(loadOrder(storage, 'd1', EVERYDAY_LAYOUT), swapped)

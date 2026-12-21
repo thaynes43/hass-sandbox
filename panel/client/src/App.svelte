@@ -85,6 +85,10 @@
   // A held key repeats, and a repeat closes nothing more.
   function onkeydown(event: Press): void {
     if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return
+    dismiss()
+  }
+
+  function dismiss(): void {
     if ($themeOpen) shutTheme()
     else if ($detail) detail.set(null)
     else if ($arrange.on) toggleArrange()
@@ -168,6 +172,10 @@
   </header>
 
   <main class:theming={$themeOpen}>
+    {#if $route.kind === 'room' || $detail}
+      <button type="button" class="scrim" tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
+      <button type="button" class="chip icon close" aria-label="Close" onclick={dismiss}>×</button>
+    {/if}
     {#key $route.id}
       <ModuleSlot slotId={$route.id} label={$route.label} load={ROUTE_MODULES[$route.kind]} />
     {/key}

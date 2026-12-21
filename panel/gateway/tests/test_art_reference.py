@@ -1,0 +1,384 @@
+"""OP1327: server-only artwork paths and the opaque per-row ``art`` value. Synthetic data only."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+
+from panel_gateway.art_reference import (
+    art_reference,
+    art_revision,
+    countdown_art,
+    current_art,
+    notice_art,
+    poster_art,
+)
+from panel_gateway.connected import load_policy, project_view
+from panel_gateway.countdown_rows import compact_countdowns, countdown_rows
+from panel_gateway.movie_rows import listing, movie_rows
+from panel_gateway.photo_reference import photo_revision
+from panel_gateway.policy import Policy
+from panel_gateway.summaries import notification_rows
+from panel_gateway.upstream import upstream_value
+from tests.test_connected import LIGHT, _item, binding
+
+MOVIES = "sensor.media_dashboard_status"
+COUNTDOWN = "sensor.synthetic_countdown"
+NOTICES = "sensor.synthetic_notices"
+ART = re.compile(r"[0-9a-f]{24}")
+
+POSTER_A = "/local/media-dashboard/posters/tmdb-1001.jpg?t=1765700000"
+POSTER_B = "/local/media-dashboard/posters/plex-2002.jpg?t=0"
+POSTER_HIDDEN = "/local/media-dashboard/posters/tmdb-3003.jpg?t=1765700001"
+POSTER_PRIVATE = "/local/media-dashboard/posters/tmdb-4004.jpg?t=1765700002"
+POSTER_DUPLICATE = "/local/media-dashboard/posters/tmdb-5005.jpg?t=1765700003"
+POSTER_ELIGIBLE = "/local/media-dashboard/posters/tmdb-6006.jpg?t=1765700004"
+UUID_A = "11111111-2222-4333-8444-555555555555"
+UUID_B = "66666666-7777-4888-9999-aaaaaaaaaaaa"
+UUID_C = "bbbbbbbb-cccc-4ddd-aeee-ffffffffffff"
+COUNTDOWN_FILE_A = f"/local/countdown/images/{UUID_A}.png"
+COUNTDOWN_A = f"{COUNTDOWN_FILE_A}?v=1765700010"
+COUNTDOWN_FILE_B = f"/local/countdown/images/{UUID_B}.png"
+COUNTDOWN_FILE_C = f"/local/countdown/images/{UUID_C}.png"
+NOTICE_A = "/local/dashboard-notify/school_bus_pickup_1765700020.png?v=1765700021"
+NOTICE_B = f"/local/dashboard-notify/detection_garage_{UUID_A}.png"
+NOTICE_UNSAFE = "/local/dashboard-notify/go_to_work_1765700022.png?v=1765700023"
+
+APPROVED = [POSTER_A, POSTER_B, COUNTDOWN_FILE_A, COUNTDOWN_A, NOTICE_A, NOTICE_B]
+REJECTED: list[object] = [
+    None, 7, b"/local/x.png", ["/local/x.png"], "", " " + POSTER_A, POSTER_A + " ", POSTER_A + "\n",
+    "/local/media-dashboard/posters/tmdb-1001.jpg",  # the publisher always appends ?t=
+    "/local/media-dashboard/posters/tmdb-1001.jpg?t=",
+    "/local/media-dashboard/posters/tmdb-1001.jpg?t=1&x=1",
+    "/local/media-dashboard/posters/tmdb-1001.jpg?v=1",
+    "/local/media-dashboard/posters/tmdb-1001.jpg?t=1#x",
+    "/local/media-dashboard/posters/tmdb-01.jpg?t=1",
+    "/local/media-dashboard/posters/imdb-1001.jpg?t=1",
+    "/local/media-dashboard/posters/tmdb-1001.png?t=1",
+    "/local/media-dashboard/posters/.tmdb-1001.jpg?t=1",
+    "/local/media-dashboard/posters/sub/tmdb-1001.jpg?t=1",
+    "/local/media-dashboard/posters/../posters/tmdb-1001.jpg?t=1",
+    "/local/media-dashboard/tmdb-1001.jpg?t=1",
+    "/local/media_posters/plex-4412.jpg?t=1",
+    "/local//media-dashboard/posters/tmdb-1001.jpg?t=1",
+    "local/media-dashboard/posters/tmdb-1001.jpg?t=1",
+    "/media/media-dashboard/posters/tmdb-1001.jpg?t=1",
+    "https://example.test/local/media-dashboard/posters/tmdb-1001.jpg?t=1",
+    "/local/media-dashboard/posters/tmdb-%31001.jpg?t=1",
+    "/local/media-dashboard/posters/tmdb-１００１.jpg?t=1",
+    "/local/countdown/images/countdown_1.png",
+    "/local/countdown-app/" + UUID_A + ".png",
+    COUNTDOWN_FILE_A + "?v=0",  # the card requests the bare path for version 0
+    COUNTDOWN_FILE_A + "?t=1",
+    f"/local/countdown/images/{UUID_C.upper()}.png",
+    f"/local/countdown/images/{UUID_A}.jpg",
+    f"/local/countdown/images/.{UUID_A}.png",
+    "/local/dashboard-notify/no_notifications_1765700000.png",
+    "/local/dashboard-notify/no_notifications_1765700000.png?v=1",
+    "/local/dashboard-notify/.hidden.png",
+    "/local/dashboard-notify/a/b.png",
+    "/local/dashboard-notify/a..png",
+    "/local/dashboard-notify/a.b.png",
+    "/local/dashboard-notify/Upper.png",
+    "/local/dashboard-notify/a.png?v=1&v=2",
+    "/local/dashboard-notify/_a.png",
+    "/local/dashboard-notify/a_.png",
+    "/local/dashboard-notify/" + "a" * 250 + ".png",
+    "/local/photo-frame/live/1/photo_0001.jpg",
+    "/local/private", "/local/", "/config/www/dashboard-notify/a.png", "/api/camera_proxy/camera.x",
+]
+
+
+@pytest.mark.parametrize("path", APPROVED)
+def test_exact_publisher_paths_are_kept_whole(path: str) -> None:
+    assert art_reference(path) == path
+    assert art_revision(path) == photo_revision(path)
+    assert ART.fullmatch(photo_revision(path))
+
+
+@pytest.mark.parametrize("value", REJECTED)
+def test_anything_else_is_rejected_never_trimmed(value: object) -> None:
+    assert art_reference(value) is None
+    assert poster_art(value) is None and notice_art(value) is None
+    assert art_revision(value if isinstance(value, str) else None) is None
+
+
+def test_each_kind_accepts_only_its_own_publisher_shape() -> None:
+    assert poster_art(POSTER_A) == POSTER_A and notice_art(NOTICE_A) == NOTICE_A
+    assert poster_art(NOTICE_A) is None and poster_art(COUNTDOWN_A) is None
+    assert notice_art(POSTER_A) is None and notice_art(COUNTDOWN_A) is None
+    assert countdown_art({"image_url": POSTER_A, "image_version": 1}) is None
+    assert countdown_art({"image_url": NOTICE_B, "image_version": 0}) is None
+
+
+@pytest.mark.parametrize(
+    ("entry", "expected"),
+    [
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": 1765700010}, COUNTDOWN_A),
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": 0}, COUNTDOWN_FILE_A),
+        ({"image_url": COUNTDOWN_FILE_A}, None),
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": True}, None),
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": "1"}, None),
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": -1}, None),
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": 1.5}, None),
+        ({"image_url": COUNTDOWN_FILE_A, "image_version": 10**12}, None),
+        ({"image_url": COUNTDOWN_A, "image_version": 1}, None),  # the publisher never puts a query here
+        ({"image_url": "", "image_version": 0}, None),
+        ({"image_url": "/local/countdown-app/countdown_1.png", "image_version": 1}, None),
+        ([COUNTDOWN_FILE_A], None),
+        (None, None),
+    ],
+)
+def test_countdown_path_is_joined_as_the_card_joins_it(entry: object, expected: str | None) -> None:
+    assert countdown_art(entry) == expected
+
+
+def _categories() -> dict[str, object]:
+    return {
+        "in_theaters": [
+            {"id": "tmdb-1001", "title": "Sample Harbor", "year": 2024, "runtime_min": 118, "poster": POSTER_A},
+            {"id": "tmdb-3003", "title": "Hidden Gem", "hidden": True, "poster": POSTER_HIDDEN},
+            {"id": "tmdb-4004", "title": "Private Reel", "private": True, "poster": POSTER_PRIVATE},
+            {"id": "tmdb-5005", "title": "sample  harbor", "year": 2024, "poster": POSTER_DUPLICATE},
+            {"id": "tmdb-7007", "title": "No Poster"},
+            {"id": "tmdb-8008", "title": "Odd Poster", "poster": "/local/media_posters/tmdb-8008.jpg?t=1"},
+        ],
+        "plex_movies": [{"id": "plex-2002", "title": "Quiet Field", "poster": POSTER_B}],
+    }
+
+
+def _countdowns() -> dict[str, object]:
+    def entry(uuid: str, title: str, version: int, **extra: object) -> dict[str, object]:
+        return {
+            "id": uuid, "title": title, "countdown_text": "3D 4H 5M", "target_datetime": "2027-01-01T09:00:00",
+            "image_prompt": "a synthetic prompt", "image_filename": f"{uuid}.png",
+            "image_url": f"/local/countdown/images/{uuid}.png", "image_version": version, **extra,
+        }
+
+    shown = entry(UUID_A, "Trip", 1765700010)
+    return {
+        "countdowns": [
+            shown,
+            entry(UUID_B, "Surprise", 1765700011, hidden=True),
+            {**entry(UUID_C, "Past", 1765700012), "countdown_text": ""},
+            {"id": "plain", "title": "Plain", "countdown_text": "NOW", "image_url": "", "image_version": 0},
+        ],
+        "active_countdown": shown,
+    }
+
+
+def _notifications() -> dict[str, object]:
+    return {
+        "notifications": [
+            {"id": "school_bus_pickup", "text": "Bus soon", "image_url": NOTICE_A},
+            {"id": "detection_garage", "text": "Garage activity", "image_url": NOTICE_B},
+            {"id": "go_to_work", "text": "Visit /local/image.png", "image_url": NOTICE_UNSAFE},
+            {"id": "plain", "text": "No picture"},
+            {"id": "other_source", "text": "Odd picture", "image_url": "/local/private"},
+        ],
+        "active_index": 0,
+        "placeholder_url": "/local/dashboard-notify/no_notifications_1765700000.png?v=1765700001",
+    }
+
+
+def _raw() -> dict[str, dict[str, object]]:
+    movies: dict[str, object] = {
+        "categories": _categories(),
+        "hidden_eligible": {"in_theaters": [{"id": "tmdb-6006", "title": "Eligible", "poster": POSTER_ELIGIBLE}]},
+    }
+    return {MOVIES: movies, COUNTDOWN: _countdowns(), NOTICES: _notifications()}
+
+
+STATES = {MOVIES: "ok", COUNTDOWN: "active", NOTICES: "5 notifications"}
+
+
+def _policy(*, home: bool = True) -> Policy:
+    data = binding()
+    view = "home" if home else "rooms/shed"
+    items = [
+        _item("movies", MOVIES, "movies" if home else "sensors", label="Movies"),
+        _item("countdown", COUNTDOWN, "countdown" if home else "sensors", label="Countdown"),
+        _item("notices", NOTICES, "notifications" if home else "sensors", label="Notifications"),
+    ]
+    data["views"][view] += items
+    return load_policy(data)
+
+
+def _cache(policy: Policy, raw: Mapping[str, Mapping[str, object]]) -> dict[str, dict[str, object]]:
+    """What the upstream holds: each allowed key, as ``upstream_value`` keeps it."""
+    clean: dict[str, dict[str, object]] = {}
+    for entity, allowed in policy.entity_attributes.items():
+        data = raw.get(entity, {})
+        clean[entity] = {k: v for k in allowed if k in data and (v := upstream_value(k, data[k])) is not None}
+    return clean
+
+
+def _rows(model: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    return model["movies"]["movieRows"], model["countdown"]["countdowns"], model["notices"]["notices"]
+
+
+def test_eligible_rows_gain_only_an_opaque_art_and_others_keep_their_exact_shape() -> None:
+    policy = _policy()
+    model = project_view(policy, "home", STATES, _raw())
+    movies, countdowns, notices = _rows(model)
+
+    assert movies == [
+        {"category": "in_theaters", "title": "Sample Harbor", "year": "2024", "runtime": "118",
+         "art": photo_revision(POSTER_A)},
+        {"category": "in_theaters", "title": "No Poster", "year": "", "runtime": ""},
+        {"category": "in_theaters", "title": "Odd Poster", "year": "", "runtime": ""},
+        {"category": "plex_movies", "title": "Quiet Field", "year": "", "runtime": "", "art": photo_revision(POSTER_B)},
+    ]
+    assert countdowns == [
+        {"title": "Trip", "text": "3D 4H 5M", "target": "2027-01-01T09:00", "active": True,
+         "art": photo_revision(COUNTDOWN_A)},
+        {"title": "Plain", "text": "NOW", "target": "", "active": False},
+    ]
+    assert notices == [
+        {"text": "Bus soon", "active": True, "art": photo_revision(NOTICE_A)},
+        {"text": "Garage activity", "active": False, "art": photo_revision(NOTICE_B)},
+        {"text": "No picture", "active": False},
+        {"text": "Odd picture", "active": False},
+    ]
+    for row in (*movies, *countdowns, *notices):
+        assert "art" not in row or ART.fullmatch(row["art"])
+    blob = json.dumps(model)
+    for leaked in ("/local", "posters", "dashboard-notify", "countdown/images", ".png", ".jpg", "tmdb", "plex-",
+                   "1001", "2002", UUID_A, "17657", "image", "poster", "school_bus", "detection", "no_notifications"):
+        assert leaked not in blob
+
+
+def test_current_art_maps_exactly_the_projected_revisions_to_their_paths() -> None:
+    policy = _policy()
+    cache = _cache(policy, _raw())
+
+    assert current_art(policy, STATES, cache) == {
+        photo_revision(POSTER_A): POSTER_A,
+        photo_revision(POSTER_B): POSTER_B,
+        photo_revision(COUNTDOWN_A): COUNTDOWN_A,
+        photo_revision(NOTICE_A): NOTICE_A,
+        photo_revision(NOTICE_B): NOTICE_B,
+    }
+    # The gateway projects from the same cache: the two agree row for row.
+    movies, countdowns, notices = _rows(policy.project("home", STATES, cache))
+    sent = {row["art"] for row in (*movies, *countdowns, *notices) if "art" in row}
+    assert sent == set(current_art(policy, STATES, cache))
+    for path in current_art(policy, STATES, cache).values():
+        assert art_reference(path) == path
+
+
+def test_hidden_private_duplicate_expired_and_unsafe_rows_have_no_reachable_art() -> None:
+    policy = _policy()
+    paths = set(current_art(policy, STATES, _cache(policy, _raw())).values())
+    held_back = (POSTER_HIDDEN, POSTER_PRIVATE, POSTER_DUPLICATE, POSTER_ELIGIBLE, COUNTDOWN_FILE_B,
+                 COUNTDOWN_FILE_C, NOTICE_UNSAFE)
+    for path in held_back:
+        assert not any(kept.startswith(path) for kept in paths)
+    assert not any("no_notifications" in kept for kept in paths)
+
+
+@pytest.mark.parametrize(
+    ("entity", "state", "gone"),
+    [
+        (MOVIES, "error", {POSTER_A, POSTER_B}),
+        (MOVIES, "unavailable", {POSTER_A, POSTER_B}),
+        (COUNTDOWN, "idle", {COUNTDOWN_A}),
+        (COUNTDOWN, "unknown", {COUNTDOWN_A}),
+        (NOTICES, "error", {NOTICE_A, NOTICE_B}),
+        (NOTICES, "unavailable", {NOTICE_A, NOTICE_B}),
+    ],
+)
+def test_a_source_the_policy_does_not_show_has_no_current_art(entity: str, state: str, gone: set[str]) -> None:
+    policy = _policy()
+    cache = _cache(policy, _raw())
+    everything = set(current_art(policy, STATES, cache).values())
+    assert set(current_art(policy, {**STATES, entity: state}, cache).values()) == everything - gone
+    missing = {k: v for k, v in STATES.items() if k != entity}
+    assert set(current_art(policy, missing, cache).values()) == everything - gone
+
+
+def test_only_home_bindings_of_the_approved_publishers_yield_art() -> None:
+    rooms = _policy(home=False)
+    raw = _raw()
+    assert rooms.entity_attributes[MOVIES] == frozenset()
+    assert current_art(rooms, STATES, _cache(rooms, raw)) == {}
+    # Even a cache that somehow held the paths yields nothing for a room binding.
+    assert current_art(rooms, STATES, _cache(_policy(), raw)) == {}
+    room = project_view(rooms, "rooms/shed", STATES, raw)
+    assert all("movieRows" not in value and "notices" not in value for value in room.values())
+
+    data = binding()
+    data["views"]["home"].append(_item("movies", "sensor.other_media_status", "movies", label="Movies"))
+    other = load_policy(data)
+    attrs = {"sensor.other_media_status": _raw()[MOVIES]}
+    assert current_art(other, {"sensor.other_media_status": "ok"}, _cache(other, attrs)) == {}
+    assert current_art(other, {"sensor.other_media_status": "ok"}, attrs) == {}
+    assert current_art(load_policy(binding()), {LIGHT: "on"}, {}) == {}
+
+
+def test_current_art_never_trusts_a_cache_entry_that_is_not_an_approved_path() -> None:
+    policy = _policy()
+    cache = _cache(policy, _raw())
+    notices = cache[NOTICES]["notifications"]
+    assert isinstance(notices, list)
+    notices[0] = {**notices[0], "image_url": "/local/private"}
+    current = current_art(policy, STATES, cache)
+    assert "/local/private" not in current.values() and NOTICE_A not in current.values()
+    assert photo_revision(NOTICE_B) in current
+
+
+def test_the_upstream_keeps_only_approved_paths() -> None:
+    movies = listing(_categories())
+    assert movies is not None
+    assert movies.art == (POSTER_A, None, None, POSTER_B)
+    assert all(set(row) == {"category", "title", "year", "runtime"} for row in movies.rows)
+    assert movie_rows({"categories": _categories()}) == movies.rows
+
+    kept = upstream_value("notifications", _notifications()["notifications"])
+    assert isinstance(kept, list)
+    assert [item.get("image_url") for item in kept] == [NOTICE_A, NOTICE_B, NOTICE_UNSAFE, None, None]
+    assert [item["text"] for item in kept] == [
+        "Bus soon", "Garage activity", "Visit /local/image.png", "No picture", "Odd picture",
+    ]
+
+    compact = upstream_value("countdowns", _countdowns()["countdowns"])
+    assert isinstance(compact, list)
+    assert compact[0]["image_url"] == COUNTDOWN_FILE_A and compact[0]["image_version"] == 1765700010
+    assert all("image_url" not in entry and "image_version" not in entry for entry in compact[1:])
+    blob = json.dumps(compact)
+    assert "image_prompt" not in blob and "image_filename" not in blob and UUID_B + ".png" not in blob
+
+
+def test_rows_read_the_same_art_from_raw_and_compacted_countdowns() -> None:
+    raw = _countdowns()
+    compact = {"countdowns": compact_countdowns(raw["countdowns"]), "active_countdown": raw["active_countdown"]}
+    assert countdown_rows(raw) == countdown_rows(compact)
+    assert countdown_rows(raw)[0]["art"] == photo_revision(COUNTDOWN_A)
+    plain = {"countdowns": compact_countdowns(raw["countdowns"], art=False)}
+    assert all("art" not in row for row in countdown_rows(plain))
+
+
+def test_artwork_never_costs_an_oversized_countdown_list_its_rows() -> None:
+    def entry(n: int) -> dict[str, object]:
+        uuid = f"{n:08x}-2222-4333-8444-555555555555"
+        return {
+            "id": uuid, "title": f"Event {n} " + "x" * 20, "countdown_text": "1D 0H 0M",
+            "image_url": f"/local/countdown/images/{uuid}.png", "image_version": 1765700000 + n,
+        }
+
+    entries = [entry(n) for n in range(440)]
+    with_art = compact_countdowns(entries)
+    without = compact_countdowns(entries, art=False)
+    assert len(json.dumps(with_art, separators=(",", ":"))) > 65536 >= len(json.dumps(without, separators=(",", ":")))
+    assert upstream_value("countdowns", entries) == without
+    assert upstream_value("countdowns", entries[:8]) == with_art[:8]  # type: ignore[index]
+
+
+def test_notice_rows_keep_art_with_the_row_that_owns_it() -> None:
+    rows = notification_rows(_notifications())
+    assert [row.get("art") for row in rows] == [photo_revision(NOTICE_A), photo_revision(NOTICE_B), None, None]
+    assert all("art" not in row for row in rows[2:])
