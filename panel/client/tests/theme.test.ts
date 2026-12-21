@@ -15,6 +15,7 @@ import {
   saveTheme,
   themeLabel,
 } from '../src/core/theme.ts'
+import { paletteRules, rulesFor, stylesheet } from './theme-source.ts'
 
 const src = join(import.meta.dirname, '..', 'src')
 
@@ -42,13 +43,15 @@ const denied: StorageLike = {
 
 // The choice and its storage
 
-test('there are four palettes and three modes, and a new browser starts on Noctis Dark', () => {
-  assert.deepEqual(PALETTES.map((palette) => palette.id), ['noctis', 'ha', 'graphite', 'everyday'])
+test('there are six palettes and three modes, and a new browser starts on Noctis Dark', () => {
+  assert.deepEqual(PALETTES.map((palette) => palette.id), ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas'])
   assert.deepEqual(MODES.map((mode) => mode.id), ['auto', 'light', 'dark'])
   assert.deepEqual(DEFAULT_THEME, { palette: 'noctis', mode: 'dark' })
   assert.deepEqual(loadTheme(memoryStorage()), DEFAULT_THEME)
   for (const item of [...PALETTES, ...MODES]) assert.ok(item.label.length > 0 && item.note.length > 0, item.id)
   assert.equal(themeLabel({ palette: 'ha', mode: 'auto' }), 'Home Assistant, Auto')
+  assert.equal(themeLabel({ palette: 'glass', mode: 'light' }), 'Liquid Glass, Light')
+  assert.equal(themeLabel({ palette: 'christmas', mode: 'dark' }), 'Christmas, Dark')
 })
 
 test('a saved palette and mode come back, every palette in every mode', () => {
@@ -161,16 +164,6 @@ const TEXT_PAIRS: readonly (readonly [text: string, fill: string])[] = [
 
 type Tokens = Record<string, { light: string; dark: string; raw: string }>
 
-const stylesheet = postcss.parse(readFileSync(join(src, 'styles', 'app.css'), 'utf8'))
-
-function rulesFor(selector: string): postcss.Rule[] {
-  const rules: postcss.Rule[] = []
-  stylesheet.walkRules((rule) => {
-    if (rule.selectors.includes(selector)) rules.push(rule)
-  })
-  return rules
-}
-
 function tokensOf(rule: postcss.Rule): Tokens {
   const tokens: Tokens = {}
   rule.walkDecls(/^--/, (declaration) => {
@@ -193,11 +186,7 @@ function contrast(first: string, second: string): number {
   return (high + 0.05) / (low + 0.05)
 }
 
-const palettes = new Map(PALETTES.map(({ id }) => {
-  const rules = rulesFor(`[data-palette='${id}']`)
-  assert.equal(rules.length, 1, `one block for ${id}`)
-  return [id, { rule: rules[0], tokens: tokensOf(rules[0]) }]
-}))
+const palettes = new Map([...paletteRules].map(([id, rule]) => [id, { rule, tokens: tokensOf(rule) }]))
 
 test('every palette defines every color role once, as a light and a dark flat color', () => {
   for (const [id, { tokens }] of palettes) {
@@ -227,7 +216,17 @@ test('text meets 4.5:1 on every fill it is drawn on, muted text included, in lig
   }
 })
 
-test('the four palettes look different, and Noctis keeps its navy and a tighter card', () => {
+test('Christmas headings and readings stay legible at the cranberry end of the gradients', () => {
+  const tokens = palettes.get('christmas')?.tokens
+  assert.ok(tokens)
+  for (const scheme of ['light', 'dark'] as const) {
+    for (const role of ['ink', 'muted', 'primary']) {
+      assert.ok(contrast(tokens[role][scheme], tokens.selected[scheme]) >= 4.5, `${scheme} ${role} on selected`)
+    }
+  }
+})
+
+test('the palettes look different, and Noctis keeps its navy and a tighter card', () => {
   for (const scheme of ['light', 'dark'] as const) {
     for (const role of ['canvas', 'primary', 'selected']) {
       const seen = new Set([...palettes.values()].map(({ tokens }) => tokens[role][scheme]))

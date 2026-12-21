@@ -7,6 +7,7 @@ import { parse } from 'svelte/compiler'
 import { NOT_REPORTED, comfortView, type Zone } from '../src/core/comfort-view.ts'
 import { attributeRows, describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
+import { hasThemeRole } from './theme-source.ts'
 
 // Every key, label, state and number below is made up for the test. Nothing here is household data.
 
@@ -333,23 +334,14 @@ test('the view is read only: plain text elements, the agreed test ids and no act
   assert.match(source, /let \{ entries, now \}: \{ entries: readonly Entry\[\]; now: number \} = \$props\(\)/)
 })
 
-test('the scoped style uses only role tokens every palette defines, so it follows all four themes', () => {
-  const sheet = postcss.parse(readFileSync(join(client, 'src/styles/app.css'), 'utf8'))
-  const palettes: string[][] = []
-  const shared = new Set<string>()
-  sheet.walkRules((rule) => {
-    const tokens = rule.nodes.flatMap((node) => (node.type === 'decl' && node.prop.startsWith('--') ? [node.prop] : []))
-    if (/\[data-palette=/.test(rule.selector)) palettes.push(tokens)
-    else if (rule.selector === ':root') tokens.forEach((token) => shared.add(token))
-  })
-  assert.equal(palettes.length, 4)
+test('the scoped style uses only role tokens every palette defines', () => {
   const style = postcss.parse(ast.css?.content.styles ?? '')
   let declarations = 0
   style.walkDecls((declaration) => {
     declarations += 1
     assert.doesNotMatch(declaration.value, /#|rgb|hsl|light-dark|\b(?:white|black|red|green|blue|gray|grey)\b/i, declaration.prop)
     for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) {
-      assert.ok(shared.has(token) || palettes.every((palette) => palette.includes(token)), token)
+      assert.ok(hasThemeRole(token), token)
     }
   })
   assert.ok(declarations > 0)

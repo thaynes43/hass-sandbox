@@ -4,6 +4,7 @@ import test from 'node:test'
 import postcss from 'postcss'
 import { lunchGlance, type SchoolDay, type SchoolEntry } from '../src/core/school-view.ts'
 import { readView } from '../src/core/view-model.ts'
+import { hasThemeRole } from './theme-source.ts'
 
 // Synthetic rows only. No school, menu or date here is a real one.
 function row(date: string, title: string, text = 'Text', status: SchoolDay['status'] = 'normal'): SchoolDay {
@@ -123,13 +124,8 @@ test('the Lunch card scrolls its own rows under a heading that still opens the d
 
 test('the lunch rows scroll by touch inside the fixed card, in role colours every palette defines', () => {
   const sheet = postcss.parse(readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8'))
-  const palettes: string[][] = []
-  const shared = new Set<string>()
   const rules = new Map<string, Record<string, string>>()
   sheet.walkRules((rule) => {
-    const tokens = rule.nodes.flatMap((node) => (node.type === 'decl' && node.prop.startsWith('--') ? [node.prop] : []))
-    if (/\[data-palette=/.test(rule.selector)) palettes.push(tokens)
-    else if (rule.selector === ':root') tokens.forEach((token) => shared.add(token))
     if (!/\.lunch-/.test(rule.selector)) return
     // Lunch rules stand alone: no other card's selector shares them.
     assert.ok(rule.selectors.every((selector) => selector.startsWith('.lunch-')), rule.selector)
@@ -138,12 +134,11 @@ test('the lunch rows scroll by touch inside the fixed card, in role colours ever
       found[declaration.prop] = declaration.value
       assert.doesNotMatch(declaration.value, /#|rgb|hsl|light-dark|\b(?:white|black|red|green|blue|gray|grey)\b/i, declaration.prop)
       for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) {
-        assert.ok(shared.has(token) || palettes.every((palette) => palette.includes(token)), token)
+        assert.ok(hasThemeRole(token), token)
       }
     })
     rules.set(rule.selector, found)
   })
-  assert.equal(palettes.length, 4)
   const scroll = rules.get('.lunch-scroll')
   assert.deepEqual(
     [scroll?.['overflow-y'], scroll?.['min-height'], scroll?.['touch-action'], scroll?.['overscroll-behavior'], scroll?.flex],
