@@ -525,6 +525,19 @@ async def main() -> None:
                                 removed = "current_temperature" if args[0] == "no_current" else "target_temp_high"
                                 records[key]["a"].pop(removed)
                                 change = {}
+                        elif cmd == "week" and args[0] == "catalog_art_20":
+                            assert week and art
+                            key = "sensor.media_dashboard_status"
+                            rows = dict(records[key]["a"]["categories"])
+                            rows["in_theaters"] = []
+                            for n in range(1, 21):
+                                poster = f"/local/media-dashboard/posters/tmdb-{1000 + n}.jpg?t={n}"
+                                images[poster] = ("JPEG", (240, 360))
+                                rows["in_theaters"].append({
+                                    "title": f"Art feature number {n}", "year": 2000 + n, "poster": poster,
+                                })
+                            records[key]["a"]["categories"] = rows
+                            change = {"a": {"categories": rows}}
                         elif cmd == "week" and args[0] == "catalog_full":
                             key = "sensor.media_dashboard_status"
                             rows = {

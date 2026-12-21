@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import postcss from 'postcss'
 import { compile } from 'svelte/compiler'
 import { SHELF_ROWS, SHELVES, movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../src/core/movie-view.ts'
 import { attributeRows, describe, type Entry } from '../src/core/view-model.ts'
@@ -112,18 +113,19 @@ test('the component compiles clean and keeps its styles to itself', () => {
   const { warnings, css } = compile(source, { filename: 'MovieDetail.svelte', generate: 'client' })
   assert.deepEqual(warnings.map((warning) => warning.code), [])
   assert.ok(css?.code, 'it has a scoped style block')
-  for (const rule of css.code.split('}').filter((part) => part.includes('{'))) {
-    assert.match(rule.split('{')[0], /\.svelte-[a-z0-9]+/, `scoped selector: ${rule.split('{')[0].trim()}`)
-  }
-  // One fixed row of four equal shelves and the readings: no content can change a track.
-  assert.match(css.code, /grid-template:\s*minmax\(0,\s*1fr\)\s*\/\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)\s+minmax\(0,\s*400px\)/)
+  postcss.parse(css.code).walkRules(rule => {
+    for (const selector of rule.selectors) assert.match(selector, /\.svelte-[a-z0-9]+/, `scoped selector: ${selector}`)
+  })
+  assert.match(css.code, /repeat\(4,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(css.code, /scroll-snap-type:\s*x mandatory/)
 })
 
-test('the component keeps the agreed hooks and adds no poster, action, link, timer, request or storage', () => {
+test('the shelves use only approved poster revisions and have no device actions, direct requests or storage', () => {
   for (const hook of [
     'data-testid="movie-detail"',
     'data-testid="movie-row"',
-    '{#each movieShelves(entries) as shelf (shelf.id)}',
+    '{#each shelves as shelf (shelf.id)}',
+    '{#if row.art}<Poster revision={row.art} />{/if}',
     'let { entries, now }: { entries: readonly MovieEntry[]; now: number } = $props()',
   ]) {
     assert.ok(source.includes(hook), `the view keeps ${hook}`)
@@ -134,10 +136,17 @@ test('the component keeps the agreed hooks and adds no poster, action, link, tim
   assert.match(factCard, /\{#if shown\.detail\}\s*<p class="muted">\{shown\.detail\}<\/p>/)
   assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
   assert.match(facts, /<dl class="facts">\s*\{#each rows as row \(row\[0\]\)\}\s*<dt class:muted>\{row\[0\]\}<\/dt>\s*<dd>\{row\[1\]\}<\/dd>/)
-  // Each shelf and the readings column scroll by themselves inside the fixed row.
-  assert.equal(source.match(/class="[^"]*\bscroll\b[^"]*"/g)?.length, 2)
+  const poster = readFileSync(new URL('../src/views/Poster.svelte', import.meta.url), 'utf8')
+  assert.match(poster, /\{#if visible\}<Photo art \{revision\} \/>\{\/if\}/)
+  assert.match(poster, /observer\.disconnect\(\)/)
+  assert.doesNotMatch(poster, /<img|fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
+  // Only the shelf's own horizontal scroll buttons may handle input.
+  assert.equal(source.match(/<button /g)?.length, 1)
+  assert.equal(source.match(/onclick=/g)?.length, 1)
+  const markup = source.replace(/<button type="button" aria-label=[^]*?onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/, '')
+    .replace('bind:this={lists[shelf.id]}', '')
   for (const [text, allowedImports] of [
-    [source, ['../core/movie-view.ts', './FactCard.svelte']],
+    [markup, ['../core/movie-view.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/view-model.ts']],
     [facts, []],
   ] as const) {

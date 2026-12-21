@@ -79,8 +79,11 @@ unavailable calendar is counted in a notice. All test events are made up.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
-  and upcoming releases. Scroll each column independently. A partial feed retains only reported listings.
-  Home pairs up to three titles with their posters. The detail list remains text only.
+  and upcoming releases. Home pairs up to three titles with their posters.
+  In the pop-up, swipe across a shelf for more films or scroll down for more
+  categories. Posters use the same artwork as Home and load only in view.
+  Titles, year and runtime remain readable when artwork is missing. A feed
+  without artwork keeps the four text columns. Partial feeds show only reported listings.
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live. Home shows the current notice image when available.
