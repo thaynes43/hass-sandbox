@@ -1,4 +1,4 @@
-import type { Entry } from './view-model.ts'
+import { brightnessPercent, type Entry } from './view-model.ts'
 import type { FeedbackReason, SessionState } from './session.ts'
 import { ROOMS } from './router.ts'
 import type { Model } from './protocol.ts'
@@ -25,7 +25,7 @@ function levelOf(entry: Entry): number | null {
   const value = lamp ? entry.attributes.brightness : entry.attributes.percentage
   const max = lamp ? 255 : 100
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= max
-    ? Math.max(1, Math.round(100 * value / max)) : null
+    ? (lamp ? brightnessPercent(value) : value) : null
 }
 
 type Send = (id: string, args: Model) => string | null

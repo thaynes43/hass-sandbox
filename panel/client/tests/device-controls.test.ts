@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 import { bindRoom } from '../src/core/device-controls.ts'
 import type { Model } from '../src/core/protocol.ts'
 import { PanelSession, type FeedbackReason, type SessionState } from '../src/core/session.ts'
-import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { attributeRows, describe, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { MockNet, read } from './helpers.ts'
 
 const room = 'rooms/kitchen-dining'
@@ -301,5 +301,16 @@ test('a real session preserves readings while pending and surfaces rejection wit
     unsubscribe()
     binding.clear()
     session.stop()
+  }
+})
+
+test('a dim light reports the same positive percentage on every surface and control', () => {
+  for (const [brightness, expected] of [[1, 1], [2, 1], [3, 1], [4, 2], [127, 50], [255, 100]]) {
+    const { update } = setup({ [lightKey]: { ...lamp, attributes: { brightness } } })
+    const { entries, controls } = update()
+    const entry = get(entries)
+    assert.equal(controls.level(entry)?.value, expected)
+    assert.equal(describe(entry, Date.now()).detail, `${expected}%`)
+    assert.deepEqual(attributeRows(entry, Date.now()), [['Brightness', `${expected}%`]])
   }
 })

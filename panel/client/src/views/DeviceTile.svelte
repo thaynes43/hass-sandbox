@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { describe, type Entry } from '../core/view-model.ts'
+  import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { detail, now } from '../shell/runtime.ts'
   import { deviceIcon } from './device-icons.ts'
@@ -22,7 +22,7 @@
     if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw))) return null
     const number = Number(raw)
     const max = entry.kind === 'light' ? 255 : 100
-    return Number.isFinite(number) && number >= 0 && number <= max ? Math.round(number / max * 100) : null
+    return Number.isFinite(number) && number >= 0 && number <= max ? (entry.kind === 'light' ? brightnessPercent(number) : Math.round(number)) : null
   })
   const status = $derived((reading.glance || reading.value) +
     (level !== null ? ` · ${level}%` : reading.detail && ['light', 'fan', 'cover'].includes(entry.kind) ? ` · ${reading.detail}` : ''))

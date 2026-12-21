@@ -178,10 +178,16 @@
       --tile-pad: 4px;
     }
   }
-  /* Four overview tiles, two section headers and four rows of devices.
-     Size these stops to the available room, including after the facts wrap. */
-  @container (min-height: 456px) {
-    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: min(96px, round(down, 100cqh / 7, 1px)); }
+  /* The Kitchen has seven rows including its headings. Keep a literal px
+     value so scrollend can read the same step even on older WebViews. */
+  @container (min-height: 504px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 72px; }
+  }
+  @container (min-height: 588px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 84px; }
+  }
+  @container (min-height: 658px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 94px; }
   }
   .roomhead > .chip { flex: none; }
 </style>

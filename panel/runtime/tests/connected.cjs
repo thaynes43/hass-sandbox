@@ -1324,7 +1324,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
 
 async function checkCuratedSummary({ page, id, home }) {
   await id('nav-kitchen-dining').tap()
-  const cards = page.locator('.cluster .tile')
+  const cards = page.locator('.cluster .device-tile .tile-detail')
   const initial = ['entry-z_light', 'entry-a_shade']
   const order = () => cards.evaluateAll(items => items.map(node => node.dataset.testid))
   const meter = id('room-status').locator('[data-glance="fact-meter"]')
@@ -1337,12 +1337,21 @@ async function checkCuratedSummary({ page, id, home }) {
     await page.setViewportSize({ width, height })
     const grid = await id('room-scroll').evaluate(node => {
       const step = parseFloat(getComputedStyle(node).getPropertyValue('--snap-step'))
-      const tile = node.querySelector('.tile')
+      const tile = node.querySelector('.device-tile')
       const style = getComputedStyle(tile)
       return { step, height: node.clientHeight, row: tile.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom) }
     })
     assert.equal(grid.height % grid.step, 0, 'the room scroll window must hold whole rows')
     assert.equal(grid.step, grid.row, 'scroll by one full tile including its margins')
+    assert.equal(await page.locator('.cluster .power').count(), 0)
+    await cards.first().tap()
+    const device = id('device-detail')
+    await device.waitFor()
+    assert.equal(await device.getAttribute('data-kind'), 'light')
+    assert.equal(await device.locator('input, button').count(), 0)
+    assert.ok(await device.evaluate(node => node.scrollHeight <= node.clientHeight + 1))
+    await id('back').tap()
+    await device.waitFor({ state: 'hidden' })
   }
   await page.setViewportSize(viewport)
   await id('room-arrange').tap()

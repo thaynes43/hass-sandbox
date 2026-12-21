@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { describe, type Entry } from '../core/view-model.ts'
+  import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
   import { type DeviceControls } from '../core/device-controls.ts'
   import Icon from '../shell/Icon.svelte'
   import { now } from '../shell/runtime.ts'
@@ -38,7 +38,7 @@
 
   const brightness = $derived.by(() => {
     const value = number('brightness', 0, 255)
-    return value === null ? null : Math.round(value / 255 * 100)
+    return value === null ? null : brightnessPercent(value)
   })
   const speed = $derived(number('percentage', 0, 100))
   const position = $derived(number('current_position', 0, 100))
