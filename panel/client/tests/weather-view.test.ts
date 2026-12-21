@@ -204,6 +204,20 @@ test('roomier places list more days, and the lead place five days', () => {
   }
 })
 
+test('the bars compare only complete, increasing ranges on visible days', () => {
+  const entries = [entry('w', { forecast: [
+    day(WEEK[0], { low: -5, high: 10 }),
+    day(WEEK[1], { low: 0, high: 15 }),
+    day(WEEK[2], { low: null, high: 100 }),
+    day(WEEK[3], { low: -25, high: -25 }),
+    day(WEEK[4], { low: 35, high: 30 }),
+    day(WEEK[5], { low: -40, high: 60 }),
+  ] })]
+  const bars = (place: number) => planGlance(entries, place, NOON).columns[0].map((cell) => cell.day && cell.percentages)
+  assert.deepEqual(bars(0), [[0, 75], [25, 100], undefined, undefined, undefined])
+  assert.deepEqual(bars(4), [undefined])
+})
+
 test('a group with no forecast still lists what it has', () => {
   const plain = planGlance([entry('w'), entry('s', { kind: 'sensor', state: '12', attributes: {} })], 4, NOON)
   assert.equal(plain.primary?.key, 'w')

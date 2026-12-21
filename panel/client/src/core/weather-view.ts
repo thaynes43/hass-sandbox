@@ -34,6 +34,8 @@ export interface DayRow {
   /** Whole degrees with a degree sign and no scale letter. */
   high: string | null
   low: string | null
+  /** A complete, increasing interval for comparing visible days. */
+  range?: [number, number]
   precipitation: string | null
   /** A chance of precipitation is known and above zero. */
   wet: boolean
@@ -86,8 +88,7 @@ function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function wholeDegrees(value: unknown): string | null {
-  const parsed = finite(value)
+function wholeDegrees(parsed: number | null): string | null {
   // Adding zero turns a rounded negative zero into zero.
   return parsed === null ? null : `${Math.round(parsed) + 0}°`
 }
@@ -113,8 +114,10 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
     // A day already over is not a forecast.
     if (seen.has(date) || (today !== null && date < today)) continue
     const condition = conditionName(source.condition)
-    const high = wholeDegrees(source.high)
-    const low = wholeDegrees(source.low)
+    const upper = finite(source.high)
+    const lower = finite(source.low)
+    const high = wholeDegrees(upper)
+    const low = wholeDegrees(lower)
     const chance = finite(source.precipitation)
     const known = chance !== null && chance >= 0 && chance <= 100 ? Math.round(chance) : null
     const precipitation = known === null ? null : `${known}%`
@@ -134,6 +137,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
       condition,
       high,
       low,
+      range: lower !== null && upper !== null && lower < upper ? [lower, upper] : undefined,
       precipitation,
       wet: known !== null && known > 0,
       summary: `${name}, ${dated}: ${said.length > 0 ? said.join(', ') : 'no forecast values reported'}`,
@@ -205,16 +209,18 @@ export function forecastSections(entries: readonly Entry[], now: number): Foreca
 }
 
 /** One row of a Home card: a forecast day, or another reading of the group. */
-export type GlanceCell = { id: string; day: DayRow; entry?: undefined } | { id: string; entry: Entry; day?: undefined }
+export type GlanceCell =
+  | { id: string; day: DayRow; percentages?: number[]; entry?: undefined }
+  | { id: string; entry: Entry; day?: undefined }
 
 export interface GlancePlan {
   /** The weather entry whose current conditions lead the card, or null. */
   primary: Entry | null
   /** The lead place shows conditions above five forecast rows. */
   hero: boolean
-  /** The rows are wide enough to always show a known chance of precipitation. */
+  /** The rows can show the condition alongside the temperatures. */
   roomy: boolean
-  /** Rows under the current conditions: a strip in the large place and a list elsewhere. */
+  /** Rows under the current conditions. */
   columns: GlanceCell[][]
   /** Entries that did not fit and are behind the card. */
   hidden: number
@@ -232,10 +238,18 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
   const room = Math.max(0, PLACE_ROWS[place] ?? 3)
   const space = hero ? room : Math.max(0, room - (primary ? 1 : 0))
   const days = primary ? forecastDays(primary, now).slice(0, space) : []
+  // Scale only against other complete ranges actually shown on this card.
+  const bounds = days.flatMap((day) => day.range ?? [])
+  const min = Math.min(...bounds)
+  const span = Math.max(...bounds) - min
   const rest = entries.filter((entry) => entry !== primary)
   const others = rest.slice(0, space - days.length)
   const cells: GlanceCell[] = [
-    ...days.map((day): GlanceCell => ({ id: `day:${day.date}`, day })),
+    ...days.map((day): GlanceCell => ({
+      id: `day:${day.date}`,
+      day,
+      percentages: bounds.length > 2 ? day.range?.map((degree) => (degree - min) / span * 100) : undefined,
+    })),
     ...others.map((entry): GlanceCell => ({ id: `entry:${entry.key}`, entry })),
   ]
   const columns = [cells]
