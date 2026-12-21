@@ -1,24 +1,20 @@
 """GET /assets/art/{revision} over loopback (OP1327): synthetic HA, synthetic pixels, no network.
 
-The sibling ``panel_gateway.art_reference`` module is replaced by a stand-in, so this
-exercises only the route, its admission checks and the served bytes.
+Drive real publisher projections and check both admission and revocation against the served bytes.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import io
 import json
-import re
 import sys
-import types
-from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from panel_gateway.photo_reference import photo_revision as _rev
 from PIL import Image
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers
@@ -35,15 +31,13 @@ from panel.runtime.tests.test_serve import (  # noqa: F401
     config,
 )
 
-POSTER = "/local/synthetic-art/poster_one.jpg"
-NOTICE = "/local/synthetic-art/notice_one.png"
-COUNTDOWN = "/local/synthetic-art/countdown_one.webp?t=17"
+POSTER = "/local/media-dashboard/posters/tmdb-123.jpg?t=42"
+NOTICE = "/local/dashboard-notify/notice_one.png?v=2"
+COUNTDOWN = "/local/countdown/images/11111111-2222-4333-8444-555555555555.png?v=17"
+MOVIES = "sensor.media_dashboard_status"
+NOTICES = "sensor.dashboard_notify_status"
+EVENTS = "sensor.countdown_status"
 GOOD = {"X-Panel-Frame": "1", "Sec-Fetch-Site": "same-origin"}
-_PATH = re.compile(r"/local/synthetic-art/[a-z0-9_]{1,40}\.(?:jpg|png|webp)(?:\?t=[0-9]{1,10})?")
-
-
-def _rev(path: str) -> str:
-    return hashlib.sha256(b"synthetic-route-key" + path.encode()).hexdigest()[:24]
 
 
 def _image(fmt: str, size: tuple[int, int], color: tuple[int, int, int]) -> bytes:
@@ -57,30 +51,30 @@ def _image(fmt: str, size: tuple[int, int], color: tuple[int, int, int]) -> byte
     return buf.getvalue()
 
 
-@pytest.fixture
-def published(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    paths = [POSTER, NOTICE, COUNTDOWN]
-    module = types.ModuleType("panel_gateway.art_reference")
-
-    def art_reference(value: object) -> str | None:
-        return value if isinstance(value, str) and _PATH.fullmatch(value) else None
-
-    def current_art(policy: Any, states: Mapping[str, str], attributes: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
-        return {_rev(path): path for path in paths} if states.get(ENTITY) == "21" else {}
-
-    module.art_reference = art_reference  # type: ignore[attr-defined]
-    module.current_art = current_art  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "panel_gateway.art_reference", module)
-    yield paths
-
-
 def test_published_art_is_read_only_for_admitted_same_origin_home(
-    config: Path, monkeypatch: pytest.MonkeyPatch, published: list[str],  # noqa: F811
+    config: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
 ) -> None:
+    bindings = config.parent / "bindings.json"
+    policy = json.loads(bindings.read_text())
+    for group, entity in (("movies", MOVIES), ("notifications", NOTICES), ("countdown", EVENTS)):
+        policy["views"]["home"].append({"id": group, "label": group, "group": group, "entity": entity, "attributes": []})
+    bindings.write_text(json.dumps(policy))
+    film = {"title": "Screening", "poster": POSTER}
+    event = {
+        "title": "Picnic", "countdown_text": "2D 1H 0M", "target_datetime": "2027-07-01T12:00:00",
+        "id": "abc", "image_url": COUNTDOWN.split("?")[0], "image_version": 17,
+    }
+    records = {
+        ENTITY: {"s": "21", "a": {"unit_of_measurement": "°C"}},
+        MOVIES: {"s": "ok", "a": {"categories": {"in_theaters": [film]}}},
+        NOTICES: {"s": "1", "a": {"active_index": 0, "notifications": [{"text": "Game", "image_url": NOTICE}]}},
+        EVENTS: {"s": "active", "a": {"countdowns": [event], "active_countdown": event}},
+    }
+    subscription: list[tuple[ServerConnection, int]] = []
     images = {
         POSTER: ("image/jpeg", _image("JPEG", (1000, 1500), (200, 40, 40))),
         NOTICE: ("image/png", _image("PNG", (1600, 1000), (40, 200, 40))),
-        COUNTDOWN: ("image/webp", _image("WEBP", (800, 500), (40, 40, 200))),
+        COUNTDOWN: ("image/png", _image("PNG", (800, 500), (40, 40, 200))),
     }
     fetched: list[tuple[str, dict[str, str]]] = []
 
@@ -104,19 +98,37 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
                 continue
             await websocket.send(json.dumps({"type": "result", "id": request["id"], "success": True}))
             if request["type"] == "subscribe_entities":
-                await websocket.send(json.dumps({"type": "event", "id": request["id"], "event": {"a": {
-                    ENTITY: {"s": "21", "a": {"unit_of_measurement": "°C"}}}}}))
+                ids = request["entity_ids"]
+                subscription[:] = [(websocket, request["id"])]
+                data = {key: value for key, value in records.items() if key in ids}
+                await websocket.send(json.dumps({"type": "event", "id": request["id"], "event": {"a": data}}))
+
+    async def set_listing(shown: bool) -> None:
+        ws, sid = subscription[0]
+        attrs = {"categories": {"in_theaters": [film] if shown else []}}
+        await ws.send(json.dumps({"type": "event", "id": sid, "event": {"c": {MOVIES: {"+": {"a": attrs}}}}}))
+
+    def publish(ws: Any, loop: asyncio.AbstractEventLoop, shown: bool) -> None:
+        asyncio.run_coroutine_threadsafe(set_listing(shown), loop).result(timeout=5)
+        for _ in range(12):
+            msg = ws.receive_json()
+            if msg.get("type") == "diff" and "movies" in msg.get("changes", {}):
+                assert (_rev(POSTER) in json.dumps(msg["changes"]["movies"])) is shown
+                return
+        pytest.fail("missing publisher change")
 
     def snapshot(ws: Any, request_id: str) -> None:
         for _ in range(12):
             message = ws.receive_json()
             if message.get("type") == "snapshot" and message.get("requestId") == request_id and message.get("available"):
                 text = json.dumps(message)
-                assert "/local" not in text and "synthetic-art" not in text
+                assert "/local" not in text
+                if request_id == "hello":
+                    assert all(_rev(path) in text for path in images)
                 return
         pytest.fail("no available snapshot")
 
-    def display() -> None:
+    def display(loop: asyncio.AbstractEventLoop) -> None:
         poster, notice, countdown = (f"/assets/art/{_rev(path)}" for path in (POSTER, NOTICE, COUNTDOWN))
         with TestClient(create_app(), base_url=ORIGIN, follow_redirects=False) as client:
             # Unauthenticated: refused before any lookup, never a redirect, never bytes.
@@ -182,10 +194,10 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
                     assert HA_TOKEN not in json.dumps(sent) and DISPLAY_TOKEN not in json.dumps(sent)
 
                 # Revoked: the cached image is no longer served, and nothing is fetched for it.
-                published.remove(POSTER)
+                publish(ws, loop, False)
                 assert client.get(poster, headers=GOOD).status_code in (404, 429)
                 assert client.get(notice, headers=GOOD).status_code == 200
-                published.append(POSTER)
+                publish(ws, loop, True)
                 assert client.get(poster, headers=GOOD).status_code == 200
                 assert [path for path, _ in fetched] == [POSTER, NOTICE, COUNTDOWN, POSTER]
 
@@ -204,12 +216,12 @@ def test_published_art_is_read_only_for_admitted_same_origin_home(
         async with serve(synthetic_ha, "127.0.0.1", 0, process_request=http) as server:
             port = server.sockets[0].getsockname()[1]
             monkeypatch.setenv("PANEL_HA_URL", f"ws://127.0.0.1:{port}/api/websocket")
-            await asyncio.to_thread(display)
+            await asyncio.to_thread(display, asyncio.get_running_loop())
 
     asyncio.run(exercise())
 
 
-def test_lan_art_requires_ingress_identity(config: Path, monkeypatch: pytest.MonkeyPatch, published: list[str]) -> None:  # noqa: F811
+def test_lan_art_requires_ingress_identity(config: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     monkeypatch.setenv("PANEL_ADMISSION", "lan")
     (config.parent / "displays.json").write_text(json.dumps({"192.168.1.2": "wall"}))
     client = TestClient(create_app(), base_url=ORIGIN, follow_redirects=False)

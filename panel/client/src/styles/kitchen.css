@@ -437,3 +437,10 @@ main:has(.room > .detail) > .close { translate: calc(-6vw - 1px) 49px; }
 }
 .reading .art { flex: 1 0 6vh; height: 0; }
 .reading .art + .grow { flex: none; }
+
+@media (max-height: 790px) {
+  .home .place[data-place='6'] { grid-area: 11 / 3 / span 8 / span 2; }
+  .home .place[data-keep='timers'] { grid-area: 19 / 3 / span 12 / span 2; }
+  .home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 10 / span 2; }
+  .home .place[data-keep='schedule'] { grid-area: 41 / 3 / span 8 / span 2; }
+}

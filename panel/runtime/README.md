@@ -57,6 +57,21 @@ POST and sets a Secure, HttpOnly, SameSite=Strict cookie valid for one year.
 To revoke a token, remove its digest and restart the runtime. Keep body and
 header logging disabled on the activation route at the ingress.
 
+### Card artwork
+
+The client requests `GET /assets/art/{revision}` with `X-Panel-Frame: 1`
+using the same admission checks as the Immich frame. The gateway only reads
+existing local files from the media dashboard, dashboard notifications and
+countdown publishers. AppDaemon remains the sole producer. No browser calls
+a poster vendor, ComfyUI or an HA media URL. A failed image leaves its text
+in place.
+
+A single gateway shares up to 32 JPEGs (at most 480 by 300 and 48,000 bytes
+each) across displays, coalesces reads for the same revision and rechecks
+the publication before returning bytes. Closing Home or losing the upstream
+connection makes the images unavailable. The browser discards object URLs
+when it hides or removes the image.
+
 Run the runtime tests from the repository root with the gateway development
 environment active. The tests create temporary synthetic configuration and
 use a fake HA WebSocket on loopback.

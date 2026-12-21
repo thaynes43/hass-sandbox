@@ -14,7 +14,7 @@ connecting, offline or not signed in.
 | `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `theme`, `modules`, `router`, `telemetry`, `version`, `store`. |
 | `src/shell/` | Browser wiring (`runtime.ts`), the module registry, the icon set and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
 | `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane, the theme picker and diagnostics. |
-| `src/styles/app.css` | The role tokens of the four palettes, each light and dark, and the Everyday layout from the Panel 2.1 study. |
+| `src/styles/app.css` | The role tokens of the original four palettes, each light and dark, and the Everyday layout from the Panel 2.1 study. |
 | `tests/` | Unit tests. `tests/fixture-gateway.ts` is the in-memory fixture of the wire protocol. It exists only for tests and is not part of any build. |
 
 Routes are hash routes, so any static host can serve the build: `#/` Home,
@@ -80,13 +80,13 @@ unavailable calendar is counted in a notice. All test events are made up.
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Scroll each column independently. A partial feed retains only reported listings.
-  Artwork and playback are outside this view.
+  Home pairs up to three titles with their posters. The detail list remains text only.
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
-  rotation again. A removed selection also returns to live.
+  rotation again. A removed selection also returns to live. Home shows the current notice image when available.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
-  show the family countdown when all matched timers report idle and silent.
+  show the family countdown and its artwork when all matched timers report idle and silent.
   Incomplete groups retain ordinary readings.
 - Countdown follows the active family event and lists up to 32 published
   countdowns. It uses the remaining time from AppDaemon and shows target
@@ -139,7 +139,7 @@ both are overdue. It then reads “Stale” without guessing an elapsed time.
 **Home** uses four columns. Weather leads with up to five forecast days.
 The second column groups access and climate above the fixed Timers, Lunch
 and Schedule cards. Board, Calendar and Movies start in the third column.
-Photos and Health start in the fourth. Arrange swaps the twelve movable cards.
+Notifications and Health sit under Weather. Photos and Music start in the fourth. Arrange swaps the twelve movable cards.
 Photos follows the published Immich frame. Tap it to see the active filter,
 fetcher status, previous and next fetch times and count when reported.
 Timers and Countdown share a single card. Active timers take precedence.
@@ -199,11 +199,16 @@ shows the pane and none of the earlier readings.
 
 ## Theme
 
+Tap the shaded margin or the close button to dismiss one layer. Closing a detail
+in a room returns to that room and preserves its scroll position.
+
 The Theme button in the header opens a picker in the content area. It offers
-four palettes and three modes, and a choice applies at once, with no reload.
+six palettes and three modes, and a choice applies at once, with no reload.
 
 | Palette | Look |
 | --- | --- |
+| Liquid Glass (`glass`) | Translucent panels over a shaded blue canvas, with static highlights. |
+| Christmas (`christmas`) | Evergreen, cranberry and gold with a static string of lights. |
 | Noctis (`noctis`) | Navy, after the Noctis theme of the Movies and Vestaboard pages, with tighter corners. The default. |
 | Home Assistant (`ha`) | Neutral grays with the cyan-blue and amber of the original Home dashboard. |
 | Graphite (`graphite`) | Charcoal and paper grays with a quiet steel accent. |
@@ -216,7 +221,7 @@ saved choice starts on Noctis in Dark, whatever the device prefers.
 
 How it works:
 
-- `src/styles/app.css` holds one block per palette. A block gives each role
+- `src/styles/app.css`, `glass.css` and `christmas.css` hold one block per palette. A block gives each role
   token (`--canvas`, `--surface`, `--high`, `--ink`, `--muted`, `--line`,
   `--primary`, `--selected`, `--attention`, `--error` and their `--on-` text
   colors) a light and a dark color with `light-dark()`, plus the two corner
@@ -339,9 +344,8 @@ and replace an open socket whose liveness is overdue. One socket exists at a
 time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
-**Commands are not used.** This client sends no `command` frame: no view calls
-the session's command API, and a test holds that. The rules above describe the
-session code that is kept for a later story.
+**Commands are disabled.** The shell uses `ReadOnlyPanelSession`. Only the
+separate `PanelSession` subclass has a command method and tracks pending actions.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,

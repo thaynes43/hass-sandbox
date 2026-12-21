@@ -283,13 +283,18 @@ in other groups, including the same cover in a room view.
 
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
-The display receives no record IDs, artwork, prompts or raw source objects.
+The display receives no publisher record IDs, file paths, prompts or raw source objects.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
 An `ok` or `partial` report can add `movieRows` with category, title, optional
 year and runtime in minutes. Four known categories provide up to twenty visible
-titles each. Filtering precedes caching. Hidden records, posters and raw metadata
+titles each. Filtering precedes caching. Hidden records, poster paths and raw metadata
 stay out of the model. Errors remove all listings.
+
+On Home, visible movie, notice and countdown rows may include an opaque `art`
+revision. It identifies an already published file on the same HA instance.
+The [runtime](../runtime/README.md) serves the reduced image only while the
+gateway has an active Home view and that revision is still in its projection.
 
 For Home Board, only the Vestaboard configuration status publisher supplies a
 frame. Its `current_frame` JSON string of 6 rows of 22 codes becomes `boardFrame`,

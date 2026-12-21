@@ -436,6 +436,44 @@ async function checkSharedAddress({ ctx, origin, page, send }) {
   }
 }
 
+async function checkMargins({ page, id, home, slugs }) {
+  const sheet = id('detail')
+  const room = id('panel-room')
+  const tapOutside = async (layer, side) => {
+    const box = await layer.boundingBox()
+    assert.ok(box.x >= 48 && box.x + box.width <= 1872)
+    const x = side ? box.x + box.width + 20 : box.x - 20
+    const y = box.y + box.height / 2
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).classList.contains('scrim'), [x, y]), true)
+    await page.touchscreen.tap(x, y)
+    await layer.waitFor({ state: 'hidden' })
+  }
+  await id('group-weather').tap()
+  await sheet.waitFor()
+  await tapOutside(sheet, false)
+  await home()
+  for (const [i, slug] of slugs.entries()) {
+    await id('nav-' + slug).tap()
+    const light = id('entry-row_' + (i + 1) + '_0')
+    await light.waitFor()
+    if (slug === 'kitchen-dining') {
+      await light.tap()
+      await sheet.waitFor()
+      await tapOutside(sheet, true)
+      assert.ok(await light.isVisible())
+      assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+      await light.tap()
+      await sheet.waitFor()
+      await page.locator('main > .close').tap()
+      await sheet.waitFor({ state: 'hidden' })
+    }
+    await tapOutside(room, i % 2)
+    await home()
+    assert.equal(new URL(page.url()).hash, '#/')
+    assert.equal(await sheet.count(), 0)
+  }
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -492,6 +530,7 @@ async function checkLan(display) {
 
   await checkSharedAddress(display)
   await checkDismissal(display)
+  await checkMargins(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
   const oldReading = weather.getByText('20°C', { exact: true })
@@ -785,7 +824,14 @@ async function checkWeek(display) {
       .filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
       .map(el => el.dataset.slot)), [], 'clipped cards at ' + width)
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
-    assert.ok((await id('group-notifications').boundingBox()).height < height * 0.25)
+    // The middle of column one now holds the illustrated notice, as on the HA wall.
+    const notice = await id('group-notifications').boundingBox()
+    const lead = await id('group-weather').boundingBox()
+    const health = await id('group-health').boundingBox()
+    assert.ok(notice.height > height * 0.28 && notice.height < height * 0.38)
+    assert.ok(lead.y + lead.height < notice.y && notice.y + notice.height < health.y)
+    assert.equal(lead.x, notice.x)
+    assert.equal(notice.x, health.x)
   }
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
