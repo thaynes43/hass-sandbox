@@ -6,7 +6,8 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import { hasCalendarReadings } from '../core/agenda.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, session, now, view } from '../shell/runtime.ts'
+  import { cameraDemand, cameraEntries } from '../core/camera-view.ts'
+  import { detail, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
   import { healthReadings } from '../core/view-model.ts'
   import NowPlaying from './NowPlaying.svelte'
@@ -25,6 +26,9 @@
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
+    if (homeGroup === 'cameras') {
+      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => {})
+    }
     document.getElementById('detail-back')?.focus()
     return () => void tick().then(() => opener?.focus({ preventScroll: true }))
   })
@@ -36,12 +40,17 @@
     if (!target) return []
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
+    if (target.group === 'cameras') return cameraEntries(rows)
     return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
   })
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
+  // Bind to the opening epoch, even if a new snapshot arrives during import.
+  // A chunk failure keeps the normal, live text cards.
+  const epoch = $live.epoch
+  let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
   const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
 </script>
@@ -55,7 +64,7 @@
     {#if alternate && $view.byGroup[alternate.group]?.length}
       <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
     {/if}
-    {#if homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+    {#if homeGroup !== 'cameras' && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
   </div>
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
@@ -65,6 +74,8 @@
     <MovieDetail {entries} now={$now} />
   {:else if homeGroup === 'garage' || homeGroup === 'locks'}
     <AccessDetail {entries} now={$now} group={homeGroup} />
+  {:else if homeGroup === 'cameras' && CameraDetail && entries.length}
+    <CameraDetail {entries} {epoch} demand={cameraDemand(entries, $live, epoch, !$themeOpen)} />
   {:else if homeGroup === 'climate'}
     <ClimateDetail {entries} now={$now} />
   {:else if homeGroup === 'countdown'}
