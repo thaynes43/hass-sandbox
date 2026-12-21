@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import postcss from 'postcss'
 import {
   boardNotices,
   civilToday,
+  lunchDetail,
   pickDay,
   schoolBoard,
   shiftDate,
@@ -174,4 +177,87 @@ test('an entry keeps its summary with or without a week', () => {
   assert.equal(describe(down, NOON).value, 'Unavailable')
   assert.equal(schoolBoard(down.schoolDays, NOON), null)
   assert.equal(schoolBoard(live.schoolDays, NOON)?.days.length, 7)
+})
+
+const LUNCH: SchoolEntry = {
+  key: 'school_lunch', label: 'School lunch', group: 'lunch', kind: 'sensor', attributes: {},
+  state: '2031-12-16 · North School — Soup',
+  schoolDays: [
+    row('2031-12-15', 'North School', 'Pizza'),
+    row('2031-12-16', 'North School', 'Soup'),
+    row('2031-12-16', 'South School', 'No school'),
+    row('2031-12-18', 'South School', 'Pasta with vegetables'),
+  ],
+}
+
+test('lunch opens on the publisher date and browses only dates reported for the chosen school', () => {
+  const all = lunchDetail(LUNCH, NOON)
+  assert.ok(all)
+  assert.deepEqual(all.schools, ['North School', 'South School'])
+  assert.equal(all.school, undefined)
+  assert.deepEqual(all.board.days.map((day) => day.date), ['2031-12-15', '2031-12-16', '2031-12-18'])
+  assert.equal(all.shown.date, '2031-12-16')
+  assert.deepEqual(all.shown.rows.map((day) => day.text), ['Soup', 'No school'])
+
+  const south = lunchDetail(LUNCH, NOON, 'South School', '2031-12-15')
+  assert.ok(south)
+  assert.deepEqual(south.board.days.map((day) => day.date), ['2031-12-16', '2031-12-18'])
+  assert.deepEqual(south.shown.rows.map((day) => day.text), ['No school'])
+  assert.equal(lunchDetail(LUNCH, NOON, 'South School', '2031-12-18')?.shown.rows[0].text, 'Pasta with vegetables')
+})
+
+test('lunch retains valid school and date choices through reordered and changed readings', () => {
+  const long = 'A'.repeat(512)
+  const refreshed: SchoolEntry = {
+    ...LUNCH,
+    state: '2031-12-18 · South School — Pasta',
+    schoolDays: [row('2031-12-18', 'South School', 'Pasta'), row('2031-12-16', 'South School', long, 'stale')],
+  }
+  const held = lunchDetail(refreshed, NOON, 'South School', '2031-12-16')
+  assert.ok(held)
+  assert.equal(held.school, 'South School')
+  assert.equal(held.shown.date, '2031-12-16')
+  assert.equal(held.shown.rows[0].text, long)
+  assert.equal(held.shown.status, 'stale')
+  assert.deepEqual(boardNotices(held.board), [{ status: 'stale', text: 'Stale: 1 listing may be out of date.' }])
+
+  const removed = lunchDetail(refreshed, NOON, 'North School', '2031-12-15')
+  assert.ok(removed)
+  assert.equal(removed.school, undefined)
+  assert.equal(removed.shown.date, '2031-12-18')
+  assert.equal(lunchDetail(refreshed, NOON, 'South School', '2031-12-15')?.shown.date, '2031-12-18')
+})
+
+test('missing lunch menus provide no browsing controls and a missing summary can retain later dates', () => {
+  for (const schoolDays of [undefined, []]) {
+    assert.equal(lunchDetail({ ...LUNCH, schoolDays }, NOON), null)
+  }
+  for (const state of ['unknown', 'unavailable']) {
+    assert.equal(lunchDetail({ ...LUNCH, state }, NOON), null)
+  }
+  const future = { ...LUNCH, state: null, schoolDays: [row('2031-12-18', 'South School')] }
+  assert.equal(lunchDetail(future, NOON)?.shown.date, '2031-12-18')
+  const empty = { ...LUNCH, state: null, schoolDays: [row('2031-12-18', 'South School', '')] }
+  assert.equal(lunchDetail(empty, NOON)?.shown.rows[0].text, '')
+})
+
+test('lunch school choices and dates wrap on narrow displays and long menus retain their text', () => {
+  const detail = readFileSync(new URL('../src/views/SchoolDetail.svelte', import.meta.url), 'utf8')
+  const styles = detail.match(/<style>([\s\S]+)<\/style>/)?.[1]
+  assert.ok(styles)
+  assert.match(detail, /\{#if lunch && lunch\.schools\.length > 1\}/)
+  assert.match(detail, /class:lunch-dates=\{lunch !== null\}/)
+  const rules = new Map<string, Record<string, string>>()
+  postcss.parse(styles).walkRules((rule) => {
+    const declarations: Record<string, string> = {}
+    rule.walkDecls((declaration) => { declarations[declaration.prop] = declaration.value })
+    rules.set(rule.selector, declarations)
+  })
+  assert.equal(rules.get('.school-choices')?.['flex-wrap'], 'wrap')
+  assert.equal(rules.get('.school-choices .chip')?.['white-space'], 'normal')
+  assert.equal(rules.get('.school-choices .chip')?.['overflow-wrap'], 'anywhere')
+  assert.equal(rules.get('.lunch-dates')?.['grid-auto-flow'], 'row')
+  assert.equal(rules.get('.lunch-dates')?.['grid-template-columns'], 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))')
+  assert.equal(rules.get('.lunch-dates + .school-day .school-row')?.['grid-template-columns'], 'minmax(0, 1fr)')
+  assert.match(detail, /<p class="school-text">\{lunch && !row\.text\.trim\(\) \? 'No menu reported\.' : row\.text\}<\/p>/)
 })
