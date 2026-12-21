@@ -200,6 +200,11 @@
 .home .group .lunch-day { min-height: 25cqh; gap: 8px; }
 .home .group .lunch-school { margin-top: 0; font-weight: 500; color: var(--primary); }
 .home .group .lunch-stale { padding: 0 7px; line-height: 1.15; }
+/* A scroll left between two lines settles on the nearer one (GroupCard). The
+ * short move glides, and is immediate where motion is reduced. */
+@media (prefers-reduced-motion: no-preference) {
+  .home .group .lunch-scroll { scroll-behavior: smooth; }
+}
 .home .group > .vb { width: 100%; }
 .home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
 .home .group[data-slot='home.board']:has(.vb) { background: color-mix(in srgb, var(--canvas) 80%, black); }
