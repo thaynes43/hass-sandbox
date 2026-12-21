@@ -224,7 +224,14 @@ controls." Both cards sit under the "Lights" separator (icon `mdi:outdoor-lamp`)
     `rows: 2.438`), then **Front Door Fixtures** (`light.downstairs_front_door_inovelli_on_off`, a name card,
     `mdi:wall-sconce`: the body and icon both toggle, and hold/double tap are `none`, so it is on/off only).
   - `#tom-outdoor-front-yard` ("Front Yard"): three slider cards like Recessed Lights, for Calla, Lily and
-    Lamp Post.
+    Lamp Post. Under the Calla and Lily group cards there are per-bulb grids (2026-12-20, OP946), each
+    headed "Calla bulbs (tap for color)" or "Lily bulbs (tap for color)". Tom asked for them because the
+    phone had only group control, and he had to fix one Calla with the manual controls instead.
+    - Each grid has 2 columns: left on the left, right on the right, rows 1→4 for Calla and 1→3 for Lily.
+    - Each cell is a compact Bubble slider card named "Left N" / "Right N" with the `mdi:palette` icon.
+      Dragging the body sets brightness. Tapping or holding the icon opens HA's more-info dialog, which
+      has the color wheel and color temperature and works for non-admins. A double tap toggles the bulb.
+    - The state line reads N% / Off / Unavailable.
   - `#tom-outdoor-patio-flood` ("Patio Flood"): unchanged since #279, the same slider card for the patio
     Hue flood.
   - `#tom-outdoor-pavilion` ("Pavilion"): **Fan Light** (a brightness slider, the same as the Blue Room's Fan
