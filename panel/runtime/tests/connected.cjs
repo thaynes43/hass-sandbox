@@ -1037,8 +1037,10 @@ async function checkWeek(display) {
     assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
     assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
   }
+  const portraitResponse = page.waitForResponse(r => r.url().includes('/assets/frame/') && r.ok())
   await send('week portrait')
   await currentFrame(true)
+  const portraitBytes = await (await portraitResponse).body()
   const firstRevision = photoReading.photoRevision
   await photos.tap()
   await id('detail').waitFor()
@@ -1065,6 +1067,52 @@ async function checkWeek(display) {
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
   assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 5)
+  // Changing albums clears the old photo even if the next image has not
+  // arrived. A late name for the same revision must not fetch it again.
+  await send('week portrait')
+  await currentFrame(true)
+  const samePhoto = await page.locator('img.photo').getAttribute('src')
+  await send('week photo_rename')
+  await photos.getByText(renamedFilter, { exact: false }).first().waitFor()
+  assert.equal(await page.locator('img.photo').getAttribute('src'), samePhoto)
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  await page.route('**/assets/frame/*', async route => { await pending; await route.continue() }, { times: 1 })
+  const loading = page.waitForRequest(r => r.url().includes('/assets/frame/'))
+  try {
+    await send('week landscape')
+    await loading
+    assert.equal(await page.locator('img.photo').getAttribute('src'), samePhoto)
+    await send('week photo_clear')
+    await photos.locator('img.photo').waitFor({ state: 'detached' })
+  } finally {
+    release()
+  }
+  await currentFrame(false)
+  await photos.tap()
+  await currentFrame(false)
+  let resumeFrame
+  const pendingDetail = new Promise(resolve => { resumeFrame = resolve })
+  // Replay the first real response for the same revision so the fast test
+  // sequence does not exhaust the gateway's three-image burst allowance.
+  await page.route('**/assets/frame/*', async route => {
+    await pendingDetail
+    await route.fulfill({ contentType: 'image/jpeg', body: portraitBytes })
+  }, { times: 1 })
+  const switching = page.waitForRequest(r => r.url().includes('/assets/frame/'))
+  try {
+    await send('week new_album')
+    await switching
+    await id('detail-frame').getByText(initialFilter, { exact: false }).first().waitFor()
+    assert.equal(await page.locator('img.photo').count(), 0)
+  } finally {
+    resumeFrame()
+  }
+  await currentFrame(true)
+  await send('week no_photo')
+  await page.locator('img.photo').waitFor({ state: 'detached' })
+  await id('back').tap()
+  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 9)
   await photoShows('group-photos', 'Playing', initialFilter)
   await photos.tap()
   await photoShows('detail-frame', 'Playing', initialFilter)

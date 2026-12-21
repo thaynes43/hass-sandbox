@@ -38,6 +38,7 @@ export interface Notice {
 }
 
 export interface Entry {
+  expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
   countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
@@ -248,6 +249,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (group === 'locks' && kind === 'lock' && raw.expectUnlocked === true) entry.expectUnlocked = true
   if (group === 'lights' && kind === 'light' && typeof raw.yard === 'number' &&
       Number.isInteger(raw.yard) && raw.yard > 0 && raw.yard <= 19) entry.yard = raw.yard
   if (state === null && raw.unknown === true && (kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {

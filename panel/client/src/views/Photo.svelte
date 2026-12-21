@@ -2,15 +2,17 @@
   import { staleNotice } from '../core/status.ts'
   import { session } from '../shell/runtime.ts'
 
-  let { revision, art = false, yard = false }: { revision: string; art?: boolean; yard?: boolean } = $props()
+  let { revision, album, art, yard }: { revision: string; album?: string; art?: boolean; yard?: boolean } = $props()
   const live = session.state
   const current = $derived(!staleNotice($live, yard ? 'rooms/front-yard' : 'home'))
   // A timer tick can replace a reading with an equivalent object. Only a
-  // new revision should cancel the request or retire the displayed image.
+  // new revision should cancel the request.
   const source = $derived((yard ? './assets/yard/' : art ? './assets/art/' : './assets/frame/') + revision)
   let visible = $state(!document.hidden)
   let url = $state<string | null>(null)
   let owned = ''
+  let shownSource = ''
+  let previousAlbum: string | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
   function show(next: string | null) {
     clearTimeout(expiry)
@@ -19,6 +21,13 @@
     owned = next ?? ''
     url = next
   }
+
+  // Retain a frame during rotation only within its album. A late name for
+  // the displayed revision needs no new request, even during a retry.
+  $effect.pre(() => {
+    if (album !== previousAlbum && owned && source !== shownSource) show(null)
+    previousAlbum = album
+  })
 
   $effect(() => {
     const change = () => { visible = !document.hidden }
@@ -50,7 +59,9 @@
         if (signal.aborted) return
         if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
         const image = await response.blob()
-        if (!signal.aborted) show(image.size && image.size <= (yard ? 275_000 : art ? 48_000 : 24_000) ? URL.createObjectURL(image) : '')
+        if (signal.aborted) return
+        show(image.size && image.size <= (yard ? 275_000 : art ? 48_000 : 24_000) ? URL.createObjectURL(image) : '')
+        shownSource = path
       } catch {
         if (signal.aborted) return
         if (retry) return show('')

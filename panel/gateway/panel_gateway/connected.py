@@ -26,6 +26,8 @@ lastFetch), only while it reports idle, fetching or error (OP1311; see fetch_tim
 Home garage covers with a valid reported state may carry attributes.last_changed, the UTC
 time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from the
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
+The Home locks group may mark the lock expected to be unlocked with
+``expectUnlocked: true`` when it binds the complete wall-display entry lock set.
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
@@ -201,6 +203,13 @@ _PHOTO_FILTER_UNSAFE = re.compile(
 # retained, as the derived 132-cell string (OP1043 H12).
 _BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
 _BOARD_FRAME_KEY = "current_frame"
+# OP1331 H5: the expected readings in wall_display_entry_locks_status.yaml.
+_ENTRY_LOCK_EXPECTATIONS = {
+    "lock.front_door_lock": "locked",
+    "lock.side_door_lock": "locked",
+    "lock.bulkhead_lock": "locked",
+    "lock.mudroom_door_lock": "unlocked",
+}
 # ImmichFetcherApp publishes this sensor with state "idle", "fetching" or "error" and
 # timezone-aware ISO last_fetch / next_fetch beside an int last_fetch_count, people,
 # album, filter and path details. Only these three keys are retained (OP1311).
@@ -240,6 +249,7 @@ class ConnectedFeature(FeatureSpec):
     summary_source: bool = False
     timer_name: str | None = None
     yard_position: int | None = None
+    expect_unlocked: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -345,6 +355,8 @@ class ConnectedFeature(FeatureSpec):
             result["kind"] = "appdaemon"
         if self.yard_position is not None:
             result["yard"] = self.yard_position
+        if self.expect_unlocked:
+            result["expectUnlocked"] = True
         if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
@@ -552,6 +564,12 @@ def load_policy(data: object) -> Policy:
         keys: list[str] = []
         declared = [_feature(view_id, item) for item in items]
         timer_names = _timer_names(declared) if view_id == "home" else {}
+        lock_entities = [f.entity for f in declared if f.group == "locks" and f.kind == "lock"]
+        entry_locks_match = (
+            view_id == "home"
+            and len(lock_entities) == len(_ENTRY_LOCK_EXPECTATIONS)
+            and set(lock_entities) == _ENTRY_LOCK_EXPECTATIONS.keys()
+        )
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
         for feature in declared:
@@ -570,6 +588,11 @@ def load_policy(data: object) -> Policy:
                 )
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
+            if (
+                entry_locks_match and feature.group == "locks"
+                and _ENTRY_LOCK_EXPECTATIONS.get(feature.entity) == "unlocked"
+            ):
+                feature = replace(feature, expect_unlocked=True)
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:

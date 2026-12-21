@@ -207,7 +207,14 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
   assert.equal(sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, "").match(/<button/g)?.length, 1)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
-  for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|photoFilter|\{@html/)
+  // Only Photo needs the filter itself, to retire an image when the album changes.
+  for (const [source, row] of [[card, 'frame'], [sheet, 'entry']]) {
+    const photo = `<Photo revision={${row}.photoRevision} album={${row}.photoFilter} />`
+    assert.ok(source.includes(photo))
+    assert.doesNotMatch(source.replace(photo, ''), /photoFilter/)
+  }
+  for (const source of [factCard, facts]) assert.doesNotMatch(source, /photoFilter/)
+  for (const source of [card, sheet, factCard, facts]) assert.doesNotMatch(source, /<(?:select|input|textarea|a)\b|\{@html/)
 })
 
 test('only an active photo sensor can carry a bounded frame reference', () => {
