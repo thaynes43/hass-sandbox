@@ -226,8 +226,9 @@
 >
   <div class="feedback" role="status" aria-live="polite" aria-atomic="true" data-testid={kind + '-status'}
     data-status={view.status} data-outcome={view.outcome ?? undefined} data-waiting={view.waiting ?? undefined}>
-    <span class="reading">{view.value}</span>
-    <span class="message">{view.note || 'Choose an action, then confirm.'}</span>
+    <span class="message">{view.status === 'armed'
+      ? view.intentLabel + (kind === 'lock' ? ' this door?' : ' this garage door?')
+      : view.note || 'A second tap will be required.'}</span>
   </div>
   <!-- Stable positions keep a repeated tap away from the separate confirm. -->
   <div class="buttons">
@@ -248,9 +249,12 @@
     touch-action: pan-y;
   }
   .feedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 12px; }
-  .reading { font: var(--label); }
   .message { color: var(--muted); font: var(--detail); overflow-wrap: anywhere; }
-  .buttons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .intent, .cancel { grid-area: 1 / 1; }
+  .confirm { grid-area: 1 / 2; }
+  .actions[data-status='armed'] .intent,
+  .actions:not([data-status='armed']) :is(.confirm, .cancel) { visibility: hidden; }
   button {
     text-align: center;
     min-width: 48px;
@@ -275,5 +279,5 @@
   .actions[data-status='armed'] .message { color: var(--on-attention); background: var(--attention); border-radius: 4px; padding: 3px 7px; }
   .actions[data-status='failed'] .message,
   .actions[data-status='fault'] .message { color: var(--on-error); background: var(--error); border-radius: 4px; padding: 3px 7px; }
-  .actions[data-status='confirmed'] .reading { color: var(--primary); }
+  .actions[data-status='confirmed'] .message { color: var(--primary); }
 </style>
