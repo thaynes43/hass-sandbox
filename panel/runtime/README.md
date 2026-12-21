@@ -19,15 +19,33 @@ Set these values explicitly in the deployment environment.
 | `PANEL_HA_URL` | HA's `ws://` or `wss://` URI ending in `/api/websocket`. |
 | `PANEL_HA_TOKEN` | HA credential injected privately. The gateway reads it at upstream connection time. |
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
-| `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each lowercase SHA-256 token digest to a unique display ID. All displays use the `everyday` profile. |
+| `PANEL_ADMISSION` | `token` (default) or `lan` (read-only). |
+| `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. All displays use the `everyday` profile. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
 
 Mount the client build and the two configuration files read-only, with both
 private files outside the client directory. Serve this app through the LAN HTTPS
 ingress at the configured origin, including the WebSocket upgrade at `/ws`.
 Keep the ASGI listener private and route probes to `/healthz`. Use one worker so
-the runtime owns one HA connection. Restart to apply bindings or display digest
+the runtime owns one HA connection. Restart to apply binding or display map
 changes. The HA credential stays on the server.
+
+Both modes allow 16 simultaneous WebSockets across the gateway. Each open
+dashboard tab uses one. At capacity the page can load while its socket is
+refused. Close unused tabs to free a slot. The panel retries automatically.
+
+### Read-only LAN access
+
+With `PANEL_ADMISSION=lan`, key the display map by individual private IPv4
+addresses and use a policy with no actions. Only the trusted ingress may
+reach the listener. It must overwrite `X-Forwarded-For` with the single
+client address. Browsers at the same address share six connections and
+open `/` directly without activation or cookies.
+
+### Token access
+
+With `PANEL_ADMISSION=token`, each display can open two connections. Use
+lowercase SHA-256 token digests as display map keys.
 
 Generate a unique `secrets.token_urlsafe(32)` token for each display in the
 operator's trusted environment. Store only its SHA-256 digest in the display

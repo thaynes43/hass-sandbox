@@ -58,12 +58,14 @@ Admission happens before `accept`, so a refusal closes the handshake.
 | Check | Failure |
 | --- | --- |
 | `Origin` header is an exact match | close `4403` |
-| `panel_session` cookie digest is a configured display | close `4401` |
+| `panel_session` cookie digest or trusted ingress address matches a configured display | close `4401` |
 | The display's profile exists | close `4403` |
-| Session caps (16 total, 2 per display) | close `1013` |
+| Session caps (16 total, 2 per display by default) | close `1013` |
 
-The client sends no identity or profile: the gateway resolves both from the
-session cookie.
+The gateway resolves identity and profile from the session cookie in token
+mode. In read-only LAN mode the [runtime](../runtime/README.md) uses the
+address supplied by its trusted ingress and allows six sockets per address.
+The 16-socket limit still applies across all addresses.
 
 ### Client to gateway
 

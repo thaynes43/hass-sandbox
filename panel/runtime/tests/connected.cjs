@@ -406,6 +406,31 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   assert.equal(sockets.length, initial)
 }
 
+// Multiple browsers on one LAN computer share a display identity. The HTML
+// can return 200 even when the gateway refuses the third WebSocket.
+async function checkSharedAddress({ ctx, origin, page, id }) {
+  const tabs = []
+  try {
+    for (let i = 0; i < 2; i++) {
+      const tab = await ctx.newPage()
+      tabs.push(tab)
+      assert.equal((await tab.goto(origin + '/')).status(), 200)
+      const home = tab.getByTestId('group-weather')
+      const failure = tab.getByTestId('panel-state').getByText('The panel cannot reach the house')
+      await home.or(failure).first().waitFor({ timeout: 8000 })
+      assert.ok(await home.isVisible(), 'tab ' + (i + 2) + ' loaded the shell but could not get a Home reading')
+    }
+    await tabs[1].getByTestId('nav-kitchen-dining').tap()
+    await tabs[1].getByTestId('group-lights-detail').waitFor({ timeout: 8000 })
+    assert.ok(await id('group-weather').isVisible())
+    assert.ok(await tabs[0].getByTestId('group-weather').isVisible())
+    assert.deepEqual(await ctx.cookies(), [])
+  } finally {
+    for (const tab of tabs) await tab.close()
+    await page.bringToFront()
+  }
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -460,6 +485,7 @@ async function checkLan(display) {
     await home()
   }
 
+  await checkSharedAddress(display)
   await checkDismissal(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
