@@ -62,9 +62,9 @@
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
-  let held: ShelfHold | null = $state(null)
+  let held: ShelfHold | null = $state.raw(null)
   // When a sheet covers the shelf, a ticking timer must not advance it.
-  let movieTime = $state(now.get())
+  let movieTime = $state.raw(now.get())
   $effect.pre(() => {
     if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
   })
@@ -72,7 +72,7 @@
   // Notifications: the text on the display now. A swipe or an arrow key reads the others in the list, and
   // the text chosen stays through the publisher's rotation until the reader steps back onto the one on
   // the display, or it is no longer listed. Nothing is sent: the place is kept here only.
-  let pinned: NoticeHold | null = $state(null)
+  let pinned: NoticeHold | null = $state.raw(null)
   const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
   const paused = $derived(notice?.entry.notificationPaused === true)
   const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
@@ -90,9 +90,9 @@
     scrollTop: number
     contains(other: unknown): boolean
   }
-  let scroller: Scroller | undefined = $state()
-  let overflow = $state(false)
-  let atEnd = $state(false)
+  let scroller: Scroller | undefined = $state.raw()
+  let overflow = $state.raw(false)
+  let atEnd = $state.raw(false)
 
   function measure(): void {
     const box = scroller

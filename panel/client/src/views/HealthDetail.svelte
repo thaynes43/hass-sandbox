@@ -15,7 +15,7 @@
   const board = $derived(healthBoard(entries, now))
   const beat = $derived(board.heartbeat)
   // The one check opened to its full text. A key that is no longer reported opens nothing.
-  let opened = $state<string | null>(null)
+  let opened = $state.raw<string | null>(null)
 </script>
 
 <div class="board" data-testid="health-detail" data-state={board.worst ?? 'empty'}>
