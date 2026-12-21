@@ -1061,8 +1061,9 @@ class ImmichFetcherCard extends HTMLElement {
         const i = idx();
         if (this._filters.length <= 1) break;
         this._filters.splice(i, 1);
-        if (this._expandedFilterIdx >= this._filters.length) this._expandedFilterIdx = -1;
+        // Keep the same filter open: rows below the removed one shift up by one.
         if (this._expandedFilterIdx === i) this._expandedFilterIdx = -1;
+        else if (this._expandedFilterIdx > i) this._expandedFilterIdx--;
         this._markDirty();
         break;
       }

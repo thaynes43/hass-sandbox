@@ -406,6 +406,17 @@ for (const [name, removeIdx, touch] of [["remove_first_filter_saves", 0, false],
   });
 }
 
+scenario("remove_above_expanded_keeps_it_open", async () => {
+  const { card, q } = mount([
+    { name: "Family", selection: "all_photos" }, { name: "Trips", selection: "album", album_name: "Trips" },
+    { name: "Christmas", selection: "search", search_query: "Christmas tree" },
+  ]);
+  card._expandedFilterIdx = 2; card._render();
+  await pointerClick(q('[data-action="remove-filter"][data-idx="0"]'));
+  assert.equal(card._expandedFilterIdx, 1);
+  assert.equal(q('[data-field="search_query"]').value, "Christmas tree");
+});
+
 scenario("native_select_touch_is_not_prevented", async () => {
   const { q } = mount([{ name: "Birthday", recurring_date_ranges: [{ start: "02-29" }] }]);
   const select = dateField(q, "start", "month"); fire(select, "touchstart", { composed: true });

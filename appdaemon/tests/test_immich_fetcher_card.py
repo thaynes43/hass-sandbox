@@ -40,6 +40,7 @@ SCENARIOS = [
     "gesture_scroll_cancels_action", "gesture_touchcancel_cancels_action",
     "native_select_touch_is_not_prevented", "remove_first_filter_saves",
     "remove_middle_filter_saves", "remove_last_filter_saves",
+    "remove_above_expanded_keeps_it_open",
 ]
 
 
