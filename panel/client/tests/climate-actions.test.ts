@@ -22,7 +22,7 @@ const GRANTS: readonly string[] = ['zone1.mode', 'zone1.set', 'zone2.mode', 'zon
 const ids = (zone: Zone) => BUTTONS.filter((button) => button.zone === zone).map((button) => button.id)
 
 /** A real session on the home view over a mock socket, with the controls bound to it. */
-function rig(model: Model = MODEL, capabilities: readonly string[] = GRANTS) {
+function rig(model: Model = MODEL, capabilities: readonly string[] = GRANTS, increment: 1 | 0.5 = 1) {
   const net = new MockNet()
   let next = 0
   const session = new PanelSession({ connect: net.connect, initialViewId: CLIMATE_VIEW_ID, newRequestId: () => `r${++next}`, random: () => 1 })
@@ -34,7 +34,7 @@ function rig(model: Model = MODEL, capabilities: readonly string[] = GRANTS) {
   }
   session.start()
   sync(1)
-  const actions = createClimateActions(session, capabilities)
+  const actions = createClimateActions(session, capabilities, increment)
   const commands = () => net.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.type === 'command')
   return {
     net,
@@ -523,4 +523,21 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
     const text = readFileSync(new URL(`${entry.parentPath}/${entry.name}`, 'file://'), 'utf8')
     assert.doesNotMatch(text, /tests\/|mountClimateActions|createClimateActions/, `${entry.name} does not reach into the tests`)
   }
+})
+
+test('a half-degree adapter preserves reported targets and the two-degree auto gap', () => {
+  const model = { zone1: heat(67.5, 68.2), zone2: auto(65.5, 67.5) }
+  const { press, sent, view, diff } = rig(model, GRANTS, 0.5)
+  assert.deepEqual(view(1).reading, model.zone1)
+  assert.equal(press('zone1-up'), true)
+  assert.equal(press('zone2-low-up'), false)
+  assert.equal(press('zone2-high-down'), false)
+  assert.equal(press('zone2-low-down'), true)
+  assert.deepEqual(sent(), [['zone1.set', { target: 68 }], ['zone2.set', { low: 65, high: 67.5 }]])
+  diff(1, { zone1: heat(67.25), zone2: auto(60, 79.25) })
+  assert.equal(view(1).reading, null)
+  assert.equal(view(2).reading, null)
+  const legacy = rig(model)
+  assert.equal(legacy.press('zone1-up'), false)
+  assert.deepEqual(legacy.sent(), [])
 })

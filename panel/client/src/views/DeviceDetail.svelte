@@ -1,10 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
   import { type DeviceControls } from '../core/device-controls.ts'
   import Icon from '../shell/Icon.svelte'
   import { now } from '../shell/runtime.ts'
 
-  let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
+  let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
 
   const reading = $derived(describe(entry, $now))
   const available = $derived(reading.tone !== 'na')
@@ -192,7 +193,9 @@
   <section class="device-information" aria-label="Device details">
     <div class="device-heading"><span class="eyebrow">{kind}</span><h2>{entry.label}</h2><p class="state-tag" class:unavailable={!available}><span aria-hidden="true"></span>{stateLabel}</p></div>
 
-    {#if entry.kind === 'climate'}
+    {#if adjustments}
+      {@render adjustments()}
+    {:else if entry.kind === 'climate'}
       <div class="target-card"><span class="eyebrow">{targetRange && target === null ? 'Target range' : 'Target temperature'}</span><strong>{target !== null ? degrees(target) : targetRange ? `${degrees(low)} – ${degrees(high)}` : 'Not reported'}</strong><span class="target-note">{available ? `Mode · ${stateLabel}` : stateLabel}</span></div>
     {/if}
 
@@ -211,19 +214,21 @@
     {#if levelPending}<p class="control-feedback" role="status">Updating {levelLabel.toLowerCase()}…</p>{:else if draft}<p class="control-feedback">Release to set {levelLabel.toLowerCase()}.</p>{/if}
     {#if power?.note || level?.note}<p class="control-note" role="status">{power?.note || level?.note}</p>{/if}
 
-    <dl class="device-facts">
-      {#if entry.kind === 'light' || entry.kind === 'fan'}
-        {#if available && entry.state === 'off' && reportedLevel !== null}<div><dt>Saved {levelLabel.toLowerCase()}</dt><dd>{percent(reportedLevel)}</dd></div>{/if}
-      {:else if entry.kind === 'cover'}
-        {#if text('device_class')}<div><dt>Type</dt><dd>{words(text('device_class') ?? '')}</dd></div>{/if}
-      {:else if entry.kind === 'climate'}
-        <div><dt>Activity</dt><dd>{activity ? words(activity) : 'Not reported'}</dd></div>
-        <div><dt>Humidity</dt><dd>{percent(humidity)}</dd></div>
-      {:else if text('message')}
-        <div><dt>Status</dt><dd>{text('message')}</dd></div>
-      {/if}
-    </dl>
-    {#if !available}<p class="reading-note">A current reading is not available for this device.</p>{/if}
+    {#if !adjustments}
+      <dl class="device-facts">
+        {#if entry.kind === 'light' || entry.kind === 'fan'}
+          {#if available && entry.state === 'off' && reportedLevel !== null}<div><dt>Saved {levelLabel.toLowerCase()}</dt><dd>{percent(reportedLevel)}</dd></div>{/if}
+        {:else if entry.kind === 'cover'}
+          {#if text('device_class')}<div><dt>Type</dt><dd>{words(text('device_class') ?? '')}</dd></div>{/if}
+        {:else if entry.kind === 'climate'}
+          <div><dt>Activity</dt><dd>{activity ? words(activity) : 'Not reported'}</dd></div>
+          <div><dt>Humidity</dt><dd>{percent(humidity)}</dd></div>
+        {:else if text('message')}
+          <div><dt>Status</dt><dd>{text('message')}</dd></div>
+        {/if}
+      </dl>
+      {#if !available}<p class="reading-note">A current reading is not available for this device.</p>{/if}
+    {/if}
   </section>
 </article>
 
