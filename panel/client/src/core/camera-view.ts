@@ -13,6 +13,17 @@ export function cameraDemand(rows: readonly Entry[], live: ReadOnlySessionState,
   return rows.filter(e => e.state && describe(e, 0).tone !== 'na').map(e => e.key).join()
 }
 
+export interface CameraSelection {
+  key: string
+  gridKeys: string
+}
+
+// Stopping the watcher withdraws every key, including the playing camera.
+// Keep its original demand while focused. Only the selected still refreshes.
+export function cameraFeedKeys(available: string, selection: CameraSelection | null) {
+  return selection && available.split(',').includes(selection.key) ? selection.gridKeys : available
+}
+
 const path = '/media/cameras'
 const direct = { mode: 'same-origin', cache: 'no-store', redirect: 'error' } as const
 const timeout = () => AbortSignal.timeout(10_000)
