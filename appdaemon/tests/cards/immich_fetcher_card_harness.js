@@ -381,6 +381,31 @@ for (const event of ["touchmove", "scroll", "touchcancel"]) {
   });
 }
 
+// A remove used to throw in validation (the stale DOM still had the removed row),
+// so the card never re-rendered and the deleted filter stayed on screen.
+for (const [name, removeIdx, touch] of [["remove_first_filter_saves", 0, false], ["remove_middle_filter_saves", 1, true], ["remove_last_filter_saves", 2, false]]) {
+  scenario(name, async () => {
+    const filters = [
+      { name: "Family", selection: "all_photos", randomize: true },
+      { name: "Trips", selection: "album", album_name: "Trips" },
+      { name: "Christmas", selection: "search", search_query: "Christmas tree" },
+    ];
+    const { card, calls, q } = mount(filters);
+    card._expandedFilterIdx = -1; card._render();
+    const remove = q(`[data-action="remove-filter"][data-idx="${removeIdx}"]`);
+    if (touch) { fire(remove, "touchstart", { composed: true }); fire(remove, "touchend", { composed: true }); }
+    else await pointerClick(remove);
+    advance(400); await flush();
+    const shown = card.shadowRoot.querySelectorAll(".filter-name").map((el) => el.textContent);
+    const kept = filters.filter((_, i) => i !== removeIdx).map((f) => f.name);
+    assert.deepEqual(shown, kept, "removed filter is still rendered");
+    const save = q('[data-action="save"]'); assert.equal(save.disabled, false);
+    await pointerClick(save);
+    assert.equal(calls.length, 1); assert.equal(calls[0].command, "update_config");
+    assert.deepEqual(calls[0].payload.filters.map((f) => f.name), kept);
+  });
+}
+
 scenario("native_select_touch_is_not_prevented", async () => {
   const { q } = mount([{ name: "Birthday", recurring_date_ranges: [{ start: "02-29" }] }]);
   const select = dateField(q, "start", "month"); fire(select, "touchstart", { composed: true });

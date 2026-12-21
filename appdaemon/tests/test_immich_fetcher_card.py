@@ -38,7 +38,8 @@ SCENARIOS = [
     "name_to_search_preserves_first_save", "save_click_after_edit_dispatches",
     "touch_then_click_dispatches_once", "gesture_touchmove_cancels_action",
     "gesture_scroll_cancels_action", "gesture_touchcancel_cancels_action",
-    "native_select_touch_is_not_prevented",
+    "native_select_touch_is_not_prevented", "remove_first_filter_saves",
+    "remove_middle_filter_saves", "remove_last_filter_saves",
 ]
 
 
