@@ -182,14 +182,9 @@ export function dismissLayers(): void {
   if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
 }
 
-/**
- * Home from anywhere. On another route only the address moves, and the hash
- * handler below does the rest, so the view is asked for once. On Home the
- * address stays the same and no event follows, so the layers close here.
- */
+/** Leaving a room runs the hash handler once, including when a detail is open. */
 export function goHome(): void {
-  if (route.get().kind === 'home') dismissLayers()
-  else window.location.hash = hrefFor('home')
+  window.location.hash = hrefFor('home')
 }
 
 /** First tap picks a group, the second swaps the two places. Tapping the picked one lets go. */
@@ -263,6 +258,15 @@ export function startRuntime(): void {
   })
 
   window.addEventListener('pointerdown', () => version.noteActivity(), { capture: true, passive: true })
+
+  // Let the browser finish the gesture, then settle the four-line lunch menu
+  // or the room grid on a whole line. Other scrollports keep native behavior.
+  document.addEventListener('scrollend', ({ target }) => {
+    if (!(target instanceof Element) || !target.matches('.lunch-scroll, .banks')) return
+    const style = getComputedStyle(target)
+    const line = target.matches('.lunch-scroll') ? parseFloat(style.height) / 4 : parseFloat(style.getPropertyValue('--room-line'))
+    if (line) target.scrollTop = Math.round(target.scrollTop / line) * line
+  }, true)
 
   // The default threshold of 104 ms would hide every tap inside the budget.
   observe(

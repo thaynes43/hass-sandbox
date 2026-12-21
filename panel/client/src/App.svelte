@@ -39,16 +39,8 @@
     return $view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null
   })
   const pickedLabel = $derived(EVERYDAY_LAYOUT.slots.find((slot) => slot.id === $arrange.picked)?.label)
-  // Next to the notice the Arrange bar has less width, so it says the same in fewer words.
-  const hint = $derived(
-    banner
-      ? pickedLabel
-        ? `Tap the card to swap with ${pickedLabel}.`
-        : 'Tap two cards to swap them.'
-      : pickedLabel
-        ? `Now tap the card ${pickedLabel} should swap with.`
-        : 'Tap a card, then the card to swap it with.',
-  )
+  // Keep room for a connection notice even when a card is selected.
+  const hint = $derived(pickedLabel ? `Tap the card to swap with ${pickedLabel}.` : 'Tap two cards to swap them.')
 
   // Back, Escape and a second tap on Theme all close the picker and hand focus back to the Theme button.
   function shutTheme(): void {

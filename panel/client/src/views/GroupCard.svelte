@@ -91,22 +91,11 @@
     atEnd = box !== undefined && box.scrollTop >= reach - 1
   }
 
-  // Lunch is four whole lines tall (kitchen.css). A scroll that comes to rest between two lines moves on to
-  // the nearer one, and never past the end. A browser without scrollend never calls this and scrolls as before.
-  function rest(): void {
-    const box = scroller
-    if (!box) return
-    const line = parseFloat(globalThis.getComputedStyle(box).height) / 4
-    const top = Math.min(Math.round(box.scrollTop / line) * line, box.scrollHeight - box.clientHeight)
-    if (Math.abs(top - box.scrollTop) > 1) box.scrollTop = top
-  }
-
   $effect(() => {
     // Measured again whenever the rows, the place or the mode change.
     void [agenda, lunch, place, mode]
     measure()
     if (!scroller) return
-    if (lunch) scroller.addEventListener('scrollend', rest)
     const observer = new globalThis.ResizeObserver(measure)
     observer.observe(scroller)
     return () => observer.disconnect()

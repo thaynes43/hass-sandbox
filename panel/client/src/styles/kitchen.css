@@ -200,11 +200,6 @@
 .home .group .lunch-day { min-height: 25cqh; gap: 8px; }
 .home .group .lunch-school { margin-top: 0; font-weight: 500; color: var(--primary); }
 .home .group .lunch-stale { padding: 0 7px; line-height: 1.15; }
-/* A scroll left between two lines settles on the nearer one (GroupCard). The
- * short move glides, and is immediate where motion is reduced. */
-@media (prefers-reduced-motion: no-preference) {
-  .home .group .lunch-scroll { scroll-behavior: smooth; }
-}
 .home .group > .vb { width: 100%; }
 .home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
 .home .group[data-slot='home.board']:has(.vb) { background: color-mix(in srgb, var(--canvas) 80%, black); }
@@ -329,15 +324,24 @@
 .home .place[data-fit='half'] .group[data-slot='home.calendar'] .cal-scroll { min-height: 0; }
 .home .place[data-fit='half'] .group[data-slot='home.calendar'] .head::after { content: '›'; }
 
-/* At room open the four columns share a single scroll edge. Set the first
- * line 8px (bank) + 16px (row) into the stack, then add a full 32px line
- * for each wrap. Two bank insets and the gap also add up to one line.
- * The gap above each stack accounts for the actual height below the room
- * summary. Browsers without mod() keep the ordinary scrolling layout. */
-@supports (margin-top: mod(100cqh - 24px, 32px)) {
-  .room .banks { --room-line: 32px; container-type: size; }
+/* Fit the scroll window and all four columns to the same line grid. Each
+ * bank has 8px insets. Together with 16px between banks and 8px at either
+ * end of each stack, that makes every column a whole number of lines. */
+.room .bank-window {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
+}
+@supports (height: round(down, 100cqh, 32px)) {
+  .room .banks {
+    --room-line: 32px;
+    flex: none;
+    height: round(down, 100cqh, var(--room-line));
+  }
   .room .banks > .stack {
-    margin-top: mod(100cqh - 24px, var(--room-line));
+    margin-block: 8px;
     row-gap: 16px;
   }
   .room .bank .unit {

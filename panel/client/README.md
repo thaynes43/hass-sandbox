@@ -146,7 +146,10 @@ Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. Saved orders retain the
 relative order of the twelve movable cards and drop the old Countdown slot.
 The calendar and lunch menu can scroll within their cards. Tap the heading
-to read the full detail. Icons use native SVG path attributes in the built
+to read the full detail. After a swipe, Lunch and room lists settle on the
+nearest line in browsers with `scrollend` and container units. Room alignment
+also needs CSS `round()`. Older browsers keep native scrolling.
+Icons use native SVG path attributes in the built
 client so their shapes are available in Safari.
 
 The header clock is local `h:mm` with no AM or PM. A tap opens the group's detail sheet in the same area,
