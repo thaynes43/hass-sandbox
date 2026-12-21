@@ -7,6 +7,7 @@ import math
 import re
 import ssl
 from collections.abc import Callable, Mapping
+from typing import ClassVar
 from urllib.parse import urlsplit
 
 MAX_CAMERA_BYTES = 4 * 1024 * 1024
@@ -39,6 +40,9 @@ class CameraReader:
     The caller owns image decoding and display authorization.
     """
 
+    # The most ``max_bytes`` may be. Only a subclass with its own approved source raises it.
+    _max_bytes_ceiling: ClassVar[int] = MAX_CAMERA_BYTES
+
     def __init__(
         self,
         ws_url: str,
@@ -66,8 +70,8 @@ class CameraReader:
             raise ValueError("camera reader requires exact camera entity IDs")
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("camera reader timeout must be positive and finite")
-        if not 1 <= max_bytes <= MAX_CAMERA_BYTES:
-            raise ValueError("camera reader byte limit must be between 1 byte and 4 MiB")
+        if not 1 <= max_bytes <= self._max_bytes_ceiling:
+            raise ValueError("camera reader byte limit is outside its allowed range")
 
         self._ssl: ssl.SSLContext | None = None
         if url.scheme == "wss":

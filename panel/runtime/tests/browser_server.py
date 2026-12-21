@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -118,6 +119,18 @@ async def main() -> None:
 
     if art:
         assert week
+        popup = (Path(__file__).resolve().parents[3] /
+                 "home-assistant/cards/wall-display/dock-bar/front-yard-popup.yaml").read_text()
+        uploads = re.findall(r"image_upload/([a-f0-9]{32})", popup)
+        assert len(uploads) == 2
+        for key, size in zip(uploads, [(960, 540), (900, 600)], strict=True):
+            images[f"/api/image/serve/{key}/original"] = ("PNG", size)
+        yard = views["rooms/front-yard"] = []
+        lights = dict.fromkeys(re.findall(r"entity: (light[.][a-z_0-9]+)", popup))
+        assert len(lights) == 19
+        for i, light in enumerate(lights, 1):
+            yard.append({"entity": light, "label": f"Path {i}", "id": f"yard_{i}", "group": "lights", "attributes": []})
+            records[light] = {"s": "on" if i == 5 else "unavailable" if i == 1 else "off", "a": {}}
         paths = records["sensor.media_dashboard_status"]["a"]["categories"]
         for n, items in enumerate(paths.values(), 1):
             poster = f"/local/media-dashboard/posters/tmdb-{n}.jpg?t=10"

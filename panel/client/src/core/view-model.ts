@@ -49,6 +49,7 @@ export interface Entry {
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
   photoRevision?: string
+  yard?: number
   schoolDays?: readonly SchoolDay[]
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
@@ -247,6 +248,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (group === 'lights' && kind === 'light' && typeof raw.yard === 'number' &&
+      Number.isInteger(raw.yard) && raw.yard > 0 && raw.yard <= 19) entry.yard = raw.yard
   if (state === null && raw.unknown === true && (kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)

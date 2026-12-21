@@ -28,6 +28,8 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
+Bound Front Yard lights carry their integer ``yard`` marker (1 through 19) even
+when no state is reported. The marker identifies their position on the yard map.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -143,6 +145,29 @@ _FEATURE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # Home Assistant's own entity ID rule: lowercase domain and object ID, no leading,
 # trailing or doubled underscores.
 _ENTITY_ID = re.compile(r"^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$")
+# OP1328: first conditional occurrence in front-yard-popup.yaml. Keep these
+# markers stable regardless of the order and completeness of the private binding.
+_FRONT_YARD_POSITIONS = {
+    "light.front_yard_hue_lily_lights": 1,
+    "light.front_yard_hue_calla_lights": 2,
+    "light.outdoor_front_porch_lights": 3,
+    "light.downstairs_front_door_inovelli_on_off": 4,
+    "light.front_yard_lamp_post_hue_edison": 5,
+    "light.front_yard_right_hue_calla_01": 6,
+    "light.front_yard_right_hue_calla_02": 7,
+    "light.front_yard_right_hue_calla_03": 8,
+    "light.front_yard_right_hue_calla_04": 9,
+    "light.front_yard_left_hue_calla_01": 10,
+    "light.front_yard_left_hue_calla_02": 11,
+    "light.front_yard_left_hue_calla_03": 12,
+    "light.front_yard_left_hue_calla_04": 13,
+    "light.front_yard_right_hue_lily_01": 14,
+    "light.front_yard_right_hue_lily_02": 15,
+    "light.front_yard_right_hue_lily_03": 16,
+    "light.front_yard_left_hue_lily_01": 17,
+    "light.front_yard_left_hue_lily_02": 18,
+    "light.front_yard_left_hue_lily_03": 19,
+}
 _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 # PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
 # album title it shows as displaying_filter_name (OP1256). Only that key is retained.
@@ -205,6 +230,7 @@ class ConnectedFeature(FeatureSpec):
     season: str | None = None
     summary_source: bool = False
     timer_name: str | None = None
+    yard_position: int | None = None
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -303,6 +329,8 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
+        if self.yard_position is not None:
+            result["yard"] = self.yard_position
         if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
@@ -487,6 +515,7 @@ def _feature(view_id: str, item: object) -> ConnectedFeature:
         label=label,
         group=group,
         kind=entity.split(".", 1)[0],
+        yard_position=_FRONT_YARD_POSITIONS.get(entity) if view_id == "rooms/front-yard" and group == "lights" else None,
     )
 
 

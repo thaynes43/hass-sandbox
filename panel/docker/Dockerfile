@@ -57,6 +57,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/countdown_rows.py \
      panel/gateway/panel_gateway/movie_rows.py \
      panel/gateway/panel_gateway/photo_frame.py \
+     panel/gateway/panel_gateway/yard_frame.py \
      panel/gateway/panel_gateway/photo_reference.py \
      panel/gateway/panel_gateway/gateway.py \
      panel/gateway/panel_gateway/lunch_week.py \

@@ -33,6 +33,7 @@ from panel_gateway.gateway import SESSION_COOKIE, Gateway
 from panel_gateway.photo_frame import FrameError, FrameReader, PhotoFrame
 from panel_gateway.policy import PolicyError
 from panel_gateway.transport import WebSocketsTransport
+from panel_gateway.yard_frame import YardFrame, YardReader
 from starlette.requests import ClientDisconnect
 
 _DISPLAY_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
@@ -256,6 +257,8 @@ def create_app() -> FastAPI:
     frame = PhotoFrame(gateway, FrameReader(config.ha_url))
     # Published art has its own cache, budgets and worker; it does not need the photo publisher.
     art = ArtFrame(gateway, ArtReader(config.ha_url))
+    # The Front Yard artwork: two pinned HA uploads, its own byte limit, cache and worker.
+    yard = YardFrame(gateway, YardReader(config.ha_url))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -265,6 +268,7 @@ def create_app() -> FastAPI:
         finally:
             frame.close()
             art.close()
+            yard.close()
             await gateway.stop()
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
@@ -284,8 +288,8 @@ def create_app() -> FastAPI:
             identity = config.displays.get(token_digest(request.cookies.get(SESSION_COOKIE, "")))
         return identity.profile_id if identity is not None else None
 
-    def frame_refusal(request: Request, source: PhotoFrame | ArtFrame) -> int | None:
-        """A same-origin, admitted, Home-permitted read of no caller-chosen path, or a status."""
+    def frame_refusal(request: Request, source: PhotoFrame | ArtFrame | YardFrame) -> int | None:
+        """A same-origin, admitted, source-permitted read of no caller-chosen path, or a status."""
         if request.method != "GET":
             return 405
         if request.scope.get("query_string") or request.headers.getlist("transfer-encoding"):
@@ -306,7 +310,7 @@ def create_app() -> FastAPI:
             return 403
         return None
 
-    def still_route(source: PhotoFrame | ArtFrame) -> Callable[[Request], Awaitable[Response]]:
+    def still_route(source: PhotoFrame | ArtFrame | YardFrame) -> Callable[[Request], Awaitable[Response]]:
         async def still(request: Request) -> Response:
             refusal = frame_refusal(request, source)
             if refusal is not None:
@@ -323,9 +327,9 @@ def create_app() -> FastAPI:
         return still
 
     # The LAN ingress already routes /assets/. These dynamic subroutes always
-    # check Home admission and send no-store, unlike the immutable build. Both
-    # run the same checks; each source keeps its own budgets.
-    for prefix, source in (("frame", frame), ("art", art)):
+    # check admission and send no-store, unlike the immutable build. All run the
+    # same checks; each source keeps its own budgets. Yard names are day and dusk.
+    for prefix, source in (("frame", frame), ("art", art), ("yard", yard)):
         app.add_api_route(
             f"/assets/{prefix}/{{revision}}", still_route(source), include_in_schema=False,
             methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],

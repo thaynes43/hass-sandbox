@@ -1,0 +1,133 @@
+/* The existing bank window is a size container. Allow the taller 3:2
+ * photograph to fit, and let either picture set the map's exact height. */
+.room[data-room='front-yard'] .bank-window:has(.yard-bg) {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--gap);
+}
+.room[data-room='front-yard'] .banks {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.room[data-room='front-yard'] .stack:empty,
+.yard:not(:has(.yard-bg)) { display: none; }
+.yard:has(.yard-bg) + .banks { flex: 1; }
+.yard {
+  position: relative;
+  width: min(70cqw, 150cqh);
+  container-type: inline-size;
+  flex: none;
+}
+.yard-bg { display: block; width: 100%; border-radius: var(--card); }
+
+/* First four shortcuts are 10% of the picture height apart. Keep these
+ * inside their row even on the wider 16:9 image. Coordinates follow the
+ * picture elements in front-yard-popup.yaml, in first appearance order. */
+[data-yard] {
+  --tap: 0;
+  --lit: #ff67c1;
+  position: absolute;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: min(64px, 7cqw);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid #acbbcc;
+  background: #1c2939;
+  color: #cfd6e6;
+  font: 700 min(30px, 3cqw)/1 var(--font);
+}
+[data-yard][data-state='on'] {
+  color: var(--lit);
+  border-color: currentColor;
+  background: #070c16c9;
+}
+:is([data-yard='1'], [data-yard='2'], [data-yard='3'], [data-yard='4']) {
+  left: max(18px, 3%);
+  width: clamp(36px, 5.3cqw, 56px);
+  border-radius: 50%;
+}
+[data-yard='1'] { top: max(18px, 5%); }
+[data-yard='2'] { top: max(55px, 15%); }
+[data-yard='3'] { top: max(92px, 25%); }
+[data-yard='4'] { top: max(129px, 35%); }
+[data-yard='5'] { top: 52%; left: 80%; }
+[data-yard='6'] { top: 77%; left: 39%; }
+[data-yard='7'] { top: 54%; left: 39%; }
+[data-yard='8'] { top: 31%; left: 39%; }
+[data-yard='9'] { top: 7%; left: 39%; }
+[data-yard='10'] { top: 77%; left: 61%; }
+[data-yard='11'] { top: 54%; left: 61%; }
+[data-yard='12'] { top: 31%; left: 61%; }
+[data-yard='13'] { top: 7%; left: 61%; }
+[data-yard='14'] { top: 77%; left: 30%; }
+[data-yard='15'] { top: 77%; left: 18%; }
+[data-yard='16'] { top: 77%; left: 5%; }
+[data-yard='17'] { top: 77%; left: 70%; }
+[data-yard='18'] { top: 77%; left: 82%; }
+[data-yard='19'] { top: 77%; left: 95%; }
+
+/* Draw the silhouettes in the button foreground so WebView needs no
+ * symbol font. The default is a poppy, then tulips and three lamps. */
+[data-yard]::before {
+  content: '';
+  width: 66%;
+  aspect-ratio: 1;
+  background: currentColor;
+  clip-path: var(--shape, none);
+}
+:is([data-yard='1'], [data-yard='14'], [data-yard='15'], [data-yard='16'],
+    [data-yard='17'], [data-yard='18'], [data-yard='19']) {
+  --lit: #b198ff;
+  --shape: polygon(16% 4%, 37% 21%, 50% 0, 63% 21%, 84% 4%, 80% 45%, 57% 62%, 57% 76%, 94% 57%, 80% 87%, 50% 100%, 20% 87%, 6% 57%, 43% 76%, 43% 62%, 20% 45%);
+}
+:is([data-yard='3'], [data-yard='4'], [data-yard='5']) { --lit: #fff3bf; }
+[data-yard='3'] { --shape: polygon(4% 8%, 96% 8%, 96% 26%, 4% 26%, 4% 8%, 50% 8%, 50% 38%, 68% 38%, 96% 90%, 4% 90%, 32% 38%, 50% 38%, 50% 8%); }
+[data-yard='4'] { --shape: polygon(50% 0, 98% 29%, 2% 29%, 50% 0, 50% 39%, 86% 39%, 72% 84%, 50% 100%, 28% 84%, 14% 39%, 50% 39%); }
+[data-yard='5'] { --shape: polygon(50% 0, 90% 20%, 74% 56%, 57% 56%, 57% 88%, 73% 88%, 73% 100%, 27% 100%, 27% 88%, 43% 88%, 43% 56%, 26% 56%, 10% 20%); }
+[data-yard][data-state='unknown']::before {
+  content: '?';
+  width: auto;
+  aspect-ratio: auto;
+  background: none;
+  clip-path: none;
+}
+
+
+/* The eight Callas and their group share a five-petal marker. */
+:is([data-yard='2'], [data-yard='6'], [data-yard='7'], [data-yard='8'],
+    [data-yard='9'], [data-yard='10'], [data-yard='11'], [data-yard='12'],
+    [data-yard='13']):not([data-state='unknown'])::before {
+  border-radius: 50%;
+  width: 0.43em;
+  background: transparent;
+  box-shadow: 0 -0.37em 0 0.05em, 0.35em -0.11em 0 0.05em, 0.22em 0.3em 0 0.05em,
+    -0.22em 0.3em 0 0.05em, -0.35em -0.11em 0 0.05em;
+}
+.room[data-room='front-yard']:has(.yard-bg) .roomhead [data-testid='room-count'] { display: none; }
+.room[data-room='front-yard'] .bank .unit:not(.bankhead) {
+  min-height: 64px;
+  padding-block: 0;
+}
+.room[data-room='front-yard'] .bank .unit + .unit { padding-top: 0; }
+.room[data-room='front-yard'] .bank .unit small { line-height: 1.15; }
+
+/* Keep the edge of the scroll window between rows. The stack and bank
+ * contribute 16px above the first item. End flush with the last row. */
+@supports (height: round(down, 100cqh, 64px)) {
+  .room[data-room='front-yard'] .banks {
+    height: calc(round(down, 100cqh - 16px, 64px) + 16px);
+    scroll-snap-type: y proximity;
+  }
+  .room[data-room='front-yard'] .banks > .stack { margin-bottom: 0; }
+  .room[data-room='front-yard'] .bank { padding-bottom: 0; }
+  .room[data-room='front-yard'] .bank .unit {
+    scroll-snap-align: start;
+    scroll-margin-top: 16px;
+    align-items: center;
+    padding-block: 0;
+    min-height: 64px;
+  }
+  .room[data-room='front-yard'] .bank .unit .ell { line-height: 1.1; }
+}
