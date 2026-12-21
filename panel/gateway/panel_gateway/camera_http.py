@@ -11,6 +11,8 @@ Two routes, both fail closed with an empty ``no-store`` body and never redirect:
   ``{"epoch": <positive int>, "keys": [<key>, ...]}`` replaces one display's
   demand through :meth:`CameraViews.demand`; an empty ``keys`` list releases it.
   Success is ``204``. The body is bounded by ``Content-Length`` before any decode.
+  An accepted nonempty demand includes ``X-Panel-Camera-Video: 1`` when the
+  runtime has live video enabled.
 * ``GET /media/cameras/{key}`` with ``X-Panel-Epoch: <canonical decimal>`` returns
   one ``image/jpeg`` still (``<= 300000`` bytes) from :meth:`CameraViews.get`.
 
@@ -189,7 +191,7 @@ def authorize_camera(
         raise _Refused(_STATUS.get(err.reason, 403)) from None
 
 
-def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews) -> None:
+def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool = False) -> None:
     """Add the camera routes to ``app``. Refuses a gateway without LAN ingress admission."""
     if not gateway.config.lan_displays:
         raise ValueError("camera HTTP requires the gateway's LAN ingress admission")
@@ -254,7 +256,10 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews) -> Non
             return _deny(refused.status, "POST")
         except CameraViewError as err:
             return _deny(_STATUS.get(err.reason, 403))
-        return Response(status_code=204, headers=dict(_HEADERS))
+        headers = dict(_HEADERS)
+        if video_enabled and keys:
+            headers["X-Panel-Camera-Video"] = "1"
+        return Response(status_code=204, headers=headers)
 
     async def still(request: Request) -> Response:
         try:

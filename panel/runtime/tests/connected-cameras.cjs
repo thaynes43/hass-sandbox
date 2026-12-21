@@ -162,6 +162,7 @@ async function checkEnabled(display) {
   await id('camera-' + keys[0]).tap()
   const selected = page.locator(`[data-testid="cameras"][data-selected="${keys[0]}"]`)
   await selected.getByText('Camera 1', { exact: true }).waitFor()
+  assert.equal(await selected.getByTestId('camera-video-toggle').count(), 0, 'stills-only must hide the live video control')
   assert.equal(await selected.locator('img').evaluate(async (img) => {
     await img.decode()
     return img.naturalWidth

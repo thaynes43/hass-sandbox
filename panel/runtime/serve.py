@@ -539,7 +539,7 @@ def create_app() -> FastAPI:
         # display's demand, GET /media/cameras/{key} with X-Panel-Epoch reads one still.
         from panel_gateway.camera_http import mount_camera_http
 
-        mount_camera_http(app, gateway, gateway.views)
+        mount_camera_http(app, gateway, gateway.views, video_enabled=video)
         if video:
             _mount_camera_video(app, gateway)
 

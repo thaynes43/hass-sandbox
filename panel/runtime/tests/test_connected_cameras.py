@@ -171,6 +171,7 @@ def lan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ha: FakeHA) -> Path:
     displays = tmp_path / "displays.json"
     displays.write_text(json.dumps({WALL: "wall", LAPTOP: "laptop"}))
     monkeypatch.delenv("PANEL_CAMERA_STILLS", raising=False)
+    monkeypatch.delenv("PANEL_CAMERA_VIDEO", raising=False)
     monkeypatch.setenv("PANEL_ADMISSION", "lan")
     monkeypatch.setenv("PANEL_ORIGIN", ORIGIN)
     monkeypatch.setenv("PANEL_HA_URL", f"ws://127.0.0.1:{ha.port}/api/websocket")
@@ -484,13 +485,34 @@ def test_a_seventh_browser_is_not_admitted_and_gets_no_camera(cameras: TestClien
 # --- the authorization a selected stream reuses ---------------------------------------
 
 
+@pytest.mark.parametrize("video_enabled", [False, True])
+def test_camera_demand_advertises_video_only_after_admission(
+    lan: Path, monkeypatch: pytest.MonkeyPatch, video_enabled: bool,
+) -> None:
+    monkeypatch.setenv("PANEL_CAMERA_STILLS", "1")
+    monkeypatch.setenv("PANEL_CAMERA_VIDEO", "1" if video_enabled else "0")
+    headers = {"X-Forwarded-For": WALL, "Origin": ORIGIN, **SAME}
+    capability = "x-panel-camera-video"
+    with TestClient(create_app(), base_url=ORIGIN, follow_redirects=False) as client, ExitStack() as stack:
+        denied = client.post("/media/cameras", headers=headers, json={"epoch": 1, "keys": ["cam_a"]})
+        assert denied.status_code == 403 and capability not in denied.headers
+
+        _, epoch = _open(client, stack, WALL)
+        accepted = client.post("/media/cameras", headers=headers, json={"epoch": epoch, "keys": ["cam_a"]})
+        assert accepted.status_code == 204
+        assert accepted.headers.get(capability) == ("1" if video_enabled else None)
+
+        released = client.post("/media/cameras", headers=headers, json={"epoch": epoch, "keys": []})
+        assert released.status_code == 204 and capability not in released.headers
+
+
 def test_authorize_camera_grants_one_demanded_home_camera_and_tracks_revocation(
     lan: Path, monkeypatch: pytest.MonkeyPatch, ha: FakeHA
 ) -> None:
     grants: list[CameraGrant] = []
     mount = camera_http.mount_camera_http
 
-    def mount_with_peer(app: FastAPI, gateway: Gateway, views: CameraViews) -> None:
+    def mount_with_peer(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool) -> None:
         """A stand-in for the sibling's stream route: it authorizes and reads nothing."""
 
         async def peer(request: Request) -> Response:
@@ -501,7 +523,7 @@ def test_authorize_camera_grants_one_demanded_home_camera_and_tracks_revocation(
             return Response(status_code=204)
 
         app.router.routes.append(Route("/peer/{key}", peer))
-        mount(app, gateway, views)
+        mount(app, gateway, views, video_enabled=video_enabled)
 
     monkeypatch.setattr(camera_http, "mount_camera_http", mount_with_peer)
     monkeypatch.setenv("PANEL_CAMERA_STILLS", "1")
@@ -575,7 +597,7 @@ def test_a_closing_socket_drops_its_demand_before_the_session_cleans_up(
     left: list[tuple[bool, bool, int]] = []
     mount = camera_http.mount_camera_http
 
-    def mount_and_watch(app: FastAPI, gateway: Gateway, views: CameraViews) -> None:
+    def mount_and_watch(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool) -> None:
         leave = views.leave
 
         def watched_leave(session: Any) -> None:
@@ -584,7 +606,7 @@ def test_a_closing_socket_drops_its_demand_before_the_session_cleans_up(
             left.append((session in gateway._sessions, session._closed, before - views.displays))
 
         monkeypatch.setattr(views, "leave", watched_leave)
-        mount(app, gateway, views)
+        mount(app, gateway, views, video_enabled=video_enabled)
 
     monkeypatch.setattr(camera_http, "mount_camera_http", mount_and_watch)
     monkeypatch.setenv("PANEL_CAMERA_STILLS", "1")
