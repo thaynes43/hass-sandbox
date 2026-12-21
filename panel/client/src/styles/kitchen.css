@@ -8,13 +8,6 @@
  * half-columns, so Locks and Cameras can share one row. A place that spans k
  * steps is k/48 of the height less one gap, whatever the screen size.
  *
- *   column 1      column 2           column 3      column 4
- *   0 lead   20   3 compact     6    7        12   10 portrait 35
- *   1        14   4 | 5 halves  6    8        22   11          13
- *   2        14   6 snug        8    9        14
- *                 timers       10
- *                 lunch        10
- *                 schedule      8
  */
 .home {
   grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -34,21 +27,21 @@
   grid-row: 1 / -1;
 }
 
-.home .place[data-place='0'] { grid-area: 1 / 1 / span 20 / span 2; }
-.home .place[data-place='1'] { grid-area: 21 / 1 / span 14 / span 2; }
-.home .place[data-place='2'] { grid-area: 35 / 1 / span 14 / span 2; }
+.home .place[data-place='0'] { grid-area: 1 / 1 / span 16 / span 2; }
+.home .place[data-place='1'] { grid-area: 17 / 1 / span 20 / span 2; }
+.home .place[data-place='2'] { grid-area: 37 / 1 / span 12 / span 2; }
 
-.home .place[data-place='3'] { grid-area: 1 / 3 / span 6 / span 2; }
-.home .place[data-place='4'] { grid-area: 7 / 3 / span 6 / span 1; }
-.home .place[data-place='5'] { grid-area: 7 / 4 / span 6 / span 1; }
-.home .place[data-place='6'] { grid-area: 13 / 3 / span 8 / span 2; }
-.home .place[data-keep='timers'] { grid-area: 21 / 3 / span 10 / span 2; }
-.home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 10 / span 2; }
-.home .place[data-keep='schedule'] { grid-area: 41 / 3 / span 8 / span 2; }
+.home .place[data-place='3'] { grid-area: 1 / 3 / span 5 / span 2; }
+.home .place[data-place='4'] { grid-area: 6 / 3 / span 5 / span 1; }
+.home .place[data-place='5'] { grid-area: 6 / 4 / span 5 / span 1; }
+.home .place[data-place='6'] { grid-area: 11 / 3 / span 7 / span 2; }
+.home .place[data-keep='timers'] { grid-area: 18 / 3 / span 13 / span 2; }
+.home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 11 / span 2; }
+.home .place[data-keep='schedule'] { grid-area: 42 / 3 / span 7 / span 2; }
 
-.home .place[data-place='7'] { grid-area: 1 / 5 / span 12 / span 2; }
-.home .place[data-place='8'] { grid-area: 13 / 5 / span 22 / span 2; }
-.home .place[data-place='9'] { grid-area: 35 / 5 / span 14 / span 2; }
+.home .place[data-place='7'] { grid-area: 1 / 5 / span 13 / span 2; }
+.home .place[data-place='8'] { grid-area: 14 / 5 / span 19 / span 2; }
+.home .place[data-place='9'] { grid-area: 33 / 5 / span 16 / span 2; }
 
 .home .place[data-place='10'] { grid-area: 1 / 7 / span 35 / span 2; }
 .home .place[data-place='11'] { grid-area: 36 / 7 / span 13 / span 2; }
@@ -392,3 +385,55 @@ main:has(.room > .detail) > .close { translate: calc(-6vw - 1px) 49px; }
     margin-block: -4px; /* keep the 40px badge from stretching a 32px line */
   }
 }
+
+/* Only illustrate the current page. With no picture, the text fills the card. */
+.art { width: 100%; object-fit: cover; border-radius: 10px; min-height: 0; }
+.group > .art { flex: 1 0 7vh; }
+.home .group > .art + .note { font-size: 0.94em; margin-top: 0.48em; }
+.home .group:has(.art):not([data-arr]) > .head { display: none; }
+.home .group:has(.event .art) { padding: 0; }
+.home .group .event:has(.art) {
+  position: relative;
+  isolation: isolate;
+  padding: 0.6em 0.8em;
+  color: white;
+  text-shadow: 0 1px 4px #000;
+}
+.event .art, .event:has(.art)::before {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  z-index: -2;
+}
+.event:has(.art)::before {
+  content: '';
+  background: linear-gradient(#000b, transparent 43%, #0003 53%, #000c 85%);
+  z-index: -1;
+}
+.event .art + span { margin-bottom: auto; font-weight: 600; letter-spacing: 0.04em; }
+.home .event:has(.art) :is(.remaining, .muted) { color: white; }
+.home .event:has(.art) .remaining { font-weight: 750; letter-spacing: 0.02em; }
+[data-testid='movie-glance']:has(.art) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: auto 1fr;
+  gap: 0.4em;
+  height: 100%;
+  min-height: 0;
+}
+.home .group:has([data-testid='movie-glance'] .art) { padding: 0.6em; }
+.home .group [data-testid='movie-glance']:has(.art) > .reading:first-child {
+  grid-column: 1/-1;
+  font-weight: 500;
+  color: var(--ink);
+}
+.home .group [data-testid='movie-glance']:has(.art) > .reading:not(:first-child) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  align-items: stretch;
+  font-size: max(14px, 0.75em);
+  min-height: 0;
+}
+.reading .art { flex: 1 0 6vh; height: 0; }
+.reading .art + .grow { flex: none; }

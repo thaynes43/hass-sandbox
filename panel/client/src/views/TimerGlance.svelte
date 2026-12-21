@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Photo from './Photo.svelte'
   import type { TimerCard } from '../core/timer-view.ts'
   import { countdownSheets } from '../core/countdown-view.ts'
 
@@ -28,6 +29,9 @@
   {#each countdownSheets(plan.rows.map(row => row.entry), now) as sheet (sheet.entry.key)}
     <span class="event" data-testid="timer-countdown-{sheet.entry.key}">
       {#if sheet.active}
+        {#if sheet.active.art}
+          <Photo art revision={sheet.active.art} />
+        {/if}
         <span class="clamp2">{sheet.active.title}</span>
         <span class="remaining ell">{sheet.active.text}</span>
         <span class="muted ell">{sheet.active.when}</span>

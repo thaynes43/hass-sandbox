@@ -21,7 +21,7 @@
   import SchoolDetail from './SchoolDetail.svelte'
 
   // The opener remains mounted behind the sheet, even in a scrolled room.
-  const opener = document.activeElement as HTMLElement
+  const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
     document.getElementById('detail-back')?.focus()
     return () => void tick().then(() => opener?.focus({ preventScroll: true }))

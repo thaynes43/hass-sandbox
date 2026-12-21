@@ -202,7 +202,7 @@
         {#if rest}<span class="warn">+{rest} alert{rest === 1 ? '' : 's'}</span>{/if}
       {/if}
     </span>
-  {:else if frame?.photoRevision}
+  {:else if frame?.photoRevision && $detail?.group !== group}
     {@const reading = describe(frame, $now)}
     <Photo revision={frame.photoRevision} />
     <span class="reading" data-testid="entry-{frame.key}">
@@ -259,6 +259,9 @@
   {:else if schedule}
     <ScheduleGlance rows={schedule.rows} />
   {:else if notice?.shown && fit}
+    {#if notice.shown.art && room > 2}
+      <Photo art revision={notice.shown.art} />
+    {/if}
     <span class="note l{fit.lines}" class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
     {#if paused || !notice.live}
       <span class="reading muted">
@@ -274,7 +277,13 @@
     <span data-testid="movie-glance">
       <span class="reading muted">{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}</span>
       {#each movies.titles as title, at (at)}
-        <span class="reading"><span class="grow ell">{title}</span></span>
+        {@const poster = movies.art?.[at]}
+        <span class="reading">
+          {#if poster && room > 2}
+            <Photo art revision={poster} />
+          {/if}
+          <span class="grow ell">{title}</span>
+        </span>
       {/each}
     </span>
   {:else}
