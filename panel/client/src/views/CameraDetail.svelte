@@ -11,6 +11,7 @@
   const keys = $derived(visible ? demand : '')
   let selected = $state('')
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
+  let videoEnabled = $state(false)
   let feed: ReturnType<typeof watchCameras>
   let idle: ReturnType<typeof setTimeout>
 
@@ -26,7 +27,9 @@
 
   $effect(() => {
     if (!epoch || !keys) return
-    feed = watchCameras(epoch, keys.split(','), () => selected, next => frames = next)
+    feed = watchCameras(
+      epoch, keys.split(','), () => selected, next => frames = next, enabled => videoEnabled = enabled,
+    )
     return () => {
       feed.stop()
       frames = undefined
@@ -48,8 +51,10 @@
         {:else}
           {url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}
         {/if}
-        {#if selected && frames && epoch}
-          <CameraVideo cameraKey={entry.key} {epoch} />
+        {#if videoEnabled}
+          {#if selected && frames && epoch}
+            <CameraVideo cameraKey={entry.key} {epoch} />
+          {/if}
         {/if}
       </div>
       <button class="row" type="button" data-testid={selected ? 'camera-back' : 'camera-' + entry.key}

@@ -24,7 +24,7 @@ async function demand(epoch: number, keys: string[], signal: AbortSignal) {
     body: JSON.stringify({ epoch, keys }),
   })
   await response.body?.cancel()
-  return response.status === 204
+  return response
 }
 
 // Same transport as the connected fixture. Read into a fixed-size buffer so
@@ -58,6 +58,7 @@ const due = new Map<string, number>()
 export function watchCameras(
   epoch: number, keys: string[], selected: () => string,
   publish: (frames: ReadonlyMap<string, string> | null) => void,
+  setVideoEnabled: (enabled: boolean) => void,
 ) {
   const controller = new AbortController()
   const { signal } = controller
@@ -107,7 +108,9 @@ export function watchCameras(
     if (signal.aborted) return
     sent = true
     try {
-      sent = await demand(epoch, keys, request())
+      const response = await demand(epoch, keys, request())
+      sent = response.status === 204
+      if (!signal.aborted) setVideoEnabled(sent && response.headers.get('x-panel-camera-video') === '1')
     } catch {
       // A lost reply may hide acceptance.
       await release()
@@ -120,7 +123,9 @@ export function watchCameras(
   return {
     failed: replace,
     stop() {
+      if (signal.aborted) return
       controller.abort()
+      setVideoEnabled(false)
       clearTimeout(timer)
       for (const key of keys) replace(key)
       pending = pending.then(release)

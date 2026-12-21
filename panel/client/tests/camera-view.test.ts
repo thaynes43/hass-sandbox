@@ -39,12 +39,15 @@ const jpeg = [255, 216, 255, 224, 255, 217]
 const image = (data = jpeg, headers = {}) => new Response(new Uint8Array(data), { headers: {
   'content-type': 'image/jpeg', 'content-length': String(jpeg.length), 'cache-control': 'no-store', ...headers,
 } })
-const accepted = () => new Response(null, { status: 204 })
+const accepted = (video = false) => new Response(null, {
+  status: 204, headers: video ? { 'x-panel-camera-video': '1' } : {},
+})
 type Call = { url: string; options: RequestInit }
 
 function rig(t: TestContext) {
   const calls: Call[] = []
   const revoked: string[] = []
+  const videoCapabilities: boolean[] = []
   let time = 0
   const state = {
     selected: '', frames: undefined as ReadonlyMap<string, string> | null | undefined,
@@ -58,7 +61,8 @@ function rig(t: TestContext) {
     return state.respond({ url, options })
   })
   function open(keys: string[], epoch = 7) {
-    const feed = watchCameras(epoch, keys, () => state.selected, frames => state.frames = frames)
+    const feed = watchCameras(epoch, keys, () => state.selected, frames => state.frames = frames,
+      enabled => videoCapabilities.push(enabled))
     t.after(async () => {
       feed.stop()
       await setImmediate()
@@ -70,11 +74,11 @@ function rig(t: TestContext) {
     t.mock.timers.tick(ms)
     await setImmediate()
   }
-  return { state, open, calls, tick, revoked }
+  return { state, open, calls, tick, revoked, videoCapabilities }
 }
 
 test('one demand and serial same-origin stills, selection refreshes only its key, stop revokes and withdraws', async t => {
-  const { state, open, calls, tick, revoked } = rig(t)
+  const { state, open, calls, tick, revoked, videoCapabilities } = rig(t)
   const held = Promise.withResolvers<Response>()
   state.respond = ({ url }) => url === path ? accepted() : url === path + '/feed0' ? held.promise : image()
   assert.equal(calls.length, 0)
@@ -88,6 +92,7 @@ test('one demand and serial same-origin stills, selection refreshes only its key
   await tick()
   assert.deepEqual(calls.slice(1).map(c => c.url), nine.map(k => path + '/' + k))
   assert.equal(state.frames?.size, 9)
+  assert.deepEqual(videoCapabilities, [false])
   for (const { url, options } of calls) {
     assert.equal(options.redirect, 'error')
     assert.equal(options.mode, 'same-origin')
@@ -111,13 +116,25 @@ test('one demand and serial same-origin stills, selection refreshes only its key
 })
 
 test('unavailable demand leaves status only and never polls', async t => {
-  const { state, open, calls, tick } = rig(t)
-  state.respond = () => new Response(null, { status: 404 })
+  const { state, open, calls, tick, videoCapabilities } = rig(t)
+  state.respond = () => new Response(null, { status: 404, headers: { 'x-panel-camera-video': '1' } })
   open(['unserved'])
   await tick()
   await tick(120_000)
   assert.equal(calls.length, 1)
   assert.equal(state.frames, null)
+  assert.deepEqual(videoCapabilities, [false])
+})
+
+test('accepted live video capability is cleared when the demand stops', async t => {
+  const { state, open, tick, videoCapabilities } = rig(t)
+  state.respond = ({ url }) => url === path ? accepted(true) : image()
+  const feed = open(['live'])
+  await tick()
+  assert.deepEqual(videoCapabilities, [true])
+  feed.stop()
+  await tick()
+  assert.deepEqual(videoCapabilities, [true, false])
 })
 
 test('a lost demand reply is withdrawn once without retrying the subscription', async t => {
@@ -153,7 +170,7 @@ test('a frame outside the selection expires and gets a new still when the grid r
 })
 
 test('late demand cannot start a still and release precedes the reopened sheet', async t => {
-  const { state, open, calls, tick } = rig(t)
+  const { state, open, calls, tick, videoCapabilities } = rig(t)
   const held = Promise.withResolvers<Response>()
   state.respond = () => calls.length === 1 ? held.promise : accepted()
   const first = open(['old'])
@@ -161,12 +178,13 @@ test('late demand cannot start a still and release precedes the reopened sheet',
   first.stop()
   assert.ok(calls[0].options.signal?.aborted)
   const second = open(['new'], 8)
-  held.resolve(accepted())
+  held.resolve(accepted(true))
   await tick()
   assert.deepEqual(calls.slice(0, 3).map(c => JSON.parse(String(c.options.body))), [
     { epoch: 7, keys: ['old'] }, { epoch: 7, keys: [] }, { epoch: 8, keys: ['new'] },
   ])
   assert.equal(calls[3].url, path + '/new')
+  assert.deepEqual(videoCapabilities, [false, false])
   second.stop()
 })
 
@@ -214,4 +232,5 @@ test('Home detail owns the two-minute idle exit, visibility and cleanup', () => 
   assert.match(detail, /demand=\{cameraDemand\(entries, \$live, epoch, !\$themeOpen\)\}/)
   assert.match(view, /visible \? demand : ''/)
   assert.match(view, /feed\.stop\(\)/)
+  assert.match(view, /\{#if videoEnabled\}\s*\{#if selected && frames && epoch\}\s*<CameraVideo/)
 })
