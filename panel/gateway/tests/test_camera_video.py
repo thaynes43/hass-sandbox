@@ -52,11 +52,11 @@ def _http(body: bytes, content_type: str, *headers: tuple[str, str], status: int
     return Response(status, "Synthetic", fields, body)
 
 
-def _playlist(*sequences: int, extra: str = "", duration: str = "2.000") -> str:
+def _playlist(*sequences: int, extra: str = "", duration: str = "2.000", discontinuity_sequence: int = 0) -> str:
     head = (
         '#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI="init.mp4"\n'
         f"#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{sequences[0] if sequences else 0}\n"
-        "#EXT-X-DISCONTINUITY-SEQUENCE:0\n"
+        f"#EXT-X-DISCONTINUITY-SEQUENCE:{discontinuity_sequence}\n"
     )
     rows = "".join(
         f"#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00.000Z\n#EXTINF:{duration},\n./segment/{n}.m4s\n"
@@ -422,6 +422,10 @@ async def test_plain_chunked_and_unframed_bodies_are_read_within_the_limit() -> 
         _playlist(7, 8, 9).replace('"init.mp4"', '"init.mp4",BYTERANGE="10@0"'),
         _playlist(7, 8, 9).replace("#EXT-X-TARGETDURATION:2\n", ""),
         _playlist(7, 8, 9).replace("#EXT-X-TARGETDURATION:2", "#EXT-X-TARGETDURATION:0"),
+        _playlist(7, 8, 9).replace("#EXT-X-DISCONTINUITY-SEQUENCE:0\n", ""),
+        _playlist(7, 8, 9).replace("#EXT-X-DISCONTINUITY-SEQUENCE:0", "#EXT-X-DISCONTINUITY-SEQUENCE:-1"),
+        _playlist(7, 8, 9).replace("#EXT-X-DISCONTINUITY-SEQUENCE:0", "#EXT-X-DISCONTINUITY-SEQUENCE:00"),
+        _playlist(7, 8, 9, extra="#EXT-X-DISCONTINUITY-SEQUENCE:0\n"),
         _playlist(7, 8, 9).replace("./segment/9.m4s", "http://other.invalid/segment/9.m4s"),
         _playlist(7, 8, 9).replace("./segment/9.m4s", "//other.invalid/segment/9.m4s"),
         _playlist(7, 8, 9).replace("./segment/9.m4s", "./segment/9.m4s?token=synthetic"),
@@ -436,6 +440,7 @@ async def test_plain_chunked_and_unframed_bodies_are_read_within_the_limit() -> 
         _playlist(7, 8, 9) + "#EXTINF:2.000,\n",
         _playlist(7, 8, 9).replace("#EXTINF:2.000,\n./segment/9", "#EXTINF:nan,\n./segment/9"),
         _playlist(7, 8, 9).replace("#EXTINF:2.000,\n./segment/9", "#EXT-X-DISCONTINUITY\n#EXTINF:2.000,\n./segment/9"),
+        _playlist(7, 8, 9, extra='#EXT-X-DISCONTINUITY\n#EXT-X-PRELOAD-HINT:TYPE=PART,URI="./segment/10.0.m4s"\n'),
         _playlist(7, 8, 9, extra='#EXT-X-KEY:METHOD=AES-128,URI="synthetic"\n'),
         _playlist(7, 8, 9, extra="#EXT-X-ENDLIST\n"),
         _playlist(7, 8, 9).replace("#EXTINF:2.000,\n./segment/9", "#EXT-X-BYTERANGE:10@0\n#EXTINF:2.000,\n./segment/9"),
@@ -458,6 +463,7 @@ async def test_media_playlist_is_parsed_strictly(text: str) -> None:
     [
         _playlist(11, 12, 13),  # the window moved past the next segment
         _playlist(3, 4, 5),  # the source restarted its numbering
+        _playlist(10, 11, 12, discontinuity_sequence=1),  # restart marker has left the window
         _playlist(8, 9).replace("#EXTINF", "#EXT-X-DISCONTINUITY\n#EXTINF", 1) + "#EXT-X-DISCONTINUITY\n#EXTINF:2.000,\n./segment/10.m4s\n",
     ],
 )
@@ -468,6 +474,50 @@ async def test_gap_restart_and_discontinuity_end_the_stream(later: str) -> None:
         reader, _ = _reader(fake)
         assert await _fails(reader) == [CODEC_LINE, fake.init, _media(9)]
         assert fake.paths(".m4s") == [f"{BASE}/segment/9.m4s"]
+
+
+@async_test
+async def test_join_after_restart_waits_for_old_init_to_leave_ha_buffer() -> None:
+    async with _ha() as fake:
+        fake.playlist = lambda n: _playlist(7 + n, 8 + n, 9 + n, discontinuity_sequence=1)
+        old_init = fake.init + _box(b"free", b"previous generation")
+        fake.override["init.mp4"] = lambda: _http(old_init if fake.playlists < 3 else fake.init, "video/mp4")
+        reader, pauses = _reader(fake)
+        assert await _take(reader, 3) == [CODEC_LINE, fake.init, _media(11)]
+        assert pauses == [2.0, 2.0]
+        assert len(fake.paths("/master_playlist.m3u8")) == 2
+        assert fake.paths("/init.mp4") == [f"{BASE}/init.mp4"]
+
+
+@async_test
+async def test_join_after_restart_refuses_another_restart_before_reading_init() -> None:
+    async with _ha() as fake:
+        fake.playlist = lambda n: _playlist(7 + n, 8 + n, 9 + n, discontinuity_sequence=1 + n)
+        reader, _ = _reader(fake)
+        assert await _fails(reader) == [CODEC_LINE]
+        assert fake.playlists == 2 and not fake.paths("/init.mp4")
+
+
+@async_test
+async def test_join_after_restart_refuses_a_changed_codec_before_reading_init() -> None:
+    async with _ha() as fake:
+        def playlist(n: int) -> str:
+            fake.codecs = "avc1.640029,mp4a.40.2"
+            return _playlist(7 + n, 8 + n, 9 + n, discontinuity_sequence=1)
+
+        fake.playlist = playlist
+        reader, _ = _reader(fake)
+        assert await _fails(reader) == [CODEC_LINE]
+        assert fake.playlists == 3 and not fake.paths("/init.mp4")
+
+
+@async_test
+async def test_join_after_restart_times_out_if_old_init_cannot_be_excluded() -> None:
+    async with _ha() as fake:
+        fake.playlist = lambda n: _playlist(7, 8, 9, discontinuity_sequence=1)
+        reader, _ = _reader(fake, start_timeout=0.15)
+        assert await _fails(reader) == [CODEC_LINE]
+        assert fake.playlists >= 1 and not fake.paths("/init.mp4")
 
 
 @async_test
