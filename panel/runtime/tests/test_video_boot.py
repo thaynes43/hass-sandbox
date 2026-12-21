@@ -12,7 +12,8 @@ from panel_gateway.config import ConfigError
 
 from panel.runtime.serve import create_app
 from panel.runtime.tests.test_serve import ORIGIN
-from panel.runtime.tests.test_serve import config as config
+
+pytest_plugins = ("panel.runtime.tests.test_serve",)
 
 DISPLAY_ADDRESS = "192.168.7.10"
 LIVE_URL = "/media/cameras/cam_test/live"

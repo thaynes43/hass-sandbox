@@ -6,7 +6,7 @@
   let { cameraKey, epoch }: { cameraKey: string; epoch: number } = $props()
   const live = session.state
   const current = $derived($live.viewId === 'home' && $live.epoch === epoch && !bannerText($live))
-  let video: HTMLVideoElement
+  let video: globalThis.HTMLVideoElement
   let phase = $state('idle')
   const active = $derived(phase === 'starting' || phase === 'playing')
   let cancel: (() => void) | undefined

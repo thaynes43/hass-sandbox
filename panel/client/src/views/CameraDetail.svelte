@@ -1,5 +1,6 @@
 <script lang="ts">
   import { watchCameras } from '../core/camera-view.ts'
+  import CameraVideo from './CameraVideo.svelte'
   import { describe, type Entry } from '../core/view-model.ts'
   import { detail } from '../shell/runtime.ts'
 
@@ -47,7 +48,9 @@
         {:else}
           {url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}
         {/if}
-        <!-- Video overlay goes here when selected && frames && epoch. -->
+        {#if selected && frames && epoch}
+          <CameraVideo cameraKey={entry.key} {epoch} />
+        {/if}
       </div>
       <button class="row" type="button" data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
         disabled={!available} onclick={() => selected = selected ? '' : entry.key}>
