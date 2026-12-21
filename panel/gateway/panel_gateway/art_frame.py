@@ -3,13 +3,13 @@
 Read-only, and separate from the wall photo frame: :class:`ArtFrame` has its own cache,
 budgets and worker, and works whether or not the photo publisher is bound.
 
-A request names a revision, never a path. ``panel_gateway.art_reference`` (a sibling
-module, imported when first used) decides which revisions are published now and which
-approved ``/local/...`` path each one names; this module only serves them. A revision
-is served while it is in that current set, an admitted display has Home open and HA
-has reported the Home entities on this connection. That is checked before the read,
-after the fetch, after the render and again before the bytes are returned. If the
-sibling module is missing or returns anything unexpected, nothing is served.
+A request names a revision, never a path. ``panel_gateway.art_reference`` decides
+which revisions are published now and which approved ``/local/...`` path each one
+names. A revision is served while it is in that current set, an admitted display has
+Home open and HA has reported the Home entities on this connection. That is checked
+before the read, after the fetch, after the render and again before returning bytes. If the
+sibling module is missing or returns anything unexpected, nothing is served. The
+published map is reused until the upstream connection, scope or entity cache changes.
 
 The upstream read is one unauthenticated GET of that path on the HA origin derived
 from the configured WebSocket URL: no token, no cookies, no redirect (only 200),
@@ -20,7 +20,7 @@ poster comes out at 200x300.
 
 A path is treated as immutable: once rendered, a revision is not fetched again while
 it stays cached. The cache is shared by every display and tab and holds at most 32
-revisions; an entry leaves it as soon as its revision is no longer current. Reads of
+revisions. A lookup drops entries whose revisions are no longer current. Reads of
 one revision share a fetch. At most eight loads are pending, three upstream reads run
 at once and one image is transformed at a time. A failed revision can be tried again
 after five seconds. Fetches and refusals draw on separate token buckets, so refusals
@@ -38,10 +38,12 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 from PIL import Image, ImageOps
 
+from panel_gateway.art_reference import MAX_PATH_SEGMENT
 from panel_gateway.camera_reader import MAX_CAMERA_BYTES, CameraReader, CameraReadError
 from panel_gateway.clock import Clock, MonotonicClock
 from panel_gateway.connected import PROFILE_ID
@@ -64,10 +66,13 @@ REVISION: Final = re.compile(r"[0-9a-f]{24}", re.ASCII)
 # Defense in depth behind the sibling's own check: a plain /local path that is safe to
 # put on a request line, with at most one short cache-busting parameter.
 _SAFE_PATH: Final = re.compile(
-    r"/local(?:/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}){1,8}(?:\?[a-z]{1,8}=[0-9]{1,20})?", re.ASCII
+    rf"/local(?:/[A-Za-z0-9_-][A-Za-z0-9._-]{{0,{MAX_PATH_SEGMENT - 1}}}){{1,8}}"
+    r"(?:\?[a-z]{1,8}=[0-9]{1,20})?",
+    re.ASCII,
 )
 _MAX_PATH: Final = 512
 _MAX_CURRENT: Final = 256
+_EMPTY_ART: Final[Mapping[str, str]] = MappingProxyType({})
 _MAX_CACHED: Final = 32
 _MAX_PENDING: Final = 8
 _MAX_READS: Final = 3
@@ -205,6 +210,8 @@ class ArtFrame:
         self._misses = _Bucket(self._clock, burst=20, per_second=0.5)
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="art-frame")
         self._reads: asyncio.Semaphore | None = None
+        self._current_key: tuple[int, int, frozenset[str], frozenset[str]] | None = None
+        self._current_art: Mapping[str, str] = _EMPTY_ART
         self._cache: OrderedDict[str, tuple[str, bytes]] = OrderedDict()
         self._failed_until: dict[str, float] = {}
         self._inflight: dict[str, tuple[str, asyncio.Task[bytes]]] = {}
@@ -219,18 +226,33 @@ class ArtFrame:
         """Count a refused request; the reason to answer with (``throttled`` once clamped)."""
         return "not_found" if self._misses.take() else "throttled"
 
-    def current(self) -> dict[str, str]:
+    def current(self) -> Mapping[str, str]:
         """Every revision published now and its approved path; empty when unsure (fail closed)."""
-        if self._closed or not self._gw.home_active:
-            return {}
+        upstream = self._gw.upstream
+        # A room can keep the same entities in scope after the last display leaves Home.
+        if self._closed or not self._gw.home_active or not upstream.scope_ready(frozenset()):
+            if self._current_key is not None:
+                self._current_key = None
+                self._current_art = _EMPTY_ART
+                self._revoke(_EMPTY_ART)
+            return _EMPTY_ART
+        # Include both scopes: a dropped entity is revoked as soon as demand changes,
+        # and an added one only counts once HA has delivered its subscription snapshot.
+        key = (upstream.generation, upstream.state_revision, upstream.desired, upstream.subscribed)
+        if key != self._current_key:
+            art = self._published(upstream.desired & upstream.subscribed)
+            self._current_key = key
+            self._current_art = MappingProxyType(art)
+            self._revoke(art)
+        return self._current_art
+
+    def _published(self, scope: frozenset[str]) -> dict[str, str]:
         try:
             policy = self._gw.config.policy
             upstream = self._gw.upstream
-            # Room bindings can keep the same entities subscribed, so Home must be open.
-            # Only entities HA has reported on this connection count, as for the photo frame.
-            if not upstream.scope_ready(frozenset()):
+            ready = policy.view_entities("home") & scope
+            if not ready:
                 return {}
-            ready = policy.view_entities("home") & upstream.subscribed
             states = {e: s for e in ready if isinstance(s := upstream.states.get(e), str)}
             attributes = {e: dict(a) for e in ready if e in states and isinstance(a := upstream.attributes.get(e), dict)}
             from panel_gateway.art_reference import current_art
@@ -256,9 +278,9 @@ class ArtFrame:
             del self._cache[revision]
 
     async def get(self, revision: str) -> bytes:
-        art = self.current()
-        self._revoke(art)
-        path = art.get(revision) if isinstance(revision, str) and REVISION.fullmatch(revision) else None
+        if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+            raise FrameError(self.deny())
+        path = self.current().get(revision)
         if path is None:
             raise FrameError(self.deny())
         hit = self._cache.get(revision)
@@ -285,7 +307,6 @@ class ArtFrame:
         except Exception:  # noqa: BLE001 - every fault is the same opaque refusal
             raise FrameError("unavailable") from None
         if not self._is_current(revision, path):
-            self._cache.pop(revision, None)
             raise FrameError("not_found")  # revoked or changed while this caller waited
         return data
 
@@ -327,6 +348,8 @@ class ArtFrame:
 
     def close(self) -> None:
         self._closed = True
+        self._current_key = None
+        self._current_art = _EMPTY_ART
         self._cache.clear()
         self._failed_until.clear()
         for _, task in self._inflight.values():

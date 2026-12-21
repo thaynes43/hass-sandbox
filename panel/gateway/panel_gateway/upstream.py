@@ -161,6 +161,7 @@ class Upstream:
         self._rng = rng
         self._limits = limits
         self.states: dict[str, str] = {}
+        self.state_revision = 0  # increments when the state and attribute cache may have changed
         # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
         self.attributes: dict[str, dict[str, object]] = {}
@@ -394,8 +395,7 @@ class Upstream:
             self._next_id = 1
             self._sub_id = None
             self.subscribed = frozenset()
-            self.states.clear()
-            self.attributes.clear()
+            self._clear_state()
             self._observations.clear()
             self._reset_forecasts()
             if self.desired:
@@ -508,8 +508,7 @@ class Upstream:
         else:
             self._sub_id = None  # events for the old subscription are ignored from here on
             self.subscribed = frozenset()
-            self.states.clear()
-            self.attributes.clear()
+            self._clear_state()
             self.forecasts.clear()  # subscriptions are dropped by the forecast sync that follows
         if old is not None:
             reply = await self._request(
@@ -624,9 +623,13 @@ class Upstream:
             if reply.get("type") != "pong":
                 raise UpstreamError("ping")
 
-    def _replace(self, event: dict[str, Any]) -> None:
+    def _clear_state(self) -> None:
         self.states.clear()
         self.attributes.clear()
+        self.state_revision += 1
+
+    def _replace(self, event: dict[str, Any]) -> None:
+        self._clear_state()
         self._apply(event)
 
     def _apply(self, event: dict[str, Any]) -> None:
@@ -637,6 +640,7 @@ class Upstream:
         entities in the current scope and their allowlisted attribute keys are kept; an
         invalid state drops the cached one, so it reads as missing rather than stale.
         """
+        self.state_revision += 1
         scope = self.subscribed | self.desired
         seen: list[tuple[str, object, str | None, Mapping[str, object]]] = []
         added = event.get("a")

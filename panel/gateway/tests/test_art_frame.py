@@ -1,7 +1,7 @@
 """Published art stills (OP1327): opaque revisions, bounded reads, shared cache.
 
-Synthetic only: invented paths, generated pixels, fake readers and a stand-in for the
-sibling ``panel_gateway.art_reference`` module. The only socket is a loopback server.
+Synthetic only: invented paths, generated pixels, fake readers and an in-process HA.
+Tests that inject unexpected publisher data use a stand-in for the reference module.
 """
 
 from __future__ import annotations
@@ -24,8 +24,10 @@ from panel_gateway.art_frame import ART_LIMITS, ArtFrame, ArtReader, render_art
 from panel_gateway.camera_reader import CameraReadError
 from panel_gateway.connected import load_policy
 from panel_gateway.photo_frame import FrameError
+from panel_gateway.photo_reference import photo_revision
 from panel_gateway.stills import StillLimits
-from tests.test_connected import TEMP, binding
+from tests.harness import Harness, async_test
+from tests.test_connected import TEMP, _item, binding
 
 _PATH = re.compile(r"/local/synthetic-art/[a-z0-9_-]{1,40}\.(?:jpg|png|webp)(?:\?t=[0-9]{1,10})?")
 
@@ -94,6 +96,9 @@ class _Clock:
 class _Upstream:
     def __init__(self) -> None:
         self.available = True
+        self.generation = 1
+        self.state_revision = 0
+        self.desired = frozenset({TEMP})
         self.subscribed = frozenset({TEMP})
         self.states: dict[str, str] = {TEMP: "21", "sensor.synthetic_elsewhere": "on"}
         self.attributes: dict[str, dict[str, object]] = {TEMP: {"unit_of_measurement": "C"}}
@@ -237,7 +242,7 @@ def test_current_read_is_served_once_and_cached_for_every_display(published: _Pu
     assert out[0].startswith(b"\xff\xd8\xff") and len(out[0]) <= 48_000
     assert Image.open(io.BytesIO(out[0])).size == (480, 300)
     # Only Home entities HA has reported on this connection reach the reference policy.
-    assert published.calls and all(states == {TEMP} and attrs == {TEMP} for states, attrs in published.calls)
+    assert published.calls == [({TEMP}, {TEMP})]
 
 
 def test_five_cards_load_at_once_with_bounded_reads_and_one_transform(published: _Published) -> None:
@@ -321,30 +326,38 @@ def test_pending_loads_are_capped(published: _Published) -> None:
 
 def test_wrong_or_unpublished_revision_is_refused_without_fetch(published: _Published) -> None:
     art, _, reader, clock = _art()
-    for revision in ("0" * 24, _rev(_path("never_published")), _rev(A).upper(), _rev(A)[:-1], "../../etc", A, ""):
+    for revision in (_rev(A).upper(), _rev(A)[:-1], "../../etc", A, ""):
+        assert _reason(art, revision) == "not_found"
+    assert published.calls == []
+    for revision in ("0" * 24, _rev(_path("never_published"))):
         assert _reason(art, revision) == "not_found"
     reasons = [_reason(art, "f" * 24) for _ in range(30)]
     assert reasons[-1] == "throttled" and reader.calls == []
     assert _reason(art, _rev(A)) == "ok"  # refusals never delay a valid read
     clock.t += 120
     assert _reason(art, "f" * 24) == "not_found"
+    assert published.calls == [({TEMP}, {TEMP})]
     art.close()
 
 
-@pytest.mark.parametrize("loss", ["revoked", "home", "upstream", "unsubscribed", "state", "closed"])
+@pytest.mark.parametrize("loss", ["revoked", "home", "upstream", "unsubscribed", "undesired", "state", "closed"])
 def test_cached_art_is_dropped_on_revocation_or_loss(published: _Published, loss: str) -> None:
     art, gw, reader, _ = _art()
     assert _reason(art, _rev(A)) == "ok"
     if loss == "revoked":
         published.paths = [_path("poster_b")]
+        gw.upstream.state_revision += 1
     elif loss == "home":
         gw.home_active = False
     elif loss == "upstream":
         gw.upstream.available = False
     elif loss == "unsubscribed":
         gw.upstream.subscribed = frozenset()
+    elif loss == "undesired":
+        gw.upstream.desired = frozenset()
     elif loss == "state":
         gw.upstream.states[TEMP] = "unavailable"
+        gw.upstream.state_revision += 1
     else:
         art.close()
     assert _reason(art, _rev(A)) == "not_found"
@@ -359,6 +372,7 @@ def test_loss_during_the_fetch_is_dropped_and_not_cached(published: _Published, 
     async def lose(_: str) -> None:
         if loss == "revoked":
             published.paths = []
+            gw.upstream.state_revision += 1
         elif loss == "home":
             gw.home_active = False
         else:
@@ -371,17 +385,58 @@ def test_loss_during_the_fetch_is_dropped_and_not_cached(published: _Published, 
 
 
 def test_revocation_while_a_caller_waits_is_not_served(published: _Published) -> None:
-    art, _, _, _ = _art()
+    art, gw, _, _ = _art()
 
     def render(source: bytes, limits: StillLimits) -> bytes:
         data = render_art(source, limits)
         published.paths = []  # revoked while the image was being transformed
+        gw.upstream.state_revision += 1
         return data
 
     art._render = render
     assert _reason(art, _rev(A)) == "not_found"
     assert art._cache == {}
     art.close()
+
+
+@async_test
+async def test_actual_ha_attribute_and_state_changes_revoke_cached_notice_art() -> None:
+    entity = "sensor.synthetic_notices"
+    good = f"/local/dashboard-notify/{'a' * 124}.png?v=7"
+    oversize = f"/local/dashboard-notify/{'b' * 125}.png?v=7"
+    rows = [{"text": "Bring an umbrella", "image_url": good}, {"text": "Bus soon", "image_url": oversize}]
+    revision = photo_revision(good)
+    data = binding()
+    data["views"]["home"].append(_item("notices", entity, "notifications", label="Notifications"))
+    async with Harness({entity: "2 notifications"}, policy=load_policy(data)) as h:
+        h.ha.attributes[entity] = {"notifications": rows, "active_index": 0}
+        await h.client()
+        reader = _Reader(_image("JPEG", 64, 64))
+        art = ArtFrame(h.gateway, reader, clock=h.clock)
+        try:
+            assert h.gateway.project("home")["notices"]["notices"] == [
+                {"text": "Bring an umbrella", "active": True, "art": revision},
+                {"text": "Bus soon", "active": False},
+            ]
+            assert (await art.get(revision)).startswith(b"\xff\xd8\xff")
+            with pytest.raises(FrameError, match="not_found"):
+                await art.get(photo_revision(oversize))
+            h.ha.push_raw_event({"c": {entity: {"-": {"a": ["notifications"]}}}})
+            await h.clock.advance(0)
+            with pytest.raises(FrameError, match="not_found"):
+                await art.get(revision)
+            assert art._cache == {} and reader.calls == [good]
+
+            h.ha.push_raw_event({"c": {entity: {"+": {"a": {"notifications": rows}}}}})
+            await h.clock.advance(0)
+            assert (await art.get(revision)).startswith(b"\xff\xd8\xff")
+            h.ha.set_state(entity, "unavailable")
+            await h.clock.advance(0)
+            with pytest.raises(FrameError, match="not_found"):
+                await art.get(revision)
+            assert art._cache == {} and reader.calls == [good, good]
+        finally:
+            art.close()
 
 
 @pytest.mark.parametrize("data", [b"", b"not an image", b"GIF89a" + b"\x00" * 64, ValueError("boom /local/secret")])

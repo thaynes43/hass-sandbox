@@ -12,8 +12,9 @@ these shapes, and never sends it to a browser:
   ``/local/dashboard-notify/<name>.png`` then an optional ``?v=<mtime>``
 
 Anything else is rejected whole (never trimmed or repaired): another directory, a hidden
-or nested file, an encoded or non-ASCII character, an unknown query. The notification
-placeholder (``no_notifications_*``) is not a row and is rejected too. Browsers see only
+or nested file, a path segment over 128 characters, an encoded or non-ASCII character,
+or an unknown query. Placeholder names beginning with ``no_notifications_`` are also
+rejected. Browsers see only
 ``art``, :func:`panel_gateway.photo_reference.photo_revision` of the path: 24 lowercase
 hex characters, keyed per process, which reveal no path, ID or file time.
 
@@ -36,6 +37,7 @@ IMAGE_URL_KEY: Final = "image_url"
 IMAGE_VERSION_KEY: Final = "image_version"
 HOME_VIEW: Final = "home"
 ROW_LISTS: Final = ("movieRows", "countdowns", "notices")
+MAX_PATH_SEGMENT: Final = 128  # includes the extension, excludes the query
 
 _MAX_PATH = 255
 _NUMBER = r"(?:0|[1-9][0-9]{0,11})"
@@ -44,7 +46,8 @@ _POSTER = re.compile(rf"/local/media-dashboard/posters/(?:tmdb|plex)-{_NUMBER}\.
 _COUNTDOWN_FILE = re.compile(rf"/local/countdown/images/{_UUID4}\.png", re.ASCII)
 _COUNTDOWN = re.compile(rf"/local/countdown/images/{_UUID4}\.png(?:\?v=[1-9][0-9]{{0,11}})?", re.ASCII)
 _NOTICE = re.compile(
-    r"/local/dashboard-notify/(?!no_notifications_)[a-z0-9]+(?:[_-][a-z0-9]+){0,15}\.png"
+    rf"/local/dashboard-notify/(?=[a-z0-9_-]{{1,{MAX_PATH_SEGMENT - len('.png')}}}\.png)"
+    r"(?!no_notifications_)[a-z0-9]+(?:[_-][a-z0-9]+){0,15}\.png"
     rf"(?:\?v={_NUMBER})?",
     re.ASCII,
 )
