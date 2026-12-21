@@ -193,11 +193,13 @@
 /* Lunch shows four whole lines. The window is a size container and every line
  * inside it is a quarter of its height: the date, a school, then menu text. The
  * top and the end of the menu both rest on a line, so nothing is cut or faded. */
-.home .group .lunch-scroll { container-type: size; gap: 0; }
-.home .group .lunch-day,
-.home .group .lunch-school,
-.home .group .lunch-menu { line-height: 25cqh; }
-.home .group .lunch-day { min-height: 25cqh; gap: 8px; }
+@supports (line-height: 25cqh) and (container-type: size) {
+  .home .group .lunch-scroll { container-type: size; gap: 0; --snap-step: menu; }
+  .home .group .lunch-day,
+  .home .group .lunch-school,
+  .home .group .lunch-menu { line-height: 25cqh; }
+  .home .group .lunch-day { min-height: 25cqh; gap: 8px; }
+}
 .home .group .lunch-school { margin-top: 0; font-weight: 500; color: var(--primary); }
 .home .group .lunch-stale { padding: 0 7px; line-height: 1.15; }
 .home .group > .vb { width: 100%; }
@@ -336,9 +338,9 @@
 }
 @supports (height: round(down, 100cqh, 32px)) {
   .room .banks {
-    --room-line: 32px;
+    --snap-step: 32px;
     flex: none;
-    height: round(down, 100cqh, var(--room-line));
+    height: round(down, 100cqh, var(--snap-step));
   }
   .room .banks > .stack {
     margin-block: 8px;
@@ -349,7 +351,7 @@
     padding-block: 16px;
   }
   .room .bank .unit + .unit { padding-top: 15px; } /* plus the 1px divider */
-  .room .bank :is(.unit, .title, .val, small) { line-height: var(--room-line); }
+  .room .bank :is(.unit, .title, .val, small) { line-height: var(--snap-step); }
   .room .bank .bankhead > :is(.badge, svg) {
     align-self: center;
     margin-block: -4px; /* keep the 40px badge from stretching a 32px line */

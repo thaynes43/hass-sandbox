@@ -627,6 +627,31 @@ async function checkDoorTime({ page, id, send }) {
 
 // Check actual glyph boxes at the room boundary, including wrapped titles,
 // secondary lines and values. Element overflow alone misses a half-visible row.
+// An engine without the CSS grid and an unusually sized final card must
+// both keep their native positions. Dispatch the event for deterministic checks.
+async function checkNativeStops(port, room) {
+  const [requested, actual] = await port.evaluate((el, room) => {
+    if (room) {
+      for (const stack of el.children) stack.style.marginBottom = '16px'
+    } else {
+      el.style.setProperty('--snap-step', 'initial')
+    }
+    el.scrollTop = room ? el.scrollHeight : 41
+    const requested = el.scrollTop
+    el.dispatchEvent(new Event('scrollend'))
+    const actual = el.scrollTop
+    if (room) {
+      for (const stack of el.children) stack.style.removeProperty('margin-bottom')
+    } else {
+      el.style.removeProperty('--snap-step')
+    }
+    el.scrollTop = 0
+    return [requested, actual]
+  }, room)
+  assert.ok(requested > 0)
+  assert.equal(actual, requested, room ? 'off-grid last row remains reachable' : 'native lunch scroll')
+}
+
 // Stop between two lines as a short swipe can. Measure the glyphs after the
 // native scroll ends. An aligned start and a reachable last row are not enough.
 async function checkRestingLines(port, width, label, end = false) {
@@ -670,6 +695,7 @@ async function checkRoomLines({ page, id }) {
   const last = id('entry-window_15')
   await last.waitFor()
   await page.evaluate(() => document.fonts.ready)
+  await checkNativeStops(port, true)
   for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
     const metrics = await port.evaluate(el => {
@@ -1266,6 +1292,7 @@ async function checkWeek(display) {
   const lastItem = shown.at(-1)
   assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
 
+  await checkNativeStops(menu, false)
   // A long menu should start with whole lines, including when a stale badge
   // takes room. The first school must show some food before the first swipe.
   for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {

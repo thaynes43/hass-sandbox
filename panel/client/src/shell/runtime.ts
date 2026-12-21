@@ -262,9 +262,10 @@ export function startRuntime(): void {
   // Let the browser finish the gesture, then settle the four-line lunch menu
   // or the room grid on a whole line. Other scrollports keep native behavior.
   document.addEventListener('scrollend', ({ target }) => {
-    if (!(target instanceof Element) || !target.matches('.lunch-scroll, .banks')) return
+    if (!(target instanceof Element) || target.scrollTop + target.clientHeight >= target.scrollHeight - 1) return
     const style = getComputedStyle(target)
-    const line = target.matches('.lunch-scroll') ? parseFloat(style.height) / 4 : parseFloat(style.getPropertyValue('--room-line'))
+    const step = style.getPropertyValue('--snap-step')
+    const line = step === 'menu' ? parseFloat(style.height) / 4 : parseFloat(step)
     if (line) target.scrollTop = Math.round(target.scrollTop / line) * line
   }, true)
 
