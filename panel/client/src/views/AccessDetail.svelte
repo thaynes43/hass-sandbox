@@ -11,7 +11,8 @@
   const access = $derived(accessView(entries, now))
 
   function symbol({ entry, status }: AccessTile): string {
-    if (status === 'unavailable' || status === 'unknown') return 'access-' + status
+    if (status === 'unavailable') return 'access-unavailable'
+    if (status === 'unknown') return 'access-unknown'
     if (status === 'jammed') return 'alert'
     if (status === 'moving') {
       if (entry.kind === 'lock') return 'lock-moving'
@@ -71,8 +72,7 @@
 </div>
 
 <style>
-  .access-sheets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
-  .access-sheets { align-items: stretch; }
+  .access-sheets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items: stretch; }
   .access-sheets.single { grid-template-columns: 1fr; }
   .access-sheets:has(> article:nth-last-child(2)):not(:has(> article:nth-last-child(3))) {
     grid-template-columns: repeat(2, minmax(0, 1fr));

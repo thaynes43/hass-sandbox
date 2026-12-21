@@ -89,5 +89,5 @@ test('access readings use distinct sprite geometry while reusing established clo
     assert.ok(rules.some((rule) => !rule.set && rule.name === name), `${name} has declared geometry`)
   }
   assert.equal(new Set(names.map((name) => drawn(name))).size, names.length, 'every access reading has a distinct shape')
-  assert.match(access, /tile\.entry\.state === 'opening' \? 'garage-opening' : 'garage-closing'/)
+  assert.match(access, /entry\.state === 'opening' \? 'garage-opening' : 'garage-closing'/)
 })

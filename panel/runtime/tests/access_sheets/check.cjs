@@ -52,6 +52,7 @@ function harness(page) {
   const idle = async () => assert.deepEqual(await drain(), [], 'no unsolicited or repeated command')
   const phase = status => page.locator(`[data-testid="${kind}-status"][data-status="${status}"]`).waitFor()
   const value = () => page.getByTestId('detail-' + kind).locator('.big').innerText()
+  const icon = () => page.getByTestId('detail-' + kind).locator('svg path').getAttribute('data-icon')
   const allow = ids => page.evaluate(ids => window.driver.allow(ids), ids)
   const advance = async ms => {
     // Keep session liveness separate from the confirmation window under test.
@@ -63,7 +64,7 @@ function harness(page) {
     }
   }
   return {
-    state, drain, receive, idle, phase, value, allow, advance,
+    state, drain, receive, idle, phase, value, allow, advance, icon,
     async start(next, capabilities = [next + '.set'], available = true) {
       kind = next
       seq = 0
@@ -145,6 +146,7 @@ async function confirmation(page, rig, kind) {
   await rig.start(kind)
   await rig.phase('ready')
   assert.equal(await rig.value(), rule.value)
+  assert.equal(await rig.icon(), kind === 'lock' ? 'locks' : 'garage')
   await compact(page)
   await rig.disabled(['confirm', 'cancel'])
   await page.getByTestId(kind + '-intent').tap()
@@ -177,9 +179,11 @@ async function confirmation(page, rig, kind) {
   assert.equal(await rig.value(), rule.value, 'gateway receipt alone does not alter the reading')
   await rig.diff(rule.via)
   await rig.phase('pending')
+  assert.equal(await rig.icon(), kind === 'lock' ? 'lock-moving' : 'garage-opening')
   await rig.diff(rule.to)
   await rig.phase('confirmed')
   assert.equal(await rig.value(), rule.next)
+  assert.equal(await rig.icon(), kind + '-open')
   await rig.idle()
   await rig.arm()
   const reverse = await rig.confirm(rule.reverse)
