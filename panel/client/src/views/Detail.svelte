@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount, tick } from 'svelte'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
@@ -19,6 +20,13 @@
   import WeatherDetail from './WeatherDetail.svelte'
   import SchoolDetail from './SchoolDetail.svelte'
 
+  // The opener remains mounted behind the sheet, even in a scrolled room.
+  const opener = document.activeElement as HTMLElement
+  onMount(() => {
+    document.getElementById('detail-back')?.focus()
+    return () => void tick().then(() => opener?.focus({ preventScroll: true }))
+  })
+
   // The sheet reads the live view, so it keeps up with diffs while it is open.
   const entries = $derived.by(() => {
     const target = $detail
@@ -37,8 +45,8 @@
 
 <div class="detail" data-testid="detail">
   <div class="line">
-    <button type="button" class="chip" data-testid="back" onclick={() => detail.set(null)}>
-      <Icon name="back" />Back
+    <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
+      <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
     </button>
     <h1 class="grow ell">{$detail?.title}</h1>
     {#if alternate && $view.byGroup[alternate.group]?.length}

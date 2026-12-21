@@ -239,15 +239,50 @@
 }
 .home .place[data-keep='schedule'] .group { justify-content: center; }
 .home .place[data-keep='schedule'] .group .reading { min-height: 1.25em; gap: 0.3em; }
-.room, .home > .detail {
-  margin-inline: 2vw;
+
+/* The shade catches taps to the screen edges, including the frame padding.
+ * Keep the header and room switcher usable above it. A nested sheet leaves
+ * the room beneath the shade, with its scroll position intact. */
+main {
+  position: relative;
+  --inset: clamp(48px, 21vw - 180px, 11.5vw);
+}
+.frame > header, .rail { z-index: 2; }
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  background: #0009;
+}
+.scrim:active:enabled { transform: none; }
+.room, .home > .detail, .room > .detail {
+  position: absolute;
+  inset: 48px var(--inset);
+  height: auto;
+  z-index: 2;
   background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
   border-radius: calc(var(--card) + 8px);
   padding: var(--gap) 1.2vw;
   border: 1px solid var(--line);
 }
-.room .roomhead { min-height: var(--tap); height: auto; }
-.room .glance { max-height: none; overflow: visible; font-size: clamp(16px, 1.1vw, 21px); }
+.room:has(> .detail) { z-index: auto; }
+.room > .detail { inset: 48px 6vw; }
+.roomhead, .detail:not(.theme) > .line, .close { --tap: 54px; }
+.roomhead, .detail:not(.theme) > .line {
+  gap: var(--gap);
+  padding-right: calc(var(--tap) + var(--gap));
+}
+main > .close {
+  position: absolute;
+  top: calc(49px + var(--gap));
+  right: calc(var(--inset) + 1.2vw + 1px);
+  height: var(--tap);
+  font: var(--value);
+  z-index: 3;
+}
+main:has(.room > .detail) > .close { translate: calc(-6vw - 1px) 49px; }
+.room .roomhead { min-height: 54px; height: auto; }
+.room .glance { max-width: min(62%, 100% - 480px); max-height: none; overflow: visible; font-size: clamp(16px, 1.1vw, 21px); }
 .room .roomhead h1, .detail h1 { font-size: clamp(23px, 1.8vw, 34px); line-height: 1.1; }
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 .home > .detail, .room > .detail { min-height: 0; }
