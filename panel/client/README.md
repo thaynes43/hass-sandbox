@@ -21,6 +21,12 @@ Routes are hash routes, so any static host can serve the build: `#/` Home,
 `#/rooms/<slug>` for each of the twelve rooms, and `#/diagnostics`. Anything
 else lands on Home.
 
+Diagnostics shows the current viewport in CSS pixels. Tap **Full screen**
+there and return to Home to test the dashboard without browser controls.
+To leave, use the browser's exit gesture or **Exit full screen** in
+Diagnostics. The browser may block or disable full screen. The panel only
+requests it on a tap and never stores or transmits the viewport.
+
 ## Views and the view model
 
 The gateway view IDs are exactly `home` and `rooms/<slug>`, with the slugs

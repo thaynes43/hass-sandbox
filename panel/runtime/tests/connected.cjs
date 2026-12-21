@@ -408,7 +408,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
 // can return 200 even when the gateway refuses the third WebSocket.
-async function checkSharedAddress({ ctx, origin, page, id }) {
+async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
     for (let i = 0; i < 2; i++) {
@@ -420,15 +420,67 @@ async function checkSharedAddress({ ctx, origin, page, id }) {
       await home.or(failure).first().waitFor({ timeout: 8000 })
       assert.ok(await home.isVisible(), 'tab ' + (i + 2) + ' loaded the shell but could not get a Home reading')
     }
-    await tabs[1].getByTestId('nav-kitchen-dining').tap()
-    await tabs[1].getByTestId('group-lights-detail').waitFor({ timeout: 8000 })
-    assert.ok(await id('group-weather').isVisible())
-    assert.ok(await tabs[0].getByTestId('group-weather').isVisible())
+    // A visible card alone could contain an offline placeholder. Require a
+    // fresh update in every tab, then restore the fixture before outage tests.
+    for (const temp of [42, 20]) {
+      await send('delta ' + temp)
+      for (const tab of [page, ...tabs]) {
+        await tab.getByTestId('group-weather').getByText(temp + '°C', { exact: true }).waitFor({ timeout: 8000 })
+        assert.equal(await tab.getByTestId('stale-banner').isVisible(), false)
+      }
+    }
     assert.deepEqual(await ctx.cookies(), [])
   } finally {
     for (const tab of tabs) await tab.close()
     await page.bringToFront()
   }
+}
+
+async function checkFullscreen({ page, home, id, sockets }) {
+  const before = sockets.length
+  const diag = id('nav-diagnostics')
+  const toggle = id('fullscreen-toggle')
+  const reading = (text) => id('panel-diagnostics').getByText(text, { exact: true }).waitFor()
+  const back = async () => { await id('nav-home').tap(); await home() }
+  const isFull = () => page.evaluate(() => document.fullscreenElement === document.documentElement)
+  await diag.tap()
+  await reading('1920 × 1080')
+  assert.equal(await isFull(), false)
+  await page.setViewportSize({ width: 1864, height: 1080 })
+  await reading('1864 × 1080')
+  await toggle.tap()
+  await reading('Exit full screen')
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await reading('1920 × 1080')
+  await back()
+  assert.equal(await isFull(), true)
+  assert.equal(await id('rail').getByRole('link').count(), 12)
+  await diag.tap()
+  await reading('Exit full screen')
+  await toggle.tap()
+  await reading('Off')
+  assert.equal(await isFull(), false)
+  await toggle.tap()
+  await reading('Exit full screen')
+  await page.evaluate(() => document.exitFullscreen())
+  await reading('Off')
+  await page.evaluate(() => {
+    document.documentElement.requestFullscreen = () => Promise.reject(new TypeError('denied'))
+  })
+  await toggle.tap()
+  await reading('Blocked by this browser')
+  assert.equal(await isFull(), false)
+  await back()
+  await page.evaluate(() => {
+    delete document.documentElement.requestFullscreen
+    Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true })
+  })
+  await diag.tap()
+  await reading('Not available')
+  assert.equal(await toggle.isDisabled(), true)
+  await page.evaluate(() => { delete document.fullscreenEnabled })
+  await back()
+  assert.equal(sockets.length, before)
 }
 
 async function checkLan(display) {
@@ -487,6 +539,7 @@ async function checkLan(display) {
 
   await checkSharedAddress(display)
   await checkDismissal(display)
+  await checkFullscreen(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
   const oldReading = weather.getByText('20°C', { exact: true })

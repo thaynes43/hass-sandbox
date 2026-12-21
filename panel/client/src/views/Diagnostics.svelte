@@ -26,13 +26,16 @@
 
   // Full screen starts only from a tap on the button below, never on its own.
   // The viewport is measured here in CSS px and is never stored or sent.
-  const supported = document.fullscreenEnabled === true
+  const supported =
+    document.fullscreenEnabled === true &&
+    typeof document.documentElement.requestFullscreen === 'function' &&
+    typeof document.exitFullscreen === 'function'
   let viewport = $state('')
   let full = $state(false)
   let blocked = $state(false)
   const measure = () => {
     viewport = `${window.innerWidth} × ${window.innerHeight}`
-    full = document.fullscreenElement !== null
+    full = Boolean(document.fullscreenElement)
   }
   measure()
   const toggleFull = async () => {
@@ -47,7 +50,7 @@
   // Sanitized state only: no addresses, entity IDs or identifiers are shown or kept.
   const rows = $derived([
     ['Viewport, CSS px', viewport],
-    ['Full screen', supported ? (full ? 'On' : blocked ? 'Blocked by this browser' : 'Off') : 'Not available'],
+    ['Full screen', supported ? (blocked ? 'Blocked by this browser' : full ? 'On' : 'Off') : 'Not available'],
     ['Data source', 'Gateway, same origin'],
     ['Connection', $live.phase],
     ['Signed in', $live.denied ? 'No' : 'Yes'],
