@@ -18,7 +18,12 @@
 !panel/gateway/panel_gateway/art_reference.py
 !panel/gateway/panel_gateway/board_frame.py
 !panel/gateway/panel_gateway/calendar_feed.py
+!panel/gateway/panel_gateway/camera_http.py
 !panel/gateway/panel_gateway/camera_reader.py
+!panel/gateway/panel_gateway/camera_stills.py
+!panel/gateway/panel_gateway/camera_video.py
+!panel/gateway/panel_gateway/camera_video_http.py
+!panel/gateway/panel_gateway/camera_views.py
 !panel/gateway/panel_gateway/clock.py
 !panel/gateway/panel_gateway/config.py
 !panel/gateway/panel_gateway/connected.py
@@ -33,6 +38,7 @@
 !panel/gateway/panel_gateway/lunch_week.py
 !panel/gateway/panel_gateway/policy.py
 !panel/gateway/panel_gateway/protocol.py
+!panel/gateway/panel_gateway/room_facts.py
 !panel/gateway/panel_gateway/schedule_glance.py
 !panel/gateway/panel_gateway/schedule_week.py
 !panel/gateway/panel_gateway/stills.py
