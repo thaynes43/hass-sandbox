@@ -24,6 +24,7 @@ from panel_gateway.config import (
     ConfigError,
     DisplayIdentity,
     GatewayConfig,
+    Limits,
     env_token,
     token_digest,
 )
@@ -39,6 +40,9 @@ _HTTPS_ORIGIN = re.compile(r"https://[a-z0-9][a-z0-9.-]*(?::[1-9][0-9]{0,4})?")
 _ASSET = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*-[A-Za-z0-9_-]{8}\.(?:js|css|woff2?|png|jpe?g|webp|avif|svg)")
 _TOKEN_FORM = re.compile(rb"token=([A-Za-z0-9_-]{43})")
 _TOKEN_FORM_BYTES = len(b"token=") + 43
+# A read-only LAN address can be one laptop running several browsers (Chrome and
+# Safari, each with tabs). Token displays keep the gateway default; the global cap stays.
+_LAN_SESSIONS_PER_ADDRESS = 6
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _IMMUTABLE = {**_NO_STORE, "Cache-Control": "public, max-age=31536000, immutable"}
 _FRAME_STATUS = {"not_found": 404, "unavailable": 503, "throttled": 429}
@@ -189,6 +193,7 @@ def _configured_gateway(dist: Path) -> Gateway:
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
+        limits=Limits(max_sessions_per_display=_LAN_SESSIONS_PER_ADDRESS) if mode == "lan" else Limits(),
     )
     transport = WebSocketsTransport(
         max_size=config.limits.max_upstream_message_bytes,
