@@ -1,0 +1,103 @@
+[data-palette='glass'] {
+  --canvas: light-dark(#ecf5ff, #03070f);
+  --surface: light-dark(#f9fcff, #17202f);
+  --high: light-dark(#dce9f7, #29374c);
+  --ink: light-dark(#102236, #f4f7ff);
+  --muted: light-dark(#344660, #d1ddee);
+  --line: light-dark(#acbfd5, #546478);
+  --primary: light-dark(#005578, #ace2ff);
+  --on-primary: light-dark(#ffffff, #03243b);
+  --selected: light-dark(#b9e7fe, #204f73);
+  --on-selected: light-dark(#003b5b, #eefaff);
+  --attention: light-dark(#ffe3ae, #67441c);
+  --on-attention: light-dark(#512d04, #ffe7c1);
+  --error: light-dark(#ffd5dc, #732b41);
+  --on-error: light-dark(#7c0c2c, #ffe4ed);
+  --card: 18px;
+  --control: 14px;
+}
+
+/* The light crosses the gaps between panes. Repeat it in the picker. */
+[data-palette='glass'] .frame,
+[data-palette='glass'].swatch {
+  background:
+    radial-gradient(36% 48% at 46% 49%, light-dark(#f9eeff, #494758), transparent),
+    radial-gradient(44% 38% at 57% 100%, light-dark(#a7cdec, #38516a), transparent),
+    radial-gradient(36% 53% at 28% 20%, light-dark(#9cd4ff, #123e68), transparent),
+    radial-gradient(38% 44% at 29% 75%, light-dark(#edc4fa, #3f1c40), transparent),
+    radial-gradient(34% 60% at 72% 4%, light-dark(#ffdacb, #443339), transparent),
+    var(--canvas);
+}
+
+[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
+[data-palette='glass'].swatch .mini:not(.raised),
+[data-palette='glass'] .rail a:not([aria-current], :active, :hover) {
+  background:
+    linear-gradient(100deg, transparent, #fff5 9%, transparent 45%) top / 100% 1px no-repeat,
+    linear-gradient(150deg, #fff2, transparent 32%, #ffffff09 96%, #fff1),
+    var(--wash, light-dark(#ffffff8c, #080d191c));
+  border: 1px solid light-dark(#ffffffa6, #ffffff29);
+  border-top-color: light-dark(#fff, #ffffff52);
+  border-radius: var(--card);
+}
+
+[data-palette='glass'] header {
+  margin: -0.65vh -1.05vw 0;
+  padding: 0.65vh 1.05vw 0;
+  background: light-dark(#fff4, #b6cdf418);
+}
+
+[data-palette='glass'] .rail {
+  gap: 0.45vw;
+  margin: -0.6vh;
+  padding: 0.6vh;
+  background: light-dark(#fff5, #9ebdea12);
+  border-radius: 24px;
+}
+
+[data-palette='glass'] .rail a {
+  --wash: color-mix(in srgb, var(--tint) 15%, light-dark(#fff8, #0307105c));
+  font-weight: 400;
+}
+
+[data-palette='glass'] .home .place:is([data-fit='compact'], [data-fit='half']) {
+  --card: 32px;
+}
+
+[data-palette='glass'] .clock,
+[data-palette='glass'] .home .group.hero .lead .big {
+  font-weight: 400;
+}
+
+[data-palette='glass'] .home .group .title {
+  font-size: 1em;
+}
+
+[data-palette='glass'] .home .place:not([data-fit='half']) :is(
+  [data-slot='home.lunch'], [data-slot='home.photos'], [data-slot='home.movies']
+) .title {
+  font-size: max(14px, 0.8em);
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+  letter-spacing: 0.13em;
+}
+
+[data-palette='glass'] .home .group .badge {
+  border-radius: 36%;
+  background: linear-gradient(#fff1, transparent), color-mix(in srgb, currentColor 12%, transparent);
+}
+
+[data-palette='glass'] .home .group .cal-row {
+  border-color: var(--primary);
+  background: light-dark(#b1e1f977, #007c9c47);
+}
+
+[data-palette='glass'] .home .group:has(.vb):not([data-arr]) {
+  background: #171717;
+  border: 1px solid var(--line);
+}
+
+/* Keep scrolling type out of the sticky date. */
+[data-palette='glass'] .lunch-scroll { background: none; }
+[data-palette='glass'] .lunch-day { background: var(--high); }
