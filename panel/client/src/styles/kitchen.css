@@ -239,6 +239,11 @@
   gap: 0.5em;
 }
 .home .place[data-fit='compact'] .counts { justify-content: flex-end; }
+.home .place[data-fit='compact'] .group:has(.doors) {
+  padding-inline: 0.5vw;
+  gap: 0.2em;
+  align-items: safe center;
+}
 .doors {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.6em), 1fr));
@@ -250,7 +255,8 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
-.doors > span > span { display: block; border-radius: var(--pill); font-weight: 500; }
+.doors > span { display: flex; flex-direction: column; justify-content: end; }
+.doors > span > span { border-radius: var(--pill); font-weight: 500; }
 .doors .quiet { color: var(--muted); }
 .home .place[data-fit='compact'] .group:has(.doors):not([data-arr]) .title {
   position: absolute;

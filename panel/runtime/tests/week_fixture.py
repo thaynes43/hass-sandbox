@@ -85,10 +85,10 @@ def install_week(views, records):
                 "garage", "locks", "climate", "movies", "music", "photos"}
     home[:] = [item for item in home if item["group"] not in replaced]
 
-    def add(key, entity, group, state, attrs, fields=()):
+    def add(key, entity, group, state, attrs, fields=(), *, label=None):
         records[entity] = {"s": state, "a": attrs}
         home.append({
-            "entity": entity, "id": key, "label": key.title(), "group": group, "attributes": list(fields),
+            "entity": entity, "id": key, "label": label or key.title(), "group": group, "attributes": list(fields),
         })
 
     add("outside", "weather.test_outside", "weather", "cloudy", {"temperature": 53}, ("temperature",))
@@ -129,10 +129,11 @@ def install_week(views, records):
         "next_fetch": "2026-11-05T17:15:20+00:00", "last_fetch_filter": "NeverShowFetchedAlbum",
     })
     add("bulletin", "sensor.test_notices", "notifications", "3", notice_attributes())
-    add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",))
+    add("left", "cover.test_left", "garage", "opening", {"current_position": 42}, ("current_position",),
+        label="Main Workshop Garage Door")
     records["cover.test_left"]["lc"] = 1735835400.25
-    add("right", "cover.test_right", "garage", "closed", {})
-    add("ambiguous", "cover.test_other", "garage", "Closed", {})
+    add("right", "cover.test_right", "garage", "closed", {}, label="Passenger Side Garage Door")
+    add("ambiguous", "cover.test_other", "garage", "Closed", {}, label="Side Entrance Garage Door")
     for n, state in enumerate(("locked", "unlocked", "jammed", "unavailable", "unknown"), 1):
         add(f"lock_{n}", f"lock.test_lock_{n}", "locks", state, {})
     # The auto range comes first so the compact Home card lists it above the single-target zone.
