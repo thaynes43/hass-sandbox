@@ -2,7 +2,7 @@
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
-import { PanelSession } from '../core/session.ts'
+import { ReadOnlyPanelSession } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
@@ -63,7 +63,7 @@ export const lastReport = writable<Metrics>({})
 
 export const telemetry = new TelemetryCollector()
 
-export const session = new PanelSession({
+export const session = new ReadOnlyPanelSession({
   connect: createWsConnect(),
   initialViewId: route.get().viewId ?? undefined,
   onReconnect: (ms) => telemetry.recordReconnect(ms),
@@ -74,7 +74,6 @@ export const view = writable<ViewData>(EMPTY_VIEW)
 /** The local clock. Use the fastest visible cadence for timers, movie categories and minute readings. */
 export const now = writable(Date.now())
 
-let pendingCount = 0
 let seenModel: unknown = null
 let seenViewId: string | null = null
 let everySecond = false
@@ -97,7 +96,6 @@ function tick(): void {
 }
 
 session.state.subscribe((state) => {
-  pendingCount = state.pendingActions.length
   if (state.model === seenModel && state.viewId === seenViewId) return
   seenModel = state.model
   seenViewId = state.viewId
@@ -122,7 +120,7 @@ export const version = new VersionWatcher({
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
-  isBusy: () => pendingCount > 0,
+  isBusy: () => false,
 })
 
 export function noteFault(): void {

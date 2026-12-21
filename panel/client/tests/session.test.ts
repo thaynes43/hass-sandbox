@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { PanelSession } from '../src/core/session.ts'
+import { PanelSession, ReadOnlyPanelSession } from '../src/core/session.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
@@ -30,6 +30,38 @@ function live() {
 
 const lampOn = { lamp: { on: true } }
 const lampOff = { lamp: { on: false } }
+
+test('the read-only session receives views, echoes heartbeats and drops unsolicited command results', () => {
+  const net = new MockNet()
+  let next = 0
+  const session = new ReadOnlyPanelSession({ connect: net.connect, newRequestId: () => `r${++next}` })
+  const state = () => read(session.state)
+  session.start()
+  net.last.open()
+  net.last.push(snapshot('r1', 'home', 1))
+  assert.equal(state().phase, 'live')
+  assert.deepEqual(state().model, lampOff)
+  assert.equal('command' in session, false)
+  assert.equal('pendingActions' in state(), false)
+
+  const heartbeat = { type: 'heartbeat', id: 'h1', available: true }
+  net.last.push(heartbeat)
+  assert.equal(session.sendTelemetry({ tapCount: 1, tapP95Ms: 12 }), true)
+  net.last.push({ type: 'result', requestId: 'r2', status: 'confirmed' })
+  assert.equal(state().stats.dropped, 1)
+  assert.deepEqual(net.last.sent, [
+    { type: 'hello', version: 1, viewId: 'home', requestId: 'r1' },
+    heartbeat,
+    { type: 'telemetry', metrics: { tapMs: 12 } },
+  ])
+
+  net.last.handlers.onClose(4403)
+  assert.equal(state().denied, true)
+  assert.equal(state().stale, true)
+  assert.equal(state().model, null)
+  assert.equal(state().viewId, null)
+  session.stop()
+})
 
 test('hello offers protocol 1 and the home view, and controls wait for its snapshot', () => {
   const { net, state } = boot()

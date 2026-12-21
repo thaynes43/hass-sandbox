@@ -3,6 +3,7 @@ import {
   PROTOCOL_VERSION,
   parseServerMessage,
   type ClientMessage,
+  type CommandMessage,
   type DiffMessage,
   type HeartbeatMessage,
   type Model,
@@ -78,7 +79,7 @@ export interface SessionStats {
   dropped: number
 }
 
-export interface SessionState {
+export interface ReadOnlySessionState {
   phase: Phase
   /** The view the shell asked for last. */
   requestedViewId: string
@@ -88,11 +89,6 @@ export interface SessionState {
   seq: number
   /** Last authoritative model. Kept while stale so the display is not blanked, and dropped on a refusal. */
   model: Model | null
-  /**
-   * The model with optimistic values of commands still in flight laid over it.
-   * Once a command ends, however it ends, this is the model again.
-   */
-  display: Model | null
   /** Upstream availability as last reported by the gateway. */
   available: boolean
   /** Liveness to the gateway is lost, so the model may be out of date. */
@@ -102,10 +98,18 @@ export interface SessionState {
    * has been accepted since. Retries continue, so it clears by itself.
    */
   denied: boolean
+  stats: SessionStats
+}
+
+export interface SessionState extends ReadOnlySessionState {
+  /**
+   * The model with optimistic values of commands still in flight laid over it.
+   * Once a command ends, however it ends, this is the model again.
+   */
+  display: Model | null
   controlsEnabled: boolean
   pendingActions: readonly string[]
   feedback: Feedback | null
-  stats: SessionStats
 }
 
 export interface SessionOptions {
@@ -128,6 +132,8 @@ interface PendingCommand {
 }
 
 type Timer = ReturnType<typeof setTimeout> | null
+type CommandSender = (message: CommandMessage) => void
+type SessionUnavailable = 'disconnected' | 'unavailable'
 
 function randomRequestId(): string {
   // getRandomValues also works on plain-HTTP LAN origins, unlike randomUUID.
@@ -137,16 +143,16 @@ function randomRequestId(): string {
 
 /**
  * Owns the display's single gateway connection: the snapshot and epoch rules,
- * guarded reconnect, liveness and the command pending state. It has no DOM or
- * framework dependency so the same code runs in the browser and in tests.
+ * guarded reconnect and liveness. It has no DOM or framework dependency so
+ * the same code runs in the browser and in tests.
  */
-export class PanelSession {
-  readonly state: Readable<SessionState>
+abstract class GatewaySession<State extends ReadOnlySessionState> {
+  readonly state: Readable<State>
 
   private readonly store
-  private readonly connect: Connect
-  private readonly timings: Timings
-  private readonly newRequestId: () => string
+  readonly #connect: Connect
+  protected readonly timings: Timings
+  protected readonly newRequestId: () => string
   private readonly random: () => number
   private readonly now: () => number
   private readonly onReconnect: (durationMs: number) => void
@@ -156,7 +162,7 @@ export class PanelSession {
   private generation = 0
   /** True from the start of an attempt until that connection is dropped. */
   private attempting = false
-  private socket: Socket | null = null
+  #socket: Socket | null = null
   private open = false
 
   private requestedViewId: string
@@ -173,33 +179,33 @@ export class PanelSession {
    * Controls stay disabled until a newer snapshot replaces the model: a
    * heartbeat saying upstream is back does not make the old epoch usable.
    */
-  private recovering = false
+  protected recovering = false
   /** Highest epoch accepted on the current connection. */
   private epochFloor = 0
   private viewId: string | null = null
-  private epoch: number | null = null
+  protected epoch: number | null = null
   private seq = 0
   private model: Model | null = null
-  private available = false
-  private stale = false
+  protected available = false
+  protected stale = false
   private denied = false
   private lastInboundAt = 0
   private downSince: number | null
   private failedAttempts = 0
 
-  private readonly pending = new Map<string, PendingCommand>()
-  private feedback: Feedback | null = null
-  private feedbackId = 0
   private readonly stats: SessionStats = { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 }
 
   private retryTimer: Timer = null
   private syncTimer: Timer = null
   private recoveryTimer: Timer = null
   private livenessTimer: Timer = null
-  private feedbackTimer: Timer = null
 
-  constructor(options: SessionOptions) {
-    this.connect = options.connect
+  protected constructor(
+    options: SessionOptions,
+    initialState: (state: ReadOnlySessionState) => State,
+    attachCommandSender?: (send: CommandSender) => void,
+  ) {
+    this.#connect = options.connect
     this.timings = { ...DEFAULT_TIMINGS, ...options.timings }
     this.newRequestId = options.newRequestId ?? randomRequestId
     this.random = options.random ?? Math.random
@@ -207,8 +213,9 @@ export class PanelSession {
     this.onReconnect = options.onReconnect ?? (() => {})
     this.requestedViewId = options.initialViewId ?? HELLO_VIEW_ID
     this.downSince = null
-    this.store = writable(this.snapshotState())
+    this.store = writable(initialState(this.connectionState()))
     this.state = this.store
+    attachCommandSender?.((message) => this.#send(message))
   }
 
   start(): void {
@@ -220,7 +227,6 @@ export class PanelSession {
   stop(): void {
     this.started = false
     this.retryTimer = cancel(this.retryTimer)
-    this.feedbackTimer = cancel(this.feedbackTimer)
     this.dropConnection()
     this.retryTimer = cancel(this.retryTimer)
   }
@@ -248,25 +254,6 @@ export class PanelSession {
   }
 
   /**
-   * Submits a typed intent. `overlay` holds the top-level model keys to show
-   * optimistically while the command is in flight. Returns the request ID, or
-   * null when controls are disabled or the action is already pending. A refused
-   * command is not queued and nothing is ever replayed.
-   */
-  command(actionId: string, args: Model, overlay: Model = {}): string | null {
-    if (!this.controlsEnabled() || this.epoch === null) return null
-    for (const entry of this.pending.values()) {
-      if (entry.actionId === actionId) return null
-    }
-    const requestId = this.newRequestId()
-    const timer = setTimeout(() => this.onCommandDeadline(requestId), this.timings.commandTimeoutMs)
-    this.pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
-    this.send({ type: 'command', requestId, epoch: this.epoch, actionId, args })
-    this.publish()
-    return requestId
-  }
-
-  /**
    * Sends one telemetry report. This is the wire boundary: whatever is passed
    * in, only the gateway's allowlisted fields leave (see `toWireMetrics`).
    * Returns false, sending nothing, unless the session is live and at least one
@@ -276,14 +263,8 @@ export class PanelSession {
     if (!this.open || this.currentPhase() !== 'live') return false
     const wire = toWireMetrics(metrics)
     if (wire === null) return false
-    this.send({ type: 'telemetry', metrics: wire })
+    this.#send({ type: 'telemetry', metrics: wire })
     return this.open
-  }
-
-  dismissFeedback(): void {
-    this.feedbackTimer = cancel(this.feedbackTimer)
-    this.feedback = null
-    this.publish()
   }
 
   // Connection lifecycle
@@ -301,7 +282,7 @@ export class PanelSession {
     const current = () => generation === this.generation && this.attempting
     let socket: Socket
     try {
-      socket = this.connect({
+      socket = this.#connect({
         onOpen: () => current() && this.handleOpen(),
         onMessage: (text) => current() && this.handleMessage(text),
         onClose: (code) => current() && this.dropConnection(code),
@@ -310,7 +291,7 @@ export class PanelSession {
       if (current()) this.dropConnection()
       return
     }
-    if (current()) this.socket = socket
+    if (current()) this.#socket = socket
     else closeQuietly(socket)
   }
 
@@ -324,7 +305,7 @@ export class PanelSession {
     const requestId = this.newRequestId()
     this.latestRequestId = requestId
     this.awaitingSnapshot = true
-    this.send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId })
+    this.#send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId })
     if (this.open && this.requestedViewId !== HELLO_VIEW_ID) this.requestView()
     else this.publish()
   }
@@ -336,7 +317,7 @@ export class PanelSession {
     // The answer to this request is the authoritative snapshot being waited for.
     this.recoveryTimer = cancel(this.recoveryTimer)
     this.armSyncDeadline()
-    this.send({ type: 'view', viewId: this.requestedViewId, requestId })
+    this.#send({ type: 'view', viewId: this.requestedViewId, requestId })
     this.publish()
   }
 
@@ -351,8 +332,8 @@ export class PanelSession {
     }
     this.attempting = false
     this.open = false
-    const socket = this.socket
-    this.socket = null
+    const socket = this.#socket
+    this.#socket = null
     closeQuietly(socket)
     this.syncTimer = cancel(this.syncTimer)
     this.recoveryTimer = cancel(this.recoveryTimer)
@@ -364,25 +345,13 @@ export class PanelSession {
     this.stale = true
     if (this.downSince === null) this.downSince = this.now()
 
-    this.cancelPending('disconnected')
+    this.onUnavailable?.('disconnected')
 
     this.publish()
     this.scheduleRetry()
   }
 
-  /**
-   * Ends commands whose outcome can no longer be learned, with feedback for the
-   * first one. Nothing is re-sent.
-   */
-  private cancelPending(reason: FeedbackReason): void {
-    let failed: PendingCommand | null = null
-    for (const entry of [...this.pending.values()]) {
-      clearTimeout(entry.timer)
-      this.pending.delete(entry.requestId)
-      failed ??= entry
-    }
-    if (failed) this.showFeedback(failed.actionId, reason)
-  }
+  protected onUnavailable?(reason: SessionUnavailable): void
 
   private scheduleRetry(): void {
     if (!this.started || this.retryTimer !== null) return
@@ -428,10 +397,10 @@ export class PanelSession {
     }, this.timings.livenessTimeoutMs)
   }
 
-  private send(message: ClientMessage): void {
+  #send(message: ClientMessage): void {
     try {
-      if (!this.socket) throw new Error('no socket')
-      this.socket.send(JSON.stringify(message))
+      if (!this.#socket) throw new Error('no socket')
+      this.#socket.send(JSON.stringify(message))
     } catch {
       this.dropConnection()
     }
@@ -456,7 +425,7 @@ export class PanelSession {
         this.onDiff(message)
         break
       case 'result':
-        this.onResult(message)
+        if (!this.onResult?.(message)) this.drop()
         break
       case 'heartbeat':
         this.onHeartbeat(message)
@@ -471,11 +440,11 @@ export class PanelSession {
       // re-enables controls, however many heartbeats report upstream back.
       this.recovering = true
       this.recoveryTimer = cancel(this.recoveryTimer)
-      this.cancelPending('unavailable')
+      this.onUnavailable?.('unavailable')
     } else if (this.recovering && !this.awaitingSnapshot) {
       this.armRecoveryDeadline()
     }
-    this.send(message)
+    this.#send(message)
     this.publish()
   }
 
@@ -541,12 +510,122 @@ export class PanelSession {
     this.publish()
   }
 
-  private onResult(message: ResultMessage): void {
-    const entry = this.pending.get(message.requestId)
-    if (!entry) {
-      this.drop()
-      return
+  protected onResult?(message: ResultMessage): boolean
+
+  private drop(): void {
+    this.stats.dropped += 1
+    this.publish()
+  }
+
+  // Derived state
+
+  protected currentPhase(): Phase {
+    if (!this.attempting) return this.started ? 'offline' : 'connecting'
+    if (!this.open) return 'connecting'
+    if (this.awaitingSnapshot || this.epoch === null) return 'syncing'
+    // Upstream is back and the snapshot that replaces the pre-outage one is due.
+    return this.recovering && this.available ? 'syncing' : 'live'
+  }
+
+  private connectionState(): ReadOnlySessionState {
+    return {
+      phase: this.currentPhase(),
+      requestedViewId: this.requestedViewId,
+      viewId: this.viewId,
+      epoch: this.epoch,
+      seq: this.seq,
+      model: this.model,
+      available: this.available,
+      stale: this.stale,
+      denied: this.denied,
+      stats: { ...this.stats },
     }
+  }
+
+  protected abstract snapshotState(state: ReadOnlySessionState): State
+
+  protected publish(): void {
+    this.store.set(this.snapshotState(this.connectionState()))
+  }
+}
+
+/** The dashboard can read views and send telemetry over its gateway connection. */
+export class ReadOnlyPanelSession extends GatewaySession<ReadOnlySessionState> {
+  constructor(options: SessionOptions) {
+    super(options, (state) => state)
+  }
+
+  protected snapshotState(state: ReadOnlySessionState): ReadOnlySessionState {
+    return state
+  }
+}
+
+/** Adds command dispatch, optimistic overlays and feedback to the shared session. */
+export class PanelSession extends GatewaySession<SessionState> {
+  readonly #sendCommand: CommandSender
+  private readonly pending = new Map<string, PendingCommand>()
+  private feedback: Feedback | null = null
+  private feedbackId = 0
+  private feedbackTimer: Timer = null
+
+  constructor(options: SessionOptions) {
+    // Only the control session receives the private wire sender for commands.
+    let sendCommand!: CommandSender
+    super(
+      options,
+      (state) => ({ ...state, display: state.model, controlsEnabled: false, pendingActions: [], feedback: null }),
+      (send) => { sendCommand = send },
+    )
+    this.#sendCommand = sendCommand
+  }
+
+  override stop(): void {
+    this.feedbackTimer = cancel(this.feedbackTimer)
+    super.stop()
+  }
+
+  /**
+   * Submits a typed intent. `overlay` holds the top-level model keys to show
+   * optimistically while the command is in flight. Returns the request ID, or
+   * null when controls are disabled or the action is already pending. A refused
+   * command is not queued and nothing is ever replayed.
+   */
+  command(actionId: string, args: Model, overlay: Model = {}): string | null {
+    if (!this.controlsEnabled() || this.epoch === null) return null
+    for (const entry of this.pending.values()) {
+      if (entry.actionId === actionId) return null
+    }
+    const requestId = this.newRequestId()
+    const timer = setTimeout(() => this.onCommandDeadline(requestId), this.timings.commandTimeoutMs)
+    this.pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
+    this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
+    this.publish()
+    return requestId
+  }
+
+  dismissFeedback(): void {
+    this.feedbackTimer = cancel(this.feedbackTimer)
+    this.feedback = null
+    this.publish()
+  }
+
+  /**
+   * Ends commands whose outcome can no longer be learned, with feedback for the
+   * first one. Nothing is re-sent.
+   */
+  protected override onUnavailable(reason: SessionUnavailable): void {
+    let failed: PendingCommand | null = null
+    for (const entry of [...this.pending.values()]) {
+      clearTimeout(entry.timer)
+      this.pending.delete(entry.requestId)
+      failed ??= entry
+    }
+    if (failed) this.showFeedback(failed.actionId, reason)
+  }
+
+  protected override onResult(message: ResultMessage): boolean {
+    const entry = this.pending.get(message.requestId)
+    if (!entry) return false
     switch (message.status) {
       case 'accepted':
         entry.status = 'accepted'
@@ -568,6 +647,7 @@ export class PanelSession {
         break
     }
     this.publish()
+    return true
   }
 
   private onCommandDeadline(requestId: string): void {
@@ -588,52 +668,24 @@ export class PanelSession {
     }, this.timings.feedbackMs)
   }
 
-  private drop(): void {
-    this.stats.dropped += 1
-    this.publish()
-  }
-
-  // Derived state
-
-  private currentPhase(): Phase {
-    if (!this.attempting) return this.started ? 'offline' : 'connecting'
-    if (!this.open) return 'connecting'
-    if (this.awaitingSnapshot || this.epoch === null) return 'syncing'
-    // Upstream is back and the snapshot that replaces the pre-outage one is due.
-    return this.recovering && this.available ? 'syncing' : 'live'
-  }
-
   private controlsEnabled(): boolean {
     return this.currentPhase() === 'live' && this.available && !this.stale && !this.recovering
   }
 
-  private snapshotState(): SessionState {
-    let display = this.model
+  protected snapshotState(state: ReadOnlySessionState): SessionState {
+    let display = state.model
     const pendingActions: string[] = []
     for (const entry of this.pending.values()) {
       pendingActions.push(entry.actionId)
       if (display && entry.epoch === this.epoch) display = { ...display, ...entry.overlay }
     }
     return {
-      phase: this.currentPhase(),
-      requestedViewId: this.requestedViewId,
-      viewId: this.viewId,
-      epoch: this.epoch,
-      seq: this.seq,
-      model: this.model,
+      ...state,
       display,
-      available: this.available,
-      stale: this.stale,
-      denied: this.denied,
       controlsEnabled: this.controlsEnabled(),
       pendingActions,
       feedback: this.feedback,
-      stats: { ...this.stats },
     }
-  }
-
-  private publish(): void {
-    this.store.set(this.snapshotState())
   }
 }
 
