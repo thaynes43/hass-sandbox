@@ -1,8 +1,8 @@
 """Per-display demand for Home camera stills over one shared broker (OP1276).
 
-Source-only adapter, not mounted: nothing in the gateway imports it, and it adds no
-endpoint, message, dependency or thread. It sits between the real :class:`Gateway`
-sessions and one shared :class:`~panel_gateway.camera_stills.CameraStills`. The
+An adapter the gateway itself never imports: it adds no endpoint, message, dependency
+or thread. Only the LAN runtime builds one, behind its explicit camera opt-in
+(``panel/runtime/serve.py``). It sits between the real :class:`Gateway` sessions and one shared :class:`~panel_gateway.camera_stills.CameraStills`. The
 broker sees only the union of keys that authorised displays want now; each display
 is checked again on its own before it receives a frame.
 
@@ -25,7 +25,13 @@ frame. Callers pass only a session object the gateway built, an epoch and opaque
 keys; entity IDs, URLs and upstream detail never leave this module or the broker.
 Errors carry one fixed reason from :data:`REASONS`.
 
-Lifecycle hooks a future mount must invoke (the gateway is not changed here):
+A display that qualifies for a key can also be given a :class:`CameraGrant` by
+:meth:`CameraViews.grant`: the same checks as a still, held open and re-checked by
+:meth:`CameraGrant.valid`. It is the one place the policy's entity ID is handed to
+another server-side reader (a selected stream); it holds no URL and nothing the caller
+supplied but the opaque key.
+
+Lifecycle hooks a mount must invoke (the gateway is not changed here):
 
 * :meth:`CameraViews.attach` once after the gateway starts. It registers this object
   as an upstream listener, so availability, generation and entity state changes
@@ -44,7 +50,7 @@ from __future__ import annotations
 
 import itertools
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -87,6 +93,26 @@ class _Demand:
     epoch: int
     generation: int
     keys: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class CameraGrant:
+    """One display may read one Home camera for as long as :meth:`valid` holds.
+
+    ``entity_id`` comes from the trusted policy and is for a server-side reader only:
+    never send it to a display, log it or build it from anything a caller supplied.
+    """
+
+    key: str
+    entity_id: str
+    _check: Callable[[], bool]
+
+    def valid(self) -> bool:
+        """Whether the display still qualifies right now. Check before every use."""
+        try:
+            return self._check()
+        except Exception:  # noqa: BLE001 - a fault while checking is a refusal
+            return False
 
 
 class CameraViews:
@@ -207,6 +233,39 @@ class CameraViews:
 
     async def get(self, session: Session, epoch: object, key: object) -> bytes:
         """One still for ``key`` if ``session`` still qualifies once it is ready."""
+        demand, key = self._admit(session, epoch, key)
+        try:
+            data = await self._stills.get(key)
+        except StillError as exc:
+            self._recheck(session, demand, key)  # a stale display learns it is stale, not why the fetch failed
+            raise CameraViewError(exc.reason) from None
+        self._recheck(session, demand, key)
+        return data
+
+    def grant(self, session: Session, epoch: object, key: object) -> CameraGrant:
+        """Standing permission for ``key`` if ``session`` qualifies for a still of it now.
+
+        Nothing is read. The grant stops being valid on view change, a new epoch,
+        disconnect, upstream loss or a new generation, and when the display stops
+        demanding the key (a later re-add does not revive it).
+        """
+        demand, name = self._admit(session, epoch, key)
+
+        def check() -> bool:
+            if self._stills.closed:
+                return False
+            try:
+                self._recheck(session, demand, name)
+            except CameraViewError:
+                return False
+            return True
+
+        return CameraGrant(name, self._cameras[name], check)
+
+    # --- internals ------------------------------------------------------------------
+
+    def _admit(self, session: Session, epoch: object, key: object) -> tuple[_Demand, str]:
+        """The checks before any read: the display's standing demand for a usable key."""
         if self._closed or self._stills.closed:
             raise CameraViewError("closed")
         self.refresh()
@@ -219,15 +278,7 @@ class CameraViews:
             raise CameraViewError("not_in_scope")
         if not self._usable(key):
             raise CameraViewError("unavailable")
-        try:
-            data = await self._stills.get(key)
-        except StillError as exc:
-            self._recheck(session, demand, key)  # a stale display learns it is stale, not why the fetch failed
-            raise CameraViewError(exc.reason) from None
-        self._recheck(session, demand, key)
-        return data
-
-    # --- internals ------------------------------------------------------------------
+        return demand, key
 
     def _recheck(self, session: Session, demand: _Demand, key: str) -> None:
         """After an await: the same demand must still stand and still qualify."""
