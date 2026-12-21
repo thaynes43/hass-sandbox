@@ -1,8 +1,7 @@
-"""OP1345: three independent displays, one synthetic in-memory gateway.
+"""OP1347: real snapshot grants for three isolated synthetic displays.
 
-Only this offline harness adds ``snapshot.grants``. The runtime protocol and LAN
-admission remain unchanged; the compiler's identities are exercised with synthetic
-test cookies, never forwarding headers or real display addresses.
+A separate read-only gateway proves LAN identity mapping with synthetic forwarding
+headers. The action exercise remains token-only; no LAN write admission is enabled.
 """
 
 from __future__ import annotations
@@ -10,15 +9,24 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from dataclasses import replace
 from typing import Any
 
 from bindings.compile import VIEWS, compile_views
-from panel_gateway.config import DisplayIdentity, token_digest
+from panel_gateway.config import ConfigError, DisplayIdentity, token_digest
 from panel_gateway.connected import PROFILE_ID, load_policy, project_view
+from panel_gateway.gateway import Gateway
 from panel_gateway.room_levels import display_percent
-from panel_gateway.room_pilot import PILOT_PROFILE_ID, ROOM, compile_room_pilot
+from panel_gateway.room_pilot import (
+    PILOT_PROFILE_ID,
+    ROOM,
+    RoomPilot,
+    compile_room_pilot,
+)
 from panel_gateway.room_power import item_key
-from tests.harness import Harness
+from panel_gateway.server import create_app
+from tests.fakes import PanelClient
+from tests.harness import ORIGIN, Harness
 
 # Published card identifiers select real curated projection code. Every reading,
 # identity, address, credential and transport below is a local test fixture.
@@ -43,6 +51,7 @@ def fixture():
         address: DisplayIdentity(f"synthetic-pilot-display-{name}", PROFILE_ID)
         for name, address in ADDRESSES.items()
     }
+    readonly = compile_room_pilot(binding, identities)
     grant = {"view": ROOM, "key": KEY, "entity": LIGHT}
     compiled = compile_room_pilot(binding, identities, {
         "enabled": True, "target": grant, "power_grants": [grant],
@@ -62,7 +71,54 @@ def fixture():
     assert set(policy.actions) == {KEY + ".set", KEY + ".level"}
     assert not policy.profiles[PROFILE_ID].actions
     assert policy.profiles[PILOT_PROFILE_ID].actions == frozenset(policy.actions)
-    return compiled, states, attrs
+    assert compiled.lan_displays[ADDRESSES["c"]] == readonly.lan_displays[ADDRESSES["c"]]
+    return readonly, compiled, states, attrs
+
+
+async def verify_lan_mapping(readonly: RoomPilot, compiled: RoomPilot, states: dict[str, str]) -> None:
+    """Use real read-only LAN validation and admission, without granting LAN actions."""
+    h = Harness(states=states, policy=readonly.policy)
+    h.config = replace(h.config, displays={}, lan_displays=readonly.lan_displays)
+    assert not h.config.policy.actions and not h.config.displays
+    try:
+        replace(h.config, policy=compiled.policy, lan_displays=compiled.lan_displays)
+    except ConfigError as exc:
+        assert str(exc) == "LAN admission requires an exclusively read-only address map"
+    else:
+        raise AssertionError("LAN action admission must remain prohibited")
+    h.gateway = Gateway(h.config, transport=h.ha, clock=h.clock)
+    h.app = create_app(h.gateway)
+
+    async def connect(headers: dict[str, str]) -> PanelClient:
+        client = PanelClient(h.app, headers)
+        h.clients.append(client)
+        await client.connect()
+        return client
+
+    async with h:
+        for name, address in ADDRESSES.items():
+            client = await connect({"origin": ORIGIN, "x-forwarded-for": address})
+            assert client.accepted
+            expected = readonly.lan_displays[address]
+            admitted = [session for session in h.gateway._sessions if session.identity == expected]
+            assert len(admitted) == 1
+            assert admitted[0].profile == readonly.policy.profiles[PROFILE_ID]
+            selected = compiled.lan_displays[address]
+            assert selected.display_id == admitted[0].identity.display_id
+            assert selected.profile_id == (PILOT_PROFILE_ID if name in {"a", "b"} else PROFILE_ID)
+            await client.send({"type": "hello", "version": 1, "viewId": ROOM, "requestId": "lan-proof"})
+            await h.clock.advance(0)
+            snapshots = [message for message in client.drain() if message["type"] == "snapshot"]
+            assert snapshots and all("grants" not in message for message in snapshots)
+        for headers, code in (
+            ({"origin": ORIGIN, "cookie": f"panel_session={TOKENS['a']}"}, 4401),
+            ({"origin": ORIGIN, "x-forwarded-for": "192.168.77.99"}, 4401),
+            ({"origin": ORIGIN, "x-forwarded-for": f"{ADDRESSES['a']}, {ADDRESSES['b']}"}, 4401),
+            ({"x-forwarded-for": ADDRESSES["a"]}, 4403),
+        ):
+            denied = await connect(headers)
+            assert not denied.accepted and denied.close_code == code
+        assert not h.ha.service_calls
 
 
 def verify_call(frame: dict[str, Any], call: dict[str, Any]) -> tuple[str, dict[str, int]]:
@@ -92,7 +148,8 @@ def verify_call(frame: dict[str, Any], call: dict[str, Any]) -> tuple[str, dict[
 
 
 async def main():
-    compiled, states, attributes = fixture()
+    readonly, compiled, states, attributes = fixture()
+    await verify_lan_mapping(readonly, compiled, states)
     policy = compiled.policy
     h = Harness(states=states, policy=policy)
     h.ha.attributes = attributes
@@ -108,6 +165,7 @@ async def main():
     async with h:
         clients = {name: await h.client(token=TOKENS[name], view=None) for name in ADDRESSES}
         assert all(client.accepted for client in clients.values())
+        assert len({identity.display_id for identity in identities.values()}) == 3
         pending = None
         verified_calls = 0
         print(json.dumps({"key": KEY, "other": OTHER_KEY}), flush=True)
@@ -117,6 +175,7 @@ async def main():
             name, incoming = request["client"], request["frames"]
             assert name in clients and type(incoming) is list
             confirmations = []
+            conflicts = []
             for frame in incoming:
                 before = len(h.ha.service_calls)
                 if frame == "deliver":
@@ -150,11 +209,18 @@ async def main():
                     assert h.gateway.upstream.available
                 else:
                     assert type(frame) is dict
+                    conflict = (
+                        pending is not None and pending[0] != name and name in {"a", "b"}
+                        and frame.get("type") == "command" and frame.get("actionId") in policy.actions
+                    )
                     if frame.get("type") == "command":
                         context = h.ha.new_context()
                         h.ha.ack_context = context
                     await clients[name].send(frame)
                     await h.clock.advance(0)
+                    if conflict:
+                        assert len(h.ha.service_calls) == before
+                        conflicts.append((name, frame["requestId"]))
                     if len(h.ha.service_calls) != before:
                         assert name in {"a", "b"} and frame["type"] == "command"
                         assert pending is None and len(h.ha.service_calls) == before + 1
@@ -170,11 +236,19 @@ async def main():
                 for message in messages:
                     if message["type"] == "snapshot":
                         view = policy.views[message["viewId"]]
-                        message["grants"] = sorted(
+                        expected = sorted(
                             action_id for action_id in profile.actions
                             if message["available"] and policy.actions[action_id].feature in view.features
                         )
+                        if expected:
+                            assert name in {"a", "b"} and message["viewId"] == ROOM
+                            assert message.get("grants") == expected
+                        else:
+                            assert "grants" not in message
                 assert clients[name].close_code is None
+            for issuer, request_id in conflicts:
+                assert any(message.get("requestId") == request_id and message.get("status") == "rejected"
+                           for message in frames[issuer])
             for issuer, request_id in confirmations:
                 assert any(message.get("requestId") == request_id and message.get("status") == "confirmed"
                            for message in frames[issuer])

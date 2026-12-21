@@ -60,6 +60,7 @@ async function run() {
     }
     assert.equal(browser.contexts().length, 3)
     const state = id => pages[id].evaluate(() => window.driver.state())
+    const expectedGrants = id => id === 'c' ? [] : [key + '.level', key + '.set']
     const quick = (id, item = key) => pages[id].getByTestId('entry-' + item + '-power')
     const entry = (id, item = key) => pages[id].getByTestId('entry-' + item)
     const detail = id => pages[id].getByTestId('device-detail')
@@ -142,6 +143,7 @@ async function run() {
     for (const id of ids) {
       assert.equal((await state(id)).viewId, 'rooms/kitchen-dining')
       assert.equal((await state(id)).phase, 'live')
+      assert.deepEqual([...((await state(id)).grants ?? [])].sort(), expectedGrants(id), id + ': real gateway grants')
       assert.equal(await pages[id].getByTestId('panel-room').getAttribute('data-room'), 'kitchen-dining')
       assert.ok(await entry(id).isVisible())
     }
@@ -248,6 +250,7 @@ async function run() {
       const snapshot = await state(id)
       assert.equal(snapshot.available, false, id + ': upstream marked unavailable')
       assert.equal(snapshot.controlsEnabled, false)
+      assert.deepEqual(snapshot.grants ?? [], [], id + ': outage clears authority')
       assert.equal(snapshot.model[key].state, 'off', id + ': retained last reported reading')
       assert.deepEqual(snapshot.pendingActions, [])
     }
@@ -262,6 +265,7 @@ async function run() {
       const snapshot = await state(id)
       assert.equal(snapshot.available, true)
       assert.equal(snapshot.phase, 'live')
+      assert.deepEqual([...(snapshot.grants ?? [])].sort(), expectedGrants(id), id + ': grants restored by gateway')
       assert.equal(snapshot.stale, false)
       assert.ok(snapshot.epoch > epochs[id], id + ': recovery replaces the stale epoch')
       assert.deepEqual(snapshot.pendingActions, [])
@@ -283,6 +287,7 @@ async function run() {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await exchange('a')
     assert.equal((await state('a')).viewId, 'home')
+    assert.deepEqual((await state('a')).grants ?? [], [], 'no room grants on Home')
     assert.equal(await quick('a').count(), 0)
     await pages.a.evaluate(() => window.driver.visit('rooms/kitchen-dining'))
     const returned = await exchange('a')
@@ -290,6 +295,7 @@ async function run() {
     assert.ok(fresh && fresh.epoch > prior)
     assert.ok(await quick('a').isEnabled())
     await pages.a.evaluate(frame => window.driver.receive([frame]), { ...fresh, grants: [other + '.set'] })
+    assert.deepEqual((await state('a')).grants ?? [], [], 'replayed grants never reach a device')
     assert.equal(await quick('a', other).count(), 0)
     assert.equal(await quick('a').count(), 0)
     await quiet()

@@ -65,6 +65,8 @@ export interface SnapshotMessage {
   available: boolean
   model: Model
   schemaVersion: 1
+  /** Optional, explicit pilot capabilities. Invalid lists are discarded in full. */
+  readonly grants?: readonly string[]
 }
 export interface DiffMessage {
   type: 'diff'
@@ -82,6 +84,21 @@ export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | Hear
 
 const MAX_ID_LENGTH = 128
 const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error']
+const PILOT_ACTION = /^(item_[0-9a-f]{24})\.(level|set)$/
+
+function snapshotGrants(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 2) return
+  let target: string | undefined
+  const grants: string[] = []
+  for (const id of value) {
+    if (typeof id !== 'string') return
+    const match = PILOT_ACTION.exec(id)
+    if (!match || match[0] !== id || (target !== undefined && target !== match[1]) || grants.includes(id)) return
+    target = match[1]
+    grants.push(id)
+  }
+  return Object.freeze(grants)
+}
 
 export function isModel(value: unknown): value is Model {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -120,6 +137,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
         isModel(raw.model) &&
         raw.schemaVersion === SCHEMA_VERSION
       ) {
+        const grants = snapshotGrants(raw.grants)
         return {
           type: 'snapshot',
           requestId: raw.requestId,
@@ -129,6 +147,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
           available: raw.available,
           model: raw.model,
           schemaVersion: SCHEMA_VERSION,
+          ...(grants === undefined ? {} : { grants }),
         }
       }
       return null

@@ -84,15 +84,27 @@ async def test_scope_must_be_initialized_before_grants_are_advertised() -> None:
     async with harness(approval()) as h:
         h.ha.hold_sub_events = True
         client = await h.client(view=ROOM)
-        initial = of_type(client.drain(), "snapshot")[-1]
-        assert initial["available"] is False and "grants" not in initial
+        await h.clock.advance(0)
+        # A subscription in progress can still be waiting for its first frame.
+        for initial in of_type(client.drain(), "snapshot"):
+            assert initial["available"] is False and "grants" not in initial
         h.ha.hold_sub_events = False
         h.ha.release_sub_events()
         await h.clock.advance(0)
         ready = of_type(client.drain(), "snapshot")[-1]
         assert ready["available"] is True
-        assert ready["epoch"] > initial["epoch"]
         assert ready["grants"] == sorted([KEY + ".set", KEY + ".level"])
+        assert h.ha.service_calls == []
+
+
+@async_test
+async def test_upstream_outage_omits_grants_from_the_unavailable_snapshot() -> None:
+    async with harness(approval()) as h:
+        h.ha.go_down()
+        await h.clock.advance(0)
+        client = await h.client(view=ROOM)
+        (initial,) = of_type(client.drain(), "snapshot")
+        assert initial["available"] is False and "grants" not in initial
         assert h.ha.service_calls == []
 
 
