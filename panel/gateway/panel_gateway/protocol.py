@@ -168,8 +168,16 @@ def valid_view_id(view_id: str) -> bool:
     return bool(_VIEW.match(view_id))
 
 
-def snapshot(request_id: str, view_id: str, epoch: int, available: bool, model: dict[str, Any]) -> dict[str, Any]:
-    return {
+def snapshot(
+    request_id: str,
+    view_id: str,
+    epoch: int,
+    available: bool,
+    model: dict[str, Any],
+    *,
+    grants: list[str] | None = None,
+) -> dict[str, Any]:
+    message: dict[str, Any] = {
         "type": "snapshot",
         "requestId": request_id,
         "viewId": view_id,
@@ -179,6 +187,9 @@ def snapshot(request_id: str, view_id: str, epoch: int, available: bool, model: 
         "model": model,
         "schemaVersion": SCHEMA_VERSION,
     }
+    if grants is not None:
+        message["grants"] = list(grants)
+    return message
 
 
 def diff(epoch: int, seq: int, changes: dict[str, Any], removed: list[str]) -> dict[str, Any]:
