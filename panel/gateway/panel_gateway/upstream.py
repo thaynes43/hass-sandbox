@@ -27,6 +27,7 @@ from panel_gateway.policy import (
     ServiceCall,
     last_changed_seconds,
 )
+from panel_gateway.summaries import compact_notifications
 from panel_gateway.transport import Connection, Transport
 
 log = logging.getLogger("panel_gateway.upstream")
@@ -37,6 +38,7 @@ _OBSERVATIONS_PER_ENTITY = 8
 _NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
 _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
+_MAX_JSON = 65536
 
 
 def attribute_value(value: object) -> AttributeValue | None:
@@ -52,10 +54,18 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def _json_size(value: object) -> int | None:
+    try:
+        return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def upstream_value(key: str, raw: object) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
     if key == "categories":
-        # Cache only plain display rows. Large artwork fields never enter the view model.
+        # Cache only plain display rows and, server-only, each row's poster path in its
+        # exact published shape. No artwork field ever enters the view model.
         return listing(raw)
     if key == PHOTO_URL_KEY:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
@@ -67,18 +77,23 @@ def upstream_value(key: str, raw: object) -> object:
         if not isinstance(raw, (dict, list)):
             return None
         # Countdowns keep only the fields rows read, so unused metadata (image
-        # prompts, URLs) on any entry cannot push valid rows past the size bound.
+        # prompts, unapproved URLs) on any entry cannot push valid rows past the size
+        # bound. An image path is kept only in its exact approved shape (art_reference).
+        source = raw
         if key == "countdowns":
-            raw = compact_countdowns(raw)
+            raw = compact_countdowns(source)
         elif key == "active_countdown":
-            raw = compact_countdown(raw)
+            raw = compact_countdown(source)
+        elif key == "notifications":
+            raw = compact_notifications(source)
         if raw is None:
             return None
-        try:
-            size = len(json.dumps(raw, allow_nan=False, separators=(",", ":")))
-        except (ValueError, TypeError, RecursionError):
-            return None
-        if size > 65536:
+        size = _json_size(raw)
+        if size is not None and size > _MAX_JSON and key == "countdowns":
+            # Artwork never costs a list its rows: over the bound, keep the rows alone.
+            raw = compact_countdowns(source, art=False)
+            size = _json_size(raw)
+        if size is None or size > _MAX_JSON:
             return None
         return raw
     return attribute_value(raw)
