@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { bindRoom } from '../src/core/device-controls.ts'
+import type { Model } from '../src/core/protocol.ts'
+import { PanelSession, type FeedbackReason, type SessionState } from '../src/core/session.ts'
+import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { MockNet, read } from './helpers.ts'
+
+const room = 'rooms/kitchen-dining'
+const lightKey = 'item_' + 'a'.repeat(24)
+const fanKey = 'item_' + 'b'.repeat(24)
+const grants = [lightKey + '.set', lightKey + '.level', fanKey + '.set', fanKey + '.level']
+const lamp = { label: 'Pendant', group: 'lights', kind: 'light', state: 'on', attributes: { brightness: 128 } }
+const fan = { label: 'Ceiling fan', group: 'fans', kind: 'fan', state: 'on', attributes: { percentage: 40 } }
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
+afterEach(() => mock.timers.reset())
+
+function live(model: Model, patch: Partial<SessionState> = {}): SessionState {
+  return {
+    phase: 'live', requestedViewId: room, viewId: room, epoch: 7, seq: 0,
+    model, display: model, available: true, stale: false, denied: false,
+    controlsEnabled: true, pendingActions: [], feedback: null,
+    stats: { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 },
+    ...patch,
+  }
+}
+
+function setup(model: Model = { [lightKey]: lamp, [fanKey]: fan }) {
+  const calls: { id: string; args: Model }[] = []
+  const binding = bindRoom(room, (id, args) => { calls.push({ id, args }); return 'command' })
+  const cache: EntryCache = new WeakMap()
+  const update = (state = live(model), allowed: readonly string[] = grants) => {
+    const entries = readView(state.viewId, state.model, cache).entries
+    return { controls: binding.update(state, entries, allowed), entries }
+  }
+  return { binding, calls, update, cache }
+}
+
+function get(entries: readonly Entry[], key = lightKey): Entry {
+  const entry = entries.find(item => item.key === key)
+  assert.ok(entry)
+  return entry
+}
+
+test('room controls send explicit power intents and bounded light/fan percentages', () => {
+  const { update, calls } = setup()
+  const { controls, entries } = update()
+  const light = get(entries)
+  const blower = get(entries, fanKey)
+  assert.equal(controls.level(light)?.value, 50)
+  assert.equal(controls.level(blower)?.value, 40)
+  controls.power(light)?.invoke()
+  controls.power(blower)?.invoke()
+  controls.level(light)?.invoke(1)
+  controls.level(blower)?.invoke(100)
+  assert.deepEqual(calls, [
+    { id: lightKey + '.set', args: { on: false } },
+    { id: fanKey + '.set', args: { on: false } },
+    { id: lightKey + '.level', args: { percent: 1 } },
+    { id: fanKey + '.level', args: { percent: 100 } },
+  ])
+})
+
+test('off is authoritative zero and power sends on without inventing a level', () => {
+  const { update, calls } = setup({ [lightKey]: { ...lamp, state: 'off', attributes: {} } })
+  const { controls, entries } = update()
+  const entry = get(entries)
+  assert.equal(controls.level(entry)?.value, 0)
+  controls.power(entry)?.invoke()
+  controls.level(entry)?.invoke(1)
+  assert.deepEqual(calls.map(call => call.args), [{ on: true }, { percent: 1 }])
+})
+
+test('unknown readings disable power and never supply a guessed level', () => {
+  for (const state of [null, 'unknown', 'unavailable', 'starting']) {
+    const { update, calls } = setup({ [lightKey]: { ...lamp, state } })
+    const { controls, entries } = update()
+    const entry = get(entries)
+    assert.equal(controls.power(entry)?.enabled, false)
+    assert.equal(controls.level(entry), undefined)
+    controls.power(entry)?.invoke()
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('missing, nonnumeric, fractional and out-of-range level attributes are not controls', () => {
+  for (const [key, source, attribute, max] of [
+    [lightKey, lamp, 'brightness', 255], [fanKey, fan, 'percentage', 100],
+  ] as const) {
+    for (const value of [undefined, null, '50', true, 0, -1, 1.5, max + 1, NaN, Infinity]) {
+      const { update } = setup({ [key]: { ...source, attributes: { [attribute]: value } } })
+      const { controls, entries } = update()
+      assert.equal(controls.level(get(entries, key)), undefined, `${attribute}: ${String(value)}`)
+      assert.equal(controls.power(get(entries, key))?.enabled, true)
+    }
+    for (const value of [1, max]) {
+      const { update } = setup({ [key]: { ...source, attributes: { [attribute]: value } } })
+      const { controls, entries } = update()
+      assert.equal(controls.level(get(entries, key))?.value, value === max ? 100 : 1)
+    }
+  }
+})
+
+test('level invocation rejects zero, fractions, out-of-range values and unchanged values', () => {
+  const { update, calls } = setup()
+  const { controls, entries } = update()
+  const level = controls.level(get(entries))
+  assert.ok(level)
+  for (const value of [-1, 0, 1.5, 101, NaN, Infinity, level.value]) level.invoke(value)
+  assert.deepEqual(calls, [])
+})
+
+test('grants are exact and independent for power and level', () => {
+  const { update, calls } = setup()
+  for (const allowed of [[], [lightKey], [lightKey + '.*'], [fanKey + '.set']]) {
+    const { controls, entries } = update(undefined, allowed)
+    assert.equal(controls.power(get(entries)), undefined)
+    assert.equal(controls.level(get(entries)), undefined)
+  }
+  const power = update(undefined, [lightKey + '.set'])
+  assert.ok(power.controls.power(get(power.entries)))
+  assert.equal(power.controls.level(get(power.entries)), undefined)
+  const level = update(undefined, [lightKey + '.level'])
+  assert.equal(level.controls.power(get(level.entries)), undefined)
+  assert.ok(level.controls.level(get(level.entries)))
+  assert.deepEqual(calls, [])
+})
+
+test('foreign rooms, nonlive states and absent authoritative models revoke held handles', () => {
+  const model = { [lightKey]: lamp }
+  const patches: Partial<SessionState>[] = [
+    { viewId: 'rooms/shed' }, { requestedViewId: 'rooms/shed' },
+    { phase: 'syncing' }, { phase: 'offline' }, { controlsEnabled: false },
+    { stale: true }, { available: false }, { denied: true }, { epoch: null }, { model: null },
+  ]
+  for (const patch of patches) {
+    const { binding, update, calls } = setup(model)
+    const original = update()
+    const entry = get(original.entries)
+    const held = original.controls.power(entry)
+    assert.ok(held)
+    const blocked = binding.update(live(model, patch), original.entries, grants)
+    assert.equal(blocked.power(entry), undefined)
+    assert.equal(blocked.level(entry), undefined)
+    held.invoke()
+    assert.deepEqual(calls, [], JSON.stringify(patch))
+  }
+})
+
+test('only known room bindings and opaque supported device entries can expose actions', () => {
+  const model = { [lightKey]: lamp }
+  const entry = get(readView(room, model).entries)
+  for (const viewId of ['home', 'diagnostics', 'rooms/made-up']) {
+    const binding = bindRoom(viewId, () => { assert.fail('must not send'); return null })
+    const controls = binding.update(live(model, { viewId, requestedViewId: viewId }), [entry], grants)
+    assert.equal(controls.power(entry), undefined)
+  }
+  for (const bad of [
+    { ...entry, key: 'lamp' }, { ...entry, kind: 'switch' }, { ...entry, group: 'switches' },
+    { ...entry, key: 'item_' + 'c'.repeat(24) },
+  ]) {
+    const { binding } = setup(model)
+    const allowed = [bad.key + '.set', bad.key + '.level']
+    const controls = binding.update(live(model), [bad], allowed)
+    assert.equal(controls.power(bad), undefined)
+    assert.equal(controls.level(bad), undefined)
+  }
+})
+
+test('a pending operation disables both operations while retaining only its own pending marker', () => {
+  const model = { [lightKey]: lamp }
+  for (const operation of ['set', 'level']) {
+    const { update, calls } = setup(model)
+    const { controls, entries } = update(live(model, {
+      pendingActions: [lightKey + '.' + operation],
+      feedback: { id: 1, actionId: lightKey + '.set', reason: 'rejected' },
+    }))
+    const entry = get(entries)
+    const power = controls.power(entry)
+    const level = controls.level(entry)
+    assert.ok(power)
+    assert.ok(level)
+    assert.equal(power.enabled, false)
+    assert.equal(level.enabled, false)
+    assert.equal(power.pending, operation === 'set')
+    assert.equal(level.pending, operation === 'level')
+    assert.equal(power.note, '')
+    power.invoke()
+    level.invoke(75)
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('feedback belongs only to its exact action and never changes the authoritative reading', () => {
+  const model = { [lightKey]: lamp }
+  const messages: Record<FeedbackReason, string> = {
+    rejected: 'Change refused', timeout: 'No confirmation', error: 'Change failed',
+    disconnected: 'Connection lost', unavailable: 'No confirmation',
+  }
+  for (const reason of Object.keys(messages) as FeedbackReason[]) {
+    const { update } = setup(model)
+    const { controls, entries } = update(live(model, { feedback: { id: 1, actionId: lightKey + '.level', reason } }))
+    const entry = get(entries)
+    assert.equal(controls.power(entry)?.note, '')
+    assert.equal(controls.level(entry)?.note, messages[reason])
+    assert.equal(controls.level(entry)?.value, 50)
+    assert.equal(entry.state, 'on')
+  }
+})
+
+test('unrelated authoritative updates preserve a held handle through readView EntryCache', () => {
+  const model = { [lightKey]: lamp, [fanKey]: fan }
+  const { update, calls } = setup(model)
+  const original = update()
+  const entry = get(original.entries)
+  const held = original.controls.level(entry)
+  assert.ok(held)
+  const next = update(live({ ...model, [fanKey]: { ...fan, state: 'off' } }, { seq: 1 }))
+  assert.equal(get(next.entries), entry)
+  held.invoke(75)
+  assert.deepEqual(calls, [{ id: lightKey + '.level', args: { percent: 75 } }])
+})
+
+test('a changed reading followed by the original reading never revives the old held handle', () => {
+  const model = { [lightKey]: lamp }
+  const { update, calls } = setup(model)
+  const original = update()
+  const entry = get(original.entries)
+  const heldPower = original.controls.power(entry)
+  const heldLevel = original.controls.level(entry)
+  assert.ok(heldPower)
+  assert.ok(heldLevel)
+  update(live({ [lightKey]: { ...lamp, attributes: { brightness: 255 } } }, { seq: 1 }))
+  const returned = update(live(model, { seq: 2 }))
+  assert.equal(get(returned.entries), entry)
+  heldPower.invoke()
+  heldLevel.invoke(75)
+  assert.deepEqual(calls, [])
+  returned.controls.level(entry)?.invoke(75)
+  assert.equal(calls.length, 1)
+})
+
+test('new epochs, removed grants, pending transitions and unmount clear held handles permanently', () => {
+  const model = { [lightKey]: lamp }
+  for (const transition of ['epoch', 'grant', 'pending', 'clear']) {
+    const { binding, update, calls } = setup(model)
+    const original = update()
+    const held = original.controls.power(get(original.entries))
+    assert.ok(held)
+    if (transition === 'epoch') update(live(model, { epoch: 8 }))
+    if (transition === 'grant') update(live(model), [])
+    if (transition === 'pending') update(live(model, { pendingActions: [lightKey + '.level'] }))
+    if (transition === 'clear') binding.clear()
+    update(live(model))
+    held.invoke()
+    assert.deepEqual(calls, [], transition)
+  }
+})
+
+test('a real session preserves readings while pending and surfaces rejection without replay', () => {
+  const net = new MockNet()
+  let request = 0
+  const session = new PanelSession({ connect: net.connect, initialViewId: room, newRequestId: () => `r${++request}` })
+  const binding = bindRoom(room, (id, args) => session.command(id, args))
+  const cache: EntryCache = new WeakMap()
+  let current = binding.update(read(session.state), [], grants)
+  let entries: readonly Entry[] = []
+  const unsubscribe = session.state.subscribe(state => {
+    entries = readView(state.viewId, state.model, cache).entries
+    current = binding.update(state, entries, grants)
+  })
+  try {
+    session.start()
+    net.last.open()
+    net.last.push({ type: 'snapshot', requestId: 'r2', viewId: room, epoch: 7, seq: 0,
+      available: true, schemaVersion: 1, model: { [lightKey]: lamp } })
+    const entry = get(entries)
+    const held = current.power(entry)
+    assert.ok(held)
+    held.invoke()
+    assert.equal(current.power(entry)?.pending, true)
+    assert.equal(current.level(entry)?.enabled, false)
+    assert.equal(current.level(entry)?.value, 50)
+    held.invoke()
+    const commands = () => net.last.sent.filter(frame => frame.type === 'command')
+    assert.equal(commands().length, 1)
+    assert.deepEqual(commands()[0], { type: 'command', requestId: 'r3', epoch: 7,
+      actionId: lightKey + '.set', args: { on: false } })
+    net.last.push({ type: 'result', requestId: 'r3', status: 'rejected' })
+    assert.equal(current.power(entry)?.pending, false)
+    assert.equal(current.power(entry)?.note, 'Change refused')
+    assert.equal(current.level(entry)?.value, 50)
+    net.last.push({ type: 'heartbeat', id: 'down', available: false })
+    held.invoke()
+    assert.equal(current.power(entry), undefined)
+    net.last.push({ type: 'heartbeat', id: 'up', available: true })
+    assert.equal(current.power(entry), undefined)
+    assert.equal(commands().length, 1)
+  } finally {
+    unsubscribe()
+    binding.clear()
+    session.stop()
+  }
+})

@@ -207,6 +207,13 @@ jobs:
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 75 nice -n 19 node panel/runtime/tests/room_power/check.cjs
+      - name: Check room device gestures and level changes with the isolated gateway
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 75 nice -n 19 node panel/runtime/tests/room_levels/check.cjs
+          timeout 75 nice -n 19 node panel/runtime/tests/devices/check.cjs
       - name: Exercise offline controls with the in-memory gateway and timer peer
         timeout-minutes: 1
         run: |

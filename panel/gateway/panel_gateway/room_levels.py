@@ -32,7 +32,13 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any
 
-from panel_gateway.connected import MAX_ENTITY_LEN, PROFILE_ID, ConnectedFeature, _ENTITY_ID, load_policy
+from panel_gateway.connected import (
+    _ENTITY_ID,
+    MAX_ENTITY_LEN,
+    PROFILE_ID,
+    ConnectedFeature,
+    load_policy,
+)
 from panel_gateway.policy import (
     ActionSpec,
     ArgKind,

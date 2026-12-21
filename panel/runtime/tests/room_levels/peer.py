@@ -6,11 +6,12 @@ import sys
 
 from bindings.compile import VIEWS, compile_views
 from panel_gateway.connected import load_policy
+from panel_gateway.room_levels import compile_room_devices
 from tests.harness import Harness
 from tests.room_levels import compile_levels
 
 
-def rooms():
+def rooms(*, devices=False):
     source = {"home": {"sensor.synthetic_weather": "weather"}}
     labels = {}
     states = {"sensor.synthetic_weather": "16"}
@@ -33,9 +34,13 @@ def rooms():
             targets[key] = entity
             if j != 1:
                 grants.append({"view": view, "key": key, "entity": entity})
-    policy = compile_levels(binding, grants)
+    if devices:
+        policy = compile_room_devices(binding, grants, grants)
+    else:
+        policy = compile_levels(binding, grants)
     assert not load_policy(binding).actions
-    assert set(policy.actions) == {g["key"] + ".level" for g in grants}
+    endings = (".set", ".level") if devices else (".level",)
+    assert set(policy.actions) == {g["key"] + ext for g in grants for ext in endings}
     return policy, states, keys, targets
 
 
@@ -68,8 +73,8 @@ def verify(call, entity, percent):
         assert call["service_data"] == attributes(entity, percent)
 
 
-async def main():
-    policy, states, keys, targets = rooms()
+async def main(*, devices=False):
+    policy, states, keys, targets = rooms(devices=devices)
     async with Harness(states=states, policy=policy) as h:
         client = await h.client(view=None)
         assert client.accepted
@@ -98,9 +103,19 @@ async def main():
                     if len(h.ha.service_calls) != before:
                         assert len(h.ha.service_calls) == before + 1
                         assert pending is None and frame["type"] == "command"
-                        entity = targets[frame["actionId"].removesuffix(".level")]
-                        percent = frame["args"]["percent"]
-                        verify(h.ha.service_calls[-1], entity, percent)
+                        key, action = frame["actionId"].rsplit(".", 1)
+                        entity = targets[key]
+                        call = h.ha.service_calls[-1]
+                        if devices and action == "set":
+                            percent = 100 if frame["args"]["on"] else 0
+                            assert call["target"] == {"entity_id": entity}
+                            assert call["domain"] == entity.split(".")[0]
+                            assert call["service"] == ("turn_on" if percent else "turn_off")
+                            assert "service_data" not in call
+                        else:
+                            assert action == "level"
+                            percent = frame["args"]["percent"]
+                            verify(call, entity, percent)
                         pending = (entity, percent, context)
                 await h.clock.advance(0)
             await h.clock.advance(0.3)

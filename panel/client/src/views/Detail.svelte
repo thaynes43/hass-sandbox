@@ -21,6 +21,12 @@
   import TimerDetail from './TimerDetail.svelte'
   import WeatherDetail from './WeatherDetail.svelte'
 
+  import type { RoomControls } from '../core/device-controls.ts'
+  let { device: Device, controls }: {
+    device?: typeof import('./DeviceDetail.svelte').default
+    controls?: RoomControls
+  } = $props()
+
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
@@ -80,6 +86,11 @@
   </div>
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
+  {:else if Device && $detail?.key && entries.length === 1 && entries[0].roomOrder &&
+      ['light', 'fan', 'cover', 'switch', 'lock', 'climate'].includes(entries[0].kind)}
+    <div class="device-sheet" data-testid="detail-{entries[0].key}">
+      <Device entry={entries[0]} {controls} />
+    </div>
   {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if homeGroup === 'movies' && MovieDetail}

@@ -14,7 +14,10 @@
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
-  let { slotId }: { slotId: string } = $props()
+  import type { RoomControls } from '../core/device-controls.ts'
+  import DeviceDetail from './DeviceDetail.svelte'
+
+  let { slotId, controls }: { slotId: string; controls?: RoomControls } = $props()
 
   const retryOf = (_error: unknown, reset: () => void) => reset
   const live = session.state
@@ -76,7 +79,7 @@
 
 {#snippet bank(section: RoomSection<Entry>)}
   <svelte:boundary onerror={noteFault}>
-    <RoomBank {section} {curated} />
+    <RoomBank {section} {curated} {controls} />
     {#snippet failed(error, reset)}
       <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
     {/snippet}
@@ -90,7 +93,7 @@
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
-      <Detail />
+      <Detail device={DeviceDetail} {controls} />
     {/if}
     <div class="line roomhead" inert={!!$detail}>
       {#if !$detail}
