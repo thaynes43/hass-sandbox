@@ -18,13 +18,16 @@ isolated=(--network none --read-only --cap-drop ALL --security-opt no-new-privil
 echo "== image contents"
 docker run -i --rm "${isolated[@]}" --entrypoint python "$image" - <<'PY'
 import os, pathlib
+
+from panel_gateway import camera_http, camera_video, camera_video_http, room_facts
+
 assert os.getuid() == 65532 and os.getgid() == 65532, "image must run as 65532:65532"
 app = pathlib.Path("/app")
 names = {p.name for p in app.rglob("*")}
 for banned in ("fixture.py", "server.py", "tests", "fixtures", "mockups", "node_modules"):
     assert banned not in names, f"unexpected {banned} in image"
 assert (app / "dist/index.html").is_file() and (app / "dist/version.json").is_file()
-print("ok: nonroot, client dist present, no test or fixture content")
+print("ok: nonroot, client dist and runtime imports present, no test or fixture content")
 PY
 
 echo "== negative: no private runtime inputs"
@@ -66,6 +69,8 @@ docker run -d --name "$name" "${isolated[@]}" \
 
 docker exec -i -e DISPLAY_TEST_TOKEN="$token" -e RELEASE="$release" "$name" python - <<'PY'
 import asyncio, http.client, json, os, re, time
+from pathlib import Path
+
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
@@ -104,9 +109,19 @@ assert status == 200 and b"<title>Panel</title>" in body
 assets = re.findall(rb'(?:src|href)="[.](/assets/[^"]+)"', body)
 assert any(name.endswith(b".js") for name in assets)
 assert any(name.endswith(b".css") for name in assets)
-for asset in assets:
-    status, _, data = get(asset.decode())
-    assert status == 200 and data, status
+
+# The Vite manifest also lists lazy chunks and their styles.
+manifest = json.loads(Path("/app/dist/.vite/manifest.json").read_text())
+assert any(entry.get("isDynamicEntry") for entry in manifest.values())
+chunks = {
+    "/" + name
+    for entry in manifest.values()
+    for name in (entry["file"], *entry.get("css", []))
+    if name.endswith((".js", ".css"))
+}
+for asset in sorted({name.decode() for name in assets} | chunks):
+    status, _, data = get(asset)
+    assert status == 200 and data, (asset, status)
 for private in ("/bindings.json", "/displays.json", "/index.html"):
     assert get(private, authenticated=True)[0] == 404, private
 
