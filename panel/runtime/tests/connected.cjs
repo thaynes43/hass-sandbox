@@ -805,7 +805,8 @@ async function checkRoomLines({ page, id }) {
 // A separate session exercises the production server with synthetic Home sources.
 // Exercise the actual publisher projection, image route and object URL lifecycle.
 // Force several clock updates within a single shelf and while a sheet covers it.
-async function checkArtwork({ page, id, home, origin, send, requests, faults }) {
+async function checkArtwork(display) {
+  const { page, id, home, origin, send, requests, faults } = display
   const count = () => requests.filter(url => url.startsWith(origin + '/assets/art/')).length
   const stable = async () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
@@ -852,9 +853,70 @@ async function checkArtwork({ page, id, home, origin, send, requests, faults }) 
   await send('week birthday')
   await id('group-timers').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
+  await checkYard(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
   assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
+}
+
+// Reuse the artwork session so the initial Home request budget is exercised first.
+async function checkYard({ page, id, home, origin, send, requests, faults }) {
+  const reads = () => requests.filter(url => url.startsWith(origin + '/assets/yard/'))
+  assert.equal(reads().length, 0)
+  await id('nav-front-yard').tap()
+  const map = page.locator('img.yard-bg')
+  const lamp = page.locator('[data-yard="5"]')
+  await page.waitForFunction(() => document.querySelector('img.yard-bg')?.naturalWidth > 0)
+  assert.equal(await page.locator('[data-yard]').count(), 19)
+  assert.equal(await lamp.getAttribute('data-state'), 'on')
+  assert.equal(await page.locator('[data-yard="1"]').getAttribute('data-state'), 'unknown')
+  assert.equal(await page.locator('[data-yard="6"]').getAttribute('data-state'), 'off')
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({width, height})
+    assert.ok(await map.evaluate(img => {
+      const box = img.getBoundingClientRect()
+      const room = document.querySelector('.bank-window').getBoundingClientRect()
+      return box.width > room.width / 2 && box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
+        [...document.querySelectorAll('[data-yard]')].every(button => {
+          const b = button.getBoundingClientRect()
+          const x = b.left + b.width / 2
+          const y = b.top + b.height / 2
+          return b.width >= 36 && b.height >= 36 && document.elementFromPoint(x, y) === button &&
+            b.left >= box.x - 1 && b.right <= box.right + 1 && b.top >= box.y - 1 && b.bottom <= box.bottom + 1
+        })
+    }), 'visible map and reachable controls at ' + width)
+  }
+  await lamp.tap()
+  await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
+  await page.touchscreen.tap(52, 520)
+  await id('detail').waitFor({state:'hidden'})
+  assert.deepEqual(reads(), [origin + '/assets/yard/dusk'])
+  await id('theme-open').tap()
+  await id('mode-light').tap()
+  await id('theme-close').tap()
+  await page.waitForFunction(() => {
+    const img = document.querySelector('img.yard-bg')
+    return img?.naturalWidth / img?.naturalHeight > 1.7
+  })
+  assert.equal(reads().at(-1), origin + '/assets/yard/day')
+  await page.touchscreen.tap(52, 520)
+  await home()
+  assert.equal(await map.count(), 0)
+  await page.route('**/assets/yard/*', route => route.fulfill({status:404,body:''}))
+  const refused = page.waitForResponse(r => r.url().endsWith('/assets/yard/day') && r.status() === 404)
+  await id('nav-front-yard').tap()
+  await refused
+  const row = id('entry-yard_5')
+  await row.waitFor()
+  assert.equal(await map.count(), 0)
+  assert.equal(await lamp.isVisible(), false)
+  await row.tap()
+  await id('detail').waitFor()
+  await id('back').tap()
+  await page.touchscreen.tap(52, 520)
+  await home()
+  assert.equal((await send('audit')).commands, 0)
+  assert.deepEqual(faults, [])
 }
 
 async function checkWeek(display) {
