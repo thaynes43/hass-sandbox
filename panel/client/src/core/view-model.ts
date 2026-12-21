@@ -34,12 +34,13 @@ export interface ForecastDay {
 export interface Notice {
   text: string
   active: boolean
+  art?: string
 }
 
 export interface Entry {
   movieCategories?: readonly string[]
-  movieRows?: readonly { category: string; title: string; year: string; runtime: string }[]
-  countdowns?: readonly { title: string; text: string; target: string; active: boolean }[]
+  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
+  countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
@@ -127,6 +128,15 @@ function isText(value: unknown, max = MAX_TEXT): value is string {
   return typeof value === 'string' && value.length <= max
 }
 
+function isRevision(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value)
+}
+
+/** Keep the publisher's text even when the image revision is absent or malformed. */
+export function rowArt(art: unknown) {
+  return isRevision(art) ? { art } : {}
+}
+
 // A bad optional detail cannot suppress the original Home reading. Copy
 // only approved fields, including when a newer gateway adds fields.
 function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
@@ -200,7 +210,7 @@ function noticeList(raw: unknown): Notice[] | undefined {
     if (!isModel(row)) return
     const { text, active } = row
     if (!isText(text) || !text.trim() || typeof active !== 'boolean' || (active && current)) return
-    notices.push({ text, active })
+    notices.push({ text, active, ...rowArt(row.art) })
     current ||= active
   }
   return notices
@@ -265,7 +275,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         if (!isText(category) || !['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon'].includes(category)) return []
         if (!isText(title, 80) || !title.trim() || !isText(year, 4) || (year && !/^[1-9][0-9]{3}$/.test(year))) return []
         if (!isText(runtime, 4) || (runtime && (!/^[1-9][0-9]*$/.test(runtime) || Number(runtime) > 1440))) return []
-        return [{ category, title, year, runtime }]
+        return [{ category, title, year, runtime, ...rowArt(row.art) }]
       })
     }
   }
@@ -277,7 +287,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         const { title, text, target, active } = row
         if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return []
         if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return []
-        return [{ title, text, target, active }]
+        return [{ title, text, target, active, ...rowArt(row.art) }]
       })
       if (valid.length === rows.length && valid.filter((row) => row.active).length <= 1) entry.countdowns = valid
     }
@@ -303,7 +313,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'photos' && kind === 'sensor' && (state === 'playing' || state === 'paused')) {
     // A bad or missing name leaves the reading as it was. The name is kept as sent.
     const revision = raw.photoRevision
-    if (typeof revision === 'string' && /^[a-f0-9]{24}$/.test(revision)) entry.photoRevision = revision
+    if (isRevision(revision)) entry.photoRevision = revision
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }

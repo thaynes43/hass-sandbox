@@ -1,5 +1,5 @@
 import { localDay } from './agenda.ts'
-import { describe, type Entry, type Reading } from './view-model.ts'
+import { describe, rowArt, type Entry, type Reading } from './view-model.ts'
 
 /**
  * The Family countdown page (OP1166): every countdown the publisher reports,
@@ -17,6 +17,7 @@ export interface Countdown {
   target: string
   /** The one the Home card shows now. At most one is. */
   active: boolean
+  art?: string
 }
 
 export type CountdownEntry = Entry & { countdowns?: readonly Countdown[] }
@@ -44,6 +45,7 @@ export interface CountdownRow {
   /** The target in words, or an empty string when none was sent. */
   when: string
   active: boolean
+  art?: string
 }
 
 export interface CountdownSheet {
@@ -82,13 +84,13 @@ export function targetText(target: string, now: number): string | null {
 
 function readRow(raw: unknown, index: number, now: number): CountdownRow | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { title, text, target, active } = raw as Record<string, unknown>
+  const { title, text, target, active, art } = raw as Record<string, unknown>
   if (typeof title !== 'string' || typeof text !== 'string' || typeof target !== 'string' || typeof active !== 'boolean') return null
   const name = title.trim()
   const left = text.trim()
   if (name === '' || title.length > MAX_TITLE || left === '' || text.length > MAX_TEXT) return null
   const when = targetText(target, now)
-  return when === null ? null : { index, title: name, text: left, now: left.toUpperCase() === 'NOW', when, active }
+  return when === null ? null : { index, title: name, text: left, now: left.toUpperCase() === 'NOW', when, active, ...rowArt(art) }
 }
 
 /** One sheet per entry, in the order given. Only `now` and the entries decide the result. */
