@@ -20,6 +20,7 @@ async function withDisplay(browser, admission, check, week = false) {
         PYTHONPATH: '.:panel/gateway',
         PANEL_ADMISSION: admission,
         PANEL_TEST_WEEK: week ? '1' : '0',
+        PANEL_TEST_ART: week === 'art' ? '1' : '0',
       },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
@@ -802,6 +803,58 @@ async function checkRoomLines({ page, id }) {
 }
 
 // A separate session exercises the production server with synthetic Home sources.
+// Exercise the actual publisher projection, image route and object URL lifecycle.
+// Force several clock updates within a single shelf and while a sheet covers it.
+async function checkArtwork({ page, id, home, origin, send, requests, faults }) {
+  const count = () => requests.filter(url => url.startsWith(origin + '/assets/art/')).length
+  const stable = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  }
+  await page.goto(origin + '/')
+  await home()
+  const start = Math.floor(Date.now() / 60_000) * 60_000
+  await setPanelTime(page, start + 1000)
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  const posters = id('group-movies').locator('img.art')
+  const notice = id('group-notifications').locator('img.art')
+  const timer = id('group-timers').locator('img.art')
+  const src = async (el) => {
+    const url = await el.getAttribute('src')
+    assert.ok(url.startsWith('blob:' + origin + '/'))
+    return url
+  }
+  const first = await src(posters)
+  const current = await src(notice)
+  const trip = await src(timer)
+  const initial = count()
+  for (const seconds of [2, 3, 4]) {
+    await setPanelTime(page, start + seconds * 1000)
+    await stable()
+    assert.equal(await src(notice), current)
+    assert.equal(await src(timer), trip)
+    assert.equal(await src(posters), first)
+  }
+  assert.equal(count(), initial)
+  await id('group-weather').tap()
+  await id('detail').waitFor()
+  await setPanelTime(page, start + 16_000)
+  await stable()
+  assert.equal(await src(posters), first)
+  assert.equal(count(), initial)
+  await id('back').tap()
+  await page.waitForFunction(url => {
+    const poster = document.querySelector('[data-testid="group-movies"] img.art')
+    return poster?.naturalWidth && poster.src !== url
+  }, first)
+  assert.equal(count(), initial + 1)
+  await send('week birthday')
+  await id('group-timers').getByText('Birthday').waitFor()
+  assert.equal(await timer.count(), 0)
+  assert.equal((await send('audit')).commands, 0)
+  assert.deepEqual(faults, [])
+  assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
+}
+
 async function checkWeek(display) {
   const { origin, page, cdp, home, id, send, faults, requests } = display
   let photoReading, lunchReport, rotationReport
@@ -1550,6 +1603,7 @@ if (require.main === module) (async () => {
       browser.version(),
     )
     await withDisplay(browser, 'lan', checkLan)
+    await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')

@@ -97,6 +97,8 @@ async def main() -> None:
             )
         views[name] = entries
     week = os.environ.get("PANEL_TEST_WEEK") == "1"
+    art = os.environ.get("PANEL_TEST_ART") == "1"
+    images = {}
     if week:
         install_week(views, records)
         home = views["home"]
@@ -114,20 +116,36 @@ async def main() -> None:
             "a": {"current_frame": board_frame(), "queue": ["NeverShowBoardQueue"], "library": ["NeverShowBoardLibrary"]},
         }
 
+    if art:
+        assert week
+        paths = records["sensor.media_dashboard_status"]["a"]["categories"]
+        for n, items in enumerate(paths.values(), 1):
+            poster = f"/local/media-dashboard/posters/tmdb-{n}.jpg?t=10"
+            items[0]["poster"] = poster
+            images[poster] = ("JPEG", (240, 360))
+        notice = "/local/dashboard-notify/test_notice.png?v=1"
+        records["sensor.test_notices"]["a"]["notifications"][0]["image_url"] = notice
+        trip = "/local/countdown/images/11111111-2222-4333-8444-555555555555.png"
+        records["sensor.test_countdown"]["a"]["active_countdown"].update(image_url=trip, image_version=1)
+        images[notice] = images[trip + "?v=1"] = ("PNG", (480, 300))
+
     async def calendar_http(connection, request):
         if request.path == "/api/websocket":
             return None
-        if week and request.path in {"/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"}:
+        if week and (request.path in images or request.path in {
+            "/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"
+        }):
             # Exercise the real reader and thumbnailer, with distinct shapes to prove rotation.
             assert "Authorization" not in request.headers
             buffer = io.BytesIO()
             size = (720, 960) if request.path.endswith("1.jpg") else (960, 720)
-            Image.new("RGB", size, color="#314f67").save(buffer, format="JPEG")
+            fmt, size = images.get(request.path, ("JPEG", size))
+            Image.new("RGB", size, color="#314f67").save(buffer, format=fmt)
             response = connection.respond(200, "")
             response.body = buffer.getvalue()
             del response.headers["Content-Type"]
             del response.headers["Content-Length"]
-            response.headers["Content-Type"] = "image/jpeg"
+            response.headers["Content-Type"] = "image/" + fmt.lower()
             response.headers["Content-Length"] = str(len(response.body))
             return response
         assert week and request.headers.get("Authorization") == f"Bearer {upstream}"

@@ -15,7 +15,7 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, now, movieDeadline, pickGroup, slotOrder, view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, slotOrder, view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -57,7 +57,12 @@
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state(null)
-  const movies = $derived(group === 'movies' ? movieGlance(entries, $now, room, held) : null)
+  // When a sheet covers the shelf, a ticking timer must not advance it.
+  let movieTime = $state(now.get())
+  $effect.pre(() => {
+    if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
+  })
+  const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, room, held) : null)
   // Notifications: the text on the display now. A swipe or an arrow key reads the others in the list, and
   // the text chosen stays through the publisher's rotation until the reader steps back onto the one on
   // the display, or it is no longer listed. Nothing is sent: the place is kept here only.

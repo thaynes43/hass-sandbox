@@ -248,7 +248,7 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
     ...days.map((day): GlanceCell => ({
       id: `day:${day.date}`,
       day,
-      percentages: bounds.length > 2 ? day.range?.map((degree) => (degree - min) / span * 100) : undefined,
+      percentages: bounds.length > 2 && span > 0 ? day.range?.map((degree) => (degree - min) / span * 100) : undefined,
     })),
     ...others.map((entry): GlanceCell => ({ id: `entry:${entry.key}`, entry })),
   ]

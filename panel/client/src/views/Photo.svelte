@@ -5,6 +5,9 @@
   let { revision, art = false }: { revision: string; art?: boolean } = $props()
   const live = session.state
   const current = $derived(!staleNotice($live, 'home'))
+  // A timer tick can replace a reading with an equivalent object. Only a
+  // new revision should cancel the request or retire the displayed image.
+  const source = $derived((art ? './assets/art/' : './assets/frame/') + revision)
   let visible = $state(!document.hidden)
   let url = $state<string | null>(null)
   let owned = ''
@@ -35,7 +38,7 @@
     // An illustration belongs to one caption. Never show the previous
     // artwork under the next caption while its request is in flight.
     if (art) show(null)
-    const path = (art ? './assets/art/' : './assets/frame/') + revision
+    const path = source
     let retry: ReturnType<typeof setTimeout> | undefined
     async function load() {
       try {

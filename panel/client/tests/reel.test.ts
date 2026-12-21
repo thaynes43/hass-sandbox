@@ -116,7 +116,8 @@ const markup = source.replace(/<script[\s\S]*?<\/script>/, '')
 
 test('the Home card reads the preview from the shared clock and wraps it in the agreed hook', () => {
   assert.deepEqual(compile(source, { filename: 'GroupCard.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
-  assert.ok(source.includes("group === 'movies' ? movieGlance(entries, $now, room, held) : null"))
+  assert.ok(source.includes("if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now"))
+  assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, room, held) : null"))
   const glance = /\{:else if movies\}\s*(<span data-testid="movie-glance">[\s\S]*?)\{:else\}/.exec(markup)?.[1]
   assert.ok(glance, 'the preview is one branch of the card, before the usual rows')
   assert.ok(glance.includes('{movies.label}'))
@@ -124,7 +125,7 @@ test('the Home card reads the preview from the shared clock and wraps it in the 
   assert.ok(glance.includes('{title}'))
   // The page cue is text beside the shelf's name, and only when the shelf has a second page.
   assert.ok(glance.includes("{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}"))
-  // Text only: spans inside the card's one button, with no picture, action or link of its own.
+  // The poster component and text share the card button, with no action or link of their own.
   assert.deepEqual([...new Set([...glance.matchAll(/<([a-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
   assert.doesNotMatch(glance, /\bon[a-z]+=|href|tabindex|role=|style=|url\(|\{@html/)
   assert.equal(source.match(/data-testid="movie-glance"/g)?.length, 1)
