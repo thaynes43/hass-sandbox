@@ -6,7 +6,7 @@ import asyncio
 import math
 import re
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from urllib.parse import urlsplit
 
 MAX_CAMERA_BYTES = 4 * 1024 * 1024
@@ -37,6 +37,9 @@ class CameraReader:
     Bodies must use identity encoding with Content-Length or end at connection close.
     The caller owns image decoding and display authorization.
     """
+
+    # Content types this reader accepts, each with the prefix its body must start with.
+    _signatures: Mapping[bytes, bytes] = _SIGNATURES
 
     def __init__(
         self,
@@ -144,7 +147,7 @@ class CameraReader:
                 headers[name] = value.strip().lower()
         if b"transfer-encoding" in headers or headers.get(b"content-encoding", b"identity") != b"identity":
             raise CameraReadError("encoding")
-        signature = _SIGNATURES.get(headers.get(b"content-type", b""))
+        signature = self._signatures.get(headers.get(b"content-type", b""))
         if signature is None:
             raise CameraReadError("content_type")
 
