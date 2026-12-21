@@ -76,6 +76,10 @@ export default defineConfig(({ mode }) => {
     plugins: [iconSprite(), svelte(), browserRuntime(), versionFile(version)],
     build: {
       target: 'chrome134',
+      // Use Terser's compression alongside Rolldown's Oxc minifier.
+      minify: 'terser',
+      terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
+      rolldownOptions: { output: { minify: true } },
       // Every chrome134 browser supports modulepreload natively, so the polyfill
       // is dead code there. The preload helper, and its `vite:preloadError`
       // event for lazy views, stay.
