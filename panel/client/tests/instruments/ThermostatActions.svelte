@@ -29,6 +29,23 @@
 
   let gesture: { id: string; pointer: number; x: number; y: number } | null = null
 
+  let heldSpace: string | null = null
+  function interrupt() {
+    if (gesture) cancel(gesture.id)
+    if (heldSpace) cancel(heldSpace)
+  }
+  $effect(() => {
+    const host = globalThis.window
+    host.addEventListener('blur', interrupt)
+    host.addEventListener('wheel', interrupt, { passive: true })
+    host.addEventListener('scroll', interrupt, true)
+    return () => {
+      host.removeEventListener('blur', interrupt)
+      host.removeEventListener('wheel', interrupt)
+      host.removeEventListener('scroll', interrupt, true)
+    }
+  })
+
   function start(event: globalThis.PointerEvent, id: string) {
     if (!event.isPrimary || event.button !== 0) return
     actions?.hold(id, 'pointer')
@@ -43,6 +60,7 @@
   function cancel(id: string) {
     actions?.cancel(id, 'pointer')
     actions?.cancel(id, 'space')
+    if (heldSpace === id) heldSpace = null
     if (gesture?.id === id) gesture = null
   }
 
@@ -51,12 +69,14 @@
     if (event.key === 'Enter' && event.repeat) event.preventDefault()
     if (event.key !== ' ') return
     event.preventDefault()
-    if (!event.repeat) actions?.hold(id, 'space')
+    if (!event.repeat) { heldSpace = id; actions?.hold(id, 'space') }
   }
 
   function keyup(event: globalThis.KeyboardEvent, id: string) {
     if (event.key !== ' ') return
     event.preventDefault()
+    if (heldSpace !== id) return
+    heldSpace = null
     actions?.press(id, 'space')
   }
 

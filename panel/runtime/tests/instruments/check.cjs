@@ -140,6 +140,15 @@ async function canceledGestures(page, rig, id) {
   await page.keyboard.press('Escape')
   await page.keyboard.up('Space')
   await rig.idle()
+  await page.keyboard.down('Space')
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+  await page.keyboard.up('Space')
+  await rig.idle()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.evaluate(() => window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 })))
+  await page.mouse.up()
+  await rig.idle()
 }
 
 async function revokeGesture(page, rig, id, capabilities) {
@@ -182,6 +191,18 @@ async function shades(page, rig) {
     assert.equal(await page.getByTestId(unit + '-status').getAttribute('data-reason'), 'rejected')
     await rig.idle()
   }
+  await rig.start('shade', 'kitchen', SHADES, shadeModel())
+  const tilt = page.getByTestId('kitchen-tilt')
+  await tilt.press('Space')
+  const sent = await rig.drain()
+  assert.deepEqual(sent.map(f => f.actionId), ['kitchen.tilt'])
+  await rig.result(sent[0], 'confirmed')
+  await rig.phase('kitchen', 'unconfirmed')
+  await tilt.evaluate(node => node.click())
+  const assisted = await rig.drain()
+  assert.deepEqual(assisted.map(f => f.actionId), ['kitchen.tilt'])
+  await rig.result(assisted[0], 'confirmed')
+  await rig.idle()
   for (const unit of ['one', 'two']) {
     await rig.start('shade', unit, SHADES, shadeModel())
     await rig.phase(unit, 'ready')
