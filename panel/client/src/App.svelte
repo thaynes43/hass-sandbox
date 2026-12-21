@@ -11,6 +11,7 @@
     closeTheme,
     detail,
     dismissLayers,
+    editingRoom,
     goHome,
     now,
     openTheme,
@@ -92,6 +93,7 @@
   function dismiss(): void {
     if ($themeOpen) shutTheme()
     else if ($detail) detail.set(null)
+    else if ($editingRoom) editingRoom.set(false)
     else if ($arrange.on) toggleArrange()
     else if ($route.kind === 'room') {
       document.querySelector<globalThis.HTMLElement>('.rail [aria-current]')?.focus({ preventScroll: true })

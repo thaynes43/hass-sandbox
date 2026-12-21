@@ -574,6 +574,140 @@ async function checkMargins({ page, id, home, slugs, requests }) {
   }
 }
 
+async function checkRoomArrange({ page, id, home, slugs }) {
+  const originalViewport = page.viewportSize()
+  const slug = 'kitchen-dining'
+  const n = slugs.indexOf(slug) + 1
+  assert.ok(n > 0, 'Kitchen must use the existing connected room fixture')
+  const keys = [`row_${n}_0`, `row_${n}_2`]
+  const room = page.locator(`[data-testid="panel-room"][data-room="${slug}"]`)
+  const editor = id('room-edit')
+  const arrange = id('room-arrange')
+  const detail = id('detail')
+  const rowIds = (prefix, rows) => rows.map(key => prefix + key)
+  const rendered = () => room.getByTestId('group-lights').locator('[data-testid^="entry-"]')
+    .evaluateAll(rows => rows.map(row => row.dataset.testid))
+  const draftOrder = () => editor.locator('[data-edit-section="lights"] [data-edit-entry]')
+    .evaluateAll(rows => rows.map(row => row.dataset.editEntry))
+  const focusedArrange = () => page.waitForFunction(() =>
+    document.activeElement?.getAttribute('data-testid') === 'room-arrange')
+  const openEditor = async () => {
+    await arrange.focus()
+    await page.keyboard.press('Enter')
+    await editor.waitFor()
+    await page.waitForFunction(() => document.activeElement?.id === 'room-edit-title')
+  }
+  const saved = async (expected) => {
+    await id('room-edit-save').tap()
+    await editor.waitFor({ state: 'hidden' })
+    assert.deepEqual(await rendered(), rowIds('entry-', expected))
+    await focusedArrange()
+  }
+  const groupShows = async (expected) => {
+    const trigger = room.getByTestId('group-lights-detail')
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await detail.waitFor()
+    assert.deepEqual(await detail.locator('[data-testid^="detail-row_"]')
+      .evaluateAll(rows => rows.map(row => row.dataset.testid)), rowIds('detail-', expected),
+    'group detail must follow the saved visible room order')
+    await detail.getByRole('button', { name: 'Close', exact: true }).tap()
+    await detail.waitFor({ state: 'hidden' })
+    await page.waitForFunction(() =>
+      document.activeElement?.getAttribute('data-testid') === 'group-lights-detail')
+    assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+  }
+  try {
+    await home()
+    // Measure the rendered icon boxes and label lines, including wrapped room names.
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(viewport)
+      const links = await id('rail').locator('a').evaluateAll(links => links.map(link => {
+        const icon = link.querySelector('span')
+        const walker = document.createTreeWalker(link, NodeFilter.SHOW_TEXT)
+        const labels = []
+        let text
+        while ((text = walker.nextNode())) {
+          if (!text.textContent.trim() || text.parentElement.closest('svg')) continue
+          const range = document.createRange()
+          range.selectNodeContents(text)
+          labels.push(...Array.from(range.getClientRects(), rect => rect.toJSON()))
+        }
+        return { hit: link.getBoundingClientRect().toJSON(), icon: icon?.getBoundingClientRect().toJSON(), labels }
+      }))
+      assert.equal(links.length, 12)
+      const first = links[0].icon
+      assert.ok(first && first.width > 0 && first.height > 0)
+      for (const { hit, icon, labels } of links) {
+        assert.ok(icon && ['top', 'bottom', 'width', 'height'].every(edge => Math.abs(icon[edge] - first[edge]) <= 1),
+          'all twelve rail icon boxes must align at ' + viewport.height)
+        assert.ok(Math.abs((icon.left + icon.right) - (hit.left + hit.right)) <= 2,
+          'each rail icon must be centered in its hit target')
+        assert.ok(labels.length > 0 && labels.every(label => label.left >= hit.left - 1 && label.right <= hit.right + 1 &&
+          label.top >= hit.top - 1 && label.bottom <= hit.bottom + 1), 'rail labels must fit their hit targets')
+      }
+    }
+    await id('nav-' + slug).tap()
+    await room.getByTestId('entry-' + keys[0]).waitFor()
+    assert.deepEqual(await rendered(), rowIds('entry-', keys))
+
+    await openEditor()
+    assert.deepEqual(await draftOrder(), keys)
+    const second = editor.locator(`[data-edit-entry="${keys[1]}"]`)
+    await second.getByRole('button', { name: `Move Reading ${n} group 2 up`, exact: true }).press('Enter')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.endsWith(' down'))
+    assert.deepEqual(await draftOrder(), [...keys].reverse())
+    await saved([...keys].reverse())
+    await groupShows([...keys].reverse())
+
+    await openEditor()
+    await id('room-edit-visibility-' + keys[0]).tap()
+    assert.equal(await id('room-edit-visibility-' + keys[0]).getAttribute('aria-pressed'), 'false')
+    await saved([keys[1]])
+    await groupShows([keys[1]])
+    await id('nav-home').tap()
+    await home()
+    await id('nav-' + slug).tap()
+    await room.getByTestId('entry-' + keys[1]).waitFor()
+    assert.deepEqual(await rendered(), rowIds('entry-', [keys[1]]), 'saved room choices must survive Home and back')
+
+    for (const keyboard of [true, false]) {
+      await openEditor()
+      await id('room-edit-reset').tap()
+      assert.deepEqual(await draftOrder(), keys)
+      assert.equal(await id('room-edit-visibility-' + keys[0]).getAttribute('aria-pressed'), 'true')
+      if (keyboard) await page.keyboard.press('Escape')
+      else {
+        const box = await room.boundingBox()
+        assert.ok(box && box.x >= 24)
+        const point = [box.x - 12, box.y + box.height / 2]
+        assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.classList.contains('scrim'), point), true)
+        await page.touchscreen.tap(...point)
+      }
+      await editor.waitFor({ state: 'hidden' })
+      await focusedArrange()
+      assert.equal(new URL(page.url()).hash, '#/rooms/' + slug, 'cancel must dismiss only the editor')
+      assert.deepEqual(await rendered(), rowIds('entry-', [keys[1]]), 'cancel must discard the reset draft')
+      await page.locator('[data-backdrop]').waitFor()
+    }
+    await openEditor()
+    assert.deepEqual(await draftOrder(), [...keys].reverse(), 'cancel must leave the saved order intact')
+    assert.equal(await id('room-edit-visibility-' + keys[0]).getAttribute('aria-pressed'), 'false')
+    await id('room-edit-reset').tap()
+    await saved(keys)
+    await groupShows(keys)
+    await id('nav-home').tap()
+    await home()
+    assert.equal(new URL(page.url()).hash, '#/')
+    assert.equal(await room.count(), 0)
+    assert.equal(await editor.count(), 0)
+    assert.equal(await detail.count(), 0)
+    assert.equal(await page.locator('[data-backdrop], main > .scrim').count(), 0, 'finish on bare Home')
+  } finally {
+    await page.setViewportSize(originalViewport)
+  }
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -650,6 +784,8 @@ async function checkLan(display) {
   await checkRecovery(display)
   await audit()
   await checkAppearance(display)
+  await audit()
+  await checkRoomArrange(display)
   await audit()
 
   // A stale room must release the backdrop and recover without losing the open sheet.
@@ -1070,6 +1206,7 @@ async function checkArtwork(display) {
   await id('group-timers').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
   await checkYard(display)
+  await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
   assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
@@ -1141,6 +1278,49 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await home()
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
+}
+
+async function checkCuratedSummary({ page, id, home }) {
+  await id('nav-kitchen-dining').tap()
+  const cards = page.locator('.cluster .tile')
+  const initial = ['entry-z_light', 'entry-a_shade']
+  const order = () => cards.evaluateAll(items => items.map(node => node.dataset.testid))
+  const meter = id('room-status').locator('[data-glance="fact-meter"]')
+  await meter.waitFor()
+  assert.deepEqual(await order(), initial)
+  assert.match(await cards.first().innerText(), /Kitchen Main Lights/)
+  // A line-based scroll stop can cut through the value below the tile name.
+  const viewport = page.viewportSize()
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const grid = await id('room-scroll').evaluate(node => {
+      const step = parseFloat(getComputedStyle(node).getPropertyValue('--snap-step'))
+      const tile = node.querySelector('.tile')
+      const style = getComputedStyle(tile)
+      return { step, height: node.clientHeight, row: tile.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom) }
+    })
+    assert.equal(grid.height % grid.step, 0, 'the room scroll window must hold whole rows')
+    assert.equal(grid.step, grid.row, 'scroll by one full tile including its margins')
+  }
+  await page.setViewportSize(viewport)
+  await id('room-arrange').tap()
+  await id('room-edit-summary-meter').tap()
+  await id('room-edit-visibility-meter').tap()
+  await id('room-edit-save').tap()
+  await id('entry-meter').waitFor()
+  assert.equal(await meter.count(), 0)
+  await id('nav-home').tap()
+  await home()
+  await id('nav-kitchen-dining').tap()
+  await id('entry-meter').waitFor()
+  assert.equal(await meter.count(), 0)
+  await id('room-arrange').tap()
+  await id('room-edit-reset').tap()
+  await id('room-edit-save').tap()
+  await meter.waitFor()
+  assert.deepEqual(await order(), initial)
+  await id('nav-home').tap()
+  await home()
 }
 
 async function checkWeek(display) {

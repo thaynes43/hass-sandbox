@@ -15,12 +15,12 @@
 :root {
   color-scheme: dark;
   --font: Roboto, Arial, system-ui, sans-serif;
-  --display: 600 76px/84px var(--font);
-  --headline: 600 48px/56px var(--font);
-  --value: 600 34px/40px var(--font);
-  --title: 600 26px/32px var(--font);
+  --display: 500 76px/84px var(--font);
+  --headline: 500 48px/56px var(--font);
+  --value: 500 34px/40px var(--font);
+  --title: 500 26px/32px var(--font);
   --body: 400 22px/28px var(--font);
-  --label: 600 20px/24px var(--font);
+  --label: 500 20px/24px var(--font);
   --detail: 400 18px/22px var(--font);
   --pill: 999px;
   --tap: 64px;
@@ -149,7 +149,7 @@ dd {
 
 h1 {
   font: var(--headline);
-  letter-spacing: -1.5px;
+  letter-spacing: -0.02em;
 }
 
 h2,
@@ -316,7 +316,7 @@ main.theming > :not(.theme) {
 }
 
 .clock {
-  font: 600 54px/1 var(--font);
+  font: 500 54px/1 var(--font);
   letter-spacing: -2px;
   white-space: nowrap;
 }
@@ -421,7 +421,7 @@ main.theming > :not(.theme) {
 
 .big {
   font: var(--headline);
-  letter-spacing: -1.5px;
+  letter-spacing: -0.02em;
 }
 
 .val {
@@ -488,7 +488,7 @@ main.theming > :not(.theme) {
 }
 
 .group .title {
-  font: 600 clamp(17px, min(1.25vw, 2.2vh), 23px)/1.13 var(--font);
+  font: 500 clamp(17px, min(1.25vw, 2.2vh), 23px)/1.13 var(--font);
   letter-spacing: -0.35px;
 }
 
@@ -958,15 +958,16 @@ main.theming > :not(.theme) {
 }
 
 .rail a {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  padding-top: 13px;
-  gap: 7px;
-  padding-inline: 6px;
+  display: grid;
+  grid-template-rows: auto 2.3em;
+  justify-items: center;
+  align-content: center;
+  min-height: 54px;
+  min-width: 0;
+  gap: 4px;
+  padding: 4px 3px;
   border-radius: var(--control);
-  font: 500 clamp(13px, 1.02vw, 19px)/1.14 var(--font);
+  font: 500 clamp(14px, 1.5vh, 16px)/1.15 var(--font);
   text-wrap: balance;
   text-align: center;
 }
@@ -984,6 +985,8 @@ main.theming > :not(.theme) {
   background: var(--selected);
   color: var(--on-selected);
 }
+
+.rail a[aria-current] { border-color: var(--primary); }
 
 .rail a[aria-current] span {
   background: var(--primary);
@@ -1159,7 +1162,7 @@ main.theming > :not(.theme) {
   overflow: hidden;
   background: #111111;
   color: #ffffff;
-  font: 600 calc(var(--cell) * 0.68) / calc(var(--cell) - 1px) var(--font);
+  font: 500 calc(var(--cell) * 0.68) / calc(var(--cell) - 1px) var(--font);
   text-align: center;
 }
 
@@ -1290,7 +1293,7 @@ main.theming > :not(.theme) {
 
 .agenda-title {
   font: var(--body);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .agenda-sub {
@@ -1303,7 +1306,7 @@ main.theming > :not(.theme) {
   border-radius: var(--pill);
   color: var(--on-primary);
   font: var(--detail);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .agenda-flag.quiet {
@@ -1542,7 +1545,7 @@ main.theming > :not(.theme) {
   overflow: hidden;
 }
 .group .event .remaining {
-  font: 600 clamp(27px, 2.35vw, 47px)/1.2 var(--font);
+  font: 500 clamp(27px, 2.35vw, 47px)/1.2 var(--font);
   color: var(--primary);
   letter-spacing: -0.03em;
 }

@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readView } from '../src/core/view-model.ts'
+import { roomLayout } from '../src/core/room-sections.ts'
+import { resolveRoomPreference, roomSections } from '../src/core/room-order.ts'
+
+const room = 'rooms/kitchen-dining'
+const light = { group: 'lights', label: 'Pendant', kind: 'light', state: 'on', attributes: {} }
+
+test('source order and headings take precedence over key and domain, leaving helpers in Arrange', () => {
+  const sections = roomLayout(readView(room, {
+    a: { ...light, roomOrder: 4, roomSection: 'Dining' },
+    b: { ...light, roomOrder: 2, roomSection: 'Kitchen' },
+    c: { ...light, roomOrder: 1, roomSection: '' },
+    d: { ...light, roomOrder: 3, roomSection: 'Kitchen', group: 'fans', kind: 'fan' },
+    e: { ...light, group: 'sensors', kind: 'sensor', glanceLabel: 'Meter', glanceOrder: 1 },
+    f: { ...light, group: 'scenes', kind: 'scene' },
+  }))
+  const layout = roomSections(sections, resolveRoomPreference(room, sections, null))
+  assert.deepEqual(layout.map(s => [s.label, s.entries.map(e => e.key)]), [
+    ['Overview', ['c']], ['Kitchen', ['b', 'd']], ['Dining', ['a']],
+  ])
+  assert.deepEqual(sections.slice(3).map(s => s.hiddenByDefault), [['e'], ['f']])
+})
+
+test('incomplete, foreign or unsafe card metadata cannot convert generic groups into a curated room', () => {
+  const view = readView(room, {
+    a: { ...light, roomOrder: -1, roomSection: 'Hidden' },
+    b: { ...light, roomOrder: 1, roomSection: '<bad>' },
+    c: { ...light, roomOrder: 1.5, roomSection: 'Hidden' },
+    d: { ...light, roomOrder: 1 },
+  })
+  assert.deepEqual(roomLayout(view).map(s => [s.id, s.entries.length]), [['lights', 4]])
+  assert.equal(readView('home', { a: { ...light, group: 'weather', roomSection: '', roomOrder: 1 } }).entries[0].roomOrder, undefined)
+})
+
+test('outdoor map positions, independent of opaque key order, lead the default list', () => {
+  const view = readView('rooms/front-yard', { a: { ...light, yard: 2 }, b: { ...light, yard: 1 } })
+  assert.deepEqual(roomLayout(view)[0].entries.map(e => e.key), ['b', 'a'])
+  assert.deepEqual(view.entries.map(e => e.key), ['a', 'b'])
+})

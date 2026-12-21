@@ -1,0 +1,167 @@
+"""Curated room cards annotate existing exact bindings without adding readable data."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from panel_gateway.connected import _ROOM_CARDS, VIEW_IDS, load_policy, project_view
+from panel_gateway.room_exterior import ROOMS as EXTERIOR_ROOMS
+from panel_gateway.room_facts import glance_fact
+from panel_gateway.room_main import ROOMS as MAIN_ROOMS
+from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
+from tests.fakes import settle
+from tests.harness import Harness, async_test, of_type
+from tests.test_connected import _item, binding
+
+ROOMS = {**EXTERIOR_ROOMS, **MAIN_ROOMS, **UPSTAIRS_ROOMS}
+_GROUPS = {
+    "binary_sensor": "sensors",
+    "climate": "climate",
+    "cover": "covers",
+    "fan": "fans",
+    "light": "lights",
+    "lock": "doors",
+    "media_player": "media",
+    "sensor": "sensors",
+    "switch": "switches",
+}
+_KITCHEN = "rooms/kitchen-dining"
+_SHARED_LIGHT = "light.downstairs_kitchen_back_yard_spotlight"
+_EBIKE = "switch.shed_ebike_power_switch"
+_OLD_EBIKE = "switch.upstairs_cloffice_fridge_power_switch"
+
+
+def _room(view_id: str) -> list[dict[str, Any]]:
+    return [
+        _item(f"card_{n:02d}", entity, _GROUPS[entity.partition(".")[0]], label="Synthetic label")
+        for n, (entity, _, _) in enumerate(ROOMS[view_id])
+    ]
+
+
+def test_public_tables_have_unique_view_entity_pairs_and_contiguous_orders() -> None:
+    tables = (EXTERIOR_ROOMS, MAIN_ROOMS, UPSTAIRS_ROOMS)
+    assert sum(len(table) for table in tables) == len(ROOMS) == 11
+    assert set(ROOMS) == set(VIEW_IDS[1:]) - {"rooms/front-yard"}
+    assert sum(len(cards) for cards in ROOMS.values()) == len(_ROOM_CARDS) == 132
+    for view_id, cards in ROOMS.items():
+        assert len({entity for entity, _, _ in cards}) == len(cards)
+        assert [_ROOM_CARDS[view_id, entity] for entity, _, _ in cards] == [
+            (label, section, order)
+            for order, (_, section, label) in enumerate(cards, start=1)
+        ]
+        assert all(label and len(label) <= 80 and len(section) <= 80 for _, section, label in cards)
+
+
+def test_shed_uses_current_ebike_ids_without_old_aliases() -> None:
+    assert EXTERIOR_ROOMS["rooms/shed"][:2] == (
+        ("sensor.shed_ebike_power_switch_electric_consumption_w", "", "E-Bike Consumption"),
+        (_EBIKE, "", "E-Bike"),
+    )
+    assert not any("upstairs_cloffice_fridge_power_switch" in entity for _, entity in _ROOM_CARDS)
+
+
+@pytest.mark.parametrize("view_id", tuple(ROOMS))
+def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> None:
+    data = binding()
+    items = _room(view_id)
+    data["views"][view_id] = items[::-1]
+    policy = load_policy(data)
+    model = project_view(policy, view_id, {}, {})
+    assert tuple(model) == tuple(item["id"] for item in items[::-1])
+    assert policy.views[view_id].features == tuple(model)
+    assert policy.entity_ids == {
+        "sensor.synthetic_temp", "sensor.synthetic_missing", "light.synthetic_lamp",
+        *(entity for entity, _, _ in ROOMS[view_id]),
+    }
+    assert not policy.actions and not policy.allowed_calls
+    for n, (entity, section, label) in enumerate(ROOMS[view_id]):
+        row = model[f"card_{n:02d}"]
+        domain = entity.partition(".")[0]
+        expected: dict[str, Any] = {
+            "label": label, "group": _GROUPS[domain], "kind": domain,
+            "state": None, "attributes": {}, "roomSection": section, "roomOrder": n + 1,
+        }
+        if (fact := glance_fact(view_id, domain, entity)) is not None:
+            expected["glanceLabel"], expected["glanceOrder"] = fact
+        assert row == expected
+        assert policy.entity_attributes[entity] == frozenset()
+    emitted = json.dumps(model)
+    assert not any(
+        json.dumps(entity) in emitted or json.dumps(entity.partition(".")[2]) in emitted
+        for entity, _, _ in ROOMS[view_id]
+    )
+
+
+def test_no_metadata_or_label_override_from_another_view_an_alias_or_a_repeat() -> None:
+    data = binding()
+    data["views"]["home"] = [_item("home_same", _SHARED_LIGHT, "climate", label="Home label")]
+    data["views"]["rooms/primary"] = [
+        _item("wrong_room", _SHARED_LIGHT, "lights", label="Other room label"),
+    ]
+    data["views"]["rooms/shed"] = [
+        _item("old_alias", _OLD_EBIKE, "switches", label="Old label"),
+        _item("current", _EBIKE, "switches", label="Current label"),
+    ]
+    data["views"][_KITCHEN] = [
+        _item("duplicate_a", _SHARED_LIGHT, "lights", label="First label"),
+        _item("duplicate_b", _SHARED_LIGHT, "lights", label="Second label"),
+        _item("near_match", _SHARED_LIGHT + "_2", "lights", label="Near label"),
+        _item("wrong_domain", "switch.downstairs_kitchen_back_yard_spotlight", "switches", label="Domain label"),
+        _item("same_label", "light.synthetic_other", "lights", label="Backyard Spotlight"),
+    ]
+    policy = load_policy(data)
+    for view_id in ("home", "rooms/primary", _KITCHEN):
+        model = project_view(policy, view_id, {}, {})
+        for item in data["views"][view_id]:
+            assert model[item["id"]]["label"] == item["label"]
+            assert "roomSection" not in model[item["id"]] and "roomOrder" not in model[item["id"]]
+    shed = project_view(policy, "rooms/shed", {_OLD_EBIKE: "on", _EBIKE: "off"}, {})
+    assert shed["old_alias"] == {
+        "label": "Old label", "group": "switches", "kind": "switch", "state": "on", "attributes": {},
+    }
+    assert (shed["current"]["label"], shed["current"]["roomSection"], shed["current"]["roomOrder"]) == (
+        "E-Bike", "", 2,
+    )
+
+
+def test_shared_entity_gets_only_its_own_room_label_section_and_order() -> None:
+    data = binding()
+    for view_id in (_KITCHEN, "rooms/back-yard"):
+        data["views"][view_id] = [
+            _item("kitchen_card" if view_id == _KITCHEN else "yard_card", _SHARED_LIGHT, "lights"),
+        ]
+    policy = load_policy(data)
+    kitchen = project_view(policy, _KITCHEN, {_SHARED_LIGHT: "off"}, {})["kitchen_card"]
+    yard = project_view(policy, "rooms/back-yard", {_SHARED_LIGHT: "off"}, {})["yard_card"]
+    assert (kitchen["label"], kitchen["roomSection"], kitchen["roomOrder"]) == ("Backyard Spotlight", "Kitchen", 11)
+    assert (yard["label"], yard["roomSection"], yard["roomOrder"]) == ("Back Yard Spotlight", "", 1)
+
+
+@async_test
+async def test_snapshot_and_diff_emit_curated_fields_without_identifiers_or_extra_slots() -> None:
+    data = binding()
+    data["views"]["rooms/shed"] = [_item("bike_card", _EBIKE, "switches", label="Synthetic label")]
+    policy = load_policy(data)
+    async with Harness(states={_EBIKE: "off"}, policy=policy) as h:
+        client = await h.client(view="rooms/shed")
+        (snap,) = client.drain()
+        assert h.ha.subscriptions[-1] == [_EBIKE]
+        assert snap["model"] == {
+            "bike_card": {
+                "label": "E-Bike", "group": "switches", "kind": "switch", "state": "off",
+                "attributes": {}, "roomSection": "", "roomOrder": 2,
+            },
+        }
+        h.ha.set_state(_EBIKE, "on")
+        await settle()
+        (diff,) = of_type(client.drain(), "diff")
+        assert set(diff["changes"]) == {"bike_card"}
+        assert diff["changes"]["bike_card"] == {**snap["model"]["bike_card"], "state": "on"}
+        assert _EBIKE not in repr(snap) + repr(diff)
+        assert _EBIKE.partition(".")[2] not in repr(snap) + repr(diff)
+        home = await h.client(view="home")
+        (home_snap,) = home.drain()
+        assert "roomSection" not in repr(home_snap) and "roomOrder" not in repr(home_snap)

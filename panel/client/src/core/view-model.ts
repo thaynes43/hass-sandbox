@@ -41,6 +41,9 @@ export interface Entry {
   /** The gateway selects and names room readings. Neither field supplies a value. */
   glanceLabel?: string
   glanceOrder?: number
+  /** Position of a direct card in the Connect subpage. */
+  roomOrder?: number
+  roomSection?: string
   expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
@@ -252,6 +255,12 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  const { roomOrder, roomSection } = raw
+  if (room && typeof roomOrder === 'number' && Number.isInteger(roomOrder) && roomOrder > 0 && roomOrder <= 128 &&
+      typeof roomSection === 'string' && /^[A-Za-z0-9 &,'()-]{0,48}$/.test(roomSection)) {
+    entry.roomSection = roomSection
+    entry.roomOrder = roomOrder
+  }
   const { glanceLabel, glanceOrder } = raw
   if (room && isText(glanceLabel, 26) && /^[A-Za-z0-9][A-Za-z0-9 ()-]*$/.test(glanceLabel) &&
       typeof glanceOrder === 'number' && Number.isInteger(glanceOrder) && glanceOrder >= 1 && glanceOrder <= 12) {
