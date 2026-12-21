@@ -91,8 +91,12 @@ unavailable calendar is counted in a notice. All test events are made up.
 - Countdown follows the active family event and lists up to 32 published
   countdowns. It uses the remaining time from AppDaemon and shows target
   dates in New York time when available.
-- Garage and Locks count each reported state separately. An unrecognized
-  lock or cover state reads Unknown. Check each device before relying on it.
+- With all four entry locks configured, Locks follows the wall display's
+  expectations. Three normally lock and one normally stays unlocked.
+  All OK means their readings match those expectations. Tap for actual
+  readings, including which lock normally stays unlocked. A missing or
+  unknown reading prevents All OK. Other lock sets and Garage count
+  reported states separately. Check each device before relying on it.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
   A missing reading stays unreported.
@@ -142,6 +146,8 @@ and Schedule cards. Board, Calendar and Movies start in the third column.
 Notifications and Health sit under Weather. Photos and Music start in the fourth. Arrange swaps the twelve movable cards.
 Photos follows the published Immich frame. Tap it to see the active filter,
 fetcher status, previous and next fetch times and count when reported.
+During a brief retry, the previous image can stay visible within the same
+album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. Saved orders retain the
 relative order of the twelve movable cards and drop the old Countdown slot.

@@ -1037,10 +1037,15 @@ async function checkWeek(display) {
     assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
     assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
   }
-  const portraitResponse = page.waitForResponse(r => r.url().includes('/assets/frame/') && r.ok())
+  let portraitBytes
+  await page.route('**/assets/frame/*', async route => {
+    const response = await route.fetch()
+    portraitBytes = await response.body()
+    await route.fulfill({ response })
+  }, { times: 1 })
   await send('week portrait')
   await currentFrame(true)
-  const portraitBytes = await (await portraitResponse).body()
+  assert.ok(portraitBytes.length)
   const firstRevision = photoReading.photoRevision
   await photos.tap()
   await id('detail').waitFor()
@@ -1730,7 +1735,10 @@ async function checkWeek(display) {
   // Chromium also reports local object URL loads as requests. Only a JPEG
   // created by this same-origin renderer may use one, never an HTTP redirect.
   const blobs = requests.filter(url => url.startsWith('blob:'))
-  assert.ok(blobs.length <= 4)
+  // Four decoded frames for rotation and four for the two filter transitions.
+  // Neither the 503 nor a label-only update may create another object URL.
+  assert.ok(blobs.length <= 8)
+  assert.equal(new Set(blobs).size, blobs.length)
   assert.ok(blobs.every(url => url.startsWith('blob:' + origin + '/') && /^[-a-f0-9]{36}$/.test(url.split('/').pop())))
   assert.ok(requests.every(url => url.startsWith(origin + '/') || blobs.includes(url)))
 }

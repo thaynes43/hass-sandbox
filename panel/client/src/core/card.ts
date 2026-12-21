@@ -1,4 +1,4 @@
-import { accessException, accessRank } from './access-view.ts'
+import { accessFlag, accessRank, normallyUnlocked } from './access-view.ts'
 import { accessState, isNote, type Entry } from './view-model.ts'
 
 /**
@@ -27,8 +27,8 @@ export interface CardPlan {
 const ROW_PX = 30
 const DENSE_PX = 22
 
-function accessRow(entry: Entry): number {
-  return accessRank(accessState(entry)?.status ?? null)
+function accessRow(entry: Entry, exception?: Entry): number {
+  return accessRank(accessState(entry)?.status ?? null, entry === exception)
 }
 
 /**
@@ -36,7 +36,7 @@ function accessRow(entry: Entry): number {
  * card has only a few rows, and key order can hide important readings. The
  * rank comes from the typed reading, never from its key, label or position.
  */
-const FIRST_ROWS: ReadonlyMap<string, (entry: Entry) => number> = new Map([
+const FIRST_ROWS: ReadonlyMap<string, (entry: Entry, exception?: Entry) => number> = new Map([
   // Thermostats, then the sensors beside them.
   ['climate', ({ kind }: Entry) => (kind === 'climate' ? 0 : 1)],
   // Keep the heartbeat and its stale warning visible even in a compact place.
@@ -58,16 +58,17 @@ const FIRST_ROWS: ReadonlyMap<string, (entry: Entry) => number> = new Map([
  * Entries of equal rank, and every entry of a group with no rule, keep the
  * order they came in. The list handed in is not changed.
  */
-export function cardOrder(entries: readonly Entry[]): Entry[] {
-  const rank = (entry: Entry): number => FIRST_ROWS.get(entry.group)?.(entry) ?? 0
+export function cardOrder(entries: readonly Entry[], exception = normallyUnlocked(entries)): Entry[] {
+  const rank = (entry: Entry): number => FIRST_ROWS.get(entry.group)?.(entry, exception) ?? 0
   return [...entries].sort((a, b) => rank(a) - rank(b))
 }
 
 export function planCard(entries: readonly Entry[], room: number, perLine: number): CardPlan {
-  const ordered = cardOrder(entries)
+  const exception = normallyUnlocked(entries)
+  const ordered = cardOrder(entries, exception)
   const group = ordered[0]?.group
   const exceptions = group === 'garage' || group === 'locks'
-    ? ordered.filter((entry) => accessException(accessState(entry)?.status ?? null)).length
+    ? ordered.filter((entry) => accessFlag(accessState(entry)?.status ?? null, entry === exception)).length
     : 0
   // A text helper can repeat an old all-clear. Keep it in the detail when any typed reading needs attention.
   const candidates = exceptions ? ordered.filter((entry) => entry.kind !== 'input_text') : ordered
