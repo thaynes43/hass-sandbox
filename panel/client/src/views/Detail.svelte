@@ -11,7 +11,6 @@
   import { bannerText } from '../core/status.ts'
   import { healthReadings } from '../core/view-model.ts'
   import NowPlaying from './NowPlaying.svelte'
-  import MovieDetail from './MovieDetail.svelte'
   import AccessDetail from './AccessDetail.svelte'
   import ClimateDetail from './ClimateDetail.svelte'
   import CountdownDetail from './CountdownDetail.svelte'
@@ -21,13 +20,18 @@
   import HealthDetail from './HealthDetail.svelte'
   import TimerDetail from './TimerDetail.svelte'
   import WeatherDetail from './WeatherDetail.svelte'
-  import SchoolDetail from './SchoolDetail.svelte'
 
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
     if (homeGroup === 'cameras') {
       void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => {})
+    }
+    if (homeGroup === 'lunch' || homeGroup === 'schedule') {
+      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
+    }
+    if (homeGroup === 'movies') {
+      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => {})
     }
     document.getElementById('detail-back')?.focus()
     return () => void tick().then(() => opener?.focus({ preventScroll: true }))
@@ -48,9 +52,11 @@
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
-  // A chunk failure keeps the normal, live text cards.
   const epoch = $live.epoch
+  // While a detail loads or if its chunk fails, keep the normal, live text cards.
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
+  let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
+  let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
   const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
 </script>
@@ -70,7 +76,7 @@
     <NowPlaying entry={entries[0]} />
   {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
-  {:else if homeGroup === 'movies'}
+  {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} />
   {:else if homeGroup === 'garage' || homeGroup === 'locks'}
     <AccessDetail {entries} now={$now} group={homeGroup} />
@@ -88,7 +94,7 @@
     <NoticeDetail {entries} now={$now} />
   {:else if homeGroup === 'health'}
     <HealthDetail {entries} now={$now} />
-  {:else if homeGroup === 'lunch' || homeGroup === 'schedule'}
+  {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
   {:else}
     <div class="sheets" class:single={entries.length < 2}>
