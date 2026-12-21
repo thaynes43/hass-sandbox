@@ -227,6 +227,28 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
     assert list(after["row_a"])[:5] == list(before["row_a"])
 
 
+@pytest.mark.parametrize("state", ["unknown", "unavailable", None])
+def test_bound_fact_distinguishes_unknown_from_unavailable_or_missing(state: str | None) -> None:
+    data = binding()
+    unlisted = "sensor.synthetic_lux"
+    attrs = ["unit_of_measurement", "device_class"]
+    data["views"][_KITCHEN] = [
+        _item("row_fact", _LUX, "sensors", attrs),
+        _item("row_other", unlisted, "sensors", attrs),
+    ]
+    reported = {"unit_of_measurement": "lx", "device_class": "illuminance"}
+    states = {entity: state for entity in (_LUX, unlisted)} if state is not None else {}
+    rows = project_view(load_policy(data), _KITCHEN, states, {_LUX: reported, unlisted: reported})
+    fact = rows["row_fact"]
+    assert _facts(fact) == ("Kitchen light level", 1)
+    assert fact["state"] is None and fact["attributes"] == {}
+    if state == "unknown":
+        assert fact["unknown"] is True
+    else:
+        assert "unknown" not in fact
+    assert "unknown" not in rows["row_other"]
+
+
 def test_no_fact_from_a_display_name_another_view_a_near_match_or_a_repeat() -> None:
     data = binding()
     data["views"]["home"] = [

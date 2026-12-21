@@ -39,7 +39,7 @@ when no state is reported. The marker identifies their position on the yard map.
 A room entry whose view, domain and complete entity match a room_facts row, and whose
 entity that view binds exactly once, carries glanceLabel (fixed code text, at most 26
 characters) and glanceOrder (1 through 12) even when no state is reported (OP1337; see
-room_facts). No Home entry carries them, and no other field of the entry changes.
+room_facts). The unknown flag identifies an explicit unknown state on those entries.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -367,7 +367,9 @@ class ConnectedFeature(FeatureSpec):
             result["expectUnlocked"] = True
         if self.glance is not None:
             result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
-        if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
+        if states.get(self.entity) == "unknown" and (
+            self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
+        ):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
             movies = (attributes or {}).get(self.entity, {}).get("categories")
