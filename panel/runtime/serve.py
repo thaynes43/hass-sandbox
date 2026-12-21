@@ -6,7 +6,7 @@ import gzip
 import json
 import os
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,6 +19,7 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
+from panel_gateway.art_frame import ArtFrame, ArtReader
 from panel_gateway.calendar_feed import HttpCalendarFetcher
 from panel_gateway.config import (
     ConfigError,
@@ -253,6 +254,8 @@ def create_app() -> FastAPI:
     }
     config = gateway.config
     frame = PhotoFrame(gateway, FrameReader(config.ha_url))
+    # Published art has its own cache, budgets and worker; it does not need the photo publisher.
+    art = ArtFrame(gateway, ArtReader(config.ha_url))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -261,6 +264,7 @@ def create_app() -> FastAPI:
             yield
         finally:
             frame.close()
+            art.close()
             await gateway.stop()
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
@@ -280,7 +284,7 @@ def create_app() -> FastAPI:
             identity = config.displays.get(token_digest(request.cookies.get(SESSION_COOKIE, "")))
         return identity.profile_id if identity is not None else None
 
-    def frame_refusal(request: Request) -> int | None:
+    def frame_refusal(request: Request, source: PhotoFrame | ArtFrame) -> int | None:
         """A same-origin, admitted, Home-permitted read of no caller-chosen path, or a status."""
         if request.method != "GET":
             return 405
@@ -298,29 +302,34 @@ def create_app() -> FastAPI:
         if site not in ([], ["same-origin"]) or (origin and (len(origin) != 1 or origin[0] not in config.allowed_origins)):
             return 403
         profile = display_profile(request)
-        if profile is None or not frame.permits(profile):
+        if profile is None or not source.permits(profile):
             return 403
         return None
 
-    async def frame_still(request: Request) -> Response:
-        refusal = frame_refusal(request)
-        if refusal is not None:
-            if refusal == 403 and frame.deny() == "throttled":
-                refusal = 429
-            headers = {**_FRAME_HEADERS, "Allow": "GET"} if refusal == 405 else _FRAME_HEADERS
-            return Response(status_code=refusal, headers=headers)
-        try:
-            data = await frame.get(request.path_params.get("revision", ""))
-        except FrameError as err:
-            return Response(status_code=_FRAME_STATUS.get(err.reason, 404), headers=_FRAME_HEADERS)
-        return Response(data, media_type="image/jpeg", headers=_FRAME_HEADERS)
+    def still_route(source: PhotoFrame | ArtFrame) -> Callable[[Request], Awaitable[Response]]:
+        async def still(request: Request) -> Response:
+            refusal = frame_refusal(request, source)
+            if refusal is not None:
+                if refusal == 403 and source.deny() == "throttled":
+                    refusal = 429
+                headers = {**_FRAME_HEADERS, "Allow": "GET"} if refusal == 405 else _FRAME_HEADERS
+                return Response(status_code=refusal, headers=headers)
+            try:
+                data = await source.get(request.path_params.get("revision", ""))
+            except FrameError as err:
+                return Response(status_code=_FRAME_STATUS.get(err.reason, 404), headers=_FRAME_HEADERS)
+            return Response(data, media_type="image/jpeg", headers=_FRAME_HEADERS)
 
-    # The LAN ingress already routes /assets/. This dynamic subroute always
-    # checks Home admission and sends no-store, unlike the immutable build.
-    app.add_api_route(
-        "/assets/frame/{revision}", frame_still, include_in_schema=False,
-        methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    )
+        return still
+
+    # The LAN ingress already routes /assets/. These dynamic subroutes always
+    # check Home admission and send no-store, unlike the immutable build. Both
+    # run the same checks; each source keeps its own budgets.
+    for prefix, source in (("frame", frame), ("art", art)):
+        app.add_api_route(
+            f"/assets/{prefix}/{{revision}}", still_route(source), include_in_schema=False,
+            methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        )
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:
