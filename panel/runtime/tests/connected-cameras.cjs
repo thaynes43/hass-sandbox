@@ -110,8 +110,7 @@ async function checkEnabled(display) {
     const started = cameraAttempts[0]
     if (started) return { ...started, gets: cameraGets[started.key] }
   }, 'the first demand did not reach the upstream camera proxy')
-  const firstBrowserRead = trace.reads().find(({ path }) => path === `${cameraPath}/${first.key}`)?.request
-  assert.ok(firstBrowserRead)
+  const firstBrowserRead = await until(() => trace.reads().find(({ path }) => path === `${cameraPath}/${first.key}`)?.request, 'the first camera request was not observed in Chromium')
   const [peer] = await Promise.all([
     probe(first.key),
     (async () => {
@@ -175,10 +174,9 @@ async function checkEnabled(display) {
   // Socket setup after the broker timestamp can vary by a few milliseconds.
   assert.ok(refresh.at - firstAt >= 4980, 'upstream refresh ran within the five-second minimum')
 
-  const refreshing = trace.reads().findLast(({ path, request }) =>
+  const refreshing = await until(() => trace.reads().findLast(({ path, request }) =>
     path === `${cameraPath}/${refresh.key}` && !trace.responses.has(request) && !trace.failed.has(request),
-  )?.request
-  assert.ok(refreshing, 'expected a browser refresh waiting for the held upstream response')
+  )?.request, 'expected a browser refresh waiting for the held upstream response')
   const [withdrawal] = await Promise.all([
     page.waitForResponse((response) => trace.demand(response) && response.request().postDataJSON().keys.length === 0),
     page.waitForEvent('requestfailed', { predicate: (request) => request === refreshing }),
