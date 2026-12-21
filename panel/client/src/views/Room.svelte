@@ -42,7 +42,7 @@
     return filled
   })
   // What this room's own entries report, in a few words. It is empty when they report none of it.
-  const glance = $derived(roomGlance($view.entries))
+  const glance = $derived(shown ? roomGlance($view.entries) : [])
 </script>
 
 <section class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} aria-label={$route.label}>
