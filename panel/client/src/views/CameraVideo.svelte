@@ -7,26 +7,32 @@
   const live = session.state
   const current = $derived($live.viewId === 'home' && $live.epoch === epoch && !bannerText($live))
   let video: HTMLVideoElement
-  let state = $state('idle')
-  const active = $derived(state === 'starting' || state === 'playing')
+  let phase = $state('idle')
+  const active = $derived(phase === 'starting' || phase === 'playing')
   let cancel: (() => void) | undefined
 
   // Invalidate the old tap even if the parent reuses this component.
   $effect.pre(() => {
-    if (current && cameraKey && epoch) return () => cancel?.()
+    if (current && cameraKey && epoch) return () => {
+      cancel?.()
+      cancel = undefined
+      phase = 'idle'
+    }
   })
 
   function toggle() {
     if (active) cancel?.()
-    else if (current) cancel = playCamera(video, cameraKey, epoch, (next) => { state = next })
+    else if (current) cancel = playCamera(video, cameraKey, epoch, (next) => { phase = next })
   }
 </script>
 
-<video bind:this={video} muted playsinline class:playing={state === 'playing'}></video>
+<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>
 <div>
-  {#if state === 'failed'}<span role="status">Video unavailable</span>{/if}
-  <button type="button" class="chip" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
-    {active ? 'Stop' : state === 'failed' ? 'Retry live' : 'Play live'}
+  {#if phase === 'starting' || phase === 'failed'}
+    <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
+  {/if}
+  <button type="button" class="chip primary" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
+    {active ? 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
   </button>
 </div>
 
