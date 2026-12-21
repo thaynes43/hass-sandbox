@@ -1,8 +1,8 @@
 """Fixed room glance labels and order for exact bound room entries (OP1337).
 
-Each room popup in ``home-assistant/dashboards/wall-display.yaml`` opens with one
-summary that names specific entities. This table repeats those references, room by
-room and in reading order, with a fixed label written here. ``glance_fact`` answers
+The room cards under ``home-assistant/cards/unifi-connect/dock-bar/`` supply the
+room summaries. This table repeats their exact entity references in reading order
+with a fixed label written here. ``glance_fact`` answers
 only for an exact (room view, domain, entity) match, so a room entry gains a trusted
 label and position without any reading of its display name.
 
@@ -31,7 +31,7 @@ ORDER_KEY = "glanceOrder"
 GlanceFact = tuple[str, int]
 """A fixed label and its 1-based position in the room summary."""
 
-# (domain, object ID, label), in the order of the room's summary in wall-display.yaml.
+# (domain, object ID, label), in the order of the UniFi Connect room card's summary.
 _Row = tuple[str, str, str]
 _ROOMS: Mapping[str, tuple[_Row, ...]] = MappingProxyType(
     {
@@ -47,7 +47,7 @@ _ROOMS: Mapping[str, tuple[_Row, ...]] = MappingProxyType(
             ("binary_sensor", "side_yard_g5_ptz_motion", "Side yard camera motion"),
             ("binary_sensor", "back_yard_ai_pro_is_dark", "Backyard darkness"),
             ("sensor", "generac_2232402_status", "Generator"),
-            ("binary_sensor", "haynes_spa_transport_connection", "Spa connection"),
+            ("binary_sensor", "westford_spa_transport_connection", "Spa connection"),
         ),
         "rooms/driveway-garage": (
             ("light", "garage_driveway_inovelli_dimmer", "Driveway lights"),

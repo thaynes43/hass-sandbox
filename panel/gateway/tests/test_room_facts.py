@@ -1,7 +1,7 @@
 """Room glance labels and order (OP1337): the fixed table, the projection and the wire.
 
-The table is checked against the checked-in public dashboard. Every binding label,
-state and attribute here is synthetic.
+The table is checked against the checked-in UniFi Connect room cards. Every binding
+label, state and attribute here is synthetic.
 """
 
 from __future__ import annotations
@@ -28,21 +28,20 @@ from tests.fakes import settle
 from tests.harness import Harness, async_test, of_type
 from tests.test_connected import _item, binding
 
-_DASHBOARD = Path(__file__).resolve().parents[3] / "home-assistant/dashboards/wall-display.yaml"
-# Each room view and the popup that shows it on the existing wall display.
-_POPUPS = {
-    "rooms/shed": "#shed-popup",
-    "rooms/front-yard": "#front-yard-popup",
-    "rooms/back-yard": "#back-yard-popup",
-    "rooms/driveway-garage": "#driveway-popup",
-    "rooms/entrance": "#entrance-popup",
-    "rooms/kitchen-dining": "#kitchen-popup",
-    "rooms/living-room": "#livingroom-popup",
-    "rooms/study-foyer": "#study-foyer-popup",
-    "rooms/primary": "#primary-popup",
-    "rooms/cloffice": "#cloffice-popup",
-    "rooms/kids-bedrooms": "#kids-popup",
-    "rooms/bed-bath-beyond": "#bbb-popup",
+_DOCK_CARDS = Path(__file__).resolve().parents[3] / "home-assistant/cards/unifi-connect/dock-bar"
+_ROOM_CARDS = {
+    "rooms/shed": "shed-page-card.yaml",
+    "rooms/front-yard": "front-yard-page-card.yaml",
+    "rooms/back-yard": "back-yard-page-card.yaml",
+    "rooms/driveway-garage": "driveway-page-card.yaml",
+    "rooms/entrance": "entrance-page-card.yaml",
+    "rooms/kitchen-dining": "kitchen-page-card.yaml",
+    "rooms/living-room": "livingroom-page-card.yaml",
+    "rooms/study-foyer": "study-foyer-page-card.yaml",
+    "rooms/primary": "primary-page-card.yaml",
+    "rooms/cloffice": "cloffice-page-card.yaml",
+    "rooms/kids-bedrooms": "kids-page-card.yaml",
+    "rooms/bed-bath-beyond": "bbb-page-card.yaml",
 }
 _GROUPS = {
     "sensor": "sensors",
@@ -58,15 +57,13 @@ _LUX = "sensor.downstairs_kitchen_sink_inovelli_presence_illuminance"
 _PLAYER = "media_player.kitchen"
 
 
-def _summary_references(popup: str) -> list[str]:
-    """Entities the popup's summary reads, in order, without adding a YAML dependency."""
-    text = _DASHBOARD.read_text(encoding="utf-8")
-    section = re.search(rf"^ +hash: '{re.escape(popup)}'\n(.*?)(?=^ +hash: |\Z)", text, re.MULTILINE | re.DOTALL)
-    assert section is not None
-    blocks = re.findall(r"^( +)content: >\n((?:\1 .*\n|\n)+)", section.group(1), re.MULTILINE)
-    assert len(blocks) <= 1  # one summary per room popup, or none
-    found = re.findall(r"\b(?:states|is_state)\('([a-z_]+\.[a-z0-9_]+)'", blocks[0][1] if blocks else "")
-    return list(dict.fromkeys(found))
+def _summary_references(filename: str) -> list[str]:
+    """Entities the room card's summary reads, in order, without a YAML dependency."""
+    text = (_DOCK_CARDS / filename).read_text(encoding="utf-8")
+    blocks = re.findall(r"^    content: [|>][+-]?\n((?:      .*\n|\n)+)", text, re.MULTILINE)
+    assert len(blocks) <= 1  # Each card has at most one Markdown summary.
+    found = re.findall(r"\b(?:states|is_state)\(\s*(['\"])([a-z_]+\.[a-z0-9_]+)\1", blocks[0] if blocks else "")
+    return list(dict.fromkeys(entity for _, entity in found))
 
 
 def _room(view_id: str, *, reverse: bool = False) -> list[dict[str, Any]]:
@@ -85,13 +82,14 @@ def _facts(row: dict[str, Any]) -> tuple[Any, Any]:
 # --- the table --------------------------------------------------------------------------
 
 
-def test_popup_map_covers_every_room_view_once() -> None:
-    assert tuple(_POPUPS) == VIEW_IDS[1:] and len(set(_POPUPS.values())) == 12
+def test_card_map_covers_every_room_view_once() -> None:
+    assert tuple(_ROOM_CARDS) == VIEW_IDS[1:]
+    assert set(_ROOM_CARDS.values()) == {path.name for path in _DOCK_CARDS.glob("*-page-card.yaml")}
 
 
 @pytest.mark.parametrize("view_id", VIEW_IDS[1:])
-def test_rows_are_exactly_the_public_summary_references_in_reading_order(view_id: str) -> None:
-    expected = _summary_references(_POPUPS[view_id])
+def test_rows_are_exactly_the_unifi_connect_summary_references_in_reading_order(view_id: str) -> None:
+    expected = _summary_references(_ROOM_CARDS[view_id])
     assert list(references(view_id)) == expected
     assert (view_id in ROOM_VIEWS) is bool(expected)
 
@@ -225,6 +223,20 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
     }
     assert after["row_a"] == before["row_a"] | {LABEL_KEY: "Kitchen light level", ORDER_KEY: 1}
     assert list(after["row_a"])[:5] == list(before["row_a"])
+
+
+def test_back_yard_projects_a_fact_only_for_the_current_spa_connection() -> None:
+    view_id = "rooms/back-yard"
+    current = "binary_sensor.westford_spa_transport_connection"
+    previous = "binary_sensor.haynes_spa_transport_connection"
+    data = binding()
+    data["views"][view_id] = [_item("row_current", current, "sensors"), _item("row_previous", previous, "sensors")]
+    policy = load_policy(data)
+    assert policy.view_entities(view_id) == {current, previous}
+    rows = project_view(policy, view_id, {current: "on", previous: "off"}, {})
+    assert _facts(rows["row_current"]) == ("Spa connection", 7)
+    assert _facts(rows["row_previous"]) == (None, None)
+    assert rows["row_previous"]["state"] == "off"
 
 
 @pytest.mark.parametrize("state", ["unknown", "unavailable", None])
