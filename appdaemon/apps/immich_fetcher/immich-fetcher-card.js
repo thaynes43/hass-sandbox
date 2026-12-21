@@ -383,7 +383,10 @@ class ImmichFetcherCard extends HTMLElement {
 
   _updateValidation() {
     this.shadowRoot.querySelectorAll("[data-filter-errors]").forEach((el) => {
-      const errors = this._filterErrors(this._filters[Number(el.dataset.filterErrors)]);
+      // Runs before the re-render, so after a remove the DOM still has one more
+      // row than _filters. A row without a filter has nothing to validate.
+      const filter = this._filters[Number(el.dataset.filterErrors)];
+      const errors = filter ? this._filterErrors(filter) : [];
       el.textContent = errors.join(" ");
       el.hidden = !errors.length;
     });
@@ -1058,8 +1061,9 @@ class ImmichFetcherCard extends HTMLElement {
         const i = idx();
         if (this._filters.length <= 1) break;
         this._filters.splice(i, 1);
-        if (this._expandedFilterIdx >= this._filters.length) this._expandedFilterIdx = -1;
+        // Keep the same filter open: rows below the removed one shift up by one.
         if (this._expandedFilterIdx === i) this._expandedFilterIdx = -1;
+        else if (this._expandedFilterIdx > i) this._expandedFilterIdx--;
         this._markDirty();
         break;
       }
