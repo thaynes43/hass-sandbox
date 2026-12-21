@@ -358,10 +358,40 @@ async function checkVideo(display) {
   await start(2)
   await playing(selected).waitFor()
   assert.deepEqual(await runState(), [{ hex: bytes, played: true, revoked: false }])
+  const liveUrl = await playing(selected).getAttribute('src')
+
+  // Camera 1's Home summary changes even while the camera detail covers it.
+  // Wait for each applied HA diff, then deliver a fresh fragment to the same player.
+  const sample = '0000000c6d6f6f666d6f7265'
+  let received = bytes
+  for (const [state, label] of [['unavailable', 'Unavailable'], ['idle', 'Idle']]) {
+    await send(`camera-state ${keys[0]} ${state}`)
+    await id('group-cameras').getByText(label, { exact: true }).waitFor({ state: 'attached' })
+    assert.equal(await playing(selected).getAttribute('src', { timeout: 2000 }), liveUrl)
+    const { videoOpened, videoClosed } = await send('video sample')
+    assert.deepEqual(videoOpened, [keys[2]])
+    assert.deepEqual(videoClosed, [])
+    received += sample
+    await until(async () => (await runState())[0]?.hex === received, 'the original player did not receive the next fragment')
+    assert.deepEqual(await runState(), [{ hex: received, played: true, revoked: false }])
+    assert.equal(liveRequests().length, 1, 'other cameras must leave the live request in place')
+    assert.ok(!trace.requests.some(({ request, path }) =>
+      path === cameraPath && request.postDataJSON().keys.length === 0), 'other cameras must preserve camera demand')
+  }
+
   await selected.getByTestId('camera-back').tap()
   await grid.waitFor()
+  const restored = grid.getByTestId('camera-' + keys[0]).filter({ hasText: /\bIdle\b/ })
+  await restored.waitFor()
+  assert.ok(await restored.isEnabled(), 'the grid must show Camera 1 as available again')
+  const restoredStill = grid.locator('article').filter({ has: id('camera-' + keys[0]) }).locator('img')
+  await restoredStill.waitFor()
+  assert.equal(await restoredStill.evaluate(async (img) => {
+    await img.decode()
+    return img.naturalWidth
+  }), 65)
   await closed(1)
-  assert.deepEqual(await runState(), [{ hex: bytes, played: true, revoked: true }])
+  assert.deepEqual(await runState(), [{ hex: received, played: true, revoked: true }])
 
   selected = await select(4)
   assert.equal(liveRequests().length, 1, 'selecting another preview must also wait for the play tap')
@@ -414,7 +444,7 @@ async function checkConnectedCameras(browser, withDisplay) {
   await withDisplay(browser, 'lan', checkEnabled, false, 'on')
   console.log('Connected cameras passed default-off fallback, nine JPEGs, selected still, refresh limit and teardown')
   await withDisplay(browser, 'lan', checkVideo, false, 'video')
-  console.log('Connected camera video passed selected playback wiring, codec and stream-loss fallback, and teardown')
+  console.log('Connected camera video passed selected playback, continuity, fallback and teardown')
 }
 
 module.exports = { checkConnectedCameras }
