@@ -1,0 +1,293 @@
+"""Room glance labels and order (OP1337): the fixed table, the projection and the wire.
+
+The table is checked against the checked-in public dashboard. Every binding label,
+state and attribute here is synthetic.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from panel_gateway import room_facts
+from panel_gateway.connected import VIEW_IDS, load_policy, project_view
+from panel_gateway.room_facts import (
+    LABEL_KEY,
+    MAX_LABEL,
+    MAX_ORDER,
+    ORDER_KEY,
+    ROOM_VIEWS,
+    glance_fact,
+    references,
+)
+from tests.fakes import settle
+from tests.harness import Harness, async_test, of_type
+from tests.test_connected import _item, binding
+
+_DASHBOARD = Path(__file__).resolve().parents[3] / "home-assistant/dashboards/wall-display.yaml"
+# Each room view and the popup that shows it on the existing wall display.
+_POPUPS = {
+    "rooms/shed": "#shed-popup",
+    "rooms/front-yard": "#front-yard-popup",
+    "rooms/back-yard": "#back-yard-popup",
+    "rooms/driveway-garage": "#driveway-popup",
+    "rooms/entrance": "#entrance-popup",
+    "rooms/kitchen-dining": "#kitchen-popup",
+    "rooms/living-room": "#livingroom-popup",
+    "rooms/study-foyer": "#study-foyer-popup",
+    "rooms/primary": "#primary-popup",
+    "rooms/cloffice": "#cloffice-popup",
+    "rooms/kids-bedrooms": "#kids-popup",
+    "rooms/bed-bath-beyond": "#bbb-popup",
+}
+_GROUPS = {
+    "sensor": "sensors",
+    "binary_sensor": "sensors",
+    "cover": "covers",
+    "lock": "doors",
+    "media_player": "media",
+    "light": "lights",
+}
+_SYNTHETIC_LABEL = "Synthetic row"
+_KITCHEN = "rooms/kitchen-dining"
+_LUX = "sensor.downstairs_kitchen_sink_inovelli_presence_illuminance"
+_PLAYER = "media_player.kitchen"
+
+
+def _summary_references(popup: str) -> list[str]:
+    """Entities the popup's summary reads, in order, without adding a YAML dependency."""
+    text = _DASHBOARD.read_text(encoding="utf-8")
+    section = re.search(rf"^ +hash: '{re.escape(popup)}'\n(.*?)(?=^ +hash: |\Z)", text, re.MULTILINE | re.DOTALL)
+    assert section is not None
+    blocks = re.findall(r"^( +)content: >\n((?:\1 .*\n|\n)+)", section.group(1), re.MULTILINE)
+    assert len(blocks) <= 1  # one summary per room popup, or none
+    found = re.findall(r"\b(?:states|is_state)\('([a-z_]+\.[a-z0-9_]+)'", blocks[0][1] if blocks else "")
+    return list(dict.fromkeys(found))
+
+
+def _room(view_id: str, *, reverse: bool = False) -> list[dict[str, Any]]:
+    entities = references(view_id)
+    items = [
+        _item(f"row_{index:02d}", entity, _GROUPS[entity.split(".")[0]], label=_SYNTHETIC_LABEL)
+        for index, entity in enumerate(entities)
+    ]
+    return items[::-1] if reverse else items
+
+
+def _facts(row: dict[str, Any]) -> tuple[Any, Any]:
+    return row.get(LABEL_KEY), row.get(ORDER_KEY)
+
+
+# --- the table --------------------------------------------------------------------------
+
+
+def test_popup_map_covers_every_room_view_once() -> None:
+    assert tuple(_POPUPS) == VIEW_IDS[1:] and len(set(_POPUPS.values())) == 12
+
+
+@pytest.mark.parametrize("view_id", VIEW_IDS[1:])
+def test_rows_are_exactly_the_public_summary_references_in_reading_order(view_id: str) -> None:
+    expected = _summary_references(_POPUPS[view_id])
+    assert list(references(view_id)) == expected
+    assert (view_id in ROOM_VIEWS) is bool(expected)
+
+
+def test_front_yard_and_home_have_no_rows() -> None:
+    assert ROOM_VIEWS == frozenset(VIEW_IDS[1:]) - {"rooms/front-yard"}
+    assert references("rooms/front-yard") == () and references("home") == ()
+
+
+def test_labels_are_short_plain_code_text_and_orders_are_contiguous() -> None:
+    total = 0
+    for view_id in sorted(ROOM_VIEWS):
+        facts = [glance_fact(view_id, entity.split(".")[0], entity) for entity in references(view_id)]
+        assert all(fact is not None for fact in facts)
+        labels = [fact[0] for fact in facts if fact is not None]
+        orders = [fact[1] for fact in facts if fact is not None]
+        assert orders == list(range(1, len(orders) + 1)) and len(orders) <= MAX_ORDER == 12
+        assert len(set(labels)) == len(labels)
+        for label in labels:
+            assert 1 <= len(label) <= MAX_LABEL == 26
+            assert re.fullmatch(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*", label)
+            assert "_" not in label and "." not in label and "/" not in label
+        total += len(labels)
+    assert total == 69
+
+
+def test_reference_examples_resolve_to_their_fixed_facts() -> None:
+    assert glance_fact("rooms/primary", "sensor", "sensor.primary_bedroom_wave_plus_temperature") == ("Bedroom temperature", 1)
+    assert glance_fact("rooms/primary", "sensor", "sensor.primary_bedroom_wave_plus_carbon_dioxide") == ("Bedroom CO2", 2)
+    assert glance_fact("rooms/primary", "sensor", "sensor.primary_bathroom_humidity") == ("Bathroom humidity", 4)
+    assert glance_fact("rooms/primary", "sensor", "sensor.primary_bathroom_vocs") == ("Bathroom VOC", 5)
+    assert glance_fact(
+        "rooms/primary", "binary_sensor", "binary_sensor.upstairs_primary_closet_open_closed_sensor_open"
+    ) == ("Closet", 6)
+    assert glance_fact(_KITCHEN, "sensor", _LUX) == ("Kitchen light level", 1)
+    assert glance_fact(_KITCHEN, "cover", "cover.kitchen_shade") == ("Kitchen shade", 2)
+    assert glance_fact(_KITCHEN, "media_player", _PLAYER) == ("Kitchen Sonos", 3)
+    garage = "rooms/driveway-garage"
+    assert glance_fact(garage, "cover", "cover.ratgdov25i_4a0325_door") == ("Tesla door", 4)
+    assert glance_fact(garage, "cover", "cover.ratgdov25i_dbfa50_door") == ("Wagoneer door", 5)
+    assert glance_fact(garage, "lock", "lock.side_door_lock") == ("Side door lock", 6)
+
+
+@pytest.mark.parametrize(
+    ("view_id", "kind", "entity"),
+    [
+        ("home", "sensor", _LUX),
+        ("rooms/primary", "sensor", _LUX),  # a real row, but of another room
+        ("rooms/front-yard", "sensor", _LUX),
+        ("rooms/unknown", "sensor", _LUX),
+        (_KITCHEN, "binary_sensor", _LUX),  # domain does not match the row
+        (_KITCHEN, "switch", "switch.kitchen"),  # same object ID as the player
+        (_KITCHEN, "media_player", "media_player.kitchen_2"),
+        (_KITCHEN, "media_player", "media_player.kitche"),
+        (_KITCHEN, "sensor", _LUX.upper()),
+        (_KITCHEN, "sensor", f" {_LUX}"),
+        (_KITCHEN, "sensor", "sensor.kitchen_light_level"),
+        (_KITCHEN, "sensor", None),
+        (_KITCHEN, None, _LUX),
+        (None, "sensor", _LUX),
+        ((_KITCHEN,), "sensor", _LUX),
+        (_KITCHEN, "sensor", 7),
+    ],
+)
+def test_anything_but_an_exact_room_domain_and_entity_has_no_fact(view_id: object, kind: object, entity: object) -> None:
+    assert glance_fact(view_id, kind, entity) is None
+
+
+@pytest.mark.parametrize(
+    ("rows", "reason"),
+    [
+        ({"home": (("sensor", "a", "Label"),)}, "room_facts_view"),
+        ({"rooms/a": ()}, "room_facts_view"),
+        ({"rooms/a": tuple(("sensor", f"a{n}", f"Label {n}") for n in range(13))}, "room_facts_view"),
+        ({"rooms/a": (("switch", "a", "Label"),)}, "room_facts_entity"),
+        ({"rooms/a": (("sensor", "a.b", "Label"),)}, "room_facts_entity"),
+        ({"rooms/a": (("sensor", "a__b", "Label"),)}, "room_facts_entity"),
+        ({"rooms/a": (("sensor", "a", "x" * 27),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Twenty seven characters xxx"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "sensor.a"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Café"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Label"), ("sensor", "b", "Label"))}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Label"), ("sensor", "a", "Other"))}, "room_facts_repeat"),
+    ],
+)
+def test_a_malformed_table_fails_closed_with_a_fixed_reason(rows: dict[str, Any], reason: str) -> None:
+    with pytest.raises(ValueError, match=f"^{reason}$"):
+        room_facts._index(rows)
+
+
+# --- the projection ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("view_id", sorted(ROOM_VIEWS))
+def test_bound_rows_gain_only_the_two_fields_in_any_binding_order_and_state(view_id: str) -> None:
+    data = binding()
+    data["views"][view_id] = _room(view_id, reverse=True)
+    policy = load_policy(data)
+    entities = references(view_id)
+    for states in ({}, {entity: "unavailable" for entity in entities}, {entity: "on" for entity in entities}):
+        model = project_view(policy, view_id, states, {})
+        assert len(model) == len(entities)
+        for index, entity in enumerate(entities):
+            row = model[f"row_{index:02d}"]
+            domain = entity.split(".")[0]
+            assert _facts(row) == glance_fact(view_id, domain, entity)
+            assert row[ORDER_KEY] == index + 1 and type(row[ORDER_KEY]) is int
+            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY)} == {
+                "label": _SYNTHETIC_LABEL,
+                "group": _GROUPS[domain],
+                "kind": domain,
+                "state": "on" if states.get(entity) == "on" else None,
+                "attributes": {},
+            }
+        served = json.dumps(model)
+        assert not any(entity in served or entity.split(".")[1] in served for entity in entities)
+        assert "://" not in served
+
+
+def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
+    plain, matched = binding(), binding()
+    attributes = ["unit_of_measurement", "device_class"]
+    plain["views"][_KITCHEN] = [_item("row_a", "sensor.synthetic_lux", "sensors", attributes, "Synthetic lux")]
+    matched["views"][_KITCHEN] = [_item("row_a", _LUX, "sensors", attributes, "Synthetic lux")]
+    reported = {"unit_of_measurement": "lx", "device_class": "illuminance", "friendly_name": "Synthetic"}
+    before = project_view(load_policy(plain), _KITCHEN, {"sensor.synthetic_lux": "12"}, {"sensor.synthetic_lux": reported})
+    after = project_view(load_policy(matched), _KITCHEN, {_LUX: "12"}, {_LUX: reported})
+    assert before["row_a"] == {
+        "label": "Synthetic lux", "group": "sensors", "kind": "sensor", "state": "12",
+        "attributes": {"unit_of_measurement": "lx", "device_class": "illuminance"},
+    }
+    assert after["row_a"] == before["row_a"] | {LABEL_KEY: "Kitchen light level", ORDER_KEY: 1}
+    assert list(after["row_a"])[:5] == list(before["row_a"])
+
+
+def test_no_fact_from_a_display_name_another_view_a_near_match_or_a_repeat() -> None:
+    data = binding()
+    data["views"]["home"] = [
+        _item("home_lux", _LUX, "climate", label="Kitchen light level"),
+        _item("home_player", _PLAYER, "music", label="Kitchen Sonos"),
+    ]
+    data["views"]["rooms/primary"] = [_item("other_room", _LUX, "sensors", label="Kitchen light level")]
+    data["views"][_KITCHEN] = [
+        _item("named_like", "sensor.synthetic_reading", "sensors", label="Kitchen light level"),
+        _item("near_match", "media_player.kitchen_2", "media", label="Kitchen Sonos"),
+        _item("other_domain", "switch.kitchen", "switches", label="Kitchen Sonos"),
+        _item("repeat_one", _LUX, "sensors", label="Temperature"),
+        _item("repeat_two", _LUX, "climate", label="Humidity"),
+        _item("single", _PLAYER, "media", label="Synthetic player"),
+    ]
+    policy = load_policy(data)
+    states = {_LUX: "12", _PLAYER: "playing", "sensor.synthetic_reading": "3"}
+    for view_id in ("home", "rooms/primary"):
+        for row in project_view(policy, view_id, states, {}).values():
+            assert LABEL_KEY not in row and ORDER_KEY not in row
+    kitchen = project_view(policy, _KITCHEN, states, {})
+    carried = {key for key, row in kitchen.items() if LABEL_KEY in row or ORDER_KEY in row}
+    assert carried == {"single"} and _facts(kitchen["single"]) == ("Kitchen Sonos", 3)
+    assert kitchen["single"]["label"] == "Synthetic player"
+
+
+def test_the_table_adds_no_binding_and_no_subscription() -> None:
+    data = binding()
+    data["views"][_KITCHEN] = [_item("row_a", _LUX, "sensors")]
+    policy = load_policy(data)
+    assert policy.entity_ids == {"sensor.synthetic_temp", "sensor.synthetic_missing", "light.synthetic_lamp", _LUX}
+    assert policy.entity_attributes[_LUX] == frozenset()
+    assert policy.actions == {} and policy.allowed_calls == frozenset()
+    assert set(project_view(policy, _KITCHEN, {}, {})) == {"row_a"}
+
+
+@async_test
+async def test_wire_snapshot_and_diff_carry_the_facts_without_identifiers() -> None:
+    data = binding()
+    data["views"][_KITCHEN] = _room(_KITCHEN)
+    policy = load_policy(data)
+    async with Harness(states={_LUX: "12", _PLAYER: "idle"}, policy=policy) as h:
+        client = await h.client(view=_KITCHEN)
+        (snap,) = client.drain()
+        assert h.ha.subscriptions[-1] == sorted(references(_KITCHEN))
+        assert snap["model"] == project_view(policy, _KITCHEN, {_LUX: "12", _PLAYER: "idle"}, {})
+        assert [_facts(snap["model"][f"row_{n:02d}"]) for n in range(6)] == [
+            ("Kitchen light level", 1), ("Kitchen shade", 2), ("Kitchen Sonos", 3),
+            ("Dining temperature", 4), ("Dining table light", 5), ("Dining shades", 6),
+        ]
+        assert snap["model"]["row_01"]["state"] is None  # no reading, still labelled
+        h.ha.set_state(_LUX, "30")
+        await settle()
+        (diff,) = of_type(client.drain(), "diff")
+        assert set(diff["changes"]) == {"row_00"}
+        assert diff["changes"]["row_00"]["state"] == "30" and _facts(diff["changes"]["row_00"]) == ("Kitchen light level", 1)
+        # The envelope names the view; the entries themselves name no entity or object ID.
+        entries = repr(snap["model"]) + repr(diff["changes"])
+        assert not any(entity.split(".")[1] in entries for entity in references(_KITCHEN))
+        assert not any(entity in repr(snap) + repr(diff) for entity in references(_KITCHEN))
+
+        home = await h.client(view="home")
+        (home_snap,) = home.drain()
+        assert LABEL_KEY not in repr(home_snap) and ORDER_KEY not in repr(home_snap)

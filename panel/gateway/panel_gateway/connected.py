@@ -36,6 +36,10 @@ table of labels (kind ``dependency`` or ``checker``, state ok, warning, degraded
 critical or null; OP1329, see checker_rows).
 Bound Front Yard lights carry their integer ``yard`` marker (1 through 19) even
 when no state is reported. The marker identifies their position on the yard map.
+A room entry whose view, domain and complete entity match a room_facts row, and whose
+entity that view binds exactly once, carries glanceLabel (fixed code text, at most 26
+characters) and glanceOrder (1 through 12) even when no state is reported (OP1337; see
+room_facts). No Home entry carries them, and no other field of the entry changes.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -72,6 +76,9 @@ from panel_gateway.policy import (
     ViewSpec,
     last_changed_seconds,
 )
+from panel_gateway.room_facts import LABEL_KEY as _GLANCE_LABEL_KEY
+from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
+from panel_gateway.room_facts import GlanceFact, glance_fact
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
 from panel_gateway.summaries import (
@@ -250,6 +257,7 @@ class ConnectedFeature(FeatureSpec):
     timer_name: str | None = None
     yard_position: int | None = None
     expect_unlocked: bool = False
+    glance: GlanceFact | None = None
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -357,6 +365,8 @@ class ConnectedFeature(FeatureSpec):
             result["yard"] = self.yard_position
         if self.expect_unlocked:
             result["expectUnlocked"] = True
+        if self.glance is not None:
+            result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
         if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):
@@ -572,7 +582,12 @@ def load_policy(data: object) -> Policy:
         )
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
+        bound = Counter(f.entity for f in declared)
         for feature in declared:
+            # OP1337: only a room entry that is the view's one binding of an exact table entity.
+            fact = glance_fact(view_id, feature.kind, feature.entity) if view_id != "home" else None
+            if fact is not None and bound[feature.entity] == 1:
+                feature = replace(feature, glance=fact)
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
