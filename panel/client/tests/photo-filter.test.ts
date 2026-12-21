@@ -205,7 +205,12 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assertFactCard(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>/)
   assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
   assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
-  assert.equal(sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, "").match(/<button/g)?.length, 1)
+  // The sheet owns both exits. Neither may trigger a device command.
+  const buttons = sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
+  assert.equal(buttons.length, 2)
+  assert.match(buttons[0], /id="detail-back"/)
+  assert.match(buttons[1], /aria-label="Close"/)
+  for (const button of buttons) assert.match(button, /onclick=\{\(\) => detail\.set\(null\)\}/)
   for (const source of [factCard, facts]) assert.doesNotMatch(source, /<button\b/)
   // Only Photo needs the filter itself, to retire an image when the album changes.
   for (const [source, row] of [[card, 'frame'], [sheet, 'entry']]) {

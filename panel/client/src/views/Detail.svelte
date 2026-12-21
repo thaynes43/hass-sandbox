@@ -62,7 +62,7 @@
   const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
 </script>
 
-<div class="detail" data-testid="detail">
+<div class="detail" data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   <div class="line">
     <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
@@ -71,7 +71,8 @@
     {#if alternate && $view.byGroup[alternate.group]?.length}
       <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
     {/if}
-    {#if homeGroup !== 'cameras' && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+    {#if !$detail?.key && homeGroup !== 'cameras' && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+    <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
   </div>
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />

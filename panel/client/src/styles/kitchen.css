@@ -284,6 +284,19 @@ main {
   --inset: clamp(48px, 21vw - 180px, 11.5vw);
 }
 .frame > header, .rail { z-index: 2; }
+[data-backdrop] .place {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: var(--gap) 1.2vw;
+  font: var(--label);
+  background: linear-gradient(155deg, var(--high), var(--surface) 65%);
+}
+[data-backdrop] svg { color: var(--primary); }
+[data-backdrop] :is([data-place='10'], [data-place='11']) { flex-direction: row-reverse; }
+@media (max-width: 1680px) {
+  [data-backdrop] span { display: none; }
+}
 .scrim {
   position: fixed;
   inset: 0;
@@ -304,10 +317,25 @@ main {
 .room:has(> .detail) { z-index: auto; }
 .room > .detail { inset: 48px 6vw; }
 .roomhead, .detail:not(.theme) > .line, .close { --tap: 54px; }
-.roomhead, .detail:not(.theme) > .line {
-  gap: var(--gap);
-  padding-right: calc(var(--tap) + var(--gap));
+.roomhead, .detail:not(.theme) > .line { gap: var(--gap); }
+.roomhead { padding-right: calc(var(--tap) + var(--gap)); }
+.detail .close { flex: none; font: var(--value); }
+/* A single room reading only needs a small sheet. Keep long lists scrollable. */
+.room > .detail:has(> .sheets.single) {
+  width: min(760px, 100% - 12vw);
+  height: fit-content;
+  max-height: calc(100% - 96px);
+  margin: auto;
 }
+.room .sheets.single { flex: 0 1 auto; }
+.room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 28px); }
+/* Direct entries already have a title above and a named percentage in Facts. */
+.room .detail[data-entry] .fact > h2,
+.room .detail:is([data-entry='light'], [data-entry='fan'], [data-entry='cover']) .fact > p.muted:has(+ .facts:not(:empty)) {
+  display: none;
+}
+/* A pressed row must not paint over the sheet as the finger lifts. */
+.room .unit:active:enabled { transform: none; }
 main > .close {
   position: absolute;
   top: calc(49px + var(--gap));
@@ -316,7 +344,6 @@ main > .close {
   font: var(--value);
   z-index: 3;
 }
-main:has(.room > .detail) > .close { translate: calc(-6vw - 1px) 49px; }
 .room .roomhead { min-height: 54px; height: auto; }
 .room .glance { max-width: min(62%, 100% - 480px); max-height: none; overflow: visible; font-size: clamp(16px, 1.1vw, 21px); }
 .room .room-facts {

@@ -176,6 +176,7 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   await send('disconnect')
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
+  assert.equal(await page.locator('[data-backdrop]').count(), 0, 'denial must release room context')
   assert.deepEqual(faults, [])
   await page.reload()
   assert.equal(new URL(page.url()).pathname, '/activate')
@@ -398,6 +399,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   const loaded = scripts()
   await id('nav-diagnostics').tap()
   await id('fault-drill').waitFor()
+  assert.equal(await page.locator('[data-backdrop]').count(), 0)
   assert.equal(scripts(), loaded + 1)
   await id('seed-fault').tap()
   const fault = page.locator('[data-slot="diagnostics.fault-drill"][data-state="faulted"]')
@@ -441,41 +443,134 @@ async function checkSharedAddress({ ctx, origin, page, send }) {
   }
 }
 
-async function checkMargins({ page, id, home, slugs }) {
+async function checkMargins({ page, id, home, slugs, requests }) {
   const sheet = id('detail')
   const room = id('panel-room')
+  const backdrop = page.locator('[data-backdrop]')
+  const originalViewport = page.viewportSize()
+  const focused = async (trigger) => {
+    await page.waitForFunction((testId) => document.activeElement?.getAttribute('data-testid') === testId,
+      await trigger.getAttribute('data-testid'))
+  }
+  const bareHome = async () => {
+    await home()
+    assert.equal(new URL(page.url()).hash, '#/')
+    assert.equal(await backdrop.count(), 0, 'dismissed Home must release its room context')
+    assert.equal(await sheet.count(), 0, 'an outside tap must not open a Home card underneath')
+    assert.equal(await id('arrange-bar').count(), 0)
+  }
+  const staticContext = async () => {
+    await backdrop.waitFor()
+    assert.equal(await backdrop.getAttribute('aria-hidden'), 'true')
+    assert.equal(await backdrop.evaluate((node) => node.hasAttribute('inert') && node.inert), true,
+      'the backdrop itself must be inert in Chromium 134')
+    assert.equal(await backdrop.locator('a, button, input, select, textarea, [role="button"], [tabindex]').count(), 0)
+    assert.equal(await backdrop.locator('img, video, audio, source, iframe, object, embed').count(), 0)
+    assert.equal(await backdrop.evaluate((node) => [...node.children].some(child => {
+      const box = child.getBoundingClientRect()
+      return box.width > 0 && box.height > 0
+    })), true, 'room backdrop must retain visible structural Home context')
+    const effects = await page.locator('[data-backdrop], main > .scrim').evaluateAll((nodes) => nodes.map(node => {
+      const style = getComputedStyle(node)
+      return [style.filter, style.backdropFilter || 'none', style.animationName]
+    }))
+    assert.ok(effects.every(effect => effect.every(value => value === 'none')), 'room context needs no expensive effects')
+    const dim = await page.locator('main > .scrim').evaluate(node => {
+      const style = getComputedStyle(node)
+      const channels = style.backgroundColor.match(/[\d.]+/g)?.map(Number) ?? []
+      return Number(style.opacity) > 0 && (channels.length === 3 || (channels[3] ?? 0) > 0) &&
+        channels.slice(0, 3).every(channel => channel < 128)
+    })
+    assert.equal(dim, true, 'a translucent dark scrim must dim the Home context')
+    const duplicates = await page.locator('a[data-testid], button[data-testid], [role="button"][data-testid]').evaluateAll(nodes => {
+      const ids = nodes.map(node => node.getAttribute('data-testid'))
+      return ids.filter((id, index) => ids.indexOf(id) !== index)
+    })
+    assert.deepEqual(duplicates, [], 'static Home must not duplicate interactive test IDs')
+  }
   const tapOutside = async (layer, side) => {
     const box = await layer.boundingBox()
-    assert.ok(box.x >= 48 && box.x + box.width <= 1872)
-    const x = side ? box.x + box.width + 20 : box.x - 20
+    const viewport = page.viewportSize()
+    assert.ok(box && box.x >= 24 && box.x + box.width <= viewport.width - 24,
+      'popup must leave touchable margins at ' + viewport.width)
+    const x = side ? box.x + box.width + 12 : box.x - 12
     const y = box.y + box.height / 2
-    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).classList.contains('scrim'), [x, y]), true)
+    assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.classList.contains('scrim'), [x, y]), true)
     await page.touchscreen.tap(x, y)
     await layer.waitFor({ state: 'hidden' })
   }
-  await id('group-weather').tap()
-  await sheet.waitFor()
-  await tapOutside(sheet, false)
-  await home()
-  for (const [i, slug] of slugs.entries()) {
-    await id('nav-' + slug).tap()
-    const light = id('entry-row_' + (i + 1) + '_0')
-    await light.waitFor()
-    if (slug === 'kitchen-dining') {
-      await light.tap()
+  try {
+    // Home details also hand focus back after both touch and keyboard dismissal.
+    const weather = id('group-weather')
+    for (const keyboard of [false, true]) {
+      await weather.focus()
+      if (keyboard) await page.keyboard.press('Enter')
+      else await weather.tap()
       await sheet.waitFor()
-      await tapOutside(sheet, true)
-      assert.ok(await light.isVisible())
-      assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
-      await light.tap()
-      await sheet.waitFor()
-      await page.locator('main > .close').tap()
+      assert.equal(await backdrop.count(), 0, 'a Home detail does not need a room backdrop')
+      if (keyboard) await page.keyboard.press('Escape')
+      else await tapOutside(sheet, false)
       await sheet.waitFor({ state: 'hidden' })
+      await bareHome()
+      await focused(weather)
     }
-    await tapOutside(room, i % 2)
-    await home()
-    assert.equal(new URL(page.url()).hash, '#/')
-    assert.equal(await sheet.count(), 0)
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(viewport)
+      const selected = viewport.height === 1080 ? slugs : [slugs[0], 'kitchen-dining']
+      for (const [i, slug] of selected.entries()) {
+        const trigger = id('nav-' + slug)
+        const light = id('entry-row_' + (slugs.indexOf(slug) + 1) + '_0')
+        const before = requests.length
+        await trigger.tap()
+        await light.waitFor()
+        await staticContext()
+        if (slug === 'kitchen-dining') {
+          // An outside touch closes only the nested sheet and restores its opener.
+          await light.focus()
+          await light.tap()
+          await sheet.waitFor()
+          await staticContext()
+          await tapOutside(sheet, true)
+          assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+          assert.ok(await light.isVisible())
+          await focused(light)
+          await staticContext()
+          await light.focus()
+          await page.keyboard.press('Enter')
+          await sheet.waitFor()
+          await page.keyboard.press('Escape')
+          await sheet.waitFor({ state: 'hidden' })
+          await focused(light)
+          assert.ok(await room.isVisible(), 'Escape must dismiss just the detail')
+          await light.tap()
+          await sheet.waitFor()
+          const box = await sheet.boundingBox()
+          assert.ok(box.width <= viewport.width * 0.7 && box.height < viewport.height * 0.6,
+            'a single reading should fit in a compact sheet')
+          await sheet.getByRole('button', { name: 'Close', exact: true }).tap()
+          await sheet.waitFor({ state: 'hidden' })
+          await focused(light)
+        }
+        assert.deepEqual(requests.slice(before).filter(url => /\/(?:assets\/(?:art|frame|yard)|media\/cameras)\//.test(new URL(url).pathname)), [],
+          'a static room backdrop must issue no media requests')
+        await tapOutside(room, i % 2)
+        await bareHome()
+        await focused(trigger)
+        // Exercise the room's keyboard route independently of touch focus behavior.
+        if (i === 0) {
+          await trigger.focus()
+          await page.keyboard.press('Enter')
+          await light.waitFor()
+          await staticContext()
+          await page.keyboard.press('Escape')
+          await room.waitFor({ state: 'hidden' })
+          await bareHome()
+          await focused(trigger)
+        }
+      }
+    }
+  } finally {
+    await page.setViewportSize(originalViewport)
   }
 }
 
@@ -557,7 +652,23 @@ async function checkLan(display) {
   await checkAppearance(display)
   await audit()
 
-  // Revocation must stay visible even when Theme covers the empty view.
+  // A stale room must release the backdrop and recover without losing the open sheet.
+  await id('nav-' + slugs[0]).tap()
+  await id('entry-row_1_0').tap()
+  await detail.waitFor()
+  const backdrop = page.locator('[data-backdrop]')
+  await backdrop.waitFor()
+  await send('outage')
+  await stale.waitFor()
+  await backdrop.waitFor({ state: 'detached' })
+  assert.ok(await detail.isVisible())
+  await send('resume')
+  await stale.waitFor({ state: 'hidden' })
+  await backdrop.waitFor()
+  await detail.getByTestId('detail-row_1_0').waitFor()
+  await back.tap()
+
+  // Revocation must release a room's static context even beneath Theme.
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   await send('unlist')
@@ -565,9 +676,11 @@ async function checkLan(display) {
   await id('theme-close').tap()
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
+  assert.equal(await page.locator('[data-backdrop]').count(), 0, 'denial must release room context')
   const denied = await page.reload()
   assert.equal(denied.status(), 403)
   assert.equal(await page.title(), 'Panel access denied')
+  assert.equal(await page.locator('[data-backdrop]').count(), 0)
   await page.getByRole('heading', { name: 'Panel access denied' }).waitFor()
   assert.equal(await page.locator('script, link, img, iframe, form').count(), 0)
   // The outgoing app can still retry up to navigation commit. Check the denied
