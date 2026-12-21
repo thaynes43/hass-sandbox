@@ -68,12 +68,12 @@ function dayStatus(rows: readonly SchoolDay[]): BoardDay['status'] {
 }
 
 /** The week for one entry, or null when it has no rows. */
-export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number): Board | null {
+export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number, includeEmptyDays = true): Board | null {
   if (!rows || rows.length === 0) return null
   const today = civilToday(now)
   const tomorrow = today === null ? null : shiftDate(today, 1)
   const byDate = new Map<string, SchoolDay[]>()
-  if (today !== null) {
+  if (includeEmptyDays && today !== null) {
     for (let offset = 0; offset < WEEK_DAYS; offset += 1) byDate.set(shiftDate(today, offset) ?? today, [])
   }
   const undated: SchoolDay[] = []
@@ -144,6 +144,21 @@ export function boardNotices(board: Board): BoardNotice[] {
 
 /** The civil date a published lunch summary opens with, after an optional stale mark. */
 const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
+
+/** Lunch browsing is limited to the schools and dates the gateway reports. */
+export function lunchDetail(entry: SchoolEntry, now: number, pickedSchool?: string, pickedDate?: string) {
+  // A missing summary can still have published menus for later dates.
+  if (entry.state === 'unknown' || entry.state === 'unavailable') return null
+  const rows = entry.schoolDays ?? []
+  const schools = [...new Set(rows.map((row) => row.title))].sort()
+  const school = schools.find((name) => name === pickedSchool)
+  const board = schoolBoard(school === undefined ? rows : rows.filter((row) => row.title === school), now, false)
+  if (!board) return null
+  // The publisher chooses the target day, including its after-school cutoff.
+  const target = SUMMARY_DATE.exec(entry.state ?? '')?.[2]
+  const preferred = board.days.some((day) => day.date === pickedDate) ? pickedDate : target
+  return { schools, school, board, shown: pickDay(board, preferred) }
+}
 
 export interface LunchGlance {
   /** The date the publisher chose. The display's clock never moves it. */
