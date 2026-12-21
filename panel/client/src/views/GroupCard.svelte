@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessView } from '../core/access-view.ts'
+  import { accessFlag, accessView } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
@@ -7,7 +7,7 @@
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
   import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { describe, healthReadings } from '../core/view-model.ts'
+  import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
   import Photo from './Photo.svelte'
@@ -44,8 +44,9 @@
     face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
-  // The first two places have the same width. Only Weather needs a special lead.
-  const counts = $derived(group === 'locks' || group === 'garage' ? accessView(entries, $now).counts : [])
+  // Keep each garage door in the same place when its state changes. Detail sorts by urgency.
+  const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
+  const counts = $derived(group === 'locks' ? accessView(entries, $now).counts : [])
   const plan = $derived(planCard(entries, room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
@@ -221,6 +222,15 @@
     </span>
   {:else if group === 'cameras' && entries.length}
     <span class="counts">{describe(entries.find((entry) => !entry.state) ?? entries[0], $now).value}</span>
+  {:else if doors.length}
+    <span class="doors">
+      {#each doors as door (door.key)}
+        <span data-testid="entry-{door.key}">
+          {door.label}
+          <span class={accessFlag(accessState(door)?.status ?? null, false)}>{describe(door, $now).value}</span>
+        </span>
+      {/each}
+    </span>
   {:else if counts.length}
     <span class="counts">
       <span class={counts[0].flag}>{counts[0].text}</span>

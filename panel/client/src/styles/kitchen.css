@@ -232,13 +232,32 @@
 .counts span { padding: 0.22em 0.6em; border-radius: var(--pill); }
 .home .place[data-fit='half'] .counts span { padding: 0.16em 0.28em; }
 .home .place[data-fit='half'] .counts { gap: 2px; font-size: max(12px, 0.84em); }
-.home .place[data-fit='compact'] .group:has(.counts) {
+.home .place[data-fit='compact'] .group:has(.counts, .doors) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 0.5em;
 }
 .home .place[data-fit='compact'] .counts { justify-content: flex-end; }
+.doors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.6em), 1fr));
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: max(12px, 0.84em);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.doors > span > span { display: block; border-radius: var(--pill); font-weight: 500; }
+.doors .quiet { color: var(--muted); }
+.home .place[data-fit='compact'] .group:has(.doors):not([data-arr]) .title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.home .place[data-fit='compact'] .group[data-arr] .doors { display: none; }
 .home .place[data-fit='half'] .group .badge { width: 1.5em; height: 1.5em; }
 .home .place[data-fit='half'] .group .title { font-size: 1em; }
 .home .place[data-fit='half'] .group[data-slot='home.cameras']:not([aria-disabled]) .head::after {
