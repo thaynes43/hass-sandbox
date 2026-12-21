@@ -462,6 +462,14 @@ async def main() -> None:
                             else:
                                 value = {"door_closed": "closed", "door_lost": "unavailable"}[args[0]]
                                 record.pop("lc", None)
+                        elif cmd == "week" and args[0] == "art_revision":
+                            assert week and art
+                            key = "sensor.test_countdown"
+                            attrs = records[key]["a"]
+                            countdown = attrs["active_countdown"]
+                            countdown["image_version"] = 2
+                            images[countdown["image_url"] + "?v=2"] = ("PNG", (480, 300))
+                            change = {"a": {"active_countdown": countdown, "countdowns": attrs["countdowns"]}}
                         elif cmd == "week" and args[0] == "birthday":
                             key = "sensor.test_countdown"
                             record = records[key]
