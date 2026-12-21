@@ -631,9 +631,16 @@ async def test_no_entity_ids_reach_the_client() -> None:
         assert snap["model"][k(LAMP)]["attributes"] == {"brightness": 128}
 
 
-def test_module_is_test_only() -> None:
+def test_compilers_are_isolated_from_connected_runtime_and_image() -> None:
     root = Path(__file__).resolve().parents[1]
     ignore = (root.parents[0] / "docker" / "Dockerfile.dockerignore").read_text()
-    assert "room_levels" not in ignore and "tests" not in [line.strip("/!* ") for line in ignore.splitlines()]
+    allowed = {line[1:] for line in ignore.splitlines() if line.startswith("!")}
+    assert "panel/gateway/panel_gateway/room_levels.py" not in allowed
+    assert "panel/gateway/panel_gateway/room_power.py" not in allowed
+    assert not any("tests" in Path(path).parts for path in allowed)
+    assert not load_policy(binding()).actions
     for module in (root / "panel_gateway").glob("*.py"):
-        assert "room_levels" not in module.read_text() and "LevelCall" not in module.read_text()
+        if module.name != "room_levels.py":
+            assert "room_levels" not in module.read_text()
+    runtime = root.parents[0] / "runtime" / "serve.py"
+    assert "room_levels" not in runtime.read_text() and "room_power" not in runtime.read_text()
