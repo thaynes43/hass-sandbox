@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, type Snippet } from 'svelte'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
@@ -7,9 +7,9 @@
   import { hasCalendarReadings } from '../core/agenda.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-view.ts'
-  import { detail, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
-  import { healthReadings } from '../core/view-model.ts'
+  import { healthReadings, type Entry } from '../core/view-model.ts'
   import NowPlaying from './NowPlaying.svelte'
   import AccessDetail from './AccessDetail.svelte'
   import ClimateDetail from './ClimateDetail.svelte'
@@ -21,12 +21,8 @@
   import TimerDetail from './TimerDetail.svelte'
   import WeatherDetail from './WeatherDetail.svelte'
 
-  import type { RoomControls } from '../core/device-controls.ts'
-  let { device: Device, controls }: {
-    device?: typeof import('./DeviceDetail.svelte').default
-    controls?: RoomControls
-  } = $props()
-
+  // Only Room supplies the instrument. Home never loads device controls.
+  let { device }: { device?: Snippet<[Entry]> } = $props()
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
@@ -56,6 +52,9 @@
     const rows = $view.byGroup[target.group ?? ''] ?? []
     return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
   })
+  const instrument = $derived(device && $detail?.key && entries.length === 1 && entries[0].roomOrder &&
+    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene'].includes(entries[0].kind))
+
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
@@ -77,7 +76,7 @@
     <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
     </button>
-    <h1 class="grow ell">{$detail?.title}</h1>
+    {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{$detail?.title}</h1>{/if}
     {#if alternate && $view.byGroup[alternate.group]?.length}
       <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
     {/if}
@@ -86,10 +85,9 @@
   </div>
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
-  {:else if Device && $detail?.key && entries.length === 1 && entries[0].roomOrder &&
-      ['light', 'fan', 'cover', 'switch', 'lock', 'climate'].includes(entries[0].kind)}
+  {:else if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
-      <Device entry={entries[0]} {controls} />
+      {@render device(entries[0])}
     </div>
   {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />

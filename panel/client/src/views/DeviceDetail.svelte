@@ -1,10 +1,10 @@
 <script lang="ts">
   import { describe, type Entry } from '../core/view-model.ts'
-  import { type RoomControls } from '../core/device-controls.ts'
+  import { type DeviceControls } from '../core/device-controls.ts'
   import Icon from '../shell/Icon.svelte'
   import { now } from '../shell/runtime.ts'
 
-  let { entry, controls }: { entry: Entry; controls?: RoomControls } = $props()
+  let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
 
   const reading = $derived(describe(entry, $now))
   const available = $derived(reading.tone !== 'na')
@@ -112,26 +112,33 @@
   // acquire a new handle, and scrolling or a repeated key never submits again.
   let pressed: (() => void) | undefined
   let captured = false
+  let pressing: globalThis.EventTarget | null = null
   let gesture: { x: number; y: number; pointer: number } | undefined
-  function capture(action: (() => void) | undefined) { captured = true; pressed = action }
-  function cancel() { captured = true; pressed = undefined; gesture = undefined }
+  function capture(event: globalThis.Event, action: (() => void) | undefined) {
+    pressing = event.currentTarget; captured = true; pressed = action
+  }
+  function cancel(event: globalThis.Event) {
+    // Pointer-down on the next button precedes blur on the old one.
+    if (pressing !== event.currentTarget) return
+    captured = true; pressed = undefined; gesture = undefined
+  }
   function press(event: globalThis.PointerEvent, action: (() => void) | undefined) {
     if (event.button !== 0 || !event.isPrimary) return
-    capture(action)
+    capture(event, action)
     gesture = { x: event.clientX, y: event.clientY, pointer: event.pointerId }
   }
   function move(event: globalThis.PointerEvent) {
-    if (gesture?.pointer === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel()
+    if (gesture?.pointer === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel(event)
   }
   function keyPress(event: globalThis.KeyboardEvent, action: (() => void) | undefined) {
-    if (event.key === 'Escape') { cancel(); return }
+    if (event.key === 'Escape') { cancel(event); return }
     if (event.key !== 'Enter' && event.key !== ' ') return
     if (event.repeat) event.preventDefault()
-    else capture(action)
+    else capture(event, action)
   }
-  function invoke(fallback: (() => void) | undefined) {
-    const action = captured ? pressed : fallback
-    captured = false; pressed = undefined; gesture = undefined
+  function invoke(event: globalThis.MouseEvent, fallback: (() => void) | undefined) {
+    const action = captured && pressing === event.currentTarget ? pressed : fallback
+    captured = false; pressed = undefined; gesture = undefined; pressing = null
     action?.()
   }
   function step(delta: number): (() => void) | undefined {
@@ -190,13 +197,13 @@
     {/if}
 
     {#if power}
-      <button class="power-control" data-testid="device-power" class:on={isOn} type="button" disabled={!available || !power.enabled || power.pending} aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entry.label}`} aria-busy={power.pending} onpointerdown={event => press(event, power?.enabled && !power.pending ? power.invoke : undefined)} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, power?.enabled && !power.pending ? power.invoke : undefined)} onclick={() => invoke(power?.enabled && !power.pending ? power.invoke : undefined)}><span class="power-symbol" aria-hidden="true">⏻</span><span>{power.pending ? 'Updating…' : isOn ? 'Turn off' : 'Turn on'}</span></button>
+      <button class="power-control" data-testid="device-power" class:on={isOn} type="button" disabled={!available || !power.enabled || power.pending} aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entry.label}`} aria-busy={power.pending} onpointerdown={event => press(event, power?.enabled && !power.pending ? power.invoke : undefined)} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, power?.enabled && !power.pending ? power.invoke : undefined)} onclick={event => invoke(event, power?.enabled && !power.pending ? power.invoke : undefined)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6a8 8 0 1 0 10 0"/></svg><span>{power.pending ? 'Updating…' : isOn ? 'Turn off' : 'Turn on'}</span></button>
     {/if}
 
     {#if level}
       <div class="level-steps" aria-label={`${levelLabel} adjustments`}>
         {#each [-5, 5] as delta (delta)}
-          <button type="button" disabled={!canAdjust || (delta < 0 ? level.value <= 1 : level.value >= 100)} aria-label={`${delta < 0 ? 'Decrease' : 'Increase'} ${entry.label} ${levelLabel.toLowerCase()} by 5 percent`} onpointerdown={event => press(event, step(delta))} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, step(delta))} onclick={() => invoke(step(delta))}>{delta < 0 ? '−5%' : '+5%'}</button>
+          <button type="button" disabled={!canAdjust || (delta < 0 ? level.value <= 1 : level.value >= 100)} aria-label={`${delta < 0 ? 'Decrease' : 'Increase'} ${entry.label} ${levelLabel.toLowerCase()} by 5 percent`} onpointerdown={event => press(event, step(delta))} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, step(delta))} onclick={event => invoke(event, step(delta))}>{delta < 0 ? '−5%' : '+5%'}</button>
         {/each}
       </div>
     {/if}
@@ -221,7 +228,7 @@
 </article>
 
 <style>
-  .device-focus { display: grid; grid-template-columns: minmax(190px, .9fr) minmax(0, 1.1fr); align-items: stretch; gap: 24px; min-height: 0; max-height: 100%; padding: 18px; border: 1px solid var(--line); border-radius: var(--card); background: var(--surface); overflow-y: auto; color: var(--ink); touch-action: pan-y; }
+  .device-focus { display: grid; flex: 1; min-width: 0; width: 100%; box-sizing: border-box; grid-template-columns: minmax(190px, .9fr) minmax(0, 1.1fr); align-items: stretch; gap: 24px; min-height: 0; max-height: 100%; padding: 18px; border: 1px solid var(--line); border-radius: var(--card); background: var(--surface); overflow-y: auto; color: var(--ink); touch-action: pan-y; }
   .instrument { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-width: 0; padding: 16px; border-radius: var(--card); background: var(--canvas); }
   .instrument.warm { background: color-mix(in srgb, var(--attention) 18%, var(--canvas)); }
   .device-information { display: flex; flex-direction: column; justify-content: center; gap: 14px; min-width: 0; }
@@ -229,6 +236,7 @@
   h2 { margin: 5px 0 12px; font-size: clamp(24px, 2.5vw, 32px); font-weight: 500; line-height: 1.12; overflow-wrap: anywhere; }
   .state-tag { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 6px 12px; border-radius: var(--pill); background: var(--high); color: var(--ink); font-size: 16px; }
   .state-tag > span { width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+  .instrument.warm + .device-information .state-tag { color: light-dark(#794100, #ffd08a); background: color-mix(in srgb, var(--attention) 45%, var(--surface)); }
   .state-tag.unavailable { color: var(--muted); }
   .device-facts { margin: 0; }
   .device-facts:empty { display: none; }
@@ -240,8 +248,8 @@
   .light-reading { display: grid; grid-template-columns: 24px minmax(90px, 130px); gap: 10px 16px; justify-content: center; width: 100%; }
   .meter-labels { display: flex; flex-direction: column; justify-content: space-between; padding: 5px 0; color: var(--muted); font-size: 14px; text-align: right; }
   .light-meter { position: relative; height: 200px; overflow: hidden; border: 2px solid var(--line); border-radius: 30px; background: var(--high); }
-  .light-fill { position: absolute; inset: auto 0 0; height: var(--level); background: var(--attention); }
-  .meter-lines { position: absolute; inset: 8px 14px; background: repeating-linear-gradient(to top, transparent 0, transparent calc(10% - 1px), var(--line) calc(10% - 1px), var(--line) 10%); }
+  .light-fill { position: absolute; inset: auto 0 0; height: var(--level); background: linear-gradient(to top, light-dark(#d77a11, #eba145), light-dark(#ffca6a, #ffe4a5)); }
+  .meter-lines { position: absolute; inset: 8px 14px; background: repeating-linear-gradient(to top, transparent 0, transparent calc(10% - 1px), #10182833 calc(10% - 1px), #10182833 10%); }
   .light-icon { position: absolute; inset: auto 0 16px; display: flex; justify-content: center; }
   .light-icon :global(svg) { width: 38px; height: 38px; padding: 6px; border-radius: 50%; background: var(--surface); }
   .vertical-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; writing-mode: vertical-lr; direction: rtl; cursor: ns-resize; touch-action: none; }
@@ -279,13 +287,25 @@
   .power-control, .level-steps button { min-height: 52px; min-width: 48px; border: 1px solid var(--line); border-radius: var(--control); background: var(--high); color: var(--ink); font-size: 19px; touch-action: pan-y; }
   .power-control { min-height: 64px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; text-align: left; }
   .power-control.on { background: var(--selected); color: var(--on-selected); border-color: var(--primary); }
-  .power-symbol { font-size: 28px; line-height: 1; }
+  .power-control svg { width: 26px; height: 26px; }
   .level-steps { display: flex; gap: 12px; }
-  .level-steps button { flex: 1; padding: 10px; }
+  .level-steps button { flex: 1; display: grid; place-items: center; padding: 10px; }
   button:focus-visible, .fan-adjust input:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
   button:disabled { opacity: .6; cursor: default; }
   .reading-note, .control-feedback, .control-note { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.35; }
   .control-note { color: var(--on-error); background: var(--error); border-radius: var(--control); padding: 10px; }
   [data-available='false'] .instrument { color: var(--muted); }
+  @media (max-height: 780px) {
+    .device-focus { padding: 10px; gap: 18px; }
+    .instrument { padding: 10px; gap: 8px; }
+    .light-meter { height: 148px; }
+    .device-information { gap: 8px; }
+    .device-heading h2 { margin: 2px 0 6px; font-size: 24px; }
+    .device-heading { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; }
+    .state-tag { grid-area: 1 / 2 / 3; }
+    .power-control { padding: 6px 12px; }
+    .level-steps button { min-height: 48px; padding: 6px; }
+    .thermostat { width: min(100%, 182px); }
+  }
   @media (max-width: 540px) { .device-focus { grid-template-columns: minmax(0, 1fr); gap: 16px; } .instrument { padding: 12px; } .light-meter { height: 160px; } }
 </style>

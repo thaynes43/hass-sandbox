@@ -3,11 +3,11 @@
   import Icon from '../shell/Icon.svelte'
   import { detail, now } from '../shell/runtime.ts'
   import DeviceTile from './DeviceTile.svelte'
-  import type { RoomControls } from '../core/device-controls.ts'
+  import type { DeviceControls } from '../core/device-controls.ts'
 
   import type { RoomSection } from '../core/room-order.ts'
 
-  let { section, curated, controls }: { section: RoomSection<Entry>; curated: boolean; controls?: RoomControls } = $props()
+  let { section, curated, controls }: { section: RoomSection<Entry>; curated: boolean; controls?: DeviceControls } = $props()
   const { id: group, label, entries } = $derived(section)
   const open = () => detail.set({ title: label, keys: entries.map(entry => entry.key) })
 </script>

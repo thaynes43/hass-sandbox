@@ -11,13 +11,13 @@
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
   import Photo from './Photo.svelte'
+  import DeviceDetail from './DeviceDetail.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
-  import type { RoomControls } from '../core/device-controls.ts'
-  import DeviceDetail from './DeviceDetail.svelte'
+  import type { DeviceControls } from '../core/device-controls.ts'
 
-  let { slotId, controls }: { slotId: string; controls?: RoomControls } = $props()
+  let { slotId, controls }: { slotId: string; controls?: DeviceControls } = $props()
 
   const retryOf = (_error: unknown, reset: () => void) => reset
   const live = session.state
@@ -93,7 +93,9 @@
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
-      <Detail device={DeviceDetail} {controls} />
+      <Detail>
+        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
+      </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
       {#if !$detail}
@@ -175,6 +177,11 @@
       --room-line: 20px;
       --tile-pad: 4px;
     }
+  }
+  /* Four overview tiles, two section headers and four rows of devices.
+     Size these stops to the available room, including after the facts wrap. */
+  @container (min-height: 456px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: min(96px, round(down, 100cqh / 7, 1px)); }
   }
   .roomhead > .chip { flex: none; }
 </style>

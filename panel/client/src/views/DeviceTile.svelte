@@ -1,10 +1,10 @@
 <script lang="ts">
   import { describe, type Entry } from '../core/view-model.ts'
-  import type { RoomControls } from '../core/device-controls.ts'
+  import type { DeviceControls } from '../core/device-controls.ts'
   import { detail, now } from '../shell/runtime.ts'
   import { deviceIcon } from './device-icons.ts'
 
-  let { entry, controls }: { entry: Entry; controls?: RoomControls } = $props()
+  let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
   const reading = $derived(describe(entry, $now))
   const icon = $derived(deviceIcon(entry))
   const power = $derived(controls?.power(entry))
@@ -127,7 +127,7 @@
   .level { display: block; height: 2px; width: 100%; max-width: 100px; margin-top: 2px; border-radius: 3px;
     background: color-mix(in srgb, var(--device-accent) 17%, transparent); overflow: hidden; }
   .level > span { display: block; height: 100%; border-radius: inherit; background: var(--device-accent); }
-  .issue { position: absolute; right: -2px; top: -2px; display: grid; place-items: center; width: 15px; height: 15px;
+  .issue { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 15px; height: 15px;
     border-radius: 50%; background: var(--on-error); color: var(--error); font: 700 11px/1 var(--font); }
   .unavailable-mark { position: absolute; right: 0; bottom: 1px; width: 10px; height: 10px; border-radius: 50%;
     background: var(--surface); box-shadow: 0 0 0 1px var(--muted); }
@@ -145,5 +145,10 @@
     .name { font-size: clamp(14px, 1vw, 17px); }
     .value { font-size: clamp(13px, .9vw, 15px); }
     .level { margin-top: 1px; }
+  }
+  @media (min-height: 960px) {
+    :global(.room[data-room='kitchen-dining']) .whole { padding-inline: 14px; gap: 14px; }
+    :global(.room[data-room='kitchen-dining']) .symbol { width: 48px; height: 48px; border-radius: 50%; }
+    :global(.room[data-room='kitchen-dining']) .caption { gap: 3px; }
   }
 </style>

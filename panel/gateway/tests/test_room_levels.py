@@ -635,12 +635,12 @@ def test_compilers_are_isolated_from_connected_runtime_and_image() -> None:
     root = Path(__file__).resolve().parents[1]
     ignore = (root.parents[0] / "docker" / "Dockerfile.dockerignore").read_text()
     allowed = {line[1:] for line in ignore.splitlines() if line.startswith("!")}
-    assert "panel/gateway/panel_gateway/room_levels.py" not in allowed
-    assert "panel/gateway/panel_gateway/room_power.py" not in allowed
+    isolated = {"room_levels", "room_power", "room_pilot"}
+    assert all(f"panel/gateway/panel_gateway/{name}.py" not in allowed for name in isolated)
     assert not any("tests" in Path(path).parts for path in allowed)
     assert not load_policy(binding()).actions
     for module in (root / "panel_gateway").glob("*.py"):
-        if module.name != "room_levels.py":
-            assert "room_levels" not in module.read_text()
+        if module.stem not in isolated:
+            assert all(name not in module.read_text() for name in isolated)
     runtime = root.parents[0] / "runtime" / "serve.py"
-    assert "room_levels" not in runtime.read_text() and "room_power" not in runtime.read_text()
+    assert all(name not in runtime.read_text() for name in isolated)

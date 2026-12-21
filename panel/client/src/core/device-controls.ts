@@ -8,7 +8,7 @@ interface Action {
   pending: boolean
   note: string
 }
-export interface RoomControls {
+export interface DeviceControls {
   power(entry: Entry): (Action & { invoke(): void }) | undefined
   level(entry: Entry): (Action & { value: number; invoke(value: number): void }) | undefined
 }
@@ -41,7 +41,7 @@ export function bindRoom(viewId: string, send: Send) {
   const room = ROOMS.some(([slug]) => viewId === 'rooms/' + slug)
   let targets = new Map<string, Target>()
 
-  function update(state: SessionState, entries: readonly Entry[], grants: readonly string[]): RoomControls {
+  function update(state: SessionState, entries: readonly Entry[], grants: readonly string[]): DeviceControls {
     const current = new Map<string, Target>()
     const allowed = new Set(grants)
     const live = room && state.viewId === viewId && state.requestedViewId === viewId &&
