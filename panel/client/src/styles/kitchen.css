@@ -114,17 +114,17 @@
   --tint: #64dbb2;
   background: color-mix(in srgb, var(--tint) 11%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--tint) 18%, var(--surface));
-  font-size: clamp(13px, min(1vw, 1.65vh), 18px);
-  padding: clamp(4px, 1vh, 10px) 3px 2px;
-  gap: 0.5vh;
-  overflow-wrap: anywhere;
-  line-height: 1.06;
+  overflow-wrap: normal;
 }
 .rail a:nth-child(3n+2) { --tint: #e7b674; }
 .rail a:nth-child(3n) { --tint: #cbb7ff; }
 .rail a:nth-child(4n) { --tint: #85baff; }
-.rail span { color: inherit; height: clamp(24px, 3vh, 32px); }
-.rail svg { width: clamp(23px, 2.6vh, 32px); height: auto; }
+/* Shared icon and two-line label tracks keep all twelve first baselines aligned. */
+:root:not([data-palette]) .rail a,
+[data-palette='noctis'] .rail a { --tint: var(--primary); }
+.rail span { color: inherit; height: clamp(26px, 3vh, 32px); }
+.rail svg { width: clamp(24px, 2.6vh, 28px); height: auto; }
+.rail svg:has([data-icon='primary']) { transform: translateY(-1px); }
 
 .home .group {
   --text: clamp(14px, min(1.14vw, 1.9vh), 20px);
@@ -328,7 +328,7 @@ main {
   margin: auto;
 }
 .room .sheets.single { flex: 0 1 auto; }
-.room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 28px); }
+.room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
 /* Direct entries already have a title above and a named percentage in Facts. */
 .room .detail[data-entry] .fact > h2,
 .room .detail:is([data-entry='light'], [data-entry='fan'], [data-entry='cover']) .fact > p.muted:has(+ .facts:not(:empty)) {
@@ -366,7 +366,7 @@ main > .close {
   border-left: 2px solid var(--line);
   overflow-wrap: anywhere;
 }
-.room .roomhead h1, .detail h1 { font-size: clamp(23px, 1.8vw, 34px); line-height: 1.1; }
+.room .roomhead h1, .detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 .home > .detail, .room > .detail { min-height: 0; }
 @media (max-height: 850px) {
@@ -500,9 +500,9 @@ main > .close {
   background: linear-gradient(#000b, transparent 43%, #0003 53%, #000c 85%);
   z-index: -1;
 }
-.event .art + span { margin-bottom: auto; font-weight: 600; letter-spacing: 0.04em; }
+.event .art + span { margin-bottom: auto; font-weight: 500; letter-spacing: 0.04em; }
 .home .event:has(.art) :is(.remaining, .muted) { color: white; }
-.home .event:has(.art) .remaining { font-weight: 750; letter-spacing: 0.02em; }
+.home .event:has(.art) .remaining { font-weight: 500; letter-spacing: 0.02em; }
 [data-testid='movie-glance']:has(.art) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -42,6 +42,10 @@
   const entries = $derived.by(() => {
     const target = $detail
     if (!target) return []
+    if (target.keys) {
+      const available = new Map($view.entries.map(entry => [entry.key, entry]))
+      return target.keys.flatMap(key => available.get(key) ?? [])
+    }
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
     return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows

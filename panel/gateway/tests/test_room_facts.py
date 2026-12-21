@@ -15,6 +15,7 @@ import pytest
 
 from panel_gateway import room_facts
 from panel_gateway.connected import VIEW_IDS, load_policy, project_view
+from panel_gateway.room_exterior import ROOMS as EXTERIOR_ROOMS
 from panel_gateway.room_facts import (
     LABEL_KEY,
     MAX_LABEL,
@@ -24,6 +25,8 @@ from panel_gateway.room_facts import (
     glance_fact,
     references,
 )
+from panel_gateway.room_main import ROOMS as MAIN_ROOMS
+from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
 from tests.fakes import settle
 from tests.harness import Harness, async_test, of_type
 from tests.test_connected import _item, binding
@@ -57,6 +60,12 @@ _LUX = "sensor.downstairs_kitchen_sink_inovelli_presence_illuminance"
 _PLAYER = "media_player.kitchen"
 _SPA_REFERENCE = "binary_sensor.westford_spa_transport_connection"
 _SPA_CURRENT = "binary_sensor.back_yard_westford_spa_transport_connection"
+_DIRECT_CARDS = {
+    (view_id, entity): (label, section, order)
+    for rooms in (EXTERIOR_ROOMS, MAIN_ROOMS, UPSTAIRS_ROOMS)
+    for view_id, cards in rooms.items()
+    for order, (entity, section, label) in enumerate(cards, start=1)
+}
 
 
 def _summary_references(filename: str) -> list[str]:
@@ -186,7 +195,7 @@ def test_a_malformed_table_fails_closed_with_a_fixed_reason(rows: dict[str, Any]
 
 
 @pytest.mark.parametrize("view_id", sorted(ROOM_VIEWS))
-def test_bound_rows_gain_only_the_two_fields_in_any_binding_order_and_state(view_id: str) -> None:
+def test_bound_rows_gain_exact_fact_and_direct_card_fields_in_any_binding_order_and_state(view_id: str) -> None:
     data = binding()
     data["views"][view_id] = _room(view_id, reverse=True)
     policy = load_policy(data)
@@ -199,13 +208,16 @@ def test_bound_rows_gain_only_the_two_fields_in_any_binding_order_and_state(view
             domain = entity.split(".")[0]
             assert _facts(row) == glance_fact(view_id, domain, entity)
             assert row[ORDER_KEY] == index + 1 and type(row[ORDER_KEY]) is int
-            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY)} == {
+            expected: dict[str, Any] = {
                 "label": _SYNTHETIC_LABEL,
                 "group": _GROUPS[domain],
                 "kind": domain,
                 "state": "on" if states.get(entity) == "on" else None,
                 "attributes": {},
             }
+            if (card := _DIRECT_CARDS.get((view_id, entity))) is not None:
+                expected["label"], expected["roomSection"], expected["roomOrder"] = card
+            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY)} == expected
         served = json.dumps(model)
         assert not any(entity in served or entity.split(".")[1] in served for entity in entities)
         assert "://" not in served
@@ -311,7 +323,7 @@ def test_no_fact_from_a_display_name_another_view_a_near_match_or_a_repeat() -> 
     kitchen = project_view(policy, _KITCHEN, states, {})
     carried = {key for key, row in kitchen.items() if LABEL_KEY in row or ORDER_KEY in row}
     assert carried == {"single"} and _facts(kitchen["single"]) == ("Kitchen Sonos", 3)
-    assert kitchen["single"]["label"] == "Synthetic player"
+    assert kitchen["single"]["label"] == "Kitchen Sonos"
 
 
 def test_the_table_adds_no_binding_and_no_subscription() -> None:

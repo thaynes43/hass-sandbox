@@ -1,13 +1,13 @@
 [data-palette='glass'] {
-  --canvas: light-dark(#ecf5ff, #03070f);
-  --surface: light-dark(#f9fcff, #17202f);
-  --high: light-dark(#dce9f7, #29374c);
-  --ink: light-dark(#102236, #f4f7ff);
+  --canvas: light-dark(#e8f1f7, #080c11);
+  --surface: light-dark(#f9fcff, #1d242d);
+  --high: light-dark(#dce9f7, #303b47);
+  --ink: light-dark(#102236, #f4faff);
   --muted: light-dark(#344660, #d1ddee);
-  --line: light-dark(#acbfd5, #546478);
-  --primary: light-dark(#005578, #ace2ff);
+  --line: light-dark(#acbfd5, #647582);
+  --primary: light-dark(#005578, #8cdeff);
   --on-primary: light-dark(#ffffff, #03243b);
-  --selected: light-dark(#b9e7fe, #204f73);
+  --selected: light-dark(#b9e7fe, #164e66);
   --on-selected: light-dark(#003b5b, #eefaff);
   --attention: light-dark(#ffe3ae, #67441c);
   --on-attention: light-dark(#512d04, #ffe7c1);
@@ -17,34 +17,42 @@
   --control: 14px;
 }
 
-/* The light crosses the gaps between panes. Repeat it in the picker. */
+/* Static refraction: color pools, a reflected facet and a fine lit edge. */
 [data-palette='glass'] .frame,
 [data-palette='glass'].swatch {
   background:
-    radial-gradient(36% 48% at 46% 49%, light-dark(#f9eeff, #494758), transparent),
-    radial-gradient(44% 38% at 57% 100%, light-dark(#a7cdec, #38516a), transparent),
-    radial-gradient(36% 53% at 28% 20%, light-dark(#9cd4ff, #123e68), transparent),
-    radial-gradient(38% 44% at 29% 75%, light-dark(#edc4fa, #3f1c40), transparent),
-    radial-gradient(34% 60% at 72% 4%, light-dark(#ffdacb, #443339), transparent),
+    radial-gradient(70% 60% at 12% 4%, light-dark(#b0e6ff, #16475c), transparent),
+    radial-gradient(55% 70% at 85% 100%, light-dark(#c4d8ff, #273c55), transparent),
+    radial-gradient(45% 55% at 22% 88%, light-dark(#eddaff, #35283e), transparent),
+    radial-gradient(40% 50% at 80% 8%, light-dark(#ffe7ce, #392e29), transparent),
     var(--canvas);
 }
 
 [data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
 [data-palette='glass'].swatch .mini:not(.raised),
-[data-palette='glass'] .rail a:not([aria-current], :active, :hover) {
+[data-palette='glass'] .rail a:not([aria-current], :active, :hover),
+[data-palette='glass'] :is(.room, .detail, .bank, .card:not(.group)):not(.fail, .warn, .pick, .tint) {
   background:
     linear-gradient(100deg, transparent, #fff5 9%, transparent 45%) top / 100% 1px no-repeat,
-    linear-gradient(150deg, #fff2, transparent 32%, #ffffff09 96%, #fff1),
-    var(--wash, light-dark(#ffffff8c, #080d191c));
+    linear-gradient(150deg, #fff2, transparent 32%, #8cdeff0d 72%, #fff1),
+    var(--wash, light-dark(#f9fcffcc, #1d242de6));
+  box-shadow: inset 0 1px light-dark(#fff, #fff4), inset 0 0 0 1px light-dark(#fff9, #b8dbff30);
+}
+
+[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
+[data-palette='glass'].swatch .mini:not(.raised),
+[data-palette='glass'] .rail a:not([aria-current], :active, :hover) {
   border: 1px solid light-dark(#ffffffa6, #ffffff29);
   border-top-color: light-dark(#fff, #ffffff52);
   border-radius: var(--card);
 }
 
-[data-palette='glass'] header {
+[data-palette='glass'] :is(.room, .detail) { --wash: light-dark(#f4f9fffa, #131a23fa); }
+
+[data-palette='glass'] .frame > header {
   margin: -0.65vh -1.05vw 0;
   padding: 0.65vh 1.05vw 0;
-  background: light-dark(#fff4, #b6cdf418);
+  background: linear-gradient(90deg, light-dark(#fff6, #9ddfff18), transparent);
 }
 
 [data-palette='glass'] .rail {
@@ -56,8 +64,16 @@
 }
 
 [data-palette='glass'] .rail a {
-  --wash: color-mix(in srgb, var(--tint) 15%, light-dark(#fff8, #0307105c));
+  --wash: color-mix(in srgb, var(--tint) 15%, light-dark(#fffc, #1d242de6));
   font-weight: 400;
+}
+
+[data-palette='glass'] .home .group.hero {
+  --wash: color-mix(in srgb, var(--selected) 70%, var(--surface));
+}
+
+[data-palette='glass'] :is(.rail a[aria-current], .chip[aria-expanded='true']) {
+  box-shadow: inset 0 0 0 1px var(--primary);
 }
 
 [data-palette='glass'] .home .place:is([data-fit='compact'], [data-fit='half']) {

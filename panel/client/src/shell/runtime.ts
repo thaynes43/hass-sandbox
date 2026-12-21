@@ -21,9 +21,9 @@ declare const __PANEL_VERSION__: string
 
 // The gateway resolves the real display identity from its session. Browser
 // storage is already per display, so one fixed key is enough on the client.
-const DISPLAY_ID = 'this-display'
+export const DISPLAY_ID = 'this-display'
 
-function storage(): StorageLike | null {
+export function storage(): StorageLike | null {
   try {
     return window.localStorage
   } catch {
@@ -32,6 +32,7 @@ function storage(): StorageLike | null {
 }
 
 export const route = writable<Route>(resolveRoute(window.location.hash))
+export const editingRoom = writable(false)
 export const slotOrder = writable(loadOrder(storage(), DISPLAY_ID, EVERYDAY_LAYOUT))
 export const moduleFaults = writable(0)
 
@@ -108,6 +109,7 @@ session.state.subscribe((state) => {
   }
   view.set(next)
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
+  if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
 })
 
@@ -132,6 +134,7 @@ export interface DetailTarget {
   title: string
   group?: string
   key?: string
+  keys?: readonly string[]
 }
 export const detail = writable<DetailTarget | null>(null)
 
@@ -179,6 +182,7 @@ export function toggleArrange(): void {
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
 export function dismissLayers(): void {
+  editingRoom.set(false)
   if (detail.get() !== null) detail.set(null)
   closeTheme()
   if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })

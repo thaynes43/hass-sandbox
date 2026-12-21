@@ -995,15 +995,15 @@ test('the room header status covers only what the room reports, in one fixed ord
   for (const item of roomGlance(mixed)) assert.doesNotMatch(item.text, /\b(now|live|current|fresh|stale|all clear|ok)\b/i)
 })
 
-test('the room view keeps its title and total, puts the status between them and still lists every group', () => {
+test('the room view keeps its title and total, puts the status between them and counts visible items', () => {
   const room = readFileSync(join(import.meta.dirname, '..', 'src', 'views', 'Room.svelte'), 'utf8')
   const head = room.slice(room.indexOf('roomhead'), room.indexOf('data-testid="room-scroll"'))
   const order = ['data-testid="back"', '{$route.label}</h1>', 'data-testid="room-status"', 'data-testid="room-count"'].map((part) => head.indexOf(part))
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order))
-  assert.match(head, /\$view\.entries\.length === 1 \? '1 item' : `\$\{\$view\.entries\.length\} items`/)
-  assert.match(room, /roomGlance\(\$view\.entries\)/)
-  assert.match(room, /for \(const \[id, label\] of ROOM_GROUPS\)/)
-  assert.match(room, /<ModuleSlot slotId="room\.\{group\.id\}"/)
+  assert.match(head, /rows\.length === 1/)
+  assert.match(room, /roomGlance\(facts\)/)
+  assert.match(room, /roomSections\(sections, preference\)/)
+  assert.match(room, /<RoomBank \{section\}/)
 })
 
 // The production client holds no stand-in data source

@@ -1,21 +1,49 @@
 <script lang="ts">
   import { hrefFor } from '../core/router.ts'
   import { showsReadings } from '../core/status.ts'
-  import { ROOM_GROUPS, roomGlance } from '../core/view-model.ts'
+  import { roomGlance, type Entry } from '../core/view-model.ts'
+  import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
+    type RoomPreference, type RoomSection } from '../core/room-order.ts'
+  import { roomLayout } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
-  import ModuleSlot from '../shell/ModuleSlot.svelte'
-  import { featureLoader } from '../shell/registry.ts'
-  import { detail, route, session, theme, view } from '../shell/runtime.ts'
+  import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault } from '../shell/runtime.ts'
+  import '../styles/yard.css'
+  import RoomBank from './RoomBank.svelte'
+  import RoomEdit from './RoomEdit.svelte'
   import Photo from './Photo.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
   let { slotId }: { slotId: string } = $props()
 
+  const retryOf = (_error: unknown, reset: () => void) => reset
   const live = session.state
-  const load = featureLoader('room.group')
-  const COLUMNS = 4
-  const yard = $derived($route.slug === 'front-yard' && $view.entries.filter(e => e.yard))
+  const sections = $derived(roomLayout($view))
+  const curated = $derived($view.entries.some(e => e.roomOrder))
+  let changed = $state.raw<RoomPreference | null>(null)
+  let kept = $state(true)
+  let arrangeButton = $state.raw<globalThis.HTMLButtonElement>()
+  const preference = $derived(changed ?? loadRoomPreference(storage(), DISPLAY_ID, slotId, sections))
+  const visible = $derived(roomSections(sections, preference))
+  const rows = $derived(visible.flatMap(section => section.entries))
+  const yard = $derived($route.slug === 'front-yard' && rows.filter(e => e.yard))
+
+  function save(next: RoomPreference, reset: boolean) {
+    kept = reset
+      ? resetRoomPreference(storage(), DISPLAY_ID, slotId, sections).saved
+      : saveRoomPreference(storage(), DISPLAY_ID, slotId, sections, next)
+    changed = next
+    editingRoom.set(false)
+  }
+
+  let returning = false
+  $effect(() => {
+    if ($editingRoom) returning = true
+    else if (returning) {
+      returning = false
+      arrangeButton?.focus({ preventScroll: true })
+    }
+  })
   let night = $state.raw(false)
   $effect.pre(() => {
     if ($route.slug !== 'front-yard' || $theme.mode !== 'auto') return
@@ -28,27 +56,38 @@
 
   // Only this room's model is shown. Until its snapshot lands the room says it is loading.
   const shown = $derived($view.viewId === $route.viewId && showsReadings($live, $route.viewId))
-  // Groups go to whichever column is shortest so far, so a long group does not leave the others empty.
+  // Older snapshots still use the original device groups.
   const columns = $derived.by(() => {
-    const filled: { id: string; label: string }[][] = Array.from({ length: COLUMNS }, () => [])
+    const filled: RoomSection<Entry>[][] = [[], [], [], []]
     const heights = filled.map(() => 0)
-    for (const [id, label] of ROOM_GROUPS) {
-      const size = $view.byGroup[id]?.length ?? 0
-      if (size === 0) continue
+    for (const section of visible) {
       const target = heights.indexOf(Math.min(...heights))
-      filled[target].push({ id, label })
-      heights[target] += size + 1
+      filled[target].push(section)
+      heights[target] += section.entries.length + 1
     }
     return filled
   })
-  // What this room's own entries report, in a few words. It is empty when they report none of it.
-  const glance = $derived(shown ? roomGlance($view.entries) : [])
-  const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
+  // A summary-only reading can appear above the cards without a duplicate tile.
+  const facts = $derived(curated ? [...rows, ...$view.entries.filter(e =>
+    !e.roomOrder && e.glanceOrder && !rows.includes(e))] : rows)
+  const glance = $derived(shown ? roomGlance(facts) : [])
+  const named = $derived(facts.some(entry => entry.glanceOrder && entry.glanceLabel))
 </script>
+
+{#snippet bank(section: RoomSection<Entry>)}
+  <svelte:boundary onerror={noteFault}>
+    <RoomBank {section} {curated} />
+    {#snippet failed(error, reset)}
+      <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
+    {/snippet}
+  </svelte:boundary>
+{/snippet}
 
 <section class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} aria-label={$route.label}>
   {#if !shown}
     <StatePane label={$route.label} />
+  {:else if $editingRoom}
+    <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
       <Detail />
@@ -64,9 +103,12 @@
         </span>
       {/if}
       <span class="muted" data-testid="room-count">
-        {$view.entries.length === 1 ? '1 item' : `${$view.entries.length} items`}
+        {rows.length === 1 ? '1 item' : `${rows.length} items`}
       </span>
+      <button type="button" class="chip" bind:this={arrangeButton} data-testid="room-arrange"
+        onclick={() => editingRoom.set(true)}><Icon name="swap" />Arrange</button>
     </div>
+    {#if !kept}<div role="status">Changes last until you leave this room.</div>{/if}
     {#if named && glance.length > 0}
       <div class="glance room-facts muted" data-testid="room-status" role="list" aria-label="Room readings" inert={!!$detail}>
         {#each glance as item (item.id)}
@@ -89,18 +131,33 @@
           {/each}
         </div>
       {/if}
-      <div class="banks" data-testid="room-scroll">
-        {#each columns as column, index (index)}
-          <div class="stack">
-            {#each column as group (group.id)}
-              <ModuleSlot slotId="room.{group.id}" label={group.label} {load} />
-            {/each}
-          </div>
-        {/each}
-        {#if $view.entries.length === 0}
-          <p class="card muted empty">Nothing is reported for this room.</p>
+      <div class="banks" class:curated data-testid="room-scroll">
+        {#if !rows.length}
+          <p class="card muted empty">{sections.length ? 'All items hidden. Open Arrange to show them.' : 'Nothing is reported for this room.'}</p>
+        {:else if curated}
+          {#each visible as section (section.id)}
+            {@render bank(section)}
+          {/each}
+        {:else}
+          {#each columns as column, index (index)}
+            <div class="stack">
+              {#each column as section (section.id)}
+                {@render bank(section)}
+              {/each}
+            </div>
+          {/each}
         {/if}
       </div>
     </div>
   {/if}
 </section>
+
+<style>
+  .room .banks.curated {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: clamp(18px, 1.5vw, 32px);
+    row-gap: 0;
+    --snap-step: 24px;
+  }
+  .roomhead > .chip { flex: none; }
+</style>

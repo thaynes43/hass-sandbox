@@ -1,0 +1,32 @@
+import { ROOM_GROUPS, type Entry, type ViewData } from './view-model.ts'
+import type { RoomSection } from './room-order.ts'
+
+/** A room with no matched cards keeps its ordinary groups, including the yard map. */
+export function roomLayout(view: ViewData): RoomSection<Entry>[] {
+  const cards = view.entries.filter(e => e.roomOrder).sort((a, b) => a.roomOrder! - b.roomOrder!)
+  if (!cards.length) {
+    return ROOM_GROUPS.flatMap(([id, label]) => {
+      const entries = view.byGroup[id]
+      if (!entries?.length) return []
+      return [{ id, label, entries: entries.some(e => e.yard)
+        ? [...entries].sort((a, b) => (a.yard ?? Infinity) - (b.yard ?? Infinity)) : entries }]
+    })
+  }
+  const groups = new Map<string, Entry[]>()
+  for (const card of cards) {
+    const section = card.roomSection ?? ''
+    const entries = groups.get(section) ?? []
+    entries.push(card)
+    groups.set(section, entries)
+  }
+  const result: RoomSection<Entry>[] = Array.from(groups, ([label, entries], i) => ({
+    id: label ? 'area' + i : 'overview', label: label || 'Overview', entries,
+  }))
+  // Summary sources and nested shortcuts are available without duplicating the
+  // reference dashboard's cards. They do not become actions on this panel.
+  for (const [id, label] of [['readings', 'Other readings'], ['scenes', 'Scenes']]) {
+    const entries = view.entries.filter(e => !e.roomOrder && (e.group === 'scenes') === (id === 'scenes'))
+    if (entries.length) result.push({ id, label, entries, hiddenByDefault: entries.map(e => e.key) })
+  }
+  return result
+}
