@@ -161,7 +161,17 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: clamp(18px, 1.5vw, 32px);
     row-gap: 0;
-    --snap-step: 24px;
+    /* A stop must land between rows, including where a heading crosses the edge. */
+    --snap-step: 62px;
+    --room-line: 22px;
+    --tile-pad: 5px;
+  }
+  @media (max-height: 820px) {
+    .room .banks.curated {
+      --snap-step: 56px;
+      --room-line: 20px;
+      --tile-pad: 4px;
+    }
   }
   .roomhead > .chip { flex: none; }
 </style>

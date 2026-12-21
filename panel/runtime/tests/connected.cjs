@@ -1289,6 +1289,20 @@ async function checkCuratedSummary({ page, id, home }) {
   await meter.waitFor()
   assert.deepEqual(await order(), initial)
   assert.match(await cards.first().innerText(), /Kitchen Main Lights/)
+  // A line-based scroll stop can cut through the value below the tile name.
+  const viewport = page.viewportSize()
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const grid = await id('room-scroll').evaluate(node => {
+      const step = parseFloat(getComputedStyle(node).getPropertyValue('--snap-step'))
+      const tile = node.querySelector('.tile')
+      const style = getComputedStyle(tile)
+      return { step, height: node.clientHeight, row: tile.offsetHeight + parseFloat(style.marginTop) + parseFloat(style.marginBottom) }
+    })
+    assert.equal(grid.height % grid.step, 0, 'the room scroll window must hold whole rows')
+    assert.equal(grid.step, grid.row, 'scroll by one full tile including its margins')
+  }
+  await page.setViewportSize(viewport)
   await id('room-arrange').tap()
   await id('room-edit-summary-meter').tap()
   await id('room-edit-visibility-meter').tap()
