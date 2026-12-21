@@ -75,7 +75,8 @@ requires the configured `Origin`, and reads check it when present. The
 gateway checks the admitted LAN address, active Home WebSocket epoch and
 policy. Each read also requires current demand for the key.
 The gateway rechecks demand on view or upstream changes. The browser
-releases it when it hides or closes the detail.
+releases it when it hides or closes the detail. The gateway also expires
+inactive demand after 150 seconds if the release did not arrive.
 
 Stills are JPEG responses of at most 300,000 bytes with
 `Cache-Control: no-store`. The gateway serializes upstream still reads and
