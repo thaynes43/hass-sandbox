@@ -86,13 +86,16 @@ unavailable calendar is counted in a notice. All test events are made up.
   without artwork keeps the four text columns. Partial feeds show only reported listings.
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
-  rotation again. A removed selection also returns to live. Home shows the current notice image when available.
+  rotation again. A removed selection also returns to live. On Home and in the
+  single-publisher pop-up the illustration follows the selected notice.
+  A missing image leaves the full caption available.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
   Incomplete groups retain ordinary readings.
 - Countdown follows the active family event and lists up to 32 published
-  countdowns. It uses the remaining time from AppDaemon and shows target
+  countdowns. The single-publisher detail pairs the active countdown with
+  its existing illustration. It uses the remaining time from AppDaemon and shows target
   dates in New York time when available.
 - With all four entry locks configured, Locks follows the wall display's
   expectations. Three normally lock and one normally stays unlocked.

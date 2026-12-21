@@ -55,7 +55,7 @@
     {#if alternate && $view.byGroup[alternate.group]?.length}
       <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
     {/if}
-    {#if homeGroup !== 'movies'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+    {#if homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
   </div>
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />

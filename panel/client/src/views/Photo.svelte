@@ -1,6 +1,6 @@
 <script lang="ts">
   import { staleNotice } from '../core/status.ts'
-  import { session } from '../shell/runtime.ts'
+  import { session, themeOpen } from '../shell/runtime.ts'
 
   let { revision, album, art, yard }: { revision: string; album?: string; art?: boolean; yard?: boolean } = $props()
   const live = session.state
@@ -42,12 +42,18 @@
   // upstream URL, photo library access or independent polling in the browser.
   $effect(() => {
     if (!visible || !current) return show(null)
-    const controller = new globalThis.AbortController()
-    const signal = controller.signal
     // An illustration belongs to one caption. Never show the previous
     // artwork under the next caption while its request is in flight.
-    if (art || yard) show(null)
     const path = source
+    if (art || yard) {
+      // Keep the current image across theme changes, but defer new work
+      // until the picker uncovers the panel.
+      if (owned && path === shownSource) return
+      show(null)
+      if ($themeOpen) return
+    }
+    const controller = new globalThis.AbortController()
+    const signal = controller.signal
     let retry: ReturnType<typeof setTimeout> | undefined
     async function load() {
       try {

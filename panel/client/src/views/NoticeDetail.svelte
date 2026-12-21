@@ -1,5 +1,6 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
+  import Photo from './Photo.svelte'
   import { keyStep, noticeSheet, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
   import { attributeRows, type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -125,14 +126,19 @@
             {/if}
             <span class="count" data-testid="notice-position">{sheet.index + 1} of {count}</span>
           </p>
-          <div class="words scroll">
-            <p
-              class="text"
-              class:xl={sheet.scale === 'xl'}
-              class:lg={sheet.scale === 'lg'}
-              data-testid="notice-text"
-              aria-live="polite"
-            >{shown.text}</p>
+          <div class="caption">
+            {#if sheets.length === 1 && shown.art}
+              <Photo art revision={shown.art} />
+            {/if}
+            <div class="words scroll">
+              <p
+                class="text"
+                class:xl={sheet.scale === 'xl'}
+                class:lg={sheet.scale === 'lg'}
+                data-testid="notice-text"
+                aria-live="polite"
+              >{shown.text}</p>
+            </div>
           </div>
         </div>
         {#if count > 1}
@@ -261,9 +267,32 @@
     white-space: nowrap;
   }
 
-  .words {
+  .caption {
     flex: 1;
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
+  }
+
+  .caption:has(:global(img.art)) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 24px;
+  }
+
+  .caption :global(img.art) {
+    width: 100%;
+    height: 100%;
+    align-self: center;
+    object-fit: contain;
+    pointer-events: none;
+  }
+
+  .words {
+    min-width: 0;
+    min-height: 0;
+    align-content: safe center;
   }
 
   .text {
