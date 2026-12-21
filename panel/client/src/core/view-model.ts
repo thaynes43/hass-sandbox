@@ -863,7 +863,7 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
   const selected = entries.filter(e => e.glanceOrder && e.glanceLabel)
   if (selected.length) {
     selected.sort((a, b) => Number(a.glanceOrder) - Number(b.glanceOrder))
-    return compact(selected.slice(0, 12).map(roomFact))
+    return selected.slice(0, 12).map(roomFact)
   }
 
   // Keep the names of individual covers beside a lock or garage door, even

@@ -40,6 +40,7 @@ A room entry whose view, domain and complete entity match a room_facts row, and 
 entity that view binds exactly once, carries glanceLabel (fixed code text, at most 26
 characters) and glanceOrder (1 through 12) even when no state is reported (OP1337; see
 room_facts). The unknown flag identifies an explicit unknown state on those entries.
+The Back Yard spa fact uses the exact current sensor when that room binds it.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -186,6 +187,8 @@ _FRONT_YARD_POSITIONS = {
     "light.front_yard_left_hue_lily_02": 18,
     "light.front_yard_left_hue_lily_03": 19,
 }
+_BACK_YARD_SPA_REFERENCE = "binary_sensor.westford_spa_transport_connection"
+_BACK_YARD_SPA_ENTITY = "binary_sensor.back_yard_westford_spa_transport_connection"
 _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 # PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
 # album title it shows as displaying_filter_name (OP1256). Only that key is retained.
@@ -585,11 +588,15 @@ def load_policy(data: object) -> Policy:
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
         bound = Counter(f.entity for f in declared)
+        # The current spa sensor takes precedence only if this room binds it.
+        # A duplicate current binding fails the same uniqueness check as any room fact.
+        use_current_spa = view_id == "rooms/back-yard" and _BACK_YARD_SPA_ENTITY in bound
         for feature in declared:
-            # OP1337: only a room entry that is the view's one binding of an exact table entity.
-            fact = glance_fact(view_id, feature.kind, feature.entity) if view_id != "home" else None
-            if fact is not None and bound[feature.entity] == 1:
-                feature = replace(feature, glance=fact)
+            entity = feature.entity
+            if view_id != "home" and bound[entity] == 1 and not (use_current_spa and entity == _BACK_YARD_SPA_REFERENCE):
+                reference = _BACK_YARD_SPA_REFERENCE if use_current_spa and entity == _BACK_YARD_SPA_ENTITY else entity
+                if (fact := glance_fact(view_id, feature.kind, reference)) is not None:
+                    feature = replace(feature, glance=fact)
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
