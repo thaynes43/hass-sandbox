@@ -461,8 +461,10 @@ def test_module_is_excluded_from_the_image_and_unused_by_the_runtime() -> None:
     root = Path(__file__).resolve().parents[1]
     ignore = (root.parents[0] / "docker" / "Dockerfile.dockerignore").read_text()
     assert "room_power" not in ignore  # the allowlist never lists it, so it is excluded
+    assert "room_levels" not in ignore  # the offline composition depends on room_power
+    assert "room_pilot" not in ignore  # isolated profiles cannot enter the LAN image
     for module in (root / "panel_gateway").glob("*.py"):
-        if module.name != "room_power.py":
+        if module.name not in {"room_power.py", "room_levels.py", "room_pilot.py"}:
             assert "room_power" not in module.read_text()
 
 

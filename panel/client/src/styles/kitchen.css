@@ -334,6 +334,13 @@ main {
 .room .detail:is([data-entry='light'], [data-entry='fan'], [data-entry='cover']) .fact > p.muted:has(+ .facts:not(:empty)) {
   display: none;
 }
+.room > .detail:has(> .device-sheet) {
+  width: min(910px, 100% - 12vw);
+  height: min(550px, 100% - 96px);
+  margin: auto;
+}
+.device-sheet { display: flex; flex: 1; min-height: 0; overflow: auto; }
+.room .detail:has(> .device-sheet) h1 { font-size: clamp(20px, 1.5vw, 26px); }
 /* A pressed row must not paint over the sheet as the finger lifts. */
 .room .unit:active:enabled { transform: none; }
 main > .close {

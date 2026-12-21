@@ -11,10 +11,13 @@
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
   import Photo from './Photo.svelte'
+  import DeviceDetail from './DeviceDetail.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
-  let { slotId }: { slotId: string } = $props()
+  import type { DeviceControls } from '../core/device-controls.ts'
+
+  let { slotId, controls }: { slotId: string; controls?: DeviceControls } = $props()
 
   const retryOf = (_error: unknown, reset: () => void) => reset
   const live = session.state
@@ -76,7 +79,7 @@
 
 {#snippet bank(section: RoomSection<Entry>)}
   <svelte:boundary onerror={noteFault}>
-    <RoomBank {section} {curated} />
+    <RoomBank {section} {curated} {controls} />
     {#snippet failed(error, reset)}
       <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
     {/snippet}
@@ -90,7 +93,9 @@
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
-      <Detail />
+      <Detail>
+        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
+      </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
       {#if !$detail}
@@ -172,6 +177,17 @@
       --room-line: 20px;
       --tile-pad: 4px;
     }
+  }
+  /* The Kitchen has seven rows including its headings. Keep a literal px
+     value so scrollend can read the same step even on older WebViews. */
+  @container (min-height: 504px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 72px; }
+  }
+  @container (min-height: 588px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 84px; }
+  }
+  @container (min-height: 658px) {
+    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 94px; }
   }
   .roomhead > .chip { flex: none; }
 </style>

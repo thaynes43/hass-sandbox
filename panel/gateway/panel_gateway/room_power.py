@@ -35,10 +35,9 @@ Each action:
 
 Limitations:
 
-* No in-flight reservation. The gateway's only reservation is for ``volume_set``
-  calls; on/off calls cannot opt into it without a runtime change. Two displays can
-  send the same toggle at once; the second is refused at dispatch only if HA has
-  already reported the first. Even a repeated request for the same state can trigger automation.
+* This power policy does not opt in to target reservations. Two displays can
+  send the same toggle at once. The second is refused at dispatch only if HA has
+  already reported the first. Repeating a request can trigger automation.
 * A key is a hash of the view and entity, so it hides the entity ID from the client but
   is not a secret: anyone who knows an entity ID can compute its key. Authority comes
   only from the grant list and the profile, never from knowing a key.

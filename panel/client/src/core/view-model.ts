@@ -495,6 +495,16 @@ function degrees(value: AttributeValue | undefined): string | null {
   return parsed === null ? null : `${trim(parsed)}°`
 }
 
+/** An illuminated bulb must never be presented as off due to rounding. */
+export function brightnessPercent(raw: number): number {
+  return raw > 0 ? Math.max(1, Math.round(raw * 100 / 255)) : 0
+}
+
+function brightnessText(raw: AttributeValue | undefined): string | null {
+  const parsed = numeric(raw)
+  return parsed === null || parsed < 0 || parsed > 255 ? null : `${brightnessPercent(parsed)}%`
+}
+
 function percent(value: AttributeValue | undefined, scale = 1): string | null {
   const parsed = numeric(value)
   return parsed === null ? null : `${Math.round(parsed * scale)}%`
@@ -699,7 +709,7 @@ export function describe(entry: Entry, now: number): Reading {
   }
   switch (kind) {
     case 'light':
-      return { title: label, value: plain, detail: state === 'on' ? (percent(a.brightness, 100 / 255) ?? '') : '', tone }
+      return { title: label, value: plain, detail: state === 'on' ? (brightnessText(a.brightness) ?? '') : '', tone }
     case 'fan':
       return { title: label, value: plain, detail: state === 'on' ? (percent(a.percentage) ?? '') : '', tone }
     case 'binary_sensor': {
@@ -987,7 +997,7 @@ export function attributeRows(entry: Entry, now: number): [name: string, value: 
   for (const [name, value] of Object.entries(entry.attributes)) {
     let text: string | null
     if (typeof value === 'boolean') text = value ? 'Yes' : 'No'
-    else if (name === 'brightness') text = percent(value, 100 / 255)
+    else if (name === 'brightness') text = brightnessText(value)
     else if (name === 'volume_level') text = percent(value, 100)
     else if (name === 'percentage' || name === 'current_position' || name.endsWith('humidity')) text = percent(value)
     else if (name.endsWith('temperature') || name === 'target_temp_low' || name === 'target_temp_high') text = degrees(value)
