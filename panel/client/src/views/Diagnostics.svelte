@@ -24,8 +24,30 @@
   const live = session.state
   const versionState = version.state
 
+  // Full screen starts only from a tap on the button below, never on its own.
+  // The viewport is measured here in CSS px and is never stored or sent.
+  const supported = document.fullscreenEnabled === true
+  let viewport = $state('')
+  let full = $state(false)
+  let blocked = $state(false)
+  const measure = () => {
+    viewport = `${window.innerWidth} × ${window.innerHeight}`
+    full = document.fullscreenElement !== null
+  }
+  measure()
+  const toggleFull = async () => {
+    blocked = false
+    try {
+      await (full ? document.exitFullscreen() : document.documentElement.requestFullscreen())
+    } catch {
+      blocked = true
+    }
+  }
+
   // Sanitized state only: no addresses, entity IDs or identifiers are shown or kept.
   const rows = $derived([
+    ['Viewport, CSS px', viewport],
+    ['Full screen', supported ? (full ? 'On' : blocked ? 'Blocked by this browser' : 'Off') : 'Not available'],
     ['Data source', 'Gateway, same origin'],
     ['Connection', $live.phase],
     ['Signed in', $live.denied ? 'No' : 'Yes'],
@@ -50,12 +72,24 @@
   ])
 </script>
 
+<svelte:window onresize={measure} />
+<svelte:document onfullscreenchange={measure} />
+
 <section class="grid scroll" data-view={slotId} data-testid="panel-diagnostics" aria-label="Diagnostics">
   <div class="card stack" style:grid-column="span 8">
     <h1>Diagnostics</h1>
     <Facts rows={rows} />
   </div>
   <div class="stack" style:grid-column="span 4">
+    <button
+      type="button"
+      class="chip"
+      data-testid="fullscreen-toggle"
+      disabled={!supported}
+      onclick={toggleFull}
+    >
+      {full ? 'Exit full screen' : 'Full screen'}
+    </button>
     <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={loadDrill} />
     <button type="button" class="chip" data-testid="seed-fault" onclick={() => faultDrill.set(!$faultDrill)}>
       {$faultDrill ? 'Clear seeded fault' : 'Seed a module fault'}
