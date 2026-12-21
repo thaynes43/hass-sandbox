@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { watchCameras } from '../core/camera-view.ts'
+  import { cameraFeedKeys, watchCameras, type CameraSelection } from '../core/camera-view.ts'
   import CameraVideo from './CameraVideo.svelte'
   import { describe, type Entry } from '../core/view-model.ts'
   import { detail } from '../shell/runtime.ts'
@@ -9,7 +9,9 @@
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
   const keys = $derived(visible ? demand : '')
-  let selected = $state('')
+  let selection = $state.raw<CameraSelection | null>(null)
+  const selected = $derived(selection?.key ?? '')
+  const feedKeys = $derived(cameraFeedKeys(keys, selection))
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
   let videoEnabled = $state(false)
   let feed: ReturnType<typeof watchCameras>
@@ -26,14 +28,14 @@
   })
 
   $effect(() => {
-    if (!epoch || !keys) return
+    if (!epoch || !feedKeys) return
     feed = watchCameras(
-      epoch, keys.split(','), () => selected, next => frames = next, enabled => videoEnabled = enabled,
+      epoch, feedKeys.split(','), () => selected, next => frames = next, enabled => videoEnabled = enabled,
     )
     return () => {
       feed.stop()
       frames = undefined
-      selected = ''
+      selection = null
     }
   })
 </script>
@@ -46,7 +48,7 @@
     {@const available = keys.split(',').includes(entry.key)}
     <article class="card stack">
       <div class="preview grow muted">
-        {#if url}
+        {#if available && url}
           <img src={url} alt="" onerror={() => feed.failed(entry.key)} />
         {:else}
           {url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}
@@ -58,7 +60,7 @@
         {/if}
       </div>
       <button class="row" type="button" data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
-        disabled={!available} onclick={() => selected = selected ? '' : entry.key}>
+        disabled={!available} onclick={() => selection = selection ? null : { key: entry.key, gridKeys: keys }}>
         <span class="grow">{entry.label}</span>
         {describe(entry, 0).value}
         {selected ? ' · All cameras' : ''}

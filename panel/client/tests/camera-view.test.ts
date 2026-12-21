@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { type TestContext } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { cameraDemand, cameraEntries, watchCameras } from '../src/core/camera-view.ts'
+import { cameraDemand, cameraEntries, cameraFeedKeys, watchCameras } from '../src/core/camera-view.ts'
 import type { ReadOnlySessionState } from '../src/core/session.ts'
 import { describe, readView } from '../src/core/view-model.ts'
 
@@ -31,6 +31,19 @@ test('only bound Home cameras in the open epoch can request pictures, with stabl
   for (const change of [{ stale: true }, { available: false }, { denied: true }, { phase: 'syncing' as const },
     { epoch: 8 }, { epoch: null }, { viewId: 'rooms/den' }]) {
     assert.equal(cameraDemand(rows, { ...live, ...change }, 7, true), '')
+  }
+})
+
+test('selection holds its grid demand until back, loss of its own key or suspension', () => {
+  const selection = { key: 'cam_a', gridKeys: 'cam_a,cam_b' }
+  const initial = cameraFeedKeys(selection.gridKeys, null)
+  assert.equal(cameraFeedKeys(selection.gridKeys, selection), initial)
+  for (const available of ['cam_a', 'cam_a,cam_b', 'cam_c,cam_a']) {
+    assert.equal(cameraFeedKeys(available, selection), initial)
+    assert.equal(cameraFeedKeys(available, null), available)
+  }
+  for (const available of ['cam_b', 'cam_ab,cam_b', '']) {
+    assert.equal(cameraFeedKeys(available, selection), available)
   }
 })
 
