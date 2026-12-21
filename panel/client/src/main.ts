@@ -7,6 +7,7 @@ import './styles/forecast.css'
 import './styles/glass.css'
 import './styles/christmas.css'
 import './styles/yard.css'
+import './styles/checkers.css'
 
 startRuntime()
 mount(App, { target: document.body })

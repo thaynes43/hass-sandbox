@@ -1,0 +1,77 @@
+/* One line of dependencies above seven rows of checks in Health's usual
+ * place. After a swap the card itself scrolls, so a tap still opens it. */
+.home .group:has(> .checkers) {
+  --badge: 26px;
+  padding: 8px 14px;
+  container-type: scroll-state;
+  scrollbar-color: var(--primary) transparent;
+}
+.home .group:has(> .checkers) .head { margin-bottom: 4px; }
+.group .beat { font-size: max(12px, 0.72em); }
+@container scroll-state(scrollable: bottom) {
+  .head:has(+ .checkers)::after { content: '↓'; color: var(--primary); }
+}
+
+.checkers {
+  flex: none;
+  font-size: clamp(12px, 0.69vw, 16px);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.checkers .dependency {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: 6px;
+  font-weight: 500;
+}
+.checkers .dependency:not(:empty) + .checker:not(:empty) {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.checkers .checker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr));
+  column-gap: 6px;
+}
+
+/* Every mark has a distinct shape and a spoken state. Draw the tick so
+ * that it works even on displays without a symbol font. */
+.checkers [data-state] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.checkers [role='img'] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--surface);
+  background: var(--muted);
+}
+.checkers [role='img']::before { content: '?'; }
+.checkers [data-state='unknown'] { color: var(--muted); }
+.checkers [data-state='ok'] span { background: light-dark(#006959, #79e1b2); }
+.checkers [data-state='ok'] span::before {
+  content: '';
+  width: 0.5em;
+  height: 0.25em;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  rotate: -45deg;
+  margin-bottom: 0.12em;
+}
+.checkers :is([data-state='warning'], [data-state='degraded']) span {
+  background: light-dark(#894b06, #ffca83);
+}
+.checkers [data-state='warning'] span::before { content: '!'; }
+.checkers [data-state='degraded'] span::before { content: '–'; }
+.checkers [data-state='critical'] { font-weight: 600; }
+.checkers [data-state='critical'] span { background: light-dark(#a52953, #ff97a5); }
+.checkers [data-state='critical'] span::before { content: '×'; }

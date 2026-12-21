@@ -398,25 +398,19 @@ test('browsing reads the entries it is handed and changes none of them', () => {
 
 test('the text fits the rows of every place on Home, with and without the line under it', () => {
   // The rows of each place as the card counts them, and the letters to a line there.
-  const places = [3, 4, 2, 2, 4, 4, 4, 4, 3, 2, 3, 3].map((room, place) => ({ room, hero: place === 0, perLine: place === 0 ? 46 : place < 8 ? 22 : 36 }))
-  for (const { room, hero, perLine } of places) {
+  const perLine = 32
+  for (const room of [2, 3, 4, 5, 6]) {
     for (const marked of [false, true]) {
       for (const text of ['Sample', 'x'.repeat(perLine * room), 'x'.repeat(MAX_NOTICE_CHARS)]) {
-        const { lines, dense } = glanceFit(text, room, hero, perLine, marked)
+        const { lines, dense } = glanceFit(text, room, perLine, marked)
         assert.ok(Number.isInteger(lines) && lines >= 1 && lines <= 9, `a line class exists for ${lines}`)
-        if (hero) {
-          // Large type on 32 px lines: five and the 32 px the line under them takes are the six the place holds.
-          assert.equal(dense, false)
-          assert.ok(lines * 32 + (marked ? 32 : 0) <= 6 * 32)
-        } else {
-          assert.ok(lines * (dense ? 22 : 30) + (marked ? 30 : 0) <= room * 30, `${lines} lines in ${room} rows`)
-          assert.equal(dense, text.length > (room - (marked ? 1 : 0)) * perLine)
-        }
+        assert.ok(lines * (dense ? 22 : 30) + (marked ? 30 : 0) <= room * 30, `${lines} lines in ${room} rows`)
+        assert.equal(dense, text.length > (room - (marked ? 1 : 0)) * perLine)
       }
     }
   }
   // A place the card cannot count still shows one line.
-  assert.deepEqual(glanceFit('Sample', 0, false, 22, true), { lines: 1, dense: false })
+  assert.deepEqual(glanceFit('Sample', 0, 22, true), { lines: 1, dense: false })
 })
 
 const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')

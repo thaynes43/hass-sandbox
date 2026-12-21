@@ -49,7 +49,7 @@ test('Home and room values agree with the garage and lock detail state table', (
   ]
   for (const [kind, state, attributes, group, value] of cases) {
     const home = entriesOf({ sample: raw(kind, state, attributes, group) }, group)
-    const plan = planCard(home, 2, false, 32)
+    const plan = planCard(home, 2, 32)
     const [room] = readView('rooms/driveway-garage', {
       sample: raw(kind, state, attributes, kind === 'cover' ? 'covers' : 'doors'),
     }).entries
@@ -68,9 +68,9 @@ test('a compact access card shows the most urgent typed reading before an all-cl
     a05: raw('lock', 'unlocked'),
     a06: raw('lock', 'jammed'),
   }, 'locks')
-  const plan = planCard(entries, 2, false, 32)
+  const plan = planCard(entries, 2, 32)
   assert.deepEqual([plan.rows.map(({ entry }) => entry.key), plan.hidden, plan.hiddenAttention], [['a06'], 5, 3])
-  const roomy = planCard(entries, 8, false, 32)
+  const roomy = planCard(entries, 8, 32)
   assert.deepEqual(roomy.rows.map(({ entry }) => entry.key), ['a06', 'a05', 'a04', 'a03', 'a02'])
   assert.deepEqual([roomy.hidden, roomy.hiddenAttention], [1, undefined])
   const sheet = accessView(entries, NOW)
@@ -86,7 +86,7 @@ test('a compact garage card promotes a moving or unknown door and reorders when 
     a02: raw('cover', 'Closed', { device_class: 'garage' }, 'garage'),
     a03: raw('cover', 'opening', { device_class: 'garage' }, 'garage'),
   }
-  const compact = (current: typeof model) => planCard(entriesOf(current, 'garage'), 2, false, 32)
+  const compact = (current: typeof model) => planCard(entriesOf(current, 'garage'), 2, 32)
   let plan = compact(model)
   assert.deepEqual([plan.rows[0].entry.key, plan.hidden, plan.hiddenAttention], ['a03', 2, 1])
   assert.equal(describe(plan.rows[0].entry, NOW).value, 'Opening')

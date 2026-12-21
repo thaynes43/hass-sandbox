@@ -6,7 +6,9 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import { hasCalendarReadings } from '../core/agenda.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, now, view } from '../shell/runtime.ts'
+  import { detail, session, now, view } from '../shell/runtime.ts'
+  import { bannerText } from '../core/status.ts'
+  import { healthReadings } from '../core/view-model.ts'
   import NowPlaying from './NowPlaying.svelte'
   import MovieDetail from './MovieDetail.svelte'
   import AccessDetail from './AccessDetail.svelte'
@@ -28,19 +30,20 @@
   })
 
   // The sheet reads the live view, so it keeps up with diffs while it is open.
+  const live = session.state
   const entries = $derived.by(() => {
     const target = $detail
     if (!target) return []
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
-    return $view.byGroup[target.group ?? ''] ?? []
+    const rows = $view.byGroup[target.group ?? ''] ?? []
+    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
   })
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
+  const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
   // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
-  const agenda = $derived(
-    $view.viewId === 'home' && $detail?.group === 'calendar' && !$detail.key && hasCalendarReadings(entries),
-  )
+  const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
 </script>
 
 <div class="detail" data-testid="detail">
@@ -58,23 +61,23 @@
     <NowPlaying entry={entries[0]} />
   {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'movies' && !$detail.key}
+  {:else if homeGroup === 'movies'}
     <MovieDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && ($detail?.group === 'garage' || $detail?.group === 'locks') && !$detail.key}
-    <AccessDetail {entries} now={$now} group={$detail.group} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'climate' && !$detail.key}
+  {:else if homeGroup === 'garage' || homeGroup === 'locks'}
+    <AccessDetail {entries} now={$now} group={homeGroup} />
+  {:else if homeGroup === 'climate'}
     <ClimateDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'countdown' && !$detail.key}
+  {:else if homeGroup === 'countdown'}
     <CountdownDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'timers' && !$detail.key && useTimerBoard(entries)}
+  {:else if homeGroup === 'timers' && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'weather' && !$detail.key && entries.some((entry) => entry.forecast?.length)}
+  {:else if homeGroup === 'weather' && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'notifications' && !$detail.key}
+  {:else if homeGroup === 'notifications'}
     <NoticeDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && $detail?.group === 'health' && !$detail.key}
+  {:else if homeGroup === 'health'}
     <HealthDetail {entries} now={$now} />
-  {:else if $view.viewId === 'home' && ($detail?.group === 'lunch' || $detail?.group === 'schedule') && !$detail.key}
+  {:else if homeGroup === 'lunch' || homeGroup === 'schedule'}
     <SchoolDetail {entries} now={$now} />
   {:else}
     <div class="sheets" class:single={entries.length < 2}>

@@ -15,8 +15,6 @@ export interface CardRow {
 }
 
 export interface CardPlan {
-  /** The entry set large in the first place, or null. */
-  lead: CardRow | null
   rows: CardRow[]
   /** Entries that did not fit and are behind the card. */
   hidden: number
@@ -28,8 +26,6 @@ export interface CardPlan {
 
 const ROW_PX = 30
 const DENSE_PX = 22
-/** Rows left under a text set large, and its lines with and without other entries below it. */
-const LEAD_NOTE = { rows: 2, lines: 4, alone: 6 }
 
 function accessRow(entry: Entry): number {
   return accessRank(accessState(entry)?.status ?? null)
@@ -67,29 +63,20 @@ export function cardOrder(entries: readonly Entry[]): Entry[] {
   return [...entries].sort((a, b) => rank(a) - rank(b))
 }
 
-export function planCard(entries: readonly Entry[], room: number, hero: boolean, perLine: number): CardPlan {
+export function planCard(entries: readonly Entry[], room: number, perLine: number): CardPlan {
   const ordered = cardOrder(entries)
   const group = ordered[0]?.group
   const exceptions = group === 'garage' || group === 'locks'
     ? ordered.filter((entry) => accessException(accessState(entry)?.status ?? null)).length
     : 0
-  const first = hero ? ordered[0] : undefined
-  const rest = first ? ordered.slice(1) : ordered
   // A text helper can repeat an old all-clear. Keep it in the detail when any typed reading needs attention.
-  const candidates = exceptions ? rest.filter((entry) => entry.kind !== 'input_text') : rest
-  let lead: CardRow | null = null
-  let space = Math.max(0, room)
-  if (first && isNote(first)) {
-    lead = { entry: first, lines: rest.length > 0 ? LEAD_NOTE.lines : LEAD_NOTE.alone, dense: false }
-    space = rest.length > 0 ? LEAD_NOTE.rows : 0
-  } else if (first) {
-    lead = { entry: first, lines: 1, dense: false }
-  }
+  const candidates = exceptions ? ordered.filter((entry) => entry.kind !== 'input_text') : ordered
+  const space = Math.max(0, room)
   // In the smallest Climate slots keep both thermostats. The header already counts all readings.
-  const reserve = !hero && space === 2 && rest[1]?.kind === 'climate' && rest[1].group === 'climate' ? 0 : 1
-  const visible = rest.length > space ? candidates.slice(0, Math.max(0, space - reserve)) : candidates
-  const hidden = rest.length - visible.length
-  const hiddenAttention = Math.max(0, exceptions - visible.length - (first ? 1 : 0))
+  const reserve = space === 2 && ordered[1]?.kind === 'climate' && ordered[1].group === 'climate' ? 0 : 1
+  const visible = ordered.length > space ? candidates.slice(0, Math.max(0, space - reserve)) : candidates
+  const hidden = ordered.length - visible.length
+  const hiddenAttention = Math.max(0, exceptions - visible.length)
   const notes = visible.filter(isNote).length
   const spare = Math.max(0, space - visible.length - (hidden > 0 ? 1 : 0))
   const extra = notes > 0 ? Math.floor(spare / notes) : 0
@@ -100,5 +87,5 @@ export function planCard(entries: readonly Entry[], room: number, hero: boolean,
     return { entry, lines: dense ? Math.floor((lines * ROW_PX) / DENSE_PX) : lines, dense }
   })
   const tall = notes === 0 && hidden === 0 && visible.length > 0 && visible.length * 2 <= space
-  return { lead, rows, hidden, tall, ...(hiddenAttention > 0 ? { hiddenAttention } : {}) }
+  return { rows, hidden, tall, ...(hiddenAttention > 0 ? { hiddenAttention } : {}) }
 }

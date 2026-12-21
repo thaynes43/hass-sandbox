@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { describe, type Entry } from '../core/view-model.ts'
+  import { describe } from '../core/view-model.ts'
   import { type GlancePlan, weatherReading } from '../core/weather-view.ts'
 
   // Rendered inside a Home card's button, after its heading: text spans only.
-  let { entries, now, plan }: { entries: readonly Entry[]; now: number; plan: GlancePlan } = $props()
+  let { now, plan }: { now: number; plan: GlancePlan } = $props()
 </script>
 
 {#if plan.primary}
@@ -23,9 +23,9 @@
     </span>
   {/if}
 {/if}
-{#each plan.columns as column, index (index)}
+{#if plan.cells.length}
   <span class="forecast" data-testid="forecast-days">
-    {#each column as cell (cell.id)}
+    {#each plan.cells as cell (cell.id)}
       {#if cell.day}
         <span class="reading day" data-testid="forecast-day-{cell.day.date}">
           <span>{cell.day.short}</span>
@@ -50,7 +50,4 @@
       {/if}
     {/each}
   </span>
-{/each}
-{#if entries.length === 0}
-  <span class="reading muted">Nothing reported</span>
 {/if}

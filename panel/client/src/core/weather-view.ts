@@ -221,7 +221,7 @@ export interface GlancePlan {
   /** The rows can show the condition alongside the temperatures. */
   roomy: boolean
   /** Rows under the current conditions. */
-  columns: GlanceCell[][]
+  cells: GlanceCell[]
   /** Entries that did not fit and are behind the card. */
   hidden: number
 }
@@ -252,12 +252,11 @@ export function planGlance(entries: readonly Entry[], place: number, now: number
     })),
     ...others.map((entry): GlanceCell => ({ id: `entry:${entry.key}`, entry })),
   ]
-  const columns = [cells]
   return {
     primary,
     hero,
     roomy: place !== 4 && place !== 5,
-    columns: columns.filter((column) => column.length > 0),
+    cells,
     hidden: rest.length - others.length,
   }
 }

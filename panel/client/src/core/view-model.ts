@@ -544,6 +544,17 @@ function heartbeatAge(state: string, now: number): number | 'stale' | null {
   return age
 }
 
+/** Don't keep a green checker board after the source or its heartbeat goes away.
+ * Preserve the heartbeat itself, and leave older boards without checkers alone.
+ */
+export function healthReadings(entries: readonly Entry[], now: number, offline: boolean): readonly Entry[] {
+  if (!entries.some(({ kind }) => kind === 'checker' || kind === 'dependency')) return entries
+  const beat = entries.find((entry) => entry.healthHeartbeat)
+  return !offline && beat && describe(beat, now).tone === 'idle'
+    ? entries
+    : entries.map((entry) => entry === beat ? entry : { ...entry, state: null })
+}
+
 function describeHeartbeat(label: string, state: string, now: number): Reading {
   const age = heartbeatAge(state, now)
   if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
