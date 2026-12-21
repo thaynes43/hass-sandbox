@@ -12,7 +12,8 @@ const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
-const homeTemplates = [HOME, PHOTO, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
+const CAMERA = 'src/views/CameraDetail.svelte'
+const homeTemplates = [HOME, PHOTO, CAMERA, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
@@ -135,7 +136,6 @@ function inspectHome(files, components, scripts, report) {
   const complain = (file, message) => report('R11', file, message)
   const visited = new Set()
   const lanes = []
-  let photos = 0
   let elements = 0
   let entryScripts = 0
   let slotViews = 0
@@ -200,6 +200,7 @@ function inspectHome(files, components, scripts, report) {
       return
     }
     visited.add(file)
+    let photos = 0
     const imports = defaultImports(component.scripts[0], file)
     for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message))
     walkMarkup(component.ast.fragment, (node, parents) => {
@@ -208,7 +209,8 @@ function inspectHome(files, components, scripts, report) {
         elements += 1
         const name = node.name.toLowerCase()
         const allowed = file === ENTRY ? entryElements : plainElements
-        const frame = file === PHOTO && name === 'img' && ++photos === 1 &&
+        const frame = (file === PHOTO || file === CAMERA) &&
+          name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
           node.attributes.every((item) => ['class', 'src', 'alt', 'decoding', 'onerror'].includes(item.name))
         if (!frame && !allowed.has(name)) complain(file, `unsupported <${name}>`)
@@ -240,6 +242,9 @@ function inspectHome(files, components, scripts, report) {
         if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
+        } else if (file === 'src/views/Detail.svelte' && node.name === 'CameraDetail' &&
+            compact(component.source).includes("if(homeGroup==='cameras'){voidimport('./CameraDetail.svelte').then(module=>CameraDetail=module.default,")) {
+          visit(CAMERA)
         } else if (file === SLOT && node.name === 'View') {
           const source = component.source
           const readyBranch = parents.findLast((parent) => parent.type === 'IfBlock' &&
