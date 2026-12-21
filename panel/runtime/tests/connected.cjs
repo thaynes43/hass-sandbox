@@ -627,6 +627,44 @@ async function checkDoorTime({ page, id, send }) {
 
 // Check actual glyph boxes at the room boundary, including wrapped titles,
 // secondary lines and values. Element overflow alone misses a half-visible row.
+// Stop between two lines as a short swipe can. Measure the glyphs after the
+// native scroll ends. An aligned start and a reachable last row are not enough.
+async function checkRestingLines(port, width, label, end = false) {
+  const result = await port.evaluate(async (el, end) => {
+    const frame = el.getBoundingClientRect()
+    const lineHeight = parseFloat(getComputedStyle(el.querySelector('.lunch-menu, .unit')).lineHeight)
+    const target = end ? el.scrollHeight : lineHeight * 2.4
+    if (!end && el.scrollHeight - el.clientHeight < target + lineHeight) return 'too short'
+    const stopped = new Promise(resolve => {
+      const deadline = setTimeout(() => resolve(false), 2000)
+      el.addEventListener('scrollend', () => {
+        clearTimeout(deadline)
+        resolve(true)
+      }, { once: true })
+    })
+    el.scrollTop = target
+    if (!await stopped) return 'no scrollend'
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let visible = 0
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent.trim()) continue
+      range.selectNodeContents(walker.currentNode)
+      for (const r of range.getClientRects()) {
+        if (!r.width || r.bottom <= frame.top + 1 || r.top >= frame.bottom - 1) continue
+        if (r.top < frame.top - 1 || r.bottom > frame.bottom + 1) return 'partial line'
+        visible++
+      }
+    }
+    const remaining = el.scrollHeight - el.clientHeight - el.scrollTop
+    const moved = el.scrollTop > 1 && (end ? remaining <= 1 : remaining > 1)
+    if (!end) el.scrollTop = 0
+    return moved && visible ? 'whole lines' : 'no intermediate stop'
+  }, end)
+  assert.equal(result, 'whole lines', label + (end ? ' at bottom at ' : ' after scroll at ') + width)
+}
+
 async function checkRoomLines({ page, id }) {
   const port = id('room-scroll')
   const last = id('entry-window_15')
@@ -656,7 +694,8 @@ async function checkRoomLines({ page, id }) {
     })
     assert.equal(metrics.partial, 0, 'partial room text at ' + width)
     assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 64)
-    await port.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await checkRestingLines(port, width, 'room')
+    await checkRestingLines(port, width, 'room', true)
     const end = await last.boundingBox()
     const frame = await port.boundingBox()
     assert.ok(end.y >= frame.y && end.y + end.height <= frame.y + frame.height + 1)
@@ -1250,6 +1289,7 @@ async function checkWeek(display) {
       }
     })
     assert.deepEqual(preview, { mask: 'none', food: true, clipped: false }, 'lunch preview at ' + width)
+    await checkRestingLines(menu, width, 'lunch')
   }
 
   const bounds = await menu.boundingBox()
