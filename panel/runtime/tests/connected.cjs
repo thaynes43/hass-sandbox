@@ -1,4 +1,5 @@
 const { measureHome } = require('./load-budget.cjs')
+const { checkConnectedCameras } = require('./connected-cameras.cjs')
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
@@ -9,7 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
-async function withDisplay(browser, admission, check, week = false) {
+async function withDisplay(browser, admission, check, week = false, cameras = null) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
     ['panel/runtime/tests/browser_server.py'],
@@ -21,6 +22,9 @@ async function withDisplay(browser, admission, check, week = false) {
         PANEL_ADMISSION: admission,
         PANEL_TEST_WEEK: week ? '1' : '0',
         PANEL_TEST_ART: week === 'art' ? '1' : '0',
+        ...(cameras && { PANEL_TEST_CAMERAS: '1' }),
+        ...((cameras === 'on' || cameras === 'video') && { PANEL_CAMERA_STILLS: '1' }),
+        ...(cameras === 'video' && { PANEL_CAMERA_VIDEO: '1' }),
       },
       stdio: ['pipe', 'pipe', 'inherit'],
     },
@@ -1882,6 +1886,7 @@ if (require.main === module) (async () => {
     await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
+    await checkConnectedCameras(browser, withDisplay)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
   } finally {

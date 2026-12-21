@@ -15,6 +15,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
@@ -59,9 +60,10 @@ def board_frame(updated: bool = False) -> str:
 
 async def main() -> None:
     lan = os.environ.get("PANEL_ADMISSION") == "lan"
+    video_fixture = os.environ.get("PANEL_CAMERA_VIDEO") == "1"
     forwarded = LAN_DISPLAY
     session = secrets.token_urlsafe(32)
-    upstream = secrets.token_urlsafe(32)
+    upstream = ("synthetic-qa-ha-" if video_fixture else "") + secrets.token_urlsafe(32)
     commands = []
     subscriptions = []
     frames = []  # Every subscription request the gateway sent, as received, for R3.
@@ -99,6 +101,48 @@ async def main() -> None:
         views[name] = entries
     week = os.environ.get("PANEL_TEST_WEEK") == "1"
     art = os.environ.get("PANEL_TEST_ART") == "1"
+    camera_fixture = os.environ.get("PANEL_TEST_CAMERAS") == "1"
+    camera_sources: dict[str, tuple[str, bytes]] = {}
+    camera_attempts = []
+    camera_gets: dict[str, int] = {}
+    camera_ready = asyncio.Event()
+    camera_ready.set()
+    video_opened: list[str] = []
+    video_closed: list[str] = []
+    video_chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+    video_codec = b"avc1.64001F\n"
+
+    class SyntheticVideoReader:
+        """Stand in at the HA reader boundary while leaving runtime admission and relay intact."""
+
+        def __init__(self, ha_url, token, *, max_segment_bytes):
+            assert ha_url == os.environ["PANEL_HA_URL"] and token == upstream
+            assert max_segment_bytes >= 12
+
+        async def stream(self, entity):
+            key, _ = camera_sources[f"/api/camera_proxy/{entity}"]
+            video_opened.append(key)
+            try:
+                yield video_codec
+                yield b"\x00\x00\x00\x0cftypfake"
+                yield b"\x00\x00\x00\x0cmooffake"
+                while (chunk := await video_chunks.get()) is not None:
+                    yield chunk
+            finally:
+                video_closed.append(key)
+
+    if camera_fixture:
+        assert lan
+        home = views["home"]
+        home[:] = [item for item in home if item["group"] != "cameras"]
+        for index in range(1, 10):
+            key = f"qa_cam_{index}"
+            entity = f"camera.browser_fixture_{index}"
+            home.append({"entity": entity, "id": key, "label": f"Camera {index}", "group": "cameras", "attributes": []})
+            records[entity] = {"s": "idle", "a": {"entity_picture": "/local/NeverShowCamera.png"}}
+            buffer = io.BytesIO()
+            Image.new("RGB", (64 + index, 48), color=(20 * index, 100, 150)).save(buffer, format="PNG")
+            camera_sources[f"/api/camera_proxy/{entity}"] = (key, buffer.getvalue())
     images = {}
     if week:
         install_week(views, records)
@@ -142,9 +186,22 @@ async def main() -> None:
         records["sensor.test_countdown"]["a"]["active_countdown"].update(image_url=trip, image_version=1)
         images[notice] = images[trip + "?v=1"] = ("PNG", (480, 300))
 
-    async def calendar_http(connection, request):
+    async def upstream_http(connection, request):
         if request.path == "/api/websocket":
             return None
+        if request.path.startswith("/api/camera_proxy/"):
+            assert camera_fixture and request.path in camera_sources
+            assert request.headers.get("Authorization") == f"Bearer {upstream}"
+            key, source = camera_sources[request.path]
+            camera_attempts.append({"key": key, "at": mono_ms()})
+            await camera_ready.wait()
+            response = connection.respond(200, "")
+            response.body = source
+            del response.headers["Content-Type"]
+            del response.headers["Content-Length"]
+            response.headers["Content-Type"] = "image/png"
+            response.headers["Content-Length"] = str(len(source))
+            return response
         if week and (request.path in images or request.path in {
             "/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"
         }):
@@ -276,7 +333,7 @@ async def main() -> None:
         (root / "views.json").write_text(json.dumps({"version": 1, "views": views}))
         identity = LAN_DISPLAY.decode() if lan else hashlib.sha256(session.encode()).hexdigest()
         (root / "displays.json").write_text(json.dumps({identity: "test-display"}))
-        async with serve(home_assistant, "127.0.0.1", 0, process_request=calendar_http) as ha:
+        async with serve(home_assistant, "127.0.0.1", 0, process_request=upstream_http) as ha:
             os.environ.update(
                 PANEL_BINDINGS_FILE=str(root / "views.json"),
                 PANEL_DISPLAYS_FILE=str(root / "displays.json"),
@@ -298,7 +355,12 @@ async def main() -> None:
                     probes.append({"request": request, "result": json.loads(await probe.recv())})
             assert len(frames) == len(probes)
             frames.clear()  # Only the two probes have run so far.
-            app = create_app()
+            if video_fixture:
+                assert camera_fixture
+                with patch("panel_gateway.camera_video.CameraVideoReader", SyntheticVideoReader):
+                    app = create_app()
+            else:
+                app = create_app()
 
             async def simulated_ingress(scope, receive, send):
                 nonlocal refused
@@ -316,6 +378,12 @@ async def main() -> None:
                     return
                 if scope["type"] == "websocket":
                     admitted.append(mono_ms())
+                if (
+                    camera_fixture and scope["type"] == "http" and scope["method"] == "GET"
+                    and scope["path"].startswith("/media/cameras/")
+                ):
+                    key = scope["path"].removeprefix("/media/cameras/")
+                    camera_gets[key] = camera_gets.get(key, 0) + 1
                 # Model the trusted proxy at the loopback fixture's ASGI boundary.
                 if scope["type"] in ("http", "websocket"):
                     headers = [
@@ -358,6 +426,24 @@ async def main() -> None:
                 while (line := await asyncio.to_thread(input)) != "finish":
                     cmd, *args = line.split() or [""]
                     reply = {}
+                    if cmd == "camera":
+                        assert camera_fixture and args[0] in ("stats", "pause", "resume")
+                        if args[0] == "pause":
+                            camera_ready.clear()
+                        elif args[0] == "resume":
+                            camera_ready.set()
+                        reply.update(cameraAttempts=camera_attempts, cameraGets=camera_gets)
+                    if cmd == "video":
+                        assert video_fixture and args[0] in ("stats", "supported", "unsupported", "sample", "end")
+                        if args[0] == "supported":
+                            video_codec = b"avc1.64001F\n"
+                        elif args[0] == "unsupported":
+                            video_codec = b"avc1.ffffff\n"
+                        elif args[0] == "sample":
+                            video_chunks.put_nowait(b"\x00\x00\x00\x0cmoofmore")
+                        elif args[0] == "end":
+                            video_chunks.put_nowait(None)
+                        reply.update(videoOpened=video_opened, videoClosed=video_closed)
                     if cmd == "restart":
                         # R10: Home Assistant restarts with code 1012, refuses for one
                         # second and serves a changed reading. servingAt is taken when
@@ -433,10 +519,17 @@ async def main() -> None:
                     if cmd == "outage":
                         for ws in list(clients):
                             await ws.close(code=1012)
-                    if cmd in ("delta", "week", "board"):
+                    if cmd in ("delta", "week", "board", "camera-state"):
                         change = None
                         removed = None
-                        if cmd == "board":
+                        if cmd == "camera-state":
+                            assert camera_fixture and args[1] in ("idle", "unavailable")
+                            key = next(
+                                item["entity"] for item in views["home"]
+                                if item["group"] == "cameras" and item["id"] == args[0]
+                            )
+                            value = args[1]
+                        elif cmd == "board":
                             assert week
                             key = BOARD_STATUS
                             record = records[key]
@@ -659,6 +752,7 @@ async def main() -> None:
             except EOFError:
                 pass
             finally:
+                camera_ready.set()
                 server.should_exit = True
                 await task
 

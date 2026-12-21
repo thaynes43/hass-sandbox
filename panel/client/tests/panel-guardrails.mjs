@@ -12,7 +12,18 @@ const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
-const homeTemplates = [HOME, PHOTO, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
+const DETAIL = 'src/views/Detail.svelte'
+const CAMERA = 'src/views/CameraDetail.svelte'
+const CAMERA_VIDEO = 'src/views/CameraVideo.svelte'
+const CAMERA_DRIVER = 'src/views/camera-video.ts'
+const SCHOOL = 'src/views/SchoolDetail.svelte'
+const MOVIE = 'src/views/MovieDetail.svelte'
+const lazyDetails = new Map([
+  ['CameraDetail', { file: CAMERA, condition: "homeGroup==='cameras'" }],
+  ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
+  ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
+])
+const homeTemplates = [HOME, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
@@ -133,15 +144,59 @@ function inspectHomeImports(node, complain) {
   ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
 }
 
+function inspectCameraVideoSource(driver, component, complain) {
+  if (!driver) {
+    complain(CAMERA_DRIVER, 'missing camera video source coverage')
+    return
+  }
+  const urls = []
+  const writes = []
+  function visit(file, node) {
+    if (ts.isCallExpression(node)) {
+      const method = calleeName(node.expression)
+      if (method === 'createObjectURL') urls.push({ file, node })
+      if (['setAttribute', 'setAttributeNS'].includes(method) && node.arguments.some((argument) =>
+        ts.isStringLiteralLike(argument) && /^src(?:object)?$/i.test(argument.text))) writes.push(node)
+    }
+    if (ts.isBinaryExpression(node) && ['src', 'srcObject'].includes(calleeName(node.left)) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) writes.push(node)
+    ts.forEachChild(node, (child) => visit(file, child))
+  }
+
+  visit(CAMERA_DRIVER, driver)
+  for (const tree of component?.scripts ?? []) visit(CAMERA_VIDEO, tree)
+  // The MediaSource declaration, URL creation and video attachment stay in one block.
+  const creation = urls[0]
+  const assignment = creation?.node.parent
+  const statement = assignment?.parent
+  const block = statement?.parent
+  const statements = block && ts.isBlock(block) ? block.statements : []
+  const index = statements.indexOf(statement)
+  const mediaSource = index > 0 && statements.slice(0, index).some((prior) => ts.isVariableStatement(prior) &&
+    (prior.declarationList.flags & ts.NodeFlags.Const) && prior.declarationList.declarations.some((declaration) =>
+      compact(declaration.getText()) === 'source=newMediaSource()'))
+  if (urls.length !== 1 || creation.file !== CAMERA_DRIVER || !mediaSource ||
+      compact(assignment.getText()) !== 'url=URL.createObjectURL(source)') {
+    complain(CAMERA_DRIVER, 'camera video must create one object URL from its MediaSource')
+  }
+  const attachment = index >= 0 ? statements[index + 1] : undefined
+  if (writes.length !== 1 || !attachment || writes[0].parent !== attachment ||
+      compact(writes[0].getText()) !== 'video.src=url') {
+    complain(CAMERA_DRIVER, 'camera video source must be set only to the MediaSource object URL')
+  }
+  inspectHomeImports(driver, (message) => complain(CAMERA_DRIVER, message))
+}
+
 function inspectHome(files, components, scripts, report) {
   const complain = (file, message) => report('R11', file, message)
   const visited = new Set()
   const lanes = []
-  let photos = 0
   let elements = 0
   let entryScripts = 0
   let slotViews = 0
   let appSlots = 0
+  let videoSlots = 0
 
   const registry = scripts.get(REGISTRY)
   const ready = variable(registry, 'ready')
@@ -202,6 +257,8 @@ function inspectHome(files, components, scripts, report) {
       return
     }
     visited.add(file)
+    let photos = 0
+    let videos = 0
     const imports = defaultImports(component.scripts[0], file)
     for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message))
     walkMarkup(component.ast.fragment, (node, parents) => {
@@ -210,10 +267,15 @@ function inspectHome(files, components, scripts, report) {
         elements += 1
         const name = node.name.toLowerCase()
         const allowed = file === ENTRY ? entryElements : plainElements
-        const frame = file === PHOTO && name === 'img' && ++photos === 1 &&
+        const frame = (file === PHOTO || file === CAMERA) &&
+          name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
           node.attributes.every((item) => ['class', 'src', 'alt', 'decoding', 'onerror'].includes(item.name))
-        if (!frame && !allowed.has(name)) complain(file, `unsupported <${name}>`)
+        // Allow only the source-less video controlled by the camera driver.
+        const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
+          component.source.slice(node.start, node.end) ===
+            "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
+        if (!frame && !video && !allowed.has(name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -239,9 +301,22 @@ function inspectHome(files, components, scripts, report) {
       }
       if (node.type === 'Component') {
         const imported = imports.get(node.name)
+        const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
+          if (imported === CAMERA_VIDEO) {
+            const preview = parents.findLast((parent) => parent.type === 'RegularElement')
+            const branch = parents.findLast((parent) => parent.type === 'IfBlock')
+            if (file === CAMERA && preview && classes(preview).includes('preview') && branch?.consequent.nodes.includes(node) &&
+                compact(component.source.slice(branch.test.start, branch.test.end)) === 'selected&&frames&&epoch' &&
+                compact(component.source.slice(node.start, node.end)) === '<CameraVideocameraKey={entry.key}{epoch}/>' &&
+                videoSlots === 0) videoSlots += 1
+            else complain(file, 'CameraVideo must mount once in the selected camera preview with a live epoch')
+          }
+        } else if (lazyDetail && compact(component.source).includes(
+          `if(${lazyDetail.condition}){voidimport('./${node.name}.svelte').then(module=>${node.name}=module.default,`)) {
+          visit(lazyDetail.file)
         } else if (file === SLOT && node.name === 'View') {
           const source = component.source
           const readyBranch = parents.findLast((parent) => parent.type === 'IfBlock' &&
@@ -258,6 +333,7 @@ function inspectHome(files, components, scripts, report) {
         }
       }
     })
+    if (file === CAMERA_VIDEO && videos === 0) complain(file, 'missing <video>')
   }
 
   visit(ENTRY)
@@ -273,6 +349,8 @@ function inspectHome(files, components, scripts, report) {
   for (const template of homeTemplates) {
     if (!visited.has(template)) complain(template, 'missing reachable template coverage')
   }
+  if (videoSlots !== 1) complain(CAMERA, 'missing selected camera video coverage')
+  inspectCameraVideoSource(scripts.get(CAMERA_DRIVER), components.get(CAMERA_VIDEO), complain)
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
   if (!mains?.statements.some((statement) => ts.isImportDeclaration(statement) &&
       statement.moduleSpecifier.text === './styles/app.css')) complain(MAIN, 'missing global stylesheet import')

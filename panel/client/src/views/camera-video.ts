@@ -1,0 +1,121 @@
+type State = 'idle' | 'starting' | 'playing' | 'failed'
+
+// One tap owns one request, one SourceBuffer and one object URL. The parent
+// keeps the still underneath until play() confirms playback.
+export function playCamera(video: HTMLVideoElement, key: string, epoch: number, show: (state: State) => void) {
+  const controller = new AbortController()
+  const { signal } = controller
+  let url = ''
+  let pending = 0
+  let timer: ReturnType<typeof setTimeout>
+
+  function close(state: State) {
+    if (signal.aborted) return
+    clearTimeout(timer)
+    controller.abort()
+    if (url) {
+      URL.revokeObjectURL(url)
+      video.removeAttribute('src')
+      video.load()
+    }
+    show(state)
+  }
+  const fail = () => close('failed')
+  const stop = () => close('idle')
+  function watchdog() {
+    pending = 0
+    clearTimeout(timer)
+    timer = setTimeout(fail, 18_000)
+  }
+  function once(target: EventTarget, event: string) {
+    return new Promise<void>((resolve) => {
+      target.addEventListener(event, () => resolve(), { once: true, signal })
+    })
+  }
+
+  async function stream() {
+    if (!globalThis.MediaSource || !/^[\w-]{1,64}$/.test(key) || !Number.isSafeInteger(epoch) || epoch < 1) return fail()
+    const response = await fetch(`./media/cameras/${key}/live`, {
+      method: 'GET', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+      headers: { 'X-Panel-Epoch': String(epoch) }, signal,
+    })
+    if (response.redirected || response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || !response.body) return fail()
+    if (signal.aborted) return
+    const reader = response.body.getReader()
+    let codecs = ''
+    let buffer: SourceBuffer | undefined
+    let started = false
+    while (!signal.aborted) {
+      const { value, done } = await reader.read()
+      if (signal.aborted || done) return fail()
+      let bytes = value
+      if (!buffer) {
+        // Only the codec line is framed. LF and the first MP4 bytes can
+        // share a read, and the binary payload can itself contain LFs.
+        const lf = bytes.indexOf(10)
+        const count = lf < 0 ? bytes.length : lf
+        if (codecs.length + count >= 96) return fail()
+        codecs += String.fromCharCode(...bytes.subarray(0, count))
+        if (lf < 0) continue
+        if (!/^avc1\.[\da-f]{6}(,mp4a\.40\.\d{1,2})?$/i.test(codecs)) return fail()
+        const type = `video/mp4; codecs="${codecs}"`
+        if (!MediaSource.isTypeSupported(type)) return fail()
+        const source = new MediaSource()
+        source.addEventListener('sourceclose', fail, { signal })
+        video.addEventListener('error', fail, { signal })
+        video.addEventListener('timeupdate', watchdog, { signal })
+        video.muted = true
+        url = URL.createObjectURL(source)
+        video.src = url
+        await once(source, 'sourceopen')
+        if (signal.aborted) return
+        buffer = source.addSourceBuffer(type)
+        buffer.addEventListener('error', fail, { signal })
+        bytes = bytes.subarray(count + 1)
+      }
+
+      // Never queue a second read or append. Even a coalesced fetch chunk
+      // goes through MSE in bounded pieces, paced by actual playback.
+      for (let i = 0; i < bytes.length; i += 262144) {
+        const part = bytes.subarray(i, i + 262144)
+        // Bound input even if MSE never produces a playable range.
+        pending += part.length
+        if (pending > 16 * 1024 * 1024) return fail()
+        buffer.appendBuffer(part)
+        await once(buffer, 'updateend')
+        if (signal.aborted) return
+        const ranges = buffer.buffered
+        if (!ranges.length) continue
+        if (!started) {
+          started = true
+          // HLS fragments need not start at timestamp zero.
+          video.currentTime = ranges.start(0)
+          void video.play().then(() => {
+            if (!signal.aborted) {
+              watchdog()
+              show('playing')
+            }
+          }, fail)
+        }
+        while (ranges.end(ranges.length - 1) - video.currentTime > 8) {
+          await once(video, 'timeupdate')
+          if (signal.aborted) return
+        }
+        if (video.currentTime - ranges.start(0) > 8) {
+          buffer.remove(0, video.currentTime - 4)
+          await once(buffer, 'updateend')
+          if (signal.aborted) return
+        }
+      }
+    }
+  }
+
+  if (!document.hidden) {
+    show('starting')
+    document.addEventListener('visibilitychange', stop, { signal })
+    // Allow a cold HA stream to publish its first complete HLS segment.
+    timer = setTimeout(fail, 75_000)
+    void stream().catch(fail)
+  }
+  return stop
+}

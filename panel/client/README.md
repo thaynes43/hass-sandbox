@@ -37,7 +37,7 @@ groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
 `media`, `doors`, `fans`, `scenes`. Only the nineteen allowlisted attribute keys
 with string, finite number or boolean values are kept. An entry that fails a
 check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
-never replaced by a default. Rooms and most details keep key order. The Home calendar
+never replaced by a default. Room banks and most details keep key order. The Home calendar
 and its detail put active events first, then other dated readings by start
 time, then undated and unavailable sources. Dates without a time stay on
 their local day.
@@ -84,6 +84,14 @@ unavailable calendar is counted in a notice. All test events are made up.
   categories. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
+- Cameras shows labels and status on Home. Opening the detail can request
+  still previews for the available bound cameras on an enabled LAN runtime.
+  Selecting a camera narrows preview refresh to that camera. **Play live**
+  starts a single muted stream when the runtime and browser can play it.
+  Stills-only installations hide the play button. A failed stream shows
+  **Video unavailable** and keeps the still. Closing or hiding the detail
+  stops media. The detail closes after two minutes without
+  pointer or focus activity. See the [runtime settings](../runtime/README.md#home-cameras).
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live. On Home and in the
@@ -108,10 +116,16 @@ unavailable calendar is counted in a notice. All test events are made up.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
   A missing reading stays unreported.
-- Lunch and Schedule use the seven New York dates starting today. Select a
-  date for its published menu or classes. A stale or partial warning belongs
-  to the readings from the affected source. Health shows the heartbeat age
-  and groups checks that need attention. These are read-only views.
+- Lunch lists the available published menu dates within the seven New York
+  dates starting today. When multiple schools have menus, browse all listed
+  schools or filter to one. The publisher's summary date opens by default
+  when available. Schedule keeps its weekly class view. A stale or partial
+  warning belongs to the readings from the affected source.
+- Health shows the heartbeat age and groups checks that need attention.
+
+Cameras, Movies, Lunch and Schedule load their specialized views on opening
+the detail. The ordinary live text readings remain available while the
+chunk loads or if it fails to load.
 
 ### Compact readings
 
@@ -187,7 +201,11 @@ that recreates an earlier default stays as chosen.
 
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
-group's. Tap the active room again to go Home or tap another room to switch
+group's. The header shows up to twelve facts with fixed labels and order when
+the gateway matches the room's bindings. Values come from the same entries
+as the banks. Missing readings keep their place as unknown or unavailable.
+Rooms without matching facts keep their summary of available readings.
+Tap the active room again to go Home or tap another room to switch
 directly. The header Home button also clears any open detail, theme picker
 or Arrange selection, including when the URL already points to Home.
 Escape closes one layer per keypress. The gateway serves one view at a time.
@@ -435,6 +453,14 @@ npm test
 npm run build
 npm run check:bundle
 ```
+
+The bundle check follows the built HTML and Vite dependency graph. The
+provisional limits are 60,000 gzip bytes of initial JS, 15,000 gzip bytes
+of initial CSS and 150,000 gzip bytes across the build. A file leaves the
+initial count only if the graph proves it is reachable exclusively through
+a dynamic import. Each dynamic import's on-demand dependency tree also
+has the JS, CSS and total limits. The [runtime checks](../runtime/README.md)
+verify the resources Chromium actually requests on a cold Home load.
 
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.

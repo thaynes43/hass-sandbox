@@ -407,7 +407,13 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
   const src = new URL('../src/', import.meta.url)
   for (const entry of readdirSync(src, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())) {
     const text = readFileSync(new URL(`${entry.parentPath}/${entry.name}`, 'file://'), 'utf8')
-    if (entry.name !== 'Photo.svelte') assert.doesNotMatch(text, /createObjectURL/)
+    if (entry.name === 'camera-view.ts' && entry.parentPath.endsWith('/src/core')) {
+      assert.equal(text.match(/createObjectURL/g)?.length, 1)
+      assert.ok(text.includes('URL.createObjectURL(blob)'))
+    } else if (entry.name === 'camera-video.ts' && entry.parentPath.endsWith('/src/views')) {
+      assert.equal(text.match(/createObjectURL/g)?.length, 1)
+      assert.ok(text.includes('URL.createObjectURL(source)'))
+    } else if (entry.name !== 'Photo.svelte') assert.doesNotMatch(text, /createObjectURL/)
     assert.doesNotMatch(text, /tests\/|mountFrame|createFrame/, `${entry.name} does not reach into the tests`)
   }
 })

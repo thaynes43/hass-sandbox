@@ -23,13 +23,15 @@ unavailable. During an outage, retained values carry a warning until a fresh
 snapshot arrives. There is no demonstration feed in the connected build.
 
 This version is read-only. Open the calendar, weather, school lunch, schedule,
-notifications, kitchen timers, health, countdown, garage, locks, climate and movies
-cards for [detailed views](client/README.md).
+notifications, kitchen timers, health, countdown, garage, locks, climate, movies
+and cameras cards for [detailed views](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
-entity readings.
-Photos follows the current Immich frame. Camera streams, playback controls
-and device commands still need separate work.
+entity readings. Room headers can show ordered facts from their existing
+bindings. Lunch offers the available dates and schools from the published menus.
+Photos follows the current Immich frame. The [LAN runtime](runtime/README.md#home-cameras)
+can serve still previews on demand and optionally play one selected camera.
+Both media options default to off.
 The original static trial remains an isolated test artifact. The connected
 deployment and pilot have separate gates under OP1029 and OP1076.
 
@@ -60,8 +62,9 @@ uv run --locked mypy panel_gateway tests
 uv run --locked pytest
 ```
 
-The Svelte client targets Chromium 134. The gzip check counts the entire
-build output against the provisional limits. OP1027 owns first-load
-measurement and device-specific budgets. See the [runtime checks](runtime/README.md)
-for the HTTPS browser test. The [image guide](docker/README.md) covers
+The Svelte client targets Chromium 134. The [bundle check](client/README.md#checks)
+enforces initial JS and CSS limits, checks on-demand imports and caps total
+build size. The [HTTPS browser checks](runtime/README.md) measure cold Home
+transfer and watch for late on-demand fetches through a full idle minute.
+The [image guide](docker/README.md) covers
 packaging and isolated checks under OP1029.

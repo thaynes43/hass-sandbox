@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test, { type TestContext } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { cameraDemand, cameraEntries, cameraFeedKeys, watchCameras } from '../src/core/camera-view.ts'
+import type { ReadOnlySessionState } from '../src/core/session.ts'
+import { describe, readView } from '../src/core/view-model.ts'
+
+const live: ReadOnlySessionState = {
+  viewId: 'home', requestedViewId: 'home', phase: 'live', epoch: 7, seq: 0, model: {},
+  stale: false, available: true, denied: false,
+  stats: { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 },
+}
+const front = { label: 'Synthetic porch', group: 'cameras', kind: 'camera', state: 'idle', attributes: {} }
+const nine = Array.from({ length: 9 }, (_, i) => 'feed' + i)
+
+test('only bound Home cameras in the open epoch can request pictures, with stable keys across diffs', () => {
+  const entries = readView('home', {
+    cam_a: front,
+    cam_b: { ...front, label: 'Synthetic yard', state: null },
+    'camera.synthetic': { ...front }, '../escape': { ...front }, 'cam?query': { ...front },
+    motion: { ...front, kind: 'binary_sensor' }, wrong: { ...front, group: 'health' },
+  }).entries
+  const rows = cameraEntries(entries)
+  assert.deepEqual(rows.map(e => [e.label, describe(e, 0).value]), [['Synthetic porch', 'Idle'], ['Synthetic yard', 'Unavailable']])
+  const many = readView('home', Object.fromEntries([...nine, 'last'].map(key => [key, { ...front }]))).entries
+  assert.deepEqual(cameraEntries(many).map(e => e.key), nine)
+  assert.equal(cameraDemand(rows, live, 7, true), 'cam_a')
+  assert.equal(cameraDemand([{ ...rows[0], label: 'New name', state: 'recording' }], live, 7, true), 'cam_a')
+  assert.equal(cameraDemand(rows, live, 7, false), '')
+  for (const change of [{ stale: true }, { available: false }, { denied: true }, { phase: 'syncing' as const },
+    { epoch: 8 }, { epoch: null }, { viewId: 'rooms/den' }]) {
+    assert.equal(cameraDemand(rows, { ...live, ...change }, 7, true), '')
+  }
+})
+
+test('selection holds its grid demand until back, loss of its own key or suspension', () => {
+  const selection = { key: 'cam_a', gridKeys: 'cam_a,cam_b' }
+  const initial = cameraFeedKeys(selection.gridKeys, null)
+  assert.equal(cameraFeedKeys(selection.gridKeys, selection), initial)
+  for (const available of ['cam_a', 'cam_a,cam_b', 'cam_c,cam_a']) {
+    assert.equal(cameraFeedKeys(available, selection), initial)
+    assert.equal(cameraFeedKeys(available, null), available)
+  }
+  for (const available of ['cam_b', 'cam_ab,cam_b', '']) {
+    assert.equal(cameraFeedKeys(available, selection), available)
+  }
+})
+
+const path = '/media/cameras'
+const jpeg = [255, 216, 255, 224, 255, 217]
+const image = (data = jpeg, headers = {}) => new Response(new Uint8Array(data), { headers: {
+  'content-type': 'image/jpeg', 'content-length': String(jpeg.length), 'cache-control': 'no-store', ...headers,
+} })
+const accepted = (video = false) => new Response(null, {
+  status: 204, headers: video ? { 'x-panel-camera-video': '1' } : {},
+})
+type Call = { url: string; options: RequestInit }
+
+function rig(t: TestContext) {
+  const calls: Call[] = []
+  const revoked: string[] = []
+  const videoCapabilities: boolean[] = []
+  let time = 0
+  const state = {
+    selected: '', frames: undefined as ReadonlyMap<string, string> | null | undefined,
+    respond: (call: Call): Response | Promise<Response> => call.url === path ? accepted() : image(),
+  }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(performance, 'now', () => time)
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => revoked.push(url))
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
+    calls.push({ url, options })
+    return state.respond({ url, options })
+  })
+  function open(keys: string[], epoch = 7) {
+    const feed = watchCameras(epoch, keys, () => state.selected, frames => state.frames = frames,
+      enabled => videoCapabilities.push(enabled))
+    t.after(async () => {
+      feed.stop()
+      await setImmediate()
+    })
+    return feed
+  }
+  async function tick(ms = 0) {
+    time += ms
+    t.mock.timers.tick(ms)
+    await setImmediate()
+  }
+  return { state, open, calls, tick, revoked, videoCapabilities }
+}
+
+test('one demand and serial same-origin stills, selection refreshes only its key, stop revokes and withdraws', async t => {
+  const { state, open, calls, tick, revoked, videoCapabilities } = rig(t)
+  const held = Promise.withResolvers<Response>()
+  state.respond = ({ url }) => url === path ? accepted() : url === path + '/feed0' ? held.promise : image()
+  assert.equal(calls.length, 0)
+  const feed = open([...nine])
+  await tick()
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].options.body, JSON.stringify({ epoch: 7, keys: nine }))
+  assert.equal(calls[0].options.method, 'POST')
+  assert.deepEqual(calls[0].options.headers, { 'Content-Type': 'application/json' })
+  held.resolve(image())
+  await tick()
+  assert.deepEqual(calls.slice(1).map(c => c.url), nine.map(k => path + '/' + k))
+  assert.equal(state.frames?.size, 9)
+  assert.deepEqual(videoCapabilities, [false])
+  for (const { url, options } of calls) {
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.mode, 'same-origin')
+    assert.equal(options.cache, 'no-store')
+    if (url !== path) assert.deepEqual(options.headers, { Accept: 'image/jpeg', 'X-Panel-Epoch': '7' })
+  }
+  state.selected = nine[3]
+  await tick(4000)
+  assert.equal(calls.length, 10)
+  await tick(1000)
+  assert.equal(calls.length, 11)
+  assert.equal(calls.at(-1)?.url, path + '/feed3')
+  assert.equal(revoked.length, 1)
+  feed.failed(nine[3])
+  assert.equal(state.frames?.get(nine[3]), '')
+  feed.stop()
+  await tick(120_000)
+  assert.equal(new Set(revoked).size, 10)
+  assert.equal(calls.length, 12)
+  assert.equal(calls.at(-1)?.options.body, JSON.stringify({ epoch: 7, keys: [] }))
+})
+
+test('unavailable demand leaves status only and never polls', async t => {
+  const { state, open, calls, tick, videoCapabilities } = rig(t)
+  state.respond = () => new Response(null, { status: 404, headers: { 'x-panel-camera-video': '1' } })
+  open(['unserved'])
+  await tick()
+  await tick(120_000)
+  assert.equal(calls.length, 1)
+  assert.equal(state.frames, null)
+  assert.deepEqual(videoCapabilities, [false])
+})
+
+test('accepted live video capability is cleared when the demand stops', async t => {
+  const { state, open, tick, videoCapabilities } = rig(t)
+  state.respond = ({ url }) => url === path ? accepted(true) : image()
+  const feed = open(['live'])
+  await tick()
+  assert.deepEqual(videoCapabilities, [true])
+  feed.stop()
+  await tick()
+  assert.deepEqual(videoCapabilities, [true, false])
+})
+
+test('a lost demand reply is withdrawn once without retrying the subscription', async t => {
+  const { state, open, calls, tick } = rig(t)
+  state.respond = () => {
+    if (calls.length === 1) throw new Error('lost')
+    return accepted()
+  }
+  const feed = open(['lost'])
+  await tick()
+  assert.equal(state.frames, null)
+  feed.stop()
+  await tick(120_000)
+  assert.deepEqual(calls.map(c => JSON.parse(String(c.options.body))), [
+    { epoch: 7, keys: ['lost'] }, { epoch: 7, keys: [] },
+  ])
+})
+
+test('a frame outside the selection expires and gets a new still when the grid returns', async t => {
+  const { state, open, tick, revoked } = rig(t)
+  open(['chosen', 'other'])
+  await tick()
+  const old = state.frames?.get('other')
+  assert.ok(old)
+  state.selected = 'chosen'
+  await tick(20_000)
+  assert.ok(revoked.includes(old))
+  assert.equal(state.frames?.get('other'), '')
+  state.selected = ''
+  await tick(5000)
+  const current = state.frames?.get('other')
+  assert.ok(current && current !== old)
+})
+
+test('late demand cannot start a still and release precedes the reopened sheet', async t => {
+  const { state, open, calls, tick, videoCapabilities } = rig(t)
+  const held = Promise.withResolvers<Response>()
+  state.respond = () => calls.length === 1 ? held.promise : accepted()
+  const first = open(['old'])
+  await tick()
+  first.stop()
+  assert.ok(calls[0].options.signal?.aborted)
+  const second = open(['new'], 8)
+  held.resolve(accepted(true))
+  await tick()
+  assert.deepEqual(calls.slice(0, 3).map(c => JSON.parse(String(c.options.body))), [
+    { epoch: 7, keys: ['old'] }, { epoch: 7, keys: [] }, { epoch: 8, keys: ['new'] },
+  ])
+  assert.equal(calls[3].url, path + '/new')
+  assert.deepEqual(videoCapabilities, [false, false])
+  second.stop()
+})
+
+test('a late still is discarded, rapid reopen keeps the same five second floor across epochs', async t => {
+  const { state, open, calls, tick } = rig(t)
+  const held = Promise.withResolvers<Response>()
+  state.respond = ({ url }) => url === path ? accepted() : held.promise
+  const first = open(['porch'])
+  await tick()
+  first.stop()
+  assert.ok(calls[1].options.signal?.aborted)
+  open(['porch'], 8)
+  held.resolve(image())
+  await tick()
+  assert.equal(state.frames?.size, 0)
+  assert.equal(calls.length, 4)
+  await tick(5000)
+  assert.equal(calls.length, 5)
+  assert.equal(calls[4].url, path + '/porch')
+})
+
+test('bad headers, excess bytes, truncated and disguised bodies become unavailable with no object URL', async t => {
+  const { state, open, tick } = rig(t)
+  const invalid = [
+    image(jpeg, { 'content-length': '300001' }), image(jpeg, { 'content-type': 'text/html' }),
+    image(jpeg, { 'cache-control': 'public' }), image(jpeg, { 'content-encoding': 'gzip' }),
+    image([...jpeg, 1]), image(jpeg.slice(1)), image([1, 2, 3, 4, 5, 6]),
+    new Response(null, { status: 503 }),
+  ]
+  const keys = invalid.map((_, i) => 'bad' + i)
+  state.respond = ({ url }) => url === path ? accepted() : invalid.shift()!
+  open([...keys])
+  await tick()
+  assert.deepEqual([...state.frames ?? []], keys.map(k => [k, '']))
+})
+
+test('Home detail owns the two-minute idle exit, visibility and cleanup', () => {
+  const view = readFileSync(new URL('../src/views/CameraDetail.svelte', import.meta.url), 'utf8')
+  const detail = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
+  assert.match(detail, /if \(homeGroup === 'cameras'\) \{\s*void import\('\.\/CameraDetail.svelte'\)/)
+  assert.match(detail, /homeGroup === 'cameras' \? cameraEntries\(entries\) : \[\]/)
+  assert.match(detail, /homeGroup === 'cameras' && CameraDetail && cameras.length}\s*<CameraDetail entries=\{cameras\} \{epoch\}/)
+  assert.match(view, /setTimeout\(\(\) => detail.set\(null\), 120_000\)/)
+  assert.match(view, /onvisibilitychange=.*!document.hidden/)
+  assert.match(detail, /demand=\{cameraDemand\(cameras, \$live, epoch, !\$themeOpen\)\}/)
+  assert.match(view, /visible \? demand : ''/)
+  assert.match(view, /feed\.stop\(\)/)
+  assert.match(view, /\{#if videoEnabled\}\s*\{#if selected && frames && epoch\}\s*<CameraVideo/)
+})

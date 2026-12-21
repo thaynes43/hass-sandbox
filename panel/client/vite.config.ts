@@ -128,6 +128,7 @@ export default defineConfig(({ mode }) => {
     plugins: [iconSprite(), svelte(), browserRuntime(), versionFile(version)],
     build: {
       target: 'chrome134',
+      manifest: true,
       // Use Terser's compression alongside Rolldown's Oxc minifier.
       minify: 'terser',
       terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },

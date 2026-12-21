@@ -1,0 +1,145 @@
+import type { ReadOnlySessionState } from './session.ts'
+import { bannerText } from './status.ts'
+import { describe, type Entry } from './view-model.ts'
+
+// Both the lazy grid and its text fallback use the same Home bindings.
+// readView validated each opaque key, so none can contain a comma or slash.
+export function cameraEntries(entries: readonly Entry[]) {
+  return entries.filter(e => e.group === 'cameras' && e.kind === 'camera').slice(0, 9)
+}
+
+export function cameraDemand(rows: readonly Entry[], live: ReadOnlySessionState, epoch: number | null, visible: boolean) {
+  if (!visible || !epoch || epoch !== live.epoch || live.viewId !== 'home' || bannerText(live)) return ''
+  return rows.filter(e => e.state && describe(e, 0).tone !== 'na').map(e => e.key).join()
+}
+
+export interface CameraSelection {
+  key: string
+  gridKeys: string
+}
+
+// Stopping the watcher withdraws every key, including the playing camera.
+// Keep its original demand while focused. Only the selected still refreshes.
+export function cameraFeedKeys(available: string, selection: CameraSelection | null) {
+  return selection && available.split(',').includes(selection.key) ? selection.gridKeys : available
+}
+
+const path = '/media/cameras'
+const direct = { mode: 'same-origin', cache: 'no-store', redirect: 'error' } as const
+const timeout = () => AbortSignal.timeout(10_000)
+
+async function demand(epoch: number, keys: string[], signal: AbortSignal) {
+  const response = await fetch(path, {
+    ...direct, method: 'POST', signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ epoch, keys }),
+  })
+  await response.body?.cancel()
+  return response
+}
+
+// Same transport as the connected fixture. Read into a fixed-size buffer so
+// even a misleading length cannot turn a still into an unbounded download.
+async function still(epoch: number, key: string, signal: AbortSignal) {
+  const { status, headers, body } = await fetch(path + '/' + key, {
+    ...direct, signal, headers: { Accept: 'image/jpeg', 'X-Panel-Epoch': String(epoch) },
+  })
+  const size = Number(headers.get('content-length'))
+  if (status !== 200 || headers.get('content-type') !== 'image/jpeg' || headers.has('content-encoding') ||
+      headers.get('cache-control') !== 'no-store' || !Number.isInteger(size) || size < 4 || size > 300_000 || !body) {
+    await body?.cancel()
+    return
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for await (const chunk of body) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  if (offset === size && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) {
+    return new Blob([bytes], { type: 'image/jpeg' })
+  }
+}
+
+// A release must finish before a quick reopen can declare its demand.
+// The per-key interval likewise survives closing, hiding and changing epoch.
+let pending = Promise.resolve()
+const due = new Map<string, number>()
+
+export function watchCameras(
+  epoch: number, keys: string[], selected: () => string,
+  publish: (frames: ReadonlyMap<string, string> | null) => void,
+  setVideoEnabled: (enabled: boolean) => void,
+) {
+  const controller = new AbortController()
+  const { signal } = controller
+  const request = () => AbortSignal.any([signal, timeout()])
+  const pictures = new Map<string, string>()
+  const expiry = new Map<string, ReturnType<typeof setTimeout>>()
+  let timer: ReturnType<typeof setTimeout>
+  let sent = false
+
+  function replace(key: string, blob?: Blob) {
+    clearTimeout(expiry.get(key))
+    const old = pictures.get(key)
+    if (old) URL.revokeObjectURL(old)
+    pictures.set(key, blob ? URL.createObjectURL(blob) : '')
+    if (signal.aborted) return
+    if (blob) expiry.set(key, setTimeout(() => replace(key), 20_000))
+    publish(new Map(pictures))
+  }
+
+  // One transfer at a time. Selection narrows refresh, never the binding.
+  async function next() {
+    for (const key of keys) {
+      const focus = selected()
+      const now = performance.now()
+      if ((focus && key !== focus) || (due.get(key) ?? 0) > now) continue
+      due.set(key, now + 5000)
+      try {
+        const blob = await still(epoch, key, request())
+        if (signal.aborted) return
+        replace(key, blob)
+      } catch {
+        if (signal.aborted) return
+        replace(key)
+      }
+    }
+    timer = setTimeout(next, 5000)
+  }
+
+  async function release() {
+    if (sent) {
+      sent = false
+      await demand(epoch, [], timeout()).catch(() => {})
+    }
+  }
+
+  pending = pending.then(async () => {
+    if (signal.aborted) return
+    sent = true
+    try {
+      const response = await demand(epoch, keys, request())
+      sent = response.status === 204
+      if (!signal.aborted) setVideoEnabled(sent && response.headers.get('x-panel-camera-video') === '1')
+    } catch {
+      // A lost reply may hide acceptance.
+      await release()
+    }
+    if (signal.aborted) return
+    publish(sent ? new Map() : null)
+    if (sent) void next()
+  })
+
+  return {
+    failed: replace,
+    stop() {
+      if (signal.aborted) return
+      controller.abort()
+      setVideoEnabled(false)
+      clearTimeout(timer)
+      for (const key of keys) replace(key)
+      pending = pending.then(release)
+    },
+  }
+}
