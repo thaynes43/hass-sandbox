@@ -49,8 +49,9 @@ class Rig:
         self.app = create_app(self.gateway)
         self.loader = Loader()
         self.still_clock = Clock()
+        self.demand_clock = Clock()
         self.stills = CameraStills(policy, self.loader, StillCache(clock=self.still_clock), clock=self.still_clock)
-        self.views = CameraViews(self.gateway, self.stills)
+        self.views = CameraViews(self.gateway, self.stills, clock=self.demand_clock)
         self.clients: list[PanelClient] = []
 
     async def display(self, token: str, view: str = "home") -> tuple[PanelClient, Session]:
@@ -131,6 +132,83 @@ async def test_two_displays_share_one_read_of_the_same_camera() -> None:
         assert r.loader.calls == [FRONT]
         assert await refused(r.views.get(a, a.epoch, "cam_back")) == "not_in_scope"  # b's demand is not a's
         assert r.loader.calls == [FRONT]
+
+
+@async_test
+async def test_refresh_and_grant_checks_do_not_extend_demand() -> None:
+    async with rig() as r:
+        _, session = await r.display(TOKEN_A)
+        epoch = session.epoch
+        r.views.demand(session, epoch, ["cam_front"])
+        grant = r.views.grant(session, epoch, "cam_front")
+        r.demand_clock.now += 120
+        r.views.demand(session, epoch, ["cam_front"])
+        assert r.views.refresh() == {"cam_front"}
+        assert grant.valid()
+        assert await refused(r.views.get(session, epoch, "cam_back")) == "not_in_scope"
+        r.demand_clock.now += 30
+        assert not grant.valid()
+        assert r.views.displays == 0 and r.stills.scope == frozenset()
+        assert await refused(r.views.get(session, epoch, "cam_front")) == "not_authorized"
+        assert sync_refused(r.views.grant, session, epoch, "cam_front") == "not_authorized"
+        assert session.ready and session.epoch == epoch and r.loader.calls == []
+
+
+@async_test
+async def test_admitted_stills_renew_only_the_requesting_session() -> None:
+    async with rig() as r:
+        _, a = await r.display(TOKEN_A)
+        _, b = await r.display(TOKEN_B)
+        r.views.demand(a, a.epoch, ["cam_front"])
+        r.views.demand(b, b.epoch, ["cam_back"])
+        r.demand_clock.now += 120
+        assert (await r.views.get(b, b.epoch, "cam_back")).startswith(b"\xff\xd8")
+        r.demand_clock.now += 30
+        assert r.views.refresh() == {"cam_back"} and r.views.displays == 1
+        assert await refused(r.views.get(a, a.epoch, "cam_front")) == "not_authorized"
+        r.demand_clock.now += 120
+        assert sync_refused(r.views.grant, b, b.epoch, "cam_back") == "not_authorized"
+        assert r.stills.scope == frozenset() and r.loader.calls == [BACK]
+
+
+@async_test
+async def test_expired_still_is_refused_while_a_renewed_display_receives_it() -> None:
+    async with rig() as r:
+        _, a = await r.display(TOKEN_A)
+        _, b = await r.display(TOKEN_B)
+        r.views.demand(a, a.epoch, ["cam_front"])
+        r.views.demand(b, b.epoch, ["cam_front"])
+        r.loader.gate = asyncio.Event()
+        expired = asyncio.create_task(r.views.get(a, a.epoch, "cam_front"))
+        renewed = asyncio.create_task(r.views.get(b, b.epoch, "cam_front"))
+        await spin()
+        r.demand_clock.now += 120
+        grant = r.views.grant(b, b.epoch, "cam_front")
+        r.demand_clock.now += 30
+        r.loader.gate.set()
+        assert await refused(expired) == "not_authorized"
+        assert (await renewed).startswith(b"\xff\xd8")
+        assert grant.valid() and r.views.displays == 1 and r.stills.scope == {"cam_front"}
+        assert r.loader.calls == [FRONT] and r.loader.cancelled == 0
+
+
+@async_test
+async def test_redeclaring_expired_demand_in_the_same_epoch_revokes_old_reads() -> None:
+    async with rig() as r:
+        _, session = await r.display(TOKEN_A)
+        epoch = session.epoch
+        r.views.demand(session, epoch, ["cam_front"])
+        old_grant = r.views.grant(session, epoch, "cam_front")
+        r.loader.gate = asyncio.Event()
+        pending = asyncio.create_task(r.views.get(session, epoch, "cam_front"))
+        await spin()
+        r.demand_clock.now += 150
+        r.views.demand(session, epoch, ["cam_front"])
+        assert not old_grant.valid()
+        assert await refused(pending) == "not_authorized"
+        assert r.loader.cancelled == 1
+        assert r.views.grant(session, epoch, "cam_front").valid()
+        assert session.epoch == epoch and r.stills.scope == {"cam_front"}
 
 
 @async_test
