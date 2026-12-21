@@ -238,15 +238,12 @@ class _CameraGateway(Gateway):
                 return
 
 
-def _camera_stills(mode: str) -> bool:
-    """Whether Home camera stills are explicitly enabled. Off unless exactly ``1`` on LAN."""
-    value = os.environ.get("PANEL_CAMERA_STILLS", "")
+def _opt_in(name: str) -> bool:
+    value = os.environ.get(name, "")
     if value in ("", "0"):
         return False
     if value != "1":
-        raise ConfigError("PANEL_CAMERA_STILLS must be 1 or 0")
-    if mode != "lan":
-        raise ConfigError("PANEL_CAMERA_STILLS requires PANEL_ADMISSION=lan")
+        raise ConfigError(f"{name} must be 1 or 0")
     return True
 
 
@@ -270,7 +267,25 @@ def _camera_gateway(config: GatewayConfig, transport: Transport, calendar_fetche
         raise ConfigError("PANEL_CAMERA_STILLS requires valid Home camera bindings") from None
 
 
-def _configured_gateway(dist: Path) -> Gateway:
+def _mount_camera_video(app: FastAPI, gateway: _CameraGateway) -> None:
+    try:
+        from panel_gateway.camera_video import CameraVideoReader
+        from panel_gateway.camera_video_http import MAX_CHUNK, mount_camera_video
+    except ImportError:
+        raise ConfigError("PANEL_CAMERA_VIDEO needs the video modules, which this build lacks") from None
+
+    config = gateway.config
+
+    class VideoSource:
+        def stream(self, entity: str) -> AsyncIterator[bytes]:
+            # Resolve the server credential at each authorized stream open.
+            reader = CameraVideoReader(config.ha_url, config.ha_token(), max_segment_bytes=MAX_CHUNK)
+            return reader.stream(entity)
+
+    mount_camera_video(app, gateway, gateway.views, VideoSource())
+
+
+def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
     from panel_gateway.connected import load_policy
 
     origin = _setting("PANEL_ORIGIN")
@@ -299,7 +314,12 @@ def _configured_gateway(dist: Path) -> Gateway:
     mode = os.environ.get("PANEL_ADMISSION", "token")
     if mode not in ("lan", "token"):
         raise ConfigError("unknown PANEL_ADMISSION")
-    cameras = _camera_stills(mode)
+    stills = _opt_in("PANEL_CAMERA_STILLS")
+    video = _opt_in("PANEL_CAMERA_VIDEO")
+    if video and (mode != "lan" or not stills):
+        raise ConfigError("PANEL_CAMERA_VIDEO requires PANEL_ADMISSION=lan and PANEL_CAMERA_STILLS=1")
+    if stills and mode != "lan":
+        raise ConfigError("PANEL_CAMERA_STILLS requires PANEL_ADMISSION=lan")
     displays = _display_identities(_private_json("PANEL_DISPLAYS_FILE", dist), lan=mode == "lan")
     config = GatewayConfig(
         policy=policy,
@@ -315,9 +335,9 @@ def _configured_gateway(dist: Path) -> Gateway:
         open_timeout=config.limits.attempt_timeout,
     )
     calendar_fetcher = HttpCalendarFetcher(config.ha_url, config.ha_token)
-    if cameras:
-        return _camera_gateway(config, transport, calendar_fetcher)
-    return Gateway(config, transport=transport, calendar_fetcher=calendar_fetcher)
+    if stills:
+        return _camera_gateway(config, transport, calendar_fetcher), video
+    return Gateway(config, transport=transport, calendar_fetcher=calendar_fetcher), False
 
 
 async def _form_token(request: Request) -> str | None:
@@ -361,7 +381,7 @@ def create_app() -> FastAPI:
         or not any(_ASSET.fullmatch(path.name) and _client_file(path) for path in assets.iterdir())
     ):
         raise ConfigError("PANEL_DIST_DIR must contain the built Panel client")
-    gateway = _configured_gateway(dist)
+    gateway, video = _configured_gateway(dist)
     # Compress the small immutable distribution once per process. Never mix
     # private responses, dynamic data or a user-supplied path into this cache.
     compressed = {
@@ -520,6 +540,8 @@ def create_app() -> FastAPI:
         from panel_gateway.camera_http import mount_camera_http
 
         mount_camera_http(app, gateway, gateway.views)
+        if video:
+            _mount_camera_video(app, gateway)
 
     if config.lan_displays:
         return app
