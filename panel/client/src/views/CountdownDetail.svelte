@@ -1,5 +1,6 @@
 <script lang="ts">
   import FactCard from './FactCard.svelte'
+  import Photo from './Photo.svelte'
   import { countdownSheets } from '../core/countdown-view.ts'
   import { type Entry } from '../core/view-model.ts'
 
@@ -22,9 +23,12 @@
       <article class="sheet" class:split={active !== null} data-testid="detail-{entry.key}">
         {#if active}
           <div class="card hero feature" data-testid="countdown-active">
+            {#if sheets.length === 1 && active.art}
+              <Photo art revision={active.art} />
+            {/if}
             <span class="tag">Active countdown</span>
-            <p class="name clamp2 l3">{active.title}</p>
-            <p class="count clamp2" class:warn={active.now}>{active.text}</p>
+            <p class="name">{active.title}</p>
+            <p class="count" class:warn={active.now}>{active.text}</p>
             {#if active.when}
               <p class="title">{active.when}</p>
             {/if}
@@ -96,18 +100,21 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 20px;
+    gap: clamp(6px, 1vh, 12px);
+    padding: 1.4vh 1vw;
     overflow-wrap: anywhere;
   }
 
+  .feature :global(.art) { height: clamp(110px, 44vh - 173px, 320px); object-fit: cover; object-position: center; }
+
   .name {
-    font: var(--headline);
+    font: 600 clamp(28px, 3vw, 48px)/1.16 var(--font);
     letter-spacing: -1.5px;
   }
 
   .count {
-    font: 600 96px/104px var(--font);
-    letter-spacing: -3px;
+    font: 600 clamp(38px, 3.6vw, 72px)/1.18 var(--font);
+    letter-spacing: -1px;
     border-radius: var(--card);
   }
 
