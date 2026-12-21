@@ -156,14 +156,31 @@
 .home .group .reading.cal-row {
   flex-direction: column;
   align-items: stretch;
-  gap: 0.2em;
+  gap: 0.07em;
   background: color-mix(in srgb, var(--primary) 9%, var(--surface));
-  padding: 0.32em 0.69em;
+  padding: 0.18em 0.69em;
   border-radius: 0 9px 9px 0;
   font-weight: 500;
 }
 .home .group .cal-row .val { max-width: none; font-weight: 400; }
-.home .group .cal-scroll { gap: 0.54vh; }
+.home .group .cal-scroll { gap: 0.4vh; }
+/* Leave room for the entire fourth event and the footer. On shorter
+ * screens and longer days, times can share a line or wrap below. */
+@media (max-height: 950px) {
+  .home .group .reading.cal-row {
+    flex-flow: row wrap;
+    align-items: baseline;
+    column-gap: 0.6em;
+    padding-block: 0.3em;
+  }
+  .home .group .cal-row > .grow { flex-basis: auto; }
+}
+.home .group .cal-scroll:has(:nth-child(5)) .reading.cal-row {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: 0.6em;
+}
+.home .group .cal-scroll:has(:nth-child(5)) .cal-row > .grow { flex-basis: auto; }
 .home .group .cal-foot { min-height: 1.2em; }
 .home .group .event {
   flex: 1 0 auto;

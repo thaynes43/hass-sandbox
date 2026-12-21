@@ -879,6 +879,16 @@ async function checkWeek(display) {
       .filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
       .map(el => el.dataset.slot)), [], 'clipped cards at ' + width)
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
+    // Card dimensions alone miss clipped text inside the scrolling calendar.
+    await calendar.getByText('Late evening', { exact: true }).waitFor()
+    assert.ok(await id('calendar-scroll').evaluate(list => {
+      const bounds = list.getBoundingClientRect()
+      return [...list.querySelectorAll('.cal-row > span')].every(el => {
+        const rect = el.getBoundingClientRect()
+        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
+      })
+    }), 'four calendar events must fit above the footer at ' + width)
     // The middle of column one now holds the illustrated notice, as on the HA wall.
     const notice = await id('group-notifications').boundingBox()
     const lead = await id('group-weather').boundingBox()
