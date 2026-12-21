@@ -22,6 +22,8 @@ Set these values explicitly in the deployment environment.
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. All displays use the `everyday` profile. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
+| `PANEL_CAMERA_STILLS` | Unset or `0` by default. `1` enables stills in LAN mode with valid Home camera bindings. |
+| `PANEL_CAMERA_VIDEO` | Unset or `0` by default. `1` enables selected live video in LAN mode with stills enabled. |
 
 Mount the client build and the two configuration files read-only, with both
 private files outside the client directory. Serve this app through the LAN HTTPS
@@ -57,6 +59,34 @@ POST and sets a Secure, HttpOnly, SameSite=Strict cookie valid for one year.
 To revoke a token, remove its digest and restart the runtime. Keep body and
 header logging disabled on the activation route at the ingress.
 
+### Home cameras
+
+The connected runtime mounts camera routes only when enabled. Stills require
+`PANEL_ADMISSION=lan` and one to nine distinct cameras in the private Home
+bindings. Enable `PANEL_CAMERA_STILLS=1` for previews and also set
+`PANEL_CAMERA_VIDEO=1` for live playback. The runtime refuses invalid flag
+values and unsupported combinations at startup.
+
+The visible Cameras detail posts its current Home epoch and opaque camera
+keys to `POST /media/cameras`. Still reads use `GET /media/cameras/{key}`.
+The optional live reader uses `GET /media/cameras/{key}/live`. Reads carry
+`X-Panel-Epoch`. Requests require same-origin fetch metadata. Demand also
+requires the configured `Origin`, and reads check it when present. The
+gateway checks the admitted LAN address, active Home WebSocket epoch and
+policy. Each read also requires current demand for the key.
+The gateway rechecks demand on view or upstream changes. The browser
+releases it when it hides or closes the detail.
+
+Stills are JPEG responses of at most 300,000 bytes with
+`Cache-Control: no-store`. The gateway serializes upstream still reads and
+shares concurrent requests for the same camera. Live playback uses one
+stream per gateway process for at most five minutes at a time. The gateway
+reads HA's HLS stream server-side and relays H.264 fragmented MP4 with
+optional AAC. Playback requires browser Media Source Extensions support for
+the reported codec. Camera URLs, entity IDs and credentials stay on the
+server. A missing still uses the status and label, and failed live playback
+leaves the still in place when one is available.
+
 ### Card artwork
 
 The client requests `GET /assets/art/{revision}` with `X-Panel-Frame: 1`
@@ -89,14 +119,21 @@ LAN context simulates address forwarding, opens Home and room details, then
 checks that switching to an unlisted address denies access.
 
 On LAN Home the test enforces R1, R2 and R4 at provisional 6× throttling.
-It counts HTTP requests plus one socket per load, checks cache misses on
-reload, and adds all decoded incoming socket messages to HTTP Resource
-Timing transfer bytes through 500 ms of HTTP quiet after Home and the version
-check are ready. Startup must settle within five seconds. This incoming byte
-estimate excludes outgoing messages, socket framing and TLS.
-Gzip totals conservatively include all built JS and CSS. It then observes
-long tasks for a full idle minute. The single JS heap sample is diagnostic.
+It measures served gzip script and stylesheet sizes from cold HTTP responses.
+The observer tracks requests from navigation through the cold 60-second idle
+window and a final HTTP settle. It rejects on-demand assets fetched anywhere
+in that window, including imports started after the first quiet period.
+Each settle requires 500 ms of HTTP quiet within five seconds. The transfer
+estimate adds decoded incoming WebSocket bytes to HTTP Resource Timing
+transfer bytes. It excludes outgoing messages, socket framing and TLS.
+The test counts HTTP requests plus one socket per load and checks cache
+misses on reload. It observes cold idle long tasks for R4, and reports a
+single diagnostic JS heap sample.
 The two-hour CI soak (below), hardware checks and signed parity remain separate.
+
+The connected camera browser fixture uses synthetic LAN sessions and stills.
+It exercises the default-off path and enabled preview demand through the
+runtime. Camera playback and compatibility need separate device evidence.
 
 Both contexts also measure R3 before their final audit. The synthetic upstream
 records every subscription the real gateway sends, and `measureScope` in
