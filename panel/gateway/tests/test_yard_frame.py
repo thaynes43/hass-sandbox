@@ -41,6 +41,9 @@ class _Clock:
     def now(self) -> float:
         return self.t
 
+    async def sleep(self, seconds: float) -> None:
+        raise AssertionError("Yard images must be loaded on demand")
+
 
 class _Gateway:
     def __init__(self, *, features: tuple[str, ...] = ("lamp",), views: tuple[str, ...] = (YARD_VIEW,), actions: tuple[str, ...] = ()) -> None:
@@ -180,15 +183,21 @@ def test_view_active_needs_a_ready_session_on_that_view_and_a_ready_scope() -> N
 
     def active(*sessions: Any) -> bool:
         policy = SimpleNamespace(view_entities=lambda view: frozenset({f"light.{view[6:]}"}))
-        gw = SimpleNamespace(_sessions=list(sessions), upstream=SimpleNamespace(scope_ready=scope_ready), config=SimpleNamespace(policy=policy))
+        gw = SimpleNamespace(_sessions=list(sessions), upstream=SimpleNamespace(scope_ready=scope_ready, generation=5), config=SimpleNamespace(policy=policy))
         return Gateway.view_active(cast(Any, gw), YARD_VIEW)
 
     def session(view: str | None, *, is_ready: bool = True, epoch: int | None = 3) -> Any:
-        return SimpleNamespace(view_id=view, ready=is_ready, epoch=epoch)
+        return SimpleNamespace(view_id=view, ready=is_ready, epoch=epoch, _closed=False, generation=5)
 
     assert active(session("home"), session(YARD_VIEW)) and asked == [frozenset({"light.front-yard"})]
     assert not active() and not active(session("home"), session("rooms/shed"), session(None))
     assert not active(session(YARD_VIEW, is_ready=False)) and not active(session(YARD_VIEW, epoch=None))
+    old = session(YARD_VIEW)
+    old.generation -= 1
+    closed = session(YARD_VIEW)
+    closed._closed = True
+    assert not active(old, closed)
+    assert active(old, closed, session(YARD_VIEW))
     ready[0] = False
     assert not active(session(YARD_VIEW))
 
@@ -271,7 +280,7 @@ def test_failures_cool_down_and_stale_renders_are_read_again() -> None:
         yard, _, reader, clock = _yard(CameraReadError("status"))
         assert await _reason(yard, "day") == "unavailable" and reader.calls == ["day"]
         assert await _reason(yard, "day") == "unavailable" and reader.calls == ["day"]  # cooling down
-        clock.t += 15.0
+        clock.t += 6.0  # one browser retry
         reader.data = _PNG + b"fresh"
         assert await yard.get("day") == _JPEG + b"fresh" and reader.calls == ["day", "day"]
         clock.t += 3599.0
@@ -279,7 +288,7 @@ def test_failures_cool_down_and_stale_renders_are_read_again() -> None:
         clock.t += 1.0  # an hour old: never returned again
         reader.data = CameraReadError("timeout")
         assert await _reason(yard, "day") == "unavailable" and len(reader.calls) == 3
-        clock.t += 15.0
+        clock.t += 6.0  # one browser retry
         reader.data = _PNG + b"newer"
         assert await yard.get("day") == _JPEG + b"newer"
         # A render that is not a bounded JPEG is refused.

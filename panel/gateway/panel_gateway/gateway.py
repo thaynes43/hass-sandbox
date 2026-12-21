@@ -168,7 +168,11 @@ class Gateway:
 
     def view_active(self, view_id: str) -> bool:
         """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
-        if not any(s.view_id == view_id and s.ready and s.epoch is not None for s in self._sessions):
+        if not any(
+            s.view_id == view_id and not s._closed and s.ready and s.epoch is not None
+            and s.generation == self.upstream.generation
+            for s in self._sessions
+        ):
             return False
         return self.upstream.scope_ready(self.config.policy.view_entities(view_id))
 

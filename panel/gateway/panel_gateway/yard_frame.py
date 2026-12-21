@@ -61,7 +61,8 @@ YARD_LIMITS: Final = StillLimits(
 )
 _JPEG: Final = b"\xff\xd8\xff"
 _PNG: Final = b"\x89PNG\r\n\x1a\n"
-_FAILURE_COOLDOWN: Final = 15.0
+# Photo.svelte makes one retry after six seconds, within an 18-second total budget.
+_FAILURE_COOLDOWN: Final = 5.0
 _MAX_AGE: Final = 3600.0
 
 
@@ -70,7 +71,7 @@ class YardReader(CameraReader):
 
     _max_bytes_ceiling: ClassVar[int] = MAX_YARD_BYTES
 
-    def __init__(self, ws_url: str, *, timeout: float = 10.0, max_bytes: int = MAX_YARD_BYTES) -> None:
+    def __init__(self, ws_url: str, *, timeout: float = 5.0, max_bytes: int = MAX_YARD_BYTES) -> None:
         super().__init__(ws_url, lambda: "", frozenset(), timeout=timeout, max_bytes=max_bytes)
 
     async def __call__(self, entity_id: str) -> bytes:

@@ -892,14 +892,21 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await id('detail').waitFor({state:'hidden'})
   assert.deepEqual(reads(), [origin + '/assets/yard/dusk'])
   await id('theme-open').tap()
-  await id('mode-light').tap()
+  await page.emulateMedia({colorScheme:'light'})
+  await id('mode-auto').tap()
   await id('theme-close').tap()
   await page.waitForFunction(() => {
     const img = document.querySelector('img.yard-bg')
     return img?.naturalWidth / img?.naturalHeight > 1.7
   })
   assert.equal(reads().at(-1), origin + '/assets/yard/day')
-  await page.touchscreen.tap(52, 520)
+  await id('nav-diagnostics').tap()
+  await id('fault-drill').waitFor()
+  await page.waitForFunction(async () => {
+    const response = await fetch('./assets/yard/day', { headers: { 'X-Panel-Frame': '1' } })
+    return response.status === 404
+  }, null, {polling: 500, timeout: 3000})
+  await id('nav-home').tap()
   await home()
   assert.equal(await map.count(), 0)
   await page.route('**/assets/yard/*', route => route.fulfill({status:404,body:''}))
@@ -910,6 +917,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await row.waitFor()
   assert.equal(await map.count(), 0)
   assert.equal(await lamp.isVisible(), false)
+  assert.ok((await row.boundingBox()).width > (await id('panel-room').boundingBox()).width * 0.75)
   await row.tap()
   await id('detail').waitFor()
   await id('back').tap()

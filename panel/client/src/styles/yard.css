@@ -25,7 +25,7 @@
  * picture elements in front-yard-popup.yaml, in first appearance order. */
 [data-yard] {
   --tap: 0;
-  --lit: #e255b6;
+  --lit: #ff67c1;
   position: absolute;
   translate: -50% -50%;
   display: grid;
@@ -39,19 +39,19 @@
   font: 700 min(30px, 3cqw)/1 var(--font);
 }
 [data-yard][data-state='on'] {
-  background: var(--lit);
-  color: #080c12;
-  border-color: white;
+  color: var(--lit);
+  border-color: currentColor;
+  background: #070c16c9;
 }
 :is([data-yard='1'], [data-yard='2'], [data-yard='3'], [data-yard='4']) {
-  left: 3%;
-  width: min(56px, 5.3cqw);
-  border-radius: 30%;
+  left: max(18px, 3%);
+  width: clamp(36px, 5.3cqw, 56px);
+  border-radius: 50%;
 }
-[data-yard='1'] { top: 5%; }
-[data-yard='2'] { top: 15%; }
-[data-yard='3'] { top: 25%; }
-[data-yard='4'] { top: 35%; }
+[data-yard='1'] { top: max(18px, 5%); }
+[data-yard='2'] { top: max(55px, 15%); }
+[data-yard='3'] { top: max(92px, 25%); }
+[data-yard='4'] { top: max(129px, 35%); }
 [data-yard='5'] { top: 52%; left: 80%; }
 [data-yard='6'] { top: 77%; left: 39%; }
 [data-yard='7'] { top: 54%; left: 39%; }
@@ -75,11 +75,11 @@
   width: 66%;
   aspect-ratio: 1;
   background: currentColor;
-  clip-path: var(--shape, polygon(50% 13%, 74% 2%, 97% 26%, 87% 50%, 97% 74%, 74% 98%, 50% 87%, 26% 98%, 3% 74%, 13% 50%, 3% 26%, 26% 2%));
+  clip-path: var(--shape, none);
 }
 :is([data-yard='1'], [data-yard='14'], [data-yard='15'], [data-yard='16'],
     [data-yard='17'], [data-yard='18'], [data-yard='19']) {
-  --lit: #8b5cf6;
+  --lit: #b198ff;
   --shape: polygon(16% 4%, 37% 21%, 50% 0, 63% 21%, 84% 4%, 80% 45%, 57% 62%, 57% 76%, 94% 57%, 80% 87%, 50% 100%, 20% 87%, 6% 57%, 43% 76%, 43% 62%, 20% 45%);
 }
 :is([data-yard='3'], [data-yard='4'], [data-yard='5']) { --lit: #fff3bf; }
@@ -92,4 +92,42 @@
   aspect-ratio: auto;
   background: none;
   clip-path: none;
+}
+
+
+/* The eight Callas and their group share a five-petal marker. */
+:is([data-yard='2'], [data-yard='6'], [data-yard='7'], [data-yard='8'],
+    [data-yard='9'], [data-yard='10'], [data-yard='11'], [data-yard='12'],
+    [data-yard='13']):not([data-state='unknown'])::before {
+  border-radius: 50%;
+  width: 0.43em;
+  background: transparent;
+  box-shadow: 0 -0.37em 0 0.05em, 0.35em -0.11em 0 0.05em, 0.22em 0.3em 0 0.05em,
+    -0.22em 0.3em 0 0.05em, -0.35em -0.11em 0 0.05em;
+}
+.room[data-room='front-yard']:has(.yard-bg) .roomhead [data-testid='room-count'] { display: none; }
+.room[data-room='front-yard'] .bank .unit:not(.bankhead) {
+  min-height: 64px;
+  padding-block: 0;
+}
+.room[data-room='front-yard'] .bank .unit + .unit { padding-top: 0; }
+.room[data-room='front-yard'] .bank .unit small { line-height: 1.15; }
+
+/* Keep the edge of the scroll window between rows. The stack and bank
+ * contribute 16px above the first item. End flush with the last row. */
+@supports (height: round(down, 100cqh, 64px)) {
+  .room[data-room='front-yard'] .banks {
+    height: calc(round(down, 100cqh - 16px, 64px) + 16px);
+    scroll-snap-type: y proximity;
+  }
+  .room[data-room='front-yard'] .banks > .stack { margin-bottom: 0; }
+  .room[data-room='front-yard'] .bank { padding-bottom: 0; }
+  .room[data-room='front-yard'] .bank .unit {
+    scroll-snap-align: start;
+    scroll-margin-top: 16px;
+    align-items: center;
+    padding-block: 0;
+    min-height: 64px;
+  }
+  .room[data-room='front-yard'] .bank .unit .ell { line-height: 1.1; }
 }

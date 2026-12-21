@@ -242,7 +242,9 @@ export function startRuntime(): void {
     const next = resolveRoute(window.location.hash)
     dismissLayers()
     route.set(next)
-    if (next.viewId !== null) session.setView(next.viewId)
+    // Diagnostics starts on Home scope on a cold launch. Do the same
+    // on navigation so an unseen room cannot retain its image access.
+    session.setView(next.viewId ?? 'home')
   })
 
   // Link return and wake retry at once. The session also retries on its own timers.

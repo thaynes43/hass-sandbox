@@ -17,8 +17,8 @@
   const COLUMNS = 4
   const yard = $derived($route.slug === 'front-yard' && $view.entries.filter(e => e.yard))
   let night = $state(false)
-  $effect(() => {
-    if (!yard || $theme.mode !== 'auto') return
+  $effect.pre(() => {
+    if ($route.slug !== 'front-yard' || $theme.mode !== 'auto') return
     const query = window.matchMedia('(prefers-color-scheme: dark)')
     const sync = () => { night = query.matches }
     sync()
