@@ -5,7 +5,8 @@
   import Icon from '../shell/Icon.svelte'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
-  import { detail, route, session, view } from '../shell/runtime.ts'
+  import { detail, route, session, theme, view } from '../shell/runtime.ts'
+  import Photo from './Photo.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
@@ -14,6 +15,16 @@
   const live = session.state
   const load = featureLoader('room.group')
   const COLUMNS = 4
+  const yard = $derived($route.slug === 'front-yard' && $view.entries.filter(e => e.yard))
+  let night = $state(false)
+  $effect(() => {
+    if (!yard || $theme.mode !== 'auto') return
+    const query = window.matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => { night = query.matches }
+    sync()
+    query.addEventListener('change', sync)
+    return () => query.removeEventListener('change', sync)
+  })
 
   // Only this room's model is shown. Until its snapshot lands the room says it is loading.
   const shown = $derived($view.viewId === $route.viewId && showsReadings($live, $route.viewId))
@@ -56,6 +67,20 @@
       </span>
     </div>
     <div class="bank-window" inert={!!$detail}>
+      {#if yard && yard.length}
+        <div class="yard">
+          <Photo yard revision={($theme.mode === 'auto' ? night : $theme.mode === 'dark') ? 'dusk' : 'day'} />
+          {#each yard as entry (entry.key)}
+            <button
+              type="button"
+              data-yard={entry.yard}
+              data-state={entry.state === 'on' || entry.state === 'off' ? entry.state : 'unknown'}
+              aria-label={entry.label + ', ' + (entry.state || 'unavailable')}
+              onclick={() => detail.set({ title: entry.label, key: entry.key })}
+            ></button>
+          {/each}
+        </div>
+      {/if}
       <div class="banks" data-testid="room-scroll">
         {#each columns as column, index (index)}
           <div class="stack">

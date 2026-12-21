@@ -2,12 +2,12 @@
   import { staleNotice } from '../core/status.ts'
   import { session } from '../shell/runtime.ts'
 
-  let { revision, art = false }: { revision: string; art?: boolean } = $props()
+  let { revision, art = false, yard = false }: { revision: string; art?: boolean; yard?: boolean } = $props()
   const live = session.state
-  const current = $derived(!staleNotice($live, 'home'))
+  const current = $derived(!staleNotice($live, yard ? 'rooms/front-yard' : 'home'))
   // A timer tick can replace a reading with an equivalent object. Only a
   // new revision should cancel the request or retire the displayed image.
-  const source = $derived((art ? './assets/art/' : './assets/frame/') + revision)
+  const source = $derived((yard ? './assets/yard/' : art ? './assets/art/' : './assets/frame/') + revision)
   let visible = $state(!document.hidden)
   let url = $state<string | null>(null)
   let owned = ''
@@ -37,7 +37,7 @@
     const signal = controller.signal
     // An illustration belongs to one caption. Never show the previous
     // artwork under the next caption while its request is in flight.
-    if (art) show(null)
+    if (art || yard) show(null)
     const path = source
     let retry: ReturnType<typeof setTimeout> | undefined
     async function load() {
@@ -50,7 +50,7 @@
         if (signal.aborted) return
         if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
         const image = await response.blob()
-        if (!signal.aborted) show(image.size && image.size <= (art ? 48_000 : 24_000) ? URL.createObjectURL(image) : '')
+        if (!signal.aborted) show(image.size && image.size <= (yard ? 275_000 : art ? 48_000 : 24_000) ? URL.createObjectURL(image) : '')
       } catch {
         if (signal.aborted) return
         if (retry) return show('')
@@ -74,7 +74,7 @@
 </script>
 
 {#if url}
-  <img class={art ? 'art' : 'photo'} src={url} alt={art ? '' : 'Current Immich selection'} decoding="async" onerror={() => show('')} />
-{:else if !art}
+  <img class={yard ? 'yard-bg' : art ? 'art' : 'photo'} src={url} alt={art || yard ? '' : 'Current Immich selection'} decoding="async" onerror={() => show('')} />
+{:else if !art && !yard}
   <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
 {/if}
