@@ -38,6 +38,9 @@ export interface Notice {
 }
 
 export interface Entry {
+  /** The gateway selects and names room readings. Neither field supplies a value. */
+  glanceLabel?: string
+  glanceOrder?: number
   expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
@@ -249,10 +252,16 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  const { glanceLabel, glanceOrder } = raw
+  if (groups === ROOM_SET && isText(glanceLabel, 26) && /^[\p{L}\p{N}][\p{L}\p{N} &'-]*$/u.test(glanceLabel) &&
+      typeof glanceOrder === 'number' && Number.isInteger(glanceOrder) && glanceOrder >= 1 && glanceOrder <= 12) {
+    entry.glanceLabel = glanceLabel
+    entry.glanceOrder = glanceOrder
+  }
   if (group === 'locks' && kind === 'lock' && raw.expectUnlocked === true) entry.expectUnlocked = true
   if (group === 'lights' && kind === 'light' && typeof raw.yard === 'number' &&
       Number.isInteger(raw.yard) && raw.yard > 0 && raw.yard <= 19) entry.yard = raw.yard
-  if (state === null && raw.unknown === true && (kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
+  if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
     return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
@@ -780,7 +789,7 @@ export function describe(entry: Entry, now: number): Reading {
 
 /** One part of a room's header status: what a typed set of its entries reports, in a few words. */
 export interface GlanceItem {
-  id: 'lights' | 'illuminance' | 'temperature' | 'humidity' | 'covers' | 'media'
+  id: string
   text: string
   tone: Tone
 }
@@ -805,10 +814,13 @@ const NO_SPAN: Span = ['', 0, Infinity]
  * and the units it is read in with the span a reading must fall in. A class
  * with no units listed is read in any unit, from zero up.
  */
-const GAUGES: readonly (readonly [id: 'illuminance' | 'temperature' | 'humidity', word: string, spans?: readonly Span[]])[] = [
+const GAUGES: readonly (readonly [id: string, word: string, spans?: readonly Span[]])[] = [
   ['illuminance', 'Illuminance'],
   ['temperature', 'Temp', [['°F', -76, 212], ['°C', -60, 100]]],
   ['humidity', 'Humidity', [['%', 0, 100]]],
+  ['carbon_dioxide', 'CO₂', [['ppm', 0, 1_000_000]]],
+  ['volatile_organic_compounds_parts', 'VOC', [['ppb', 0, 1_000_000_000], ['ppm', 0, 1_000_000]]],
+  ['volatile_organic_compounds', 'VOC', [['µg/m³', 0, Infinity], ['mg/m³', 0, Infinity]]],
 ]
 
 function unknownPart(count: number): string | false {
@@ -821,23 +833,22 @@ function range(values: readonly number[]): string {
   return low === high ? low : `${low}–${high}`
 }
 
-/**
- * A room's status for its header, from the entries the room already lists.
- * Each part reads one typed set of entries: lights, sensors typed as
- * illuminance, temperature or humidity, covers and media players, always in
- * that order. An entry is picked by its kind and device class and counted by
- * its explicit state, never by its key, label, group or position. A
- * meter without a device class (including unavailable rows stripped by
- * the gateway) stays in its bank but has no header part. A
- * temperature is read only in °F or °C and a humidity only in %: a sensor of
- * those types in any other unit, or none, adds no part. A state that is
- * missing, unavailable, out of its plausible span or not one of the states
- * named here is counted as unknown and said so, never as off, closed or
- * silent. A room with none of these entries has no parts, and
- * nothing here says whether a value is current: the header notice does.
- */
+/** Use the same state as the bank, even when a missing reading loses its attributes.
+ * Keep whole facts in gateway order. The shell carries the stale warning. */
 export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
   const items: GlanceItem[] = []
+  const selected = entries.filter(e => e.glanceLabel && e.glanceOrder)
+  let remaining = 180
+  for (const entry of selected.sort((a, b) => Number(a.glanceOrder) - Number(b.glanceOrder))) {
+    const { value, tone } = describe(entry, 0)
+    const text = `${entry.glanceLabel} ${brief(value) || 'Unknown'}`
+    if (text.length > remaining) break
+    remaining -= text.length + 3
+    items.push({ id: entry.key, text, tone })
+  }
+  if (items.length) return items
+
+  // Without room metadata only aggregate explicit kinds, classes and units.
   const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`)
 
   const lights = entries.filter((entry) => entry.kind === 'light')
