@@ -52,17 +52,19 @@
         {$view.entries.length === 1 ? '1 item' : `${$view.entries.length} items`}
       </span>
     </div>
-    <div class="banks" data-testid="room-scroll">
-      {#each columns as column, index (index)}
-        <div class="stack">
-          {#each column as group (group.id)}
-            <ModuleSlot slotId="room.{group.id}" label={group.label} {load} />
-          {/each}
-        </div>
-      {/each}
-      {#if $view.entries.length === 0}
-        <p class="card muted empty">Nothing is reported for this room.</p>
-      {/if}
+    <div class="bank-window">
+      <div class="banks" data-testid="room-scroll">
+        {#each columns as column, index (index)}
+          <div class="stack">
+            {#each column as group (group.id)}
+              <ModuleSlot slotId="room.{group.id}" label={group.label} {load} />
+            {/each}
+          </div>
+        {/each}
+        {#if $view.entries.length === 0}
+          <p class="card muted empty">Nothing is reported for this room.</p>
+        {/if}
+      </div>
     </div>
   {/if}
 </section>

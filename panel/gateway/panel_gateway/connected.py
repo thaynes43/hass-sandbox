@@ -22,6 +22,8 @@ lastFetch), only while it reports idle, fetching or error (OP1311; see fetch_tim
 Home garage covers with a valid reported state may carry attributes.last_changed, the UTC
 time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from the
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
+Room scenes carry a last activation in household time or a null reading.
+The unknown flag distinguishes an unreported activation from a missing scene.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -35,6 +37,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.countdown_rows import countdown_rows
@@ -167,6 +170,7 @@ _FETCH_PUBLISHER = "sensor.immich_fetcher_status"
 _FETCH_KEYS = ("last_fetch", "next_fetch", "last_fetch_count")
 _FETCH_STATES = frozenset({"idle", "fetching", "error"})
 _FETCH_COUNT_MAX = 100_000
+_HOME_ZONE = ZoneInfo("America/New_York")
 _FETCH_TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)", re.ASCII
 )
@@ -202,6 +206,18 @@ class ConnectedFeature(FeatureSpec):
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
             return None  # Gate and selection are inputs, never display items.
         state = states.get(self.entity)
+        if self.group == "scenes" and self.kind == "scene":
+            # A scene reports its last activation, never an on/off state. Format
+            # once per update so every display uses the household time zone.
+            stamp = fetch_time(state)
+            activation = datetime.fromisoformat(stamp).astimezone(_HOME_ZONE) if stamp else None
+            scene: dict[str, Any] = {
+                "label": self.label, "group": self.group, "kind": self.kind, "attributes": {},
+                "state": activation.strftime("%b %-d, %Y · %-I:%M %p") if activation else None,
+            }
+            if not activation and state is not None and state != "unavailable":
+                scene["unknown"] = True
+            return scene
         label = self.label
         days: list[dict[str, str]] = []
         glance: list[GlanceRow] | None = None
@@ -453,6 +469,10 @@ def _feature(view_id: str, item: object) -> ConnectedFeature:
         or len(set(attributes)) != len(attributes)
     ):
         raise PolicyError("item_attributes")
+    # Some integrations publish the bare object name as the friendly name.
+    # Match the compiler's fallback for these room rows. Keep custom labels verbatim.
+    if view_id != "home" and "_" in label and label == entity.partition(".")[2]:
+        label = label.replace("_", " ").title()
     return ConnectedFeature(
         key=feature_id,
         entities=frozenset({entity}),

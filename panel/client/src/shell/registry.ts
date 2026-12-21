@@ -25,7 +25,6 @@ export const ROUTE_MODULES: Record<RouteKind, ModuleLoader> = {
 export const FEATURE_MODULES: Record<string, ModuleLoader> = {
   'home.group': ready(GroupCard),
   'room.group': ready(RoomBank),
-  'diagnostics.fault-drill': () => import('../views/FaultDrill.svelte'),
 }
 
 export function featureLoader(featureId: string): ModuleLoader {

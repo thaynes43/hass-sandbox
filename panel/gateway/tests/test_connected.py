@@ -147,6 +147,60 @@ def test_unavailable_or_unknown_is_null_with_no_attributes(state: str) -> None:
     assert model["item_010"]["state"] is None and model["item_010"]["attributes"] == {}
 
 
+@pytest.mark.parametrize(("name", "label", "expected"), [
+    ("synthetic_lamp", "synthetic_lamp", "Synthetic Lamp"),
+    ("outdoor_side_spotlight_2", "outdoor_side_spotlight_2", "Outdoor Side Spotlight 2"),
+    ("synthetic_lamp", "Porch_LED", "Porch_LED"),
+    ("synthetic_lamp", "Guest room LED", "Guest room LED"),
+    ("synthetic_lamp", "study_reading_light", "study_reading_light"),
+    ("synthetic_lamp", "Lamp #2", "Lamp #2"),
+    ("simple", "simple", "simple"),
+])
+def test_room_labels_only_expand_matching_object_names(name: str, label: str, expected: str) -> None:
+    data = binding()
+    entity = f"light.{name}"
+    data["views"]["rooms/shed"][0].update(entity=entity, label=label)
+    policy = load_policy(data)
+    assert policy.features["item_010"].entities == {entity}
+    model = project_view(policy, "rooms/shed", {entity: "off"}, {})
+    assert model["item_010"]["state"] == "off"
+    assert model["item_010"]["label"] == expected
+    assert project_view(policy, "rooms/shed", {}, {})["item_010"]["label"] == expected
+    assert data["views"]["rooms/shed"][0]["label"] == label
+    assert not policy.actions and not policy.allowed_calls
+
+
+@pytest.mark.parametrize(("state", "expected", "unknown"), [
+    ("2026-12-31T04:10:21.123456+00:00", "Dec 30, 2026 · 11:10 PM", False),
+    ("2026-07-22T04:00:00Z", "Jul 22, 2026 · 12:00 AM", False),
+    ("2026-03-08T07:00:00Z", "Mar 8, 2026 · 3:00 AM", False),
+    ("2026-11-01T01:15:00-04:00", "Nov 1, 2026 · 1:15 AM", False),
+    ("unknown", None, True),
+    ("unavailable", None, False),
+    (None, None, False),
+    ("<bad>", None, True),
+    ("2026-02-30T00:00:00Z", None, True),
+    ("2026-02-03T01:02:00", None, True),
+    ("2026-02-03T01:02:00+00:60", None, True),
+])
+def test_room_scene_activation_times(state: str | None, expected: str | None, unknown: bool) -> None:
+    data = binding()
+    key = "scene.synthetic_shade"
+    data["views"]["rooms/shed"] = [_item("item_010", key, "scenes", label="Close shade")]
+    policy = load_policy(data)
+    row = project_view(policy, "rooms/shed", {key: state} if state is not None else {}, {})["item_010"]
+    assert row["state"] == expected
+    assert (row.get("unknown") is True) == unknown
+    assert row["label"] == "Close shade" and not row["attributes"]
+    assert not policy.actions and not policy.allowed_calls
+
+
+def test_home_preserves_a_publisher_label_that_matches_its_object_name() -> None:
+    data = binding()
+    data["views"]["home"][0]["label"] = "synthetic_temp"
+    assert project_view(load_policy(data), "home", {}, {})["item_001"]["label"] == "synthetic_temp"
+
+
 def test_unknown_is_distinct_from_missing_without_reusing_attributes() -> None:
     data = binding()
     key = "climate.test_room"

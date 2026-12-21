@@ -3,7 +3,7 @@
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { toWireMetrics } from '../core/telemetry.ts'
   import { themeLabel } from '../core/theme.ts'
-  import { featureLoader } from '../shell/registry.ts'
+  import FaultDrill from './FaultDrill.svelte'
   import {
     faultDrill,
     lastReport,
@@ -19,6 +19,8 @@
 
   let { slotId }: { slotId: string } = $props()
 
+  // The drill is only shown here. Load both on the first visit to Diagnostics.
+  const loadDrill = () => Promise.resolve({ default: FaultDrill })
   const live = session.state
   const versionState = version.state
 
@@ -54,7 +56,7 @@
     <Facts rows={rows} />
   </div>
   <div class="stack" style:grid-column="span 4">
-    <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={featureLoader('diagnostics.fault-drill')} />
+    <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={loadDrill} />
     <button type="button" class="chip" data-testid="seed-fault" onclick={() => faultDrill.set(!$faultDrill)}>
       {$faultDrill ? 'Clear seeded fault' : 'Seed a module fault'}
     </button>

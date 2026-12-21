@@ -8,14 +8,7 @@
 
   // Focus starts on the palette in use, so a keyboard or a screen reader lands inside the picker.
   onMount(() => document.getElementById(`theme-${$theme.palette}`)?.focus())
-
-  // Escape goes back, like the Back button. The listener lives only while the picker is shown.
-  function onkeydown(event: { key: string }): void {
-    if (event.key === 'Escape') onclose()
-  }
 </script>
-
-<svelte:window {onkeydown} />
 
 <!--
   The picker takes the place of the view in main and the view stays mounted

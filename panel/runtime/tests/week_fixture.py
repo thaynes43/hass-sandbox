@@ -101,6 +101,14 @@ def install_week(views, records):
         "entity": room_player, "id": "room_player", "label": "Kitchen speaker", "group": "media",
         "attributes": ["media_title", "volume_level"],
     })
+    # Mix single-line and wrapping rows in the fourth column, longer than a full screen.
+    for index in range(16):
+        entity = f"scene.test_window_{index}"
+        records[entity] = {"s": "2026-02-14T20:30:00Z" if index % 3 else "unknown", "a": {}}
+        label = "Lower west-facing shades" if index % 2 else "Open"
+        views["rooms/kitchen-dining"].append({
+            "entity": entity, "id": f"window_{index:02d}", "label": f"{label} {index}", "group": "scenes", "attributes": [],
+        })
     add("catalog", "sensor.media_dashboard_status", "movies", "ok", {
         "categories": {
             "in_theaters": [{"title": "Paper Birds", "year": 2026, "runtime_min": 94, "poster": "NeverShow"}],

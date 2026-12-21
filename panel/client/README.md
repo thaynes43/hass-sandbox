@@ -136,14 +136,20 @@ unknown age. When local clocks turn back, the same helper time can refer
 to two instants. Once both are possible, the age reads “Unknown” until
 both are overdue. It then reads “Stale” without guessing an elapsed time.
 
-**Home** uses the Everyday layout. Weather leads with three forecast days beside
-the calendar. Two columns of four cards and the right column of four cards
-can be rearranged. Timers, Lunch and Schedule stay in the third column.
+**Home** uses four columns. Weather leads with up to five forecast days.
+The second column groups access and climate above the fixed Timers, Lunch
+and Schedule cards. Board, Calendar and Movies start in the third column.
+Photos and Health start in the fourth. Arrange swaps the twelve movable cards.
+Photos follows the published Immich frame. Tap it to see the active filter,
+fetcher status, previous and next fetch times and count when reported.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. Saved orders retain the
 relative order of the twelve movable cards and drop the old Countdown slot.
 The calendar and lunch menu can scroll within their cards. Tap the heading
-to read the full detail. Icons use native SVG path attributes in the built
+to read the full detail. After a swipe, Lunch and room lists settle on the
+nearest line in browsers with `scrollend` and container units. Room alignment
+also needs CSS `round()`. Older browsers keep native scrolling.
+Icons use native SVG path attributes in the built
 client so their shapes are available in Safari.
 
 The header clock is local `h:mm` with no AM or PM. A tap opens the group's detail sheet in the same area,
@@ -157,8 +163,10 @@ list of stable group IDs. Timers, Lunch and Schedule are not in the order.
 
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
-group's. The rail with the twelve rooms is always on screen, and Home and
-Diagnostics are in the header.
+group's. Tap the active room again to go Home or tap another room to switch
+directly. The header Home button also clears any open detail, theme picker
+or Arrange selection, including when the URL already points to Home.
+Escape closes one layer per keypress. The gateway serves one view at a time.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display

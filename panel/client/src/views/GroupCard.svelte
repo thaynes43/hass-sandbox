@@ -84,8 +84,11 @@
   let atEnd = $state(false)
 
   function measure(): void {
-    overflow = scroller !== undefined && scroller.scrollHeight > scroller.clientHeight + 1
-    atEnd = scroller !== undefined && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+    const box = scroller
+    // How far the rows can move.
+    const reach = box ? box.scrollHeight - box.clientHeight : 0
+    overflow = reach > 1
+    atEnd = box !== undefined && box.scrollTop >= reach - 1
   }
 
   $effect(() => {

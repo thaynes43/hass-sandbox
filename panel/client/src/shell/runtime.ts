@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
-import { resolveRoute, type Route } from '../core/router.ts'
+import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
 import { PanelSession } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
@@ -175,6 +175,18 @@ export function toggleArrange(): void {
   arrange.set({ on: !arrange.get().on, picked: null, undo: [] })
 }
 
+/** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
+export function dismissLayers(): void {
+  if (detail.get() !== null) detail.set(null)
+  closeTheme()
+  if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+}
+
+/** Leaving a room runs the hash handler once, including when a detail is open. */
+export function goHome(): void {
+  window.location.hash = hrefFor('home')
+}
+
 /** First tap picks a group, the second swaps the two places. Tapping the picked one lets go. */
 export function pickGroup(groupId: string): void {
   const state = arrange.get()
@@ -230,9 +242,7 @@ export function startRuntime(): void {
 
   window.addEventListener('hashchange', () => {
     const next = resolveRoute(window.location.hash)
-    detail.set(null)
-    closeTheme()
-    if (arrange.get().on) arrange.set({ on: false, picked: null, undo: [] })
+    dismissLayers()
     route.set(next)
     if (next.viewId !== null) session.setView(next.viewId)
   })
@@ -248,6 +258,16 @@ export function startRuntime(): void {
   })
 
   window.addEventListener('pointerdown', () => version.noteActivity(), { capture: true, passive: true })
+
+  // Let the browser finish the gesture, then settle the four-line lunch menu
+  // or the room grid on a whole line. Other scrollports keep native behavior.
+  document.addEventListener('scrollend', ({ target }) => {
+    if (!(target instanceof Element) || target.scrollTop + target.clientHeight >= target.scrollHeight - 1) return
+    const style = getComputedStyle(target)
+    const step = style.getPropertyValue('--snap-step')
+    const line = step === 'menu' ? parseFloat(style.height) / 4 : parseFloat(step)
+    if (line) target.scrollTop = Math.round(target.scrollTop / line) * line
+  }, true)
 
   // The default threshold of 104 ms would hide every tap inside the budget.
   observe(

@@ -312,6 +312,100 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   assert.equal(await canvas(), navy)
 }
 
+// A room sits above Home. Its items and Theme are separate layers.
+// Re-selecting a destination may leave the hash unchanged, so exercise real taps.
+async function checkDismissal({ page, id, home, slugs, snapshots, sockets, requests }) {
+  const top = id('nav-home')
+  const detail = id('detail')
+  const hidden = { state: 'hidden' }
+  const room = (slug) => id('nav-' + slug)
+  const escape = () => page.keyboard.press('Escape')
+  const initial = sockets.length
+  await home()
+  assert.equal(new URL(page.url()).hash, '#/')
+  const start = snapshots.length
+  for (const group of ['weather', 'garage', 'locks', 'climate', 'photos']) {
+    await id('group-' + group).tap()
+    await detail.waitFor()
+    await top.tap()
+    await detail.waitFor(hidden)
+    await home()
+  }
+  await id('group-photos').tap()
+  await detail.waitFor()
+  await id('theme-open').tap()
+  await id('theme').waitFor()
+  await top.tap()
+  await id('theme').waitFor(hidden)
+  await home()
+  await id('group-photos').tap()
+  await detail.waitFor()
+  await escape()
+  await home()
+  await id('arrange').tap()
+  await id('arrange-bar').waitFor()
+  await top.tap()
+  await id('arrange-bar').waitFor(hidden)
+  await id('arrange').tap()
+  await id('arrange-bar').waitFor()
+  await escape()
+  await id('arrange-bar').waitFor(hidden)
+  assert.equal(snapshots.length, start)
+
+  for (const [index, slug] of slugs.entries()) {
+    const current = room(slug)
+    const before = snapshots.length
+    await current.tap()
+    await id('entry-row_' + (index + 1) + '_0').waitFor()
+    assert.equal(await current.getAttribute('aria-current'), 'page')
+    assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+    if (index % 2) {
+      await id('group-lights-detail').tap()
+      await detail.waitFor()
+    }
+    await current.tap()
+    await home()
+    assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
+  }
+
+  await room(slugs[0]).tap()
+  await id('entry-row_1_0').tap()
+  await detail.waitFor()
+  await room(slugs[1]).tap()
+  await id('entry-row_2_0').tap()
+  await detail.waitFor()
+  await id('theme-open').tap()
+  await id('theme').waitFor()
+  await page.keyboard.down('Escape')
+  await id('theme').waitFor(hidden)
+  await page.keyboard.down('Escape') // holding the key must not dismiss the layer underneath
+  await page.keyboard.up('Escape')
+  assert.equal(await detail.isVisible(), true)
+  await escape()
+  await detail.waitFor(hidden)
+  await id('entry-row_2_0').waitFor()
+  await escape()
+  await home()
+
+  // Diagnostics owns its fault drill. It still needs a separate failure
+  // boundary, but opening it should only fetch one on-demand script.
+  const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
+  const loaded = scripts()
+  await id('nav-diagnostics').tap()
+  await id('fault-drill').waitFor()
+  assert.equal(scripts(), loaded + 1)
+  await id('seed-fault').tap()
+  const fault = page.locator('[data-slot="diagnostics.fault-drill"][data-state="faulted"]')
+  await fault.waitFor()
+  await id('seed-fault').tap()
+  await fault.getByRole('button', { name: 'Try again' }).tap()
+  await id('fault-drill').waitFor()
+  await top.tap()
+  await home()
+  assert.equal(scripts(), loaded + 1)
+  assert.equal(sockets.length, initial)
+}
+
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -366,6 +460,7 @@ async function checkLan(display) {
     await home()
   }
 
+  await checkDismissal(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
   const oldReading = weather.getByText('20°C', { exact: true })
@@ -528,6 +623,112 @@ async function checkDoorTime({ page, id, send }) {
   await send('week door_lost')
   await label.waitFor({ state: 'detached' })
   assert.equal((await send('audit')).commands, 0)
+}
+
+// Check actual glyph boxes at the room boundary, including wrapped titles,
+// secondary lines and values. Element overflow alone misses a half-visible row.
+// An engine without the CSS grid and an unusually sized final card must
+// both keep their native positions. Dispatch the event for deterministic checks.
+async function checkNativeStops(port, room) {
+  const [requested, actual] = await port.evaluate((el, room) => {
+    if (room) {
+      for (const stack of el.children) stack.style.marginBottom = '16px'
+    } else {
+      el.style.setProperty('--snap-step', 'initial')
+    }
+    el.scrollTop = room ? el.scrollHeight : 41
+    const requested = el.scrollTop
+    el.dispatchEvent(new Event('scrollend'))
+    const actual = el.scrollTop
+    if (room) {
+      for (const stack of el.children) stack.style.removeProperty('margin-bottom')
+    } else {
+      el.style.removeProperty('--snap-step')
+    }
+    el.scrollTop = 0
+    return [requested, actual]
+  }, room)
+  assert.ok(requested > 0)
+  assert.equal(actual, requested, room ? 'off-grid last row remains reachable' : 'native lunch scroll')
+}
+
+// Stop between two lines as a short swipe can. Measure the glyphs after the
+// native scroll ends. An aligned start and a reachable last row are not enough.
+async function checkRestingLines(port, width, label, end = false) {
+  const result = await port.evaluate(async (el, end) => {
+    const frame = el.getBoundingClientRect()
+    const lineHeight = parseFloat(getComputedStyle(el.querySelector('.lunch-menu, .unit')).lineHeight)
+    const target = end ? el.scrollHeight : lineHeight * 2.4
+    if (!end && el.scrollHeight - el.clientHeight < target + lineHeight) return 'too short'
+    const stopped = new Promise(resolve => {
+      const deadline = setTimeout(() => resolve(false), 2000)
+      el.addEventListener('scrollend', () => {
+        clearTimeout(deadline)
+        resolve(true)
+      }, { once: true })
+    })
+    el.scrollTop = target
+    if (!await stopped) return 'no scrollend'
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let visible = 0
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent.trim()) continue
+      range.selectNodeContents(walker.currentNode)
+      for (const r of range.getClientRects()) {
+        if (!r.width || r.bottom <= frame.top + 1 || r.top >= frame.bottom - 1) continue
+        if (r.top < frame.top - 1 || r.bottom > frame.bottom + 1) return 'partial line'
+        visible++
+      }
+    }
+    const remaining = el.scrollHeight - el.clientHeight - el.scrollTop
+    const moved = el.scrollTop > 1 && (end ? remaining <= 1 : remaining > 1)
+    if (!end) el.scrollTop = 0
+    return moved && visible ? 'whole lines' : 'no intermediate stop'
+  }, end)
+  assert.equal(result, 'whole lines', label + (end ? ' at bottom at ' : ' after scroll at ') + width)
+}
+
+async function checkRoomLines({ page, id }) {
+  const port = id('room-scroll')
+  const last = id('entry-window_15')
+  await last.waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  await checkNativeStops(port, true)
+  for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const metrics = await port.evaluate(el => {
+      el.scrollTop = 0
+      const bounds = el.getBoundingClientRect()
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      let partial = 0
+      while (walker.nextNode()) {
+        if (!walker.currentNode.textContent.trim()) continue
+        range.selectNodeContents(walker.currentNode)
+        for (const line of range.getClientRects()) {
+          if (line.width && line.top < bounds.bottom - 2 && line.bottom > bounds.bottom + 2) partial++
+        }
+      }
+      return {
+        partial,
+        overflow: el.scrollWidth - el.clientWidth,
+        scrolls: el.scrollHeight > el.clientHeight,
+        tap: Math.min(...Array.from(el.querySelectorAll('button'), b => b.getBoundingClientRect().height)),
+      }
+    })
+    assert.equal(metrics.partial, 0, 'partial room text at ' + width)
+    assert.ok(metrics.scrolls && metrics.overflow <= 1 && metrics.tap >= 64)
+    await checkRestingLines(port, width, 'room')
+    await checkRestingLines(port, width, 'room', true)
+    const end = await last.boundingBox()
+    const frame = await port.boundingBox()
+    assert.ok(end.y >= frame.y && end.y + end.height <= frame.y + frame.height + 1)
+  }
+  await last.tap()
+  await id('detail-window_15').waitFor()
+  await id('back').tap()
 }
 
 // A separate session exercises the production server with synthetic Home sources.
@@ -800,6 +1001,7 @@ async function checkWeek(display) {
   await id('group-music').waitFor()
 
   await id('nav-kitchen-dining').tap()
+  await checkRoomLines(display)
   await id('entry-room_player').tap()
   await id('now-playing').waitFor()
   await text('Kitchen speaker')
@@ -1089,6 +1291,33 @@ async function checkWeek(display) {
   assert.deepEqual([...shown].sort(), current.flatMap(row => row.text.match(items) ?? []).sort())
   const lastItem = shown.at(-1)
   assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
+
+  await checkNativeStops(menu, false)
+  // A long menu should start with whole lines, including when a stale badge
+  // takes room. The first school must show some food before the first swipe.
+  for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    const preview = await menu.evaluate(el => {
+      const clip = el.getBoundingClientRect()
+      const lines = []
+      for (const row of el.querySelectorAll('.lunch-school, .lunch-menu')) {
+        const range = document.createRange()
+        range.selectNodeContents(row)
+        for (const rect of range.getClientRects()) {
+          if (rect.height && rect.width && rect.bottom > clip.top + 1 && rect.top < clip.bottom - 1) {
+            lines.push({ meal: row.classList.contains('lunch-menu'), bottom: rect.bottom - clip.bottom })
+          }
+        }
+      }
+      return {
+        mask: getComputedStyle(el).maskImage,
+        food: lines.some(line => line.meal && line.bottom <= 1),
+        clipped: lines.some(line => line.bottom > 1),
+      }
+    })
+    assert.deepEqual(preview, { mask: 'none', food: true, clipped: false }, 'lunch preview at ' + width)
+    await checkRestingLines(menu, width, 'lunch')
+  }
 
   const bounds = await menu.boundingBox()
   const overflow = await menu.evaluate(el => el.scrollHeight - el.clientHeight)
