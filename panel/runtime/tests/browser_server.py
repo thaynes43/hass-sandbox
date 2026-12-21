@@ -15,6 +15,7 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
@@ -59,9 +60,10 @@ def board_frame(updated: bool = False) -> str:
 
 async def main() -> None:
     lan = os.environ.get("PANEL_ADMISSION") == "lan"
+    video_fixture = os.environ.get("PANEL_CAMERA_VIDEO") == "1"
     forwarded = LAN_DISPLAY
     session = secrets.token_urlsafe(32)
-    upstream = secrets.token_urlsafe(32)
+    upstream = ("synthetic-qa-ha-" if video_fixture else "") + secrets.token_urlsafe(32)
     commands = []
     subscriptions = []
     frames = []  # Every subscription request the gateway sent, as received, for R3.
@@ -105,6 +107,30 @@ async def main() -> None:
     camera_gets: dict[str, int] = {}
     camera_ready = asyncio.Event()
     camera_ready.set()
+    video_opened: list[str] = []
+    video_closed: list[str] = []
+    video_end = asyncio.Event()
+    video_codec = b"avc1.64001F\n"
+
+    class SyntheticVideoReader:
+        """Stand in at the HA reader boundary while leaving runtime admission and relay intact."""
+
+        def __init__(self, ha_url, token, *, max_segment_bytes):
+            assert ha_url == os.environ["PANEL_HA_URL"] and token == upstream
+            assert max_segment_bytes >= 12
+
+        async def stream(self, entity):
+            key, _ = camera_sources[f"/api/camera_proxy/{entity}"]
+            video_opened.append(key)
+            video_end.clear()
+            try:
+                yield video_codec
+                yield b"\x00\x00\x00\x0cftypfake"
+                yield b"\x00\x00\x00\x0cmooffake"
+                await video_end.wait()
+            finally:
+                video_closed.append(key)
+
     if camera_fixture:
         assert lan
         home = views["home"]
@@ -329,7 +355,12 @@ async def main() -> None:
                     probes.append({"request": request, "result": json.loads(await probe.recv())})
             assert len(frames) == len(probes)
             frames.clear()  # Only the two probes have run so far.
-            app = create_app()
+            if video_fixture:
+                assert camera_fixture
+                with patch("panel_gateway.camera_video.CameraVideoReader", SyntheticVideoReader):
+                    app = create_app()
+            else:
+                app = create_app()
 
             async def simulated_ingress(scope, receive, send):
                 nonlocal refused
@@ -402,6 +433,15 @@ async def main() -> None:
                         elif args[0] == "resume":
                             camera_ready.set()
                         reply.update(cameraAttempts=camera_attempts, cameraGets=camera_gets)
+                    if cmd == "video":
+                        assert video_fixture and args[0] in ("stats", "supported", "unsupported", "end")
+                        if args[0] == "supported":
+                            video_codec = b"avc1.64001F\n"
+                        elif args[0] == "unsupported":
+                            video_codec = b"avc1.ffffff\n"
+                        elif args[0] == "end":
+                            video_end.set()
+                        reply.update(videoOpened=video_opened, videoClosed=video_closed)
                     if cmd == "restart":
                         # R10: Home Assistant restarts with code 1012, refuses for one
                         # second and serves a changed reading. servingAt is taken when
