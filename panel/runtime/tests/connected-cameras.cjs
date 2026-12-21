@@ -135,7 +135,6 @@ async function checkEnabled(display) {
   const browserResponse = await firstBrowserRead.response()
   assert.ok(browserResponse)
   assert.equal(browserResponse.status(), 200)
-  assert.deepEqual(await browserResponse.body(), jpeg)
 
   const grid = page.locator('[data-testid="cameras"][data-selected=""]')
   const images = grid.locator('img')
@@ -146,6 +145,15 @@ async function checkEnabled(display) {
   }, 'nine same-origin JPEGs did not decode')
   assert.deepEqual(shown.map(([width]) => width).sort((a, b) => a - b), keys.map((_, index) => 65 + index))
   assert.ok(shown.every(([, height, src]) => height === 48 && src.startsWith(`blob:${origin}/`)))
+  const sharedImage = grid.locator('article').filter({ has: id('camera-' + first.key) }).locator('img')
+  const displayedJpeg = await sharedImage.evaluate(async (img) => {
+    const src = img.currentSrc
+    if (!src.startsWith(`blob:${location.origin}/`)) throw new Error('expected a local camera object URL')
+    const response = await fetch(src)
+    if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') throw new Error('expected a JPEG blob')
+    return Array.from(new Uint8Array(await response.arrayBuffer()))
+  })
+  assert.deepEqual(Buffer.from(displayedJpeg), jpeg)
   assert.doesNotMatch(await grid.innerHTML(), privateSource)
   const { cameraAttempts: firstRound } = await stats()
   assert.deepEqual(firstRound.map(({ key }) => key).sort(), keys, 'one upstream read per camera in the first round')
