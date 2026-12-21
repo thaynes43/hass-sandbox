@@ -7,7 +7,7 @@
   let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
 
   // The day tapped for each entry. It is view state only and goes away with the sheet.
-  let picked: Record<string, string> = $state({})
+  let picked: Record<string, string> = $state.raw({})
 </script>
 
 <div class="school" data-testid="school-detail">
@@ -41,7 +41,7 @@
               data-when={day.relation}
               data-status={day.status}
               aria-pressed={day === shown}
-              onclick={() => (picked[entry.key] = day.date)}
+              onclick={() => (picked = { ...picked, [entry.key]: day.date })}
             >
               <span class="school-dow">{day.weekday || day.monthDay}</span>
               {#if day.weekday}

@@ -38,7 +38,7 @@ const regressions = [
   ['a CSS photo asset', 'src/styles/app.css', '', '.group { background-image: url(/camera.jpg) }', /R11.*app\.css.*asset/],
   ['an external entry resource', 'index.html', '</head>', '<link rel="stylesheet" href="//example.test/style.css"></head>', /R11.*index\.html.*<link>/],
   ['an external script import', 'src/views/Home.svelte', '</script>', 'import "https://example.test/camera.js"</script>', /R11.*Home\.svelte.*external.*import/],
-  ['an auto-sized Home track', 'src/styles/app.css', '234fr 357fr 199fr', 'auto 357fr 199fr', /R11.*app\.css.*\.keep.*grid-template-rows/],
+  ['an auto-sized Home track', 'src/styles/kitchen.css', 'repeat(48, minmax(0, 1fr))', 'repeat(48, auto)', /R11.*kitchen\.css.*\.home.*grid-template-rows/],
   ['backdrop filtering in scoped CSS', 'src/views/Room.svelte', '', '<style>section { -webkit-backdrop-filter: saturate(2); }</style>', /R12.*Room\.svelte.*backdrop-filter/],
   ['blur even in a custom property', 'src/styles/app.css', '', ':root { --effect: blur(8px) }', /R12.*app\.css.*blur/],
   ['layout transition', 'src/styles/app.css', '', '.card { transition: margin-left .15s, opacity .15s }', /R12.*app\.css.*margin-left/],

@@ -18,8 +18,8 @@
   // The reader's place per sensor. A sensor with no place follows the display.
   let pins: Readonly<Record<string, Pin | null>> = $state.raw({})
   // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
-  let current: string | null = $state(null)
-  let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state()
+  let current: string | null = $state.raw(null)
+  let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
   let touch: { id: number; x: number; y: number } | null = null
 
   const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))

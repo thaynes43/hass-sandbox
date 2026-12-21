@@ -14,6 +14,7 @@ const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
 const homeTemplates = [HOME, PHOTO, GROUP, SLOT, ICON, 'src/views/Detail.svelte', 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
+const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
 const VERSION = 'src/core/version.ts'
@@ -26,8 +27,9 @@ const motionDirectives = new Set(['AnimateDirective', 'TransitionDirective'])
 const schedulers = new Set(['setTimeout', 'setInterval', 'requestAnimationFrame', 'requestIdleCallback'])
 const paintOnly = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'color', 'background-color', 'border-color', 'outline-color', 'fill', 'stroke'])
 const cssStringsAndComments = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\*[\s\S]*?\*\//g
-const track = /\d+(?:\.\d+)?(?:px|fr)|minmax\(0,\s*\d+(?:\.\d+)?fr\)/.source
-const frameLength = new RegExp(`^(?:${track})(?:\\s+(?:${track}))*$`)
+const barHeight = /clamp\(\d+px,\s*\d+(?:\.\d+)?vh,\s*\d+px\)/.source
+const frameRows = new RegExp(`^${barHeight}\\s+minmax\\(0,\\s*1fr\\)\\s+${barHeight}$`)
+const homeTracks = /^repeat\(\d+,\s*minmax\(0,\s*1fr\)\)$/
 
 function compact(text) {
   return text.replace(/\s+/g, '').replaceAll('"', "'")
@@ -274,26 +276,34 @@ function inspectHome(files, components, scripts, report) {
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
   if (!mains?.statements.some((statement) => ts.isImportDeclaration(statement) &&
       statement.moduleSpecifier.text === './styles/app.css')) complain(MAIN, 'missing global stylesheet import')
+  if (!files.has(KITCHEN_CSS)) complain(KITCHEN_CSS, 'missing kitchen stylesheet')
+  if (!mains?.statements.some((statement) => ts.isImportDeclaration(statement) &&
+      statement.moduleSpecifier.text === './styles/kitchen.css')) complain(MAIN, 'missing kitchen stylesheet import')
   return { visited, elements, slots: lanes.length }
 }
 
 const boxRules = new Map([
-  ['.frame', { 'grid-template-rows': frameLength, height: /^100%$/ }],
-  ['main', { 'min-height': /^0$/, overflow: /^hidden$/ }],
-  ['main > *', { height: /^100%$/ }],
-  ['.home', { display: /^grid$/, 'grid-template-rows': frameLength }],
-  ['.wide', { 'grid-template-rows': frameLength }],
-  ['.keep', { 'grid-template-rows': frameLength }],
-  ['.free', { 'grid-template-rows': frameLength }],
-  ['.place', { display: /^grid$/, 'min-height': /^0$/ }],
-  ['.group', { height: /^100%$/, overflow: /^hidden$/ }],
+  [CSS, new Map([
+    ['.frame', { height: /^100%$/ }],
+    ['main', { 'min-height': /^0$/, overflow: /^hidden$/ }],
+    ['main > *', { height: /^100%$/ }],
+    ['.home', { display: /^grid$/ }],
+    ['.place', { display: /^grid$/, 'min-height': /^0$/ }],
+    ['.group', { height: /^100%$/, overflow: /^hidden$/ }],
+  ])],
+  [KITCHEN_CSS, new Map([
+    ['.frame', { 'grid-template-rows': frameRows }],
+    ['.home', { 'grid-template-columns': homeTracks, 'grid-template-rows': homeTracks }],
+    ...['wide', 'keep', 'free'].map((lane) => [`.home > .${lane}`, { display: /^contents$/ }]),
+  ])],
 ])
 
 function inspectStyles(file, root, home, report) {
   const found = new Set()
+  const boxes = boxRules.get(file) ?? []
   let declarations = 0
   // Only the bundled Latin face can load on Home. No remote fonts or CSS images.
-  const localFont = (rule) => file === 'src/styles/kitchen.css' && rule.name === 'font-face' &&
+  const localFont = (rule) => file === KITCHEN_CSS && rule.name === 'font-face' &&
     compact(rule.toString()) === "@font-face{font-family:Roboto;src:url('./Roboto.woff2')format('woff2');font-weight:100900;font-display:swap;}"
   root.walkAtRules((rule) => {
     if (localFont(rule)) return
@@ -322,18 +332,16 @@ function inspectStyles(file, root, home, report) {
         if (target !== 'none' && !paintOnly.has(target)) report('R12', file, `unsupported transition property ${target}`)
       }
     }
-    const selector = declaration.parent.selector
-    const bounds = file === CSS && boxRules.get(selector)?.[prop]
-    if (bounds) {
+    for (const [selector, properties] of boxes) {
+      const bounds = properties[prop]
+      if (!bounds || !declaration.parent.selectors?.includes(selector)) continue
       found.add(`${selector} ${prop}`)
       if (!bounds.test(value)) report('R11', file, `${selector} ${prop} must keep its fixed box`)
     }
   })
-  if (file === CSS) {
-    for (const [selector, declarations] of boxRules) {
-      for (const prop of Object.keys(declarations)) {
-        if (!found.has(`${selector} ${prop}`)) report('R11', file, `missing ${selector} ${prop} box rule`)
-      }
+  for (const [selector, declarations] of boxes) {
+    for (const prop of Object.keys(declarations)) {
+      if (!found.has(`${selector} ${prop}`)) report('R11', file, `missing ${selector} ${prop} box rule`)
     }
   }
   return declarations
@@ -382,8 +390,8 @@ function inspectTimers(scripts, components, report) {
               movieMs !== 15_000 || numeric(idle.whenFalse) !== 60_000) {
             complain(file, 'clock must align to the minute, movie shelf or active countdown boundary')
           }
-        } else if (knownTimeout && file === SESSION && name === 'scheduleRetry' && delayText === 'delay' &&
-            callback && compact(callback.getText()) === '()=>{this.retryTimer=nullthis.connectNow()}') {
+        } else if (knownTimeout && file === SESSION && name === '#scheduleRetry' && delayText === 'delay' &&
+            callback && compact(callback.getText()) === '()=>{this.#retryTimer=nullthis.#connectNow()}') {
           exception(file, 'reconnect backoff')
         } else if (knownTimeout && file === VERSION && name === 'schedule' && delayText === 'delay' &&
             callback && compact(callback.getText()) === '()=>{this.timer=nullrun()}') {
