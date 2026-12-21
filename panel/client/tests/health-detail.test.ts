@@ -218,7 +218,8 @@ test('an unrecognized device class cannot borrow a label or an OK state', () => 
 
 test('a lost source or missing, invalid or expired heartbeat clears the entire checker board', () => {
   const rows = health({
-    summary: { state: 'ok' },
+    summary: { kind: 'appdaemon', state: 'ok' },
+    other: { kind: 'sensor', state: 'warning' },
     a: { kind: 'dependency', state: 'ok' },
     b: { kind: 'checker', state: 'degraded' },
     c: { kind: 'checker', state: null },
@@ -226,14 +227,14 @@ test('a lost source or missing, invalid or expired heartbeat clears the entire c
   })
   const fresh = healthReadings(rows, at + 180_000, false)
   assert.equal(fresh, rows)
-  assert.deepEqual(ranks(healthBoard(fresh, at)), { summary: 'ok', a: 'ok', b: 'fault', c: 'missing', beat: 'ok' })
+  assert.deepEqual(ranks(healthBoard(fresh, at)), { summary: 'ok', other: 'fault', a: 'ok', b: 'fault', c: 'missing', beat: 'ok' })
   for (const lost of [
     healthReadings(rows, at, true),
     healthReadings(rows, at + 180_001, false),
     healthReadings(rows.filter((row) => !row.healthHeartbeat), at, false),
     healthReadings(rows.map((row) => row.healthHeartbeat ? { ...row, state: 'bad' } : row), at, false),
   ]) {
-    assert.deepEqual(lost.filter((row) => !row.healthHeartbeat).map((row) => row.state), [null, null, null, null])
+    assert.deepEqual(lost.filter((row) => !row.healthHeartbeat).map((row) => row.state), [null, null, null, 'warning', null])
   }
   assert.equal(healthBoard(healthReadings(rows, at + 180_001, false), at + 180_001).worst, 'overdue')
   assert.equal(healthReadings(rows, at, false).find((row) => row.key === 'a')?.state, 'ok')

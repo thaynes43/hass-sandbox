@@ -32,7 +32,8 @@
   const live = session.state
   const checkKinds = ['dependency', 'checker']
   const health = $derived(group === 'health' ? healthReadings(source, $now, !!bannerText($live)) : null)
-  const checks = $derived(health?.some(({ kind }) => checkKinds.includes(kind)))
+  const checks = $derived(health && health.length > 2 && health.every((row) =>
+    row.healthHeartbeat || row.kind === 'appdaemon' || checkKinds.includes(row.kind)))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
@@ -194,7 +195,7 @@
       <span class="tag">Picked</span>
     {:else if checks}
       {@const beat = plan.rows[0]?.entry}
-      <span class="muted beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
+      <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
     {:else if group === 'climate' && plan.hidden && plan.rows.length === room}

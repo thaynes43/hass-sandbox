@@ -1,6 +1,7 @@
 <script lang="ts">
   import { healthBoard } from '../core/health-detail.ts'
   import type { Entry } from '../core/view-model.ts'
+  import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
 
   /*
@@ -33,18 +34,10 @@
         <article class="beat" data-testid="detail-{beat.entry.key}" data-tone={beat.reading.tone}>
           <h2>{beat.entry.label}</h2>
           <p class="age">{beat.reading.value}</p>
-          {#if beat.reading.title !== beat.entry.label}
-            <p>{beat.reading.title}</p>
-          {/if}
           {#if beat.reading.detail}
             <p class="stamp">{beat.reading.detail}</p>
           {/if}
-          <dl class="facts">
-            {#each beat.rows as [name, value] (name)}
-              <dt>{name}</dt>
-              <dd>{value}</dd>
-            {/each}
-          </dl>
+          <Facts rows={beat.rows} />
         </article>
       {:else}
         <p class="age">No heartbeat</p>
@@ -82,12 +75,7 @@
                 {#if check.reading.detail}
                   <p class="more clip">{check.reading.detail}</p>
                 {/if}
-                <dl class="facts">
-                  {#each check.rows as [name, value] (name)}
-                    <dt>{name}</dt>
-                    <dd class="clip">{value}</dd>
-                  {/each}
-                </dl>
+                <Facts rows={check.rows} />
                 {#if check.long}
                   <button type="button" class="toggle" aria-expanded={open} onclick={() => (opened = open ? null : check.entry.key)}>
                     {open ? 'Show less' : 'Show all'}
@@ -190,17 +178,17 @@
 
   .stamp,
   .more,
-  dt {
+  .board :global(dt) {
     color: var(--quiet);
   }
 
-  dl {
+  .board :global(dl) {
     margin-top: 4px;
     padding-top: 12px;
     border-top: 1px solid var(--rule);
   }
 
-  dl:empty {
+  .board :global(dl:empty) {
     display: none;
   }
 
@@ -326,6 +314,7 @@
     letter-spacing: 0;
   }
 
+  .closed :global(dd),
   .closed .clip,
   .closed > .wordy {
     display: -webkit-box;

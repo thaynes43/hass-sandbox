@@ -166,7 +166,15 @@ def install_week(views, records):
         "show_tomorrow_after": "14:00:00",
     })
     add("rotation", "sensor.test_classes", "schedule", "partial", schedule_attributes(today))
-    add("checks", "sensor.test_status", "health", "ok", {})
+    add("checks", "sensor.health_check_status", "health", "warning", {
+        "checkers": {
+            "zigbee": {"status": "ok", "name": "NeverShow"},
+            "mqtt_broker": {"status": "degraded"},
+            "ups": {"status": "ok"},
+            "printer": {"status": "warning"},
+            "voice": {"status": "not_reported"},
+        },
+    })
     add("pulse", "input_datetime.test_beat", "health", "2001-12-21 14:33:22", {})
     add("family", "calendar.test_family", "calendar", "off", {}, ("message", "start_time", "end_time"))
 

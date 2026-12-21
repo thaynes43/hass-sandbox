@@ -52,6 +52,7 @@ from zoneinfo import ZoneInfo
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
+from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
 from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
 from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.countdown_rows import countdown_rows
@@ -244,6 +245,8 @@ class ConnectedFeature(FeatureSpec):
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
             return None  # Gate and selection are inputs, never display items.
         state = states.get(self.entity)
+        if self.entity == _CHECKER_PUBLISHER and state not in _CHECKER_STATES:
+            state = None  # Do not expose error messages in the aggregate either.
         if self.group == "scenes" and self.kind == "scene":
             # A scene reports its last activation, never an on/off state. Format
             # once per update so every display uses the household time zone.
@@ -337,6 +340,9 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
+        if self.entity == _CHECKER_PUBLISHER and _CHECKER_KEY in self.attributes:
+            # Let the client expire this aggregate without affecting independent sensors.
+            result["kind"] = "appdaemon"
         if self.yard_position is not None:
             result["yard"] = self.yard_position
         if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):

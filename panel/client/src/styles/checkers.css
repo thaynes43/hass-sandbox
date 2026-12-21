@@ -7,7 +7,9 @@
   scrollbar-color: var(--primary) transparent;
 }
 .home .group:has(> .checkers) .head { margin-bottom: 4px; }
-.group .beat { font-size: max(12px, 0.72em); }
+.group .beat { color: var(--muted); font-size: max(12px, 0.72em); }
+.home .place[data-fit='half'] .group .head:has(.beat) { flex-wrap: wrap; row-gap: 2px; }
+.home .place[data-fit='half'] .beat { width: 100%; }
 @container scroll-state(scrollable: bottom) {
   .head:has(+ .checkers)::after { content: '↓'; color: var(--primary); }
 }

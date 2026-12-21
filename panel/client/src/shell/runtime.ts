@@ -139,11 +139,15 @@ export const detail = writable<DetailTarget | null>(null)
 function updateClock(): void {
   const next = view.get()
   const counting = next.entries.some(isCountingDown)
-  const movies = route.get().kind === 'home' && !detail.get() && !themeOpen.get()
-    && populatedShelves(next.byGroup.movies ?? []).length > 1
-  if (counting !== everySecond || movies !== rotating) {
+  // The legacy health card checks for expiry every 15 seconds. Share the
+  // movie boundary even on a quiet Home or while inspecting Health.
+  const glance = route.get().kind === 'home' && !themeOpen.get() && (
+    (next.byGroup.health && (!detail.get() || detail.get()?.group === 'health')) ||
+    (!detail.get() && populatedShelves(next.byGroup.movies ?? []).length > 1)
+  )
+  if (counting !== everySecond || glance !== rotating) {
     everySecond = counting
-    rotating = movies
+    rotating = glance
     if (clockTimer !== null) tick()
   }
 }

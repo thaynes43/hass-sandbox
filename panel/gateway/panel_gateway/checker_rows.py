@@ -67,7 +67,7 @@ _SEVERITY: dict[str | None, int] = {"critical": 0, "warning": 1, "degraded": 2, 
 _STATUSES = frozenset(status for status in _SEVERITY if status is not None)
 # The controller's own overall states. "unknown" is one of them (it is published while
 # the lights checkers warm up), "unavailable" is not.
-_PUBLISHED = _STATUSES | {"unknown"}
+PUBLISHED = _STATUSES | {"unknown"}
 _PREFIX = "hc"
 _SUFFIX_LEN = 4  # kind digit, severity digit, two-digit label rank
 _MAX_KEY_LEN = 40
@@ -128,7 +128,7 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
     same for the same checker at the same status and names nothing private. No rows
     unless the publisher reports one of its overall states and a sanitized report is held.
     """
-    if prefix is None or type(state) is not str or state not in _PUBLISHED:
+    if prefix is None or type(state) is not str or state not in PUBLISHED:
         return {}
     if not isinstance(report, CheckerReport):
         return {}

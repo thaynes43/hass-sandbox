@@ -33,7 +33,7 @@ OTHER = "sensor.synthetic_health_status"
 IDS = [checker_id for checker_id, _, _ in table._CHECKERS]
 LABELS = {checker_id: label for checker_id, label, _ in table._CHECKERS}
 DEPENDENCIES = {"Zigbee", "Z-Wave", "Cloud", "UniFi Protect", "MQTT Broker"}
-AGGREGATE = {"label": "Health", "group": "health", "kind": "sensor", "state": "ok", "attributes": {}}
+AGGREGATE = {"label": "Health", "group": "health", "kind": "appdaemon", "state": "ok", "attributes": {}}
 ROW_KEY = re.compile(r"[a-z][a-z0-9]{0,39}")
 PRIVATE = ("ynthetic", "invalid", "repair", "checks", "links", "detail", "error", "_", "2026-01-01", ATTRIBUTE)
 # Measured on the row module: 26 rows add 2 496 to 2 652 bytes to a snapshot, and one
@@ -299,9 +299,12 @@ def test_invalid_data_leaves_only_the_aggregate(raw: object) -> None:
     assert model["health"] == AGGREGATE and _health(model) == {}
 
 
-@pytest.mark.parametrize("state", ["unavailable", None, "error", "OK"])
+@pytest.mark.parametrize("state", ["unavailable", None, "error", "OK", "https://synthetic.invalid/private"])
 def test_an_unreporting_publisher_has_no_rows(state: str | None) -> None:
-    assert _health(_model(state)) == {}
+    model = _model(state)
+    assert _health(model) == {}
+    assert model["health"]["state"] is None and model["health_weather"]["state"] is None
+    assert model["other_health"]["state"] == "ok"
 
 
 def test_only_the_publisher_under_home_health_authorises_rows() -> None:
