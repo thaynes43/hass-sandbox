@@ -14,7 +14,7 @@ connecting, offline or not signed in.
 | `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `theme`, `modules`, `router`, `telemetry`, `version`, `store`. |
 | `src/shell/` | Browser wiring (`runtime.ts`), the module registry, the icon set and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
 | `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane, the theme picker and diagnostics. |
-| `src/styles/app.css` | The role tokens of the original four palettes, each light and dark, and the Everyday layout from the Panel 2.1 study. |
+| `src/styles/app.css`, `src/styles/kitchen.css` | The palette and component styles, followed by the four-column Home grid and room layouts. |
 | `tests/` | Unit tests. `tests/fixture-gateway.ts` is the in-memory fixture of the wire protocol. It exists only for tests and is not part of any build. |
 
 Routes are hash routes, so any static host can serve the build: `#/` Home,
@@ -101,8 +101,10 @@ unavailable calendar is counted in a notice. All test events are made up.
   expectations. Three normally lock and one normally stays unlocked.
   All OK means their readings match those expectations. Tap for actual
   readings, including which lock normally stays unlocked. A missing or
-  unknown reading prevents All OK. Other lock sets and Garage count
-  reported states separately. Check each device before relying on it.
+  unknown reading prevents All OK. Other lock sets show counts by state.
+- Garage pairs each door name with its reported state. The names stay in
+  place when a door moves or a reading becomes unavailable. Tap Garage
+  for counts by state and the full list with urgent readings first.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
   A missing reading stays unreported.
@@ -113,14 +115,12 @@ unavailable calendar is counted in a notice. All test events are made up.
 
 ### Compact readings
 
-Four Home cards use `cardOrder` in `src/core/card.ts` to put the primary
-readings in the space available. Climate shows thermostats first.
+Home uses `cardOrder` in `src/core/card.ts` to prioritize readings in
+the space available. Climate shows thermostats first.
 In the smallest positions, both thermostat rows fit under the total count.
 The card uses a single reported target first, matching the detail. In automatic
 mode with no single target, both bounds appear together even if the current
-temperature is missing. Locks
-shows the reported text summary, then lock states. An unavailable summary
-or one that renders as blank follows the locks. Timers shows active
+temperature is missing. Timers shows active
 indicators, then running and paused timers, then the remaining timers.
 The gateway can supply the current name of a running, paused or ringing
 timer. Health gives priority to its heartbeat when it has exactly one
@@ -146,17 +146,24 @@ unknown age. When local clocks turn back, the same helper time can refer
 to two instants. Once both are possible, the age reads “Unknown” until
 both are overdue. It then reads “Stale” without guessing an elapsed time.
 
-**Home** uses four columns. Weather leads with up to five forecast days.
-The second column groups access and climate above the fixed Timers, Lunch
-and Schedule cards. Board, Calendar and Movies start in the third column.
-Notifications and Health sit under Weather. Photos and Music start in the fourth. Arrange swaps the twelve movable cards.
+### Home layout
+
+Everyday follows the UniFi Connect dashboard (OP1334). The twelve room
+shortcuts sit below all four columns.
+
+| Column | Default cards from top to bottom |
+| --- | --- |
+| 1 | Weather with up to five forecast days, Music, illustrated Notifications |
+| 2 | Garage, Locks and Cameras side by side, Climate, Timers or Countdown, Lunch, Schedule |
+| 3 | Board, Calendar, Movies |
+| 4 | Photos, then Health with the AppDaemon checks at bottom right |
+
 Photos follows the published Immich frame. Tap it to see the active filter,
 fetcher status, previous and next fetch times and count when reported.
 During a brief retry, the previous image can stay visible within the same
 album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
-Both details remain accessible from the same sheet. Saved orders retain the
-relative order of the twelve movable cards and drop the old Countdown slot.
+Both details remain accessible from the same sheet.
 The calendar and lunch menu can scroll within their cards. Tap the heading
 to read the full detail. After a swipe, Lunch and room lists settle on the
 nearest line in browsers with `scrollend` and container units. Room alignment
@@ -164,14 +171,19 @@ also needs CSS `round()`. Older browsers keep native scrolling.
 Icons use native SVG path attributes in the built
 client so their shapes are available in Safari.
 
-The header clock is local `h:mm` with no AM or PM. A tap opens the group's detail sheet in the same area,
-with every entry, every attribute sent and a Back button. **Arrange** swaps two
-movable cards between places (tap one, then the other). A swap never resizes a
-place. Undo steps back through the changes of this visit, Reset restores the
-default, and every change is saved at once. The order and the [theme](#theme)
-are all the client stores. The order is in `localStorage`, key
-`panel.layout.<display>.everyday`, as a
-list of stable group IDs. Timers, Lunch and Schedule are not in the order.
+The header clock shows local time as `h:mm` with no AM or PM. Tap a card
+to open its detail sheet. In **Arrange**, tap two of the twelve movable
+cards to swap them. Each place keeps its size. Timers, Lunch and Schedule
+stay fixed. Undo steps back through this visit's changes. Reset restores
+the current default for this display and preserves the [theme](#theme).
+
+The client saves each change immediately in `localStorage` under
+`panel.layout.<display>.everyday`. The record stores the layout version and
+an ordered list of stable group IDs. Older records omit the layout version.
+An exact match for a previous factory order in one of those records loads
+the current default. Other saved orders keep the relative positions of
+eligible cards and drop the former separate Countdown slot. A new arrangement
+that recreates an earlier default stays as chosen.
 
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
@@ -454,8 +466,9 @@ gateway's origin and open it at 1920 × 1080.
 
 1. With no gateway the page shows "Connecting", then "The panel cannot reach
    the house". No card, room or value appears. All requests are same origin.
-2. With the gateway: Home shows sixteen cards, the clock and date are the local
-   ones, and the rail shows twelve rooms.
+2. With the gateway, Home shows fifteen cards, the local clock and date,
+   and twelve room shortcuts. On the default layout, check Music below
+   Weather, Notifications below Music and Health below Photos at bottom right.
 3. Tap a card: its detail opens in place with every entry. Back returns.
 4. Arrange: tap two movable cards and they swap. Timers, Lunch and Schedule
    say "Stays here". Undo, Reset and a reload keep or restore the order.
