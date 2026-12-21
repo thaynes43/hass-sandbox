@@ -225,7 +225,7 @@ function noticeList(raw: unknown): Notice[] | undefined {
 const NOT_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069<>/\\]|&#?\w+;|\b[a-z_]\w*\.\w+\b|\b\w+_\w+\b/iu
 
 /** One entry, or null when any field is not exactly as the contract says. */
-export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>): Entry | null {
+export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string>, room = false): Entry | null {
   if (!KEY_PATTERN.test(key) || !isModel(raw)) return null
   const { label, group, kind, state, attributes } = raw
   if (!isText(label, 120) || label === '' || !isText(group, 40) || !groups.has(group)) return null
@@ -253,7 +253,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
   const { glanceLabel, glanceOrder } = raw
-  if (groups === ROOM_SET && isText(glanceLabel, 26) && /^[\p{L}\p{N}][\p{L}\p{N} &'-]*$/u.test(glanceLabel) &&
+  if (room && isText(glanceLabel, 26) && /^[A-Za-z0-9][A-Za-z0-9 ()-]*$/.test(glanceLabel) &&
       typeof glanceOrder === 'number' && Number.isInteger(glanceOrder) && glanceOrder >= 1 && glanceOrder <= 12) {
     entry.glanceLabel = glanceLabel
     entry.glanceOrder = glanceOrder
@@ -395,6 +395,7 @@ function orderCalendar(entries: readonly Entry[]): Entry[] {
 export function readView(viewId: string | null, model: Model | null, cache: EntryCache = new WeakMap()): ViewData {
   if (viewId === null || model === null) return { ...EMPTY_VIEW, viewId }
   const groups = viewId === 'home' ? HOME_SET : ROOM_SET
+  const room = viewId.startsWith('rooms/')
   const entries: Entry[] = []
   const byGroup: Record<string, Entry[]> = {}
   let skipped = 0
@@ -403,7 +404,7 @@ export function readView(viewId: string | null, model: Model | null, cache: Entr
     // A value object belongs to one key of one model, so its parse can be kept.
     let entry = isModel(raw) ? cache.get(raw) : undefined
     if (entry === undefined) {
-      entry = parseEntry(key, raw, groups)
+      entry = parseEntry(key, raw, groups, room)
       if (isModel(raw)) cache.set(raw, entry)
     }
     if (entry === null) {
@@ -787,9 +788,11 @@ export function describe(entry: Entry, now: number): Reading {
   }
 }
 
-/** One part of a room's header status: what a typed set of its entries reports, in a few words. */
+type Gauge = 'illuminance' | 'temperature' | 'humidity' | 'carbon_dioxide' | 'volatile_organic_compounds_parts' | 'volatile_organic_compounds'
+
+/** A selected reading or an aggregate in the room header. */
 export interface GlanceItem {
-  id: string
+  id: Gauge | 'lights' | 'covers' | 'media' | `fact-${string}`
   text: string
   tone: Tone
 }
@@ -814,13 +817,13 @@ const NO_SPAN: Span = ['', 0, Infinity]
  * and the units it is read in with the span a reading must fall in. A class
  * with no units listed is read in any unit, from zero up.
  */
-const GAUGES: readonly (readonly [id: string, word: string, spans?: readonly Span[]])[] = [
+const GAUGES: readonly (readonly [id: Gauge, word: string, spans?: readonly Span[]])[] = [
   ['illuminance', 'Illuminance'],
   ['temperature', 'Temp', [['°F', -76, 212], ['°C', -60, 100]]],
   ['humidity', 'Humidity', [['%', 0, 100]]],
   ['carbon_dioxide', 'CO₂', [['ppm', 0, 1_000_000]]],
   ['volatile_organic_compounds_parts', 'VOC', [['ppb', 0, 1_000_000_000], ['ppm', 0, 1_000_000]]],
-  ['volatile_organic_compounds', 'VOC', [['µg/m³', 0, Infinity], ['mg/m³', 0, Infinity]]],
+  ['volatile_organic_compounds', 'VOC', [['µg/m³', 0, Infinity], ['mg/m³', 0, Infinity], ['ppb', 0, 1_000_000_000]]],
 ]
 
 function unknownPart(count: number): string | false {
@@ -833,22 +836,46 @@ function range(values: readonly number[]): string {
   return low === high ? low : `${low}–${high}`
 }
 
-/** Use the same state as the bank, even when a missing reading loses its attributes.
- * Keep whole facts in gateway order. The shell carries the stale warning. */
-export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
-  const items: GlanceItem[] = []
-  const selected = entries.filter(e => e.glanceLabel && e.glanceOrder)
-  let remaining = 180
-  for (const entry of selected.sort((a, b) => Number(a.glanceOrder) - Number(b.glanceOrder))) {
-    const { value, tone } = describe(entry, 0)
-    const text = `${entry.glanceLabel} ${brief(value) || 'Unknown'}`
-    if (text.length > remaining) break
-    remaining -= text.length + 3
-    items.push({ id: entry.key, text, tone })
-  }
-  if (items.length) return items
+function measurement(state: string | null, span?: Span): number | null {
+  const value = numeric(state ?? undefined)
+  return value !== null && span && (value < span[1] || value > span[2]) ? null : value
+}
 
-  // Without room metadata only aggregate explicit kinds, classes and units.
+/** Use the bank's words for states. A named meter still needs a real reading.
+ * A unitless reading keeps its number without guessing a scale from its label. */
+function roomFact(entry: Entry): GlanceItem {
+  const { kind, state, attributes } = entry
+  let { value, tone } = describe(entry, 0)
+  if (tone !== 'na' && kind === 'sensor') {
+    const gauge = GAUGES.find(([id]) => id === attributes.device_class)
+    const unit = brief(attributes.unit_of_measurement)
+    const span = gauge?.[2] ? gauge[2].find(([name]) => name === unit) : gauge && NO_SPAN
+    if ((gauge || unit) && measurement(state, span) === null) {
+      value = 'Unknown'
+      tone = 'na'
+    }
+  }
+  return { id: `fact-${entry.key}`, text: `${entry.glanceLabel ?? brief(entry.label, 26)} ${brief(value) || 'Unknown'}`, tone }
+}
+
+/** Keep whole facts in gateway order. The shell carries the stale warning. */
+export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
+  const selected = entries.filter(e => e.glanceOrder && e.glanceLabel)
+  if (selected.length) {
+    selected.sort((a, b) => Number(a.glanceOrder) - Number(b.glanceOrder))
+    return compact(selected.slice(0, 12).map(roomFact))
+  }
+
+  // Keep the names of individual covers beside a lock or garage door, even
+  // when a missing reading strips a cover's device class.
+  const nameCovers = entries.some(e =>
+    (e.kind === 'lock' && e.group === 'doors') || (e.kind === 'cover' && e.attributes.device_class === 'garage')
+  )
+  const items = entries.filter(e =>
+    (e.kind === 'lock' && e.group === 'doors') ||
+    (e.kind === 'binary_sensor' && accessState(e)) ||
+    (e.kind === 'cover' && nameCovers)
+  ).map(roomFact)
   const plural = (count: number, noun: string): string => (count === 1 ? noun : `${noun}s`)
 
   const lights = entries.filter((entry) => entry.kind === 'light')
@@ -868,11 +895,12 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
     const units = new Set<string>()
     let unknown = 0
     for (const { kind, state, attributes } of entries) {
+      if (kind !== 'sensor' || attributes.device_class !== id) continue
       const unit = typeof attributes.unit_of_measurement === 'string' ? attributes.unit_of_measurement.trim() : ''
       const span = spans ? spans.find((known) => known[0] === unit) : NO_SPAN
-      if (kind !== 'sensor' || attributes.device_class !== id || !span) continue
-      const value = numeric(state ?? undefined)
-      if (value === null || value < span[1] || value > span[2]) {
+      if (!span) continue
+      const value = measurement(state, span)
+      if (value === null) {
         unknown++
         continue
       }
@@ -889,7 +917,7 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
     })
   }
 
-  const covers = entries.filter((entry) => entry.kind === 'cover')
+  const covers = nameCovers ? [] : entries.filter((entry) => entry.kind === 'cover')
   if (covers.length > 0) {
     const open = covers.filter((entry) => entry.state === 'open')
     const moving = covers.filter((entry) => entry.state === 'opening' || entry.state === 'closing').length
@@ -931,6 +959,15 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
       text: what === null ? `Media ${unheard} unknown` : [what, unknownPart(unheard)].filter(Boolean).join(', '),
       tone: playing.length > 0 ? 'on' : 'na',
     })
+  }
+  return compact(items)
+}
+
+function compact(items: GlanceItem[]): GlanceItem[] {
+  let remaining = 180
+  for (const [index, item] of items.entries()) {
+    if (item.text.length > remaining) return items.slice(0, index)
+    remaining -= item.text.length + 3
   }
   return items
 }
