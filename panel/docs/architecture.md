@@ -91,6 +91,23 @@ telemetry payloads.
 Fixture mode uses synthetic data and simulated intents, with no live HA
 connection or external side effects.
 
+The connected runtime adds [Home camera media](../runtime/README.md#home-cameras)
+as a read-only path (OP1335). Stills and selected live video are separate
+LAN opt-ins and default to off. The browser opens camera demand from the
+detail and uses opaque policy keys. The gateway ties demand to the admitted
+Home session and epoch. It keeps the upstream camera URLs and credentials
+server-side. The live path is limited to one compatible H.264 fMP4 stream
+per process. Labels, status and available stills support degraded playback.
+
+Room facts (OP1337) add fixed labels and order only to existing room entries
+whose room, domain and exact entity match the gateway table and whose
+entity is bound once in the room.
+They use the same live states as their banks and add no subscriptions.
+Lunch (OP1338) projects bounded, published menus for the configured schools
+and available dates in the current seven-day New York window. The details
+allow local browsing by school and date while preserving source status and
+the publisher's choice of Home summary date.
+
 ## Panel protocol
 
 Use one authenticated WebSocket per display with typed JSON messages. The
@@ -216,6 +233,10 @@ The countdown comparison is the first publisher contract check (OP1012 note 1141
 OP1022 extends OP1017 with the chosen stack and integration contract. OP1013's
 R1–R14 remain provisional. The overall provisional R1 first-load limits are
 60 kB gzip for initial JS, 15 kB gzip for CSS and 150 kB total transfer.
+The build separately checks initial assets, each dynamic import's on-demand
+dependencies and total gzipped output (OP1336). The desktop R1 check uses
+actual cold Home requests and rejects on-demand fetches through a full
+60-second idle observation and subsequent HTTP settle.
 The component share remains open until allocated with OP1026. OP1027 owns
 fixture gates with Chromium 134, provisional 6× throttling, seeded breaches
 and reconnect faults. OP1015 part B measures the second display's empty-page
