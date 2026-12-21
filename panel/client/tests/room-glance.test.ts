@@ -135,14 +135,39 @@ test('the other room summaries follow their own bound values, including zero and
   }
 })
 
-test('dense rooms bound the header at whole facts and keep all rows in their banks', () => {
-  const model = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
-    'item_' + i, fact(i + 1, 'Area ' + i + ' occupancy', 'binary_sensor', 'on', { device_class: 'occupancy' }),
-  ]))
+test('all twelve named readings survive the fallback text budget and every bound row stays in its bank', () => {
+  const labels = ['Blue room', 'Pink room', 'Kids bath', 'Bath motion', 'Blue occupancy', 'Pink occupancy',
+    'Blue closet', 'Pink closet', 'Bath door', 'Landing motion', 'Blue presence', 'Pink presence']
+  const model = Object.fromEntries([
+    ...labels.map((label, i) => ['item_' + i, fact(i + 1, label, 'binary_sensor', 'on', { device_class: 'occupancy' })]),
+    ...Array.from({ length: 57 }, (_, i) => ['extra_' + i, {
+      label: 'Other reading ' + i, group: 'sensors', kind: 'sensor', state: '1', attributes: {},
+    }]),
+  ])
   const view = readView('rooms/kids-bedrooms', model)
   const parts = roomGlance(view.entries)
-  assert.ok(parts.length > 1 && parts.length < 12)
+  assert.deepEqual(parts.map(item => item.text), labels.map(label => label + ' Occupied'))
+  assert.ok(parts.map(item => item.text).join(' · ').length > 180)
+  assert.equal(view.byGroup.sensors.length, 69)
+  assert.equal(view.entries.length, 69)
+})
+
+test('maximum length named facts stay bounded individually without omitting later readings', () => {
+  const model = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
+    'item_' + i, fact(i + 1, 'W'.repeat(26), 'sensor', 'W'.repeat(100)),
+  ]))
+  const parts = roomGlance(readView('rooms/primary', model).entries)
+  assert.equal(parts.length, 12)
+  assert.ok(parts.every(item => item.text.length === 59 && item.text.endsWith('…')))
+})
+
+test('unnamed fallback summaries retain their 180 character limit and leave all readings in the bank', () => {
+  const model = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [
+    'item_' + i, { label: 'Room door ' + i, group: 'doors', kind: 'lock', state: 'unlocked', attributes: {} },
+  ]))
+  const view = readView('rooms/primary', model)
+  const parts = roomGlance(view.entries)
+  assert.ok(parts.length > 0 && parts.length < 12)
   assert.ok(parts.map(item => item.text).join(' · ').length <= 180)
-  assert.ok(parts.every((item, i) => item.text === `Area ${i} occupancy Occupied`))
-  assert.equal(view.byGroup.sensors.length, 12)
+  assert.equal(view.byGroup.doors.length, 12)
 })

@@ -43,6 +43,7 @@
   })
   // What this room's own entries report, in a few words. It is empty when they report none of it.
   const glance = $derived(shown ? roomGlance($view.entries) : [])
+  const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
 </script>
 
 <section class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} aria-label={$route.label}>
@@ -57,7 +58,7 @@
         <a class="chip" href={hrefFor('home')} data-testid="back"><Icon name="back" />Back to Home</a>
       {/if}
       <h1 class="grow ell">{$route.label}</h1>
-      {#if glance.length > 0}
+      {#if !named && glance.length > 0}
         <span class="glance muted" data-testid="room-status">
           {#each glance as item, index (item.id)}{index > 0 ? ' · ' : ''}<span data-glance={item.id} data-tone={item.tone}>{item.text}</span>{/each}
         </span>
@@ -66,6 +67,13 @@
         {$view.entries.length === 1 ? '1 item' : `${$view.entries.length} items`}
       </span>
     </div>
+    {#if named && glance.length > 0}
+      <div class="glance room-facts muted" data-testid="room-status" role="list" aria-label="Room readings" inert={!!$detail}>
+        {#each glance as item (item.id)}
+          <span role="listitem" data-glance={item.id} data-tone={item.tone}>{item.text}</span>
+        {/each}
+      </div>
+    {/if}
     <div class="bank-window" inert={!!$detail}>
       {#if yard && yard.length}
         <div class="yard">
