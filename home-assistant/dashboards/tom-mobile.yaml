@@ -2101,6 +2101,159 @@ views:
               show_background: false
               state_background: false
           bottom_layout: rows
+      - type: markdown
+        text_only: true
+        card_mod:
+          style: "ha-card {\n  background: none;\n  box-shadow: none;\n  border: none;\n}\n"
+        content: '#### Calla bulbs (tap for color)'
+      - type: grid
+        columns: 2
+        square: false
+        cards:
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_calla_01
+          name: Left 1
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_calla_01'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_calla_01
+          name: Right 1
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_calla_01'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_calla_02
+          name: Left 2
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_calla_02'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_calla_02
+          name: Right 2
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_calla_02'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_calla_03
+          name: Left 3
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_calla_03'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_calla_03
+          name: Right 3
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_calla_03'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_calla_04
+          name: Left 4
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_calla_04'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_calla_04
+          name: Right 4
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_calla_04'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
       - type: custom:bubble-card
         card_type: button
         button_type: slider
@@ -2140,6 +2293,123 @@ views:
               show_background: false
               state_background: false
           bottom_layout: rows
+      - type: markdown
+        text_only: true
+        card_mod:
+          style: "ha-card {\n  background: none;\n  box-shadow: none;\n  border: none;\n}\n"
+        content: '#### Lily bulbs (tap for color)'
+      - type: grid
+        columns: 2
+        square: false
+        cards:
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_lily_01
+          name: Left 1
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_lily_01'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_lily_01
+          name: Right 1
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_lily_01'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_lily_02
+          name: Left 2
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_lily_02'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_lily_02
+          name: Right 2
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_lily_02'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_left_hue_lily_03
+          name: Left 3
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_left_hue_lily_03'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
+        - type: custom:bubble-card
+          card_type: button
+          button_type: slider
+          entity: light.front_yard_right_hue_lily_03
+          name: Right 3
+          icon: mdi:palette
+          show_state: true
+          tap_action:
+            action: more-info
+          hold_action:
+            action: more-info
+          double_tap_action:
+            action: toggle
+          styles: "${(() => {\n  const st = hass.states['light.front_yard_right_hue_lily_03'];\n  const\
+            \ b = st?.attributes?.brightness;\n  const txt = st?.state === 'unavailable' ? 'Unavailable'\
+            \ : (st?.state !== 'on' ? 'Off' : (b == null ? 'On' : Math.round(b / 2.55) + '%'));\n  return\
+            \ '.bubble-state { font-size: 0 !important; }\\n'\n    + '.bubble-state::after { content:\
+            \ \"' + txt + '\"; font-size: 12px; }';\n})()}\n"
       - type: custom:bubble-card
         card_type: button
         button_type: slider
