@@ -11,7 +11,6 @@
   import { bannerText } from '../core/status.ts'
   import { healthReadings, type Entry } from '../core/view-model.ts'
   import NowPlaying from './NowPlaying.svelte'
-  import AccessDetail from './AccessDetail.svelte'
   import ClimateDetail from './ClimateDetail.svelte'
   import CountdownDetail from './CountdownDetail.svelte'
   import CalendarAgenda from './CalendarAgenda.svelte'
@@ -26,6 +25,9 @@
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
+    if (homeGroup === 'garage' || homeGroup === 'locks') {
+      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, () => {})
+    }
     if (homeGroup === 'cameras') {
       void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => {})
     }
@@ -64,6 +66,7 @@
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  let AccessDetail = $state.raw<typeof import('./AccessDetail.svelte').default>()
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
@@ -93,7 +96,7 @@
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} />
-  {:else if homeGroup === 'garage' || homeGroup === 'locks'}
+  {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} />
   {:else if homeGroup === 'cameras' && CameraDetail && cameras.length}
     <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
