@@ -17,6 +17,7 @@
     resetLayout,
     route,
     session,
+    slotOrder,
     themeOpen,
     toggleArrange,
     undoArrange,
@@ -92,7 +93,10 @@
     if ($themeOpen) shutTheme()
     else if ($detail) detail.set(null)
     else if ($arrange.on) toggleArrange()
-    else if ($route.kind === 'room') goHome()
+    else if ($route.kind === 'room') {
+      document.querySelector<globalThis.HTMLElement>('.rail [aria-current]')?.focus({ preventScroll: true })
+      goHome()
+    }
   }
 </script>
 
@@ -172,9 +176,25 @@
   </header>
 
   <main class:theming={$themeOpen}>
+    <!-- Keep the shape of the arranged Home without retaining a second view or its readings. -->
+    {#if $route.kind === 'room' && $live.available && !$live.stale && !$live.denied}
+      <div class="home" data-backdrop inert aria-hidden="true">
+        {#each $slotOrder as id, place (id)}
+          <div class="card place" data-place={place}>
+            <Icon name={id} />
+            <span>{EVERYDAY_LAYOUT.slots.find((slot) => slot.id === id)?.label}</span>
+          </div>
+        {/each}
+        {#each EVERYDAY_LAYOUT.fixed as slot (slot.id)}
+          <div class="card place" data-keep={slot.id}></div>
+        {/each}
+      </div>
+    {/if}
     {#if $route.kind === 'room' || $detail}
       <button type="button" class="scrim" tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
-      <button type="button" class="chip icon close" aria-label="Close" onclick={dismiss}>×</button>
+      {#if !$detail}
+        <button type="button" class="chip icon close" aria-label="Close" onclick={dismiss}>×</button>
+      {/if}
     {/if}
     {#key $route.id}
       <ModuleSlot slotId={$route.id} label={$route.label} load={ROUTE_MODULES[$route.kind]} />
