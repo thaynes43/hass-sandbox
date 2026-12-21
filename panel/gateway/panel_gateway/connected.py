@@ -28,6 +28,10 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
+The Home health binding of the health check publisher keeps its own reading; beside it
+the Home model may gain one flat entry per checker that publisher reports, from a fixed
+table of labels (kind ``dependency`` or ``checker``, state ok, warning, degraded,
+critical or null; OP1329, see checker_rows).
 Bound Front Yard lights carry their integer ``yard`` marker (1 through 19) even
 when no state is reported. The marker identifies their position on the yard map.
 There are no actions. Errors carry a fixed reason only, never configuration or
@@ -46,6 +50,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from panel_gateway.board_frame import valid_frame
+from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
+from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
+from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
+from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
+from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
@@ -236,6 +245,8 @@ class ConnectedFeature(FeatureSpec):
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
             return None  # Gate and selection are inputs, never display items.
         state = states.get(self.entity)
+        if self.entity == _CHECKER_PUBLISHER and state not in _CHECKER_STATES:
+            state = None  # Do not expose error messages in the aggregate either.
         if self.group == "scenes" and self.kind == "scene":
             # A scene reports its last activation, never an on/off state. Format
             # once per update so every display uses the household time zone.
@@ -329,6 +340,9 @@ class ConnectedFeature(FeatureSpec):
         result: dict[str, Any] = {
             "label": label, "group": self.group, "kind": self.kind, "state": state, "attributes": attrs,
         }
+        if self.entity == _CHECKER_PUBLISHER and _CHECKER_KEY in self.attributes:
+            # Let the client expire this aggregate without affecting independent sensors.
+            result["kind"] = "appdaemon"
         if self.yard_position is not None:
             result["yard"] = self.yard_position
         if states.get(self.entity) == "unknown" and (self.group in {"climate", "garage", "locks"} or self.kind == "media_player"):
@@ -564,6 +578,8 @@ def load_policy(data: object) -> Policy:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY})
+            if view_id == "home" and feature.group == _CHECKER_GROUP and feature.entity == _CHECKER_PUBLISHER:
+                feature = replace(feature, attributes=feature.attributes | {_CHECKER_KEY})  # OP1329
             if feature.key in features:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature
@@ -582,6 +598,37 @@ def load_policy(data: object) -> Policy:
     return Policy(features=features, views=views, profiles=profiles)
 
 
+def checker_prefix(policy: Policy) -> str | None:
+    """The health row key prefix, or ``None`` unless Home health binds the health publisher.
+
+    Only that binding authorises the rows (OP1329). The prefix keeps every row key apart
+    from every policy key, in any view.
+    """
+    home = policy.views.get("home")
+    for key in home.features if home is not None else ():
+        feature = policy.features[key]
+        if (
+            isinstance(feature, ConnectedFeature)
+            and feature.entity == _CHECKER_PUBLISHER
+            and feature.group == _CHECKER_GROUP
+            and _CHECKER_KEY in feature.attributes
+        ):
+            return row_prefix(policy.features)
+    return None
+
+
+def overlay_checker_rows(
+    model: dict[str, Any],
+    prefix: str | None,
+    states: Mapping[str, str],
+    attributes: Mapping[str, Mapping[str, object]],
+) -> None:
+    """Add the Home health rows to ``model`` from sanitized upstream data; never replace a key."""
+    report = attributes.get(_CHECKER_PUBLISHER, {}).get(_CHECKER_KEY)
+    for key, row in checker_rows(states.get(_CHECKER_PUBLISHER), report, prefix).items():
+        model.setdefault(key, row)
+
+
 def project_view(
     policy: Policy,
     view_id: str,
@@ -590,6 +637,7 @@ def project_view(
 ) -> dict[str, Any]:
     """The view's flat model from HA states and attributes, exactly as the gateway sends it.
 
+    Forecast and calendar detail need the live gateway and are not part of it.
     School guard inputs stay on the server. A missing, unavailable or unknown entity has
     ``state: None`` and no attributes. Only the feature's allowlisted attribute keys
     with bounded scalar values appear.
@@ -600,4 +648,7 @@ def project_view(
     for entity, allowed in policy.entity_attributes.items():
         data = attributes.get(entity, {})
         clean[entity] = {k: v for k in allowed if k in data and (v := upstream_value(k, data[k])) is not None}
-    return policy.project(view_id, states, clean)
+    model = policy.project(view_id, states, clean)
+    if view_id == "home":
+        overlay_checker_rows(model, checker_prefix(policy), states, clean)
+    return model

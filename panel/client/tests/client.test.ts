@@ -502,39 +502,34 @@ test('a card gives a text its spare rows, a roomy card two lines a reading, a fu
   const plain = (key: string) => entry({ key, group: 'climate', kind: 'climate', state: 'heat' })
 
   // One text takes every row. A long one moves to the smaller type and gains lines.
-  assert.deepEqual(planCard([note('a')], 7, false, 36), { lead: null, rows: [{ entry: note('a'), lines: 7, dense: false }], hidden: 0, tall: false })
+  assert.deepEqual(planCard([note('a')], 7, 36), { rows: [{ entry: note('a'), lines: 7, dense: false }], hidden: 0, tall: false })
   const long = note('a', 'x'.repeat(200))
-  assert.deepEqual(planCard([long], 2, false, 36).rows, [{ entry: long, lines: 2, dense: true }])
-  assert.deepEqual(planCard([long], 7, false, 22).rows, [{ entry: long, lines: 9, dense: true }])
+  assert.deepEqual(planCard([long], 2, 36).rows, [{ entry: long, lines: 2, dense: true }])
+  assert.deepEqual(planCard([long], 7, 22).rows, [{ entry: long, lines: 9, dense: true }])
   // Several share the rows, and none is dropped while there is a row each.
-  assert.deepEqual(planCard([note('a'), note('b')], 4, false, 22).rows.map((row) => row.lines), [2, 2])
-  assert.deepEqual(planCard([note('a'), note('b'), note('c')], 4, false, 22).rows.map((row) => row.lines), [1, 1, 1])
-  const crowded = planCard([note('a'), note('b'), note('c')], 2, false, 22)
+  assert.deepEqual(planCard([note('a'), note('b')], 4, 22).rows.map((row) => row.lines), [2, 2])
+  assert.deepEqual(planCard([note('a'), note('b'), note('c')], 4, 22).rows.map((row) => row.lines), [1, 1, 1])
+  const crowded = planCard([note('a'), note('b'), note('c')], 2, 22)
   assert.deepEqual([crowded.rows.length, crowded.hidden], [1, 2])
-  // In the large place a text is the lead, with more lines when nothing sits under it.
-  assert.equal(planCard([note('a')], 3, true, 46).lead?.lines, 6)
-  const led = planCard([note('a'), note('b'), note('c'), note('d')], 3, true, 46)
-  assert.deepEqual([led.lead?.lines, led.rows.length, led.hidden], [4, 1, 2])
+  // A rearranged generic card gets the same row budget as its slot.
+  assert.equal(planCard([note('a')], 3, 32).rows[0].lines, 3)
+  const packed = planCard([note('a'), note('b'), note('c'), note('d')], 3, 32)
+  assert.deepEqual([packed.rows.length, packed.hidden], [2, 2])
   // An unavailable text still has its row.
-  assert.equal(planCard([note('a', null)], 2, false, 36).rows.length, 1)
+  assert.equal(planCard([note('a', null)], 2, 36).rows.length, 1)
 
   // Readings: two lines each while rows allow, one line when they do not, and a count when they overflow.
-  assert.equal(planCard([plain('a'), plain('b')], 4, false, 22).tall, true)
-  assert.equal(planCard([plain('a'), plain('b'), plain('c')], 4, false, 22).tall, false)
-  const full = planCard([plain('a'), plain('b'), plain('c'), plain('d'), plain('e')], 4, false, 22)
+  assert.equal(planCard([plain('a'), plain('b')], 4, 22).tall, true)
+  assert.equal(planCard([plain('a'), plain('b'), plain('c')], 4, 22).tall, false)
+  const full = planCard([plain('a'), plain('b'), plain('c'), plain('d'), plain('e')], 4, 22)
   assert.deepEqual([full.rows.length, full.hidden, full.tall], [3, 2, false])
-  assert.deepEqual(planCard([], 4, false, 22), { lead: null, rows: [], hidden: 0, tall: false })
-  // A reading in the large place keeps its large value and the rows below it.
-  const hero = planCard([plain('a'), plain('b')], 3, true, 46)
-  assert.deepEqual([hero.lead?.entry.key, hero.rows.length, hero.tall], ['a', 1, true])
+  assert.deepEqual(planCard([], 4, 22), { rows: [], hidden: 0, tall: false })
+  assert.equal(planCard([plain('a'), plain('b')], 3, 32).tall, false)
 })
 
 // Home card order for climate, locks and timers (OP1133). Kinds, groups, states and keys below are made up.
 
-const shown = (plan: ReturnType<typeof planCard>): string[] => [
-  ...(plan.lead ? [plan.lead.entry.key] : []),
-  ...plan.rows.map((row) => row.entry.key),
-]
+const shown = (plan: ReturnType<typeof planCard>): string[] => plan.rows.map((row) => row.entry.key)
 const item = (key: string, group: string, kind: string, state: string | null = 'on', attributes: Entry['attributes'] = {}): Entry =>
   entry({ key, label: `Made-up ${key}`, group, kind, state, attributes })
 // Rows under the heading where each of the three cards sits by default, and in the smallest place a card can be moved to.
@@ -548,34 +543,33 @@ test('a climate card shows both thermostats before the helper sensors, in any pl
   assert.equal(group.length, 16)
 
   // Default place: both current and target pairs, and a count of the rest.
-  const plan = planCard(group, PLACE.climate, false, 22)
+  const plan = planCard(group, PLACE.climate, 22)
   assert.deepEqual([shown(plan), plan.hidden], [['a01', 'a12'], 14])
   assert.deepEqual(plan.rows.map((row) => describe(row.entry, NOW).glance), ['68° → 70°', '74° → 72°'])
   // A compact place uses both rows for thermostats. The header still carries the total.
-  const compact = planCard(group, PLACE.compact, false, 22)
+  const compact = planCard(group, PLACE.compact, 22)
   assert.deepEqual([shown(compact), compact.hidden], [['a01', 'a12'], 14])
-  const oneZone = planCard(group.filter((each) => each.key !== 'a12'), PLACE.compact, false, 22)
+  const oneZone = planCard(group.filter((each) => each.key !== 'a12'), PLACE.compact, 22)
   assert.deepEqual([shown(oneZone), oneZone.hidden], [['a01'], 14])
-  // The large place leads with a thermostat and keeps the other under it.
-  const hero = planCard(group, 3, true, 46)
-  assert.deepEqual([hero.lead?.entry.key, shown(hero), hero.hidden], ['a01', ['a01', 'a12', 'a02'], 13])
+  const three = planCard(group, 3, 32)
+  assert.deepEqual([shown(three), three.hidden], [['a01', 'a12'], 14])
   // With room for everything the helpers follow in the order they came.
-  assert.deepEqual(shown(planCard(group, 40, false, 22)), ['a01', 'a12', ...group.filter((each) => each.kind !== 'climate').map((each) => each.key)])
+  assert.deepEqual(shown(planCard(group, 40, 22)), ['a01', 'a12', ...group.filter((each) => each.kind !== 'climate').map((each) => each.key)])
   for (const rows of [1, 2, 3, 4, 6, 40]) {
-    const each = planCard(group, rows, false, 22)
+    const each = planCard(group, rows, 22)
     assert.equal(each.rows.length + each.hidden, 16)
   }
 
   // An unavailable or unknown thermostat keeps its place and says so. It is never dropped or read as off.
   const down = group.map((each) => (each.key === 'a12' ? { ...each, state: 'unavailable', attributes: {} } : each))
-  const held = planCard(down, PLACE.climate, false, 22)
+  const held = planCard(down, PLACE.climate, 22)
   assert.deepEqual(shown(held), ['a01', 'a12'])
   assert.deepEqual(describe(held.rows[1].entry, NOW), { title: 'Made-up a12', value: 'Unavailable', detail: '', tone: 'na' })
   const blank = group.map((each) => (each.key === 'a01' ? { ...each, state: null } : each))
-  assert.deepEqual(shown(planCard(blank, PLACE.climate, false, 22)), ['a01', 'a12'])
+  assert.deepEqual(shown(planCard(blank, PLACE.climate, 22)), ['a01', 'a12'])
   // A thermostat with no target sent is still first, and shows no pair that was not supplied.
   const bare = [helper(2), item('a03', 'climate', 'climate', 'heat', { current_temperature: 66 })]
-  const lone = planCard(bare, PLACE.climate, false, 22)
+  const lone = planCard(bare, PLACE.climate, 22)
   assert.deepEqual(shown(lone), ['a03', 'a02'])
   assert.equal(describe(lone.rows[0].entry, NOW).glance, undefined)
 })
@@ -590,11 +584,11 @@ test('a locks card puts verified exceptions first and keeps a conflicting summar
     item('b06', 'locks', 'binary_sensor', 'on', { device_class: 'lock' }),
     item('b07', 'locks', 'lock', 'unavailable'),
   ]
-  const plan = planCard(group, PLACE.locks, false, 22)
+  const plan = planCard(group, PLACE.locks, 22)
   assert.deepEqual([shown(plan), plan.hidden, plan.hiddenAttention], [['b05', 'b06', 'b07'], 4, undefined])
-  const compact = planCard(group, PLACE.compact, false, 22)
+  const compact = planCard(group, PLACE.compact, 22)
   assert.deepEqual([shown(compact), compact.hidden, compact.hiddenAttention], [['b05'], 6, 2])
-  const all = planCard(group, 40, false, 22)
+  const all = planCard(group, 40, 22)
   assert.deepEqual(all.rows.map((row) => describe(row.entry, NOW).value), ['Unlocked', 'Unlocked', 'Unavailable', 'Closed', 'Locked', 'Made up choice'])
   assert.deepEqual(all.rows.map((row) => row.entry), [group[4], group[5], group[6], group[0], group[2], group[1]])
   assert.equal(all.hidden, 1)
@@ -602,15 +596,15 @@ test('a locks card puts verified exceptions first and keeps a conflicting summar
   // An unreadable summary has no effect on the order or count.
   for (const state of [null, 'unavailable', 'unknown', '', '   ', '__', ' _ _ ']) {
     const empty = group.map((each) => (each.key === 'b04' ? { ...each, state } : each))
-    assert.deepEqual(shown(planCard(empty, PLACE.locks, false, 22)), ['b05', 'b06', 'b07'], String(state))
-    assert.deepEqual(shown(planCard(empty, 40, false, 22)), shown(all), String(state))
+    assert.deepEqual(shown(planCard(empty, PLACE.locks, 22)), ['b05', 'b06', 'b07'], String(state))
+    assert.deepEqual(shown(planCard(empty, 40, 22)), shown(all), String(state))
   }
   const none = group.filter((each) => each.kind !== 'input_text')
-  const plain = planCard(none, PLACE.locks, false, 22)
+  const plain = planCard(none, PLACE.locks, 22)
   assert.deepEqual([shown(plain), plain.hidden], [['b05', 'b06', 'b07'], 3])
   const recovered = group.map((each) => each.kind === 'lock' ? { ...each, state: 'locked' }
     : each.key === 'b06' ? { ...each, state: 'off' } : each)
-  const quiet = planCard(recovered, 40, false, 22)
+  const quiet = planCard(recovered, 40, 22)
   assert.deepEqual([shown(quiet), quiet.hidden], [['b01', 'b03', 'b05', 'b06', 'b07', 'b02', 'b04'], 0])
 })
 
@@ -626,11 +620,11 @@ test('a timers card shows on indicators, then running and paused timers, then th
     item('c08', 'timers', 'timer', 'active', { finishes_at: '2031-01-06T12:05:00', duration: '0:10:00' }),
     item('c09', 'timers', 'timer', 'paused', { remaining: '0:03:00' }),
   ]
-  const plan = planCard(group, PLACE.timers, false, 36)
+  const plan = planCard(group, PLACE.timers, 36)
   assert.deepEqual([shown(plan), plan.hidden], [['c04', 'c08', 'c09', 'c01', 'c02'], 4])
-  const compact = planCard(group, PLACE.compact, false, 36)
+  const compact = planCard(group, PLACE.compact, 36)
   assert.deepEqual([shown(compact), compact.hidden], [['c04'], 8])
-  assert.deepEqual(shown(planCard(group, 40, false, 36)), ['c04', 'c08', 'c09', 'c01', 'c02', 'c03', 'c05', 'c06', 'c07'])
+  assert.deepEqual(shown(planCard(group, 40, 36)), ['c04', 'c08', 'c09', 'c01', 'c02', 'c03', 'c05', 'c06', 'c07'])
   // An indicator is shown under its own label and state. Nothing ties it to a timer or names it.
   assert.deepEqual(describe(plan.rows[0].entry, NOW), { title: 'Made-up c04', value: 'On', detail: '', tone: 'on' })
   // An indicator that is off or unavailable is a helper like any other and reads as sent.
@@ -638,10 +632,10 @@ test('a timers card shows on indicators, then running and paused timers, then th
 
   // An unavailable or unknown timer is still a timer: after the running ones, before the helpers.
   const down = group.map((each) => (each.key === 'c08' ? { ...each, state: 'unavailable', attributes: {} } : each.key === 'c09' ? { ...each, state: null } : each))
-  assert.deepEqual(shown(planCard(down, 40, false, 36)), ['c04', 'c01', 'c08', 'c09', 'c02', 'c03', 'c05', 'c06', 'c07'])
+  assert.deepEqual(shown(planCard(down, 40, 36)), ['c04', 'c01', 'c08', 'c09', 'c02', 'c03', 'c05', 'c06', 'c07'])
   // Nothing on and nothing running: the timers lead in the order they came.
   const quiet = group.map((each) => (each.kind === 'timer' ? { ...each, state: 'idle' } : each.key === 'c04' ? { ...each, state: 'off' } : each))
-  assert.deepEqual(shown(planCard(quiet, PLACE.timers, false, 36)), ['c01', 'c08', 'c09', 'c02', 'c03'])
+  assert.deepEqual(shown(planCard(quiet, PLACE.timers, 36)), ['c01', 'c08', 'c09', 'c02', 'c03'])
 })
 
 test('card order keeps ties as they came, leaves other groups alone and never changes its input', () => {
@@ -653,15 +647,15 @@ test('card order keeps ties as they came, leaves other groups alone and never ch
     item('d04', 'timers', 'input_boolean', 'on'),
     item('d05', 'timers', 'timer', 'active', { finishes_at: '2031-01-06T12:01:00' }),
   ]
-  assert.deepEqual(shown(planCard(ties, 40, false, 36)), ['d02', 'd04', 'd01', 'd03', 'd05'])
+  assert.deepEqual(shown(planCard(ties, 40, 36)), ['d02', 'd04', 'd01', 'd03', 'd05'])
   // The order does not come from the key, the label or the position: reversed input gives reversed ties.
-  assert.deepEqual(shown(planCard(ties.toReversed(), 40, false, 36)), ['d04', 'd02', 'd05', 'd03', 'd01'])
+  assert.deepEqual(shown(planCard(ties.toReversed(), 40, 36)), ['d04', 'd02', 'd05', 'd03', 'd01'])
   const renamed = ties.map((each, index) => ({ ...each, key: `z${9 - index}`, label: `Made-up ${index}` }))
-  assert.deepEqual(shown(planCard(renamed, 40, false, 36)), ['z8', 'z6', 'z9', 'z7', 'z5'])
+  assert.deepEqual(shown(planCard(renamed, 40, 36)), ['z8', 'z6', 'z9', 'z7', 'z5'])
 
   // A kind the card has no rule for is kept, after the primary rows, in place among the helpers.
   const odd = [item('e01', 'climate', 'made_up_kind', 'made_up'), item('e02', 'climate', 'sensor', '5'), item('e03', 'climate', 'climate', 'off')]
-  assert.deepEqual(shown(planCard(odd, 40, false, 22)), ['e03', 'e01', 'e02'])
+  assert.deepEqual(shown(planCard(odd, 40, 22)), ['e03', 'e01', 'e02'])
   // A rule belongs to its own group: the same kinds elsewhere stay in the order they came.
   for (const name of HOME_GROUP_IDS.filter((id) => !['climate', 'garage', 'locks', 'timers'].includes(id))) {
     const mixed = [
@@ -672,16 +666,16 @@ test('card order keeps ties as they came, leaves other groups alone and never ch
       item('f05', name, 'input_text', 'Made-up text'),
       item('f06', name, 'climate', 'heat'),
     ]
-    assert.deepEqual(shown(planCard(mixed, 40, false, 22)), ['f01', 'f02', 'f03', 'f04', 'f05', 'f06'], name)
+    assert.deepEqual(shown(planCard(mixed, 40, 22)), ['f01', 'f02', 'f03', 'f04', 'f05', 'f06'], name)
   }
   // A lock in the climate group, or a thermostat among the timers, is a helper there.
-  assert.deepEqual(shown(planCard([item('g01', 'climate', 'lock', 'locked'), item('g02', 'climate', 'climate', 'heat')], 40, false, 22)), ['g02', 'g01'])
-  assert.deepEqual(shown(planCard([item('g01', 'timers', 'climate', 'heat'), item('g02', 'timers', 'timer', 'idle')], 40, false, 22)), ['g02', 'g01'])
+  assert.deepEqual(shown(planCard([item('g01', 'climate', 'lock', 'locked'), item('g02', 'climate', 'climate', 'heat')], 40, 22)), ['g02', 'g01'])
+  assert.deepEqual(shown(planCard([item('g01', 'timers', 'climate', 'heat'), item('g02', 'timers', 'timer', 'idle')], 40, 22)), ['g02', 'g01'])
 
   // The entries handed in are read, never sorted or changed: frozen input plans without error.
   const frozen = Object.freeze(ties.map((each) => Object.freeze({ ...each, attributes: Object.freeze({ ...each.attributes }) })))
   const before = JSON.stringify(frozen)
-  const planned = planCard(frozen, 3, false, 36)
+  const planned = planCard(frozen, 3, 36)
   assert.equal(JSON.stringify(frozen), before)
   assert.deepEqual(frozen.map((each) => each.key), ['d01', 'd02', 'd03', 'd04', 'd05'])
   // The rows are the same entry objects, not copies.
@@ -698,7 +692,7 @@ test('a held Home model plans the same card, and the detail sheet keeps every en
   }
   const cache: EntryCache = new WeakMap()
   const view = readView('home', model, cache)
-  const plan = planCard(view.byGroup.climate, PLACE.climate, false, 22)
+  const plan = planCard(view.byGroup.climate, PLACE.climate, 22)
   assert.deepEqual([shown(plan), plan.hidden], [['k03_made_up', 'k05_made_up'], 3])
   assert.equal(describe(plan.rows[1].entry, NOW).value, 'Unknown')
   // The group behind the card is untouched: five entries, key order, none skipped.
@@ -706,7 +700,7 @@ test('a held Home model plans the same card, and the detail sheet keeps every en
   assert.deepEqual([view.entries.length, view.skipped], [5, 0])
   // While the link is down the session holds the same model. Reading it again gives the same card.
   const again = readView('home', model, cache)
-  assert.deepEqual(planCard(again.byGroup.climate, PLACE.climate, false, 22), plan)
+  assert.deepEqual(planCard(again.byGroup.climate, PLACE.climate, 22), plan)
   // A room's climate bank is not a Home card and keeps key order.
   const room = readView('rooms/shed', model, new WeakMap())
   assert.deepEqual(room.byGroup.climate.map((each) => each.key), Object.keys(model))

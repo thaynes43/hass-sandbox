@@ -189,12 +189,10 @@ export function noticeTurn(sheet: NoticeSheet, hold: NoticeHold | null, delta: n
 
 /**
  * How the Home card sets one text in `room` 30 px rows, one of them given up
- * when a `marked` line sits under it. The large place sets it large in the
- * height six of its lines take. Elsewhere a text too long for its lines at
+ * when a `marked` line sits under it. A notice too long for its lines at
  * `perLine` letters each drops to the 22 px type and gains the lines that buys.
  */
-export function glanceFit(text: string, room: number, hero: boolean, perLine: number, marked: boolean): { lines: number; dense: boolean } {
-  if (hero) return { lines: marked ? 5 : 6, dense: false }
+export function glanceFit(text: string, room: number, perLine: number, marked: boolean): { lines: number; dense: boolean } {
   const lines = Math.max(1, Math.floor(room) - (marked ? 1 : 0))
   const dense = text.length > lines * perLine
   return { lines: dense ? Math.floor((lines * 30) / 22) : lines, dense }

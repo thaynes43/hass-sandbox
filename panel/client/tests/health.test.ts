@@ -74,14 +74,13 @@ test('Home keeps the stale warning in the compact Health card and detail keeps t
   const now = at + 4 * 60_000
   const view = readView('home', model)
   const group = view.byGroup.health
-  const compact = planCard(group, 2, false, 22)
+  const compact = planCard(group, 2, 22)
   assert.deepEqual([compact.tall, compact.rows.length, compact.hidden], [false, 1, 3])
   const reading = describe(compact.rows[0].entry, now)
   assert.equal(reading.glance ?? reading.value, 'Stale · 4m')
-  const hero = planCard(group, 3, true, 46)
-  assert.ok(hero.lead)
-  assert.equal(describe(hero.lead.entry, now).value, 'Stale · 4m')
-  const roomy = planCard(group, 8, false, 22)
+  const middle = planCard(group, 3, 32)
+  assert.equal(describe(middle.rows[0].entry, now).value, 'Stale · 4m')
+  const roomy = planCard(group, 8, 22)
   assert.equal(roomy.tall, true)
   assert.deepEqual(roomy.rows.map(({ entry }) => entry.key), ['c_sample', 'a_sample', 'b_sample', 'd_sample'])
   assert.deepEqual(group.map(({ key }) => key), Object.keys(model))
@@ -103,7 +102,7 @@ test('only a sole typed Health datetime is treated as a heartbeat, including aft
   const initial = readView('home', ambiguous, cache)
   const unchanged = ['27', timestamp, 'Unavailable', timestamp]
   assert.deepEqual(initial.entries.map((entry) => describe(entry, now).value), unchanged)
-  assert.deepEqual(planCard(initial.byGroup.health, 2, false, 22).rows.map(({ entry }) => entry.key), ['a_sample'])
+  assert.deepEqual(planCard(initial.byGroup.health, 2, 22).rows.map(({ entry }) => entry.key), ['a_sample'])
   const sole = readView('home', { b_sample: first, d_sample: ambiguous.d_sample }, cache)
   assert.deepEqual(sole.entries.map((entry) => describe(entry, now).value), ['Stale · 4m', timestamp])
   const ambiguousAgain = readView('home', ambiguous, cache)

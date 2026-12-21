@@ -7,7 +7,8 @@
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
   import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { describe } from '../core/view-model.ts'
+  import { describe, healthReadings } from '../core/view-model.ts'
+  import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
@@ -15,7 +16,7 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, slotOrder, view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -28,7 +29,12 @@
   const place = $derived($slotOrder.indexOf(group))
   const source = $derived($view.byGroup[group] ?? [])
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
-  const entries = $derived(onlyCountdown ? $view.byGroup.countdown : source)
+  const live = session.state
+  const checkKinds = ['dependency', 'checker']
+  const health = $derived(group === 'health' ? healthReadings(source, $now, !!bannerText($live)) : null)
+  const checks = $derived(health && health.length > 2 && health.every((row) =>
+    row.healthHeartbeat || row.kind === 'appdaemon' || checkKinds.includes(row.kind)))
+  const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
@@ -40,7 +46,7 @@
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // The first two places have the same width. Only Weather needs a special lead.
   const counts = $derived(group === 'locks' || group === 'garage' ? accessView(entries, $now).counts : [])
-  const plan = $derived(planCard(entries, room, false, perLine))
+  const plan = $derived(planCard(entries, room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
@@ -69,7 +75,7 @@
   let pinned: NoticeHold | null = $state(null)
   const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
   const paused = $derived(notice?.entry.notificationPaused === true)
-  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, false, perLine, paused || !notice.live) : null)
+  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
   const mark = $derived(movies?.label ?? noticeMark(notice))
 
@@ -187,6 +193,9 @@
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
       <span class="tag">Picked</span>
+    {:else if checks}
+      {@const beat = plan.rows[0]?.entry}
+      <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
     {:else if group === 'climate' && plan.hidden && plan.rows.length === room}
@@ -197,6 +206,19 @@
   </span>
   {#if timers}
     <TimerGlance card={timers} now={$now} />
+  {:else if checks}
+    <span class="checkers" data-testid="health-glance">
+      {#each checkKinds as kind (kind)}
+        <span class={kind}>
+          {#each entries.filter((entry) => entry.kind === kind) as entry (entry.key)}
+            {@const state = entry.state ?? 'unknown'}
+            <span data-testid="entry-{entry.key}" data-state={state}>
+              <span role="img" aria-label={state}></span>{entry.label}
+            </span>
+          {/each}
+        </span>
+      {/each}
+    </span>
   {:else if group === 'cameras' && entries.length}
     <span class="counts">{describe(entries.find((entry) => !entry.state) ?? entries[0], $now).value}</span>
   {:else if counts.length}
@@ -217,7 +239,7 @@
   {:else if board}
     <BoardFrame frame={board} />
   {:else if weather}
-    <WeatherGlance {entries} now={$now} plan={weather} />
+    <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
     <span class="cal-scroll" bind:this={scroller} onscroll={measure} data-testid="calendar-scroll" data-overflow={overflow || undefined}>
       {#each agenda.rows as row (row.entry.key)}

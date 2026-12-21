@@ -171,10 +171,9 @@ test('the named frame is first on the photos card and stays inside every place',
   for (const size of [1, 2, 3, 6]) {
     const entries = [...group.filter((each) => each !== source).slice(0, size - 1), source]
     LINES.forEach((room, place) => {
-      const hero = place === 0
-      const plan = planCard(entries, room, hero, hero ? 46 : place < 8 ? 22 : 36)
+      const plan = planCard(entries, room, 32)
       const where = `place ${place}, ${size} entries`
-      const top = plan.lead ?? plan.rows[0]
+      const top = plan.rows[0]
       assert.equal(top.entry, source, where)
       assert.deepEqual([top.lines, top.dense], [1, false], where)
       // The row carries the name and the state together.
@@ -184,14 +183,14 @@ test('the named frame is first on the photos card and stays inside every place',
       const used = plan.rows.length * (plan.tall ? 2 : 1) + (plan.hidden > 0 ? 1 : 0)
       assert.ok(used <= room, where)
       assert.ok(plan.rows.every((row) => row.lines === 1 && !row.dense), where)
-      assert.equal((plan.lead ? 1 : 0) + plan.rows.length + plan.hidden, size, where)
+      assert.equal(plan.rows.length + plan.hidden, size, where)
     })
   }
   // In a two-row place with more than two entries the named frame holds the one row left.
-  const compact = planCard(group, 2, false, 22)
+  const compact = planCard(group, 2, 22)
   assert.deepEqual([compact.rows.map((row) => row.entry.key), compact.hidden, compact.tall], [['p05'], 5, false])
   // With the place to itself the name has a line and the state the line under it.
-  const alone = planCard([source], 2, false, 22)
+  const alone = planCard([source], 2, 22)
   assert.deepEqual([alone.rows.length, alone.hidden, alone.tall], [1, 0, true])
 })
 

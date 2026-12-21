@@ -259,7 +259,6 @@ const allQuiet = (): Entry[] => [...pair(1, 'idle', 'off'), ...pair(2, 'idle', '
 test('the countdown plan lists the countdown entries and leaves the plain card order alone', () => {
   const countdown = [countdownEntry('c1', '12 days to go'), countdownEntry('c2', '3 weeks to go', 'Sample second')]
   const plan = countdownFallback(countdown)
-  assert.equal(plan.lead, null)
   assert.deepEqual(plan.rows.map(({ entry }) => entry.key), ['c1', 'c2'])
   assert.equal(plan.hidden, 0)
   assert.ok(plan.rows.every(({ lines }) => lines >= 1))

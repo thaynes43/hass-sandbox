@@ -143,7 +143,7 @@ export function hasTimerSlots(entries: readonly Entry[]): boolean {
 
 /** How the countdown's entries fill the Timers card while every timer is quiet. */
 export function countdownFallback(countdown: readonly Entry[]): CardPlan {
-  return planCard(countdown, FALLBACK_ROOM, false, FALLBACK_PER_LINE)
+  return planCard(countdown, FALLBACK_ROOM, FALLBACK_PER_LINE)
 }
 
 /** The publisher reports idle when it has no visible countdown. Status words do not replace timers. */

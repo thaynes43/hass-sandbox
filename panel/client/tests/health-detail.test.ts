@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
 import { HEALTH_RANKS, healthBoard, type HealthBoard, type HealthRank } from '../src/core/health-detail.ts'
-import { attributeRows, describe, readView, type Entry } from '../src/core/view-model.ts'
+import { attributeRows, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -214,4 +214,30 @@ test('an unrecognized device class cannot borrow a label or an OK state', () => 
   const entries = health({ odd: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'constructor' } } })
   assert.equal(describe(entries[0], at).value, 'On')
   assert.equal(ranks(healthBoard(entries, at)).odd, 'reported')
+})
+
+test('a lost source or missing, invalid or expired heartbeat clears the entire checker board', () => {
+  const rows = health({
+    summary: { kind: 'appdaemon', state: 'ok' },
+    other: { kind: 'sensor', state: 'warning' },
+    a: { kind: 'dependency', state: 'ok' },
+    b: { kind: 'checker', state: 'degraded' },
+    c: { kind: 'checker', state: null },
+    beat: { kind: 'input_datetime', state: stamp },
+  })
+  const fresh = healthReadings(rows, at + 180_000, false)
+  assert.equal(fresh, rows)
+  assert.deepEqual(ranks(healthBoard(fresh, at)), { summary: 'ok', other: 'fault', a: 'ok', b: 'fault', c: 'missing', beat: 'ok' })
+  for (const lost of [
+    healthReadings(rows, at, true),
+    healthReadings(rows, at + 180_001, false),
+    healthReadings(rows.filter((row) => !row.healthHeartbeat), at, false),
+    healthReadings(rows.map((row) => row.healthHeartbeat ? { ...row, state: 'bad' } : row), at, false),
+  ]) {
+    assert.deepEqual(lost.filter((row) => !row.healthHeartbeat).map((row) => row.state), [null, null, null, 'warning', null])
+  }
+  assert.equal(healthBoard(healthReadings(rows, at + 180_001, false), at + 180_001).worst, 'overdue')
+  assert.equal(healthReadings(rows, at, false).find((row) => row.key === 'a')?.state, 'ok')
+  const legacy = health({ old: { state: 'warning' } })
+  assert.equal(healthReadings(legacy, at, false), legacy)
 })

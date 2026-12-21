@@ -169,7 +169,7 @@ test('the smallest Home place fits current conditions and one day', () => {
     const plan = planGlance(entries, place, NOON)
     assert.equal(plan.primary?.key, 'w')
     assert.equal(plan.hero, false)
-    assert.deepEqual(plan.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10']])
+    assert.deepEqual(plan.cells.map(({ id }) => id), ['day:2031-03-10'])
   }
   assert.equal(planGlance(entries, 4, NOON).roomy, false)
   assert.equal(planGlance(entries, 9, NOON).roomy, true)
@@ -180,27 +180,22 @@ test('roomier places list more days, and the lead place five days', () => {
   const entries = [sensor, entry('w', { forecast: WEEK.map((date) => day(date)) })]
   const four = planGlance(entries, 1, NOON)
   assert.equal(four.primary?.key, 'w')
-  assert.deepEqual(four.columns.map((column) => column.map(({ id }) => id)), [
-    ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'],
-  ])
+  assert.deepEqual(four.cells.map(({ id }) => id), ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12'])
   assert.equal(four.hidden, 1)
 
   const hero = planGlance(entries, 0, NOON)
   assert.equal(hero.hero, true)
-  assert.deepEqual(hero.columns.map((column) => column.map(({ id }) => id)), [
-    ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12', 'day:2031-03-13', 'day:2031-03-14'],
-  ])
+  assert.deepEqual(hero.cells.map(({ id }) => id), ['day:2031-03-10', 'day:2031-03-11', 'day:2031-03-12', 'day:2031-03-13', 'day:2031-03-14'])
 
   // A short forecast leaves its spare rows to the group's other readings.
   const short = planGlance([sensor, entry('w', { forecast: [day('2031-03-10')] })], 1, NOON)
-  assert.deepEqual(short.columns.map((column) => column.map(({ id }) => id)), [['day:2031-03-10', 'entry:s']])
+  assert.deepEqual(short.cells.map(({ id }) => id), ['day:2031-03-10', 'entry:s'])
   assert.equal(short.hidden, 0)
   for (let place = -1; place < 15; place += 1) {
     const plan = planGlance(entries, place, NOON)
     const room = PLACE_ROWS[place] ?? 3
-    assert.ok(plan.columns.every((column) => column.length <= room), `place ${place}`)
-    assert.ok(plan.columns.length <= 2 && (plan.hero || plan.columns.length <= 1), `place ${place}`)
-    if (!plan.hero) assert.ok(plan.columns.flat().length <= room - 1, `place ${place}`)
+    assert.ok(plan.cells.length <= room, `place ${place}`)
+    if (!plan.hero) assert.ok(plan.cells.length <= room - 1, `place ${place}`)
   }
 })
 
@@ -213,7 +208,7 @@ test('the bars compare only complete, increasing ranges on visible days', () => 
     day(WEEK[4], { low: 35, high: 30 }),
     day(WEEK[5], { low: -40, high: 60 }),
   ] })]
-  const bars = (place: number) => planGlance(entries, place, NOON).columns[0].map((cell) => cell.day && cell.percentages)
+  const bars = (place: number) => planGlance(entries, place, NOON).cells.map((cell) => cell.day && cell.percentages)
   assert.deepEqual(bars(0), [[0, 75], [25, 100], undefined, undefined, undefined])
   assert.deepEqual(bars(4), [undefined])
 })
@@ -221,9 +216,9 @@ test('the bars compare only complete, increasing ranges on visible days', () => 
 test('a group with no forecast still lists what it has', () => {
   const plain = planGlance([entry('w'), entry('s', { kind: 'sensor', state: '12', attributes: {} })], 4, NOON)
   assert.equal(plain.primary?.key, 'w')
-  assert.deepEqual(plain.columns.map((column) => column.map(({ id }) => id)), [['entry:s']])
+  assert.deepEqual(plain.cells.map(({ id }) => id), ['entry:s'])
   const none = planGlance([], 1, NOON)
-  assert.deepEqual([none.primary, none.columns, none.hidden], [null, [], 0])
+  assert.deepEqual([none.primary, none.cells, none.hidden], [null, [], 0])
   assert.deepEqual(forecastSections([entry('w'), entry('s', { kind: 'sensor' })], NOON), [])
   const sections = forecastSections(
     [entry('a', { forecast: [day('2031-03-10')] }), entry('b', { label: 'Test second', forecast: [day('2031-03-11')] })],
@@ -250,7 +245,7 @@ test('the glance is spans inside the card button and the detail keeps its hooks'
   assert.match(glance, /data-testid="entry-\{reading\.key\}"/)
   assert.match(glance, /data-testid="entry-\{cell\.entry\.key\}"/)
   assert.doesNotMatch(glance, /onclick|href|tabindex|role=/)
-  assert.match(glance, /entries, now, plan/)
+  assert.match(glance, /now, plan/)
   assert.ok(source('src/views/GroupCard.svelte').includes('planGlance(entries, place, $now)'))
 
   const detail = source('src/views/WeatherDetail.svelte')

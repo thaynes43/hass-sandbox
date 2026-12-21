@@ -20,7 +20,11 @@ from panel_gateway import protocol as p
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
-from panel_gateway.connected import ConnectedFeature
+from panel_gateway.connected import (
+    ConnectedFeature,
+    checker_prefix,
+    overlay_checker_rows,
+)
 from panel_gateway.policy import (
     ActionSpec,
     FeatureSpec,
@@ -88,6 +92,8 @@ class Gateway:
             and "temperature" in feature.attributes
         )
         self._forecast_entities = frozenset(feature.entity for feature in self._forecast_features)
+        # OP1329: set only when Home health binds the health check publisher.
+        self._checker_prefix = checker_prefix(policy)
         self.upstream = Upstream(
             transport=transport,
             url=config.ha_url,
@@ -148,6 +154,9 @@ class Gateway:
                 rows = self.upstream.forecasts.get(feature.entity)
                 if rows and item is not None and item["state"]:
                     item["forecast"] = rows
+            if self._checker_prefix is not None:
+                # Before the calendar overlay, which treats every model key as taken.
+                overlay_checker_rows(model, self._checker_prefix, self.upstream.states, self.upstream.attributes)
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
         return model

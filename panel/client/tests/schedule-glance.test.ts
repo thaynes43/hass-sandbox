@@ -125,7 +125,7 @@ test('a malformed glance is dropped whole and the summary, the week and the deta
   // The fallback is the reading the card had before: the summary as a wrapped note, and the same week behind it.
   const [entry] = plain
   assert.deepEqual([describe(entry, NOW).value, describe(entry, NOW).note], [SUMMARY, true])
-  assert.equal(planCard(plain, 2, false, 36).rows[0].entry, entry)
+  assert.equal(planCard(plain, 2, 36).rows[0].entry, entry)
   assert.equal(schoolBoard(entry.schoolDays, NOW)?.days[0].rows[0].text, 'Science, Art, Math')
 })
 

@@ -453,7 +453,7 @@ main:has(.room > .detail) > .close { translate: calc(-6vw - 1px) 49px; }
   min-height: 0;
 }
 .reading .art { flex: 1 0 6vh; height: 0; }
-.reading .art + .grow { flex: none; }
+.reading .art + .grow { flex: none; min-height: 2lh; }
 
 @media (max-height: 790px) {
   .home .place[data-place='6'] { grid-area: 11 / 3 / span 8 / span 2; }
