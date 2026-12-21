@@ -365,8 +365,15 @@ test('the component is read-only and marks its root, summary and every item', ()
   assert.match(source, /<h2>\{tile\.entry\.label\}<\/h2>/)
   assert.match(source, /\{#if tile\.note\}<p class="muted">Reported note<\/p>/)
   assert.match(source, /entries: readonly Entry\[\]; now: number; group: 'garage' \| 'locks'/)
-  // No control, link, picture, handler, inline style or scoped stylesheet.
-  assert.doesNotMatch(source, /<(?:button|a|input|select|textarea|form|img|video|iframe|canvas|style)\b|\son[a-z]+=|\bstyle[=:]|callService|runtime\.ts/i)
+  // A small scoped visual treatment can use only local, theme-aware styles.
+  const styles = [...source.matchAll(/<style>([\s\S]*?)<\/style>/g)]
+  assert.ok(styles.length <= 1)
+  assert.doesNotMatch(styles[0]?.[1] ?? '', /:global|@import|url\(|@keyframes|animation:|#[0-9a-f]{3,8}\b/i)
+  // The connected Home shell renders a strictly read-only instance.
+  const parent = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
+  assert.match(parent, /<AccessDetail \{entries\} now=\{\$now\} group=\{homeGroup\} \/>/)
+  // No control, link, picture, handler or inline style in the presentation component.
+  assert.doesNotMatch(source, /<(?:button|a|input|select|textarea|form|img|video|iframe|canvas)\b|\son[a-z]+=|\bstyle[=:]|callService|runtime\.ts/i)
   // No timer, countdown, network or stored state in either file.
   for (const text of [source, view]) {
     assert.doesNotMatch(text, /setInterval|setTimeout|requestAnimationFrame|fetch\(|WebSocket|XMLHttpRequest|localStorage|Date\.now|new Date/)
