@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from panel_gateway.board_frame import board_frame
+from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
+from panel_gateway.checker_rows import compact_checkers
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
@@ -70,6 +72,10 @@ def upstream_value(key: str, raw: object) -> object:
     if key == PHOTO_URL_KEY:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
         return photo_reference(raw)
+    if key == _CHECKER_KEY:
+        # Keep only which table rows are reported and their status; no published text,
+        # ID, check, link, error or repair detail is cached (OP1329).
+        return compact_checkers(raw)
     if key == "current_frame":
         # Cache only the derived 132-cell board string; the raw JSON is never kept.
         return board_frame(raw)
