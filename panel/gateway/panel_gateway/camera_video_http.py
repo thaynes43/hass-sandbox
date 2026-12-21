@@ -57,15 +57,15 @@ log = logging.getLogger(__name__)
 LIVE_PATH: Final = "/media/cameras/{key}/live"
 
 # Tunable bounds (module attributes so a test can shrink them).
-FIRST_TIMEOUT = 20.0  # codec line plus the start of the init segment
+FIRST_TIMEOUT = 60.0  # codec line plus the start of the init segment
 CHUNK_TIMEOUT = 30.0  # gap between later chunks; covers a long HLS target duration
 SEND_TIMEOUT = 15.0  # one write to the client
 MAX_DURATION = 300.0  # one stream, then the display selects again
 CLOSE_TIMEOUT = 5.0  # cancelling the pump and closing the reader
 REVOKE_POLL = 0.25  # grant recheck interval while blocked
-MAX_CHUNK = 4 * 1024 * 1024
+MAX_CHUNK = 8 * 1024 * 1024
 RATE = 3_000_000  # bytes per second, sustained (24 Mbit/s)
-BURST = 8 * 1024 * 1024  # init segment plus the first media segments
+BURST = MAX_CHUNK + 512 * 1024  # init segment plus the first media segments
 
 MAX_HEAD: Final = 96  # codec line including its LF
 _CODECS = re.compile(rb"[A-Za-z0-9]{4}(?:\.[A-Za-z0-9]+)*(?:,[A-Za-z0-9]{4}(?:\.[A-Za-z0-9]+)*){0,3}\n")

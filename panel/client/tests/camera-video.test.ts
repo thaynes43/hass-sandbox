@@ -169,6 +169,18 @@ for (const fault of ['denied', 'redirected', 'partial', 'wrong type', 'unsupport
   })
 }
 
+test('a cold upstream can start past the playback timeout but cannot hold the player indefinitely', async () => {
+  const r = rig()
+  r.start()
+  await setImmediate()
+  mock.timers.tick(60_000)
+  assert.deepEqual(r.states, ['starting'])
+  assert.equal(r.requests[0].options.signal?.aborted, false)
+  mock.timers.tick(15_000)
+  assert.deepEqual(r.states, ['starting', 'failed'])
+  assert.ok(r.requests[0].options.signal?.aborted)
+})
+
 for (const exit of ['hide', 'EOF', 'reader error', 'MSE error', 'play rejection', 'timeout']) {
   test(`${exit} tears down once and late events cannot restore playback`, async () => {
     const r = rig()

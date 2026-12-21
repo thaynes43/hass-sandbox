@@ -44,13 +44,14 @@
     if (!target) return []
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
-    if (target.group === 'cameras') return cameraEntries(rows)
     return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
   })
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
+  // Generic readings remain visible when a binding supplies status but no media source.
+  const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
@@ -80,8 +81,8 @@
     <MovieDetail {entries} now={$now} />
   {:else if homeGroup === 'garage' || homeGroup === 'locks'}
     <AccessDetail {entries} now={$now} group={homeGroup} />
-  {:else if homeGroup === 'cameras' && CameraDetail && entries.length}
-    <CameraDetail {entries} {epoch} demand={cameraDemand(entries, $live, epoch, !$themeOpen)} />
+  {:else if homeGroup === 'cameras' && CameraDetail && cameras.length}
+    <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
   {:else if homeGroup === 'climate'}
     <ClimateDetail {entries} now={$now} />
   {:else if homeGroup === 'countdown'}

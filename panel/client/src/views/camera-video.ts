@@ -90,7 +90,12 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
           started = true
           // HLS fragments need not start at timestamp zero.
           video.currentTime = ranges.start(0)
-          void video.play().then(() => { if (!signal.aborted) show('playing') }, fail)
+          void video.play().then(() => {
+            if (!signal.aborted) {
+              watchdog()
+              show('playing')
+            }
+          }, fail)
         }
         while (ranges.end(ranges.length - 1) - video.currentTime > 8) {
           await once(video, 'timeupdate')
@@ -108,7 +113,8 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
   if (!document.hidden) {
     show('starting')
     document.addEventListener('visibilitychange', stop, { signal })
-    watchdog()
+    // Allow a cold HA stream to publish its first complete HLS segment.
+    timer = setTimeout(fail, 75_000)
     void stream().catch(fail)
   }
   return stop
