@@ -51,10 +51,13 @@ traditional Christmas colors, replacing the tropical Bliss look. The three `scen
 recolored live to red HS 0/100, green HS 140/100 and warm white HS 38/30. Brightness was not changed.
 The green was first HS 120/100, but on these Hue bulbs that renders as a yellowish lime (Tom). HS 140/100
 (xy 0.168/0.670) is a deeper emerald closer to the Twinkly Glow green.
+Left Calla 04 still rendered lime at every green setting. Tom confirmed it with the Identify blink:
+the bulb itself can't show this green (it was always off when he ran the group). So on December 20 both
+04s were set to cool white (6500 K) for symmetry, and 01→03 alternate red, green, red.
 
 | Scene | Lights | Brightness |
 | --- | --- | --- |
-| `scene.hue_calla_christmas` (walkway path lights) | each side 01→04: red, green, red, green; no white (Tom, December 19) | 217 (85%) |
+| `scene.hue_calla_christmas` (walkway path lights) | each side 01→03: red, green, red; 04 (front end of each run): cool white 6500 K (Tom, December 20) | 217 (85%) |
 | `scene.hue_lily_christmas` (house uplights) | left 01→03: red, warm white, green · right 01→03: green, warm white, red (mirrored) | 230 (90%) |
 | `scene.front_porch_recessed_lights_christmas` | red, warm white, red: brightest and lightest in the middle (Tom) | 166 / 255 / 166 |
 
