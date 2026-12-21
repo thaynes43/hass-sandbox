@@ -88,9 +88,9 @@ unavailable calendar is counted in a notice. All test events are made up.
   still previews for the available bound cameras on an enabled LAN runtime.
   Selecting a camera narrows preview refresh to that camera. **Play live**
   starts a single muted stream when the runtime and browser can play it.
-  An off or failed live route shows **Video unavailable** and keeps an
-  available still. Closing or hiding the
-  detail stops media, and the detail closes after two minutes without
+  Stills-only installations hide the play button. A failed stream shows
+  **Video unavailable** and keeps the still. Closing or hiding the detail
+  stops media. The detail closes after two minutes without
   pointer or focus activity. See the [runtime settings](../runtime/README.md#home-cameras).
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
