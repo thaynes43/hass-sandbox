@@ -382,3 +382,44 @@ test('a lost contact stays in the totals even beside a locked door', () => {
     assert.deepEqual(accessView(entries, NOW).counts.map(({ text }) => text), [unknown ? '1 unknown' : '1 unavailable', '1 locked'])
   }
 })
+
+test('the complete entry group compares each lock to its own expected state and keeps the actual reading', () => {
+  const model = {
+    door1: raw('lock', 'locked'),
+    door2: raw('lock', 'locked'),
+    door3: raw('lock', 'locked'),
+    door4: { ...raw('lock', 'unlocked', {}, 'locks', 'Studio'), expectUnlocked: true },
+  }
+  const summary = (overrides = {}) => accessView(entriesOf({ ...model, ...overrides }, 'locks'), NOW)
+  const ok = summary()
+  const expected = entriesOf(model, 'locks')
+  assert.equal(planCard(expected, 1, 20).hiddenAttention, undefined)
+  const unexpected = entriesOf({ ...model, door4: { ...model.door4, state: 'locked' } }, 'locks')
+  assert.equal(planCard(unexpected, 1, 20).hiddenAttention, 1)
+  assert.equal(planCard(unexpected, 2, 20).rows[0].entry.key, 'door4')
+  assert.equal(ok.counts[0].text, 'All OK')
+  const last = ok.tiles.find(tile => tile.entry.key === 'door4')
+  assert.equal(last?.value, 'Unlocked')
+  assert.equal(last?.flag, '')
+  assert.ok(last?.lines.includes('Normally unlocked'))
+
+  for (const state of ['locked', 'unknown', null, 'unavailable', 'locking', 'unexpected', 'open', 'jammed']) {
+    const issue = summary({ door4: { ...model.door4, state } })
+    assert.equal(issue.counts[0].count, 1)
+    assert.equal(issue.counts[0].text, state === 'jammed' ? 'Jammed' : 'Check Studio')
+    assert.equal(issue.tiles[0].entry.key, 'door4')
+    assert.ok(issue.counts[0].flag)
+  }
+  const multiple = summary({ door1: raw('lock', 'unlocked'), door3: raw('lock', 'jammed') })
+  assert.equal(multiple.tiles[0].status, 'jammed')
+  assert.equal(multiple.counts[0].flag, 'fail')
+  assert.equal(multiple.counts[0].count, 2)
+  for (const state of ['on', null]) {
+    assert.notEqual(summary({ contact: raw('binary_sensor', state, { device_class: 'door' }) }).counts[0].text, 'All OK')
+  }
+  assert.equal(summary({ door1: raw('lock', 'unlocked') }).counts[0].flag, 'warn')
+  assert.equal(summary({ door1: { ...model.door1, expectUnlocked: true } }).counts[0].text, '1 unlocked')
+  assert.equal(summary({ door4: { ...model.door4, expectUnlocked: 'true' } }).counts[0].text, '1 unlocked')
+  assert.equal(summary({ door5: raw('lock', 'locked') }).counts[0].text, '1 unlocked')
+  assert.equal(accessView(entriesOf({ door4: model.door4 }, 'locks'), NOW).counts[0].text, '1 unlocked')
+})

@@ -5,10 +5,10 @@
 
   // The Home calendar detail: seven local days from the readings already on Home.
   // The weather readings are optional: a day gets a forecast line only when one of them reported that date.
-  let { entries, now, weather = [] }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
+  let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
 
   const plan = $derived(weekAgenda(entries, now))
-  const forecast = $derived(weekWeather(weather, now))
+  const forecast = $derived(weekWeather(weather ?? [], now))
   const rest = $derived([...plan.empty, ...plan.others])
 
   function hook(item: AgendaItem): string {

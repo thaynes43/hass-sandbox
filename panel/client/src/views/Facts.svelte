@@ -1,6 +1,7 @@
 <script lang="ts">
   // The shared name and value list under a detail reading. Styled by the global .facts rules.
-  let { rows, muted = true }: { rows: readonly (readonly string[])[]; muted?: boolean } = $props()
+  let { rows, muted: mutedProp }: { rows: readonly (readonly string[])[]; muted?: boolean } = $props()
+  const muted = $derived(mutedProp === undefined ? true : mutedProp)
 </script>
 
 <dl class="facts">

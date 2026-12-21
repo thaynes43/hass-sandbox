@@ -231,7 +231,7 @@
     </span>
   {:else if frame?.photoRevision && $detail?.group !== group}
     {@const reading = describe(frame, $now)}
-    <Photo revision={frame.photoRevision} />
+    <Photo revision={frame.photoRevision} album={frame.photoFilter} />
     <span class="reading" data-testid="entry-{frame.key}">
       <span class="grow ell">{reading.title}</span>
       <span class="val">{reading.value}</span>

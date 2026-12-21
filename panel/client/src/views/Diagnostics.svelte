@@ -51,11 +51,11 @@
 </script>
 
 <section class="grid scroll" data-view={slotId} data-testid="panel-diagnostics" aria-label="Diagnostics">
-  <div class="card stack" style:grid-column="span 8">
+  <div class="card stack" style="grid-column: span 8">
     <h1>Diagnostics</h1>
     <Facts rows={rows} />
   </div>
-  <div class="stack" style:grid-column="span 4">
+  <div class="stack" style="grid-column: span 4">
     <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={loadDrill} />
     <button type="button" class="chip" data-testid="seed-fault" onclick={() => faultDrill.set(!$faultDrill)}>
       {$faultDrill ? 'Clear seeded fault' : 'Seed a module fault'}

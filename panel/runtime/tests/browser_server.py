@@ -489,6 +489,12 @@ async def main() -> None:
                                 removed = "categories"
                                 records[key]["a"].pop(removed, None)
                                 change = {}
+                        elif cmd == "week" and args[0] == "new_album":
+                            assert week
+                            key = PHOTO_FRAME
+                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/5/photo_0001.jpg"}
+                            records[key]["a"].update(attrs)
+                            change = {"a": attrs}
                         elif cmd == "week" and args[0] in ("portrait", "landscape", "no_photo"):
                             assert week
                             key = PHOTO_FRAME
