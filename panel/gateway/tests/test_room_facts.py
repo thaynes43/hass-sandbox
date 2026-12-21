@@ -55,6 +55,8 @@ _SYNTHETIC_LABEL = "Synthetic row"
 _KITCHEN = "rooms/kitchen-dining"
 _LUX = "sensor.downstairs_kitchen_sink_inovelli_presence_illuminance"
 _PLAYER = "media_player.kitchen"
+_SPA_REFERENCE = "binary_sensor.westford_spa_transport_connection"
+_SPA_CURRENT = "binary_sensor.back_yard_westford_spa_transport_connection"
 
 
 def _summary_references(filename: str) -> list[str]:
@@ -225,18 +227,43 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
     assert list(after["row_a"])[:5] == list(before["row_a"])
 
 
-def test_back_yard_projects_a_fact_only_for_the_current_spa_connection() -> None:
+@pytest.mark.parametrize(
+    ("entities", "winner"),
+    [
+        ((_SPA_CURRENT,), 0),
+        ((_SPA_REFERENCE,), 0),
+        ((_SPA_REFERENCE, _SPA_CURRENT), 1),
+        ((_SPA_CURRENT, _SPA_REFERENCE), 0),
+        ((_SPA_REFERENCE, _SPA_CURRENT, _SPA_CURRENT), None),
+        ((_SPA_REFERENCE, _SPA_REFERENCE), None),
+        ((_SPA_REFERENCE, _SPA_REFERENCE, _SPA_CURRENT), 2),
+        (("binary_sensor.haynes_spa_transport_connection",), None),
+    ],
+)
+def test_back_yard_selects_one_exact_spa_connection(entities: tuple[str, ...], winner: int | None) -> None:
     view_id = "rooms/back-yard"
-    current = "binary_sensor.westford_spa_transport_connection"
-    previous = "binary_sensor.haynes_spa_transport_connection"
     data = binding()
-    data["views"][view_id] = [_item("row_current", current, "sensors"), _item("row_previous", previous, "sensors")]
+    data["views"][view_id] = [_item(f"spa_{i}", entity, "sensors") for i, entity in enumerate(entities)]
     policy = load_policy(data)
-    assert policy.view_entities(view_id) == {current, previous}
-    rows = project_view(policy, view_id, {current: "on", previous: "off"}, {})
-    assert _facts(rows["row_current"]) == ("Spa connection", 7)
-    assert _facts(rows["row_previous"]) == (None, None)
-    assert rows["row_previous"]["state"] == "off"
+    assert policy.view_entities(view_id) == set(entities)
+    states = {_SPA_CURRENT: "on"}  # The card's reference has no state in this installation.
+    rows = project_view(policy, view_id, states, {})
+    facts = {key: _facts(row) for key, row in rows.items() if LABEL_KEY in row or ORDER_KEY in row}
+    assert facts == ({} if winner is None else {f"spa_{winner}": ("Spa connection", 7)})
+    assert [rows[f"spa_{i}"]["state"] for i in range(len(entities))] == [states.get(entity) for entity in entities]
+
+
+def test_spa_binding_in_another_view_does_not_select_the_back_yard_fact() -> None:
+    view_id = "rooms/back-yard"
+    data = binding()
+    data["views"][view_id] = [_item("spa_reference", _SPA_REFERENCE, "sensors")]
+    data["views"][_KITCHEN] = [_item("spa_current", _SPA_CURRENT, "sensors")]
+    policy = load_policy(data)
+    assert policy.view_entities(view_id) == {_SPA_REFERENCE}
+    assert policy.view_entities(_KITCHEN) == {_SPA_CURRENT}
+    states = {_SPA_CURRENT: "on"}
+    assert _facts(project_view(policy, view_id, states, {})["spa_reference"]) == ("Spa connection", 7)
+    assert _facts(project_view(policy, _KITCHEN, states, {})["spa_current"]) == (None, None)
 
 
 @pytest.mark.parametrize("state", ["unknown", "unavailable", None])
