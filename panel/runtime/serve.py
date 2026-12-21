@@ -9,6 +9,7 @@ import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -32,9 +33,15 @@ from panel_gateway.config import (
 from panel_gateway.gateway import SESSION_COOKIE, Gateway
 from panel_gateway.photo_frame import FrameError, FrameReader, PhotoFrame
 from panel_gateway.policy import PolicyError
-from panel_gateway.transport import WebSocketsTransport
+from panel_gateway.transport import Transport, WebSocketsTransport
 from panel_gateway.yard_frame import YardFrame, YardReader
 from starlette.requests import ClientDisconnect
+from starlette.types import Message
+
+if TYPE_CHECKING:
+    from panel_gateway.calendar_feed import CalendarFetcher
+    from panel_gateway.camera_stills import CameraStills
+    from panel_gateway.camera_views import CameraViews
 
 _DISPLAY_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -158,6 +165,111 @@ def _file_response(path: Path, media_type: str | None = None, *, immutable: bool
     return FileResponse(path, media_type=media_type, headers=_IMMUTABLE if immutable else _NO_STORE)
 
 
+class _CameraGateway(Gateway):
+    """The gateway plus the Home camera still lifecycle. Built only by the LAN opt-in.
+
+    One reader, one broker and one demand table serve every display. The hooks below
+    are the ones :mod:`panel_gateway.camera_views` asks its mount to invoke.
+    """
+
+    def __init__(
+        self, config: GatewayConfig, transport: Transport, calendar_fetcher: CalendarFetcher, stills: CameraStills,
+    ) -> None:
+        from panel_gateway.camera_views import CameraViews
+
+        super().__init__(config, transport=transport, calendar_fetcher=calendar_fetcher)
+        self.stills = stills
+        self.views: CameraViews = CameraViews(self, stills)
+
+    async def start(self) -> None:
+        await super().start()
+        self.views.attach()
+
+    async def stop(self) -> None:
+        self.views.close()
+        try:
+            await self.stills.close()
+        finally:
+            await super().stop()
+
+    async def refresh_scope(self) -> None:
+        # A view change has cleared the old epoch; drop its demand before any scope await.
+        self.views.upstream_changed()  # the listener form of refresh(): it never raises
+        await super().refresh_scope()
+
+    def project(self, view_id: str) -> dict[str, Any]:
+        # Every snapshot takes a new epoch before it projects.
+        self.views.upstream_changed()
+        return super().project(view_id)
+
+    def watched(self, ws: WebSocket) -> WebSocket:
+        """``ws`` for :meth:`handle`, revoking its display's demand the moment it ends."""
+
+        async def receive() -> Message:
+            try:
+                message = await ws.receive()
+            except BaseException:
+                self._ended(watched, gone=False)  # a cancelled or failed read: the session decides
+                raise
+            if message["type"] == "websocket.disconnect":
+                self._ended(watched, gone=True)
+            return message
+
+        async def send(message: Message) -> None:
+            if message["type"] == "websocket.close":
+                self._ended(watched, gone=True)
+            try:
+                await ws.send(message)
+            except BaseException:
+                self._ended(watched, gone=True)
+                raise
+
+        watched = WebSocket(ws.scope, receive, send)
+        return watched
+
+    def _ended(self, ws: WebSocket, *, gone: bool) -> None:
+        for session in self._sessions:
+            if session.ws is ws:
+                if gone:
+                    # Before the session awaits its task cleanup, so no request in
+                    # that gap can renew demand or start a queued read for it.
+                    session._closed = True
+                self.views.leave(session)
+                return
+
+
+def _camera_stills(mode: str) -> bool:
+    """Whether Home camera stills are explicitly enabled. Off unless exactly ``1`` on LAN."""
+    value = os.environ.get("PANEL_CAMERA_STILLS", "")
+    if value in ("", "0"):
+        return False
+    if value != "1":
+        raise ConfigError("PANEL_CAMERA_STILLS must be 1 or 0")
+    if mode != "lan":
+        raise ConfigError("PANEL_CAMERA_STILLS requires PANEL_ADMISSION=lan")
+    return True
+
+
+def _camera_gateway(config: GatewayConfig, transport: Transport, calendar_fetcher: CalendarFetcher) -> Gateway:
+    """The opted-in gateway: the existing HA camera proxy reader behind the existing broker."""
+    try:
+        import panel_gateway.camera_http  # noqa: F401 - the routes must be mountable too
+        from panel_gateway.camera_reader import CameraReader
+        from panel_gateway.camera_stills import CameraStills, home_cameras
+        from panel_gateway.stills import StillCache
+    except ImportError:
+        raise ConfigError("PANEL_CAMERA_STILLS needs the camera modules, which this build lacks") from None
+    try:
+        cameras = home_cameras(config.policy)
+        if not cameras:
+            raise ValueError
+        # The reader accepts only these policy entities and the configured HA authority.
+        reader = CameraReader(config.ha_url, config.ha_token, frozenset(cameras.values()))
+        return _CameraGateway(config, transport, calendar_fetcher, CameraStills(config.policy, reader, StillCache()))
+    except (ImportError, PolicyError, ValueError):
+        raise ConfigError("PANEL_CAMERA_STILLS requires valid Home camera bindings") from None
+
+
 def _configured_gateway(dist: Path) -> Gateway:
     from panel_gateway.connected import load_policy
 
@@ -187,6 +299,7 @@ def _configured_gateway(dist: Path) -> Gateway:
     mode = os.environ.get("PANEL_ADMISSION", "token")
     if mode not in ("lan", "token"):
         raise ConfigError("unknown PANEL_ADMISSION")
+    cameras = _camera_stills(mode)
     displays = _display_identities(_private_json("PANEL_DISPLAYS_FILE", dist), lan=mode == "lan")
     config = GatewayConfig(
         policy=policy,
@@ -201,7 +314,10 @@ def _configured_gateway(dist: Path) -> Gateway:
         max_size=config.limits.max_upstream_message_bytes,
         open_timeout=config.limits.attempt_timeout,
     )
-    return Gateway(config, transport=transport, calendar_fetcher=HttpCalendarFetcher(config.ha_url, config.ha_token))
+    calendar_fetcher = HttpCalendarFetcher(config.ha_url, config.ha_token)
+    if cameras:
+        return _camera_gateway(config, transport, calendar_fetcher)
+    return Gateway(config, transport=transport, calendar_fetcher=calendar_fetcher)
 
 
 async def _form_token(request: Request) -> str | None:
@@ -391,12 +507,19 @@ def create_app() -> FastAPI:
 
     @app.websocket("/ws")
     async def panel_socket(websocket: WebSocket) -> None:
-        await gateway.handle(websocket)
+        await gateway.handle(gateway.watched(websocket) if isinstance(gateway, _CameraGateway) else websocket)
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
         status, body = gateway.health()
         return JSONResponse(body, status_code=status, headers=_NO_STORE)
+
+    if isinstance(gateway, _CameraGateway):
+        # PANEL_CAMERA_STILLS=1 on LAN admission only: POST /media/cameras sets a
+        # display's demand, GET /media/cameras/{key} with X-Panel-Epoch reads one still.
+        from panel_gateway.camera_http import mount_camera_http
+
+        mount_camera_http(app, gateway, gateway.views)
 
     if config.lan_displays:
         return app

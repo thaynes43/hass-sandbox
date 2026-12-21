@@ -1,8 +1,9 @@
 """Same-origin HTTP surface for Home camera stills (OP1279).
 
-Source-only and not mounted: nothing in the gateway imports this module. A test
-peer (or a later, separately reviewed change) calls :func:`mount_camera_http` on
-the FastAPI app it built with :func:`~panel_gateway.server.create_app`.
+Nothing in the gateway imports this module. The LAN runtime calls
+:func:`mount_camera_http` on its app only behind its explicit camera opt-in
+(``panel/runtime/serve.py``); a test peer does the same on the app it built with
+:func:`~panel_gateway.server.create_app`.
 
 Two routes, both fail closed with an empty ``no-store`` body and never redirect:
 
@@ -18,8 +19,15 @@ string. POST must carry exactly one allowed ``Origin``; GET may omit it, but one
 present must be allowed. The caller is identified only by the gateway's existing
 LAN ingress identity (:meth:`GatewayConfig.via_ingress`, the ingress overwrites
 ``X-Forwarded-For``) and must match one live, admitted ``/ws`` session whose
-current epoch is the one named. Nothing here acts on a device, changes gateway
-state other than camera demand, or reveals why a request was refused.
+current epoch is the one named. Several browsers may share one address: each has
+its own session and epoch, and a request that does not match exactly one of them
+is refused. Nothing here acts on a device, changes gateway state other than camera
+demand, or reveals why a request was refused.
+
+:func:`authorize_camera` applies the still route's checks for another same-origin
+reader of one Home camera (a selected stream) and returns a
+:class:`~panel_gateway.camera_views.CameraGrant`. Its only caller-chosen input is
+the opaque camera key: there is no URL, host, path or entity parameter.
 """
 
 from __future__ import annotations
@@ -37,7 +45,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from panel_gateway.camera_stills import MAX_CAMERAS
-from panel_gateway.camera_views import CameraViewError, CameraViews
+from panel_gateway.camera_views import CameraGrant, CameraViewError, CameraViews
 from panel_gateway.gateway import Gateway, Session
 
 DEMAND_PATH: Final = "/media/cameras"
@@ -56,10 +64,15 @@ _STATUS: Final[dict[str, int]] = {
 }
 
 
-class _Refused(Exception):
+class CameraRefused(Exception):
+    """A request is refused; ``status`` is the HTTP status for an empty ``no-store`` reply."""
+
     def __init__(self, status: int) -> None:
         super().__init__(status)
         self.status = status
+
+
+_Refused = CameraRefused
 
 
 def _deny(status: int, allow: str | None = None) -> Response:
@@ -102,36 +115,92 @@ class _Endpoint:
         await response(scope, receive, send)
 
 
+def _same_origin(request: Request, gateway: Gateway, *, origin_required: bool) -> None:
+    if request.scope.get("query_string"):
+        raise _Refused(400)
+    if _one(request, "sec-fetch-site") != "same-origin":
+        raise _Refused(403)
+    origin = _one(request, "origin")
+    if (origin is None and origin_required) or (origin is not None and origin not in gateway.config.allowed_origins):
+        raise _Refused(403)
+    if request.headers.getlist("transfer-encoding"):
+        raise _Refused(400)
+
+
+def _named_epoch(request: Request) -> int:
+    raw = _one(request, "x-panel-epoch")
+    if raw is None or not _DECIMAL.fullmatch(raw):
+        raise _Refused(403)
+    return int(raw)
+
+
+def _session_for(request: Request, gateway: Gateway, epoch: int) -> Session:
+    """The one live session of the caller's ingress identity at ``epoch``.
+
+    Epochs come from one gateway-wide counter, so browsers behind one address never
+    share one. Anything but exactly one match (none, or a collision) is refused.
+    """
+    identity = gateway.config.via_ingress(request.headers.getlist("x-forwarded-for"))
+    if identity is None:
+        raise _Refused(403)
+    live = [
+        s for s in gateway._sessions
+        if s.identity == identity and s.epoch == epoch and not s._closed
+    ]
+    if len(live) != 1:
+        raise _Refused(403)
+    return live[0]
+
+
+def authorize_camera(
+    request: Request,
+    gateway: Gateway,
+    views: CameraViews,
+    key: object,
+    *,
+    epoch: int | None = None,
+    origin_required: bool = False,
+) -> CameraGrant:
+    """Authorize one same-origin read of the Home camera ``key`` for the caller's display.
+
+    The checks are the still route's: no query string, exactly one
+    ``Sec-Fetch-Site: same-origin``, an allowed ``Origin`` when present (required with
+    ``origin_required``, for a request that is not a GET), the LAN ingress identity,
+    exactly one live session of that identity at the named epoch, an open Home view and
+    the display's standing demand for ``key``. The epoch is the ``X-Panel-Epoch`` header
+    unless the caller already took a positive integer from a bounded body. Nothing is
+    read from a camera. Raises :class:`CameraRefused` with the status to answer.
+
+    Re-check :meth:`CameraGrant.valid` before opening and while serving. Method,
+    body and stream limits stay the caller's to enforce.
+    """
+    if not gateway.config.lan_displays or views._gw is not gateway:
+        raise _Refused(403)
+    _same_origin(request, gateway, origin_required=origin_required)
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise _Refused(404)
+    if epoch is None:
+        epoch = _named_epoch(request)
+    elif type(epoch) is not int or epoch < 1:
+        raise _Refused(403)
+    try:
+        return views.grant(_session_for(request, gateway, epoch), epoch, key)
+    except CameraViewError as err:
+        raise _Refused(_STATUS.get(err.reason, 403)) from None
+
+
 def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews) -> None:
     """Add the camera routes to ``app``. Refuses a gateway without LAN ingress admission."""
     if not gateway.config.lan_displays:
         raise ValueError("camera HTTP requires the gateway's LAN ingress admission")
     if views._gw is not gateway:
         raise ValueError("camera views must belong to this gateway")
-    origins = gateway.config.allowed_origins
 
     def common(request: Request, *, origin_required: bool) -> None:
-        if request.scope.get("query_string"):
-            raise _Refused(400)
-        if _one(request, "sec-fetch-site") != "same-origin":
-            raise _Refused(403)
-        origin = _one(request, "origin")
-        if (origin is None and origin_required) or (origin is not None and origin not in origins):
-            raise _Refused(403)
-        if request.headers.getlist("transfer-encoding"):
-            raise _Refused(400)
+        _same_origin(request, gateway, origin_required=origin_required)
 
     def session_for(request: Request, epoch: int) -> Session:
-        identity = gateway.config.via_ingress(request.headers.getlist("x-forwarded-for"))
-        if identity is None:
-            raise _Refused(403)
-        live = [
-            s for s in gateway._sessions
-            if s.identity == identity and s.epoch == epoch and not s._closed
-        ]
-        if len(live) != 1:
-            raise _Refused(403)
-        return live[0]
+        return _session_for(request, gateway, epoch)
 
     async def body(request: Request) -> bytes:
         declared = _one(request, "content-length")
@@ -195,12 +264,11 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews) -> Non
             if request.headers.getlist("content-length") not in ([], ["0"]):
                 raise _Refused(400)
             key = request.path_params.get("key")
-            raw = _one(request, "x-panel-epoch")
+            if len(request.headers.getlist("x-panel-epoch")) > 1:
+                raise _Refused(400)
             if not isinstance(key, str) or not _KEY.fullmatch(key):
                 raise _Refused(404)
-            if raw is None or not _DECIMAL.fullmatch(raw):
-                raise _Refused(403)
-            epoch = int(raw)
+            epoch = _named_epoch(request)
             data = await views.get(session_for(request, epoch), epoch, key)
         except _Refused as refused:
             return _deny(refused.status, "GET")
