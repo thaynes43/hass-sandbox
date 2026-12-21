@@ -6,6 +6,7 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
   const controller = new AbortController()
   const { signal } = controller
   let url = ''
+  let pending = 0
   let timer: ReturnType<typeof setTimeout>
 
   function close(state: State) {
@@ -13,15 +14,16 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
     clearTimeout(timer)
     controller.abort()
     if (url) {
+      URL.revokeObjectURL(url)
       video.removeAttribute('src')
       video.load()
-      URL.revokeObjectURL(url)
     }
     show(state)
   }
   const fail = () => close('failed')
   const stop = () => close('idle')
   function watchdog() {
+    pending = 0
     clearTimeout(timer)
     timer = setTimeout(fail, 18_000)
   }
@@ -37,7 +39,8 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
       method: 'GET', mode: 'same-origin', cache: 'no-store', redirect: 'error',
       headers: { 'X-Panel-Epoch': String(epoch) }, signal,
     })
-    if (response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || !response.body) return fail()
+    if (response.redirected || response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || !response.body) return fail()
+    if (signal.aborted) return
     const reader = response.body.getReader()
     let codecs = ''
     let buffer: SourceBuffer | undefined
@@ -62,7 +65,8 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
         video.addEventListener('error', fail, { signal })
         video.addEventListener('timeupdate', watchdog, { signal })
         video.muted = true
-        video.src = url = URL.createObjectURL(source)
+        url = URL.createObjectURL(source)
+        video.src = url
         await once(source, 'sourceopen')
         if (signal.aborted) return
         buffer = source.addSourceBuffer(type)
@@ -73,7 +77,11 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
       // Never queue a second read or append. Even a coalesced fetch chunk
       // goes through MSE in bounded pieces, paced by actual playback.
       for (let i = 0; i < bytes.length; i += 262144) {
-        buffer.appendBuffer(bytes.subarray(i, i + 262144))
+        const part = bytes.subarray(i, i + 262144)
+        // Bound input even if MSE never produces a playable range.
+        pending += part.length
+        if (pending > 16 * 1024 * 1024) return fail()
+        buffer.appendBuffer(part)
         await once(buffer, 'updateend')
         if (signal.aborted) return
         const ranges = buffer.buffered
