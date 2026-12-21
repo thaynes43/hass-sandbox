@@ -16,7 +16,7 @@
   const load = featureLoader('room.group')
   const COLUMNS = 4
   const yard = $derived($route.slug === 'front-yard' && $view.entries.filter(e => e.yard))
-  let night = $state(false)
+  let night = $state.raw(false)
   $effect.pre(() => {
     if ($route.slug !== 'front-yard' || $theme.mode !== 'auto') return
     const query = window.matchMedia('(prefers-color-scheme: dark)')

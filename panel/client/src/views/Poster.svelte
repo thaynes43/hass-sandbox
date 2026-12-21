@@ -3,7 +3,7 @@
 
   let { revision }: { revision: string } = $props()
   let slot: globalThis.HTMLSpanElement
-  let visible = $state(false)
+  let visible = $state.raw(false)
 
   // The poster slot keeps its size while the image loads. Both the horizontal
   // shelf and the vertical sheet clip it. Photo owns cancellation and cleanup.

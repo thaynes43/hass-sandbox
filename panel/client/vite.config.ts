@@ -3,10 +3,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { VERSION as svelteVersion } from 'svelte/compiler'
+import ts from 'typescript'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { iconSprite } from './icon-sprite.ts'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
+const deepStateFlag = '__PANEL_SVELTE_DEEP_STATE__'
+const sveltePackage = '/node_modules/svelte/'
+const clientRuntime = `${sveltePackage}src/internal/client/`
 
 /**
  * The build's version: the Panel release plus a digest of everything the build
@@ -42,6 +47,32 @@ function versionFile(version: string): Plugin {
   }
 }
 
+/** Does this compiled module need more than Svelte's ordinary two-argument state setter? */
+export function usesDeepState(code: string): boolean {
+  const module = ts.createSourceFile('component.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const imports = module.statements.filter(ts.isImportDeclaration).filter((statement) =>
+    ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === 'svelte/internal/client')
+  const binding = imports[0]?.importClause?.namedBindings
+  if (imports.length !== 1 || !binding || !ts.isNamespaceImport(binding)) return true
+  const bindingName = binding.name.text
+
+  function visit(node: ts.Node): boolean | undefined {
+    if (!ts.isIdentifier(node) || node.text !== bindingName) return ts.forEachChild(node, visit)
+    const member = node.parent
+    if (ts.isNamespaceImport(member)) return
+    if (!ts.isPropertyAccessExpression(member) || member.expression !== node) return true
+    // `prop` can proxy a bindable value. Keep the normal runtime if a module
+    // uses that helper, requests a proxy explicitly, or takes the setter itself.
+    if (member.name.text === 'prop' || member.name.text === 'proxy') return true
+    if (member.name.text !== 'set') return
+    const call = member.parent
+    if (!ts.isCallExpression(call) || call.expression !== member || call.arguments.length !== 2 ||
+      call.arguments.some(ts.isSpreadElement)) return true
+  }
+
+  return ts.forEachChild(module, visit) ?? false
+}
+
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
   return {
@@ -50,7 +81,7 @@ function browserRuntime(): Plugin {
     enforce: 'post',
     applyToEnvironment: (environment) => environment.config.consumer === 'client',
     transform(code, id) {
-      if (id.endsWith('/node_modules/svelte/src/internal/client/dom/hydration.js')) {
+      if (id.endsWith(`${clientRuntime}dom/hydration.js`)) {
         // main.ts uses mount. Svelte's mutable flag otherwise retains hydration branches.
         const flag = 'export let hydrating = false;'
         const setter = '\thydrating = value;'
@@ -62,6 +93,27 @@ function browserRuntime(): Plugin {
           "if (value) throw new Error('This Panel build uses client-side mounting')",
         )
       }
+      if (svelteVersion === '5.61.0' && id.endsWith(`${clientRuntime}reactivity/sources.js`)) {
+        // The generic setter keeps the proxy implementation alive even when
+        // every component assigns scalar or replacement state. Settle the
+        // flag only after the complete compiled module graph is available.
+        // Use the stock setter when upgrading to an unaudited Svelte runtime.
+        const wrap = 'let new_value = should_proxy ? proxy(value) : value;'
+        if (!code.includes(wrap)) {
+          this.error('Revalidate the Panel raw-state setting after upgrading Svelte')
+        }
+        return code.replace(wrap, `let new_value = should_proxy && ${deepStateFlag} ? proxy(value) : value;`)
+      }
+    },
+    renderChunk(code) {
+      if (!code.includes(deepStateFlag)) return
+      const needed = Array.from(this.getModuleIds()).some((id) => {
+        if (id.includes(sveltePackage)) return false
+        const module = this.getModuleInfo(id)
+        if (!module?.importedIds.some((dependency) => dependency.includes(clientRuntime))) return false
+        return module.code === null || usesDeepState(module.code)
+      })
+      return code.replaceAll(deepStateFlag, String(needed))
     },
   }
 }

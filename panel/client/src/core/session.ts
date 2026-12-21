@@ -149,31 +149,31 @@ function randomRequestId(): string {
 abstract class GatewaySession<State extends ReadOnlySessionState> {
   readonly state: Readable<State>
 
-  private readonly store
+  readonly #store
   readonly #connect: Connect
   protected readonly timings: Timings
   protected readonly newRequestId: () => string
-  private readonly random: () => number
-  private readonly now: () => number
-  private readonly onReconnect: (durationMs: number) => void
+  readonly #random: () => number
+  readonly #now: () => number
+  readonly #onReconnect: (durationMs: number) => void
 
-  private started = false
+  #started = false
   /** Bumped per attempt. Callbacks from any earlier socket compare unequal and are ignored. */
-  private generation = 0
+  #generation = 0
   /** True from the start of an attempt until that connection is dropped. */
-  private attempting = false
+  #attempting = false
   #socket: Socket | null = null
-  private open = false
+  #open = false
 
-  private requestedViewId: string
+  #requestedViewId: string
   /**
    * ID of the latest `hello` or `view` sent on this connection. It stays set
    * after its snapshot lands, because the gateway reuses it for the recovery
    * snapshot it sends under a newer epoch when upstream comes back.
    */
-  private latestRequestId: string | null = null
+  #latestRequestId: string | null = null
   /** True from a `hello` or `view` until the snapshot answering it is accepted. */
-  private awaitingSnapshot = false
+  #awaitingSnapshot = false
   /**
    * Upstream was reported unavailable since the last authoritative snapshot.
    * Controls stay disabled until a newer snapshot replaces the model: a
@@ -181,24 +181,24 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
    */
   protected recovering = false
   /** Highest epoch accepted on the current connection. */
-  private epochFloor = 0
-  private viewId: string | null = null
+  #epochFloor = 0
+  #viewId: string | null = null
   protected epoch: number | null = null
-  private seq = 0
-  private model: Model | null = null
+  #seq = 0
+  #model: Model | null = null
   protected available = false
   protected stale = false
-  private denied = false
-  private lastInboundAt = 0
-  private downSince: number | null
-  private failedAttempts = 0
+  #denied = false
+  #lastInboundAt = 0
+  #downSince: number | null
+  #failedAttempts = 0
 
-  private readonly stats: SessionStats = { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 }
+  readonly #stats: SessionStats = { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 }
 
-  private retryTimer: Timer = null
-  private syncTimer: Timer = null
-  private recoveryTimer: Timer = null
-  private livenessTimer: Timer = null
+  #retryTimer: Timer = null
+  #syncTimer: Timer = null
+  #recoveryTimer: Timer = null
+  #livenessTimer: Timer = null
 
   protected constructor(
     options: SessionOptions,
@@ -208,48 +208,48 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#connect = options.connect
     this.timings = { ...DEFAULT_TIMINGS, ...options.timings }
     this.newRequestId = options.newRequestId ?? randomRequestId
-    this.random = options.random ?? Math.random
-    this.now = options.now ?? Date.now
-    this.onReconnect = options.onReconnect ?? (() => {})
-    this.requestedViewId = options.initialViewId ?? HELLO_VIEW_ID
-    this.downSince = null
-    this.store = writable(initialState(this.connectionState()))
-    this.state = this.store
+    this.#random = options.random ?? Math.random
+    this.#now = options.now ?? Date.now
+    this.#onReconnect = options.onReconnect ?? (() => {})
+    this.#requestedViewId = options.initialViewId ?? HELLO_VIEW_ID
+    this.#downSince = null
+    this.#store = writable(initialState(this.#connectionState()))
+    this.state = this.#store
     attachCommandSender?.((message) => this.#send(message))
   }
 
   start(): void {
-    if (this.started) return
-    this.started = true
-    this.connectNow()
+    if (this.#started) return
+    this.#started = true
+    this.#connectNow()
   }
 
   stop(): void {
-    this.started = false
-    this.retryTimer = cancel(this.retryTimer)
-    this.dropConnection()
-    this.retryTimer = cancel(this.retryTimer)
+    this.#started = false
+    this.#retryTimer = cancel(this.#retryTimer)
+    this.#dropConnection()
+    this.#retryTimer = cancel(this.#retryTimer)
   }
 
   /** Requests a view. Navigating to the view that is already current sends nothing. */
   setView(viewId: string): void {
-    if (viewId === this.requestedViewId) return
-    this.requestedViewId = viewId
-    if (this.open) this.requestView()
+    if (viewId === this.#requestedViewId) return
+    this.#requestedViewId = viewId
+    if (this.#open) this.#requestView()
     else this.publish()
   }
 
   /** Call on link return, page show or wake. Safe to call at any time. */
   wake(): void {
-    if (!this.started) return
-    if (!this.attempting) {
-      this.failedAttempts = 0
-      this.connectNow()
-    } else if (this.open && this.now() - this.lastInboundAt >= this.timings.livenessTimeoutMs) {
+    if (!this.#started) return
+    if (!this.#attempting) {
+      this.#failedAttempts = 0
+      this.#connectNow()
+    } else if (this.#open && this.#now() - this.#lastInboundAt >= this.timings.livenessTimeoutMs) {
       // Timers are suspended during sleep, so the watchdog may not have fired yet.
-      this.dropConnection()
-      this.failedAttempts = 0
-      this.connectNow()
+      this.#dropConnection()
+      this.#failedAttempts = 0
+      this.#connectNow()
     }
   }
 
@@ -260,117 +260,117 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
    * field is valid.
    */
   sendTelemetry(metrics: unknown): boolean {
-    if (!this.open || this.currentPhase() !== 'live') return false
+    if (!this.#open || this.currentPhase() !== 'live') return false
     const wire = toWireMetrics(metrics)
     if (wire === null) return false
     this.#send({ type: 'telemetry', metrics: wire })
-    return this.open
+    return this.#open
   }
 
   // Connection lifecycle
 
-  private connectNow(): void {
-    if (!this.started || this.attempting) return
-    this.retryTimer = cancel(this.retryTimer)
-    const generation = ++this.generation
-    this.attempting = true
-    this.open = false
-    if (this.downSince === null) this.downSince = this.now()
-    this.armSyncDeadline()
+  #connectNow(): void {
+    if (!this.#started || this.#attempting) return
+    this.#retryTimer = cancel(this.#retryTimer)
+    const generation = ++this.#generation
+    this.#attempting = true
+    this.#open = false
+    if (this.#downSince === null) this.#downSince = this.#now()
+    this.#armSyncDeadline()
     this.publish()
 
-    const current = () => generation === this.generation && this.attempting
+    const current = () => generation === this.#generation && this.#attempting
     let socket: Socket
     try {
       socket = this.#connect({
-        onOpen: () => current() && this.handleOpen(),
-        onMessage: (text) => current() && this.handleMessage(text),
-        onClose: (code) => current() && this.dropConnection(code),
+        onOpen: () => current() && this.#handleOpen(),
+        onMessage: (text) => current() && this.#handleMessage(text),
+        onClose: (code) => current() && this.#dropConnection(code),
       })
     } catch {
-      if (current()) this.dropConnection()
+      if (current()) this.#dropConnection()
       return
     }
     if (current()) this.#socket = socket
     else closeQuietly(socket)
   }
 
-  private handleOpen(): void {
-    if (this.open) return
-    this.open = true
-    this.epochFloor = 0
+  #handleOpen(): void {
+    if (this.#open) return
+    this.#open = true
+    this.#epochFloor = 0
     this.recovering = false
-    this.lastInboundAt = this.now()
-    this.armLiveness()
+    this.#lastInboundAt = this.#now()
+    this.#armLiveness()
     const requestId = this.newRequestId()
-    this.latestRequestId = requestId
-    this.awaitingSnapshot = true
+    this.#latestRequestId = requestId
+    this.#awaitingSnapshot = true
     this.#send({ type: 'hello', version: PROTOCOL_VERSION, viewId: HELLO_VIEW_ID, requestId })
-    if (this.open && this.requestedViewId !== HELLO_VIEW_ID) this.requestView()
+    if (this.#open && this.#requestedViewId !== HELLO_VIEW_ID) this.#requestView()
     else this.publish()
   }
 
-  private requestView(): void {
+  #requestView(): void {
     const requestId = this.newRequestId()
-    this.latestRequestId = requestId
-    this.awaitingSnapshot = true
+    this.#latestRequestId = requestId
+    this.#awaitingSnapshot = true
     // The answer to this request is the authoritative snapshot being waited for.
-    this.recoveryTimer = cancel(this.recoveryTimer)
-    this.armSyncDeadline()
-    this.#send({ type: 'view', viewId: this.requestedViewId, requestId })
+    this.#recoveryTimer = cancel(this.#recoveryTimer)
+    this.#armSyncDeadline()
+    this.#send({ type: 'view', viewId: this.#requestedViewId, requestId })
     this.publish()
   }
 
-  private dropConnection(closeCode?: number): void {
-    if (!this.attempting) return
+  #dropConnection(closeCode?: number): void {
+    if (!this.#attempting) return
     // Only a close that carries a code says anything about being refused.
-    if (closeCode !== undefined) this.denied = DENIED_CLOSE_CODES.includes(closeCode)
+    if (closeCode !== undefined) this.#denied = DENIED_CLOSE_CODES.includes(closeCode)
     // A refused display is signed out: what the last identity was shown is not kept for the next viewer.
-    if (this.denied) {
-      this.model = null
-      this.viewId = null
+    if (this.#denied) {
+      this.#model = null
+      this.#viewId = null
     }
-    this.attempting = false
-    this.open = false
+    this.#attempting = false
+    this.#open = false
     const socket = this.#socket
     this.#socket = null
     closeQuietly(socket)
-    this.syncTimer = cancel(this.syncTimer)
-    this.recoveryTimer = cancel(this.recoveryTimer)
-    this.livenessTimer = cancel(this.livenessTimer)
-    this.latestRequestId = null
-    this.awaitingSnapshot = false
+    this.#syncTimer = cancel(this.#syncTimer)
+    this.#recoveryTimer = cancel(this.#recoveryTimer)
+    this.#livenessTimer = cancel(this.#livenessTimer)
+    this.#latestRequestId = null
+    this.#awaitingSnapshot = false
     this.recovering = false
     this.epoch = null
     this.stale = true
-    if (this.downSince === null) this.downSince = this.now()
+    if (this.#downSince === null) this.#downSince = this.#now()
 
     this.onUnavailable?.('disconnected')
 
     this.publish()
-    this.scheduleRetry()
+    this.#scheduleRetry()
   }
 
   protected onUnavailable?(reason: SessionUnavailable): void
 
-  private scheduleRetry(): void {
-    if (!this.started || this.retryTimer !== null) return
+  #scheduleRetry(): void {
+    if (!this.#started || this.#retryTimer !== null) return
     const { backoffBaseMs, backoffCapMs } = this.timings
-    const ceiling = Math.min(backoffCapMs, backoffBaseMs * 2 ** Math.min(this.failedAttempts, 16))
-    this.failedAttempts += 1
+    const ceiling = Math.min(backoffCapMs, backoffBaseMs * 2 ** Math.min(this.#failedAttempts, 16))
+    this.#failedAttempts += 1
     // Jitter only ever shortens the wait, so the cap holds with jitter included.
-    const delay = ceiling * (0.5 + 0.5 * Math.min(1, Math.max(0, this.random())))
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null
-      this.connectNow()
+    const delay = ceiling * (0.5 + 0.5 * Math.min(1, Math.max(0, this.#random())))
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = null
+      this.#connectNow()
     }, delay)
   }
 
-  private armSyncDeadline(): void {
-    this.syncTimer = cancel(this.syncTimer)
-    this.syncTimer = setTimeout(() => {
-      this.syncTimer = null
-      this.dropConnection()
+  #armSyncDeadline(): void {
+    this.#syncTimer = cancel(this.#syncTimer)
+    this.#syncTimer = setTimeout(() => {
+      this.#syncTimer = null
+      this.#dropConnection()
     }, this.timings.attemptTimeoutMs)
   }
 
@@ -379,21 +379,21 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
    * arrived. Rather than leave controls disabled for good, ask for the view
    * once; that request is then covered by the ordinary sync deadline.
    */
-  private armRecoveryDeadline(): void {
-    if (this.recoveryTimer !== null) return
-    this.recoveryTimer = setTimeout(() => {
-      this.recoveryTimer = null
-      if (!this.open || !this.recovering || this.awaitingSnapshot) return
-      this.stats.resyncs += 1
-      this.requestView()
+  #armRecoveryDeadline(): void {
+    if (this.#recoveryTimer !== null) return
+    this.#recoveryTimer = setTimeout(() => {
+      this.#recoveryTimer = null
+      if (!this.#open || !this.recovering || this.#awaitingSnapshot) return
+      this.#stats.resyncs += 1
+      this.#requestView()
     }, this.timings.attemptTimeoutMs)
   }
 
-  private armLiveness(): void {
-    this.livenessTimer = cancel(this.livenessTimer)
-    this.livenessTimer = setTimeout(() => {
-      this.livenessTimer = null
-      this.dropConnection()
+  #armLiveness(): void {
+    this.#livenessTimer = cancel(this.#livenessTimer)
+    this.#livenessTimer = setTimeout(() => {
+      this.#livenessTimer = null
+      this.#dropConnection()
     }, this.timings.livenessTimeoutMs)
   }
 
@@ -402,150 +402,150 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
       if (!this.#socket) throw new Error('no socket')
       this.#socket.send(JSON.stringify(message))
     } catch {
-      this.dropConnection()
+      this.#dropConnection()
     }
   }
 
   // Inbound frames
 
-  private handleMessage(text: string): void {
-    if (!this.open) return
+  #handleMessage(text: string): void {
+    if (!this.#open) return
     const message = parseServerMessage(text)
     if (!message) {
-      this.drop()
+      this.#drop()
       return
     }
-    this.lastInboundAt = this.now()
-    this.armLiveness()
+    this.#lastInboundAt = this.#now()
+    this.#armLiveness()
     switch (message.type) {
       case 'snapshot':
-        this.onSnapshot(message)
+        this.#onSnapshot(message)
         break
       case 'diff':
-        this.onDiff(message)
+        this.#onDiff(message)
         break
       case 'result':
-        if (!this.onResult?.(message)) this.drop()
+        if (!this.onResult?.(message)) this.#drop()
         break
       case 'heartbeat':
-        this.onHeartbeat(message)
+        this.#onHeartbeat(message)
         break
     }
   }
 
-  private onHeartbeat(message: HeartbeatMessage): void {
+  #onHeartbeat(message: HeartbeatMessage): void {
     this.available = message.available
     if (!message.available) {
       // The epoch in hand is from before the outage. Only a newer snapshot
       // re-enables controls, however many heartbeats report upstream back.
       this.recovering = true
-      this.recoveryTimer = cancel(this.recoveryTimer)
+      this.#recoveryTimer = cancel(this.#recoveryTimer)
       this.onUnavailable?.('unavailable')
-    } else if (this.recovering && !this.awaitingSnapshot) {
-      this.armRecoveryDeadline()
+    } else if (this.recovering && !this.#awaitingSnapshot) {
+      this.#armRecoveryDeadline()
     }
     this.#send(message)
     this.publish()
   }
 
-  private onSnapshot(message: SnapshotMessage): void {
+  #onSnapshot(message: SnapshotMessage): void {
     // One rule covers the first snapshot and every recovery snapshot: it must
     // answer the latest request on this connection, for the view now wanted,
     // under an epoch newer than any accepted here. A snapshot for an earlier
     // request (navigated away), a replay or an older epoch is only dropped: it
     // never replaces the model, and it never triggers a resync or a reconnect.
     if (
-      message.requestId !== this.latestRequestId ||
-      message.viewId !== this.requestedViewId ||
-      message.epoch <= this.epochFloor
+      message.requestId !== this.#latestRequestId ||
+      message.viewId !== this.#requestedViewId ||
+      message.epoch <= this.#epochFloor
     ) {
-      this.drop()
+      this.#drop()
       return
     }
-    this.awaitingSnapshot = false
-    this.syncTimer = cancel(this.syncTimer)
-    this.recoveryTimer = cancel(this.recoveryTimer)
+    this.#awaitingSnapshot = false
+    this.#syncTimer = cancel(this.#syncTimer)
+    this.#recoveryTimer = cancel(this.#recoveryTimer)
     // A snapshot taken while upstream is down is not one to send commands on.
     this.recovering = !message.available
-    this.epochFloor = message.epoch
+    this.#epochFloor = message.epoch
     this.epoch = message.epoch
-    this.seq = 0
-    this.viewId = message.viewId
-    this.model = message.model
+    this.#seq = 0
+    this.#viewId = message.viewId
+    this.#model = message.model
     this.available = message.available
     this.stale = false
-    this.denied = false
-    this.failedAttempts = 0
-    if (this.downSince !== null) {
-      const duration = Math.max(0, this.now() - this.downSince)
-      this.downSince = null
+    this.#denied = false
+    this.#failedAttempts = 0
+    if (this.#downSince !== null) {
+      const duration = Math.max(0, this.#now() - this.#downSince)
+      this.#downSince = null
       // The first connection of a page load is a load, not a reconnect.
-      if (this.generation > 1) {
-        this.stats.reconnects += 1
-        this.stats.lastReconnectMs = duration
-        this.onReconnect(duration)
+      if (this.#generation > 1) {
+        this.#stats.reconnects += 1
+        this.#stats.lastReconnectMs = duration
+        this.#onReconnect(duration)
       }
     }
     this.publish()
   }
 
-  private onDiff(message: DiffMessage): void {
-    if (this.awaitingSnapshot || this.epoch === null || message.epoch !== this.epoch) {
-      this.drop()
+  #onDiff(message: DiffMessage): void {
+    if (this.#awaitingSnapshot || this.epoch === null || message.epoch !== this.epoch) {
+      this.#drop()
       return
     }
-    if (message.seq <= this.seq) {
-      this.drop()
+    if (message.seq <= this.#seq) {
+      this.#drop()
       return
     }
-    if (message.seq !== this.seq + 1) {
-      this.stats.resyncs += 1
-      this.requestView()
+    if (message.seq !== this.#seq + 1) {
+      this.#stats.resyncs += 1
+      this.#requestView()
       return
     }
-    const next: Model = { ...this.model, ...message.changes }
+    const next: Model = { ...this.#model, ...message.changes }
     for (const key of message.removed) delete next[key]
-    this.model = next
-    this.seq = message.seq
+    this.#model = next
+    this.#seq = message.seq
     this.publish()
   }
 
   protected onResult?(message: ResultMessage): boolean
 
-  private drop(): void {
-    this.stats.dropped += 1
+  #drop(): void {
+    this.#stats.dropped += 1
     this.publish()
   }
 
   // Derived state
 
   protected currentPhase(): Phase {
-    if (!this.attempting) return this.started ? 'offline' : 'connecting'
-    if (!this.open) return 'connecting'
-    if (this.awaitingSnapshot || this.epoch === null) return 'syncing'
+    if (!this.#attempting) return this.#started ? 'offline' : 'connecting'
+    if (!this.#open) return 'connecting'
+    if (this.#awaitingSnapshot || this.epoch === null) return 'syncing'
     // Upstream is back and the snapshot that replaces the pre-outage one is due.
     return this.recovering && this.available ? 'syncing' : 'live'
   }
 
-  private connectionState(): ReadOnlySessionState {
+  #connectionState(): ReadOnlySessionState {
     return {
       phase: this.currentPhase(),
-      requestedViewId: this.requestedViewId,
-      viewId: this.viewId,
+      requestedViewId: this.#requestedViewId,
+      viewId: this.#viewId,
       epoch: this.epoch,
-      seq: this.seq,
-      model: this.model,
+      seq: this.#seq,
+      model: this.#model,
       available: this.available,
       stale: this.stale,
-      denied: this.denied,
-      stats: { ...this.stats },
+      denied: this.#denied,
+      stats: { ...this.#stats },
     }
   }
 
   protected abstract snapshotState(state: ReadOnlySessionState): State
 
   protected publish(): void {
-    this.store.set(this.snapshotState(this.connectionState()))
+    this.#store.set(this.snapshotState(this.#connectionState()))
   }
 }
 
@@ -563,10 +563,10 @@ export class ReadOnlyPanelSession extends GatewaySession<ReadOnlySessionState> {
 /** Adds command dispatch, optimistic overlays and feedback to the shared session. */
 export class PanelSession extends GatewaySession<SessionState> {
   readonly #sendCommand: CommandSender
-  private readonly pending = new Map<string, PendingCommand>()
-  private feedback: Feedback | null = null
-  private feedbackId = 0
-  private feedbackTimer: Timer = null
+  readonly #pending = new Map<string, PendingCommand>()
+  #feedback: Feedback | null = null
+  #feedbackId = 0
+  #feedbackTimer: Timer = null
 
   constructor(options: SessionOptions) {
     // Only the control session receives the private wire sender for commands.
@@ -580,7 +580,7 @@ export class PanelSession extends GatewaySession<SessionState> {
   }
 
   override stop(): void {
-    this.feedbackTimer = cancel(this.feedbackTimer)
+    this.#feedbackTimer = cancel(this.#feedbackTimer)
     super.stop()
   }
 
@@ -591,21 +591,21 @@ export class PanelSession extends GatewaySession<SessionState> {
    * command is not queued and nothing is ever replayed.
    */
   command(actionId: string, args: Model, overlay: Model = {}): string | null {
-    if (!this.controlsEnabled() || this.epoch === null) return null
-    for (const entry of this.pending.values()) {
+    if (!this.#controlsEnabled() || this.epoch === null) return null
+    for (const entry of this.#pending.values()) {
       if (entry.actionId === actionId) return null
     }
     const requestId = this.newRequestId()
-    const timer = setTimeout(() => this.onCommandDeadline(requestId), this.timings.commandTimeoutMs)
-    this.pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
+    const timer = setTimeout(() => this.#onCommandDeadline(requestId), this.timings.commandTimeoutMs)
+    this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
     this.publish()
     return requestId
   }
 
   dismissFeedback(): void {
-    this.feedbackTimer = cancel(this.feedbackTimer)
-    this.feedback = null
+    this.#feedbackTimer = cancel(this.#feedbackTimer)
+    this.#feedback = null
     this.publish()
   }
 
@@ -615,16 +615,16 @@ export class PanelSession extends GatewaySession<SessionState> {
    */
   protected override onUnavailable(reason: SessionUnavailable): void {
     let failed: PendingCommand | null = null
-    for (const entry of [...this.pending.values()]) {
+    for (const entry of [...this.#pending.values()]) {
       clearTimeout(entry.timer)
-      this.pending.delete(entry.requestId)
+      this.#pending.delete(entry.requestId)
       failed ??= entry
     }
-    if (failed) this.showFeedback(failed.actionId, reason)
+    if (failed) this.#showFeedback(failed.actionId, reason)
   }
 
   protected override onResult(message: ResultMessage): boolean {
-    const entry = this.pending.get(message.requestId)
+    const entry = this.#pending.get(message.requestId)
     if (!entry) return false
     switch (message.status) {
       case 'accepted':
@@ -637,54 +637,54 @@ export class PanelSession extends GatewaySession<SessionState> {
         // it only ends the command: the optimistic value goes, and the latest
         // model, which the diffs keep current, is what is shown and tapped next.
         clearTimeout(entry.timer)
-        this.pending.delete(entry.requestId)
+        this.#pending.delete(entry.requestId)
         break
       case 'rejected':
       case 'error':
         clearTimeout(entry.timer)
-        this.pending.delete(entry.requestId)
-        this.showFeedback(entry.actionId, message.status)
+        this.#pending.delete(entry.requestId)
+        this.#showFeedback(entry.actionId, message.status)
         break
     }
     this.publish()
     return true
   }
 
-  private onCommandDeadline(requestId: string): void {
-    const entry = this.pending.get(requestId)
+  #onCommandDeadline(requestId: string): void {
+    const entry = this.#pending.get(requestId)
     if (!entry) return
-    this.pending.delete(requestId)
-    this.showFeedback(entry.actionId, 'timeout')
+    this.#pending.delete(requestId)
+    this.#showFeedback(entry.actionId, 'timeout')
     this.publish()
   }
 
-  private showFeedback(actionId: string, reason: FeedbackReason): void {
-    this.feedbackTimer = cancel(this.feedbackTimer)
-    this.feedback = { id: ++this.feedbackId, actionId, reason }
-    this.feedbackTimer = setTimeout(() => {
-      this.feedbackTimer = null
-      this.feedback = null
+  #showFeedback(actionId: string, reason: FeedbackReason): void {
+    this.#feedbackTimer = cancel(this.#feedbackTimer)
+    this.#feedback = { id: ++this.#feedbackId, actionId, reason }
+    this.#feedbackTimer = setTimeout(() => {
+      this.#feedbackTimer = null
+      this.#feedback = null
       this.publish()
     }, this.timings.feedbackMs)
   }
 
-  private controlsEnabled(): boolean {
+  #controlsEnabled(): boolean {
     return this.currentPhase() === 'live' && this.available && !this.stale && !this.recovering
   }
 
   protected snapshotState(state: ReadOnlySessionState): SessionState {
     let display = state.model
     const pendingActions: string[] = []
-    for (const entry of this.pending.values()) {
+    for (const entry of this.#pending.values()) {
       pendingActions.push(entry.actionId)
       if (display && entry.epoch === this.epoch) display = { ...display, ...entry.overlay }
     }
     return {
       ...state,
       display,
-      controlsEnabled: this.controlsEnabled(),
+      controlsEnabled: this.#controlsEnabled(),
       pendingActions,
-      feedback: this.feedback,
+      feedback: this.#feedback,
     }
   }
 }

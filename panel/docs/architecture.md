@@ -30,16 +30,21 @@ existing AppDaemon outputs during migration. A test double runs only in
 isolated tests. The separate approvals for identity, installation and device
 commands still apply.
 
-The proposed fixture set is Home and room navigation, everyday controls,
+The original fixture proposal covered Home and room navigation, everyday controls,
 clock and weather, calendar, timers, Family Countdown, notifications, school
 lunch and schedule, and read-only security and climate status. Home uses
-fixed-size summaries and mounts features only where needed. Cameras, rotating
-photos, media browsing, the Vestaboard studio, health and repair surfaces,
-remote commands and backend ports are deferred under the current proposal.
+fixed-size summaries and mounts features only where needed. The proposal
+deferred cameras, rotating photos, media browsing, the Vestaboard studio,
+health and repair surfaces, remote commands and backend ports.
 `door_notify`, `laundry_notify`, `zigbee_ota`, `assist_exposure_guard`,
 `calendar_from_schedule_app` and `detection_summary` capture are outside the
 current Panel scope.
 The fixture preview is in [GitHub PR #316](https://github.com/thaynes43/hass-sandbox/pull/316).
+
+Everyday version 6 follows the UniFi Connect dashboard (OP1334). The
+[connected Home layout](../client/README.md#home-layout) has fifteen cards
+across four columns and twelve room shortcuts. Music sits between Weather
+and Notifications. The Health checks sit below Photos at bottom right.
 
 The shell renders an ordered list of stable slot IDs from a versioned Everyday
 layout definition. A slot references a registered feature and view by stable
@@ -48,7 +53,10 @@ key view instances by slot ID. The browser stores two preferences locally. Card 
 keyed by display and layout ID. The [theme](../client/README.md#theme) stores
 the palette and mode separately. Q-01 (14 December 2026, OP1152) sets the
 default to Noctis Dark. Resetting card order preserves the theme.
-On load, keep the saved order for eligible IDs, discard duplicates and unknown
+On load, a saved order without a layout version that exactly matches a
+previous factory order uses the current default. New saves include the
+layout version so even a deliberate return to an earlier order persists.
+For all other orders keep the saved order for eligible IDs, discard duplicates and unknown
 IDs, and append newly eligible default slots in default order. Missing or
 unreadable stored preferences load the default. Reset deletes that display's
 override and reapplies the current Everyday default. Feature and action

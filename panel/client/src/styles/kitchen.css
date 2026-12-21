@@ -28,8 +28,8 @@
 }
 
 .home .place[data-place='0'] { grid-area: 1 / 1 / span 16 / span 2; }
-.home .place[data-place='1'] { grid-area: 17 / 1 / span 20 / span 2; }
-.home .place[data-place='2'] { grid-area: 37 / 1 / span 12 / span 2; }
+.home .place[data-place='1'] { grid-area: 17 / 1 / span 12 / span 2; }
+.home .place[data-place='2'] { grid-area: 29 / 1 / span 20 / span 2; }
 
 .home .place[data-place='3'] { grid-area: 1 / 3 / span 5 / span 2; }
 .home .place[data-place='4'] { grid-area: 6 / 3 / span 5 / span 1; }
@@ -232,13 +232,39 @@
 .counts span { padding: 0.22em 0.6em; border-radius: var(--pill); }
 .home .place[data-fit='half'] .counts span { padding: 0.16em 0.28em; }
 .home .place[data-fit='half'] .counts { gap: 2px; font-size: max(12px, 0.84em); }
-.home .place[data-fit='compact'] .group:has(.counts) {
+.home .place[data-fit='compact'] .group:has(.counts, .doors) {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
   gap: 0.5em;
 }
 .home .place[data-fit='compact'] .counts { justify-content: flex-end; }
+.home .place[data-fit='compact'] .group:has(.doors) {
+  padding-inline: 0.5vw;
+  gap: 0.2em;
+  align-items: safe center;
+}
+.doors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.6em), 1fr));
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: max(12px, 0.84em);
+  line-height: 1.1;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.doors > span { display: flex; flex-direction: column; justify-content: end; }
+.doors > span > span { border-radius: var(--pill); font-weight: 500; }
+.doors .quiet { color: var(--muted); }
+.home .place[data-fit='compact'] .group:has(.doors):not([data-arr]) .title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+.home .place[data-fit='compact'] .group[data-arr] .doors { display: none; }
 .home .place[data-fit='half'] .group .badge { width: 1.5em; height: 1.5em; }
 .home .place[data-fit='half'] .group .title { font-size: 1em; }
 .home .place[data-fit='half'] .group[data-slot='home.cameras']:not([aria-disabled]) .head::after {

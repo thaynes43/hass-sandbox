@@ -5,7 +5,9 @@ client, gateway, feature and rollout contracts for the adjustable Home MVP
 (OP1097), under the Panel platform epic (OP1021) and saga OP547.
 
 Tom approved **Everyday** on 13 December 2026 as the MVP starting layout.
-Each display can reorder its own layout and reset to that default. The MVP
+Its [Home layout](client/README.md#home-layout) follows the four columns of
+the UniFi Connect dashboard. Each display can rearrange its movable cards
+and reset to that default without changing its theme. The MVP
 feature list is provisional pending OP1013 Q02. OP1022
 delivers the decision record. OP1023 supplies the workspace and CI skeleton
 that precede platform implementation.
@@ -26,8 +28,8 @@ cards for [detailed views](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
 entity readings.
-Camera streams, photo rotation, media playback and device commands still need
-separate work.
+Photos follows the current Immich frame. Camera streams, playback controls
+and device commands still need separate work.
 The original static trial remains an isolated test artifact. The connected
 deployment and pilot have separate gates under OP1029 and OP1076.
 

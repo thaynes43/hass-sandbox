@@ -8,8 +8,8 @@
   // A timer tick can replace a reading with an equivalent object. Only a
   // new revision should cancel the request.
   const source = $derived((yard ? './assets/yard/' : art ? './assets/art/' : './assets/frame/') + revision)
-  let visible = $state(!document.hidden)
-  let url = $state<string | null>(null)
+  let visible = $state.raw(!document.hidden)
+  let url = $state.raw<string | null>(null)
   let owned = ''
   let shownSource = ''
   let previousAlbum: string | undefined

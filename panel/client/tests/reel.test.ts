@@ -288,7 +288,7 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   assert.ok(script.includes('if (mark === start.label) turn(step, event)'))
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
-  assert.ok(script.includes('let held: ShelfHold | null = $state(null)'))
+  assert.ok(script.includes('let held: ShelfHold | null = $state.raw(null)'))
   assert.doesNotMatch(source, /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group \}\))/)
 })
 

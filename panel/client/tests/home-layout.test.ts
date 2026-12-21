@@ -12,9 +12,10 @@ import {
   type StorageLike,
 } from '../src/core/layout.ts'
 
-// The default order before the kitchen Home (layout version 3), kept here as a saved order would hold it.
-const BEFORE = ['weather', 'calendar', 'notifications', 'cameras', 'garage', 'locks', 'music', 'movies', 'climate', 'photos', 'health', 'board']
-const AFTER = ['weather', 'notifications', 'health', 'garage', 'locks', 'cameras', 'climate', 'board', 'calendar', 'movies', 'photos', 'music']
+const V2 = ['notifications', 'weather', 'countdown', 'calendar', 'music', 'movies', 'photos', 'garage', 'locks', 'climate', 'cameras', 'health', 'board']
+const V3 = ['weather', 'calendar', 'notifications', 'cameras', 'garage', 'locks', 'music', 'movies', 'climate', 'photos', 'health', 'board']
+const V5 = ['weather', 'notifications', 'health', 'garage', 'locks', 'cameras', 'climate', 'board', 'calendar', 'movies', 'photos', 'music']
+const CONNECT = ['weather', 'music', 'notifications', 'garage', 'locks', 'cameras', 'climate', 'board', 'calendar', 'movies', 'photos', 'health']
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -28,36 +29,34 @@ function memory(): StorageLike & { data: Map<string, string> } {
   }
 }
 
-test('the default Home order follows the kitchen dashboard, with the same twelve movable and three fixed groups', () => {
+test('UniFi Connect Home keeps twelve movable groups and three fixed groups', () => {
   const order = EVERYDAY_LAYOUT.slots.map((slot) => slot.id)
-  assert.notDeepEqual(BEFORE, AFTER)
-  assert.deepEqual(order, AFTER)
-  assert.deepEqual([...order].sort(), [...BEFORE].sort())
+  assert.deepEqual(order, CONNECT)
+  assert.deepEqual([...order].sort(), [...V5].sort())
   assert.deepEqual(EVERYDAY_LAYOUT.fixed.map((slot) => slot.id), ['timers', 'lunch', 'schedule'])
   assert.deepEqual(EVERYDAY_LAYOUT.slots.map((slot) => slot.label), [
-    'Weather', 'Notifications', 'Health', 'Garage', 'Locks', 'Cameras', 'Climate', 'Board', 'Calendar', 'Movies', 'Photos', 'Music',
+    'Weather', 'Music', 'Notifications', 'Garage', 'Locks', 'Cameras', 'Climate', 'Board', 'Calendar', 'Movies', 'Photos', 'Health',
   ])
 })
 
-test('an order saved before the change still loads as saved, a swap is kept, and reset gives the new default', () => {
+test('only exact old defaults migrate, preserving customized displays and any new explicit return to a prior order', () => {
   const storage = memory()
   const key = layoutKey('d1', EVERYDAY_LAYOUT.id)
   assert.equal(key, 'panel.layout.d1.everyday')
-  // No preference: the new default.
-  assert.deepEqual(loadOrder(storage, 'd1', EVERYDAY_LAYOUT), AFTER)
-  // A preference written by the earlier client, in its stored format.
-  storage.setItem(key, JSON.stringify({ v: 1, order: BEFORE }))
-  assert.deepEqual(loadOrder(storage, 'd1', EVERYDAY_LAYOUT), BEFORE)
-  // A swap on the new default is saved and read back unchanged.
-  const swapped = swapSlots(AFTER, 'garage', 'health')
-  assert.equal(swapped[3], 'health')
-  assert.equal(swapped[2], 'garage')
-  assert.equal(saveOrder(storage, 'd1', EVERYDAY_LAYOUT, swapped), true)
-  assert.deepEqual(JSON.parse(storage.data.get(key)!), { v: 1, order: swapped })
-  assert.deepEqual(loadOrder(storage, 'd1', EVERYDAY_LAYOUT), swapped)
-  assert.deepEqual(resetOrder(storage, 'd1', EVERYDAY_LAYOUT), AFTER)
+  const load = () => loadOrder(storage, 'd1', EVERYDAY_LAYOUT)
+  assert.deepEqual(load(), CONNECT)
+  for (const order of [V2, V3, V5, CONNECT]) {
+    storage.setItem(key, JSON.stringify({ v: 1, order }))
+    assert.deepEqual(load(), CONNECT)
+    const custom = swapSlots(order, 'garage', 'health')
+    storage.setItem(key, JSON.stringify({ v: 1, order: custom }))
+    assert.deepEqual(load(), custom.filter((id) => id !== 'countdown'))
+  }
+  assert.equal(saveOrder(storage, 'd1', EVERYDAY_LAYOUT, V5), true)
+  assert.deepEqual(load(), V5)
+  assert.deepEqual(resetOrder(storage, 'd1', EVERYDAY_LAYOUT), CONNECT)
   assert.equal(storage.data.has(key), false)
-  assert.deepEqual(loadOrder(storage, 'd1', EVERYDAY_LAYOUT), AFTER)
+  assert.deepEqual(load(), CONNECT)
 })
 
 test('each movable place has a column and a fit, in reading order, and the fixed groups follow column two', () => {
@@ -97,6 +96,12 @@ test('Home marks every place with a stable index and its fit, and the stylesheet
     }
   }
   assert.equal(cells.size, 8 * 48)
+
+  // UniFi Connect puts the check badges directly below the photo at the bottom right.
+  const area = (slot: string) => areas.get(`place:${CONNECT.indexOf(slot)}`)!
+  assert.deepEqual(area('health'), [36, 7, 13, 2])
+  assert.deepEqual(area('notifications'), [29, 1, 20, 2])
+  assert.ok(area('music')[2] < area('notifications')[2])
 
   // A place starts in the column the layout names, and only the two halves take a single half-column.
   EVERYDAY_LAYOUT.places.forEach((place, index) => {

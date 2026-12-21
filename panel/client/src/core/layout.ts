@@ -37,18 +37,18 @@ export interface LayoutDefinition {
 }
 
 /**
- * Four equal columns. The first holds the weather lead, notifications and health.
+ * UniFi Connect Home. The first column holds weather, music and notifications.
  * The second holds the compact garage row, locks and cameras side by side, climate,
  * then the fixed timers, lunch and schedule. The third holds the board, the calendar
- * and movies. The fourth holds the portrait photo above music.
+ * and movies. The fourth holds the portrait photo above the health checks.
  */
 export const EVERYDAY_LAYOUT: LayoutDefinition = {
   id: 'everyday',
-  version: 5,
+  version: 6,
   slots: [
     { id: 'weather', label: 'Weather' },
+    { id: 'music', label: 'Music' },
     { id: 'notifications', label: 'Notifications' },
-    { id: 'health', label: 'Health' },
     { id: 'garage', label: 'Garage' },
     { id: 'locks', label: 'Locks' },
     { id: 'cameras', label: 'Cameras' },
@@ -57,7 +57,7 @@ export const EVERYDAY_LAYOUT: LayoutDefinition = {
     { id: 'calendar', label: 'Calendar' },
     { id: 'movies', label: 'Movies' },
     { id: 'photos', label: 'Photos' },
-    { id: 'music', label: 'Music' },
+    { id: 'health', label: 'Health' },
   ],
   fixed: [
     { id: 'timers', label: 'Timers' },
@@ -119,6 +119,19 @@ function defaultIds(layout: LayoutDefinition): string[] {
   return layout.slots.map((slot) => slot.id)
 }
 
+// Undo could save a factory order as an override. Only exact, unversioned
+// defaults migrate. Version 4 already matches the UniFi Connect order.
+function oldDefault(order: unknown): boolean {
+  return Array.isArray(order) && [
+    'notifications weather countdown calendar music movies photos garage locks climate cameras health board',
+    'weather calendar notifications cameras garage locks music movies climate photos health board',
+    'weather notifications health garage locks cameras climate board calendar movies photos music',
+  ].some((previous) => {
+    const ids = previous.split(' ')
+    return ids.length === order.length && ids.every((id, index) => id === order[index])
+  })
+}
+
 /** Missing, unreadable or wrongly shaped preferences load the default. */
 export function loadOrder(storage: StorageLike | null, displayId: string, layout: LayoutDefinition): string[] {
   let saved: unknown = null
@@ -126,6 +139,7 @@ export function loadOrder(storage: StorageLike | null, displayId: string, layout
     const text = storage?.getItem(layoutKey(displayId, layout.id))
     const parsed: unknown = text ? JSON.parse(text) : null
     if (typeof parsed === 'object' && parsed !== null && 'v' in parsed && parsed.v === STORAGE_FORMAT && 'order' in parsed) {
+      if (layout.id === EVERYDAY_LAYOUT.id && !('layout' in parsed) && oldDefault(parsed.order)) return defaultIds(layout)
       saved = parsed.order
     }
   } catch {
@@ -144,7 +158,7 @@ export function saveOrder(
   try {
     if (!storage) return false
     const clean = resolveOrder(defaultIds(layout), order)
-    storage.setItem(layoutKey(displayId, layout.id), JSON.stringify({ v: STORAGE_FORMAT, order: clean }))
+    storage.setItem(layoutKey(displayId, layout.id), JSON.stringify({ v: STORAGE_FORMAT, layout: layout.version, order: clean }))
     return true
   } catch {
     return false
