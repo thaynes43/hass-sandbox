@@ -109,7 +109,7 @@ async def main() -> None:
     camera_ready.set()
     video_opened: list[str] = []
     video_closed: list[str] = []
-    video_end = asyncio.Event()
+    video_chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
     video_codec = b"avc1.64001F\n"
 
     class SyntheticVideoReader:
@@ -122,12 +122,12 @@ async def main() -> None:
         async def stream(self, entity):
             key, _ = camera_sources[f"/api/camera_proxy/{entity}"]
             video_opened.append(key)
-            video_end.clear()
             try:
                 yield video_codec
                 yield b"\x00\x00\x00\x0cftypfake"
                 yield b"\x00\x00\x00\x0cmooffake"
-                await video_end.wait()
+                while (chunk := await video_chunks.get()) is not None:
+                    yield chunk
             finally:
                 video_closed.append(key)
 
@@ -434,13 +434,15 @@ async def main() -> None:
                             camera_ready.set()
                         reply.update(cameraAttempts=camera_attempts, cameraGets=camera_gets)
                     if cmd == "video":
-                        assert video_fixture and args[0] in ("stats", "supported", "unsupported", "end")
+                        assert video_fixture and args[0] in ("stats", "supported", "unsupported", "sample", "end")
                         if args[0] == "supported":
                             video_codec = b"avc1.64001F\n"
                         elif args[0] == "unsupported":
                             video_codec = b"avc1.ffffff\n"
+                        elif args[0] == "sample":
+                            video_chunks.put_nowait(b"\x00\x00\x00\x0cmoofmore")
                         elif args[0] == "end":
-                            video_end.set()
+                            video_chunks.put_nowait(None)
                         reply.update(videoOpened=video_opened, videoClosed=video_closed)
                     if cmd == "restart":
                         # R10: Home Assistant restarts with code 1012, refuses for one
@@ -517,10 +519,17 @@ async def main() -> None:
                     if cmd == "outage":
                         for ws in list(clients):
                             await ws.close(code=1012)
-                    if cmd in ("delta", "week", "board"):
+                    if cmd in ("delta", "week", "board", "camera-state"):
                         change = None
                         removed = None
-                        if cmd == "board":
+                        if cmd == "camera-state":
+                            assert camera_fixture and args[1] in ("idle", "unavailable")
+                            key = next(
+                                item["entity"] for item in views["home"]
+                                if item["group"] == "cameras" and item["id"] == args[0]
+                            )
+                            value = args[1]
+                        elif cmd == "board":
                             assert week
                             key = BOARD_STATUS
                             record = records[key]
