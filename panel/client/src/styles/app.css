@@ -858,9 +858,9 @@ main.theming > :not(.theme) {
 .palettes,
 .modes {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--gap);
-  flex: 1 0 272px;
+  flex: 1 0 470px;
   min-height: 0;
 }
 

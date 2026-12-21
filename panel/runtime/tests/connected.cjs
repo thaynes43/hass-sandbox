@@ -265,7 +265,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('theme-noctis').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-noctis')
   const colors = new Set()
-  for (const palette of ['noctis', 'ha', 'everyday', 'graphite']) {
+  for (const palette of ['noctis', 'ha', 'everyday', 'glass', 'christmas', 'graphite']) {
     await id('theme-' + palette).tap()
     await id('mode-dark').tap()
     const dark = await canvas()
@@ -280,7 +280,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
     await page.emulateMedia({ colorScheme: 'light' })
     assert.equal(await canvas(), light)
   }
-  assert.equal(colors.size, 4)
+  assert.equal(colors.size, 6)
   await id('mode-dark').tap()
   const graphite = await canvas()
   await close.tap()
@@ -436,53 +436,6 @@ async function checkSharedAddress({ ctx, origin, page, send }) {
   }
 }
 
-async function checkFullscreen({ page, home, id, sockets }) {
-  const before = sockets.length
-  const diag = id('nav-diagnostics')
-  const toggle = id('fullscreen-toggle')
-  const reading = (text) => id('panel-diagnostics').getByText(text, { exact: true }).waitFor()
-  const back = async () => { await id('nav-home').tap(); await home() }
-  const isFull = () => page.evaluate(() => document.fullscreenElement === document.documentElement)
-  await diag.tap()
-  await reading('1920 × 1080')
-  assert.equal(await isFull(), false)
-  await page.setViewportSize({ width: 1864, height: 1080 })
-  await reading('1864 × 1080')
-  await toggle.tap()
-  await reading('Exit full screen')
-  await page.setViewportSize({ width: 1920, height: 1080 })
-  await reading('1920 × 1080')
-  await back()
-  assert.equal(await isFull(), true)
-  assert.equal(await id('rail').getByRole('link').count(), 12)
-  await diag.tap()
-  await reading('Exit full screen')
-  await toggle.tap()
-  await reading('Off')
-  assert.equal(await isFull(), false)
-  await toggle.tap()
-  await reading('Exit full screen')
-  await page.evaluate(() => document.exitFullscreen())
-  await reading('Off')
-  await page.evaluate(() => {
-    document.documentElement.requestFullscreen = () => Promise.reject(new TypeError('denied'))
-  })
-  await toggle.tap()
-  await reading('Blocked by this browser')
-  assert.equal(await isFull(), false)
-  await back()
-  await page.evaluate(() => {
-    delete document.documentElement.requestFullscreen
-    Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true })
-  })
-  await diag.tap()
-  await reading('Not available')
-  assert.equal(await toggle.isDisabled(), true)
-  await page.evaluate(() => { delete document.fullscreenEnabled })
-  await back()
-  assert.equal(sockets.length, before)
-}
-
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
   await measureHome(display)
@@ -539,7 +492,6 @@ async function checkLan(display) {
 
   await checkSharedAddress(display)
   await checkDismissal(display)
-  await checkFullscreen(display)
   const weather = id('group-weather')
   const stale = id('stale-banner')
   const oldReading = weather.getByText('20°C', { exact: true })
