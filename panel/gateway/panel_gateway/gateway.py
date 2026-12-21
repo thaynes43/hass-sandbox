@@ -166,6 +166,12 @@ class Gateway:
         """Whether an admitted display currently has Home open."""
         return any(session.view_id == "home" for session in self._sessions)
 
+    def view_active(self, view_id: str) -> bool:
+        """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
+        if not any(s.view_id == view_id and s.ready and s.epoch is not None for s in self._sessions):
+            return False
+        return self.upstream.scope_ready(self.config.policy.view_entities(view_id))
+
     async def refresh_scope(self) -> None:
         scope = self.scope()
         # Rooms can bind the same entities. Only an active Home view needs their detail.
