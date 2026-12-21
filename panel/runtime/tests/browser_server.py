@@ -347,10 +347,12 @@ async def main() -> None:
                     return
                 if scope["type"] == "websocket":
                     admitted.append(mono_ms())
-                if camera_fixture and scope["type"] == "http" and scope["method"] == "GET":
-                    if scope["path"].startswith("/media/cameras/"):
-                        key = scope["path"].removeprefix("/media/cameras/")
-                        camera_gets[key] = camera_gets.get(key, 0) + 1
+                if (
+                    camera_fixture and scope["type"] == "http" and scope["method"] == "GET"
+                    and scope["path"].startswith("/media/cameras/")
+                ):
+                    key = scope["path"].removeprefix("/media/cameras/")
+                    camera_gets[key] = camera_gets.get(key, 0) + 1
                 # Model the trusted proxy at the loopback fixture's ASGI boundary.
                 if scope["type"] in ("http", "websocket"):
                     headers = [
