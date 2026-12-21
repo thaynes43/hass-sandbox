@@ -20,7 +20,11 @@ from panel_gateway import protocol as p
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
 from panel_gateway.config import DisplayIdentity, GatewayConfig, token_digest
-from panel_gateway.connected import ConnectedFeature, checker_prefix, overlay_checker_rows
+from panel_gateway.connected import (
+    ConnectedFeature,
+    checker_prefix,
+    overlay_checker_rows,
+)
 from panel_gateway.policy import (
     ActionSpec,
     FeatureSpec,
