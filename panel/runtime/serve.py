@@ -284,8 +284,8 @@ def _mount_camera_video(app: FastAPI, gateway: _CameraGateway) -> None:
 
     source = VideoSource()
     if _opt_in("PANEL_CAMERA_WALL"):
-        from panel_gateway.camera_wall import CameraWall
         from panel_gateway.camera_stills import home_cameras
+        from panel_gateway.camera_wall import CameraWall
 
         if len(home_cameras(config.policy)) != 9:
             raise ConfigError("PANEL_CAMERA_WALL requires nine Home cameras")
