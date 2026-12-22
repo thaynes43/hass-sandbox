@@ -117,6 +117,60 @@ async function display(browser, origin, agent) {
   }
 }
 
+async function roomTileAlignment(display, room, keys) {
+  const popup = display.page.locator(`[data-testid="panel-room"][data-room="${room.split('/')[1]}"]`)
+  const tiles = []
+  for (const key of keys) {
+    const detail = popup.getByTestId('entry-' + key)
+    await detail.scrollIntoViewIfNeeded()
+    tiles.push(await detail.evaluate(button => {
+      const tile = button.closest('.device-tile')
+      const icon = tile?.querySelector('[data-device-icon]')
+      const caption = tile?.querySelector('.caption')
+      if (!tile || !icon || !caption) return null
+      const frame = tile.getBoundingClientRect()
+      const glyph = icon.getBoundingClientRect()
+      const text = caption.getBoundingClientRect()
+      return {
+        split: !!tile.querySelector('.power'),
+        iconX: glyph.x + glyph.width / 2 - frame.x,
+        iconY: glyph.y + glyph.height / 2 - (frame.y + frame.height / 2),
+        captionX: text.x - frame.x,
+        captionY: text.y + text.height / 2 - (frame.y + frame.height / 2),
+        targets: [...tile.querySelectorAll('button')].map(target => {
+          const rect = target.getBoundingClientRect()
+          return {
+            width: rect.width, height: rect.height,
+            left: rect.left - frame.left, right: rect.right - frame.left,
+            top: rect.top - frame.top, bottom: rect.bottom - frame.top,
+            hit: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button') === target,
+          }
+        }),
+        width: frame.width, height: frame.height,
+      }
+    }))
+  }
+  assert.ok(tiles.every(Boolean), 'every fixture room entry must render an icon and caption in a device tile')
+  assert.deepEqual(tiles.map(tile => tile.split), keys.map((_, index) => index === 0), 'the same popup must mix split and whole tiles')
+  const tolerance = 1 // CSS pixel: tolerate fractional grid rounding, not separate icon tracks.
+  const reference = tiles[0]
+  for (const [index, tile] of tiles.entries()) {
+    const label = 'room tile ' + keys[index]
+    assert.ok(Math.abs(tile.iconX - reference.iconX) <= tolerance, label + ' shares the icon center inset')
+    assert.ok(Math.abs(tile.iconY) <= tolerance, label + ' vertically centers its icon')
+    assert.ok(Math.abs(tile.captionX - reference.captionX) <= tolerance, label + ' shares the caption inset')
+    assert.ok(Math.abs(tile.captionY) <= tolerance, label + ' vertically centers the label and status')
+    assert.equal(tile.targets.length, tile.split ? 2 : 1, label + ' keeps separate power and detail targets')
+    for (const target of tile.targets) {
+      assert.ok(target.width >= 48 && target.height >= 48, label + ' preserves a 48px touch target')
+      assert.ok(target.left >= -tolerance && target.right <= tile.width + tolerance &&
+        target.top >= -tolerance && target.bottom <= tile.height + tolerance, label + ' contains its touch targets')
+      assert.ok(target.hit, label + ' leaves its touch target unobscured')
+    }
+    if (tile.split) assert.ok(tile.targets[0].right <= tile.targets[1].left + tolerance, label + ' keeps power and detail targets from overlapping')
+  }
+}
+
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
   const wall = await display(browser, origin, wallAgent)
@@ -143,6 +197,7 @@ async function check(browser, fixture, send) {
     }
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
+    await roomTileAlignment(wall, room, [key, shade.key])
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
@@ -182,6 +237,12 @@ async function check(browser, fixture, send) {
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'confirmed', 'power HA event confirmation')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="false"][aria-pressed="true"]:enabled`).waitFor()
     await spectator.id('entry-' + key).getByText(/On/).waitFor()
+    // A level bar should not move the label away from the icon's center.
+    await wall.id('level-' + key).waitFor()
+    await roomTileAlignment(wall, room, [key, shade.key])
+    await wall.page.setViewportSize({ width: 1280, height: 720 })
+    await roomTileAlignment(wall, room, [key, shade.key])
+    await wall.page.setViewportSize({ width: 1920, height: 1080 })
 
     await wall.id('entry-' + key).tap()
     await wall.id('device-detail').waitFor()

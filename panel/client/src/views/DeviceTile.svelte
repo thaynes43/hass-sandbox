@@ -37,7 +37,7 @@
     {#if activation}
       Run
     {:else}
-      <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path d={icon.path} /></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path class:filled={icon.filled} d={icon.path} /></svg>
     {/if}
     {#if fault}<span class="issue" aria-hidden="true">!</span>{:else if unavailable}<span class="unavailable-mark" aria-hidden="true"></span>{/if}
   </span>
@@ -82,6 +82,8 @@
 
 <style>
   .device-tile {
+    /* The power button and the leading cell of a single button use the same track. */
+    --icon-track: 56px;
     --device-accent: var(--primary);
     display: flex;
     align-items: stretch;
@@ -101,18 +103,19 @@
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
   .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
   button { min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
-  .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 4px; color: inherit; }
-  .whole { gap: 7px; padding-left: 5px; }
-  .power { display: grid; place-items: center; flex: 0 0 48px; min-width: 48px; min-height: 48px; padding: 0; margin-left: 2px; }
+  .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 0; color: inherit; }
+  .whole { display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr); }
+  .power { display: grid; place-items: center; flex: 0 0 var(--icon-track); }
   .power:disabled { opacity: 1; cursor: default; }
   .power:disabled .symbol { opacity: .66; }
-  .symbol { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; font: 500 14px/1 var(--font);
+  .symbol { position: relative; justify-self: center; display: grid; place-items: center; width: 38px; height: 38px; font: 500 14px/1 var(--font);
     color: var(--muted); border-radius: 13px; background: color-mix(in srgb, var(--muted) 9%, transparent); }
-  .symbol svg { width: 27px; height: 27px; overflow: visible; }
+  .symbol svg { width: 28px; height: 28px; overflow: visible; }
   .symbol path { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
   .controllable .power:not(:disabled) .symbol { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 23%, transparent); }
-  .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 0; }
+  .caption { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 0; }
   .name { color: var(--ink); font: 500 clamp(15px, 1vw, 19px)/1.15 var(--font); overflow-wrap: anywhere; }
   .value { color: var(--muted); font: 400 clamp(14px, .9vw, 17px)/1.15 var(--font); overflow-wrap: anywhere; }
   .active .value { color: var(--device-accent); }
@@ -120,7 +123,7 @@
   .action-note { color: var(--on-error); font: 400 12px/1.15 var(--font); overflow-wrap: anywhere; }
   .unavailable .symbol { background: transparent; color: var(--muted); opacity: .7; }
   .unavailable .value { font-style: italic; }
-  .level { display: block; height: 2px; width: 100%; max-width: 100px; margin-top: 2px; border-radius: 3px;
+  .level { position: absolute; top: 100%; left: 0; height: 2px; width: 100%; max-width: 100px; margin-top: 2px; border-radius: 3px;
     background: color-mix(in srgb, var(--device-accent) 17%, transparent); overflow: hidden; }
   .level > span { display: block; height: 100%; border-radius: inherit; background: var(--device-accent); }
   .issue { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 15px; height: 15px;
@@ -143,7 +146,7 @@
     .level { margin-top: 1px; }
   }
   @media (min-height: 960px) {
-    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .whole { padding-inline: 14px; gap: 14px; }
+    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .device-tile { --icon-track: 76px; }
     :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .symbol { width: 48px; height: 48px; border-radius: 50%; }
     :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .caption { gap: 3px; }
   }

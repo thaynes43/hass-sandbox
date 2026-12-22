@@ -178,6 +178,8 @@
       --tile-pad: 4px;
     }
   }
+  /* Continue the four Overview columns through the two pairs below. */
+  .room[data-room='kitchen-dining'] .banks.curated { column-gap: 10px; }
   /* The Kitchen has seven rows including its headings. Keep a literal px
      value so scrollend can read the same step even on older WebViews. */
   @container (min-height: 504px) {
