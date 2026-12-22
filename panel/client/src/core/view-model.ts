@@ -10,6 +10,7 @@ export type AttributeValue = string | number | boolean
 
 export interface SchoolDay {
   menuLines?: string
+  classLines?: string
   date: string
   title: string
   text: string
@@ -22,6 +23,17 @@ export interface GlanceDay {
   day: number | null
   note: string
   icons: readonly string[]
+}
+
+export interface RotationClass {
+  period: string
+  name: string
+  icon: string
+}
+
+export interface ScheduleCycle {
+  status: 'normal' | 'partial'
+  days: readonly (readonly RotationClass[])[]
 }
 
 export interface ForecastDay {
@@ -61,6 +73,7 @@ export interface Entry {
   schoolDays?: readonly SchoolDay[]
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
+  scheduleCycle?: ScheduleCycle
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
   key: string
@@ -162,13 +175,38 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
     const lines = row.menuLines
     const menuLines = group === 'lunch' && isText(lines) && lines.trim() && !NOT_PLAIN.test(lines.replaceAll('\n', ''))
       ? lines : undefined
-    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}) })
+    const classes = row.classLines
+    const classItems = group === 'schedule' && isText(classes, 4096) ? classes.split('\n') : []
+    const classLines = classItems.length <= 33 && classItems.every(line => line.trim() && !NOT_PLAIN.test(line))
+      ? classItems.join('\n') : undefined
+    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}), ...(classLines ? { classLines } : {}) })
   }
   return rows
 }
 
 // Not plain text: control and layout characters and lone surrogates.
 const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
+
+function scheduleCycle(value: unknown): ScheduleCycle | undefined {
+  if (!isModel(value)) return
+  const { days, status } = value
+  if ((status !== 'normal' && status !== 'partial') || !Array.isArray(days) || days.length !== 6) return
+  const columns: RotationClass[][] = []
+  for (const day of days) {
+    if (!Array.isArray(day) || day.length > 32) return
+    const column: RotationClass[] = []
+    for (const block of day) {
+      if (!isModel(block)) return
+      const { name, period, icon } = block
+      if (!isText(name, 64) || !name.trim() || NOT_PLAIN.test(name) ||
+          !isText(period, 16) || !/^[A-Za-z0-9]+$/.test(period) ||
+          !isText(icon, 24) || !/^[a-z]+(-[a-z]+)*$/.test(icon)) return
+      column.push({ name, period, icon })
+    }
+    columns.push(column)
+  }
+  if (columns.some(day => day.length)) return { status, days: columns }
+}
 
 // One or two rows in date order, none of them empty and at least one with a day
 // and its icons. Any fault drops the whole list, and the summary text shows as before.
@@ -282,8 +320,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
-  if (group === 'schedule' && kind === 'sensor' && state !== null && !/^un(available|known)$/.test(state)) {
-    const glance = scheduleGlance(raw.scheduleGlance)
+  if (group === 'schedule' && kind === 'sensor' && !/^un(available|known)$/.test(state ?? '')) {
+    const cycle = scheduleCycle(raw.scheduleCycle)
+    if (cycle) entry.scheduleCycle = cycle
+    const glance = state === null ? undefined : scheduleGlance(raw.scheduleGlance)
     if (glance) entry.scheduleGlance = glance
   }
   if (group === 'weather' && kind === 'weather' && state !== null) {

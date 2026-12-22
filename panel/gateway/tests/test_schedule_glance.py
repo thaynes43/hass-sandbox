@@ -536,3 +536,54 @@ async def test_live_updates_replace_and_remove_the_glance(glance_policy: Policy)
         await h.clock.advance(0)
         for message in of_type(client.drain(), "diff"):
             assert "scheduleGlance" not in message["changes"].get("rotation", {})
+
+
+def test_cycle_is_ordered_bounded_and_excludes_private_metadata(glance_policy: Policy) -> None:
+    attrs = _published()
+    attrs["cycle"] = {
+        "1": [
+            _cls("Gym", "mdi:run", period="6B1", teacher="Private", student_id="Private"),
+            _cls("Science", "mdi:flask", period="6B3"),
+            _cls("Gym", "mdi:run", period="6B4"),
+            _cls("Lunch", "mdi:food", period="6B5", hidden="true"),
+            _cls("Private", "mdi:run", period="6B6", private=True),
+            _cls("Private", "mdi:run", period="6B7", hide_on_calendars="1"),
+            _cls("Private", "mdi:run", period="bad code"),
+        ],
+        "6": [_cls("Lab", "mdi:unknown", period="A"), _cls("LUNCH", "mdi:food", period="B")],
+        "7": [_cls("Private", "mdi:run", period="6B1")],
+    }
+    states = {**STATES, SCHEDULE: "partial"}
+    entry = project_view(glance_policy, "home", states, {SCHEDULE: attrs})["rotation"]
+    assert entry["scheduleCycle"] == {
+        "status": "partial",
+        "days": [
+            [
+                {"name": "Gym", "period": "6B1", "icon": "run"},
+                {"name": "Science", "period": "6B3", "icon": "flask"},
+                {"name": "Gym", "period": "6B4", "icon": "run"},
+            ],
+            [], [], [], [],
+            [{"name": "Lab", "period": "A", "icon": "school"}],
+        ],
+    }
+    assert "Private" not in repr(entry)
+    for changes in ({SEASON: "off"}, {SCHEDULE: "unavailable"}, {SCHEDULE: "error"}):
+        model = project_view(glance_policy, "home", {**states, **changes}, {SCHEDULE: attrs})
+        assert "scheduleCycle" not in model["rotation"]
+
+
+def test_cycle_cannot_restore_a_hidden_date_or_class(glance_policy: Policy) -> None:
+    attrs = _published()
+    attrs["cycle"] = {"2": [_cls("Lunch", "mdi:food", period="5"), _cls("Science", "mdi:flask", period="6")]}
+
+    def rotation() -> dict[str, Any]:
+        return dict(project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"])
+
+    assert rotation()["scheduleCycle"]["days"][1] == [{"name": "Science", "period": "6", "icon": "flask"}]
+    attrs["today"]["hidden"] = "true"
+    assert "scheduleCycle" not in rotation()
+    del attrs["today"]["hidden"]
+    attrs["cycle"]["2"] = [_cls("Science", "mdi:flask", period="6")] * 33
+    assert "scheduleCycle" not in rotation()
+    assert "schoolDays" in rotation()

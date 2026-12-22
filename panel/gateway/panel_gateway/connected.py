@@ -7,9 +7,9 @@ The binding is supplied at runtime from outside the repository. Its shape is exa
 with all 13 views present and non-empty, and each item exactly
 ``{"id", "entity", "label", "group", "attributes"}``. The model is flat: each key
 is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
-In-season school sensors may also carry sanitized schoolDays rows, and the Home
-schedule sensor a scheduleGlance of one or two rows when it has a readable summary
-(OP1043 H11; see schedule_glance), notification
+In-season school sensors may also carry sanitized schoolDays rows. The Home
+schedule sensor can carry a six-day scheduleCycle and, with a readable summary,
+a scheduleGlance of one or two rows (OP1043 H11, see schedule_glance). Notification
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
@@ -87,6 +87,7 @@ from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
 from panel_gateway.room_facts import GlanceFact, glance_fact
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
+from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
 from panel_gateway.summaries import (
@@ -301,6 +302,7 @@ class ConnectedFeature(FeatureSpec):
         label = self.label
         days: list[dict[str, str]] = []
         glance: list[GlanceRow] | None = None
+        cycle: Rotation | None = None
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
         paused: bool | None = None
@@ -353,6 +355,7 @@ class ConnectedFeature(FeatureSpec):
                     elif self.group == "schedule":
                         days = schedule_week(reported, now=now, source_state=state, season=True)
                         glance = schedule_glance(reported, now=now, source_state=state)
+                        cycle = schedule_cycle(reported, source_state=state)
                     elif self.group == "countdown" and state != "idle":
                         countdowns = countdown_rows(reported)
                     elif self.group == "notifications":
@@ -404,6 +407,8 @@ class ConnectedFeature(FeatureSpec):
             result["schoolDays"] = days
         if glance:
             result["scheduleGlance"] = glance
+        if cycle:
+            result["scheduleCycle"] = cycle
         if countdowns:
             result["countdowns"] = countdowns
         if notices:

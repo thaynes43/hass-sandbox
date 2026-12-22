@@ -15,6 +15,10 @@ _ID_IN_TEXT = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 _TEXT_UNITS = 512
+_NAME_UNITS = 64
+_CLASS_LINES_UNITS = 4096
+_PERIOD = re.compile(r"[A-Za-z0-9]{1,16}", re.ASCII)
+_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", re.ASCII)
 
 
 def _row(value: object) -> Mapping[str, object]:
@@ -53,6 +57,68 @@ def _bounded_text(text: str) -> str:
         encoded[: (_TEXT_UNITS - 1) * 2].decode("utf-16-le", errors="ignore").rstrip()
         + "…"
     )
+
+
+def _clock_range(school_class: Mapping[str, object]) -> str:
+    start, end = school_class.get("start"), school_class.get("end")
+    if (
+        not isinstance(start, str)
+        or not isinstance(end, str)
+        or _CLOCK.fullmatch(start) is None
+        or _CLOCK.fullmatch(end) is None
+        or start >= end
+    ):
+        return ""
+
+    def clock(value: str) -> tuple[str, str]:
+        hour = int(value[:2])
+        return f"{hour % 12 or 12}:{value[3:]}", "AM" if hour < 12 else "PM"
+
+    first, first_half = clock(start)
+    last, last_half = clock(end)
+    first_suffix = f" {first_half}" if first_half != last_half else ""
+    return f"{first}{first_suffix}–{last} {last_half}"
+
+
+def class_label(school_class: Mapping[str, object]) -> str:
+    for key in ("short", "course"):
+        candidate = _display_text(school_class.get(key))
+        if candidate and len(candidate.encode("utf-16-le")) <= _NAME_UNITS * 2:
+            return candidate
+    return ""
+
+
+def period_code(school_class: Mapping[str, object]) -> str:
+    value = school_class.get("period")
+    return value if isinstance(value, str) and _PERIOD.fullmatch(value) else ""
+
+
+def _class_lines(classes: object, note: str) -> str:
+    """Only names, period tokens and valid local clock ranges; preserve repeats.
+
+    The optional note leads the lines so clients can replace the legacy summary
+    without duplicating its class names or losing its note. At most 32 lines of
+    110 UTF-16 units plus separators and a 512-unit note fit the 4096-unit cap.
+    """
+    if not isinstance(classes, list) or len(classes) > 32:
+        return ""
+    lines: list[str] = []
+    for raw_class in classes:
+        school_class = _row(raw_class)
+        if not _schedule_visible(school_class):
+            continue
+        name = class_label(school_class)
+        if not name:
+            continue
+        code = period_code(school_class)
+        period = f"Period {code}" if code else ""
+        lines.append(" · ".join(part for part in (period, _clock_range(school_class), name) if part))
+    if not lines:
+        return ""
+    if note:
+        lines.insert(0, _bounded_text(note))
+    text = "\n".join(lines)
+    return text if len(text.encode("utf-16-le")) <= _CLASS_LINES_UNITS * 2 else ""
 
 
 def schedule_week(
@@ -98,14 +164,16 @@ def schedule_week(
             classes = cycle.get(str(day))
         names = _class_names(classes)
         if day is not None or names or note:
-            result.append(
-                {
-                    "date": stamp,
-                    "title": f"Day {day}" if day is not None else "Schedule",
-                    "text": _bounded_text(
-                        " — ".join(part for part in (names, note) if part)
-                    ),
-                    "status": status,
-                }
-            )
+            projected = {
+                "date": stamp,
+                "title": f"Day {day}" if day is not None else "Schedule",
+                "text": _bounded_text(
+                    " — ".join(part for part in (names, note) if part)
+                ),
+                "status": status,
+            }
+            class_lines = _class_lines(classes, note)
+            if class_lines:
+                projected["classLines"] = class_lines
+            result.append(projected)
     return result

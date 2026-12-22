@@ -95,6 +95,12 @@ def _name(school_class: Mapping[str, object]) -> str:
     return ""
 
 
+def subject_icon(school_class: Mapping[str, object]) -> str:
+    icon = school_class.get("icon")
+    token = icon[len(_ICON_PREFIX):] if isinstance(icon, str) and icon.startswith(_ICON_PREFIX) else ""
+    return token if token in KNOWN_ICONS else UNKNOWN_ICON
+
+
 def _icons(classes: object) -> list[str]:
     if not isinstance(classes, list) or len(classes) > _MAX_CLASSES:
         raise _Omit
@@ -106,9 +112,7 @@ def _icons(classes: object) -> list[str]:
         # A visible class the glance could not stand behind by name is never dropped silently.
         if not _name(school_class):
             raise _Omit
-        icon = school_class.get("icon")
-        token = icon[len(_ICON_PREFIX):] if isinstance(icon, str) and icon.startswith(_ICON_PREFIX) else ""
-        icons.append(token if token in KNOWN_ICONS else UNKNOWN_ICON)
+        icons.append(subject_icon(school_class))
     if len(icons) > _MAX_ICONS:
         raise _Omit
     return icons
