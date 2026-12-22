@@ -822,8 +822,19 @@ async def main() -> None:
                 pass
             finally:
                 camera_ready.set()
-                server.should_exit = True
-                await task
+                try:
+                    # Playwright closes its contexts before sending finish. SansIO can
+                    # still have a peer-closed socket registered until connection_lost.
+                    # Let it drain so Uvicorn shutdown doesn't send a second close.
+                    ws_protocol = config.ws_protocol_class if server.started else None
+                    async with asyncio.timeout(3):
+                        while ws_protocol and any(
+                            isinstance(conn, ws_protocol) for conn in server.server_state.connections
+                        ):
+                            await asyncio.sleep(0.01)
+                finally:
+                    server.should_exit = True
+                    await task
 
 
 if __name__ == "__main__":

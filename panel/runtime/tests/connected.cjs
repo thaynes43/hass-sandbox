@@ -92,10 +92,16 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     } finally {
       if (proc.exitCode === null && proc.signalCode === null) {
         proc.stdin.end('finish\n')
-        await once(proc, 'exit')
+        try {
+          await once(proc, 'exit', { signal: AbortSignal.timeout(15_000) })
+        } finally {
+          if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL')
+        }
       }
     }
   }
+  // Preserve any browser assertion failure. A passing check also needs a clean server exit.
+  assert.equal(proc.exitCode, 0, `browser_server.py exited with ${proc.signalCode ?? proc.exitCode}`)
 }
 
 // Measure gateway frames separately from the two deliberate unfiltered probes.
