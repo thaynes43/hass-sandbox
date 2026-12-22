@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
+import { iconBuild } from '../icon-sprite.ts'
 import { attributeRows, describe, readView, type Entry } from '../src/core/view-model.ts'
 import {
   PLACE_ROWS,
@@ -10,6 +11,7 @@ import {
   forecastDays,
   forecastSections,
   planGlance,
+  weatherIcon,
   weatherReading,
   type ForecastDay,
 } from '../src/core/weather-view.ts'
@@ -126,6 +128,23 @@ test('the Home weather projection keeps only its own reported scale, including w
   }
   const sensor = entry('s', { kind: 'sensor', attributes: { temperature_unit: '°F', unit_of_measurement: 'mph' } })
   assert.deepEqual(readView('home', { s: sensor }).entries[0].attributes, { unit_of_measurement: 'mph' })
+})
+
+test('the daily rows use each source scale while calendar summaries stay unchanged', () => {
+  for (const [attributes, suffix] of [
+    [{ temperature_unit: '°F' }, '°F'],
+    [{ unit_of_measurement: '°C' }, '°C'],
+    [{ temperature_unit: 'K' }, ' K'],
+    [{ unit_of_measurement: 'm/s' }, '°'],
+    [{}, '°'],
+  ] as const) {
+    const entries = readView('home', { w: entry('w', { attributes, forecast: [day(WEEK[0])] }) }).entries
+    const [section] = forecastSections(entries, NOON)
+    const [today] = section.days
+    assert.deepEqual([today.high, today.low], [`64${suffix}`, `47${suffix}`])
+    assert.equal(today.summary, 'Today, Mar 10: Rainy, high 64°, low 47°, 40% chance of precipitation')
+    assert.deepEqual(planGlance(entries, 0, NOON).cells[0].day, today)
+  }
 })
 
 test('bad rows, repeats, past days and extra days are left out without inventing any', () => {
@@ -252,6 +271,33 @@ test('a group with no forecast still lists what it has', () => {
 
 const root = new URL('../', import.meta.url)
 const source = (file: string): string => readFileSync(new URL(file, root), 'utf8')
+
+test('the approved conditions have distinct local outlines in current and daily weather', () => {
+  const { sprite } = iconBuild(source('src/shell/Icon.svelte'))
+  const paths = new Map([...sprite.matchAll(/<path id="icon-([a-z-]+)" d="([^"]+)"\/>/g)].map((m) => [m[1], m[2]]))
+  const shapes = new Set<string>()
+  for (const code of [
+    'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
+    'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
+  ]) {
+    const raw = entry('w', { state: code, forecast: [day(WEEK[0], { condition: code })] })
+    const entries = readView('home', { w: raw }).entries
+    const plan = planGlance(entries, 4, NOON)
+    const icon = weatherIcon(plan.primary?.state)
+    assert.ok(icon)
+    assert.equal(plan.cells[0].day?.icon, icon)
+    assert.equal(forecastSections(entries, NOON)[0].days[0].icon, icon)
+    const path = paths.get(icon)
+    assert.ok(path, code)
+    shapes.add(path)
+  }
+  assert.equal(shapes.size, 15)
+  for (const code of [null, 1, '', 'unknown', 'unavailable', 'notcloudy', 'home', 'constructor', 'Sunny', '<svg>']) {
+    assert.equal(weatherIcon(code), undefined)
+    const [today] = forecastDays(entry('w', { forecast: [{ ...day(WEEK[0]), condition: code }] }), NOON)
+    assert.equal(today.icon, undefined)
+  }
+})
 
 test('the row table matches the Home card it is planned for', () => {
   assert.match(source('src/views/GroupCard.svelte'), /PLACE_ROWS\[place\]/)
