@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -104,6 +106,31 @@ def test_device_capabilities_are_independent_and_do_not_change_read_projections(
         temperature.service_call({"step": 41})
     assert not TemperatureCall("climate", "set_temperature", THERMOSTAT, step=True).well_formed
     assert not TemperatureCall("climate", "set_temperature", THERMOSTAT, step=41).well_formed
+
+
+@pytest.mark.parametrize("view", [ROOM, "home"])
+def test_all_volume_percentages_survive_json_and_integration_truncation_with_fixed_allowlist(view: str) -> None:
+    policy = compile_device_controls(device_binding(), [device_grant(PLAYER, ["volume"], view)])
+    action = policy.actions[item_key(view, PLAYER) + ".volume"]
+    calls = set()
+    for percent in range(101):
+        call = action.service_call({"percent": percent})
+        calls.add(call)
+        assert (call.domain, call.service, call.entity_id) == ("media_player", "volume_set", PLAYER)
+        assert call.well_formed
+        payload = json.loads(json.dumps(call.service_data()))
+        assert set(payload) == {"volume_level"}
+        level = payload["volume_level"]
+        assert isinstance(level, float) and 0 <= level <= 1
+        assert int(level * 100) == percent
+        baseline = percent / 100
+        if int(baseline * 100) == percent:
+            assert level == baseline
+        else:
+            assert level > baseline and math.nextafter(level, -math.inf) == baseline
+    assert len(calls) == 101 and calls == action.allowed_calls
+    assert action.require_context and action.reserve_target
+    assert action.confirm_attributes == frozenset({"volume_level"})
 
 
 @pytest.mark.parametrize("bad", [

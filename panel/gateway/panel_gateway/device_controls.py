@@ -214,9 +214,15 @@ def _volume(value: Any) -> int | None:
     return int(volume * 100 + 0.5) if volume is not None and 0 <= volume <= 1 else None
 
 
+def _volume_level(percent: int) -> float:
+    """Keep integer percentages exact when an integration truncates level * 100."""
+    level = percent / 100
+    return math.nextafter(level, math.inf) if int(level * 100) < percent else level
+
+
 def _media_action(key: str, entity: str, name: str) -> ActionSpec:
     if name == "volume":
-        calls = {percent: ServiceCall("media_player", "volume_set", entity, volume_level=percent / 100) for percent in range(101)}
+        calls = {percent: ServiceCall("media_player", "volume_set", entity, volume_level=_volume_level(percent)) for percent in range(101)}
 
         def admit(args: Mapping[str, Any], value: Any) -> bool:
             current = _volume(value)
