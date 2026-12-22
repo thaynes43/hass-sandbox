@@ -10,8 +10,6 @@ main {
 .room, .home > .detail {
   inset-block: var(--sheet-edge);
 }
-/* Override the tall-display room exception so both outer margins agree. */
-.frame main .room:has(.curated) { bottom: var(--sheet-edge); }
 main > .close {
   top: calc(var(--sheet-edge) + var(--gap) + 1px);
 }

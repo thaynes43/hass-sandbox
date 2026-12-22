@@ -85,5 +85,10 @@
     color: var(--muted);
   }
   .section-name :global(svg) { width: 18px; height: 18px; }
+  @media (min-width: 1150px) {
+    :global(.banks.three) .cluster {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   .cluster { grid-template-rows: var(--snap-step); }
 </style>

@@ -31,7 +31,7 @@
   aria-label="Home"
 >
   {#if !shown}
-    <StatePane label="Home" />
+    {#if $route.kind === 'home'}<StatePane label="Home" />{/if}
   {:else}
     {#if $detail && $route.kind === 'home' && ready}
       <Detail />

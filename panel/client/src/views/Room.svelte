@@ -136,7 +136,7 @@
           {/each}
         </div>
       {/if}
-      <div class="banks" class:curated data-testid="room-scroll">
+      <div class="banks" class:curated class:three={curated && $route.slug === 'entrance' && visible.length === 3} data-testid="room-scroll">
         {#if !rows.length}
           <p class="card muted empty">{sections.length ? 'All items hidden. Open Arrange to show them.' : 'Nothing is reported for this room.'}</p>
         {:else if curated}
@@ -158,10 +158,6 @@
 </div>
 
 <style>
-  /* Keep the bottom row inside the sheet on the wall display. */
-  @media (min-height: 960px) {
-    .room:has(.curated) { bottom: 20px; }
-  }
   .room .banks.curated {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: clamp(18px, 1.5vw, 32px);
@@ -189,5 +185,29 @@
   @container (min-height: 658px) {
     .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 94px; }
   }
-  .roomhead > .chip { flex: none; }
+  /* Three short areas read down the sheet in their saved order. Give each
+     its own column so the final devices stay above the fold on Connect. */
+  @media (min-width: 1150px) {
+    .room .banks.curated.three {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+  @container (min-height: 432px) {
+    .room .banks.curated.three { --snap-step: 72px; }
+  }
+  @container (min-height: 528px) {
+    .room .banks.curated.three { --snap-step: 88px; }
+  }
+  .room .roomhead { font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
+  .roomhead > .chip { flex: none; font: inherit; }
+  .room .room-facts {
+    gap: 6px 10px;
+    font-size: clamp(14px, .92vw, 17px);
+  }
+  .room .room-facts > span {
+    border: none;
+    padding: 5px 10px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--muted) 7%, transparent);
+  }
 </style>

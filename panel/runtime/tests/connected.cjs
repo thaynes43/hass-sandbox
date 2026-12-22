@@ -10,7 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
-async function withDisplay(browser, admission, check, week = false, cameras = null) {
+async function withDisplay(browser, admission, check, week = false, cameras = null, hasTouch = true) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
     ['panel/runtime/tests/browser_server.py'],
@@ -46,7 +46,7 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     assert.ok(origin.startsWith('https://127.0.0.1:'))
     ctx = await browser.newContext({
       ignoreHTTPSErrors: true,
-      hasTouch: true,
+      hasTouch,
       viewport: { width: 1920, height: 1080 },
       timezoneId: 'America/New_York',
     })
@@ -399,6 +399,8 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
           await page.mouse.move(1, 1)
           assert.deepEqual(await paint(current), idle, 'leaving the dock must remove pointer hover paint')
           await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
+          assert.equal(await page.locator('[data-state="faulted"]').count(), 0,
+            `${input} dock retap must leave Home free of fault tiles`)
           assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
         }
       }
@@ -444,6 +446,46 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await home()
   assert.equal(scripts(), loaded + 1)
   assert.equal(sockets.length, initial)
+}
+
+// Mouse events in a touch context do not exercise fine-pointer hover rules.
+async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
+  await page.goto(origin + '/')
+  await home()
+  assert.equal(await page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), true)
+  const properties = ['backgroundColor', 'backgroundImage', 'color', 'borderColor', 'boxShadow', 'transform']
+  const paint = link => link.evaluate((node, names) => {
+    const style = getComputedStyle(node)
+    return names.map(name => style[name])
+  }, properties)
+  for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+    await page.setViewportSize(viewport)
+    for (const [index, slug] of slugs.entries()) {
+      const link = id('nav-' + slug)
+      await page.mouse.move(1, 1)
+      const idle = await paint(link)
+      await link.hover()
+      const hovered = await paint(link)
+      assert.notDeepEqual(hovered, idle, 'desktop hover must visibly identify the room')
+      await link.click()
+      await id('entry-row_' + (index + 1) + '_0').waitFor()
+      assert.equal(await link.getAttribute('aria-current'), 'page')
+      if (index % 2) await page.getByRole('button', { name: 'Close room', exact: true }).click()
+      else await link.click()
+      await home()
+      await id('panel-room').waitFor({ state: 'detached' })
+      await page.waitForFunction(() => !document.querySelector('.rail [aria-current], .home-layer .wide[inert]'))
+      await link.hover()
+      await page.waitForFunction(({ testId, expected, names }) => {
+        const style = getComputedStyle(document.querySelector(`[data-testid="${testId}"]`))
+        return names.every((name, i) => style[name] === expected[i])
+      }, { testId: 'nav-' + slug, expected: hovered, names: properties })
+      await page.mouse.move(1, 1)
+      assert.deepEqual(await paint(link), idle, 'closing a room must restore its idle desktop paint')
+      assert.equal(await page.locator('[data-state="faulted"]').count(), 0)
+    }
+  }
+  assert.deepEqual(faults, [])
 }
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
@@ -2301,6 +2343,7 @@ if (require.main === module) (async () => {
       browser.version(),
     )
     await withDisplay(browser, 'lan', checkLan)
+    await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

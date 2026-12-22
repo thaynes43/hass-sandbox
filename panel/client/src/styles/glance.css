@@ -75,19 +75,19 @@
 .home .group.hero:has(.forecast) .title { font-size: max(12px, 0.82em); }
 .home .group .forecast .range { height: 0.4em; align-self: center; }
 
-/* Calendar rows read as an agenda, with air between events instead of heavy blocks. */
+/* Keep four complete events above the footer, including two-line rows. */
 .home .place > .group .reading.cal-row {
   background: color-mix(in srgb, var(--glance-tint) 4%, transparent);
   border-left-width: 2px;
   border-radius: 0 7px 7px 0;
-  padding: 0.4em 0.65em;
+  padding: 0.18em 0.65em;
   font-size: 0.96em;
   font-weight: 450;
   line-height: 1.35;
   gap: 0.15em;
 }
 
-.home .place > .group .cal-scroll { gap: clamp(4px, 0.65vh, 7px); }
+.home .place > .group .cal-scroll { gap: 4px; }
 .home .place > .group .cal-row .val { font-size: max(12px, 0.85em); font-weight: 400; }
 .home .place > .group .cal-foot { font-weight: 400; padding-top: 4px; }
 
@@ -134,6 +134,5 @@
 
 @media (max-height: 850px) {
   .home .place[data-keep] > .group { --pad: 6px; padding-inline: 10px; }
-  .home .place > .group .reading.cal-row { padding-block: 0.26em; }
-  .home .place > .group .cal-scroll { gap: 4px; }
+  .home .place > .group .reading.cal-row { padding-block: 0.19em; }
 }
