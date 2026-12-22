@@ -304,7 +304,7 @@ test('comfort readings stay independent of optional device controls, timers and 
     'StyleDirective', 'SpreadAttribute',
   ])
   for (const [file, text, fragment, expectedComponents] of [
-    [VIEW, source, ast.fragment, ['DeviceActions', 'FactCard', 'Facts']],
+    [VIEW, source, ast.fragment, ['DeviceActions', 'FactCard', 'Facts', 'Icon']],
     ['FactCard.svelte', factCard, parse(factCard, { filename: 'FactCard.svelte', modern: true }).fragment, ['Facts']],
     ['Facts.svelte', facts, parse(facts, { filename: 'Facts.svelte', modern: true }).fragment, []],
   ] as const) {
@@ -320,19 +320,22 @@ test('comfort readings stay independent of optional device controls, timers and 
       assert.ok(!forbidden.has(node.type ?? ''), `${file}: ${node.type}`)
     })
     assert.deepEqual(components.sort(), expectedComponents, file)
-    const script = text.slice(0, text.indexOf('</script>'))
-    assert.doesNotMatch(script, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|Date\.now|callService|\$effect|\$state/, file)
+    // The arrow on the Back button is drawn by the shell's icon component. Nothing else of the shell is used.
+    const script = text.slice(0, text.indexOf('</script>')).replace("import Icon from '../shell/Icon.svelte'", '')
+    assert.doesNotMatch(script, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|Date\.now|callService|\$effect/, file)
+    assert.equal(script.match(/\$state/g)?.length ?? 0, file === VIEW ? 1 : 0, file)
     assert.doesNotMatch(text, /°[FC]|fahrenheit|celsius/i, file)
   }
-  assert.deepEqual([...elements].sort(), ['article', 'dd', 'div', 'dl', 'dt', 'h2', 'p', 'span'])
-  assert.deepEqual([...attributes].sort(), ['class', 'data-testid', 'data-tone'])
+  assert.deepEqual([...elements].sort(), ['article', 'button', 'dd', 'div', 'dl', 'dt', 'h2', 'p', 'section', 'span'])
+  assert.deepEqual([...attributes].sort(), ['aria-label', 'class', 'data-testid', 'data-tone', 'onclick', 'role', 'type'])
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
   assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions entry={zone.entry} />{/if}"))
-  assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 1)
-  assertFactCard(source, /\{#each comfort\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} \/>/)
+  // Once in the list and once on its own. The two are never mounted together.
+  assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*(?:<div class="climate-head">\s*)?<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 2)
+  assertFactCard(source, /<FactCard entry=\{sensor\} \{now\} reading=\{sensorReading\(sensor, now\)\} \/>/)
   assert.match(source, /import Facts from '\.\/Facts\.svelte'/)
-  assert.match(source, /<Facts rows=\{zone\.rows\} \/>/)
-  assert.match(source, /let \{ entries, now \}: \{ entries: readonly Entry\[\]; now: number \} = \$props\(\)/)
+  assert.ok(source.includes("<Facts rows={zone.gap ? [['Compared with target', zone.gap], ...zone.rows] : zone.rows} />"))
+  assert.match(source, /let \{ entries, now, stale \}: \{ entries: readonly Entry\[\]; now: number; stale\?: boolean \} = \$props\(\)/)
 })
 
 test('the scoped style uses only role tokens every palette defines', () => {
@@ -360,7 +363,7 @@ test('mounted from the production detail, the view holds the Home and idle guard
   const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
   const detail = files.get(DETAIL) ?? ''
-  assert.ok(detail.includes('<ClimateDetail {entries} now={$now} />'))
+  assert.ok(detail.includes('<ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />'))
   const without = detail.replace("void import('./ClimateDetail.svelte')", 'void Promise.resolve()')
   assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
 })

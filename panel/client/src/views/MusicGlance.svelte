@@ -3,8 +3,8 @@
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
 
-  // The whole Home card opens detail. These are readings, never playback controls.
-  let { entry, others }: { entry: Entry; others?: number } = $props()
+  // The whole Home card opens detail. The separate playback button reports only its note here.
+  let { entry, others, note }: { entry: Entry; others: number; note?: string } = $props()
   const playing = $derived(nowPlaying(entry))
 </script>
 
@@ -15,11 +15,12 @@
   <span class="words">
     <span class="source">
       <span class="ell">{entry.label}</span>
-      {#if others}<span class="others">+{others}</span>{/if}
-      {#if playing.title}<span class="status">{playing.state}</span>{/if}
+      <span class="others">{others ? `+${others}` : ''}</span>
+      <span class="status">{playing.title && playing.state}</span>
     </span>
+    <span class="refusal ell">{note}</span>
     <span class="track ell">{playing.title || playing.state}</span>
-    {#if playing.artist}<span class="artist ell">{playing.artist}</span>{/if}
+    <span class="artist ell">{playing.artist}</span>
   </span>
   <span class="edge">
     <span class="details" aria-hidden="true">Details <span>›</span></span>
@@ -57,11 +58,13 @@
   [data-state='playing'] .speaker { color: var(--primary); }
   .words { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
   .words > span { flex: none; }
+  .words span:empty { display: none; }
   .source { display: flex; gap: 7px; min-width: 0; color: var(--muted); font-size: 0.76em; line-height: 1.2; }
-  .others { flex: none; }
+  .others, .status { flex: none; }
   .track { color: var(--ink); font-size: 1.15em; font-weight: 550; line-height: 1.18; letter-spacing: -0.02em; }
   .artist { color: var(--muted); font-size: 0.82em; line-height: 1.2; }
-  .status { flex: none; color: var(--primary); }
+  .words > .refusal { color: var(--on-error); font-size: 0.76em; line-height: 1.2; }
+  .status { color: var(--primary); }
   [data-tone='na'] .track { color: var(--muted); font-weight: 450; }
   .edge { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 10px; }
   .details { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.7em; line-height: 1; }
@@ -76,4 +79,7 @@
     .edge { gap: 8px; }
     .speaker { padding: 3px; }
   }
+  /* A half tile has room for a label and play control. The rest stays in detail. */
+  :global([data-fit='half']) .music { display: flex; }
+  :global([data-fit='half']) :is(.speaker, .edge, .status) { display: none; }
 </style>

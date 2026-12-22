@@ -1,0 +1,107 @@
+import type { Entry } from './view-model.ts'
+import type { Model } from './protocol.ts'
+import { supportsAction, type FeedbackReason, type SessionState } from './session.ts'
+import { ROOMS } from './router.ts'
+
+export type Playback = {
+  enabled: boolean
+  pending: boolean
+  note: string
+  operation: 'play' | 'pause'
+  invoke(): void
+}
+
+export function playerReady(state: Entry['state'], op: Playback['operation']) {
+  return op === 'play' ? state === 'paused' || state === 'idle' : state === 'playing'
+}
+
+const messages: Record<FeedbackReason, string> = {
+  rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
+  disconnected: 'Connection lost', unavailable: 'No confirmation',
+}
+
+export type Send = (id: string, args: Model) => string | null
+type Target = { entry: Entry; epoch: number; operations: string[]; busy: boolean }
+
+/**
+ * One binding per visible surface. Process every authoritative update, including
+ * transitions within a single render. A held handle survives unrelated updates
+ * only. The gateway owns authorization and confirmation.
+ */
+export function bindGrants(viewId: string, send: Send) {
+  const home = viewId === 'home'
+  const known = home || ROOMS.some(([slug]) => viewId === 'rooms/' + slug)
+  let targets = new Map<string, Target>()
+
+  function update(state: SessionState, entries: readonly Entry[], grants: readonly string[]) {
+    const current = new Map<string, Target>()
+    const live = known && state.viewId === viewId && state.requestedViewId === viewId &&
+      state.phase === 'live' && state.controlsEnabled && !state.stale && state.available && !state.denied
+    if (live && state.epoch !== null && state.model && grants.length) {
+      const allowed = new Map<string, string[]>()
+      for (const grant of grants) {
+        const [key, op, extra] = grant.split('.')
+        if (extra !== undefined) continue
+        const list = allowed.get(key) ?? []
+        list.push(op)
+        allowed.set(key, list)
+      }
+      for (const entry of entries) {
+        const { key, group, kind } = entry
+        if (!/^item_[0-9a-f]{24}$/.test(key) || !Object.hasOwn(state.model, key)) continue
+        const operations = allowed.get(key)?.filter(op => supportsAction(viewId, kind, group, op))
+        if (!operations?.length) continue
+        const busy = state.pendingActions.some(id => id.startsWith(key + '.'))
+        const prior = targets.get(key)
+        // readView reuses an Entry until that particular model value changes.
+        const unchanged = prior && prior.epoch === state.epoch && prior.entry === entry &&
+          prior.operations.join() === operations.join() && prior.busy === busy
+        current.set(key, unchanged ? prior : { entry, epoch: state.epoch, operations, busy })
+      }
+    }
+    targets = current
+
+    function handle(entry: Entry, operation: string, valid: boolean) {
+      const target = current.get(entry.key)
+      if (!target || target.entry !== entry || !target.operations.includes(operation)) return
+      const id = entry.key + '.' + operation
+      const pending = state.pendingActions.includes(id)
+      const enabled = !target.busy && valid
+      const note = target.busy ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
+        state.activated === id ? 'Scene activated' : ''
+      return {
+        enabled, pending, note,
+        submit(args: Model) {
+          if (enabled && targets.get(entry.key) === target) send(id, args)
+        },
+      }
+    }
+
+    return {
+      has: (entry: Entry) => current.get(entry.key)?.entry === entry,
+      handle,
+      playback(entry: Entry): Playback | undefined {
+        if (entry.kind !== 'media_player') return
+        // A player diff can change the next intent before the previous command resolves.
+        // Keep its feedback even when the reverse operation has no grant.
+        let next: Playback | undefined
+        let failed: Playback | undefined
+        for (const operation of ['play', 'pause'] as const) {
+          const valid = playerReady(entry.state, operation)
+          const a = handle(entry, operation, valid)
+          if (!a) continue
+          const button = { enabled: a.enabled, pending: a.pending, note: a.note, operation, invoke: () => a.submit({}) }
+          if (a.pending) return button
+          if (valid) next = button
+          if (a.note) failed = button
+        }
+        if (failed) {
+          const verb = failed.operation === 'play' ? 'Play' : 'Pause'
+          return { ...(next ?? failed), note: `${verb} · ${failed.note}` }
+        }
+        return next
+      },
+    }
+  }
+  return { update, clear: () => targets.clear() }
+}

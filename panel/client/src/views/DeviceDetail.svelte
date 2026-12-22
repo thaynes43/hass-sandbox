@@ -62,7 +62,7 @@
   // A draft belongs to one authoritative reading. Any permission, state or reading
   // change cancels it. Only a completed pointer/key gesture may submit once.
   interface Draft { key: string; state: string | null; source: number; value: number; pointer: number | null; invoke: (value: number) => void }
-  let draft = $state<Draft | null>(null)
+  let draft = $state.raw<Draft | null>(null)
   const shownLevel = $derived(draft?.key === entry.key ? draft.value : isOn ? reportedLevel : available && entry.state === 'off' ? 0 : null)
   const levelReading = $derived(draft ? percent(shownLevel) : !available || entry.state === 'off' ? stateLabel : percent(shownLevel))
   const canAdjust = $derived(available && !!level?.enabled && !level.pending)

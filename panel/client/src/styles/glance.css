@@ -1,18 +1,6 @@
 /* Home's glance layer: quiet labels, clear readings and space around both.
  * Keep sizing tied to the place, including after Arrange swaps a card.
  * No filters or animation: the wall display only paints static surfaces. */
-.home .place > .group {
-  --text: clamp(13px, min(1.02vw, 1.7vh), 18px);
-  --row: max(1.4em, 2.25vh);
-  --badge: clamp(22px, 2.65vh, 29px);
-  --pad: clamp(11px, 1.65vh, 19px);
-  padding-inline: clamp(13px, 1.1vw, 21px);
-  border-radius: calc(var(--card) + 4px);
-  font-weight: 400;
-  letter-spacing: 0.005em;
-  gap: 3px;
-}
-
 .home .place > .group > .head {
   gap: 8px;
   margin-bottom: clamp(5px, 0.8vh, 9px);
@@ -95,12 +83,10 @@
 /* Keep four complete events above the footer, including two-line rows. */
 .home .place > .group .reading.cal-row {
   background: color-mix(in srgb, var(--glance-tint) 4%, transparent);
-  border-left-width: 2px;
   border-radius: 0 7px 7px 0;
   padding: 0.18em 0.65em;
   font-size: 0.96em;
   font-weight: 450;
-  line-height: 1.35;
   gap: 0.15em;
 }
 
@@ -147,9 +133,10 @@
 }
 
 @media (max-height: 850px) {
+  /* Keep the side inset even on an illustrated countdown. */
+  .home .place[data-keep] > .group { padding-inline: 10px; }
   .home .place[data-keep="lunch"] > .group { padding-block: 4px; }
   .home .place[data-keep="lunch"] > .group > .head { margin-bottom: 0; }
-  .home .place[data-keep] > .group { --pad: 6px; padding-inline: 10px; }
   .home .place > .group .reading.cal-row { padding-block: 0.19em; }
 }
 

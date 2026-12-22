@@ -1,4 +1,5 @@
-import { describe, rowArt, type Entry, type Reading } from './view-model.ts'
+import { isModel } from './protocol.ts'
+import { describe, formatClock, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Notice as ReportedNotice, type Reading } from './view-model.ts'
 
 /**
  * The notification center's reading of one sensor: the current list of display
@@ -8,21 +9,13 @@ import { describe, rowArt, type Entry, type Reading } from './view-model.ts'
  */
 
 /** The most texts one sensor lists, and the longest one text may be. Anything past either is left out. */
-export const MAX_NOTICES = 32
+export const MAX_NOTICES = MAX_ROTATION
 export const MAX_NOTICE_CHARS = 512
 
-export interface Notice {
-  readonly text: string
-  readonly active: boolean
-  readonly art?: string
-}
+export type Notice = Readonly<ReportedNotice>
 
 /** An entry that may carry the list. The parser owns the field: this file only reads it. */
 export type NoticeEntry = Entry & { readonly notices?: readonly Notice[] }
-
-function field(item: unknown, name: string): unknown {
-  return typeof item === 'object' && item !== null ? (item as Record<string, unknown>)[name] : undefined
-}
 
 /**
  * The entry's list in publisher order, or null when it carries none. The caps
@@ -31,19 +24,18 @@ function field(item: unknown, name: string): unknown {
  * wrongly shaped ones left out, and only the first active one counted as active.
  */
 export function noticesOf(entry: Entry): readonly Notice[] | null {
-  const raw: unknown = (entry as NoticeEntry).notices
+  const raw: unknown = entry.notices
   if (!Array.isArray(raw)) return null
   const list: Notice[] = []
   let live = false
   for (const item of raw.slice(0, MAX_NOTICES) as unknown[]) {
-    const value = field(item, 'text')
-    if (typeof value !== 'string') continue
-    const whole = value.trim()
+    if (!isModel(item) || typeof item.text !== 'string') continue
+    const whole = item.text.trim()
     if (whole === '') continue
     const text = whole.length > MAX_NOTICE_CHARS ? Array.from(whole).slice(0, MAX_NOTICE_CHARS).join('').trimEnd() : whole
-    const active: boolean = !live && field(item, 'active') === true
+    const active: boolean = !live && item.active === true
     live ||= active
-    list.push({ text, active, ...rowArt(field(item, 'art')) })
+    list.push({ text, active, ...noticeMeta(item), ...rowArt(item.art) })
   }
   return list
 }
@@ -52,24 +44,31 @@ export function noticesOf(entry: Entry): readonly Notice[] | null {
 export interface Pin {
   readonly text: string
   readonly index: number
+  /** Tells apart two notices with the same words, so each keeps its own picture and times. */
+  readonly createdAt?: number
 }
 
 /** The place for one position of the list, or null when the list has no such position. */
 export function pinAt(notices: readonly Notice[], index: number): Pin | null {
   const notice = notices[index]
-  return notice ? { text: notice.text, index } : null
+  if (!notice) return null
+  return { text: notice.text, index, ...(notice.createdAt !== undefined && { createdAt: notice.createdAt }) }
 }
 
 /**
- * Where a place is in the list as it is now: the same position when the text is
- * still there, else the nearest position holding the same text, else -1. A list
- * that rotates, grows or reorders keeps the reader on what they were reading.
+ * Where a place is in the list as it is now: the same notice wherever it moved,
+ * else the nearest position holding the same text, else -1. A list that rotates,
+ * grows or reorders keeps the reader on what they were reading.
  */
 export function locate(notices: readonly Notice[], pin: Pin): number {
-  if (notices[pin.index]?.text === pin.text) return pin.index
+  const exact = nearest(notices, pin, (notice) => notice.createdAt === pin.createdAt)
+  return exact >= 0 ? exact : nearest(notices, pin, () => true)
+}
+
+function nearest(notices: readonly Notice[], pin: Pin, match: (notice: Notice) => boolean): number {
   let found = -1
   notices.forEach((notice, index) => {
-    if (notice.text === pin.text && (found < 0 || Math.abs(index - pin.index) < Math.abs(found - pin.index))) found = index
+    if (notice.text === pin.text && match(notice) && (found < 0 || Math.abs(index - pin.index) < Math.abs(found - pin.index))) found = index
   })
   return found
 }
@@ -82,6 +81,30 @@ export function noticeScale(text: string): NoticeScale {
   if (text.length <= 90 && lines <= 2) return 'xl'
   if (text.length <= 220 && lines <= 5) return 'lg'
   return 'md'
+}
+
+/** The publisher ranks 100 urgent, 50 standard, and 25 or 10 for playful and detection notices. */
+export function priorityText(priority: number | undefined): string {
+  if (priority === undefined) return ''
+  return priority >= 100 ? 'Urgent' : priority >= 50 ? 'Standard priority' : 'Low priority'
+}
+
+/**
+ * When the notice was made and how long it has left, as the deployed card words
+ * it. The clock here can trail by most of a minute, so seconds are not claimed.
+ */
+export function lifetimeText(notice: Notice, now: number): string {
+  if (notice.createdAt === undefined || notice.expiresAt === undefined) return ''
+  const left = notice.expiresAt * 1000 - now
+  const minutes = Math.floor(left / 60_000)
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  const remaining =
+    left <= 0 ? 'Expired'
+    : minutes < 1 ? 'Under 1m remaining'
+    : hours < 1 ? `${minutes}m remaining`
+    : `${hours}h${rest ? ` ${rest}m` : ''} remaining`
+  return `Created ${formatClock(notice.createdAt * 1000, now)} · ${remaining}`
 }
 
 export interface NoticeSheet {
@@ -103,6 +126,8 @@ export interface NoticeSheet {
   live: boolean
   /** True when the reader's text is no longer reported and the view went back to the display. */
   lost: boolean
+  /** True only while the publisher itself reports the shared rotation as paused. */
+  paused: boolean
   /** Summary words that are not already on screen as one of the listed texts, or an empty string. */
   summary: string
   scale: NoticeScale
@@ -116,9 +141,14 @@ export interface NoticeSheet {
 export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): NoticeSheet {
   const reading = describe(entry, now)
   const listed = reading.tone === 'na' ? null : noticesOf(entry)
-  const base = { entry, reading, notices: listed ?? [], index: -1, shown: null, activeIndex: -1, live: true, lost: false, summary: '', scale: 'md' as const }
-  if (!listed) return { ...base, mode: 'generic' }
-  if (listed.length === 0) return { ...base, mode: 'empty' }
+  if (!listed?.length) {
+    // The publisher omits the list when it reports zero notices.
+    const empty = listed || (entry.kind === 'sensor' && entry.state === '0 notifications')
+    return {
+      entry, reading, mode: empty ? 'empty' : 'generic', notices: [], index: -1, shown: null,
+      activeIndex: -1, live: true, lost: false, paused: false, summary: '', scale: 'md',
+    }
+  }
 
   const activeIndex = listed.findIndex((notice) => notice.active)
   const held = pin ? locate(listed, pin) : -1
@@ -130,21 +160,28 @@ export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): 
     .filter((part, at, parts) => part !== '' && !texts.has(part) && parts.indexOf(part) === at)
     .join(' · ')
   return {
-    ...base,
+    entry, reading, notices: listed,
     mode: 'list',
     index,
     shown,
     activeIndex,
     live: held < 0,
     lost: pin !== null && held < 0,
+    paused: entry.notificationPaused === true,
     summary,
     scale: noticeScale(shown.text),
   }
 }
 
-/** The place one step before or after the one shown, or null at either end of the list. */
+/** The place one step before or after the one shown, around the ends as the deployed card turns, or null with nowhere to go. */
 export function stepPin(sheet: NoticeSheet, delta: number): Pin | null {
-  return sheet.mode === 'list' ? pinAt(sheet.notices, sheet.index + delta) : null
+  const count = sheet.notices.length
+  return sheet.mode === 'list' && count > 1 ? pinAt(sheet.notices, (((sheet.index + delta) % count) + count) % count) : null
+}
+
+/** Keep the text shown while the display moves on. This is the reader's place only: the publisher is not paused. */
+export function holdPin(sheet: NoticeSheet): Pin | null {
+  return stepPin(sheet, 0)
 }
 
 /** The reader's place on the Home card: the sensor it is in and the text chosen there. */
@@ -173,13 +210,13 @@ export function noticeGlance(entries: readonly Entry[], now: number, hold: Notic
 
 /** Reject a swipe spanning a publisher change even if the new row has the same words. */
 export function noticeMark(sheet: NoticeSheet | null): string | undefined {
-  return sheet?.shown ? JSON.stringify([sheet.entry.key, sheet.index, sheet.shown.text]) : undefined
+  return sheet?.shown ? JSON.stringify([sheet.entry.key, sheet.index, sheet.shown.text, sheet.shown.createdAt]) : undefined
 }
 
 /**
  * The place after one step on the Home card. A step onto the text on the
  * display, or from a place that is no longer listed, goes back to following
- * it: null. A step past either end of the list changes nothing.
+ * it: null. A list of one has nowhere to step and changes nothing.
  */
 export function noticeTurn(sheet: NoticeSheet, hold: NoticeHold | null, delta: number): NoticeHold | null {
   const pin = stepPin(sheet, delta)
@@ -225,7 +262,9 @@ export interface KeyPress {
 /** The step a key asks for: the plain left and right arrows only, and never while a field is being edited. */
 export function keyStep(event: KeyPress): -1 | 0 | 1 {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 0
-  const tag = field(event.target, 'tagName')
-  if ((typeof tag === 'string' && /^(?:input|textarea|select)$/i.test(tag)) || field(event.target, 'isContentEditable') === true) return 0
+  if (isModel(event.target)) {
+    const { tagName, isContentEditable } = event.target
+    if ((typeof tagName === 'string' && /^(?:input|textarea|select)$/i.test(tagName)) || isContentEditable === true) return 0
+  }
   return event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
 }

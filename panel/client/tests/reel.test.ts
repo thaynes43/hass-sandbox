@@ -280,7 +280,7 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   assert.match(script, /function boardInfo[^{]*\{[^}]*\}\): void \{\s*if \(group !== 'board' \|\| \$arrange.on \|\| !entries.length\) return/)
   // One place turns the page: only a card with something to turn, never while arranging, and with the clock
   // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
-  assert.ok(script.includes('const mark = $derived(movies?.label ?? noticeMark(notice))'))
+  assert.ok(script.includes('const mark = $derived(movies?.label ?? countdownMark(reel) ?? noticeMark(notice))'))
   assert.ok(script.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.equal(script.match(/movieTurn\(/g)?.length, 1)
   assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
