@@ -60,3 +60,16 @@ test('class lines preserve notes, unstructured labels and optional clock ranges'
     assert.deepEqual(classLine(prefix + 'Art'), { prefix, name: 'Art' })
   }
 })
+
+test('provider order holds across missing predecessors, PA, ties and unfamiliar codes', () => {
+  const days = [
+    ['6B1', '6B3', '6B8', 'ZZZ'],
+    ['6B2', '6B3', '6PA', '6B6'],
+    ['adv', '6B1', '6B2', '6B5', 'FLEX'],
+    ['B5', 'PA', 'b10'], [], [],
+  ].map(day => day.map(period => ({ ...science, period })))
+  const matrix = rotationMatrix(entry({ ...cycle, days }), now)
+  assert.deepEqual(matrix?.periods, [
+    'adv', '6B1', '6B2', '6B3', '6B5', 'B5', '6PA', 'PA', '6B6', '6B8', 'b10', 'ZZZ', 'FLEX',
+  ])
+})

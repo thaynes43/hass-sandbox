@@ -128,7 +128,6 @@ def test_school_visibility_requires_one_positive_season_and_hides_selection() ->
         attrs = {
             SCHEDULE: {
                 "today": {"date": "2026-12-15", "day": 3},
-                "next": None,
                 "days": {"2026-12-15": {"classes": [{"short": "Gym"}]}},
             }
         }

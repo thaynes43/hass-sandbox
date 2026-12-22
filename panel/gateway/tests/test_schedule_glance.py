@@ -587,3 +587,81 @@ def test_cycle_cannot_restore_a_hidden_date_or_class(glance_policy: Policy) -> N
     attrs["cycle"]["2"] = [_cls("Science", "mdi:flask", period="6")] * 33
     assert "scheduleCycle" not in rotation()
     assert "schoolDays" in rotation()
+
+
+def _with_unmarked_copy() -> dict[str, Any]:
+    attrs = _published()
+    attrs["cycle"]["2"] = [
+        _cls("Lunch", "mdi:food", period="6B5"),
+        _cls("Math", "mdi:calculator-variant", period="6B6"),
+    ]
+    return attrs
+
+
+@pytest.mark.parametrize("key", ["days", "today", "next", "cycle"])
+@pytest.mark.parametrize("damage", ["oversized", "list", "null", "invalid_json"])
+def test_rejected_privacy_input_blocks_all_schedule_projections(
+    glance_policy: Policy, key: str, damage: str,
+) -> None:
+    attrs = _with_unmarked_copy()
+    if damage == "oversized":
+        row = attrs["days"]["2025-03-10"] if key == "days" else attrs[key]
+        row["padding"] = "X" * 65_537
+    elif damage == "invalid_json":
+        attrs[key]["invalid"] = float("nan")
+    else:
+        attrs[key] = [] if damage == "list" else None
+    entry = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"]
+    assert "Lunch" not in repr(entry)
+    assert entry["state"] is None and entry["attributes"] == {}
+    assert not {"schoolDays", "scheduleGlance", "scheduleCycle"}.intersection(entry)
+
+
+@pytest.mark.parametrize("damaged", [None, "bad", {"classes": "bad"}, {"classes": [None]}])
+def test_invalid_dated_row_cannot_expose_the_cycle(glance_policy: Policy, damaged: object) -> None:
+    attrs = _with_unmarked_copy()
+    attrs["days"]["2025-03-10"] = damaged
+    entry = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"]
+    assert entry["state"] is None and "Lunch" not in repr(entry)
+    assert not {"schoolDays", "scheduleGlance", "scheduleCycle"}.intersection(entry)
+
+
+@async_test
+async def test_live_rejected_schedule_field_persists_until_replacement_or_removal(glance_policy: Policy) -> None:
+    attrs = _with_unmarked_copy()
+    async with Harness(states=dict(STATES), policy=glance_policy) as h:
+        h.ha.attributes = {SCHEDULE: attrs}
+        client = await h.client(view="home")
+        (snapshot,) = of_type(client.drain(), "snapshot")
+        original = snapshot["model"]["rotation"]
+        assert "Lunch" not in repr(original)
+        assert {"schoolDays", "scheduleGlance", "scheduleCycle"}.issubset(original)
+
+        bad_days = copy.deepcopy(attrs["days"])
+        bad_days["2025-03-10"]["padding"] = "X" * 65_537
+        h.ha.push_raw_event({"c": {SCHEDULE: {"+": {"a": {"days": bad_days}}}}})
+        await h.clock.advance(0)
+        (diff,) = of_type(client.drain(), "diff")
+        suppressed = diff["changes"]["rotation"]
+        assert suppressed["state"] is None and "Lunch" not in repr(suppressed)
+        assert not {"schoolDays", "scheduleGlance", "scheduleCycle"}.intersection(suppressed)
+        assert "padding" not in repr(h.gateway.upstream.attributes[SCHEDULE])
+
+        h.ha.push_raw_event({"c": {SCHEDULE: {"+": {"s": "partial"}}}})
+        await h.clock.advance(0)
+        assert not of_type(client.drain(), "diff")
+        h.ha.push_raw_event({"c": {SCHEDULE: {"+": {"s": "ok", "a": {"days": attrs["days"]}}}}})
+        await h.clock.advance(0)
+        (recovered,) = of_type(client.drain(), "diff")
+        assert recovered["changes"]["rotation"] == original
+
+        h.ha.push_raw_event({"c": {SCHEDULE: {"+": {"a": {"next": "invalid"}}}}})
+        await h.clock.advance(0)
+        (rejected,) = of_type(client.drain(), "diff")
+        assert rejected["changes"]["rotation"] == suppressed
+        h.ha.push_raw_event({"c": {SCHEDULE: {"-": {"a": ["next"]}}}})
+        await h.clock.advance(0)
+        (removed,) = of_type(client.drain(), "diff")
+        restored = removed["changes"]["rotation"]
+        assert "Math" in restored["state"] and "Lunch" not in repr(restored)
+        assert "scheduleCycle" in restored and "scheduleGlance" not in restored

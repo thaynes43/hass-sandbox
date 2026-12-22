@@ -42,6 +42,11 @@ _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
 _MAX_JSON = 65536
 
+# An absent schedule field can legitimately fall back to another publication.
+# A rejected one may have carried privacy flags. Keep only that fact until the
+# field is replaced or explicitly removed, including across partial HA updates.
+REJECTED_SCHEDULE_FIELD = object()
+
 
 def attribute_value(value: object) -> AttributeValue | None:
     """A bounded scalar HA attribute value, or ``None`` when it is not one we pass on."""
@@ -79,7 +84,21 @@ def upstream_value(key: str, raw: object) -> object:
     if key == "current_frame":
         # Cache only the derived 132-cell board string; the raw JSON is never kept.
         return board_frame(raw)
-    if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
+    if key in {"today", "next", "days", "cycle"}:
+        if not isinstance(raw, dict):
+            return REJECTED_SCHEDULE_FIELD
+        size = _json_size(raw)
+        if size is None or size > _MAX_JSON:
+            return REJECTED_SCHEDULE_FIELD
+        if key != "cycle":
+            for row in raw.values() if key == "days" else (raw,):
+                if not isinstance(row, dict):
+                    return REJECTED_SCHEDULE_FIELD
+                classes = row.get("classes", [])
+                if not isinstance(classes, list) or any(not isinstance(item, dict) for item in classes):
+                    return REJECTED_SCHEDULE_FIELD
+        return raw
+    if key in {"active_countdown", "countdowns", "schools", "notifications"}:
         if not isinstance(raw, (dict, list)):
             return None
         # Countdowns keep only the fields rows read, so unused metadata (image
@@ -828,7 +847,7 @@ class Upstream:
             self._notify()
 
     def _merge_attributes(self, eid: str, delta: object) -> None:
-        """Merge allowlisted attribute keys; an invalid value drops the key rather than keep it stale."""
+        """Replace stale values with bounded data, a schedule rejection marker, or absence."""
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return

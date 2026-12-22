@@ -2,6 +2,18 @@ import { civilTime, civilToday, longWeekday } from './civil.ts'
 import { shiftDate } from './school-view.ts'
 import type { Entry, RotationClass } from './view-model.ts'
 
+// Match PowerSchool period_sort_key. Stable sorting keeps ties and unknown
+// codes in first-seen order, even when different days skip different periods.
+function periodRank(period: string): number {
+  const token = period.toUpperCase()
+  if (token === 'ADV') return -1
+  if (/^\d*PA$/.test(token)) return 6
+  const block = /^\d*B(\d+)$/.exec(token)
+  if (!block) return Number.MAX_SAFE_INTEGER
+  const number = Number(block[1])
+  return number <= 5 ? number : number + 1
+}
+
 /** The rotation is independent of date-specific substitutions, closures and bell times. */
 export function rotationMatrix(entry: Entry, now: number) {
   const cycle = entry.scheduleCycle
@@ -24,24 +36,21 @@ export function rotationMatrix(entry: Entry, now: number) {
     ? next === shiftDate(today, 1) ? 'Tomorrow' : longWeekday.format(civilTime(next) ?? 0)
     : ''
 
-  const periods: string[] = []
+  const codes = new Set<string>()
   const legend = new Map<string, RotationClass>()
   const columns = cycle.days.map((blocks, index) => {
     const day = index + 1
     const tag = day === current ? 'Today' : next && day === dated.get(next) ? nextLabel : ''
     const cells = new Map<string, RotationClass[]>()
-    // A new period goes after its last known predecessor, even if another day skips it.
-    let anchor = -1
     for (const block of blocks) {
       const { period, icon, name } = block
-      const at = periods.indexOf(period)
-      if (at < 0) periods.splice(++anchor, 0, period)
-      else anchor = at
+      codes.add(period)
       cells.set(period, [...(cells.get(period) ?? []), block])
       legend.set(`${icon}|${name}`, block)
     }
     return { day, tag, cells }
   })
+  const periods = [...codes].sort((a, b) => periodRank(a) - periodRank(b))
   return { columns, periods, legend: [...legend.values()], partial: cycle.status === 'partial' }
 }
 

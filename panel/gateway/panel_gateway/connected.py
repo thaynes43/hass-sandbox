@@ -97,7 +97,11 @@ from panel_gateway.summaries import (
     notification_rows,
     summary,
 )
-from panel_gateway.upstream import attribute_value, upstream_value
+from panel_gateway.upstream import (
+    REJECTED_SCHEDULE_FIELD,
+    attribute_value,
+    upstream_value,
+)
 
 PROFILE_ID = "everyday"
 
@@ -343,7 +347,12 @@ class ConnectedFeature(FeatureSpec):
                 selected = states.get(self.selection) if self.selection else None
                 school_summary = self.group in ("lunch", "schedule")
                 lunch_error = self.group == "lunch" and state == "error"
-                if school_summary and (not self.season or states.get(self.season) != "on"):
+                # Check before any fallback can reconstruct a rejected private
+                # date or class from another copy of the same publication.
+                rejected = self.group == "schedule" and any(
+                    value is REJECTED_SCHEDULE_FIELD for value in reported.values()
+                )
+                if rejected or (school_summary and (not self.season or states.get(self.season) != "on")):
                     state = None
                     attrs.clear()
                 elif lunch_error or state not in ("error", "failed", "stale"):
