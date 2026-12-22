@@ -9,6 +9,8 @@ from typing import Dict
 
 import aiohttp
 
+from providers.secrets import redact_url
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,19 +32,19 @@ async def http_check(url: str, timeout_s: int = 5) -> Dict[str, str]:
         async with aiohttp.ClientSession(timeout=timeout) as session:
             async with session.get(url, ssl=False) as resp:
                 if 200 <= resp.status < 300:
-                    logger.debug("http_check %s -> %s OK", url, resp.status)
+                    logger.debug("http_check -> %s OK", resp.status)
                     return {"status": "ok", "detail": f"{resp.status} OK"}
-                logger.debug("http_check %s -> HTTP %s", url, resp.status)
+                logger.debug("http_check -> HTTP %s", resp.status)
                 return {"status": "critical", "detail": f"HTTP {resp.status}"}
     except asyncio.TimeoutError:
-        logger.warning("http_check %s timed out after %ss", url, timeout_s)
+        logger.warning("http_check timed out after %ss", timeout_s)
         return {"status": "critical", "detail": "timeout"}
     except aiohttp.ClientError as exc:
-        logger.warning("http_check %s client error: %s", url, exc)
-        return {"status": "critical", "detail": f"Connection error: {exc}"}
+        logger.warning("http_check client error: %s", redact_url(exc, url))
+        return {"status": "critical", "detail": f"Connection error: {redact_url(exc, url)}"}
     except Exception as exc:
-        logger.warning("http_check %s error: %s", url, exc)
-        return {"status": "critical", "detail": f"Error: {exc}"}
+        logger.warning("http_check error: %s", redact_url(exc, url))
+        return {"status": "critical", "detail": f"Error: {redact_url(exc, url)}"}
 
 
 async def http_reachable_check(
@@ -68,16 +70,16 @@ async def http_reachable_check(
             async with session.get(url) as resp:
                 elapsed_ms = (time.monotonic() - start) * 1000
                 if resp.status < 500:
-                    logger.debug("http_reachable_check %s -> %s", url, resp.status)
+                    logger.debug("http_reachable_check -> %s", resp.status)
                     return {"status": "ok", "detail": f"{label} · {elapsed_ms:.0f}ms"}
-                logger.debug("http_reachable_check %s -> HTTP %s", url, resp.status)
+                logger.debug("http_reachable_check -> HTTP %s", resp.status)
                 return {"status": "critical", "detail": f"HTTP {resp.status}"}
     except asyncio.TimeoutError:
-        logger.warning("http_reachable_check %s timed out after %ss", url, timeout_s)
+        logger.warning("http_reachable_check timed out after %ss", timeout_s)
         return {"status": "critical", "detail": "timeout"}
     except aiohttp.ClientError as exc:
-        logger.warning("http_reachable_check %s client error: %s", url, exc)
-        return {"status": "critical", "detail": f"Connection error: {exc}"}
+        logger.warning("http_reachable_check client error: %s", redact_url(exc, url))
+        return {"status": "critical", "detail": f"Connection error: {redact_url(exc, url)}"}
     except Exception as exc:
-        logger.warning("http_reachable_check %s error: %s", url, exc)
-        return {"status": "critical", "detail": f"Error: {exc}"}
+        logger.warning("http_reachable_check error: %s", redact_url(exc, url))
+        return {"status": "critical", "detail": f"Error: {redact_url(exc, url)}"}

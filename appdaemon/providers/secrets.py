@@ -7,7 +7,9 @@ In dev, python-dotenv loads them from appdaemon/.env (gitignored).
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
+from urllib.parse import urlsplit
 
 
 def resolve_secret(env_var_name: str) -> str:
@@ -55,3 +57,23 @@ def resolve_arg_secret(
         )
 
     return default
+
+
+def redact_url(message: Any, url: str) -> str:
+    """Keep error diagnostics without exposing a configured service endpoint."""
+    text = str(message)
+    endpoint = str(url or "").rstrip("/")
+    if endpoint:
+        text = re.sub(re.escape(endpoint), "[configured endpoint]", text, flags=re.I)
+        try:
+            host = urlsplit(str(url)).hostname
+        except ValueError:
+            host = None
+        if host:
+            text = re.sub(
+                rf"(?<![\w.-]){re.escape(host)}(?![\w.-])",
+                "[configured host]",
+                text,
+                flags=re.IGNORECASE,
+            )
+    return re.sub(r"https?://[^\s'\"<>]+", "[endpoint]", text, flags=re.IGNORECASE)

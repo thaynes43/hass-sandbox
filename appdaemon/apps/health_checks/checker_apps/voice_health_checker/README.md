@@ -30,7 +30,7 @@ voice_health_checker:
     - name: Assistant
       type: agent
       entity_id: conversation.phone_assist_local
-      reachability_url: http://llama-server.ai.svc.cluster.local:8080/health
+      reachability_url_env: VOICE_HEALTH_URL
       reachability_name: Local LLM
 ```
 
@@ -47,7 +47,7 @@ voice_health_checker:
 Each entry in `checks` has a `name`, a `type`, and optionally a `dependency` (a checker id whose outage masks this check as `unknown`):
 
 - **`type: wyoming`**: `service` (`asr` = speech-to-text, `tts` = text-to-speech), `host`, `port`.
-- **`type: agent`**: `entity_id` (the conversation agent), optional `reachability_url` and `reachability_name` (the LLM API and how its detail line names it).
+- **`type: agent`**: `entity_id` (the conversation agent), optional `reachability_url_env` (the environment variable name for the LLM endpoint) and `reachability_name` (how its detail line names it). Providers resolve the endpoint at runtime. Set `VOICE_HEALTH_URL` to the existing local LLM health endpoint, preserving its health path.
 
 ## Check Logic
 
@@ -55,7 +55,7 @@ Each entry in `checks` has a `name`, a `type`, and optionally a `dependency` (a 
   - **ok** when an installed program for `service` holds an installed model (`asr`; detail: model name and round trip) or voices (`tts`; detail: program, voice count and round trip). Every installed program is searched, and a program, model or voice listed without an `installed` field counts as installed.
   - **critical** on a timeout, a refused or closed connection, a malformed reply, or nothing installed.
 - **agent**: the agent entity must exist and not be `unavailable` (its integration is loaded).
-  - With a `reachability_url`, an anonymous GET must then answer below HTTP 500. In production that is the local llama-server's `/health`. It answers 503 while a model loads, so a loading model reads **critical**, and a load that outlasts the controller's 300 s for-gate pages. A restarting pod is critical too (connection refused). For a cloud LLM, a 401 on its API proves it is up without the checker holding a key.
+  - With a configured `reachability_url_env`, an anonymous GET must then answer below HTTP 500. In production that is the local llama-server's `/health`. It answers 503 while a model loads, so a loading model reads **critical**, and a load that outlasts the controller's 300 s for-gate pages. A restarting pod is critical too (connection refused). For a cloud LLM, a 401 on its API proves it is up without the checker holding a key.
   - **critical** otherwise.
   - The check sees neither a slow model (a thermally throttled GPU still answers `/health`) nor, for a cloud LLM, an exhausted quota.
 

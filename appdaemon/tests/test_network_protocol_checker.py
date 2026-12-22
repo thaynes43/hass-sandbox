@@ -97,6 +97,30 @@ def _startup(app: NetworkProtocolChecker) -> None:
 # ---------------------------------------------------------------------------
 
 class TestLifecycle:
+    @pytest.mark.parametrize("env_name", ["ZIGBEE_HEALTH_URL", "ZWAVE_HEALTH_URL"])
+    @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
+    def test_web_ui_url_resolution_reaches_probe(self, monkeypatch, env_name, source):
+        url = "https://protocol.example.test/health"
+        monkeypatch.setenv(env_name, url)
+        args = {"web_ui_url_env": env_name}
+        if source == "env_over_direct":
+            args["web_ui_url"] = "https://ignored.example.test"
+        elif source == "direct":
+            args = {"web_ui_url": url}
+        app = _make_app(args)
+        if source == "env":
+            app.args.pop("web_ui_url")
+        app.initialize()
+        probe = AsyncMock(return_value={"status": "ok", "detail": "reachable"})
+        with patch(
+            "health_checks.checker_apps.network_protocol_checker.network_protocol_checker.http_check",
+            probe,
+        ):
+            result = _run(app._check_web_ui())
+
+        probe.assert_awaited_once_with(url)
+        assert result["status"] == "ok"
+
     def test_initialize_calls_run_in(self):
         """initialize() should register a run_in callback."""
         app = _make_app()

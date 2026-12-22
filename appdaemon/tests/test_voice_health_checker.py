@@ -357,6 +357,31 @@ OK_REACH = AsyncMock(return_value={"status": "ok", "detail": "OpenAI reachable Â
 
 
 class TestConfig:
+    @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
+    def test_nested_reachability_url_resolution_reaches_probe(self, monkeypatch, source):
+        url = "http://voice.example.test/health"
+        monkeypatch.setenv("VOICE_HEALTH_URL", url)
+        check = {
+            "name": "Assistant",
+            "type": "agent",
+            "entity_id": "conversation.phone_assist",
+            "reachability_name": "Voice",
+            "reachability_url_env": "VOICE_HEALTH_URL",
+        }
+        if source == "env_over_direct":
+            check["reachability_url"] = "http://ignored.example.test/health"
+        elif source == "direct":
+            check.pop("reachability_url_env")
+            check["reachability_url"] = url
+        app = _make_app({"checks": [check]})
+        app.initialize()
+        probe = AsyncMock(return_value={"status": "ok", "detail": "Voice reachable"})
+        with patch(f"{MODULE}.http_reachable_check", probe):
+            _run(app._run_checks())
+
+        probe.assert_awaited_once_with(url, timeout_s=5, label="Voice reachable")
+        assert _results(app)["Assistant"]["status"] == "ok"
+
     def test_all_three_checks_parsed(self):
         app = _make_app()
         app.initialize()

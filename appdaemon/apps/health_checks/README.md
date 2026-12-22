@@ -36,7 +36,7 @@ System health monitoring for the Home Assistant dashboard. Provides visibility i
 ├──────────────────────────┤                       │                         │
 │  ProtectHealthChecker    │ ──────────────────▶   │  Mirrors to             │
 │  (supports_repair: true) │  + alerting           │  Alertmanager (when     │
-│                          │                       │  alertmanager_url set): │
+│                          │                       │  URL env pointer set):  │
 │  ◀── health_check_repair_protect ──              │  critical → page        │
 ├──────────────────────────┤                       │  warning  → UI only     │
 │  ImageGenHealthChecker   │ ──────────────────▶   │  ok       → resolve     │
@@ -181,9 +181,27 @@ A repair-capable checker reports a `repair_state` object on every status report.
 
 The bounds are **per checker**, not global: `shade_gateway` is `15/360/15` (default 120) while the other six are `1/60/1`. The detail card renders them straight onto its delay input's `min`/`max`/`step`, which is what makes the spinner step and stop in the right places. It does **not** use them to reject what it sends: the only bound the card enforces is a floor of 1 (a zero or negative delay would collapse the dwell gate), and everything else goes to the backend, which clamps it with `_clamp_delay(loud=True)` — a WARNING plus an immediate republish of the corrected value. A card-side rejection would instead be a silent no-op, which is exactly what it was: with the bounds not yet published the fallback `1/60/1` applied to every checker, so typing a legal `180` on the shade-gateway row dropped the command with no relay call and no log. A checker that does not publish the field (or a sensor payload cached from before it existed) still makes the card fall back to `1/60/1` for rendering.
 
+### Environment pointers
+
+Health service URLs are supplied through environment variables. App configuration
+contains only the variable names. Providers resolve the values at runtime.
+
+| Configuration key | Environment variable | Existing target to preserve |
+|-------------------|----------------------|-----------------------------|
+| Controller `alertmanager_url_env` | `ALERTMANAGER_HEALTH_URL` | Alertmanager headless service, so posts reach every replica |
+| Zigbee `web_ui_url_env` | `ZIGBEE_HEALTH_URL` | Zigbee web UI |
+| Z-Wave `web_ui_url_env` | `ZWAVE_HEALTH_URL` | Z-Wave web UI |
+| Voice agent check `reachability_url_env` | `VOICE_HEALTH_URL` | Local LLM health endpoint, including its health path |
+| ImageGen `comfyui_url_env` | `COMFYUI_URL` | ComfyUI service base URL |
+
+Populate these variables with the existing deployment targets before switching the
+configuration. Keep endpoint values in the runtime environment. Do not put them in
+app YAML, examples, logs, or Home Assistant state. Local variable placeholders are
+listed in `appdaemon/.env.example`.
+
 ### Alertmanager Bridge
 
-When `alertmanager_url` is configured on the controller, checker health is mirrored into the cluster's Prometheus Alertmanager. Most checkers produce one alert per unhealthy checker. A checker with physical and technical conditions produces independent alert streams while keeping its original checker ID and its single dashboard tile. The decision logic lives in `shared/alertmanager_bridge.py` (pure, no HTTP); `providers/alertmanager` does the actual `POST /api/v2/alerts`.
+When `alertmanager_url_env` is configured on the controller, checker health is mirrored into the cluster's Prometheus Alertmanager. Most checkers produce one alert per unhealthy checker. A checker with physical and technical conditions produces independent alert streams while keeping its original checker ID and its single dashboard tile. The decision logic lives in `shared/alertmanager_bridge.py` (pure, no HTTP); `providers/alertmanager` does the actual `POST /api/v2/alerts`.
 
 Severity mapping (the cluster's Alertmanager routes only `severity=critical` to Pushover):
 
@@ -275,7 +293,7 @@ Keep custom names unit-suffixed and labels low, stable cardinality (never timest
 
 - `providers/ha_provisioner` — creates HA helpers and scripts on startup; `HaAdminClient` gives ProtectHealthChecker entity discovery and config-entry reload
 - `providers/health_probes` — HTTP status/reachability probes, reexported by `shared/check_utils.py` for existing checker imports
-- `providers/alertmanager` — posts/resolves alerts in the cluster Alertmanager (controller, when `alertmanager_url` is set)
+- `providers/alertmanager` — posts/resolves alerts in the cluster Alertmanager (controller, when `alertmanager_url_env` is set)
 - `providers/metrics` — Prometheus exporter; exposition server + base gauges + repair/custom metric ingest (controller)
 - `providers/ai_providers/comfyui` — `ComfyUIStatusClient` queue polling (ImageGenHealthChecker)
 - `shared/auto_repair_config` — `AutoRepairConfigMixin`: provisioning, reading, clamping and applying the auto-repair toggle/delay helpers, plus `_stand_down_pending_repair` (the one place a `pending` countdown or a stale `success` is dropped when auto-repair stops being allowed to act), mixed into all seven repair-capable checkers
@@ -330,11 +348,11 @@ health_check_controller:
   alert_retention: "1:12:00:00"  # TTL for alert history entries (DD:HH:MM:SS or HH:MM:SS)
   metrics_enabled: true          # Expose Prometheus metrics (default true)
   metrics_port: 9100             # /metrics exposition port (scraped by ServiceMonitor)
-  # Optional Alertmanager mirroring — omit alertmanager_url to disable.
+  # Optional Alertmanager mirroring — omit alertmanager_url_env to disable.
   # The HEADLESS service on purpose: it resolves to every replica, and the
   # client fans each post out to all of them (Alertmanager HA pairs do not
   # replicate the alert set, so a ClusterIP left both replicas paging).
-  alertmanager_url: http://alertmanager-operated.observability.svc.cluster.local:9093
+  alertmanager_url_env: ALERTMANAGER_HEALTH_URL
   alertmanager_repost_interval_s: 120  # Firing-alert re-post period; must stay < Alertmanager resolve_timeout (5m)
   # Improvement hold — a resolve or de-escalation of a FIRING alert must be
   # sustained this long before it is applied. Stops flap page-storms (the
@@ -372,7 +390,7 @@ zigbee_health_checker:
   entity_check_name: Bridge Connection                        # Check display name
   radio_host: tubeszb-zigbee01.haynesnetwork                  # Hostname to ping
   radio_check_name: Coordinator Ping                          # Check display name
-  web_ui_url: https://zigbee.haynesops.com                    # URL to GET
+  web_ui_url_env: ZIGBEE_HEALTH_URL                       # Environment variable name
   web_ui_check_name: Web UI                                   # Check display name
   check_interval_s: 180                                       # Check frequency (seconds)
 ```

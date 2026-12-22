@@ -18,7 +18,7 @@ Results are reported to the Health Check Controller via HA events. This app neve
 |-------|-----------|----------|-------------|
 | Entity State | `entity_id` + `entity_healthy_state` | Yes | Entity state matches `entity_healthy_state` |
 | Radio Ping | `radio_host` | Yes | Host responds to ICMP ping |
-| Web UI | `web_ui_url` | Yes | HTTP GET returns a success status |
+| Web UI | `web_ui_url_env` | Yes | HTTP GET returns a success status |
 
 ## Repair (`RepairableNetworkProtocolChecker`)
 
@@ -87,7 +87,7 @@ zigbee_health_checker:
   entity_check_name: Bridge Connection                        # Check display name
   radio_host: tubeszb-zigbee01.haynesnetwork                  # Hostname to ping
   radio_check_name: Coordinator Ping                          # Check display name
-  web_ui_url: https://zigbee.haynesops.com                    # URL to GET
+  web_ui_url_env: ZIGBEE_HEALTH_URL                       # Environment variable name
   web_ui_check_name: Web UI                                   # Check display name
   check_interval_s: 180                                       # Check frequency (seconds)
 ```
@@ -101,9 +101,12 @@ zigbee_health_checker:
 | `entity_check_name` | No | `Entity State` | Display name for the entity check |
 | `radio_host` | No | -- | Hostname or IP to ICMP ping (omit to skip ping check) |
 | `radio_check_name` | No | `Radio Ping` | Display name for the ping check |
-| `web_ui_url` | No | -- | URL to HTTP GET (omit to skip web UI check) |
+| `web_ui_url_env` | No | -- | Environment variable name containing the URL to HTTP GET (omit to skip web UI check) |
 | `web_ui_check_name` | No | `Web UI` | Display name for the web UI check |
 | `check_interval_s` | No | `180` | Check frequency in seconds |
+
+Use `ZIGBEE_HEALTH_URL` for Zigbee and `ZWAVE_HEALTH_URL` for Z-Wave. Set each
+variable to the existing web UI target. Providers resolve the URL at runtime.
 
 YAML bool coercion is handled: if `entity_healthy_state` is coerced from `"on"` to `True`, it is reversed back to `"on"`.
 

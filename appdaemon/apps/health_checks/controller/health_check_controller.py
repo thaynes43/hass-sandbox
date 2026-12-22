@@ -194,7 +194,9 @@ class HealthCheckController(hass.Hass):
         self._mutes: Dict[str, Dict[str, Any]] = {}
 
         # Alertmanager bridge (optional — enabled when alertmanager_url is set)
-        self._alertmanager_url: str = str(args.get("alertmanager_url") or "")
+        self._alertmanager_url: str = str(
+            resolve_arg_secret(args, "alertmanager_url", default="") or ""
+        )
         self._alert_repost_interval_s: int = int(
             args.get("alertmanager_repost_interval_s", 120)
         )
@@ -283,7 +285,7 @@ class HealthCheckController(hass.Hass):
             f"heartbeat_interval={self._heartbeat_interval_s}s, "
             f"alert_history_max={self._alert_history_max}, "
             f"alert_retention={self._alert_retention}, "
-            f"alertmanager={'enabled (' + self._alertmanager_url + ')' if self._alert_bridge else 'disabled'}, "
+            f"alertmanager={'enabled' if self._alert_bridge else 'disabled'}, "
             f"alert_for_seconds={alert_for_seconds or '{}'}, "
             f"alert_for_overrides={alert_for_overrides or '{}'}, "
             f"alert_improve_hold_s={alert_improve_hold_s}, "

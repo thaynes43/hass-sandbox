@@ -120,6 +120,26 @@ def _by_name(results: list, name: str) -> dict:
 # ---------------------------------------------------------------------------
 
 class TestLifecycle:
+    @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
+    def test_comfyui_url_resolution_reaches_client(self, monkeypatch, source):
+        url = "http://comfyui.example.test:8188"
+        monkeypatch.setenv("COMFYUI_URL", url)
+        args = {"comfyui_url_env": "COMFYUI_URL"}
+        if source == "env_over_direct":
+            args["comfyui_url"] = "http://ignored.example.test:8188"
+        elif source == "direct":
+            args = {"comfyui_url": url}
+        app = _make_app(args)
+        if source == "env":
+            app.args.pop("comfyui_url")
+        with patch(
+            "health_checks.checker_apps.imagegen_health_checker.imagegen_health_checker.ComfyUIStatusClient"
+        ) as client:
+            app.initialize()
+
+        client.assert_called_once_with(url, timeout_s=10)
+        assert app._client is client.return_value
+
     def test_initialize_calls_run_in(self):
         app = _make_app()
         app.initialize()
