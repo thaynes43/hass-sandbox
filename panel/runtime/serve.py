@@ -1,4 +1,4 @@
-"""Serve an explicitly provisioned, read-only connected Panel."""
+"""Serve the connected Panel, read-only unless explicitly provisioned for controls."""
 
 from __future__ import annotations
 
@@ -332,10 +332,31 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
     if stills and mode != "lan":
         raise ConfigError("PANEL_CAMERA_STILLS requires PANEL_ADMISSION=lan")
     displays = _display_identities(_private_json("PANEL_DISPLAYS_FILE", dist), lan=mode == "lan")
+    controls = None
+    if "PANEL_CONTROLS_FILE" in os.environ:
+        from panel_gateway.lan_controls import compile_lan_controls
+
+        if mode != "lan":
+            raise ConfigError("PANEL_CONTROLS_FILE requires PANEL_ADMISSION=lan")
+        marker = _client_file(dist / ".room-controls")
+        try:
+            if marker is None or marker.read_bytes() != b"1":
+                raise ConfigError("PANEL_CONTROLS_FILE requires the controls client")
+        except OSError:
+            raise ConfigError("PANEL_CONTROLS_FILE requires the controls client") from None
+        document = _private_json("PANEL_CONTROLS_FILE", dist)
+        try:
+            if not isinstance(document, dict):
+                raise PolicyError("controls_shape")
+            controls = compile_lan_controls(bindings, displays, document)
+        except (PolicyError, ValueError):
+            raise ConfigError("PANEL_CONTROLS_FILE contains invalid grants") from None
+        policy = controls.policy
     config = GatewayConfig(
         policy=policy,
         displays=displays if mode == "token" else {},
-        lan_displays=displays if mode == "lan" else {},
+        lan_displays=controls.lan_displays if controls else displays if mode == "lan" else {},
+        lan_controls=controls,
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
@@ -433,7 +454,13 @@ def create_app() -> FastAPI:
             identity = config.via_ingress(request.headers.getlist("x-forwarded-for"))
         else:
             identity = config.displays.get(token_digest(request.cookies.get(SESSION_COOKIE, "")))
-        return identity.profile_id if identity is not None else None
+        if identity is None:
+            return None
+        # The opt-in profile has exactly the same read scope. The media readers
+        # still check the original everyday profile and its unmodified views.
+        if config.lan_controls is not None and identity in config.lan_controls.lan_displays.values():
+            return "everyday"
+        return identity.profile_id
 
     def frame_refusal(request: Request, source: PhotoFrame | ArtFrame | YardFrame) -> int | None:
         """A same-origin, admitted, source-permitted read of no caller-chosen path, or a status."""

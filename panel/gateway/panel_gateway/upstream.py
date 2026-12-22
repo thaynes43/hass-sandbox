@@ -157,12 +157,15 @@ class Upstream:
         forecast_entities: frozenset[str] = frozenset(),
         observed_attributes: Mapping[str, frozenset[str]] | None = None,
         last_changed_entities: frozenset[str] = frozenset(),
+        observed_states: frozenset[str] = frozenset(),
+        unknown_calls: frozenset[ServiceCall] = frozenset(),
     ) -> None:
         self._transport = transport
         self._url = url
         self._token = token
         self.entity_ids = entity_ids  # the allowlist: the most that may ever be subscribed
         self._allowed_calls = allowed_calls
+        self._unknown_calls = unknown_calls & allowed_calls
         self._clock = clock
         self._rng = rng
         self._limits = limits
@@ -180,6 +183,7 @@ class Upstream:
             for eid, keys in (observed_attributes or {}).items()
             if eid in entity_ids and frozenset(keys) & self._attribute_keys.get(eid, frozenset())
         }
+        self._observed_states = observed_states & entity_ids
         self.available = False
         self.reconnects = 0
         self.failed_attempts = 0
@@ -275,7 +279,7 @@ class Upstream:
             raise UpstreamError("stale_generation")
         if call.entity_id not in self.subscribed:
             raise UpstreamError("scope_not_ready")  # HA has not sent the target's first event yet
-        if not self.controllable(call.entity_id):
+        if not self.controllable(call.entity_id, allow_unknown=call in self._unknown_calls):
             raise UpstreamError("target_unavailable")  # HA has not reported it, or reports it unavailable
         msg: dict[str, Any] = {
             "type": "call_service",
@@ -301,19 +305,18 @@ class Upstream:
         """
         return self.available and self._conn is not None and entities <= self.subscribed
 
-    def controllable(self, entity_id: str) -> bool:
+    def controllable(self, entity_id: str, *, allow_unknown: bool = False) -> bool:
         """HA has initialised ``entity_id`` on this connection and reports a usable state for it."""
-        return self.scope_ready(frozenset({entity_id})) and self.states.get(entity_id) not in (
-            None,
-            *_NOT_CONTROLLABLE,
-        )
+        unusable = _NOT_CONTROLLABLE - {"unknown"} if allow_unknown else _NOT_CONTROLLABLE
+        state = self.states.get(entity_id)
+        return self.scope_ready(frozenset({entity_id})) and state is not None and state not in unusable
 
-    def target_state(self, entity_id: str) -> str | None:
+    def target_state(self, entity_id: str, *, allow_unknown: bool = False) -> str | None:
         """The latest raw state HA reported for a controllable ``entity_id``, else ``None``.
 
         Reads only the scoped cache, so it reveals nothing ``controllable`` does not gate.
         """
-        return self.states.get(entity_id) if self.controllable(entity_id) else None
+        return self.states.get(entity_id) if self.controllable(entity_id, allow_unknown=allow_unknown) else None
 
     def correlated_states(
         self, entity_id: str, dispatch: Dispatch, require_context: bool = False
@@ -686,7 +689,8 @@ class Upstream:
                 # A last-updated-only, attribute-only or same-state change keeps the time.
                 same = "s" not in plus or (previous is not None and state == previous)
                 self._track_last_changed(eid, plus, state, keep=same)
-                seen.append((eid, plus.get("c"), state, self._reported(eid, state, plus.get("a"))))
+                observed = None if eid in self._observed_states and "s" not in plus else state
+                seen.append((eid, plus.get("c"), observed, self._reported(eid, state, plus.get("a"))))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:

@@ -1,6 +1,7 @@
 import {
   HELLO_VIEW_ID,
   PROTOCOL_VERSION,
+  isModel,
   parseServerMessage,
   type ClientMessage,
   type CommandMessage,
@@ -11,6 +12,7 @@ import {
   type SnapshotMessage,
 } from './protocol.ts'
 import { writable, type Readable } from './store.ts'
+import { ROOMS } from './router.ts'
 import { toWireMetrics } from './telemetry.ts'
 
 export interface Socket {
@@ -102,6 +104,8 @@ export interface ReadOnlySessionState {
 }
 
 export interface SessionState extends ReadOnlySessionState {
+  /** Exact actions from this view's accepted snapshot, absent once revoked. */
+  readonly grants?: readonly string[]
   /**
    * The model with optimistic values of commands still in flight laid over it.
    * Once a command ends, however it ends, this is the model again.
@@ -110,6 +114,8 @@ export interface SessionState extends ReadOnlySessionState {
   controlsEnabled: boolean
   pendingActions: readonly string[]
   feedback: Feedback | null
+  /** Confirmed scene activation says nothing about subsequent shade movement. */
+  activated?: string
 }
 
 export interface SessionOptions {
@@ -234,6 +240,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   /** Requests a view. Navigating to the view that is already current sends nothing. */
   setView(viewId: string): void {
     if (viewId === this.#requestedViewId) return
+    this.onAuthorityInvalidated?.()
     this.#requestedViewId = viewId
     if (this.#open) this.#requestView()
     else this.publish()
@@ -311,6 +318,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #requestView(): void {
+    this.onAuthorityInvalidated?.()
     const requestId = this.newRequestId()
     this.#latestRequestId = requestId
     this.#awaitingSnapshot = true
@@ -352,6 +360,10 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   protected onUnavailable?(reason: SessionUnavailable): void
+
+  /** Control-session hooks; the read-only session retains no capabilities. */
+  protected onAuthorityInvalidated?(): void
+  protected onSnapshotAccepted?(message: SnapshotMessage): void
 
   #scheduleRetry(): void {
     if (!this.#started || this.#retryTimer !== null) return
@@ -412,6 +424,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     if (!this.#open) return
     const message = parseServerMessage(text)
     if (!message) {
+      // A malformed snapshot cannot leave capabilities from an older one live.
+      this.onAuthorityInvalidated?.()
       this.#drop()
       return
     }
@@ -449,6 +463,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #onSnapshot(message: SnapshotMessage): void {
+    // Rejected, replayed and replacement snapshots all revoke prior authority.
+    this.onAuthorityInvalidated?.()
     // One rule covers the first snapshot and every recovery snapshot: it must
     // answer the latest request on this connection, for the view now wanted,
     // under an epoch newer than any accepted here. A snapshot for an earlier
@@ -475,6 +491,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.available = message.available
     this.stale = false
     this.#denied = false
+    this.onSnapshotAccepted?.(message)
     this.#failedAttempts = 0
     if (this.#downSince !== null) {
       const duration = Math.max(0, this.#now() - this.#downSince)
@@ -560,13 +577,36 @@ export class ReadOnlyPanelSession extends GatewaySession<ReadOnlySessionState> {
   }
 }
 
-/** Adds command dispatch, optimistic overlays and feedback to the shared session. */
-export class PanelSession extends GatewaySession<SessionState> {
+/** An explicit grant must also match the projected device and its view. */
+export function supportsAction(view: string, kind: unknown, group: unknown, action: string): boolean {
+  const home = view === 'home'
+  const garage = view === 'rooms/driveway-garage'
+  switch (kind) {
+    case 'light': return !home && group === 'lights' && (action === 'set' || action === 'level')
+    case 'fan': return !home && group === 'fans' && (action === 'set' || action === 'level')
+    case 'switch': return !home && group === 'switches' && action === 'set'
+    case 'scene': return !home && group === 'scenes' && action === 'activate'
+    case 'climate': return group === 'climate' && action === 'temperature'
+    case 'media_player': return group === (home ? 'music' : 'media') && ['play', 'pause', 'volume'].includes(action)
+    case 'lock': return (home || garage || view === 'rooms/entrance') &&
+      group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
+    case 'cover': return group === (home ? 'garage' : 'covers') && (
+      ((home || garage) && (action === 'open_door' || action === 'close_door')) ||
+      (!home && ['shade_open', 'shade_close', 'shade_stop'].includes(action)))
+    default: return false
+  }
+}
+
+/** The connected client can only submit an action from a live snapshot. */
+export class ConnectedPanelSession extends GatewaySession<SessionState> {
   readonly #sendCommand: CommandSender
   readonly #pending = new Map<string, PendingCommand>()
   #feedback: Feedback | null = null
+  #activated?: string
   #feedbackId = 0
   #feedbackTimer: Timer = null
+  #grants: readonly string[] | undefined
+  readonly #kinds = new Map<string, unknown>()
 
   constructor(options: SessionOptions) {
     // Only the control session receives the private wire sender for commands.
@@ -584,28 +624,56 @@ export class PanelSession extends GatewaySession<SessionState> {
     super.stop()
   }
 
+  sendGranted(actionId: string, args: Model): string | null {
+    if (!this.#grants?.includes(actionId)) return null
+    const op = actionId.split('.')[1]
+    const fields = Object.keys(args)
+    const { percent, step } = args
+    if (op === 'set') {
+      if (fields.length !== 1 || typeof args.on !== 'boolean') return null
+    } else if (op === 'level' || op === 'volume') {
+      if (fields.length !== 1 || typeof percent !== 'number' || !Number.isInteger(percent) ||
+          percent < (op === 'level' ? 1 : 0) || percent > 100) return null
+    } else if (op === 'temperature') {
+      if (fields.length !== 1 || typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > 40) return null
+    } else if (fields.length) return null
+    return this.submit(actionId, args, {}, op)
+  }
+
   /**
    * Submits a typed intent. `overlay` holds the top-level model keys to show
    * optimistically while the command is in flight. Returns the request ID, or
    * null when controls are disabled or the action is already pending. A refused
    * command is not queued and nothing is ever replayed.
    */
-  command(actionId: string, args: Model, overlay: Model = {}): string | null {
+  protected submit(actionId: string, args: Model, overlay: Model = {}, grantedOperation?: string): string | null {
     if (!this.#controlsEnabled() || this.epoch === null) return null
     for (const entry of this.#pending.values()) {
-      if (entry.actionId === actionId) return null
+      if (entry.actionId === actionId || (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0])) return null
     }
+    if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
     const requestId = this.newRequestId()
-    const timer = setTimeout(() => this.#onCommandDeadline(requestId), this.timings.commandTimeoutMs)
+    // One deadline from dispatch. Allow 5s for service acceptance, then
+    // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
+    const expire = () => this.#onCommandDeadline(requestId)
+    const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
+      grantedOperation === 'open_door' || grantedOperation === 'close_door' ? setTimeout(expire, 37_000) :
+      grantedOperation === 'shade_open' || grantedOperation === 'shade_close' ? setTimeout(expire, 32_000) :
+      grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
     this.publish()
     return requestId
   }
 
-  dismissFeedback(): void {
+  #clearFeedback(): void {
     this.#feedbackTimer = cancel(this.#feedbackTimer)
     this.#feedback = null
+    this.#activated = undefined
+  }
+
+  dismissFeedback(): void {
+    this.#clearFeedback()
     this.publish()
   }
 
@@ -620,7 +688,32 @@ export class PanelSession extends GatewaySession<SessionState> {
       this.#pending.delete(entry.requestId)
       failed ??= entry
     }
+    this.onAuthorityInvalidated()
     if (failed) this.#showFeedback(failed.actionId, reason)
+  }
+
+  protected override onAuthorityInvalidated(): void {
+    // A replaced room/epoch must never inherit pending UI, a late result or
+    // a gesture from the previous authority, even for the same target key.
+    if (this.#grants) {
+      for (const entry of this.#pending.values()) clearTimeout(entry.timer)
+      this.#pending.clear()
+      this.#clearFeedback()
+    }
+    this.#grants = undefined
+    this.#kinds.clear()
+  }
+
+  protected override onSnapshotAccepted(message: SnapshotMessage): void {
+    if (!message.available || !message.grants ||
+      !(message.viewId === 'home' || ROOMS.some(([slug]) => message.viewId === 'rooms/' + slug))) return
+    for (const id of message.grants) {
+      const key = id.split('.')[0]
+      const entry = message.model[key]
+      if (!isModel(entry)) return
+      this.#kinds.set(key, entry.kind)
+    }
+    this.#grants = message.grants
   }
 
   protected override onResult(message: ResultMessage): boolean {
@@ -638,6 +731,7 @@ export class PanelSession extends GatewaySession<SessionState> {
         // model, which the diffs keep current, is what is shown and tapped next.
         clearTimeout(entry.timer)
         this.#pending.delete(entry.requestId)
+        if (this.#grants && entry.actionId.endsWith('.activate')) this.#showFeedback(entry.actionId, 'activated')
         break
       case 'rejected':
       case 'error':
@@ -658,14 +752,11 @@ export class PanelSession extends GatewaySession<SessionState> {
     this.publish()
   }
 
-  #showFeedback(actionId: string, reason: FeedbackReason): void {
-    this.#feedbackTimer = cancel(this.#feedbackTimer)
-    this.#feedback = { id: ++this.#feedbackId, actionId, reason }
-    this.#feedbackTimer = setTimeout(() => {
-      this.#feedbackTimer = null
-      this.#feedback = null
-      this.publish()
-    }, this.timings.feedbackMs)
+  #showFeedback(actionId: string, reason: FeedbackReason | 'activated'): void {
+    this.#clearFeedback()
+    if (reason === 'activated') this.#activated = actionId
+    else this.#feedback = { id: ++this.#feedbackId, actionId, reason }
+    this.#feedbackTimer = setTimeout(() => this.dismissFeedback(), this.timings.feedbackMs)
   }
 
   #controlsEnabled(): boolean {
@@ -673,6 +764,15 @@ export class PanelSession extends GatewaySession<SessionState> {
   }
 
   protected snapshotState(state: ReadOnlySessionState): SessionState {
+    if (this.#grants && (
+      !this.#controlsEnabled() || state.denied || state.requestedViewId !== state.viewId ||
+      this.#grants.some(id => {
+        const [key, action] = id.split('.')
+        const entry = state.model?.[key]
+        return !isModel(entry) || entry.kind !== this.#kinds.get(key) ||
+          !supportsAction(state.requestedViewId, entry.kind, entry.group, action)
+      })
+    )) this.onAuthorityInvalidated()
     let display = state.model
     const pendingActions: string[] = []
     for (const entry of this.#pending.values()) {
@@ -685,7 +785,16 @@ export class PanelSession extends GatewaySession<SessionState> {
       controlsEnabled: this.#controlsEnabled(),
       pendingActions,
       feedback: this.#feedback,
+      ...(this.#activated ? { activated: this.#activated } : {}),
+      ...(this.#grants === undefined ? {} : { grants: this.#grants }),
     }
+  }
+}
+
+/** The isolated feature harnesses also exercise arbitrary intents and overlays. */
+export class PanelSession extends ConnectedPanelSession {
+  command(actionId: string, args: Model, overlay?: Model): string | null {
+    return this.submit(actionId, args, overlay)
   }
 }
 

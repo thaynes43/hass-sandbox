@@ -155,6 +155,7 @@ ATTRIBUTE_KEYS = frozenset(
         "humidity",
         "brightness",
         "percentage",
+        "percentage_step",
         "current_position",
         "media_title",
         "media_artist",

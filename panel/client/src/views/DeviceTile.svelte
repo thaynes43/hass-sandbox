@@ -3,12 +3,14 @@
   import type { DeviceControls } from '../core/device-controls.ts'
   import { detail, now } from '../shell/runtime.ts'
   import { deviceIcon } from './device-icons.ts'
+  import { devicePress } from './device-press.ts'
 
   let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
   const reading = $derived(describe(entry, $now))
   const icon = $derived(deviceIcon(entry))
-  const power = $derived(controls?.power(entry))
-  const unavailable = $derived(reading.tone === 'na')
+  const activation = $derived(entry.kind === 'scene' ? controls?.action(entry, 'activate') : undefined)
+  const action = $derived(activation ?? controls?.power(entry))
+  const unavailable = $derived(reading.tone === 'na' && !(activation && entry.state === 'unknown'))
   const fault = $derived(!unavailable && (['jammed', 'error', 'fault', 'problem'].includes(entry.state ?? '') ||
     (entry.state === 'on' && ['problem', 'smoke', 'gas', 'moisture', 'battery'].includes(String(entry.attributes.device_class)))))
   const active = $derived(!unavailable && !fault && (entry.kind === 'scene' ? false :
@@ -27,23 +29,16 @@
   const status = $derived((reading.glance || reading.value) +
     (level !== null ? ` · ${level}%` : reading.detail && ['light', 'fan', 'cover'].includes(entry.kind) ? ` · ${reading.detail}` : ''))
   const open = () => detail.set({ title: entry.label, key: entry.key })
-  let pressed: (() => void) | undefined
-  let captured = false
-  let gesture: { x: number; y: number } | undefined
-  const capture = () => { captured = true; pressed = power?.invoke }
-  const cancel = () => { captured = true; pressed = undefined; gesture = undefined }
-  const invoke = () => {
-    const action = captured ? pressed : power?.invoke
-    captured = false
-    pressed = undefined
-    gesture = undefined
-    action?.()
-  }
+  const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
 
 {#snippet symbol()}
-  <span class="symbol" class:pending={power?.pending}>
-    <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path d={icon.path} /></svg>
+  <span class="symbol" class:pending={action?.pending}>
+    {#if activation}
+      Run
+    {:else}
+      <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path d={icon.path} /></svg>
+    {/if}
     {#if fault}<span class="issue" aria-hidden="true">!</span>{:else if unavailable}<span class="unavailable-mark" aria-hidden="true"></span>{/if}
   </span>
 {/snippet}
@@ -51,28 +46,28 @@
 {#snippet caption()}
   <span class="caption">
     <span class="name">{entry.label}</span>
-    <span class="value">{status}</span>
-    {#if power?.note}
-      <span class="action-note" role="status">{power.note}</span>
+    {#if activation}
+      <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
+    {:else}
+      <span class="value">{status}</span>
+    {/if}
+    {#if !activation && action?.note}
+      <span class="action-note" role="status">{action.note}</span>
     {:else if level !== null}
       <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
     {/if}
   </span>
 {/snippet}
 
-<div class="device-tile" class:active class:warm class:fault class:unavailable class:controllable={!!power}
+<div class="device-tile" class:active class:warm class:fault class:unavailable class:controllable={!!action}
   data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
-  {#if power}
-    <button type="button" class="power" data-testid="entry-{entry.key}-power"
-      aria-label="{entry.state === 'on' ? 'Turn off' : 'Turn on'} {entry.label}"
-      aria-pressed={entry.state === 'on'} aria-busy={power.pending}
-      disabled={!power.enabled || power.pending}
-      onpointerdown={event => { if (event.button === 0) { capture(); gesture = { x: event.clientX, y: event.clientY } } }}
-      onpointermove={event => { if (gesture && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel() }}
-      onpointercancel={cancel}
-      onkeydown={event => { if (event.key === 'Enter' || event.key === ' ') { if (event.repeat) event.preventDefault(); else capture() } }}
-      onfocus={() => { if (!gesture) { captured = false; pressed = undefined } }}
-      onblur={cancel} onclick={invoke}>
+  {#if action}
+    <button type="button" class="power" data-testid="entry-{entry.key}-{activation ? 'activate' : 'power'}"
+      aria-label="{activation ? 'Run scene' : entry.state === 'on' ? 'Turn off' : 'Turn on'} {entry.label}"
+      aria-pressed={activation ? undefined : entry.state === 'on'} aria-busy={action.pending}
+      disabled={!action.enabled || action.pending}
+      onpointerdown={event => press(event, action?.invoke)} onpointermove={move} onpointercancel={cancel}
+      onkeydown={event => keyPress(event, action?.invoke)} onblur={cancel} onclick={event => invoke(event, action?.invoke)}>
       {@render symbol()}
     </button>
     <button type="button" class="tile-detail" data-testid="entry-{entry.key}" data-tone={reading.tone} onclick={open}>
@@ -111,7 +106,7 @@
   .power { display: grid; place-items: center; flex: 0 0 48px; min-width: 48px; min-height: 48px; padding: 0; margin-left: 2px; }
   .power:disabled { opacity: 1; cursor: default; }
   .power:disabled .symbol { opacity: .66; }
-  .symbol { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px;
+  .symbol { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; font: 500 14px/1 var(--font);
     color: var(--muted); border-radius: 13px; background: color-mix(in srgb, var(--muted) 9%, transparent); }
   .symbol svg { width: 27px; height: 27px; overflow: visible; }
   .symbol path { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }

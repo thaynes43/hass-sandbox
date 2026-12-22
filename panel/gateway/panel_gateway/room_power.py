@@ -1,7 +1,7 @@
 """Explicitly granted room power actions over the connected binding (OP1298).
 
-Not in the image: ``panel/docker/Dockerfile.dockerignore`` does not list this module,
-and nothing in the runtime imports it. It is a synthetic-only building block.
+The private LAN compiler reuses this building block behind explicit address and
+capability grants. Loading the connected binding alone remains read-only.
 
 ``compile_power(binding, grants)`` validates ``binding`` with the unchanged
 ``connected.load_policy`` and then adds one ``<key>.set`` action, args exactly
@@ -35,7 +35,8 @@ Each action:
 
 Limitations:
 
-* This power policy does not opt in to target reservations. Two displays can
+* This standalone power policy does not opt in to target reservations. The composed
+  room and LAN policies do reserve targets. Standalone, two displays can
   send the same toggle at once. The second is refused at dispatch only if HA has
   already reported the first. Repeating a request can trigger automation.
 * A key is a hash of the view and entity, so it hides the entity ID from the client but

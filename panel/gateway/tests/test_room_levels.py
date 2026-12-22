@@ -631,16 +631,22 @@ async def test_no_entity_ids_reach_the_client() -> None:
         assert snap["model"][k(LAMP)]["attributes"] == {"brightness": 128}
 
 
-def test_compilers_are_isolated_from_connected_runtime_and_image() -> None:
+def test_shipped_compilers_preserve_readonly_defaults_and_exclude_isolated_pilot() -> None:
+    from panel_gateway.config import DisplayIdentity
+    from panel_gateway.lan_controls import compile_lan_controls
+
     root = Path(__file__).resolve().parents[1]
     ignore = (root.parents[0] / "docker" / "Dockerfile.dockerignore").read_text()
     allowed = {line[1:] for line in ignore.splitlines() if line.startswith("!")}
-    isolated = {"room_levels", "room_power", "room_pilot"}
-    assert all(f"panel/gateway/panel_gateway/{name}.py" not in allowed for name in isolated)
+    assert all(f"panel/gateway/panel_gateway/{name}.py" in allowed for name in ("room_levels", "room_power", "lan_controls"))
+    assert "panel/gateway/panel_gateway/room_pilot.py" not in allowed
     assert not any("tests" in Path(path).parts for path in allowed)
     assert not load_policy(binding()).actions
+    readonly = compile_lan_controls(binding(), {"192.168.77.2": DisplayIdentity("fixture", "everyday")})
+    assert not readonly.policy.actions
+    assert not readonly.policy.profiles["everyday"].actions
     for module in (root / "panel_gateway").glob("*.py"):
-        if module.stem not in isolated:
-            assert all(name not in module.read_text() for name in isolated)
+        if module.stem != "room_pilot":
+            assert "room_pilot" not in module.read_text()
     runtime = root.parents[0] / "runtime" / "serve.py"
-    assert all(name not in runtime.read_text() for name in isolated)
+    assert "room_pilot" not in runtime.read_text()

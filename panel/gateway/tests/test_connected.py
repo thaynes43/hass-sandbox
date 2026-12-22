@@ -392,7 +392,7 @@ def test_timer_name_with_a_decimal_is_preserved() -> None:
 
 def test_module_constants_match_the_contract() -> None:
     assert len(connected.HOME_GROUPS) == 16 and len(connected.ROOM_GROUPS) == 9
-    assert len(connected.ATTRIBUTE_KEYS) == 21
+    assert len(connected.ATTRIBUTE_KEYS) == 22
     assert {"target_temp_low", "target_temp_high"} <= connected.ATTRIBUTE_KEYS
 
 

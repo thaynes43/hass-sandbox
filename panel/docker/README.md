@@ -22,7 +22,8 @@ The three stages use base images pinned by version and digest.
   dependencies from `panel/gateway/uv.lock` and the ASGI server pinned in
   `panel/runtime/requirements.txt` into a virtual environment.
 - `python:3.12.13-slim-bookworm` supplies the environment, the
-  runtime gateway modules, `serve.py` and the built client at `/app/dist`.
+  runtime gateway modules, `serve.py` and two separate clients at `/app/dist` (default) and `/app/dist-controls`
+  (explicit grants only).
 
 The final image runs as UID/GID 65532, with bytecode compiled at build time and
 `/app` not writable, so it runs with a read-only root filesystem. It carries

@@ -8,12 +8,13 @@ import { writable, type Readable } from '../../src/core/store.ts'
  * injected session and made-up data. It is test code: nothing in `src/` imports it.
  */
 export const CLIMATE_VIEW_ID = 'home'
-/** Setpoints are whole degrees Fahrenheit inside these limits, both included. */
+/** Whole degrees by default. Half-degree steps require an explicit adapter choice. */
 export const MIN_TARGET = 55
 export const MAX_TARGET = 85
 /** In auto, the high setpoint stays at least this far above the low one. */
 export const MIN_GAP = 2
 export const STEP = 1
+export type Increment = 1 | 0.5
 
 export const ZONES = [1, 2] as const
 export type Zone = (typeof ZONES)[number]
@@ -119,17 +120,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const isSetpoint = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= MIN_TARGET && value <= MAX_TARGET
-const isRange = (low: unknown, high: unknown): boolean => isSetpoint(low) && isSetpoint(high) && high - low >= MIN_GAP
+const isSetpoint = (value: unknown, increment: Increment): value is number =>
+  typeof value === 'number' && (increment === 1 || increment === 0.5) && Number.isInteger(value / increment) && value >= MIN_TARGET && value <= MAX_TARGET
+const isRange = (low: unknown, high: unknown, increment: Increment): boolean => isSetpoint(low, increment) && isSetpoint(high, increment) && high - low >= MIN_GAP
 
 /**
  * The zone the authoritative model reports, or null. The optimistic `display`
  * model is never read. An entry is taken only in the exact shape of its mode:
  * a setpoint the mode does not have makes the entry invalid, as does one that
- * is missing, fractional, out of range or closer than the gap.
+ * is missing, off-step, out of range or closer than the gap.
  */
-export function readZone(state: SessionState, zone: Zone): ClimateReading | null {
+export function readZone(state: SessionState, zone: Zone, increment: Increment = STEP): ClimateReading | null {
   if (state.viewId !== CLIMATE_VIEW_ID || state.requestedViewId !== CLIMATE_VIEW_ID || state.denied) return null
   const key = `zone${zone}`
   const entry = isRecord(state.model) && Object.hasOwn(state.model, key) ? state.model[key] : null
@@ -141,11 +142,11 @@ export function readZone(state: SessionState, zone: Zone): ClimateReading | null
   if (mode === 'off') return keys.length === 2 ? { mode, current } : null
   if (mode === 'heat' || mode === 'cool') {
     const { target } = entry
-    return keys.length === 3 && keys.includes('target') && isSetpoint(target) ? { mode, current, target } : null
+    return keys.length === 3 && keys.includes('target') && isSetpoint(target, increment) ? { mode, current, target } : null
   }
   if (mode === 'auto' && keys.length === 4 && keys.includes('low') && keys.includes('high')) {
     const { low, high } = entry
-    return isRange(low, high) ? { mode, current, low: low as number, high: high as number } : null
+    return isRange(low, high, increment) ? { mode, current, low: low as number, high: high as number } : null
   }
   return null
 }
@@ -161,18 +162,18 @@ export function isGranted(actionId: string, capabilities: readonly string[]): bo
  * or a step past a limit or inside the gap. A mode press carries `{ mode }`
  * only, and a step `{ target }` or `{ low, high }` only.
  */
-export function requestOf(button: ClimateButton, reading: ClimateReading): Model | null {
+export function requestOf(button: ClimateButton, reading: ClimateReading, increment: Increment = STEP): Model | null {
   if (button.kind === 'mode') return button.mode === reading.mode ? null : { mode: button.mode }
-  const delta = button.step.endsWith('up') ? STEP : -STEP
+  const delta = button.step.endsWith('up') ? increment : -increment
   const side = button.step.startsWith('low') ? 'low' : button.step.startsWith('high') ? 'high' : 'target'
   if (reading.mode === 'heat' || reading.mode === 'cool') {
     const target = reading.target + delta
-    return side === 'target' && isSetpoint(target) ? { target } : null
+    return side === 'target' && isSetpoint(target, increment) ? { target } : null
   }
   if (reading.mode === 'auto' && side !== 'target') {
     const low = reading.low + (side === 'low' ? delta : 0)
     const high = reading.high + (side === 'high' ? delta : 0)
-    return isRange(low, high) ? { low, high } : null
+    return isRange(low, high, increment) ? { low, high } : null
   }
   return null
 }
@@ -192,8 +193,8 @@ const isPending = (state: SessionState, zone: Zone): boolean =>
   KINDS.some((kind) => state.pendingActions.includes(`zone${zone}.${kind}`))
 const labelOf = (id: string | null): string => BUTTONS.find((button) => button.id === id)?.label ?? ''
 
-function viewOf(state: SessionState, memory: Memory, zone: Zone, capabilities: readonly string[]): ZoneView {
-  const reading = readZone(state, zone)
+function viewOf(state: SessionState, memory: Memory, zone: Zone, capabilities: readonly string[], increment: Increment): ZoneView {
+  const reading = readZone(state, zone, increment)
   const base: ZoneView = reading ? { ...BLANK, reading, label: MODE_LABELS[reading.mode] } : BLANK
   const granted = KINDS.filter((kind) => isGranted(`zone${zone}.${kind}`, capabilities))
   if (granted.length === 0 || state.denied) return { ...base, status: 'denied', note: 'Not enabled here' }
@@ -204,7 +205,7 @@ function viewOf(state: SessionState, memory: Memory, zone: Zone, capabilities: r
   if (!reading) return BLANK
   if (!canSend(state)) return { ...base, status: 'stale', note: 'Last known' }
   const enabled = buttonsOf(zone)
-    .filter((button) => granted.includes(button.kind) && requestOf(button, reading) !== null)
+    .filter((button) => granted.includes(button.kind) && requestOf(button, reading, increment) !== null)
     .map((button) => button.id)
   const fault = memory.fault
   if (fault) return { ...base, status: 'fault', note: FAULT_NOTES[fault.reason], reason: fault.reason, action: fault.id, enabled }
@@ -218,7 +219,7 @@ function viewOf(state: SessionState, memory: Memory, zone: Zone, capabilities: r
  * press, send a press twice or send anything again. Each request is worked
  * out from the reading the model holds at the press, not from an earlier one.
  */
-export function createClimateActions(session: ClimateSession, capabilities: readonly string[]): ClimateActions {
+export function createClimateActions(session: ClimateSession, capabilities: readonly string[], increment: Increment = STEP): ClimateActions {
   let latest: SessionState | null = null
   const idle = (): Memory => ({ sent: null, fault: null, feedbackId: null })
   const memory: Record<Zone, Memory> = { 1: idle(), 2: idle() }
@@ -235,7 +236,7 @@ export function createClimateActions(session: ClimateSession, capabilities: read
   const publish = () => {
     const state = latest
     if (!state) return
-    store.set(Object.fromEntries(ZONES.map((zone) => [zone, viewOf(state, memory[zone], zone, capabilities)])) as ZonesView)
+    store.set(Object.fromEntries(ZONES.map((zone) => [zone, viewOf(state, memory[zone], zone, capabilities, increment)])) as ZonesView)
     // Every state passes through here, so a change that is later undone still cancels.
     for (const active of Object.values(holds)) {
       for (const [id, key] of active) {
@@ -249,7 +250,7 @@ export function createClimateActions(session: ClimateSession, capabilities: read
   const observe = (state: SessionState, zone: Zone) => {
     const zoneMemory = memory[zone]
     const feedback = state.feedback
-    const reading = readZone(state, zone)
+    const reading = readZone(state, zone, increment)
     // Only the action sent here can resolve this press. Another consumer may hold the zone.
     const actionId = BUTTONS.find((button) => button.id === zoneMemory.sent)?.actionId
     // A fault is about the mode and setpoints it happened on. Any other reading of the zone ends it.
@@ -297,7 +298,7 @@ export function createClimateActions(session: ClimateSession, capabilities: read
       const view = store.get()[button.zone]
       const reading = view.reading
       if (!reading || !view.enabled.includes(button.id) || state.epoch === null) return false
-      const args = requestOf(button, reading)
+      const args = requestOf(button, reading, increment)
       if (args === null) return false
       const zoneMemory = memory[button.zone]
       // In flight from here: the session publishes while `command` runs.

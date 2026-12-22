@@ -8,10 +8,15 @@ async function script(entry) {
   const { createRequire } = require('node:module')
   const fromClient = createRequire(resolve(root, 'package.json'))
   const { build } = await import(pathToFileURL(fromClient.resolve('vite')))
+  // Mount the complete Room against isolated stores. Never substitute a
+  // transport or include the lazy detail chunks in any other build.
+  const pilot = entry === 'pilot-driver.ts'
   const config = await build({
     root, logLevel: 'error',
+    ...(pilot && { resolve: { alias: { '../shell/runtime.ts': resolve(root, 'tests/pilot/runtime.ts') } } }),
     build: {
       write: false, minify: false,
+      ...(pilot && { rolldownOptions: { output: { codeSplitting: false } } }),
       lib: { entry: resolve(root, 'tests', entry), formats: ['iife'], name: 'lab' },
     },
   })

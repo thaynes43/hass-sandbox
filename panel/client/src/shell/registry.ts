@@ -12,7 +12,9 @@ const ready = (component: ModuleComponent): ModuleLoader => () => Promise.resolv
 /** Ship Home first. Load the room views and their editor together on first use. */
 export const ROUTE_MODULES: Record<RouteKind, ModuleLoader> = {
   home: ready(Home),
-  room: () => import('../views/Room.svelte'),
+  room: import.meta.env.VITE_PANEL_CONTROLS === '1'
+    ? () => import('../views/ConnectedRoom.svelte')
+    : () => import('../views/Room.svelte'),
   diagnostics: () => import('../views/Diagnostics.svelte'),
 }
 

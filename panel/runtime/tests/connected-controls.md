@@ -1,0 +1,48 @@
+# Connected LAN controls regression
+
+From the repository root, after installing `panel/tools` Node dependencies,
+Playwright Chromium, and the gateway/runtime Python requirements:
+
+```sh
+cd panel/client
+VITE_PANEL_CONTROLS=1 npm run build -- --outDir dist-controls
+cd ../..
+NODE_PATH="$PWD/panel/tools/node_modules" \
+TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python" \
+PANEL_TEST_DIST_DIR="$PWD/panel/client/dist-controls" \
+timeout 75 nice -n 19 node panel/runtime/tests/connected-controls.cjs
+```
+
+`TEST_PYTHON` can name another Python interpreter with the same dependencies.
+Docker is unnecessary. The test starts local TLS and fake Home Assistant servers
+on ephemeral loopback ports, then loads the production client through the real
+runtime and gateway. It needs a controls-enabled client build with the runtime's
+controls marker. The harness creates its private bindings, display map, controls
+opt-in, TLS key and synthetic HA credential in one temporary directory.
+
+Two browser contexts represent independently admitted LAN clients. Only one has
+control authority. Both load a photo and Home camera stills. The checks cover no
+writes on landing/navigation/detail or level preview; absent spectator and
+ungranted-item controls; rejected spectator wire probes; exact power, brightness,
+shade, thermostat, fan and media HA calls; pending UI after each service ACK; confirmed UI
+only after a correlated HA state event; a second room with no grants; rejected
+commands against the first room from that room; and Home lock/garage confirmation.
+An entry's first press and cancellation both send no command. Its explicit
+confirmation sends one exact fixed-target command. No live camera stream is opened.
+Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, volume
+and pause each require their own correlated HA event. Test-origin HTTP resources
+and browser blob URLs carrying that same origin are the only allowed requests.
+All command gestures, including deliberate denied probes, wait at least 550 ms
+after that display's last observed outbound command. The real gateway limits
+remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.
+
+On failure the test prints at most 16 KB of synthetic diagnostics: recent grants
+and model metadata, rendered control IDs, recent intents/results, sanitized
+browser errors and fake HA call/state summaries. DOM and peer reads have short
+deadlines, and no screenshot or full HTML is emitted.
+
+`PANEL_TEST_CONTROLS=1` is confined to this child process. Without it,
+`browser_server.py` retains its strict unexpected-write failure and original
+display admission. It clears an inherited `PANEL_CONTROLS_FILE` before making its
+own temporary opt-in, so a private file cannot alter the read-only regressions.
+The synthetic User-Agent identity selector exists only in this test ingress.

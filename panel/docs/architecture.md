@@ -30,6 +30,12 @@ existing AppDaemon outputs during migration. A test double runs only in
 isolated tests. The separate approvals for identity, installation and device
 commands still apply.
 
+On 22 December 2026 Tom authorized the connected control release on the two
+reserved UniFi displays under Q03 and Q04 (OP1355). The gateway uses the
+existing Q05 connection. Every other LAN client remains a viewer. Entry
+actions require a second confirmation. Only Tom tests real locks and doors.
+The [runtime guide](../runtime/README.md) covers grants and rollback.
+
 The original fixture proposal covered Home and room navigation, everyday controls,
 clock and weather, calendar, timers, Family Countdown, notifications, school
 lunch and schedule, and read-only security and climate status. Home uses

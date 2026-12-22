@@ -506,3 +506,16 @@ gateway's origin and open it at 1920 × 1080.
 8. Edit `dist/version.json` to another valid value: "Update ready" shows, and
    with no touch for 60 s the page reads the file again and loads
    `?panelVersion=<that value>&panelReload=1`.
+
+## Optional controls build
+
+`npm run build:controls` writes `dist-controls`. Run `npm run check:controls`
+for the same leakage and size checks as the default build. The controls build
+receives permissions only in an admitted, current snapshot. Entry actions
+require confirmation and a new snapshot invalidates existing gestures.
+
+The bundled Roboto retains the original character map, variable weight,
+kerning, standard ligatures and tabular figures. It was repacked with
+FontTools 4.69.1 from the original font at revision 7502090 using
+`--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
+Its license is included in the image.

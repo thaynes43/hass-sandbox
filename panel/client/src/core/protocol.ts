@@ -65,6 +65,8 @@ export interface SnapshotMessage {
   available: boolean
   model: Model
   schemaVersion: 1
+  /** Optional, view-scoped capabilities. Invalid lists are discarded in full. */
+  readonly grants?: readonly string[]
 }
 export interface DiffMessage {
   type: 'diff'
@@ -82,6 +84,18 @@ export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | Hear
 
 const MAX_ID_LENGTH = 128
 const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error']
+const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|shade_open|shade_close|shade_stop|activate|temperature|play|pause|volume|lock|unlock|open_door|close_door)$/
+
+function snapshotGrants(value: unknown): readonly string[] | undefined {
+  // The gateway accepts up to 128 items per view, with at most three intents each.
+  if (!Array.isArray(value) || !value.length || value.length > 384) return
+  const grants: string[] = []
+  for (const id of value) {
+    if (typeof id !== 'string' || !DEVICE_ACTION.test(id) || grants.includes(id)) return
+    grants.push(id)
+  }
+  return Object.freeze(grants)
+}
 
 export function isModel(value: unknown): value is Model {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -120,6 +134,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
         isModel(raw.model) &&
         raw.schemaVersion === SCHEMA_VERSION
       ) {
+        const grants = snapshotGrants(raw.grants)
         return {
           type: 'snapshot',
           requestId: raw.requestId,
@@ -129,6 +144,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
           available: raw.available,
           model: raw.model,
           schemaVersion: SCHEMA_VERSION,
+          ...(grants === undefined ? {} : { grants }),
         }
       }
       return null

@@ -1,0 +1,426 @@
+// Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
+// Only the test ingress selects synthetic peers; all admission and commands are real.
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const { EventEmitter, once } = require('node:events')
+const { createInterface } = require('node:readline')
+const { setTimeout: delay } = require('node:timers/promises')
+const { chromium } = require('playwright')
+
+async function bounded(promise, label, timeout = 10_000) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout: ' + label)), timeout) }),
+    ])
+  } finally { clearTimeout(timer) }
+}
+
+function trace(page, origin) {
+  const frames = [], errors = [], consoleErrors = [], requests = [], sockets = []
+  let lastCommandAt = -Infinity
+  const events = new EventEmitter()
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 500)) })
+  page.on('request', request => requests.push(request.url()))
+  page.on('websocket', socket => {
+    sockets.push(socket.url())
+    for (const [event, direction] of [['framesent', 'sent'], ['framereceived', 'received']]) {
+      socket.on(event, ({ payload }) => {
+        const frame = { direction, message: JSON.parse(String(payload)) }
+        if (direction === 'sent' && frame.message.type === 'command') lastCommandAt = performance.now()
+        frames.push(frame)
+        events.emit('frame')
+      })
+    }
+  })
+  const messages = (direction, type) => frames.filter(frame => frame.direction === direction && frame.message.type === type).map(frame => frame.message)
+  async function wait(direction, test, label) {
+    const find = () => frames.find(frame => frame.direction === direction && test(frame.message))?.message
+    let listener
+    try {
+      return find() || await bounded(new Promise(resolve => {
+        listener = () => { const match = find(); if (match) resolve(match) }
+        events.on('frame', listener)
+        listener()
+      }), label)
+    } finally { if (listener) events.off('frame', listener) }
+  }
+  return {
+    messages, wait,
+    async pace() {
+      // Real admission limits apply to deliberate denied probes too. Passive
+      // spacing from the actual outbound frame keeps this synthetic test below 2/s.
+      await delay(Math.max(0, lastCommandAt + 550 - performance.now()))
+    },
+    current: () => messages('received', 'snapshot').filter(message => message.available).at(-1),
+    diagnostics() {
+      return {
+        errors: errors.slice(-8), consoleErrors: consoleErrors.slice(-8), sockets: sockets.length,
+        nonHttpRequests: requests.filter(url => !url.startsWith(origin + '/')).slice(-8),
+        snapshots: messages('received', 'snapshot').slice(-2).map(message => ({
+          view: message.viewId, epoch: message.epoch, available: message.available, grants: message.grants,
+          items: Object.entries(message.model).slice(0, 24).map(([key, value]) => ({
+            key, kind: value.kind, group: value.group, state: value.state, roomOrder: value.roomOrder,
+          })),
+        })),
+        results: messages('received', 'result').slice(-8),
+        intents: messages('sent', 'command').slice(-8).map(({ actionId, args }) => ({ actionId, args })),
+      }
+    },
+    audit() {
+      assert.deepEqual(errors, [])
+      assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
+      assert.ok(requests.every(url => url.startsWith(origin + '/') || url.startsWith('blob:' + origin + '/')), 'HTTP and blob resources must belong to the test origin')
+      assert.ok(frames.every(frame => !/light\.fixture_|light\.downstairs_|fan\.fixture_|media_player\.kitchen|synthetic-controls-|access_token/.test(JSON.stringify(frame.message))), 'HA target and contexts stay server-side')
+    },
+  }
+}
+
+async function display(browser, origin, agent) {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true, userAgent: agent, hasTouch: true,
+    viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
+  })
+  const page = await context.newPage()
+  page.setDefaultTimeout(6500)
+  // Keep a handle solely for deliberate hostile wire probes on this same socket.
+  // Normal navigation and writes still originate in the unmodified built client.
+  await page.addInitScript(() => {
+    const NativeWebSocket = window.WebSocket
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(...args) { super(...args); window.__controlsTestSocket = this }
+    }
+  })
+  const observed = trace(page, origin)
+  const id = value => page.getByTestId(value)
+  await page.goto(origin + '/')
+  await id('panel-home').waitFor()
+  await observed.wait('received', message => message.type === 'snapshot' && message.available && message.viewId === 'home', 'live Home')
+  return {
+    page, context, observed, id,
+    async visit(view) {
+      const previous = observed.current()?.epoch ?? 0
+      await id('nav-' + (view === 'home' ? 'home' : view.split('/')[1])).tap()
+      if (view === 'home') await id('panel-home').waitFor()
+      else await page.locator(`[data-testid="panel-room"][data-room="${view.split('/')[1]}"]`).waitFor()
+      await observed.wait('received', message => message.type === 'snapshot' && message.available && message.viewId === view && message.epoch > previous, 'live ' + view)
+      assert.equal(observed.current().viewId, view)
+    },
+    async forge(actionId, args, requestId) {
+      const command = { type: 'command', requestId, epoch: observed.current().epoch, actionId, args }
+      await observed.pace()
+      await page.evaluate(command => window.__controlsTestSocket.send(JSON.stringify(command)), command)
+      return observed.wait('received', message => message.type === 'result' && message.requestId === requestId, 'forged command rejection')
+    },
+  }
+}
+
+async function check(browser, fixture, send) {
+  const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
+  const wall = await display(browser, origin, wallAgent)
+  let spectator
+  try {
+    spectator = await display(browser, origin, spectatorAgent)
+    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door']).map(action => entry.key + '.' + action)).sort()
+    assert.deepEqual([...wall.observed.current().grants].sort(), homeGrants)
+    assert.equal(spectator.observed.current().grants, undefined)
+    // The controls profile keeps the existing read-only Home media paths.
+    await send('week new_album')
+    for (const display of [wall, spectator]) {
+      await display.page.getByAltText('Current Immich selection').waitFor()
+      await display.page.waitForFunction(() => {
+        const image = document.querySelector('img[alt="Current Immich selection"]')
+        return image && image.complete && image.naturalWidth > 0
+      })
+      const still = display.page.waitForResponse(response =>
+        response.url().startsWith(origin + '/media/cameras/') && response.status() === 200)
+      await display.id('group-cameras').tap()
+      await bounded(still, 'authorized camera still for ' + display.observed.current().viewId)
+      await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
+      await display.id('detail').getByTestId('back').tap()
+    }
+    await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
+    await wall.id('entry-' + key + '-power').waitFor()
+    await spectator.visit(room)
+    await spectator.id('entry-' + key).waitFor()
+    assert.deepEqual([...wall.observed.current().grants].sort(), [
+      key + '.level', key + '.set', thermostat.key + '.temperature',
+      ...['shade_open', 'shade_close', 'shade_stop'].map(action => shade.key + '.' + action),
+      ...['play', 'pause', 'volume'].map(action => media.key + '.' + action),
+    ].sort())
+    assert.equal(spectator.observed.current().grants, undefined)
+    assert.equal(await spectator.id('entry-' + key + '-power').count(), 0)
+    assert.equal(await wall.id('entry-' + ungrantedKey + '-power').count(), 0)
+    await spectator.id('entry-' + key).tap()
+    await spectator.id('detail').waitFor()
+    assert.equal(await spectator.id('device-power').count(), 0)
+    assert.equal(await spectator.id('device-level').count(), 0)
+    assert.deepEqual(wall.observed.messages('sent', 'command'), [])
+    assert.deepEqual(spectator.observed.messages('sent', 'command'), [])
+    assert.deepEqual((await send('controls stats')).controlCalls, [], 'landing, navigation and detail must never write')
+
+    assert.equal((await spectator.forge(key + '.set', { on: true }, 'spectator-power')).status, 'rejected')
+    assert.equal((await spectator.forge(key + '.level', { percent: 75 }, 'spectator-level')).status, 'rejected')
+    assert.deepEqual((await send('controls stats')).controlCalls, [], 'spectator cannot bypass absent UI controls')
+
+    await wall.observed.pace()
+    await wall.id('entry-' + key + '-power').tap()
+    const power = await wall.observed.wait('sent', message => message.type === 'command', 'explicit power intent')
+    assert.deepEqual([power.actionId, power.args], [key + '.set', { on: true }])
+    let stats = await send('controls wait 1')
+    const { id: powerCallId, ...powerCall } = stats.controlCalls[0]
+    assert.ok(Number.isSafeInteger(powerCallId))
+    assert.deepEqual(powerCall, { type: 'call_service', domain: 'light', service: 'turn_on', target: { entity_id: entity } })
+    await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'accepted', 'power service acknowledgement')
+    await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="true"][aria-pressed="false"]:disabled`).waitFor()
+    assert.equal(stats.controlState, 'off', 'service ACK must not change the authoritative state')
+    assert.equal(stats.controlPending, 1)
+    assert.equal(wall.observed.messages('received', 'result').some(message => message.requestId === power.requestId && message.status === 'confirmed'), false)
+    await send('controls confirm')
+    await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'confirmed', 'power HA event confirmation')
+    await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="false"][aria-pressed="true"]:enabled`).waitFor()
+    await spectator.id('entry-' + key).getByText(/On/).waitFor()
+
+    await wall.id('entry-' + key).tap()
+    await wall.id('device-detail').waitFor()
+    const slider = wall.id('device-level')
+    assert.equal(await slider.getAttribute('aria-valuetext'), '50%')
+    await slider.focus()
+    await wall.page.keyboard.down('End')
+    stats = await send('controls stats')
+    assert.equal(stats.controlCalls.length, 1, 'keyboard preview must not write before release')
+    assert.equal(wall.observed.messages('sent', 'command').length, 1)
+    await wall.observed.pace()
+    await wall.page.keyboard.up('End')
+    const level = await wall.observed.wait('sent', message => message.type === 'command' && message.actionId === key + '.level', 'explicit level intent')
+    assert.deepEqual(level.args, { percent: 100 })
+    stats = await send('controls wait 2')
+    const { id: levelCallId, ...levelCall } = stats.controlCalls[1]
+    assert.ok(Number.isSafeInteger(levelCallId) && levelCallId > powerCallId)
+    assert.deepEqual(levelCall, {
+      type: 'call_service', domain: 'light', service: 'turn_on',
+      target: { entity_id: entity }, service_data: { brightness: 255 },
+    })
+    await wall.observed.wait('received', message => message.type === 'result' && message.requestId === level.requestId && message.status === 'accepted', 'level service acknowledgement')
+    await wall.page.locator('[data-testid="device-level"][aria-valuetext="50%"]:disabled').waitFor()
+    assert.equal(await slider.getAttribute('aria-valuetext'), '50%', 'ACK must retain the HA level')
+    assert.equal(stats.controlBrightness, 128)
+    assert.equal(wall.observed.messages('received', 'result').some(message => message.requestId === level.requestId && message.status === 'confirmed'), false)
+    await send('controls confirm')
+    await wall.observed.wait('received', message => message.type === 'result' && message.requestId === level.requestId && message.status === 'confirmed', 'level HA event confirmation')
+    await wall.page.locator('[data-testid="device-level"][aria-valuetext="100%"]:enabled').waitFor()
+
+    await wall.id('detail').getByTestId('back').tap()
+    await wall.visit(otherRoom)
+    await wall.id('entry-' + otherKey).waitFor()
+    assert.equal(wall.observed.current().grants, undefined)
+    assert.equal(await wall.id('entry-' + otherKey + '-power').count(), 0)
+    assert.equal((await wall.forge(key + '.set', { on: false }, 'other-room-power')).status, 'rejected')
+    assert.equal((await wall.forge(key + '.level', { percent: 10 }, 'other-room-level')).status, 'rejected')
+    stats = await send('controls stats')
+    assert.equal(stats.controlCalls.length, 2, 'other-room probes must never reach HA')
+    assert.equal(stats.controlPending, 0)
+    assert.equal(stats.controlState, 'on')
+    assert.equal(stats.controlBrightness, 255)
+
+    let calls = 2
+    async function perform(actionId, args, exactCall, invoke, pending, confirmed) {
+      const before = wall.observed.messages('sent', 'command').length
+      const used = new Set(wall.observed.messages('sent', 'command').map(message => message.requestId))
+      await wall.observed.pace()
+      await invoke()
+      const command = await wall.observed.wait('sent', message => message.type === 'command' && message.actionId === actionId && !used.has(message.requestId), actionId + ' intent')
+      assert.equal(wall.observed.messages('sent', 'command').length, before + 1)
+      assert.deepEqual(command.args, args)
+      const state = await send('controls wait ' + ++calls)
+      assert.equal(state.controlCalls.length, calls)
+      const { id, ...call } = state.controlCalls.at(-1)
+      assert.ok(Number.isSafeInteger(id))
+      assert.deepEqual(call, { type: 'call_service', ...exactCall })
+      await wall.observed.wait('received', message => message.type === 'result' && message.requestId === command.requestId && message.status === 'accepted', actionId + ' ACK')
+      assert.equal(wall.observed.messages('received', 'result').some(message => message.requestId === command.requestId && message.status === 'confirmed'), false)
+      await pending(state)
+      await send('controls confirm')
+      await wall.observed.wait('received', message => message.type === 'result' && message.requestId === command.requestId && message.status === 'confirmed', actionId + ' event confirmation')
+      await confirmed()
+    }
+
+    await wall.visit(room)
+    await wall.id('entry-' + shade.key).tap()
+    await wall.id('device-detail').waitFor()
+    await perform(shade.key + '.shade_open', {}, {
+      domain: 'cover', service: 'open_cover', target: { entity_id: shade.entity },
+    }, () => wall.id('device-open').tap(), async state => {
+      assert.equal(state.controlReadings[shade.entity].s, 'closed')
+      await wall.page.locator('[data-testid="device-open"]:disabled').waitFor()
+    }, () => wall.page.locator('[data-testid="device-close"]:enabled').waitFor())
+    await wall.id('detail').getByTestId('back').tap()
+    // Synthetic non-curated readings are intentionally hidden by the production
+    // room layout. Make that reading visible through the actual local editor.
+    if (!await wall.id('entry-' + thermostat.key).count()) {
+      await wall.id('room-arrange').tap()
+      const editor = wall.id('room-edit')
+      await editor.getByTestId('room-edit-visibility-' + thermostat.key).tap()
+      await editor.getByTestId('room-edit-save').tap()
+    }
+    await wall.id('entry-' + thermostat.key).tap()
+    await wall.id('device-detail').waitFor()
+    await perform(thermostat.key + '.temperature', { step: 21 }, {
+      domain: 'climate', service: 'set_temperature', target: { entity_id: thermostat.entity },
+      service_data: { temperature: 70.5 },
+    }, () => wall.id('temperature-up').tap(), async state => {
+      assert.equal(state.controlReadings[thermostat.entity].a.temperature, 70)
+      await wall.page.locator('[data-testid="temperature-up"]:disabled').waitFor()
+    }, () => wall.id('device-detail').getByText('70.5°', { exact: true }).waitFor())
+    await wall.id('detail').getByTestId('back').tap()
+
+    await wall.id('entry-' + media.key).tap()
+    const player = wall.id('detail-' + media.key)
+    await player.getByTestId('media-play').waitFor()
+    await perform(media.key + '.play', {}, {
+      domain: 'media_player', service: 'media_play', target: { entity_id: media.entity },
+    }, () => player.getByTestId('media-play').tap(), async state => {
+      assert.equal(state.controlReadings[media.entity].s, 'paused')
+      await player.locator('[data-testid="media-play"]:disabled').waitFor()
+    }, () => player.locator('[data-testid="media-pause"]:enabled').waitFor())
+    await perform(media.key + '.volume', { percent: 30 }, {
+      domain: 'media_player', service: 'volume_set', target: { entity_id: media.entity },
+      service_data: { volume_level: 0.3 },
+    }, () => player.getByTestId('volume-up').tap(), async state => {
+      assert.equal(state.controlReadings[media.entity].a.volume_level, 0.25)
+      await player.locator('[data-testid="volume-up"]:disabled').waitFor()
+      assert.match(await player.locator('p.volume').innerText(), /25%/)
+    }, () => player.locator('p.volume').filter({ hasText: '30%' }).waitFor())
+    await perform(media.key + '.pause', {}, {
+      domain: 'media_player', service: 'media_pause', target: { entity_id: media.entity },
+    }, () => player.getByTestId('media-pause').tap(), async state => {
+      assert.equal(state.controlReadings[media.entity].s, 'playing')
+      await player.locator('[data-testid="media-pause"]:disabled').waitFor()
+    }, () => player.locator('[data-testid="media-play"]:enabled').waitFor())
+    await wall.id('detail').getByTestId('back').tap()
+
+    await wall.visit(fan.view)
+    await wall.id('entry-' + fan.key).tap()
+    await wall.id('device-detail').waitFor()
+    const fanSlider = wall.id('device-level')
+    let oldPercent = 16
+    for (const [width, height, keyName, percent] of [[1280, 720, 'End', 100], [1920, 1080, 'Home', 16]]) {
+      await wall.page.setViewportSize({ width, height })
+      const box = await fanSlider.boundingBox()
+      assert.ok(box.width > 0 && box.height > 0 && box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= height + 1, 'fan slider must fit ' + width + '×' + height)
+      await fanSlider.focus()
+      await wall.page.keyboard.down(keyName)
+      assert.equal((await send('controls stats')).controlCalls.length, calls, 'fan preview must not dispatch')
+      await perform(fan.key + '.level', { percent }, {
+        domain: 'fan', service: 'set_percentage', target: { entity_id: fan.entity }, service_data: { percentage: percent },
+      }, () => wall.page.keyboard.up(keyName), async state => {
+        assert.equal(state.controlReadings[fan.entity].a.percentage, oldPercent)
+        await wall.page.locator(`[data-testid="device-level"][aria-valuetext="${oldPercent}%"]:disabled`).waitFor()
+      }, () => wall.page.locator(`[data-testid="device-level"][aria-valuetext="${percent}%"]:enabled`).waitFor())
+      oldPercent = percent
+    }
+    await wall.id('detail').getByTestId('back').tap()
+    await wall.visit('home')
+    await spectator.id('detail').getByTestId('back').tap()
+    await spectator.visit('home')
+    for (const entry of entries) {
+      await wall.id('group-' + entry.group).tap()
+      await spectator.id('group-' + entry.group).tap()
+      const row = wall.id('detail-' + entry.key)
+      const spectatorRow = spectator.id('detail-' + entry.key)
+      await row.waitFor()
+      await spectatorRow.waitFor()
+      assert.equal(await spectatorRow.getByTestId('entry-action').count(), 0)
+      const before = wall.observed.messages('sent', 'command').length
+      await row.getByTestId('entry-action').tap()
+      await row.getByTestId('entry-confirm').waitFor()
+      assert.equal(wall.observed.messages('sent', 'command').length, before, 'first entry press only asks for confirmation')
+      assert.equal((await send('controls stats')).controlCalls.length, calls)
+      await row.getByTestId('entry-cancel').tap()
+      await row.getByTestId('entry-action').waitFor()
+      assert.equal(wall.observed.messages('sent', 'command').length, before, 'cancel must not send a command')
+      assert.equal((await send('controls stats')).controlCalls.length, calls)
+      await row.getByTestId('entry-action').tap()
+      await row.getByTestId('entry-confirm').waitFor()
+      await perform(entry.key + '.' + entry.action, {}, {
+        domain: entry.domain, service: entry.service, target: { entity_id: entry.entity },
+      }, () => row.getByTestId('entry-confirm').tap(), async state => {
+        assert.notEqual(state.controlReadings[entry.entity].s, entry.state)
+        await row.locator('[data-testid="entry-action"]:disabled').waitFor()
+      }, () => wall.page.locator(`[data-testid="detail-${entry.key}"][data-status="${entry.state}"]`).waitFor())
+      await wall.id('detail').getByTestId('back').tap()
+      await spectator.id('detail').getByTestId('back').tap()
+    }
+    assert.equal((await send('controls stats')).controlCalls.length, 11)
+    wall.observed.audit()
+    spectator.observed.audit()
+  } catch (error) {
+    const diagnostics = { displays: [], upstream: null }
+    for (const display of [wall, spectator].filter(Boolean)) {
+      let dom
+      try {
+        dom = await bounded(display.page.evaluate(() => ({
+          route: location.hash,
+          room: document.querySelector('[data-testid="panel-room"]')?.getAttribute('data-room'),
+          controls: [...document.querySelectorAll('[data-testid]')].filter(element =>
+            /^(entry-|device-|temperature-|media-|volume-|room-edit|room-arrange)/.test(element.getAttribute('data-testid')))
+            .slice(0, 64).map(element => ({
+              id: element.getAttribute('data-testid'), visible: !!element.getClientRects().length,
+              disabled: element.matches(':disabled'), text: element.textContent?.trim().slice(0, 80),
+            })),
+        })), 'failure DOM summary', 1200)
+      } catch (failure) { dom = { unavailable: String(failure).slice(0, 180) } }
+      diagnostics.displays.push({ ...display.observed.diagnostics(), dom })
+    }
+    try { diagnostics.upstream = await bounded(send('controls stats'), 'failure HA summary', 1200) }
+    catch (failure) { diagnostics.upstream = { unavailable: String(failure).slice(0, 180) } }
+    console.error('Synthetic controls diagnostics:', JSON.stringify(diagnostics).slice(0, 16_000))
+    throw error
+  } finally {
+    await spectator?.context.close()
+    await wall.context.close()
+  }
+}
+
+async function run() {
+  const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME,
+      PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1',
+      PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
+    },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  const exited = once(proc, 'exit')
+  const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
+  const read = async () => {
+    const { done, value } = await bounded(lines.next(), 'runtime response')
+    assert.ok(!done, 'runtime closed')
+    return JSON.parse(value)
+  }
+  const send = command => { proc.stdin.write(command + '\n'); return read() }
+  let browser, completed = false
+  try {
+    const fixture = await read()
+    assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
+    browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
+    await check(browser, fixture, send)
+    completed = true
+  } finally {
+    await browser?.close()
+    if (proc.exitCode === null && proc.signalCode === null) proc.stdin.end('finish\n')
+    try {
+      const result = await bounded(exited, 'runtime exit')
+      if (completed) assert.deepEqual(result, [0, null])
+    } catch (error) {
+      if (proc.exitCode === null && proc.signalCode === null) proc.kill()
+      if (completed) throw error
+    }
+  }
+  console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1 })

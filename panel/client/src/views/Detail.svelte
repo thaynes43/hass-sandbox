@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte'
+  import type { DeviceControls } from '../core/device-controls.ts'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import FactCard from './FactCard.svelte'
@@ -10,22 +11,32 @@
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
   import { healthReadings, type Entry } from '../core/view-model.ts'
-  import NowPlaying from './NowPlaying.svelte'
-  import AccessDetail from './AccessDetail.svelte'
-  import ClimateDetail from './ClimateDetail.svelte'
   import CountdownDetail from './CountdownDetail.svelte'
   import CalendarAgenda from './CalendarAgenda.svelte'
 
   import NoticeDetail from './NoticeDetail.svelte'
-  import HealthDetail from './HealthDetail.svelte'
   import TimerDetail from './TimerDetail.svelte'
-  import WeatherDetail from './WeatherDetail.svelte'
 
-  // Only Room supplies the instrument. Home never loads device controls.
-  let { device }: { device?: Snippet<[Entry]> } = $props()
+  // Only Room supplies the device instrument.
+  let { device, controls }: { device?: Snippet<[Entry]>; controls?: DeviceControls } = $props()
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
+    if (homeGroup === 'weather') {
+      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
+    }
+    if (homeGroup === 'health') {
+      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, () => {})
+    }
+    if (homeGroup === 'climate') {
+      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, () => {})
+    }
+    if (homeGroup === 'music' || entries[0]?.kind === 'media_player') {
+      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, () => {})
+    }
+    if (homeGroup === 'garage' || homeGroup === 'locks') {
+      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, () => {})
+    }
     if (homeGroup === 'cameras') {
       void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => cameraFailed = true)
     }
@@ -54,7 +65,8 @@
     const rows = $view.byGroup[target.group ?? ''] ?? []
     return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
   })
-  const instrument = $derived(device && $detail?.key && entries.length === 1 && entries[0].roomOrder &&
+  const instrument = $derived(device && $detail?.key && entries.length === 1 &&
+    (entries[0].roomOrder || controls?.has(entries[0])) &&
     ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene'].includes(entries[0].kind))
 
   // Both views stay reachable when the other one occupies the shared Home slot.
@@ -67,7 +79,12 @@
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  let HealthDetail = $state.raw<typeof import('./HealthDetail.svelte').default>()
+  let WeatherDetail = $state.raw<typeof import('./WeatherDetail.svelte').default>()
   let cameraFailed = $state(false)
+  let ClimateDetail = $state.raw<typeof import('./ClimateDetail.svelte').default>()
+  let NowPlaying = $state.raw<typeof import('./NowPlaying.svelte').default>()
+  let AccessDetail = $state.raw<typeof import('./AccessDetail.svelte').default>()
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
@@ -93,7 +110,7 @@
       <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
     </div>
   {/if}
-  {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+  {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
   {:else if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
@@ -103,7 +120,7 @@
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} />
-  {:else if homeGroup === 'garage' || homeGroup === 'locks'}
+  {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} />
   {:else if cctv}
     {#if CameraDetail}
@@ -111,17 +128,17 @@
     {:else}
       <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
     {/if}
-  {:else if homeGroup === 'climate'}
+  {:else if homeGroup === 'climate' && ClimateDetail}
     <ClimateDetail {entries} now={$now} />
   {:else if homeGroup === 'countdown'}
     <CountdownDetail {entries} now={$now} />
   {:else if homeGroup === 'timers' && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} />
-  {:else if homeGroup === 'weather' && entries.some((entry) => entry.forecast?.length)}
+  {:else if homeGroup === 'weather' && WeatherDetail && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />
   {:else if homeGroup === 'notifications'}
     <NoticeDetail {entries} now={$now} />
-  {:else if homeGroup === 'health'}
+  {:else if homeGroup === 'health' && HealthDetail}
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />

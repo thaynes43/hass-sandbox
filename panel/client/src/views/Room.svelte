@@ -16,12 +16,16 @@
   import StatePane from './StatePane.svelte'
 
   import type { DeviceControls } from '../core/device-controls.ts'
+  import type { ReadOnlySessionState, SessionState } from '../core/session.ts'
+  import type { Readable } from '../core/store.ts'
 
   let { slotId, controls }: { slotId: string; controls?: DeviceControls } = $props()
 
   const retryOf = (_error: unknown, reset: () => void) => reset
-  const live = session.state
-  const sections = $derived(roomLayout($view))
+  const live: Readable<ReadOnlySessionState & Pick<SessionState, 'grants'>> = session.state
+  // Arrange suspends gestures, but should show the same default layout.
+  const grants = $derived($live.grants)
+  const sections = $derived(roomLayout($view, grants))
   const curated = $derived($view.entries.some(e => e.roomOrder))
   let changed = $state.raw<RoomPreference | null>(null)
   let kept = $state(true)
@@ -93,7 +97,7 @@
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
-      <Detail>
+      <Detail {controls}>
         {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
       </Detail>
     {/if}

@@ -18,12 +18,18 @@ const CAMERA_VIDEO = 'src/views/CameraVideo.svelte'
 const CAMERA_DRIVER = 'src/views/camera-video.ts'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
+const ACCESS = 'src/views/AccessDetail.svelte'
 const lazyDetails = new Map([
+  ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
+  ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
+  ['ClimateDetail', { file: 'src/views/ClimateDetail.svelte', condition: "homeGroup==='climate'" }],
+  ['NowPlaying', { file: 'src/views/NowPlaying.svelte', condition: "homeGroup==='music'||entries[0]?.kind==='media_player'" }],
+  ['AccessDetail', { file: ACCESS, condition: "homeGroup==='garage'||homeGroup==='locks'" }],
   ['CameraDetail', { file: CAMERA, condition: "homeGroup==='cameras'" }],
   ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
-const homeTemplates = [HOME, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
+const homeTemplates = [HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'

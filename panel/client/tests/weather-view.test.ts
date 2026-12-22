@@ -275,7 +275,7 @@ test('both views pass the panel guardrails once a card and the detail sheet use 
     const file = `src/views/${view}.svelte`
     const text = files.get(file) ?? ''
     assert.ok(text.includes(`<${component} `))
-    files.set(file, text.replace(`import ${component} from './${component}.svelte'`, ''))
+    files.set(file, text.replace(view === 'Detail' ? `void import('./${component}.svelte')` : `import ${component} from './${component}.svelte'`, view === 'Detail' ? 'void Promise.resolve()' : ''))
   }
   const unwired = guardrails.inspectPanel(files)
   assert.equal(wired.coverage.homeTemplatesInspected, unwired.coverage.homeTemplatesInspected + 2)

@@ -1,0 +1,187 @@
+"""Synthetic controls for browser_server; imported only by PANEL_TEST_CONTROLS=1.
+
+No production boundary is replaced: the fixture is Home Assistant's loopback
+WebSocket peer. Service acknowledgements and authoritative events are separate.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from panel_gateway.room_power import item_key
+
+ROOM = "rooms/kitchen-dining"
+OTHER_ROOM = "rooms/living-room"
+LAMP = "light.downstairs_kitchen_lights"
+OTHER_LAMP = "light.fixture_other_lamp"
+UNGRANTED_LAMP = "light.downstairs_dining_room_table_light"
+SHADE = "cover.kitchen_shade"
+THERMOSTAT = "climate.fixture_thermostat"
+LOCK = "lock.fixture_entry"
+GARAGE = "cover.fixture_garage"
+FAN_ROOM = "rooms/shed"
+FAN = "fan.fixture_room_fan"
+MEDIA = "media_player.kitchen"
+WALL = "10.254.123.10"
+SPECTATOR = "10.254.123.12"
+AGENTS = {b"panel-controls-wall": WALL.encode(), b"panel-controls-spectator": SPECTATOR.encode()}
+
+
+class ControlsFixture:
+    def __init__(self, views: dict, records: dict) -> None:
+        self.records = records
+        self.calls: list[dict] = []
+        self.pending: list[dict] = []
+        self.observed = asyncio.Event()
+        for room, entities in ((ROOM, (LAMP, UNGRANTED_LAMP)), (OTHER_ROOM, (OTHER_LAMP,))):
+            views[room] = [
+                {"id": item_key(room, entity), "entity": entity, "label": label,
+                 "group": "lights", "attributes": ["brightness"]}
+                for entity, label in zip(entities, ("Reading lamp", "Unapproved lamp"), strict=False)
+            ]
+            for entity in entities:
+                records[entity] = {"s": "off", "a": {"brightness": 128}}
+        for entity, label, group, state, attrs in (
+            (SHADE, "Kitchen shade", "covers", "closed", {"current_position": 0, "device_class": "shade"}),
+            (THERMOSTAT, "Thermostat", "climate", "heat", {"temperature": 70, "current_temperature": 68}),
+            (MEDIA, "Kitchen speaker", "media", "paused", {"volume_level": 0.25, "media_title": "Synthetic song"}),
+        ):
+            views[ROOM].append({"id": item_key(ROOM, entity), "entity": entity,
+                                "label": label, "group": group, "attributes": list(attrs)})
+            records[entity] = {"s": state, "a": attrs}
+        views[FAN_ROOM].append({"id": item_key(FAN_ROOM, FAN), "entity": FAN,
+                                "label": "Room fan", "group": "fans", "attributes": ["percentage", "percentage_step"]})
+        records[FAN] = {"s": "on", "a": {"percentage": 16, "percentage_step": 16.6667}}
+        home = views["home"]
+        home[:] = [row for row in home if row["group"] not in {"locks", "garage"}]
+        for entity, label, group, state, attrs in (
+            (LOCK, "Entry lock", "locks", "locked", {}),
+            (GARAGE, "Garage door", "garage", "closed", {"current_position": 0, "device_class": "garage"}),
+        ):
+            home.append({"id": item_key("home", entity), "entity": entity,
+                         "label": label, "group": group, "attributes": list(attrs)})
+            records[entity] = {"s": state, "a": attrs}
+
+    @property
+    def config(self) -> dict:
+        grant = {"view": ROOM, "key": item_key(ROOM, LAMP), "entity": LAMP}
+        return {"enabled": True, "display_addresses": [WALL],
+                "power_grants": [grant], "level_grants": [grant, {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN}],
+                "device_grants": [
+                    {"view": ROOM, "key": item_key(ROOM, SHADE), "entity": SHADE,
+                     "actions": ["shade_open", "shade_close", "shade_stop"]},
+                    {"view": ROOM, "key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT,
+                     "actions": ["temperature"]},
+                    {"view": ROOM, "key": item_key(ROOM, MEDIA), "entity": MEDIA,
+                     "actions": ["play", "pause", "volume"]},
+                ],
+                "entry_grants": [{"view": "home", "key": item_key("home", entity), "entity": entity}
+                                 for entity in (LOCK, GARAGE)]}
+
+    @property
+    def description(self) -> dict:
+        return {"room": ROOM, "otherRoom": OTHER_ROOM, "entity": LAMP,
+                "key": item_key(ROOM, LAMP), "otherKey": item_key(OTHER_ROOM, OTHER_LAMP),
+                "ungrantedKey": item_key(ROOM, UNGRANTED_LAMP),
+                "wallAgent": "panel-controls-wall", "spectatorAgent": "panel-controls-spectator",
+                "shade": {"key": item_key(ROOM, SHADE), "entity": SHADE},
+                "thermostat": {"key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT},
+                "fan": {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN},
+                "media": {"key": item_key(ROOM, MEDIA), "entity": MEDIA},
+                "entries": [{"key": item_key("home", entity), "entity": entity, "group": group,
+                             "action": action, "domain": domain, "service": service, "state": state}
+                            for entity, group, action, domain, service, state in (
+                                (LOCK, "locks", "unlock", "lock", "unlock", "unlocked"),
+                                (GARAGE, "garage", "open_door", "cover", "open_cover", "open"),
+                            )]}
+
+    def stats(self) -> dict:
+        return {"controlCalls": self.calls, "controlPending": len(self.pending),
+                "controlState": self.records[LAMP]["s"],
+                "controlBrightness": self.records[LAMP]["a"]["brightness"],
+                "controlReadings": {entity: self.records[entity] for entity in (LAMP, SHADE, THERMOSTAT, LOCK, GARAGE, FAN, MEDIA)}}
+
+    @staticmethod
+    def match_scope(ids: object, views: dict) -> list[str]:
+        """Accept whole-view unions when two production clients show different views."""
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            return []
+        requested = set(ids)
+        matching = [view for view, rows in views.items() if {row["entity"] for row in rows} <= requested]
+        union = {row["entity"] for view in matching for row in views[view]}
+        return ["+".join(matching)] if len(ids) == len(requested) and union == requested else []
+
+    async def acknowledge(self, ws, msg: dict) -> None:
+        assert msg["type"] == "call_service"
+        entity = msg["target"].get("entity_id")
+        assert msg["target"] == {"entity_id": entity}
+        allowed = {
+            LAMP: ("light", {"turn_on", "turn_off"}),
+            SHADE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
+            THERMOSTAT: ("climate", {"set_temperature"}),
+            LOCK: ("lock", {"lock", "unlock"}),
+            GARAGE: ("cover", {"open_cover", "close_cover"}),
+            FAN: ("fan", {"turn_off", "set_percentage"}),
+            MEDIA: ("media_player", {"media_play", "media_pause", "volume_set"}),
+        }
+        assert entity in allowed
+        domain, services = allowed[entity]
+        assert msg["domain"] == domain and msg["service"] in services
+        assert set(msg) <= {"type", "id", "domain", "service", "target", "service_data"}
+        if "service_data" in msg:
+            data = msg["service_data"]
+            if entity == LAMP:
+                assert msg["service"] == "turn_on" and set(data) == {"brightness"}
+                assert type(data["brightness"]) is int and 1 <= data["brightness"] <= 255
+            elif entity == THERMOSTAT:
+                assert set(data) == {"temperature"}
+                assert type(data["temperature"]) in (float, int) and 60 <= data["temperature"] <= 80
+            elif entity == FAN:
+                assert msg["service"] == "set_percentage" and set(data) == {"percentage"}
+                assert type(data["percentage"]) is int and 1 <= data["percentage"] <= 100
+            elif entity == MEDIA:
+                assert msg["service"] == "volume_set" and set(data) == {"volume_level"}
+                assert type(data["volume_level"]) in (int, float) and 0 <= data["volume_level"] <= 1
+            else:
+                raise AssertionError("unexpected service data")
+        elif msg["service"] in ("set_temperature", "set_percentage", "volume_set"):
+            raise AssertionError("service requires exact data")
+        context = f"synthetic-controls-{len(self.calls) + 1}"
+        self.calls.append(dict(msg))
+        self.pending.append({"call": dict(msg), "context": context})
+        await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": True,
+                                  "result": {"context": {"id": context}}}))
+        self.observed.set()
+
+    async def command(self, args: list[str], active: dict) -> dict:
+        assert args and args[0] in ("stats", "wait", "confirm")
+        if args[0] == "wait":
+            expected = int(args[1])
+            async with asyncio.timeout(5):
+                while len(self.calls) < expected:
+                    self.observed.clear()
+                    await self.observed.wait()
+        if args[0] == "confirm":
+            assert len(self.pending) == 1
+            pending = self.pending.pop(0)
+            call = pending["call"]
+            entity = call["target"]["entity_id"]
+            record = self.records[entity]
+            record["s"] = {
+                "turn_on": "on", "turn_off": "off", "open_cover": "open", "close_cover": "closed",
+                "stop_cover": "open", "set_temperature": "heat", "lock": "locked", "unlock": "unlocked",
+                "set_percentage": "on", "media_play": "playing", "media_pause": "paused",
+            }.get(call["service"], record["s"])
+            record["a"].update(call.get("service_data", {}))
+            if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
+                record["a"]["current_position"] = 100 if record["s"] == "open" else 0
+            change = {"s": record["s"], "a": dict(record["a"]), "c": pending["context"]}
+            delivered = 0
+            for (ws, mid), ids in list(active.items()):
+                if entity in ids:
+                    await ws.send(json.dumps({"type": "event", "id": mid,
+                                              "event": {"c": {entity: {"+": change}}}}))
+                    delivered += 1
+            assert delivered > 0
+        return self.stats()

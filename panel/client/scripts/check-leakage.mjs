@@ -83,7 +83,7 @@ function builtFiles(directory) {
     .map((entry) => relative(directory, join(entry.parentPath, entry.name)))
 }
 
-export function checkLeakage(directory) {
+export function checkLeakage(directory, output = 'dist') {
   let source
   try {
     directory = realpathSync(directory)
@@ -93,7 +93,7 @@ export function checkLeakage(directory) {
   }
 
   try {
-    const dist = join(directory, 'dist')
+    const dist = join(directory, output)
     const bundle = inspectFiles(dist, builtFiles(dist), (name) => extname(name) === '.js')
     return { source, bundle }
   } catch {

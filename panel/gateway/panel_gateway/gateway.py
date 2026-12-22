@@ -68,6 +68,7 @@ class _Queued:
     args: Any
     call: ServiceCall | None = None
     confirming: bool = False
+    initial_value: Any = None
 
     @property
     def reserved_target(self) -> str | None:
@@ -112,6 +113,8 @@ class Gateway:
             limits=config.limits,
             forecast_entities=self._forecast_entities,
             observed_attributes=config.policy.confirm_attributes,
+            observed_states=config.policy.confirm_state_entities,
+            unknown_calls=config.policy.unknown_calls,
             last_changed_entities=config.policy.last_changed_entities,
         )
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
@@ -491,8 +494,51 @@ class Session:
                 self.epoch,
                 self.ready,
                 self.model,
+                grants=self._snapshot_grants(),
             )
         )
+
+    def _snapshot_grants(self) -> list[str] | None:
+        """Advertise only explicitly compiled actions in this admitted view.
+
+        This is presentation metadata; command authority still comes from the
+        admitted profile and the existing command guards.
+        """
+        pilot = (
+            self.identity.profile_id == self.profile.profile_id == "kitchen-light-pilot"
+            and self.view_id == "rooms/kitchen-dining"
+        )
+        controls = (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+            and self.view_id is not None
+        )
+        if not self.ready or not (pilot or controls):
+            return None
+        assert self.view_id is not None
+        policy = self.gw.config.policy
+        view = policy.views[self.view_id]
+        grants = []
+        for action_id in sorted(self.profile.actions):
+            action = policy.actions.get(action_id)
+            if action is None or action.feature not in view.features:
+                continue
+            feature = policy.features[action.feature]
+            if controls:
+                if action in feature.actions:
+                    grants.append(action_id)
+                continue
+            if (
+                not isinstance(feature, ConnectedFeature)
+                or (feature.kind, feature.group) != ("light", "lights")
+                or feature.entities != frozenset({feature.entity})
+                or action_id not in {feature.key + ".set", feature.key + ".level"}
+                or action not in feature.actions
+                or any(call.domain != feature.kind or call.entity_id != feature.entity for call in action.allowed_calls)
+            ):
+                continue
+            grants.append(action_id)
+        return grants or None
 
     async def _resync_if_new_generation(self) -> bool:
         """Publish a readiness change with a fresh snapshot.
@@ -617,9 +663,9 @@ class Session:
             )  # snapshot predates the current HA connection
         if not self.ready or not self._scope_ready():
             return "scope_not_ready", "error", None  # HA has not sent this view's first event yet
-        if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id):
+        if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id, allow_unknown=action.allow_unknown):
             return "target_unavailable", "rejected", None  # never shown as controllable, or HA lacks it
-        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id)):
+        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest state
         if not self._admits(action, cmd.args):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
@@ -678,16 +724,19 @@ class Session:
             call = item.action.service_call(item.args)
             if item.call is not None and item.call != call:
                 raise PolicyError("call_changed")
-            if not self.gw.upstream.controllable(call.entity_id):
+            if not self.gw.upstream.controllable(call.entity_id, allow_unknown=item.action.allow_unknown):
                 self.deny("target_unavailable_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
-            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id)) or not (
+            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=item.action.allow_unknown)) or not (
                 self._admits(item.action, item.args)
             ):
                 self.deny("target_ineligible_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
+            if item.action.confirm_observation is not None:
+                feature = self.gw.config.policy.features[item.action.feature]
+                item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
             dispatch = await self.gw.upstream.call_service(call, item.generation)
         except PolicyError as exc:
             self.deny(str(exc))
@@ -710,14 +759,22 @@ class Session:
         clock = self.gw.clock
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[item.action.feature]
-        deadline = clock.now() + self.limits.confirm_timeout
+        timeout = self.limits.confirm_timeout if item.action.confirm_timeout is None else item.action.confirm_timeout
+        deadline = clock.now() + timeout
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
-            for value in self._correlated_values(item.action, feature, entity_id, dispatch):
-                # Judge what HA reported at this observation, never a mix with the cache now.
-                if item.action.confirm(item.args, value):
-                    return await self._send(p.result(item.request_id, "confirmed"))
+            observed_rule = item.action.confirm_observation
+            if observed_rule is not None:
+                for states, reported in upstream.correlated_observations(entity_id, dispatch, item.action.require_context):
+                    attributes = {key: value for key, value in reported.items() if key in item.action.confirm_attributes}
+                    if observed_rule(item.args, item.initial_value, states.get(entity_id), attributes):
+                        return await self._send(p.result(item.request_id, "confirmed"))
+            else:
+                for value in self._correlated_values(item.action, feature, entity_id, dispatch):
+                    # Judge this observation, never a mix with the cache now.
+                    if item.action.confirm(item.args, value):
+                        return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()
             if remaining <= 0:
                 break

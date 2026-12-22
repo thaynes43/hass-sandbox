@@ -1,0 +1,305 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { parseServerMessage } from '../src/core/protocol.ts'
+import { ConnectedPanelSession, ReadOnlyPanelSession } from '../src/core/session.ts'
+import { MockNet, read, snapshot } from './helpers.ts'
+
+const ROOM = 'rooms/kitchen-dining'
+const KEY = 'item_0123456789abcdef01234567'
+const OTHER = 'item_abcdef0123456789abcdef01'
+const GRANTS = [`${KEY}.set`, `${KEY}.level`]
+const LIGHT = { label: 'Test light', kind: 'light', group: 'lights', state: 'on', attributes: {} }
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
+afterEach(() => mock.timers.reset())
+
+function frame(epoch = 1, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { ...snapshot('r2', ROOM, epoch), model: { [KEY]: LIGHT }, grants: GRANTS, ...extra }
+}
+
+function boot() {
+  const net = new MockNet()
+  let id = 0
+  const session = new ConnectedPanelSession({
+    connect: net.connect, initialViewId: ROOM, newRequestId: () => `r${++id}`, random: () => 1,
+  })
+  session.start()
+  net.last.open()
+  return { session, net, state: () => read(session.state) }
+}
+
+test('snapshot parser preserves only bounded distinct device action lists', () => {
+  const maximum = Array.from({ length: 128 }, (_, i) => ['play', 'pause', 'volume']
+    .map(op => 'item_' + i.toString(16).padStart(24, '0') + '.' + op)).flat()
+  for (const grants of [[GRANTS[0]], [GRANTS[1]], GRANTS, [...GRANTS].reverse(), [...GRANTS, OTHER + '.level'], maximum]) {
+    const parsed = parseServerMessage(JSON.stringify(frame(1, { grants })))
+    assert.ok(parsed?.type === 'snapshot')
+    assert.deepEqual(parsed.grants, grants)
+    assert.equal(Object.isFrozen(parsed.grants), true)
+  }
+  const invalid = [
+    undefined, null, [], {}, 'all', [1], [GRANTS[0], GRANTS[0]],
+    [...GRANTS, GRANTS[0]], [...maximum, GRANTS[0]],
+    [`${KEY}.toggle`], [`${KEY.toUpperCase()}.set`], [`${KEY}.set\n`],
+    ['light.test.set'], ['item_abc.set'],
+  ]
+  for (const grants of invalid) {
+    const parsed = parseServerMessage(JSON.stringify(frame(1, { grants })))
+    assert.ok(parsed?.type === 'snapshot')
+    assert.equal(parsed.grants, undefined)
+    assert.deepEqual(parsed.model, { [KEY]: LIGHT })
+  }
+})
+
+test('only the connected control session retains immutable accepted grants', () => {
+  const { net, state } = boot()
+  assert.equal(state().grants, undefined)
+  net.last.push(frame())
+  assert.deepEqual(state().grants, GRANTS)
+  assert.equal(Object.isFrozen(state().grants), true)
+  assert.equal(state().controlsEnabled, true)
+  assert.equal(net.last.sent.some(message => message.type === 'command'), false)
+
+  const readNet = new MockNet()
+  let id = 0
+  const reader = new ReadOnlyPanelSession({
+    connect: readNet.connect, initialViewId: ROOM, newRequestId: () => `r${++id}`,
+  })
+  reader.start()
+  readNet.last.open()
+  readNet.last.push(frame())
+  assert.equal('grants' in read(reader.state), false)
+  assert.equal('command' in reader, false)
+  assert.equal('sendGranted' in reader, false)
+  assert.deepEqual(read(reader.state).model, { [KEY]: LIGHT })
+})
+
+test('accepted snapshots with omitted or malformed grants revoke authority while updating the model', () => {
+  const { net, state } = boot()
+  net.last.push(frame())
+  for (const [index, grants] of [undefined, [], [GRANTS[0], `${OTHER}.level`], null].entries()) {
+    const epoch = index * 2 + 2
+    net.last.push(frame(epoch, { grants }))
+    assert.equal(state().epoch, epoch)
+    assert.equal(state().grants, undefined)
+    assert.deepEqual(state().model, { [KEY]: LIGHT })
+    net.last.push(frame(epoch + 1))
+    assert.deepEqual(state().grants, GRANTS)
+  }
+})
+
+test('a grant must match a model device and its exact action group', () => {
+  const { net, state } = boot()
+  const models = [
+    {}, { [OTHER]: LIGHT }, { [KEY]: null }, { [KEY]: [] },
+    { [KEY]: { ...LIGHT, kind: 'fan' } }, { [KEY]: { ...LIGHT, group: 'fans' } },
+  ]
+  for (const [index, model] of models.entries()) {
+    net.last.push(frame(index + 1, { model }))
+    assert.equal(state().grants, undefined)
+    assert.deepEqual(state().model, model)
+  }
+  net.last.push(frame(models.length + 1))
+  assert.deepEqual(state().grants, GRANTS)
+})
+
+test('light grants never apply to Home or an unknown room, even with a matching model key', () => {
+  const { net, session, state } = boot()
+  net.last.push(frame())
+  for (const [index, viewId] of ['home', 'rooms/unknown'].entries()) {
+    session.setView(viewId)
+    assert.equal(state().grants, undefined)
+    net.last.push(frame(index + 2, { requestId: `r${index + 3}`, viewId }))
+    assert.equal(state().viewId, viewId)
+    assert.equal(state().grants, undefined)
+  }
+})
+
+test('rejected, replayed, older and malformed snapshots revoke without replacing the model', () => {
+  const { net, state } = boot()
+  let epoch = 1
+  for (const bad of [
+    () => frame(epoch, { requestId: 'old' }),
+    () => frame(epoch, { viewId: 'home' }),
+    () => frame(epoch),
+    () => frame(epoch - 1),
+    () => frame(epoch + 1, { seq: 1 }),
+  ]) {
+    net.last.push(frame(epoch))
+    assert.deepEqual(state().grants, GRANTS)
+    const model = state().model
+    net.last.push(bad())
+    assert.equal(state().grants, undefined)
+    assert.equal(state().epoch, epoch)
+    assert.equal(state().model, model)
+    epoch += 2
+  }
+})
+
+test('model removal or kind/group changes revoke grants until a new accepted snapshot', () => {
+  const { net, state } = boot()
+  net.last.push(frame())
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, changes: { [KEY]: { ...LIGHT, state: 'off' } }, removed: [] })
+  assert.deepEqual(state().grants, GRANTS)
+  net.last.push({ type: 'diff', epoch: 1, seq: 2, changes: { [KEY]: { ...LIGHT, group: 'fans' } }, removed: [] })
+  assert.equal(state().grants, undefined)
+  net.last.push({ type: 'diff', epoch: 1, seq: 3, changes: { [KEY]: LIGHT }, removed: [] })
+  assert.equal(state().grants, undefined)
+  net.last.push(frame(2))
+  assert.deepEqual(state().grants, GRANTS)
+  net.last.push({ type: 'diff', epoch: 2, seq: 1, changes: {}, removed: [KEY] })
+  assert.equal(state().grants, undefined)
+})
+
+test('upstream loss and resync revoke grants; heartbeats and old diffs cannot restore them', () => {
+  const { net, state } = boot()
+  net.last.push(frame())
+  net.last.push({ type: 'heartbeat', id: 'down', available: false })
+  assert.equal(state().grants, undefined)
+  net.last.push({ type: 'heartbeat', id: 'up', available: true })
+  assert.equal(state().grants, undefined)
+  net.last.push(frame(2))
+  assert.deepEqual(state().grants, GRANTS)
+  net.last.push({ type: 'diff', epoch: 2, seq: 2, changes: {}, removed: [] })
+  assert.equal(state().phase, 'syncing')
+  assert.equal(state().grants, undefined)
+  net.last.push({ type: 'diff', epoch: 2, seq: 1, changes: {}, removed: [] })
+  assert.equal(state().grants, undefined)
+  net.last.push(frame(3, { requestId: 'r3' }))
+  assert.deepEqual(state().grants, GRANTS)
+  net.last.push(frame(4, { requestId: 'r3', available: false }))
+  assert.equal(state().grants, undefined)
+})
+
+test('disconnect, refusal, stop and liveness expiry clear grants synchronously', () => {
+  for (const lose of [
+    ({ net }: ReturnType<typeof boot>) => net.last.drop(),
+    ({ net }: ReturnType<typeof boot>) => net.last.handlers.onClose(4403),
+    ({ session }: ReturnType<typeof boot>) => session.stop(),
+    () => mock.timers.tick(8000),
+  ]) {
+    const context = boot()
+    context.net.last.push(frame())
+    assert.deepEqual(context.state().grants, GRANTS)
+    lose(context)
+    assert.equal(context.state().grants, undefined)
+    assert.equal(context.state().stale, true)
+    context.session.stop()
+  }
+})
+
+test('connected dispatch checks exact grants and argument bounds and reserves only the selected device', () => {
+  const { net, session, state } = boot()
+  const fan = { ...LIGHT, group: 'fans', kind: 'fan', attributes: { percentage: 50, percentage_step: 100 / 6 } }
+  const grants = [...GRANTS, OTHER + '.level']
+  net.last.push(frame(1, { model: { [KEY]: LIGHT, [OTHER]: fan }, grants }))
+  assert.deepEqual(state().grants, grants)
+  assert.equal('command' in session, false)
+  assert.equal(session.sendGranted(OTHER + '.set', { on: true }), null)
+  for (const args of [{}, { on: 1 }, { on: true, extra: 'x' }, { percent: 2 }]) {
+    assert.equal(session.sendGranted(GRANTS[0], args), null)
+  }
+  for (const percent of [0, -1, 101, 25.5, '50', Infinity, NaN]) {
+    assert.equal(session.sendGranted(GRANTS[1], { percent }), null)
+  }
+  assert.equal(session.sendGranted(GRANTS[0], { on: false }), 'r3')
+  assert.equal(session.sendGranted(GRANTS[1], { percent: 75 }), null)
+  assert.equal(session.sendGranted(OTHER + '.level', { percent: 83 }), 'r4')
+  assert.deepEqual(state().pendingActions, [KEY + '.set', OTHER + '.level'])
+  // Navigation clears both reservations and their deadlines. No later reply can
+  // change the next view's feedback even if the same opaque key is present.
+  session.setView('rooms/living-room')
+  assert.deepEqual(state().pendingActions, [])
+  assert.equal(session.sendGranted(GRANTS[0], { on: false }), null)
+  net.last.push(frame(2, { viewId: 'rooms/living-room', requestId: 'r5' }))
+  net.last.push({ type: 'result', requestId: 'r3', status: 'error' })
+  mock.timers.tick(3100)
+  assert.deepEqual(state().grants, GRANTS)
+  assert.equal(state().feedback, null)
+  assert.equal(net.last.sent.filter(row => row.type === 'command').length, 2)
+})
+
+test('a changed target type revokes even a shared power suffix until a fresh snapshot', () => {
+  const { net, session, state } = boot()
+  net.last.push(frame(1, { grants: [GRANTS[0]] }))
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, removed: [], changes: {
+    [KEY]: { ...LIGHT, kind: 'switch', group: 'switches' },
+  } })
+  assert.equal(state().grants, undefined)
+  assert.equal(session.sendGranted(GRANTS[0], { on: true }), null)
+})
+
+test('Home only accepts matching climate, media and entry actions', () => {
+  const { net, session, state } = boot()
+  session.setView('home')
+  let epoch = 0
+  for (const [kind, group, ops] of [
+    ['climate', 'climate', ['temperature']],
+    ['media_player', 'music', ['play', 'pause', 'volume']],
+    ['lock', 'locks', ['lock', 'unlock']],
+    ['cover', 'garage', ['open_door', 'close_door']],
+  ] as const) {
+    const grants = ops.map(op => KEY + '.' + op)
+    const home = { viewId: 'home', requestId: 'r3', model: { [KEY]: { ...LIGHT, kind, group } } }
+    net.last.push(frame(++epoch, { ...home, grants }))
+    assert.deepEqual(state().grants, grants)
+    assert.equal(session.sendGranted(grants[0], { step: 41 }), null)
+    net.last.push(frame(++epoch, { ...home, grants: [...grants, KEY + '.shade_open'] }))
+    assert.equal(state().grants, undefined)
+  }
+})
+
+test('only post-dispatch confirmation reports scene activation and the message expires', () => {
+  const { net, session, state } = boot()
+  const id = KEY + '.activate'
+  const scene = { ...LIGHT, state: null, unknown: true, kind: 'scene', group: 'scenes' }
+  net.last.push(frame(1, { model: { [KEY]: scene }, grants: [id] }))
+  assert.equal(session.sendGranted(id, { on: true }), null)
+  const requestId = session.sendGranted(id, {})
+  assert.ok(requestId)
+  net.last.push({ type: 'result', requestId, status: 'accepted' })
+  assert.equal(state().activated, undefined)
+  net.last.push({ type: 'result', requestId, status: 'confirmed' })
+  assert.equal(state().activated, id)
+  assert.deepEqual(state().model, { [KEY]: scene })
+  mock.timers.tick(5000)
+  assert.equal(state().activated, undefined)
+})
+
+test('connected command deadlines include service acknowledgement and the device observation window', () => {
+  for (const [kind, group, initial, op, deadline] of [
+    ['media_player', 'music', 'paused', 'play', 10_000],
+    ['cover', 'covers', 'closed', 'shade_open', 32_000],
+    ['cover', 'covers', 'open', 'shade_close', 32_000],
+    ['cover', 'covers', 'opening', 'shade_stop', 10_000],
+    ['lock', 'locks', 'unlocked', 'lock', 17_000],
+    ['lock', 'locks', 'locked', 'unlock', 17_000],
+    ['cover', 'garage', 'closed', 'open_door', 37_000],
+    ['cover', 'garage', 'open', 'close_door', 37_000],
+  ] as const) {
+    const { net, session, state } = boot()
+    const home = group !== 'covers'
+    if (home) session.setView('home')
+    const id = KEY + '.' + op
+    const entry = { ...LIGHT, kind, group, state: initial, attributes: group === 'garage' ? { device_class: 'garage' } : {} }
+    net.last.push(frame(1, {
+      ...(home ? { viewId: 'home', requestId: 'r3' } : {}), model: { [KEY]: entry }, grants: [id],
+    }))
+    const requestId = session.sendGranted(id, {})
+    assert.ok(requestId)
+    mock.timers.tick(4900)
+    net.last.push({ type: 'result', requestId, status: 'accepted' })
+    // A healthy gateway keeps replying throughout a long movement.
+    for (let remaining = deadline - 4901; remaining > 0; remaining -= 5000) {
+      mock.timers.tick(Math.min(remaining, 5000))
+      net.last.push({ type: 'heartbeat', id: 'alive', available: true })
+    }
+    assert.deepEqual(state().pendingActions, [id])
+    assert.equal(state().feedback, null)
+    mock.timers.tick(1)
+    assert.deepEqual(state().pendingActions, [])
+    assert.equal(state().feedback?.reason, 'timeout')
+    assert.equal(net.last.sent.filter(message => message.type === 'command').length, 1)
+    session.stop()
+  }
+})

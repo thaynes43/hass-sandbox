@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# Connected Panel runtime: the read-only ASGI gateway plus the built Svelte client.
+# Connected Panel runtime: the default read-only ASGI gateway plus the built Svelte client.
 # Build from the repository root so the Dockerfile-specific allowlist applies:
 #   docker build -f panel/docker/Dockerfile -t panel:"$(cat panel/VERSION)" .
 # Usage and boundaries: panel/docker/README.md.
@@ -19,7 +19,8 @@ RUN npm ci --no-audit --no-fund
 COPY panel/client/index.html panel/client/icon-sprite.ts panel/client/vite.config.ts panel/client/tsconfig.json ./
 COPY panel/client/src ./src
 RUN npm run build \
- && test -f dist/index.html && test -f dist/version.json && test -d dist/assets
+ && test -f dist/index.html && test -f dist/version.json && test -d dist/assets \
+ && npm run build:controls && test "$(cat dist-controls/.room-controls)" = 1
 
 # Gateway environment: production dependencies from panel/gateway/uv.lock, plus
 # the ASGI server pinned in panel/runtime/requirements.txt.
@@ -73,6 +74,11 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/protocol.py \
      panel/gateway/panel_gateway/room_exterior.py \
      panel/gateway/panel_gateway/room_facts.py \
+     panel/gateway/panel_gateway/room_levels.py \
+     panel/gateway/panel_gateway/room_power.py \
+     panel/gateway/panel_gateway/device_controls.py \
+     panel/gateway/panel_gateway/access_commands.py \
+     panel/gateway/panel_gateway/lan_controls.py \
      panel/gateway/panel_gateway/room_main.py \
      panel/gateway/panel_gateway/room_upstairs.py \
      panel/gateway/panel_gateway/schedule_glance.py \
@@ -85,6 +91,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
 COPY panel/runtime/serve.py /app/panel/runtime/serve.py
 COPY panel/client/Roboto-LICENSE.txt /app/licenses/Roboto.txt
 COPY --from=client /src/panel/client/dist /app/dist
+COPY --from=client /src/panel/client/dist-controls /app/dist-controls
 # Compile bytecode at build time so a read-only root filesystem needs no writes,
 # and fail the build if the zone database the summaries rely on is missing.
 RUN python -m compileall -q /app/panel \

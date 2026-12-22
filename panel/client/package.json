@@ -7,6 +7,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "node --test --test-concurrency=1",
     "build": "vite build",
+    "build:controls": "VITE_PANEL_CONTROLS=1 vite build --outDir dist-controls",
+    "check:controls": "node scripts/check-bundle.mjs --controls",
     "check:bundle": "node scripts/check-bundle.mjs"
   },
   "devDependencies": {

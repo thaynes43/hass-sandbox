@@ -29,22 +29,26 @@
       <Icon name="next" />
     </button>
     {#each entries as entry (entry.key)}
-      {@const reading = describe(entry, $now)}
-      <button
-        type="button"
-        class="unit"
-        data-testid="entry-{entry.key}"
-        data-tone={reading.tone}
-        onclick={() => detail.set({ title: entry.label, key: entry.key })}
-      >
-        <span class="grow two">
-          <span class="ell">{reading.title}</span>
-          {#if reading.detail}
-            <small class="muted ell">{reading.detail}</small>
-          {/if}
-        </span>
-        <span class="val ell">{reading.value}</span>
-      </button>
+      {#if controls?.power(entry) || (entry.kind === 'scene' && controls?.has(entry))}
+        <DeviceTile {entry} {controls} />
+      {:else}
+        {@const reading = describe(entry, $now)}
+        <button
+          type="button"
+          class="unit"
+          data-testid="entry-{entry.key}"
+          data-tone={reading.tone}
+          onclick={() => detail.set({ title: entry.label, key: entry.key })}
+        >
+          <span class="grow two">
+            <span class="ell">{reading.title}</span>
+            {#if reading.detail}
+              <small class="muted ell">{reading.detail}</small>
+            {/if}
+          </span>
+          <span class="val ell">{reading.value}</span>
+        </button>
+      {/if}
     {/each}
   {/if}
 </section>
