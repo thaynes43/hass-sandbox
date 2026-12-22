@@ -7,7 +7,9 @@ In dev, python-dotenv loads them from appdaemon/.env (gitignored).
 from __future__ import annotations
 
 import os
-from typing import Any
+import re
+from typing import Any, Callable
+from urllib.parse import urlsplit
 
 
 def resolve_secret(env_var_name: str) -> str:
@@ -55,3 +57,33 @@ def resolve_arg_secret(
         )
 
     return default
+
+
+def optional_health_url(args: dict[str, Any], key: str, log: Callable[..., Any]) -> str:
+    """A missing probe endpoint must not disable monitoring of other services."""
+    try:
+        return str(resolve_arg_secret(args, key, default="") or "")
+    except ValueError:
+        # Never fall back to an inline target when an explicit pointer failed.
+        log(f"{key}_env is unset or empty. Disabling this endpoint.", level="WARNING")
+        return ""
+
+
+def redact_url(message: Any, url: str) -> str:
+    """Keep error diagnostics without exposing a configured service endpoint."""
+    text = str(message)
+    endpoint = str(url or "").rstrip("/")
+    if endpoint:
+        text = re.sub(re.escape(endpoint), "[configured endpoint]", text, flags=re.I)
+        try:
+            host = urlsplit(str(url)).hostname
+        except ValueError:
+            host = None
+        if host:
+            text = re.sub(
+                rf"(?<![\w.-]){re.escape(host)}(?![\w.-])",
+                "[configured host]",
+                text,
+                flags=re.IGNORECASE,
+            )
+    return re.sub(r"https?://[^\s'\"<>]+", "[endpoint]", text, flags=re.IGNORECASE)

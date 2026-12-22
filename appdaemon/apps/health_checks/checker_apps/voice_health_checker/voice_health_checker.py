@@ -31,7 +31,14 @@ _health_checks_root = str(Path(__file__).resolve().parents[2])
 if _health_checks_root not in sys.path:
     sys.path.insert(0, _health_checks_root)
 
+# Shared providers live beside apps/ in development.
+_appdaemon_root = str(Path(__file__).resolve().parents[4])
+if _appdaemon_root not in sys.path:
+    sys.path.insert(0, _appdaemon_root)
+
 import hassapi as hass
+
+from providers.secrets import optional_health_url, redact_url
 
 from shared.check_utils import http_reachable_check, wyoming_check
 
@@ -71,13 +78,13 @@ class VoiceHealthChecker(hass.Hass):
     def _parse_check(self, entry: Any) -> Dict[str, Any] | None:
         """Validate one ``checks`` entry; log and skip a malformed one."""
         if not isinstance(entry, dict):
-            self.log(f"Skipping non-dict check entry: {entry!r}", level="WARNING")
+            self.log("Skipping non-dict check entry", level="WARNING")
             return None
         name = entry.get("name")
         kind = entry.get("type")
         if not name or kind not in _CHECK_TYPES:
             self.log(
-                f"Skipping check {entry!r}: needs a name and type in {_CHECK_TYPES}",
+                f"Skipping check: needs a name and type in {_CHECK_TYPES}",
                 level="WARNING",
             )
             return None
@@ -97,6 +104,10 @@ class VoiceHealthChecker(hass.Hass):
             self.log(f"Skipping agent check {name!r}: needs entity_id", level="WARNING")
             return None
         check = dict(entry)
+        if kind == "agent":
+            check["reachability_url"] = optional_health_url(
+                entry, "reachability_url", self.log
+            )
         dep = check.get("dependency")
         if dep is not None and not isinstance(dep, str):
             self.log(
@@ -224,8 +235,9 @@ class VoiceHealthChecker(hass.Hass):
             try:
                 result = await self._run_one(check)
             except Exception as exc:
-                self.log(f"Voice check {name!r} failed: {exc!r}", level="ERROR")
-                result = {"status": "critical", "detail": f"Error: {exc}"}
+                detail = redact_url(exc, check.get("reachability_url", ""))
+                self.log(f"Voice check {name!r} failed: {detail}", level="ERROR")
+                result = {"status": "critical", "detail": f"Error: {detail}"}
             results.append({
                 "name": name,
                 "status": result["status"],

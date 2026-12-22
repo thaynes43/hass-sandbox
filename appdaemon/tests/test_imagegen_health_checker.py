@@ -120,6 +120,26 @@ def _by_name(results: list, name: str) -> dict:
 # ---------------------------------------------------------------------------
 
 class TestLifecycle:
+    @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
+    def test_comfyui_url_resolution_reaches_client(self, monkeypatch, source):
+        url = "http://comfyui.example.test:8188"
+        monkeypatch.setenv("COMFYUI_URL", url)
+        args = {"comfyui_url_env": "COMFYUI_URL"}
+        if source == "env_over_direct":
+            args["comfyui_url"] = "http://ignored.example.test:8188"
+        elif source == "direct":
+            args = {"comfyui_url": url}
+        app = _make_app(args)
+        if source == "env":
+            app.args.pop("comfyui_url")
+        with patch(
+            "health_checks.checker_apps.imagegen_health_checker.imagegen_health_checker.ComfyUIStatusClient"
+        ) as client:
+            app.initialize()
+
+        client.assert_called_once_with(url, timeout_s=10)
+        assert app._client is client.return_value
+
     def test_initialize_calls_run_in(self):
         app = _make_app()
         app.initialize()
@@ -419,6 +439,36 @@ class TestUnreachable:
 # ---------------------------------------------------------------------------
 
 class TestNotConfigured:
+    @pytest.mark.parametrize("env_value", [None, ""], ids=["missing", "empty"])
+    def test_unavailable_comfyui_env_uses_not_configured_results(
+        self, monkeypatch, env_value
+    ):
+        if env_value is None:
+            monkeypatch.delenv("COMFYUI_URL", raising=False)
+        else:
+            monkeypatch.setenv("COMFYUI_URL", env_value)
+        app = _make_app({"comfyui_url_env": "COMFYUI_URL"})
+        app.args.pop("comfyui_url")
+        with patch(
+            "health_checks.checker_apps.imagegen_health_checker.imagegen_health_checker.ComfyUIStatusClient"
+        ) as client:
+            app.initialize()
+
+        client.assert_not_called()
+        assert app._client is None
+        app.run_in.assert_called_once()
+        results = _run(app._poll_comfyui())
+        assert _by_name(results, API_CHECK) == {
+            "name": API_CHECK,
+            "status": "critical",
+            "detail": "comfyui_url not configured",
+        }
+        assert _by_name(results, QUEUE_CHECK) == {
+            "name": QUEUE_CHECK,
+            "status": "unknown",
+            "detail": "comfyui_url not configured",
+        }
+
     def test_missing_url_is_critical(self):
         app = _make_app({"comfyui_url": ""})
         _init_only(app)

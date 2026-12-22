@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 # Add the health_checks package to sys.path so shared/ is importable
@@ -20,6 +21,7 @@ from shared.check_utils import (
     apply_cross_check,
     apply_cross_check_per_device,
     http_check,
+    http_reachable_check,
     is_implausible_battery_drop,
     ping_check,
 )
@@ -265,6 +267,52 @@ class TestHttpCheck:
             result = _run(http_check("https://refused.example.com"))
         assert result["status"] == "critical"
         assert "Connection error" in result["detail"]
+
+
+class TestHttpFailureRedaction:
+    @pytest.mark.parametrize("probe", [http_check, http_reachable_check])
+    @pytest.mark.parametrize("error_type, prefix", [
+        (aiohttp.ClientError, "Connection error:"),
+        (RuntimeError, "Error:"),
+    ])
+    @pytest.mark.parametrize("url, rendered", [
+        (
+            "https://probe.example.test/private?token=test-token",
+            "https://probe.example.test/private?token=test-token",
+        ),
+        (
+            "HTTPS://Probe.Example.Test/private?token=test-token",
+            "https://probe.example.test/private?token=test-token; host PROBE.EXAMPLE.TEST",
+        ),
+        (
+            "http://[malformed.example.test/private",
+            "http://[malformed.example.test/private",
+        ),
+    ])
+    def test_failure_detail_and_log_hide_endpoint(
+        self, probe, error_type, prefix, url, rendered, caplog
+    ):
+        """Probe details are published in checker events, so keep them URL-free."""
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=None)
+        session.get.side_effect = error_type(f"Connection refused: {rendered}")
+
+        with patch(
+            "providers.health_probes.http_checks.aiohttp.ClientSession",
+            return_value=session,
+        ):
+            result = _run(probe(url))
+
+        assert result["status"] == "critical"
+        assert result["detail"].startswith(prefix)
+        assert "Connection refused" in result["detail"]
+        assert "Connection refused" in caplog.text
+        for output in (result["detail"], caplog.text):
+            assert "probe.example.test" not in output.casefold()
+            assert "malformed.example.test" not in output.casefold()
+            assert "test-token" not in output
+            assert "/private" not in output
 
 
 # ---------------------------------------------------------------------------

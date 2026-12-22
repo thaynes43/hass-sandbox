@@ -18,7 +18,7 @@ Results are reported to the Health Check Controller via HA events. This app neve
 |-------|-----------|----------|-------------|
 | Entity State | `entity_id` + `entity_healthy_state` | Yes | Entity state matches `entity_healthy_state` |
 | Radio Ping | `radio_host` | Yes | Host responds to ICMP ping |
-| Web UI | `web_ui_url` | Yes | HTTP GET returns a success status |
+| Web UI | `web_ui_url_env` | Yes | HTTP GET returns a success status |
 
 ## Repair (`RepairableNetworkProtocolChecker`)
 
@@ -48,6 +48,8 @@ The partial-failure cross-check is reversed -- integration forced back to `criti
 Both escalations sit **above** the serial-sensor guard and the auto-repair toggle in the guard order, deliberately. The toggle governs whether we press a button, not whether a total outage is allowed to page; and after three restarts that didn't take, the ESPHome serial sensor may well read `off` -- which is not evidence the outage got smaller. Letting either one short-circuit the escalation would put Z-Wave back on a silent `warning` while it is still fully down.
 
 ## Dependencies
+
+- `providers/secrets` resolves the endpoint with `optional_health_url()` and removes endpoint details from diagnostics with `redact_url()`.
 
 - `shared/check_utils` -- `ping_check()` for ICMP pings, `http_check()` for HTTP GET checks; `apply_cross_check()` for the partial-failure downgrade
 - `providers/ha_provisioner` -- auto-repair helper provisioning (`RepairableNetworkProtocolChecker` only)
@@ -87,7 +89,7 @@ zigbee_health_checker:
   entity_check_name: Bridge Connection                        # Check display name
   radio_host: tubeszb-zigbee01.haynesnetwork                  # Hostname to ping
   radio_check_name: Coordinator Ping                          # Check display name
-  web_ui_url: https://zigbee.haynesops.com                    # URL to GET
+  web_ui_url_env: ZIGBEE_HEALTH_URL                       # Environment variable name
   web_ui_check_name: Web UI                                   # Check display name
   check_interval_s: 180                                       # Check frequency (seconds)
 ```
@@ -101,9 +103,12 @@ zigbee_health_checker:
 | `entity_check_name` | No | `Entity State` | Display name for the entity check |
 | `radio_host` | No | -- | Hostname or IP to ICMP ping (omit to skip ping check) |
 | `radio_check_name` | No | `Radio Ping` | Display name for the ping check |
-| `web_ui_url` | No | -- | URL to HTTP GET (omit to skip web UI check) |
+| `web_ui_url_env` | No | -- | Environment variable name containing the URL to HTTP GET (omit to skip web UI check) |
 | `web_ui_check_name` | No | `Web UI` | Display name for the web UI check |
 | `check_interval_s` | No | `180` | Check frequency in seconds |
+
+Use `ZIGBEE_HEALTH_URL` for Zigbee and `ZWAVE_HEALTH_URL` for Z-Wave. Set each
+variable to the existing web UI target. Providers resolve the URL at runtime.
 
 YAML bool coercion is handled: if `entity_healthy_state` is coerced from `"on"` to `True`, it is reversed back to `"on"`.
 

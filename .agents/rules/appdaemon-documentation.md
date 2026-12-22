@@ -185,7 +185,7 @@ media_dashboard_app (standalone — fetches from Tautulli, TMDb, SerpApi; publis
 
 health_check_controller (listens for health_check_command events from all checkers)
   │    — checker HTTP probes use providers/health_probes through shared/check_utils
-  │    — mirrors checker health → Alertmanager (providers/alertmanager) when alertmanager_url set
+  │    — mirrors checker health → Alertmanager (providers/alertmanager) when alertmanager_url_env set
   │    — exposes Prometheus metrics (providers/metrics) on metrics_port
   │    — registration watchdog: besides the event bus, reads AppDaemon's admin namespace
   │      (get_state(namespace="admin")) for the checker apps configured in THIS instance and

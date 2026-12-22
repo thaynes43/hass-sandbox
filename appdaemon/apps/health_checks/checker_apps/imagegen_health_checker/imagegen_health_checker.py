@@ -36,6 +36,8 @@ if _appdaemon_root not in sys.path:
 
 import hassapi as hass
 
+from providers.secrets import optional_health_url, redact_url
+
 from providers.ai_providers.comfyui.comfyui_status_client import (
     ComfyUIStatusClient,
     ComfyUIStatusError,
@@ -68,7 +70,7 @@ class ImageGenHealthChecker(hass.Hass):
         self._checker_name: str = args.get("checker_name", "Image Gen")
 
         # Polling
-        self._comfyui_url: str = args.get("comfyui_url", "")
+        self._comfyui_url: str = optional_health_url(args, "comfyui_url", self.log)
         self._check_interval_s: int = int(args.get("check_interval_s", 120))
         self._request_timeout_s: int = int(args.get("request_timeout_s", 10))
 
@@ -97,7 +99,8 @@ class ImageGenHealthChecker(hass.Hass):
 
         self.log(
             f"ImageGenHealthChecker initialising: id={self._checker_id}, "
-            f"url={self._comfyui_url!r}, interval={self._check_interval_s}s, "
+            f"endpoint_configured={bool(self._comfyui_url)}, "
+            f"interval={self._check_interval_s}s, "
             f"queue_stuck_after={self._queue_stuck_after_s}s, "
             f"unreachable_after={self._unreachable_after_s}s",
             level="INFO",
@@ -385,11 +388,15 @@ class ImageGenHealthChecker(hass.Hass):
     ) -> List[Dict[str, str]]:
         if self._unreachable_since is None:
             self._unreachable_since = now
-            self.log(f"ComfyUI unreachable: {exc}", level="WARNING")
+            self.log(
+                f"ComfyUI unreachable: {redact_url(exc, self._comfyui_url)}",
+                level="WARNING",
+            )
 
         # Detail must not embed the exception — connection errors stringify
         # with the internal service URL and the published sensor reaches the
-        # frontend (security rule S3).  The full exception is in the log.
+        # frontend (security rule S3). The log retains diagnostics with the
+        # endpoint redacted.
         down_for_s = (now - self._unreachable_since).total_seconds()
         if down_for_s > self._unreachable_after_s:
             status = "critical"

@@ -664,7 +664,7 @@ health_check_controller:
   # Alertmanager HA pairs do not replicate the alert set, so posting to the
   # ClusterIP service left each replica with a partial view and both paged
   # for the same incident (observed 2026-08-31: 10+8 Pushover sends).
-  alertmanager_url: http://alertmanager-operated.observability.svc.cluster.local:9093
+  alertmanager_url_env: ALERTMANAGER_HEALTH_URL
   alertmanager_repost_interval_s: 120
   # Improvement hold: once an alert fires, a resolve or de-escalation must
   # be sustained this long before it is applied. Stops flap page-storms —
@@ -727,7 +727,7 @@ zigbee_health_checker:
   entity_check_name: Integration Status
   radio_host: tubeszb-zigbee01.haynesnetwork
   radio_check_name: Coordinator Ping
-  web_ui_url: https://zigbee.haynesops.com
+  web_ui_url_env: ZIGBEE_HEALTH_URL
   web_ui_check_name: Web UI
   check_interval_s: 180
   health_dependencies:
@@ -746,7 +746,7 @@ zwave_health_checker:
   entity_check_name: Integration Status
   radio_host: tubeszb-zwave01.haynesnetwork
   radio_check_name: Radio Ping
-  web_ui_url: https://zwave.haynesops.com
+  web_ui_url_env: ZWAVE_HEALTH_URL
   web_ui_check_name: Web UI
   check_interval_s: 180
   # Auto-repair for the TubesZB stale-client wedge (2026-09-09 outage).
@@ -1063,7 +1063,7 @@ voice_health_checker:
     - name: Assistant
       type: agent
       entity_id: conversation.phone_assist_local
-      reachability_url: http://llama-server.ai.svc.cluster.local:8080/health
+      reachability_url_env: VOICE_HEALTH_URL
       reachability_name: Local LLM
 
 mqtt_broker_checker:
@@ -1519,7 +1519,7 @@ imagegen_health_checker:
   checker_id: imagegen
   checker_name: Image Gen
   # In-cluster service URL (not a secret)
-  comfyui_url: http://comfyui.ai.svc.cluster.local:8188
+  comfyui_url_env: COMFYUI_URL
   check_interval_s: 120
   queue_stuck_after_s: 1800
   unreachable_after_s: 900

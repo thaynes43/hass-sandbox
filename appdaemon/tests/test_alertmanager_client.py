@@ -349,6 +349,25 @@ class TestReplicaFanOut:
 
         assert len(session.post_calls) == 2
 
+    @pytest.mark.parametrize("partial", [True, False])
+    def test_replica_errors_keep_diagnostics_without_the_host(self, partial, caplog):
+        client = AlertmanagerClient("http://alertmanager-operated.test:9093")
+        session = _RoutingFakeSession({
+            REPLICA_A: aiohttp.ClientError("Cannot connect to host 10.42.0.1:9093"),
+            REPLICA_B: _FakeResponse(status=200 if partial else 500),
+        })
+        with _patch_session(session), _patch_replicas(client, [REPLICA_A, REPLICA_B]):
+            if partial:
+                _run(client.post_alerts(_sample_alerts()))
+                message = caplog.text
+            else:
+                with pytest.raises(AlertmanagerError) as error:
+                    _run(client.post_alerts(_sample_alerts()))
+                message = str(error.value)
+        assert "Cannot connect" in message
+        assert "10.42.0.1" not in message
+        assert len(session.post_calls) == 2
+
     def test_all_replicas_failing_raises(self):
         client = AlertmanagerClient("http://alertmanager-operated.test:9093")
         session = _RoutingFakeSession(

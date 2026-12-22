@@ -27,7 +27,14 @@ _health_checks_root = str(Path(__file__).resolve().parents[2])
 if _health_checks_root not in sys.path:
     sys.path.insert(0, _health_checks_root)
 
+# Shared providers live beside apps/ in development.
+_appdaemon_root = str(Path(__file__).resolve().parents[4])
+if _appdaemon_root not in sys.path:
+    sys.path.insert(0, _appdaemon_root)
+
 import hassapi as hass
+
+from providers.secrets import optional_health_url, redact_url
 
 from shared.check_utils import apply_cross_check, http_check, ping_check
 
@@ -78,7 +85,7 @@ class NetworkProtocolChecker(hass.Hass):
         self._radio_check_name: str = args.get("radio_check_name", "Radio Ping")
 
         # Web UI check
-        self._web_ui_url: str = args.get("web_ui_url", "")
+        self._web_ui_url: str = optional_health_url(args, "web_ui_url", self.log)
         self._web_ui_check_name: str = args.get("web_ui_check_name", "Web UI")
 
         # Dependencies (list of dicts with checker_id, optional affects_checks)
@@ -97,7 +104,7 @@ class NetworkProtocolChecker(hass.Hass):
         self.log(
             f"NetworkProtocolChecker initialising: id={self._checker_id}, "
             f"name={self._checker_name}, entity={self._entity_id}, "
-            f"radio={self._radio_host}, web_ui={self._web_ui_url}, "
+            f"radio={self._radio_host}, web_ui_configured={bool(self._web_ui_url)}, "
             f"interval={self._check_interval_s}s",
             level="INFO",
         )
@@ -326,11 +333,11 @@ class NetworkProtocolChecker(hass.Hass):
             }
         except Exception as exc:
             self.log(
-                f"Web UI check failed for {self._web_ui_url}: {exc!r}",
+                f"Web UI check failed: {redact_url(exc, self._web_ui_url)}",
                 level="ERROR",
             )
             return {
                 "name": self._web_ui_check_name,
                 "status": "critical",
-                "detail": f"Error: {exc}",
+                "detail": f"Error: {redact_url(exc, self._web_ui_url)}",
             }

@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from providers.secrets import resolve_arg_secret
+from providers.secrets import redact_url, resolve_arg_secret
 
 
 def test_resolve_arg_secret_prefers_env_pointer():
@@ -36,3 +36,43 @@ def test_resolve_arg_secret_returns_default_when_missing():
 def test_resolve_arg_secret_raises_when_required():
     with pytest.raises(ValueError, match="Required config 'ha_url' is missing"):
         resolve_arg_secret({}, "ha_url", required=True)
+
+
+def test_redact_url_hides_configured_and_redirect_endpoints_but_keeps_diagnostic():
+    url = "https://probe.example.test/private?token=test-token"
+    message = RuntimeError(
+        f"Connection refused for {url}; redirect https://redirect.example.test/hidden"
+    )
+
+    result = redact_url(message, url)
+
+    assert "Connection refused" in result
+    assert "redirect" in result
+    for hidden in (url, "probe.example.test", "test-token", "redirect.example.test", "/hidden"):
+        assert hidden not in result
+
+
+@pytest.mark.parametrize("rendered", [
+    "https://probe.example.test:8443/private?token=test-token",
+    "HTTPS://PROBE.EXAMPLE.TEST:8443/private?token=test-token",
+    "Cannot connect to host PROBE.EXAMPLE.TEST:8443 ssl:default",
+])
+def test_redact_url_handles_normalized_scheme_and_host_case(rendered):
+    url = "HTTPS://Probe.Example.Test:8443/private?token=test-token"
+
+    result = redact_url(f"Connection refused: {rendered}", url)
+
+    assert "Connection refused" in result
+    assert "probe.example.test" not in result.casefold()
+    assert "test-token" not in result
+    assert "/private" not in result
+
+
+def test_redact_url_handles_malformed_endpoint_without_losing_diagnostic():
+    url = "http://[malformed.example.test/private"
+
+    result = redact_url(ValueError(f"Invalid IPv6 URL: {url}"), url)
+
+    assert "Invalid IPv6 URL" in result
+    assert "malformed.example.test" not in result
+    assert "/private" not in result

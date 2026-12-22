@@ -357,6 +357,67 @@ OK_REACH = AsyncMock(return_value={"status": "ok", "detail": "OpenAI reachable Â
 
 
 class TestConfig:
+    @pytest.mark.parametrize("env_value", [None, ""], ids=["missing", "empty"])
+    def test_unavailable_reachability_env_keeps_agent_and_wyoming_checks(
+        self, monkeypatch, caplog, env_value
+    ):
+        if env_value is None:
+            monkeypatch.delenv("VOICE_HEALTH_URL", raising=False)
+        else:
+            monkeypatch.setenv("VOICE_HEALTH_URL", env_value)
+        checks = [
+            dict(DEFAULT_ARGS["checks"][0]),
+            {
+                "name": "Assistant",
+                "type": "agent",
+                "entity_id": "conversation.phone_assist",
+                "reachability_url_env": "VOICE_HEALTH_URL",
+            },
+        ]
+        app = _make_app({"checks": checks})
+        app.initialize()
+        reach = AsyncMock()
+        wyoming = AsyncMock(return_value={"status": "ok", "detail": "ASR installed"})
+        with patch(f"{MODULE}.http_reachable_check", reach), patch(
+            f"{MODULE}.wyoming_check", wyoming
+        ):
+            _run(app._run_checks())
+
+        reach.assert_not_awaited()
+        wyoming.assert_awaited_once_with("whisper", 10300, "asr", timeout_s=5)
+        assert _results(app)["Assistant"] == {
+            "name": "Assistant", "status": "ok", "detail": "agent loaded"
+        }
+        assert _results(app)["Speech to Text"]["status"] == "ok"
+        assert any(
+            call.kwargs.get("level") == "WARNING" for call in app.log.call_args_list
+        ) or any(record.levelname == "WARNING" for record in caplog.records)
+
+    @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
+    def test_nested_reachability_url_resolution_reaches_probe(self, monkeypatch, source):
+        url = "http://voice.example.test/health"
+        monkeypatch.setenv("VOICE_HEALTH_URL", url)
+        check = {
+            "name": "Assistant",
+            "type": "agent",
+            "entity_id": "conversation.phone_assist",
+            "reachability_name": "Voice",
+            "reachability_url_env": "VOICE_HEALTH_URL",
+        }
+        if source == "env_over_direct":
+            check["reachability_url"] = "http://ignored.example.test/health"
+        elif source == "direct":
+            check.pop("reachability_url_env")
+            check["reachability_url"] = url
+        app = _make_app({"checks": [check]})
+        app.initialize()
+        probe = AsyncMock(return_value={"status": "ok", "detail": "Voice reachable"})
+        with patch(f"{MODULE}.http_reachable_check", probe):
+            _run(app._run_checks())
+
+        probe.assert_awaited_once_with(url, timeout_s=5, label="Voice reachable")
+        assert _results(app)["Assistant"]["status"] == "ok"
+
     def test_all_three_checks_parsed(self):
         app = _make_app()
         app.initialize()

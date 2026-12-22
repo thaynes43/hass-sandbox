@@ -56,7 +56,7 @@ imagegen_health_checker:
   class: ImageGenHealthChecker
   checker_id: imagegen                                     # Unique ID (default: imagegen)
   checker_name: Image Gen                                  # Display name on cards (default: Image Gen)
-  comfyui_url: http://comfyui.ai.svc.cluster.local:8188    # Required — in-cluster service URL, not a secret (no default)
+  comfyui_url_env: COMFYUI_URL                              # Required environment variable name
   check_interval_s: 120                                    # Poll frequency (default: 120)
   request_timeout_s: 10                                    # Per-request HTTP timeout (default: 10)
   queue_stuck_after_s: 1800                                # Stuck-queue threshold (default: 1800 = 30m)
@@ -65,7 +65,10 @@ imagegen_health_checker:
     alertname: ImageGenQueueStuck                          # Default would be ImageGenUnhealthy
 ```
 
-If `comfyui_url` is missing, API Reachable reports **critical** (`comfyui_url not configured`) and Queue Progress reports **unknown**.
+Set `COMFYUI_URL` to the existing ComfyUI service base URL. The provider resolves
+its value at runtime. App configuration contains only the variable name.
+
+If the ComfyUI URL is missing, API Reachable reports **critical** (`comfyui_url not configured`) and Queue Progress reports **unknown**.
 
 ## Alerting
 
@@ -76,6 +79,8 @@ The `alerting` block is passed through to the controller at registration and con
 - On recovery the bridge posts `endsAt=now` for an immediate `[RESOLVED]` notification
 
 ## Dependencies
+
+- `providers/secrets` resolves the endpoint with `optional_health_url()` and removes endpoint details from diagnostics with `redact_url()`.
 
 - `providers/ai_providers/comfyui` — `ComfyUIStatusClient` for the `GET /prompt` queue poll (read-only; independent of the image-generation provider)
 - `health_check_controller` — registration/status via HA events (never `get_app`); Alertmanager mirroring lives in the controller, not here

@@ -32,6 +32,8 @@ from typing import Any, Dict, List
 
 import aiohttp
 
+from providers.secrets import redact_url
+
 logger = logging.getLogger(__name__)
 
 
@@ -72,7 +74,10 @@ class AlertmanagerClient:
             loop = asyncio.get_running_loop()
             infos = await loop.getaddrinfo(host, port)
         except Exception as exc:
-            logger.debug("Could not resolve %s (%s) — posting to base URL", host, exc)
+            logger.debug(
+                "Could not resolve configured host (%s) — posting to base URL",
+                redact_url(exc, self._base_url),
+            )
             return [self._base_url]
         addrs = sorted({info[4][0] for info in infos})
         if len(addrs) <= 1:
@@ -118,11 +123,18 @@ class AlertmanagerClient:
                     return_exceptions=True,
                 )
         except Exception as exc:
-            raise AlertmanagerError(f"Alertmanager POST failed: {exc}") from exc
+            raise AlertmanagerError(
+                f"Alertmanager POST failed: {redact_url(exc, self._base_url)}"
+            ) from exc
 
-        failures = [r for r in results if isinstance(r, BaseException)]
+        # aiohttp may report a bare replica IP rather than the service name.
+        failures = [
+            (result, redact_url(redact_url(result, url), self._base_url))
+            for url, result in zip(urls, results)
+            if isinstance(result, BaseException)
+        ]
         if len(failures) == len(results):
-            failure = failures[0]
+            failure, diagnostic = failures[0]
             if len(results) == 1:
                 # Single-address behaviour matches the pre-fan-out client:
                 # the HTTP-status AlertmanagerError re-raises as-is, other
@@ -130,18 +142,18 @@ class AlertmanagerClient:
                 if isinstance(failure, AlertmanagerError):
                     raise failure
                 raise AlertmanagerError(
-                    f"Alertmanager POST failed: {failure}"
+                    f"Alertmanager POST failed: {diagnostic}"
                 ) from failure
             raise AlertmanagerError(
                 f"Alertmanager POST failed on all {len(results)} replica(s): "
-                f"{failure}"
+                f"{diagnostic}"
             ) from failure
-        for failure in failures:
+        for _, diagnostic in failures:
             logger.warning(
                 "Alertmanager replica post failed (%d/%d ok): %s",
                 len(results) - len(failures),
                 len(results),
-                failure,
+                diagnostic,
             )
         logger.debug(
             "Posted %d alert(s) to %d Alertmanager replica(s)",
@@ -155,7 +167,7 @@ class AlertmanagerClient:
     ) -> None:
         async with session.post(f"{url}/api/v2/alerts", json=alerts) as resp:
             if not 200 <= resp.status < 300:
-                body = (await resp.text())[:300]
+                body = redact_url((await resp.text())[:300], url)
                 raise AlertmanagerError(
                     f"Alertmanager returned HTTP {resp.status}: {body}"
                 )
