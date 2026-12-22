@@ -458,6 +458,43 @@ test('Home playback offers the one action that fits the reported state, and only
   assert.equal(light.controls.playback(light.entry), undefined)
 })
 
+test('Home playback retains the submitted action across player updates and reports its own failure', () => {
+  for (const [op, from, to, reverse, verb] of [
+    ['pause', 'playing', 'paused', 'play', 'Pause'],
+    ['play', 'idle', 'playing', 'pause', 'Play'],
+  ] as const) {
+    for (const both of [true, false]) {
+      const ops = both ? [op, reverse] : [op]
+      const { binding, controls, entry, calls } = device('media_player', 'music', from, {}, ops, 'home')
+      const id = entry.key + '.' + op
+      const allowed = ops.map(name => entry.key + '.' + name)
+      const update = (state: string, patch: Partial<SessionState>, grants = allowed) => {
+        const model = { [entry.key]: { ...entry, state } }
+        const player = get(readView('home', model).entries)
+        const session = live(model, { viewId: 'home', requestedViewId: 'home', ...patch })
+        return binding.update(session, [player], grants).playback(player)
+      }
+      controls.playback(entry)?.invoke()
+      for (const state of ['buffering', to]) {
+        const pending = update(state, { pendingActions: [id] })
+        assert.equal(pending?.operation, op)
+        assert.equal(pending?.pending, true)
+        assert.equal(pending?.enabled, false)
+        pending?.invoke()
+      }
+      const feedback = { id: 1, actionId: id, reason: both ? 'error' : 'timeout' } as const
+      const failed = update(to, { feedback })
+      assert.equal(failed?.note, verb + (both ? ' · Not confirmed' : ' · No confirmation'))
+      assert.equal(failed?.operation, both ? reverse : op)
+      assert.equal(failed?.enabled, both)
+      if (!both) failed?.invoke()
+      assert.deepEqual(calls, [{ id, args: {} }])
+      assert.equal(update(to, { feedback }, []), undefined)
+      assert.equal(update(to, {})?.operation, both ? reverse : undefined)
+    }
+  }
+})
+
 test('exact volume needs its own grant, a usable report and a whole percent', () => {
   const player = device('media_player', 'music', 'playing', { volume_level: 0.254 }, ['volume'], 'home')
   const volume = player.controls.volume(player.entry)

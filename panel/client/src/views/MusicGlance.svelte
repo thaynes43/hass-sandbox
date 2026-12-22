@@ -19,9 +19,9 @@
       {#if others}<span class="others">+{others}</span>{/if}
       {#if playing.title}<span class="status">{playing.state}</span>{/if}
     </span>
+    {#if note}<span class="refusal ell">{note}</span>{/if}
     <span class="track ell">{playing.title || playing.state}</span>
     {#if playing.artist}<span class="artist ell">{playing.artist}</span>{/if}
-    {#if note}<span class="refusal ell">{note}</span>{/if}
   </span>
   <span class="edge">
     <span class="details" aria-hidden="true">Details <span>›</span></span>

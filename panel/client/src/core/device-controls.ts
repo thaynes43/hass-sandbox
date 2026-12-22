@@ -12,6 +12,7 @@ interface Button extends Action {
   invoke(): void
 }
 type Access = 'lock' | 'unlock' | 'open_door' | 'close_door'
+type Playback = Button & { operation: 'play' | 'pause' }
 type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate'
 export interface Adjustment extends Button {
   id: string
@@ -23,8 +24,8 @@ export interface DeviceControls {
   level(entry: Entry): (Action & { value: number; steps?: number[]; invoke(value: number): void }) | undefined
   action(entry: Entry, operation: Operation): Button | undefined
   adjustments(entry: Entry): Adjustment[]
-  /** The one playback action that fits what the player reports: pause while playing, play while paused or idle. */
-  playback(entry: Entry): (Button & { operation: 'play' | 'pause' }) | undefined
+  /** The pending action, then the next granted action or a disabled last result. */
+  playback(entry: Entry): Playback | undefined
   /** An exact volume, as a whole percent. */
   volume(entry: Entry): (Action & { value: number; invoke(percent: number): void }) | undefined
 }
@@ -191,9 +192,23 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
       action, adjustments,
       playback(entry) {
         if (entry.kind !== 'media_player') return
-        const operation = entry.state === 'playing' ? 'pause' : entry.state === 'paused' || entry.state === 'idle' ? 'play' : undefined
-        const a = operation && action(entry, operation)
-        if (a) return { ...a, operation }
+        // A player diff can change the next intent before the previous command resolves.
+        // Keep its feedback even when the reverse operation has no grant.
+        let next: Playback | undefined
+        let failed: Playback | undefined
+        for (const operation of ['play', 'pause'] as const) {
+          const a = action(entry, operation)
+          if (!a) continue
+          const button = { ...a, operation }
+          if (a.pending) return button
+          if (ready(entry, operation)) next = button
+          if (a.note) failed = button
+        }
+        if (failed) {
+          const verb = failed.operation === 'play' ? 'Play' : 'Pause'
+          return { ...(next ?? failed), note: `${verb} · ${failed.note}` }
+        }
+        return next
       },
       volume(entry) {
         const value = volumeOf(entry)
