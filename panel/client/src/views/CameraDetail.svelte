@@ -17,8 +17,9 @@
   const selected = $derived(selection?.key ?? '')
   const feedKeys = $derived(cameraFeedKeys(keys, selection))
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
-  let videoEnabled = $state(false)
-  let wallEnabled = $state(false)
+  let grant = $state.raw<{ epoch: number; keys: string; wall: boolean }>()
+  const videoEnabled = $derived(!!grant && grant.epoch === epoch && grant.keys === feedKeys)
+  const wallEnabled = $derived(videoEnabled && !!grant?.wall)
   const wallKeys = $derived(wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
   let phase = $state<CameraPhase>('idle')
   let feed: ReturnType<typeof watchCameras>
@@ -26,7 +27,8 @@
 
   function onphase(next: CameraPhase) {
     phase = next
-    feed.setPlaying(next === 'playing')
+    // visibilitychange can stop the player before the watcher is disposed.
+    if (!document.hidden && videoEnabled) feed.setPlaying(next === 'playing')
   }
 
   function touch() {
@@ -52,10 +54,10 @@
 
   $effect(() => {
     if (!epoch || !feedKeys) return
+    const requested = { epoch, keys: feedKeys }
     feed = watchCameras(
       epoch, feedKeys.split(','), () => selected, next => frames = next, (video, wall) => {
-        videoEnabled = video
-        wallEnabled = wall
+        grant = video ? { ...requested, wall } : undefined
       },
     )
     return () => {
@@ -126,7 +128,7 @@
     position: absolute;
     z-index: 3;
     top: 8px;
-    right: 8px;
+    left: 8px;
     padding: 4px 8px;
     background: #000a;
     border-radius: 2px;

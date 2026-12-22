@@ -297,7 +297,12 @@ function inspectHome(files, components, scripts, report) {
         }
       }
       if (node.type === 'Attribute' && /^(?:style|popover|popovertarget|aria-modal|http-equiv|srcset|poster)$/i.test(node.name)) {
-        complain(file, `unsupported ${node.name} attribute`)
+        const owner = parents.at(-1)
+        const cameraDialog = file === DETAIL && owner?.type === 'RegularElement' &&
+          classes(owner).includes('detail') && attr(owner, 'role')[0]?.data === 'dialog' &&
+          compact(component.source.slice(node.start, node.end)) === "aria-modal={cctv?'true':undefined}" &&
+          compact(variable(component.scripts[0], 'cctv')?.getText() ?? '') === "$derived(homeGroup==='cameras')"
+        if (!cameraDialog) complain(file, `unsupported ${node.name} attribute`)
       }
       if (node.type === 'StyleDirective' || node.type === 'SvelteHead') {
         complain(file, `unsupported ${node.type}`)

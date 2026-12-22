@@ -111,12 +111,15 @@ export function watchCameras(
 
   // Pause even an in-flight JPEG while video is visible. A resumed poll
   // gets a fresh signal and still observes the per-key rate limit.
+  function pause() {
+    clearTimeout(timer)
+    poller?.abort()
+    poller = undefined
+  }
+
   function setPlaying(playing: boolean) {
-    if (playing) {
-      clearTimeout(timer)
-      poller?.abort()
-      poller = undefined
-    } else if (sent && !signal.aborted && !poller) {
+    if (playing) pause()
+    else if (sent && !signal.aborted && !poller) {
       poller = new AbortController()
       void next(poller.signal)
     }
@@ -155,7 +158,7 @@ export function watchCameras(
       if (signal.aborted) return
       controller.abort()
       setVideoEnabled(false, false)
-      setPlaying(true)
+      pause()
       for (const key of keys) replace(key)
       pending = pending.then(release)
     },

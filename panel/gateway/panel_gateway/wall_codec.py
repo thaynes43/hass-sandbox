@@ -20,7 +20,7 @@ TILE_WIDTH = 384
 TILE_HEIGHT = 216
 _ROW = TILE_WIDTH * 3
 _TILE_BYTES = _ROW * TILE_HEIGHT
-_MAX_SAMPLES = 40
+_MAX_SAMPLES = 60
 _MAX_PACKETS = 60 * _MAX_SAMPLES // FPS
 _MAX_FRAGMENT = 4 * 1024 * 1024
 # Allow both the 1600x1200 4:3 camera and padded 1080p at one pixel budget.

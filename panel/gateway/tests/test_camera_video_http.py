@@ -395,8 +395,10 @@ async def test_slot_is_shared_across_mounts(auth: Auth) -> None:
 
 # --- nine-camera wall with real LAN session, epoch and demand checks ----------------
 
-WALL_KEYS = ("cam_front", "cam_back", *(f"cam_{i}" for i in range(7)))
-WALL_ENTITIES = (FRONT, BACK, *(f"camera.synthetic_{i}" for i in range(7)))
+# The binding puts front and back first. The client sorts keys, and the
+# corresponding entity IDs deliberately follow neither alphabetical nor binding order.
+WALL_KEYS = (*(f"cam_{i}" for i in range(7)), "cam_back", "cam_front")
+WALL_ENTITIES = (*(f"camera.synthetic_{6-i}" for i in range(7)), BACK, FRONT)
 WALL_HEADER = ",".join(WALL_KEYS)
 
 
@@ -412,12 +414,12 @@ class Wall:
 
 @pytest.fixture
 def wall(monkeypatch: pytest.MonkeyPatch) -> Wall:
-    extra = [
+    extra: list[dict[str, Any]] = [
         {"id": key, "entity": entity, "group": "cameras", "label": key, "attributes": []}
-        for key, entity in zip(WALL_KEYS[2:], WALL_ENTITIES[2:], strict=True)
+        for key, entity in zip(WALL_KEYS[:-2], WALL_ENTITIES[:-2], strict=True)
     ]
     monkeypatch.setattr(camera_rig, "binding", lambda: binding(extra))
-    for entity in WALL_ENTITIES[2:]:
+    for entity in WALL_ENTITIES[:-2]:
         monkeypatch.setitem(camera_rig.STATES, entity, "idle")
     return Wall()
 
@@ -434,7 +436,7 @@ def wall_headers(session: Session) -> Headers:
 
 
 @async_test
-async def test_mosaic_uses_only_home_entities_in_policy_order(wall: Wall, caplog: pytest.LogCaptureFixture) -> None:
+async def test_mosaic_uses_only_home_entities_in_ascii_key_order(wall: Wall, caplog: pytest.LogCaptureFixture) -> None:
     async with camera_rig.rig() as r:
         session = await mount_wall(r, wall)
         wall.source.feed(LINE, INIT, SEG1, SEG2, END)
@@ -456,8 +458,8 @@ async def test_mosaic_requires_opt_in_and_exactly_nine_policy_cameras() -> None:
         reader = Wall()
         cvh.mount_camera_video(r.app, r.gateway, r.views, Reader(), wall=reader)
         _, session = await r.display(camera_rig.IP_A)
-        r.views.demand(session, session.epoch, WALL_KEYS[:2])
-        hdrs = headers(str(session.epoch), x_panel_keys="cam_front,cam_back")
+        r.views.demand(session, session.epoch, WALL_KEYS[-2:])
+        hdrs = headers(str(session.epoch), x_panel_keys="cam_back,cam_front")
         refused(await Call(r.app, hdrs, path=cvh.WALL_PATH).finish(), 403)
         assert not reader.calls
 
@@ -469,6 +471,7 @@ async def test_mosaic_rejects_partial_duplicate_misordered_and_other_invalid_hea
         epoch = str(session.epoch)
         for value in (
             None, "", ",".join(WALL_KEYS[:-1]), ",".join(reversed(WALL_KEYS)), WALL_HEADER + ",cam_extra",
+            ",".join(("cam_front", "cam_back", *WALL_KEYS[:-2])),  # declaration order
             WALL_HEADER.replace("cam_back", "cam_front"), WALL_HEADER.replace("cam_back", BACK),
             WALL_HEADER.replace(",", ", "), "a" * 4096,
         ):

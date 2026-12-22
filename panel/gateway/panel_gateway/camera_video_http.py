@@ -10,7 +10,8 @@ exactly one canonical ``X-Panel-Epoch``, no query string and no body. Admission 
 delegated to ``camera_http.authorize_camera(request, gateway, views, key)``, which
 returns a grant (``entity_id``, ``valid()``) or raises ``CameraRefused(status)``.
 The optional ``GET /media/cameras/wall/mosaic`` additionally requires a single
-``X-Panel-Keys`` listing all nine opaque keys in Home order, comma-separated.
+``X-Panel-Keys`` listing all nine opaque Home keys in ascending ASCII order,
+comma-separated. This matches the tile order produced by the client's ``readView``.
 Only policy keys go to the authorizer, each with the same request and epoch.
 
 On success the reply is ``200 application/octet-stream``, ``no-store``, ``nosniff``,
@@ -91,7 +92,7 @@ class VideoReader(Protocol):
 
 
 class WallReader(Protocol):
-    """One composite in VideoReader format, with tiles in Home policy order."""
+    """One composite in VideoReader format, with tiles ordered by ASCII camera key."""
 
     def stream(self, entities: tuple[str, ...]) -> AsyncIterator[bytes]: ...
 
@@ -233,10 +234,11 @@ class _Live:
         cameras = home_cameras(self._gateway.config.policy)
         if len(cameras) != _WALL_SIZE or not all(_KEY.fullmatch(k) for k in cameras):
             raise _Refused(403)
-        if supplied != ",".join(cameras).encode("ascii"):
+        keys = sorted(cameras)  # readView sorts ASCII keys independently of binding order
+        if supplied != ",".join(keys).encode("ascii"):
             raise _Refused(400)
-        grants = [await self._grant(request, key) for key in cameras]
-        if tuple(g.entity_id for g in grants) != tuple(cameras.values()):
+        grants = [await self._grant(request, key) for key in keys]
+        if tuple(g.entity_id for g in grants) != tuple(cameras[key] for key in keys):
             raise _Refused(403)
         return tuple(grants)
 

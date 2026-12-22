@@ -58,7 +58,7 @@ def test_decode_samples_relative_to_first_pts_and_crops_center() -> None:
 
 
 def test_decode_caps_output_and_rejects_wrong_dimensions() -> None:
-    assert len(decode(*_clip(64, 64, 82))) == 40
+    assert len(decode(*_clip(64, 64, 122))) == 60
     tile, = decode(*_clip(1600, 1200, 1))
     assert len(tile) == TILE_WIDTH * TILE_HEIGHT * 3
     assert tile[0] < 40 and tile[-1] < 40
