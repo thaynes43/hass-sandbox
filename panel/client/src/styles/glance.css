@@ -1,10 +1,6 @@
 /* Home's glance layer: quiet labels, clear readings and space around both.
  * Keep sizing tied to the place, including after Arrange swaps a card.
  * No filters or animation: the wall display only paints static surfaces. */
-.home {
-  column-gap: clamp(10px, 0.95vw, 18px);
-}
-
 .home .place > .group {
   --text: clamp(13px, min(1.02vw, 1.7vh), 18px);
   --row: max(1.4em, 2.25vh);

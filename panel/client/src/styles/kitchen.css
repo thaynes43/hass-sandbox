@@ -12,7 +12,7 @@
 .home {
   grid-template-columns: repeat(8, minmax(0, 1fr));
   grid-template-rows: repeat(48, minmax(0, 1fr));
-  gap: min(12px, var(--gap));
+  gap: clamp(7px, 0.92vh, 10px) clamp(10px, 0.75vw, 14px);
 }
 
 /* The lanes keep the reading order. Their places sit on the Home grid itself. */
