@@ -130,10 +130,11 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
         position = _number(attributes.get("current_position"))
         if position == 100 and state in (None, "open"):
             return True  # a reported position can change while HA's state remains 'open'
-        if state != "open" or "current_position" in attributes:
+        if state != "open":
             return False
-        # Bare 'open' is sufficient only for a fresh transition from a non-open
-        # initial state. An unchanged partial 'open' needs actual position proof.
+        # Some devices skip 'opening' and send the dispatch context only on
+        # the first open delta, while the reported position is still climbing.
+        # A shade that was already open still needs the position proof above.
         return _state(initial) in {"closed", "closing"}
 
     return ActionSpec(

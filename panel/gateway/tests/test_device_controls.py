@@ -483,8 +483,29 @@ async def test_partial_shade_never_confirms_bare_or_cached_open_even_after_wrong
 
 
 @async_test
-async def test_shade_position_can_climb_for_twenty_seconds_without_timing_out_or_claiming_early_arrival() -> None:
+async def test_closed_shade_confirms_on_first_correlated_open_position_without_another_context() -> None:
     async with harness() as h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-climbing"
+        await client.send(intent(snap["epoch"], SHADE, "shade_open", {}))
+        assert statuses(client) == ["accepted"]
+        delta = {"s": "open", "a": {"current_position": 10}, "c": "ctx-climbing"}
+        h.ha.push_raw_event({"c": {SHADE: {"+": delta}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["confirmed"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"current_position": 100}}}}})
+        await h.clock.advance(0)
+        assert not statuses(client)
+        assert len(h.ha.service_calls) == 1
+
+
+@async_test
+async def test_partial_shade_can_climb_for_twenty_seconds_without_claiming_early_arrival() -> None:
+    h = harness()
+    h.ha.states[SHADE] = "open"
+    h.ha.attributes[SHADE] = {"device_class": "shade", "current_position": 5}
+    async with h:
         client = await h.display()
         snap = of_type(client.drain(), "snapshot")[-1]
         action = h.config.policy.actions[item_key(ROOM, SHADE) + ".shade_open"]
