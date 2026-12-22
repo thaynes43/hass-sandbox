@@ -97,6 +97,10 @@ def decode(init: bytes, segment: bytes) -> list[bytes]:
                         raise ValueError("missing keyframe")
                     first = frame.pts
                 slot = int((frame.pts - first) * stream.time_base * FPS)
+                if tiles and slot > last_slot + 1:
+                    # Non-reference frames may have been skipped. Preserve PTS
+                    # spacing with shared references, even at the clip boundary.
+                    tiles.extend([tiles[-1]] * (min(slot, _MAX_SAMPLES) - last_slot - 1))
                 if slot >= _MAX_SAMPLES:
                     return tiles
                 if slot > last_slot:

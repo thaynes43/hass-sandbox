@@ -63,7 +63,7 @@
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
-  const cctv = $derived(cameras.length > 0)
+  const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
@@ -106,10 +106,10 @@
   {:else if homeGroup === 'garage' || homeGroup === 'locks'}
     <AccessDetail {entries} now={$now} group={homeGroup} />
   {:else if cctv}
-    {#if cameras.length && CameraDetail}
+    {#if CameraDetail}
       <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
     {:else}
-      <p role="status">{!cameras.length || cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
+      <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
     {/if}
   {:else if homeGroup === 'climate'}
     <ClimateDetail {entries} now={$now} />

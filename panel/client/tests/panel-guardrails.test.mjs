@@ -49,7 +49,7 @@ const regressions = [
   ['rendered Markdown HTML', 'src/views/GroupCard.svelte', '</button>', '{@html reading.value}</button>', /R11.*GroupCard\.svelte.*HtmlTag/],
   ['a retained popup', 'src/views/Home.svelte', '</section>', '<dialog open>Retained</dialog></section>', /R11.*Home\.svelte.*<dialog>/],
   ['a modal on every detail', 'src/views/Detail.svelte', "aria-modal={cctv ? 'true' : undefined}", 'aria-modal="true"', /R11.*Detail\.svelte.*aria-modal/],
-  ['a modal outside cameras', 'src/views/Detail.svelte', "const cctv = $derived(homeGroup === 'cameras')", 'const cctv = true', /R11.*Detail\.svelte.*aria-modal/],
+  ['a modal outside cameras', 'src/views/Detail.svelte', "const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)", 'const cctv = true', /R11.*Detail\.svelte.*aria-modal/],
   ['an external font', 'src/styles/app.css', '', '@font-face { font-family: Custom; src: url(https://example.test/font.woff2); }', /R11.*app\.css.*font-face/],
   ['a CSS photo asset', 'src/styles/app.css', '', '.group { background-image: url(/camera.jpg) }', /R11.*app\.css.*asset/],
   ['an external entry resource', 'index.html', '</head>', '<link rel="stylesheet" href="//example.test/style.css"></head>', /R11.*index\.html.*<link>/],

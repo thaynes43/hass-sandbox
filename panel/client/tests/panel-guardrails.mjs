@@ -301,7 +301,7 @@ function inspectHome(files, components, scripts, report) {
         const cameraDialog = file === DETAIL && owner?.type === 'RegularElement' &&
           classes(owner).includes('detail') && attr(owner, 'role')[0]?.data === 'dialog' &&
           compact(component.source.slice(node.start, node.end)) === "aria-modal={cctv?'true':undefined}" &&
-          compact(variable(component.scripts[0], 'cctv')?.getText() ?? '') === "$derived(homeGroup==='cameras')"
+          compact(variable(component.scripts[0], 'cctv')?.getText() ?? '') === "$derived(homeGroup==='cameras'&&cameras.length>0)"
         if (!cameraDialog) complain(file, `unsupported ${node.name} attribute`)
       }
       if (node.type === 'StyleDirective' || node.type === 'SvelteHead') {

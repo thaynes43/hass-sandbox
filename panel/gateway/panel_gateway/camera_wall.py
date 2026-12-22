@@ -84,11 +84,13 @@ class CameraWall:
             if not any(tile.frames for tile in tiles):
                 return
             encoder = WallEncoder()
-            tick = loop.time()
+            tick = last_signal = loop.time()
             while True:
                 now = loop.time()
                 samples = [tile.sample(now) for tile in tiles]
-                if not any(samples):
+                if any(samples):
+                    last_signal = now
+                elif now - last_signal > 5 or all(task.done() for task in tasks):
                     return
                 data = await loop.run_in_executor(_ENCODE, encoder.encode, samples)
                 if data:

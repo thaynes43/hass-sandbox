@@ -31,9 +31,10 @@
     if (!document.hidden && videoEnabled) feed.setPlaying(next === 'playing')
   }
 
-  function touch() {
+  function touch(event?: globalThis.Event) {
     clearTimeout(idle)
     idle = setTimeout(() => detail.set(null), 120_000)
+    if (event?.isTrusted && !document.hidden && videoEnabled && phase === 'playing') feed.activity()
   }
 
   function onkeydown(event: globalThis.KeyboardEvent) {

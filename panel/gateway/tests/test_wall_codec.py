@@ -11,7 +11,7 @@ from panel_gateway.camera_video import _check_init, _check_media
 from panel_gateway.wall_codec import FPS, TILE_HEIGHT, TILE_WIDTH, WallEncoder, decode
 
 
-def _clip(width: int, height: int, count: int) -> tuple[bytes, bytes]:
+def _clip(width: int, height: int, count: int, step: int = 1) -> tuple[bytes, bytes]:
     """10 fps, a keyframe per second, grayscale with bright top and bottom bars."""
     sink = BytesIO()
     with av.open(
@@ -32,7 +32,7 @@ def _clip(width: int, height: int, count: int) -> tuple[bytes, bytes]:
             y.update(bar + middle + bar)
             u.update(bytes([128]) * u.buffer_size)
             v.update(bytes([128]) * v.buffer_size)
-            frame.pts = index
+            frame.pts = index * step
             out.mux(stream.encode(frame))
         out.mux(stream.encode())
     data = sink.getvalue()
@@ -136,3 +136,10 @@ def test_wall_round_trip_preserves_order_timing_and_offline_mark() -> None:
                     mark = image.crop((center[0] - 16, center[1] - 16, center[0] + 16, center[1] + 16))
                     assert max(mark.tobytes()) > 80
         assert times == pytest.approx([tick / FPS for tick in range(FPS * 2)])
+
+
+def test_sparse_frames_retain_their_timestamps() -> None:
+    frames = decode(*_clip(96, 54, 3, step=4))
+    assert len(frames) == 5
+    assert frames[0] is frames[1] and frames[2] is frames[3]
+    assert frames[0] != frames[2] != frames[4]

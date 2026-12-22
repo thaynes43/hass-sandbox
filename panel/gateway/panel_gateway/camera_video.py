@@ -45,7 +45,7 @@ _MAX_LENGTH_DIGITS = 12
 _READ_CHUNK_BYTES = 64 * 1024
 _MAX_TARGET_SECONDS = 60
 # A playlist is reloaded no sooner than the newest segment's own duration (half the
-# target duration when nothing was new), and never outside these bounds.
+# target duration capped at one second when nothing was new), and never outside these bounds.
 _MIN_POLL_SECONDS = 0.5
 _MAX_POLL_SECONDS = 10.0
 
@@ -354,7 +354,7 @@ class CameraVideoReader:
         token: str,
         *,
         timeout: float = 10.0,
-        start_timeout: float = 20.0,
+        start_timeout: float = 30.0,
         stall_timeout: float = 20.0,
         max_seconds: float = 900.0,
         max_segment_bytes: int = MAX_SEGMENT_BYTES,
@@ -451,7 +451,9 @@ class CameraVideoReader:
         while True:
             if playlist.discontinuity_sequence != discontinuity_sequence or playlist.segments[-1].sequence < following - 1:
                 raise _Failure
-            pause = playlist.target / 2
+            # A keyframe can arrive slightly after the advertised duration.
+            # If nothing has landed yet, keep the extra delay below tile expiry.
+            pause = min(playlist.target / 2, 1.0)
             for segment in playlist.segments:
                 if segment.sequence < following:
                     continue
