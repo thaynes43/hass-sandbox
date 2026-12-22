@@ -114,6 +114,7 @@ const ATTRIBUTE_LABELS: Readonly<Record<string, string>> = {
   humidity: 'Humidity',
   brightness: 'Brightness',
   percentage: 'Speed',
+  percentage_step: 'Speed step',
   current_position: 'Position',
   media_title: 'Title',
   media_artist: 'Artist',

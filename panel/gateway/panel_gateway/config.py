@@ -8,9 +8,13 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address, IPv4Network
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from panel_gateway.policy import Policy
+
+if TYPE_CHECKING:
+    from panel_gateway.lan_controls import LanControls
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
@@ -80,6 +84,7 @@ class GatewayConfig:
     limits: Limits = field(default_factory=Limits)
     # Only for a private gateway whose sole ingress overwrites forwarding headers.
     lan_displays: Mapping[str, DisplayIdentity] = field(default_factory=dict)
+    lan_controls: LanControls | None = None
 
     def via_ingress(self, forwarded: list[str]) -> DisplayIdentity | None:
         if len(forwarded) != 1:
@@ -94,8 +99,13 @@ class GatewayConfig:
             raise ConfigError("ha_url must not carry credentials or parameters")
         if not self.allowed_origins or not all(_ORIGIN.match(o) for o in self.allowed_origins):
             raise ConfigError("allowed_origins must list exact origins")
+        if self.lan_controls is not None:
+            from panel_gateway.lan_controls import LanControls
+
+            if type(self.lan_controls) is not LanControls or not self.lan_controls.matches(self.policy, self.lan_displays):
+                raise ConfigError("LAN controls require the compiled policy and address map")
         if self.lan_displays:
-            if self.displays or self.policy.actions:
+            if self.displays or (self.policy.actions and self.lan_controls is None):
                 raise ConfigError("LAN admission requires an exclusively read-only address map")
             private = tuple(IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
             for address in self.lan_displays:

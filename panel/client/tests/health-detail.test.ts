@@ -195,7 +195,7 @@ test('the view holds the Home guardrails once wired, with no timer, listener, li
   const { inspectPanel } = (await import(guardrails)) as {
     inspectPanel: (files: Map<string, string>) => { violations: string[]; coverage: { homeTemplatesInspected: number } }
   }
-  const unwired = new Map(sources).set(DETAIL, (sources.get(DETAIL) ?? '').replace("import HealthDetail from './HealthDetail.svelte'", ''))
+  const unwired = new Map(sources).set(DETAIL, (sources.get(DETAIL) ?? '').replace("void import('./HealthDetail.svelte')", 'void Promise.resolve()'))
   const { violations, coverage } = inspectPanel(sources)
   assert.deepEqual(violations, [])
   // The wired view is one more template the guardrails walked.

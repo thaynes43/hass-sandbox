@@ -3,6 +3,7 @@
   import type { DeviceControls } from '../core/device-controls.ts'
   import { detail, now } from '../shell/runtime.ts'
   import { deviceIcon } from './device-icons.ts'
+  import { devicePress } from './device-press.ts'
 
   let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
   const reading = $derived(describe(entry, $now))
@@ -27,18 +28,7 @@
   const status = $derived((reading.glance || reading.value) +
     (level !== null ? ` · ${level}%` : reading.detail && ['light', 'fan', 'cover'].includes(entry.kind) ? ` · ${reading.detail}` : ''))
   const open = () => detail.set({ title: entry.label, key: entry.key })
-  let pressed: (() => void) | undefined
-  let captured = false
-  let gesture: { x: number; y: number } | undefined
-  const capture = () => { captured = true; pressed = power?.invoke }
-  const cancel = () => { captured = true; pressed = undefined; gesture = undefined }
-  const invoke = () => {
-    const action = captured ? pressed : power?.invoke
-    captured = false
-    pressed = undefined
-    gesture = undefined
-    action?.()
-  }
+  const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
 
 {#snippet symbol()}
@@ -67,12 +57,8 @@
       aria-label="{entry.state === 'on' ? 'Turn off' : 'Turn on'} {entry.label}"
       aria-pressed={entry.state === 'on'} aria-busy={power.pending}
       disabled={!power.enabled || power.pending}
-      onpointerdown={event => { if (event.button === 0) { capture(); gesture = { x: event.clientX, y: event.clientY } } }}
-      onpointermove={event => { if (gesture && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel() }}
-      onpointercancel={cancel}
-      onkeydown={event => { if (event.key === 'Enter' || event.key === ' ') { if (event.repeat) event.preventDefault(); else capture() } }}
-      onfocus={() => { if (!gesture) { captured = false; pressed = undefined } }}
-      onblur={cancel} onclick={invoke}>
+      onpointerdown={event => press(event, power?.invoke)} onpointermove={move} onpointercancel={cancel}
+      onkeydown={event => keyPress(event, power?.invoke)} onblur={cancel} onclick={event => invoke(event, power?.invoke)}>
       {@render symbol()}
     </button>
     <button type="button" class="tile-detail" data-testid="entry-{entry.key}" data-tone={reading.tone} onclick={open}>

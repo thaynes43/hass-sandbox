@@ -42,6 +42,11 @@
 !panel/gateway/panel_gateway/protocol.py
 !panel/gateway/panel_gateway/room_exterior.py
 !panel/gateway/panel_gateway/room_facts.py
+!panel/gateway/panel_gateway/room_levels.py
+!panel/gateway/panel_gateway/room_power.py
+!panel/gateway/panel_gateway/device_controls.py
+!panel/gateway/panel_gateway/access_commands.py
+!panel/gateway/panel_gateway/lan_controls.py
 !panel/gateway/panel_gateway/room_main.py
 !panel/gateway/panel_gateway/room_upstairs.py
 !panel/gateway/panel_gateway/schedule_glance.py

@@ -296,7 +296,7 @@ function walk(node: unknown, visit: (node: Node) => void): void {
 const source = readFileSync(join(client, VIEW), 'utf8')
 const ast = parse(source, { filename: VIEW, modern: true })
 
-test('the view is read only: plain text elements, the agreed test ids and no action, camera, timer or network', () => {
+test('comfort readings stay independent of optional device controls, timers and network', () => {
   const elements = new Set<string>()
   const attributes = new Set<string>()
   const forbidden = new Set([
@@ -304,7 +304,7 @@ test('the view is read only: plain text elements, the agreed test ids and no act
     'StyleDirective', 'SpreadAttribute',
   ])
   for (const [file, text, fragment, expectedComponents] of [
-    [VIEW, source, ast.fragment, ['FactCard', 'Facts']],
+    [VIEW, source, ast.fragment, ['DeviceActions', 'FactCard', 'Facts']],
     ['FactCard.svelte', factCard, parse(factCard, { filename: 'FactCard.svelte', modern: true }).fragment, ['Facts']],
     ['Facts.svelte', facts, parse(facts, { filename: 'Facts.svelte', modern: true }).fragment, []],
   ] as const) {
@@ -327,6 +327,7 @@ test('the view is read only: plain text elements, the agreed test ids and no act
   assert.deepEqual([...elements].sort(), ['article', 'dd', 'div', 'dl', 'dt', 'h2', 'p', 'span'])
   assert.deepEqual([...attributes].sort(), ['class', 'data-testid', 'data-tone'])
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
+  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions entry={zone.entry} />{/if}"))
   assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 1)
   assertFactCard(source, /\{#each comfort\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} \/>/)
   assert.match(source, /import Facts from '\.\/Facts\.svelte'/)
@@ -360,6 +361,6 @@ test('mounted from the production detail, the view holds the Home and idle guard
   assert.deepEqual(violations, [])
   const detail = files.get(DETAIL) ?? ''
   assert.ok(detail.includes('<ClimateDetail {entries} now={$now} />'))
-  const without = detail.replace("import ClimateDetail from './ClimateDetail.svelte'", '')
+  const without = detail.replace("void import('./ClimateDetail.svelte')", 'void Promise.resolve()')
   assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
 })

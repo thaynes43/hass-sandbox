@@ -3,8 +3,9 @@
   import { type Entry } from '../core/view-model.ts'
   import FactCard from './FactCard.svelte'
   import Facts from './Facts.svelte'
+  import DeviceActions from './DeviceActions.svelte'
 
-  // Read only: the entries of one detail and the shared clock. Nothing here acts on a device.
+  // Readings remain independent of the optional device controls.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   const comfort = $derived(comfortView(entries, now))
@@ -25,6 +26,7 @@
                 </p>
               {/each}
             </div>
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions entry={zone.entry} />{/if}
           {:else}
             <p class="big">{zone.mode}</p>
           {/if}

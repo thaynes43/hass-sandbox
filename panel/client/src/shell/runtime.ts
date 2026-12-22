@@ -2,7 +2,7 @@
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
-import { ReadOnlyPanelSession, type ReadOnlySessionState } from '../core/session.ts'
+import { ConnectedPanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
@@ -64,7 +64,9 @@ export const lastReport = writable<Metrics>({})
 
 export const telemetry = new TelemetryCollector()
 
-export const session = new ReadOnlyPanelSession({
+// A server grant cannot add a command sender to the read-only build.
+const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? ConnectedPanelSession : ReadOnlyPanelSession
+export const session = new Session({
   connect: createWsConnect(),
   initialViewId: route.get().viewId ?? undefined,
   onReconnect: (ms) => telemetry.recordReconnect(ms),
@@ -75,7 +77,7 @@ export const view = writable<ViewData>(EMPTY_VIEW)
 /** The real Home readings behind a room, held only within a healthy admitted connection. */
 export const homeView = writable<ViewData>(EMPTY_VIEW)
 let retainedHome = EMPTY_VIEW
-let latestSession: ReadOnlySessionState
+let latestSession: ReadOnlySessionState | SessionState
 function updateHomeView(): void {
   if (!latestSession) return
   const state = latestSession
@@ -147,7 +149,7 @@ export const version = new VersionWatcher({
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
-  isBusy: () => false,
+  isBusy: () => 'pendingActions' in latestSession && latestSession.pendingActions.length > 0,
 })
 
 export function noteFault(): void {

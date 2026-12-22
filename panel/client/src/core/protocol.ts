@@ -65,7 +65,7 @@ export interface SnapshotMessage {
   available: boolean
   model: Model
   schemaVersion: 1
-  /** Optional, explicit pilot capabilities. Invalid lists are discarded in full. */
+  /** Optional, view-scoped capabilities. Invalid lists are discarded in full. */
   readonly grants?: readonly string[]
 }
 export interface DiffMessage {
@@ -84,17 +84,14 @@ export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | Hear
 
 const MAX_ID_LENGTH = 128
 const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error']
-const PILOT_ACTION = /^(item_[0-9a-f]{24})\.(level|set)$/
+const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|shade_open|shade_close|shade_stop|activate|temperature|play|pause|volume|lock|unlock|open_door|close_door)$/
 
 function snapshotGrants(value: unknown): readonly string[] | undefined {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 2) return
-  let target: string | undefined
+  // The gateway accepts up to 128 items per view, with at most three intents each.
+  if (!Array.isArray(value) || !value.length || value.length > 384) return
   const grants: string[] = []
   for (const id of value) {
-    if (typeof id !== 'string') return
-    const match = PILOT_ACTION.exec(id)
-    if (!match || match[0] !== id || (target !== undefined && target !== match[1]) || grants.includes(id)) return
-    target = match[1]
+    if (typeof id !== 'string' || !DEVICE_ACTION.test(id) || grants.includes(id)) return
     grants.push(id)
   }
   return Object.freeze(grants)

@@ -4,6 +4,7 @@ import { bindRoom } from '../src/core/device-controls.ts'
 import type { Model } from '../src/core/protocol.ts'
 import { PanelSession, type FeedbackReason, type SessionState } from '../src/core/session.ts'
 import { attributeRows, describe, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { devicePress } from '../src/views/device-press.ts'
 import { MockNet, read } from './helpers.ts'
 
 const room = 'rooms/kitchen-dining'
@@ -313,4 +314,111 @@ test('a dim light reports the same positive percentage on every surface and cont
     assert.equal(describe(entry, Date.now()).detail, `${expected}%`)
     assert.deepEqual(attributeRows(entry, Date.now()), [['Brightness', `${expected}%`]])
   }
+})
+
+function device(kind: string, group: string, state: string | null, attributes: Model, ops: string[], viewId = room) {
+  const model = { [lightKey]: { label: 'Device', group, kind, state, attributes } }
+  const entry = get(readView(viewId, model).entries)
+  const calls: { id: string; args: Model }[] = []
+  const binding = bindRoom(viewId, (id, args) => { calls.push({ id, args }); return 'sent' }, true)
+  const actions = ops.map(op => lightKey + '.' + op)
+  const controls = binding.update(live(model, { viewId, requestedViewId: viewId }), [entry], actions)
+  return { binding, controls, calls, entry, buttons: controls.adjustments(entry) }
+}
+
+test('LAN fan levels use the reported step and require an exact observed speed', () => {
+  for (const percentage_step of [16.6667, 100 / 6]) {
+    const { controls, entry, calls } = device('fan', 'fans', 'on', { percentage: 50, percentage_step }, ['level'])
+    const level = controls.level(entry)
+    assert.ok(level)
+    assert.deepEqual(level.steps, [16, 33, 50, 66, 83, 100])
+    for (const value of [0, 17, 50, 55, 67, 99, 66]) level.invoke(value)
+    assert.deepEqual(calls, [{ id: entry.key + '.level', args: { percent: 66 } }])
+  }
+  for (const [percentage, percentage_step] of [[50, undefined], [50, 0], [50, 19], [50, '16.6667'], [51, 100 / 6]]) {
+    const { controls, entry } = device('fan', 'fans', 'on', { percentage, percentage_step }, ['level', 'set'])
+    assert.equal(controls.level(entry), undefined)
+    assert.equal(controls.power(entry)?.enabled, true)
+  }
+})
+
+test('thermostat steps are half-degrees, only on a supported live single target', () => {
+  const { buttons, calls } = device('climate', 'climate', 'heat', { temperature: 60 }, ['temperature'], 'home')
+  assert.deepEqual(buttons.map(button => button.enabled), [false, true])
+  for (const button of buttons) button.invoke()
+  assert.deepEqual(calls, [{ id: lightKey + '.temperature', args: { step: 1 } }])
+  for (const [mode, temperature] of [['off', 70], ['heat_cool', 72], ['heat', '70'], ['cool', 69.2], ['heat', 81]] as const) {
+    assert.deepEqual(device('climate', 'climate', mode, { temperature }, ['temperature']).buttons, [])
+  }
+  assert.deepEqual(device('climate', 'climate', 'cool', { temperature: 70 }, []).buttons, [])
+})
+
+test('media actions stay independent and use bounded, reported volume', () => {
+  const player = device('media_player', 'music', 'playing', { volume_level: 0.98 }, ['play', 'pause', 'volume'], 'home')
+  assert.deepEqual(player.buttons.map(item => item.enabled), [false, true, true, true])
+  for (const button of player.buttons) button.invoke()
+  assert.deepEqual(player.calls.map(row => row.args), [{}, { percent: 93 }, { percent: 100 }])
+  const paused = device('media_player', 'media', 'paused', { volume_level: 0.25 }, ['play'])
+  assert.deepEqual(paused.buttons.map(item => item.label), ['Play'])
+  assert.equal(paused.buttons[0].enabled, true)
+  const unknown = device('media_player', 'media', 'unknown', { volume_level: 0.5 }, ['volume', 'play'])
+  assert.equal(unknown.buttons.length, 1)
+  assert.equal(unknown.buttons[0].enabled, false)
+})
+
+test('shades, scenes and switches each require their own grant and reading', () => {
+  const ops = ['shade_open', 'shade_close', 'shade_stop']
+  const moving = device('cover', 'covers', 'opening', {}, ops)
+  assert.deepEqual(moving.buttons.map(item => item.enabled), [false, true, true])
+  for (const button of moving.buttons) button.invoke()
+  assert.deepEqual(moving.calls.map(item => item.id), [lightKey + '.shade_stop', lightKey + '.shade_close'])
+  for (const device_class of ['garage', 'gate', 'door']) {
+    assert.deepEqual(device('cover', 'covers', 'open', { device_class }, ops).buttons, [])
+  }
+  const scene = device('scene', 'scenes', 'unknown', {}, ['activate'])
+  scene.buttons[0].invoke()
+  assert.deepEqual(scene.calls, [{ id: lightKey + '.activate', args: {} }])
+  assert.equal(device('scene', 'scenes', null, {}, ['activate']).buttons[0].enabled, false)
+  const relay = device('switch', 'switches', 'off', {}, ['set', 'level'])
+  relay.controls.power(relay.entry)?.invoke()
+  assert.deepEqual(relay.calls, [{ id: lightKey + '.set', args: { on: true } }])
+  assert.equal(relay.controls.level(relay.entry), undefined)
+})
+
+test('entry actions match the view and door class, and a cleared confirmation can never fire', () => {
+  const invalid = device('lock', 'doors', 'locked', {}, ['unlock'])
+  assert.equal(invalid.controls.action(invalid.entry, 'unlock'), undefined)
+  const lock = device('lock', 'doors', 'locked', {}, ['unlock'], 'rooms/entrance')
+  const armed = lock.controls.action(lock.entry, 'unlock')
+  assert.ok(armed?.enabled)
+  lock.binding.clear()
+  armed.invoke()
+  assert.deepEqual(lock.calls, [])
+  const door = device('cover', 'garage', 'closed', { device_class: 'garage' }, ['open_door', 'close_door'], 'home')
+  assert.equal(door.controls.action(door.entry, 'close_door')?.enabled, false)
+  door.controls.action(door.entry, 'open_door')?.invoke()
+  assert.deepEqual(door.calls, [{ id: lightKey + '.open_door', args: {} }])
+  const gate = device('cover', 'garage', 'closed', { device_class: 'gate' }, ['open_door'], 'home')
+  assert.equal(gate.controls.action(gate.entry, 'open_door')?.enabled, false)
+})
+
+test('a native button click uses its original handle once and a moved, cancelled or synthetic press sends nothing', () => {
+  const { press, move, cancel, invoke } = devicePress()
+  const target = new EventTarget()
+  const pointer = {
+    isTrusted: true, currentTarget: target, isPrimary: true, pointerId: 1, button: 0, clientX: 0, clientY: 0, detail: 1,
+  } as PointerEvent
+  const hits: string[] = []
+  const current = () => hits.push('new')
+  press(pointer, () => hits.push('original'))
+  invoke(pointer, current)
+  invoke(pointer, current)
+  press(pointer, current)
+  move({ ...pointer, clientY: 12 })
+  invoke(pointer, current)
+  press(pointer, current)
+  cancel(pointer)
+  invoke(pointer, current)
+  invoke({ ...pointer, isTrusted: false, detail: 0 }, current)
+  assert.deepEqual(hits, ['original'])
 })

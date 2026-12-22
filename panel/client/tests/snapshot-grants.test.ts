@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { parseServerMessage } from '../src/core/protocol.ts'
-import { PanelSession, ReadOnlyPanelSession } from '../src/core/session.ts'
+import { ConnectedPanelSession, ReadOnlyPanelSession } from '../src/core/session.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 const ROOM = 'rooms/kitchen-dining'
@@ -20,7 +20,7 @@ function frame(epoch = 1, extra: Record<string, unknown> = {}): Record<string, u
 function boot() {
   const net = new MockNet()
   let id = 0
-  const session = new PanelSession({
+  const session = new ConnectedPanelSession({
     connect: net.connect, initialViewId: ROOM, newRequestId: () => `r${++id}`, random: () => 1,
   })
   session.start()
@@ -28,8 +28,10 @@ function boot() {
   return { session, net, state: () => read(session.state) }
 }
 
-test('snapshot parser preserves only bounded distinct same-target pilot action lists', () => {
-  for (const grants of [[GRANTS[0]], [GRANTS[1]], GRANTS, [...GRANTS].reverse()]) {
+test('snapshot parser preserves only bounded distinct device action lists', () => {
+  const maximum = Array.from({ length: 128 }, (_, i) => ['play', 'pause', 'volume']
+    .map(op => 'item_' + i.toString(16).padStart(24, '0') + '.' + op)).flat()
+  for (const grants of [[GRANTS[0]], [GRANTS[1]], GRANTS, [...GRANTS].reverse(), [...GRANTS, OTHER + '.level'], maximum]) {
     const parsed = parseServerMessage(JSON.stringify(frame(1, { grants })))
     assert.ok(parsed?.type === 'snapshot')
     assert.deepEqual(parsed.grants, grants)
@@ -37,7 +39,7 @@ test('snapshot parser preserves only bounded distinct same-target pilot action l
   }
   const invalid = [
     undefined, null, [], {}, 'all', [1], [GRANTS[0], GRANTS[0]],
-    [...GRANTS, GRANTS[0]], [GRANTS[0], `${OTHER}.level`],
+    [...GRANTS, GRANTS[0]], [...maximum, GRANTS[0]],
     [`${KEY}.toggle`], [`${KEY.toUpperCase()}.set`], [`${KEY}.set\n`],
     ['light.test.set'], ['item_abc.set'],
   ]
@@ -49,7 +51,7 @@ test('snapshot parser preserves only bounded distinct same-target pilot action l
   }
 })
 
-test('only the command session retains immutable accepted pilot grants', () => {
+test('only the connected control session retains immutable accepted grants', () => {
   const { net, state } = boot()
   assert.equal(state().grants, undefined)
   net.last.push(frame())
@@ -68,6 +70,7 @@ test('only the command session retains immutable accepted pilot grants', () => {
   readNet.last.push(frame())
   assert.equal('grants' in read(reader.state), false)
   assert.equal('command' in reader, false)
+  assert.equal('sendGranted' in reader, false)
   assert.deepEqual(read(reader.state).model, { [KEY]: LIGHT })
 })
 
@@ -85,7 +88,7 @@ test('accepted snapshots with omitted or malformed grants revoke authority while
   }
 })
 
-test('a grant must name a model light in the lights group', () => {
+test('a grant must match a model device and its exact action group', () => {
   const { net, state } = boot()
   const models = [
     {}, { [OTHER]: LIGHT }, { [KEY]: null }, { [KEY]: [] },
@@ -100,10 +103,10 @@ test('a grant must name a model light in the lights group', () => {
   assert.deepEqual(state().grants, GRANTS)
 })
 
-test('grants never apply to another room or Home even with a matching model key', () => {
+test('light grants never apply to Home or an unknown room, even with a matching model key', () => {
   const { net, session, state } = boot()
   net.last.push(frame())
-  for (const [index, viewId] of ['home', 'rooms/living-room'].entries()) {
+  for (const [index, viewId] of ['home', 'rooms/unknown'].entries()) {
     session.setView(viewId)
     assert.equal(state().grants, undefined)
     net.last.push(frame(index + 2, { requestId: `r${index + 3}`, viewId }))
@@ -183,4 +186,82 @@ test('disconnect, refusal, stop and liveness expiry clear grants synchronously',
     assert.equal(context.state().stale, true)
     context.session.stop()
   }
+})
+
+test('connected dispatch checks exact grants and argument bounds and reserves only the selected device', () => {
+  const { net, session, state } = boot()
+  const fan = { ...LIGHT, group: 'fans', kind: 'fan', attributes: { percentage: 50, percentage_step: 100 / 6 } }
+  const grants = [...GRANTS, OTHER + '.level']
+  net.last.push(frame(1, { model: { [KEY]: LIGHT, [OTHER]: fan }, grants }))
+  assert.deepEqual(state().grants, grants)
+  assert.equal('command' in session, false)
+  assert.equal(session.sendGranted(OTHER + '.set', { on: true }), null)
+  for (const args of [{}, { on: 1 }, { on: true, extra: 'x' }, { percent: 2 }]) {
+    assert.equal(session.sendGranted(GRANTS[0], args), null)
+  }
+  for (const percent of [0, -1, 101, 25.5, '50', Infinity, NaN]) {
+    assert.equal(session.sendGranted(GRANTS[1], { percent }), null)
+  }
+  assert.equal(session.sendGranted(GRANTS[0], { on: false }), 'r3')
+  assert.equal(session.sendGranted(GRANTS[1], { percent: 75 }), null)
+  assert.equal(session.sendGranted(OTHER + '.level', { percent: 83 }), 'r4')
+  assert.deepEqual(state().pendingActions, [KEY + '.set', OTHER + '.level'])
+  // Navigation clears both reservations and their deadlines. No later reply can
+  // change the next view's feedback even if the same opaque key is present.
+  session.setView('rooms/living-room')
+  assert.deepEqual(state().pendingActions, [])
+  assert.equal(session.sendGranted(GRANTS[0], { on: false }), null)
+  net.last.push(frame(2, { viewId: 'rooms/living-room', requestId: 'r5' }))
+  net.last.push({ type: 'result', requestId: 'r3', status: 'error' })
+  mock.timers.tick(3100)
+  assert.deepEqual(state().grants, GRANTS)
+  assert.equal(state().feedback, null)
+  assert.equal(net.last.sent.filter(row => row.type === 'command').length, 2)
+})
+
+test('a changed target type revokes even a shared power suffix until a fresh snapshot', () => {
+  const { net, session, state } = boot()
+  net.last.push(frame(1, { grants: [GRANTS[0]] }))
+  net.last.push({ type: 'diff', epoch: 1, seq: 1, removed: [], changes: {
+    [KEY]: { ...LIGHT, kind: 'switch', group: 'switches' },
+  } })
+  assert.equal(state().grants, undefined)
+  assert.equal(session.sendGranted(GRANTS[0], { on: true }), null)
+})
+
+test('Home only accepts matching climate, media and entry actions', () => {
+  const { net, session, state } = boot()
+  session.setView('home')
+  let epoch = 0
+  for (const [kind, group, ops] of [
+    ['climate', 'climate', ['temperature']],
+    ['media_player', 'music', ['play', 'pause', 'volume']],
+    ['lock', 'locks', ['lock', 'unlock']],
+    ['cover', 'garage', ['open_door', 'close_door']],
+  ] as const) {
+    const grants = ops.map(op => KEY + '.' + op)
+    const home = { viewId: 'home', requestId: 'r3', model: { [KEY]: { ...LIGHT, kind, group } } }
+    net.last.push(frame(++epoch, { ...home, grants }))
+    assert.deepEqual(state().grants, grants)
+    assert.equal(session.sendGranted(grants[0], { step: 41 }), null)
+    net.last.push(frame(++epoch, { ...home, grants: [...grants, KEY + '.shade_open'] }))
+    assert.equal(state().grants, undefined)
+  }
+})
+
+test('only post-dispatch confirmation reports scene activation and the message expires', () => {
+  const { net, session, state } = boot()
+  const id = KEY + '.activate'
+  const scene = { ...LIGHT, state: null, unknown: true, kind: 'scene', group: 'scenes' }
+  net.last.push(frame(1, { model: { [KEY]: scene }, grants: [id] }))
+  assert.equal(session.sendGranted(id, { on: true }), null)
+  const requestId = session.sendGranted(id, {})
+  assert.ok(requestId)
+  net.last.push({ type: 'result', requestId, status: 'accepted' })
+  assert.equal(state().activated, undefined)
+  net.last.push({ type: 'result', requestId, status: 'confirmed' })
+  assert.equal(state().activated, id)
+  assert.deepEqual(state().model, { [KEY]: scene })
+  mock.timers.tick(5000)
+  assert.equal(state().activated, undefined)
 })

@@ -207,7 +207,8 @@ export function checkBundle(directory) {
 
 async function main() {
   const { checkLeakage } = await import('./check-leakage.mjs')
-  const { source, bundle, error } = checkLeakage(process.cwd())
+  const output = process.argv[2] === '--controls' ? 'dist-controls' : 'dist'
+  const { source, bundle, error } = checkLeakage(process.cwd(), output)
   if (error) {
     console.error(`Leakage check — ${error}`)
     return 1
@@ -223,7 +224,7 @@ async function main() {
   }
 
   try {
-    const { js, css, total, onDemand } = checkBundle('dist')
+    const { js, css, total, onDemand } = checkBundle(output)
     console.log(`Bundle gzip bytes — initial JS ${js}, initial CSS ${css}, build total ${total}`)
     for (const [target, sizes] of onDemand) {
       console.log(`On-demand gzip bytes — ${target}, JS ${sizes.js}, CSS ${sizes.css}, total ${sizes.total}`)

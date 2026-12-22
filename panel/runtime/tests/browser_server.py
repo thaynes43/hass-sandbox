@@ -60,6 +60,9 @@ def board_frame(updated: bool = False) -> str:
 
 async def main() -> None:
     lan = os.environ.get("PANEL_ADMISSION") == "lan"
+    controls_fixture = os.environ.get("PANEL_TEST_CONTROLS") == "1"
+    # A caller's private opt-in must never bleed into the read-only fixtures.
+    os.environ.pop("PANEL_CONTROLS_FILE", None)
     video_fixture = os.environ.get("PANEL_CAMERA_VIDEO") == "1"
     forwarded = LAN_DISPLAY
     session = secrets.token_urlsafe(32)
@@ -198,6 +201,17 @@ async def main() -> None:
         records["sensor.test_countdown"]["a"]["active_countdown"].update(image_url=trip, image_version=1)
         images[notice] = images[trip + "?v=1"] = ("PNG", (480, 300))
 
+    controls = None
+    if controls_fixture:
+        assert lan and not (art or video_fixture)
+        from panel.runtime.tests.controls_fixture import (
+            AGENTS,
+            SPECTATOR,
+            ControlsFixture,
+        )
+
+        controls = ControlsFixture(views, records)
+
     async def upstream_http(connection, request):
         if request.path == "/api/websocket":
             return None
@@ -264,6 +278,10 @@ async def main() -> None:
                 if kind == "ping":
                     await send({"type": "pong", "id": mid})
                     continue
+                if controls is not None and kind == "call_service":
+                    commands.append(kind)
+                    await controls.acknowledge(ws, msg)
+                    continue
                 if week and kind == "weather/subscribe_forecast":
                     assert msg["entity_id"] == weather and msg["forecast_type"] == "daily"
                     assert not daily
@@ -279,6 +297,8 @@ async def main() -> None:
                             v for v, items in views.items()
                             if sorted(x["entity"] for x in items) == sorted(ids)
                         ]
+                        if controls is not None:
+                            matching = controls.match_scope(ids, views)
                     result = {"type": "result", "id": mid, "success": len(matching) == 1}
                     await send(result)
                     frames.append({"type": kind, "entity_ids": ids, "accepted": result["success"]})
@@ -344,7 +364,12 @@ async def main() -> None:
         origin = f"https://127.0.0.1:{sock.getsockname()[1]}"
         (root / "views.json").write_text(json.dumps({"version": 1, "views": views}))
         identity = LAN_DISPLAY.decode() if lan else hashlib.sha256(session.encode()).hexdigest()
-        (root / "displays.json").write_text(json.dumps({identity: "test-display"}))
+        displays = {identity: "test-display"}
+        if controls is not None:
+            displays[SPECTATOR] = "spectator-display"
+            (root / "controls.json").write_text(json.dumps(controls.config))
+            os.environ["PANEL_CONTROLS_FILE"] = str(root / "controls.json")
+        (root / "displays.json").write_text(json.dumps(displays))
         async with serve(home_assistant, "127.0.0.1", 0, process_request=upstream_http) as ha:
             os.environ.update(
                 PANEL_BINDINGS_FILE=str(root / "views.json"),
@@ -352,7 +377,9 @@ async def main() -> None:
                 PANEL_HA_TOKEN=upstream,
                 PANEL_HA_URL=f"ws://127.0.0.1:{ha.sockets[0].getsockname()[1]}/api/websocket",
                 PANEL_ORIGIN=origin,
-                PANEL_DIST_DIR=str(Path("panel/client/dist").resolve()),
+                PANEL_DIST_DIR=str(Path(os.environ.get(
+                    "PANEL_TEST_DIST_DIR", "panel/client/dist-controls" if controls is not None else "panel/client/dist",
+                )).resolve()),
             )
             # Run the negative controls before the gateway connects, using the
             # same authenticated loopback endpoint and subscription handler.
@@ -398,12 +425,17 @@ async def main() -> None:
                     camera_gets[key] = camera_gets.get(key, 0) + 1
                 # Model the trusted proxy at the loopback fixture's ASGI boundary.
                 if scope["type"] in ("http", "websocket"):
+                    address = forwarded
+                    if controls is not None:
+                        # Two synthetic browser contexts stand in for the ingress's
+                        # two LAN peers. This selector never reaches the real app.
+                        address = AGENTS.get(dict(scope["headers"]).get(b"user-agent"), forwarded)
                     headers = [
                         (name, value)
                         for name, value in scope["headers"]
                         if name != b"x-forwarded-for"
                     ]
-                    scope = {**scope, "headers": [*headers, (b"x-forwarded-for", forwarded)]}
+                    scope = {**scope, "headers": [*headers, (b"x-forwarded-for", address)]}
                 await app(scope, receive, send)
 
             config = uvicorn.Config(
@@ -431,6 +463,7 @@ async def main() -> None:
                             "activation": session if not lan else None,
                             "groups": home_groups,
                             "slugs": [s.split("/")[1] for s in VIEW_IDS[1:]],
+                            **({"controls": controls.description} if controls is not None else {}),
                         }
                     ),
                     flush=True,
@@ -438,6 +471,9 @@ async def main() -> None:
                 while (line := await asyncio.to_thread(input)) != "finish":
                     cmd, *args = line.split() or [""]
                     reply = {}
+                    if cmd == "controls":
+                        assert controls is not None
+                        reply.update(await controls.command(args, active))
                     if cmd == "camera":
                         assert camera_fixture and args[0] in ("stats", "pause", "resume")
                         if args[0] == "pause":

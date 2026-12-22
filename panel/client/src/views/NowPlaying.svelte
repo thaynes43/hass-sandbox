@@ -1,8 +1,9 @@
 <script lang="ts">
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
+  import DeviceActions from './DeviceActions.svelte'
 
-  // Read only: one media player's entry. Takes the place of the sheets in the detail area, under its header.
+  // One media player's board under the detail header.
   let { entry }: { entry: Entry } = $props()
 
   const playing = $derived(nowPlaying(entry))
@@ -22,6 +23,7 @@
   {#if playing.volume}
     <p class="volume"><span class="muted">Volume</span> {playing.volume}</p>
   {/if}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions {entry} />{/if}
 </article>
 
 <style>

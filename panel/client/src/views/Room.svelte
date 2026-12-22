@@ -93,7 +93,7 @@
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
-      <Detail>
+      <Detail {controls}>
         {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
       </Detail>
     {/if}

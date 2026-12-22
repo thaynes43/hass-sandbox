@@ -120,18 +120,22 @@ const source = readFileSync(join(client, VIEW), 'utf8')
 const core = readFileSync(join(client, CORE), 'utf8')
 const ast = parse(source, { filename: VIEW, modern: true })
 
-test('the view is read only: plain text elements, the agreed test ids and no control, picture, timer or network', () => {
+test('the board only delegates actions to the gated device component and has no picture, timer or network', () => {
   const elements = new Set<string>()
   const attributes = new Set<string>()
   const tags = new Set<string>()
+  const components: string[] = []
   walk(ast.fragment, (node) => {
-    if (node.type === 'RegularElement') elements.add(String(node.name))
+    if (node.type === 'Component') components.push(String(node.name))
+    else if (node.type === 'RegularElement') elements.add(String(node.name))
     else if (node.type === 'Attribute') attributes.add(String(node.name))
     else if (node.type) tags.add(node.type)
   })
   assert.deepEqual([...elements].sort(), ['article', 'div', 'h2', 'p', 'span'])
-  assert.deepEqual([...attributes].sort(), ['class', 'data-state', 'data-testid', 'data-tone'])
-  for (const type of ['Component', 'OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective', 'EachBlock']) {
+  assert.deepEqual([...attributes].sort(), ['class', 'data-state', 'data-testid', 'data-tone', 'entry'])
+  assert.deepEqual(components, ['DeviceActions'])
+  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions {entry} />{/if}"))
+  for (const type of ['OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective', 'EachBlock']) {
     assert.ok(!tags.has(type), type)
   }
   assert.match(source, /<article class="card board" data-testid="detail-\{entry\.key\}" data-tone=\{playing\.tone\}>\s*<h2 class="ell">\{entry\.label\}<\/h2>/)
@@ -139,7 +143,8 @@ test('the view is read only: plain text elements, the agreed test ids and no con
   assert.match(source, /<div class="now" data-testid="now-playing" data-state=\{playing\.status\}>/)
   assert.match(source, /let \{ entry \}: \{ entry: Entry \} = \$props\(\)/)
   const script = source.slice(0, source.indexOf('</script>'))
-  assert.deepEqual([...script.matchAll(/from '([^']+)'/g)].map((match) => match[1]), ['../core/now-playing.ts', '../core/view-model.ts'])
+  assert.deepEqual([...script.matchAll(/from '([^']+)'/g)].map((match) => match[1]),
+    ['../core/now-playing.ts', '../core/view-model.ts', './DeviceActions.svelte'])
   assert.deepEqual([...core.matchAll(/from '([^']+)'/g)].map((match) => match[1]), ['./view-model.ts'])
   for (const text of [source, core]) {
     assert.doesNotMatch(text, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|requestAnimationFrame|addEventListener|Date\.now|new Date/)
@@ -196,6 +201,6 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
   assert.match(detail, /<NowPlaying entry=\{entries\[0\]\} \/>/)
   const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
-  const without = detail.replace("import NowPlaying from './NowPlaying.svelte'", '')
+  const without = detail.replace("void import('./NowPlaying.svelte')", 'void Promise.resolve()')
   assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
 })

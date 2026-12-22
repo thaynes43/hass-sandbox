@@ -4,16 +4,22 @@
   import { type DeviceControls } from '../core/device-controls.ts'
   import Icon from '../shell/Icon.svelte'
   import { now } from '../shell/runtime.ts'
+  import { devicePress } from './device-press.ts'
+  import DeviceActions from './DeviceActions.svelte'
+  import EntryControls from './EntryControls.svelte'
 
   let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
 
   const reading = $derived(describe(entry, $now))
   const available = $derived(reading.tone !== 'na')
-  const stateLabel = $derived(entry.kind === 'scene' && available ? 'Available' : entry.kind === 'climate' && available ? words(entry.state ?? '') : reading.value)
+  const stateLabel = $derived(entry.kind === 'scene' && available ? 'Available' :
+    entry.kind === 'scene' && entry.state === 'unknown' ? 'Last activation unknown' :
+      entry.kind === 'climate' && available ? words(entry.state ?? '') : reading.value)
   const garage = $derived(entry.kind === 'cover' && ['garage', 'gate'].includes(String(entry.attributes.device_class)))
   const isOn = $derived(available && entry.state === 'on')
   const power = $derived(controls?.power(entry))
   const level = $derived(controls?.level(entry))
+  const speeds = $derived(level?.steps)
   const kind = $derived(({ light: 'Light', fan: 'Fan', switch: 'Switch', cover: entry.attributes.device_class === 'gate' ? 'Gate' : garage ? 'Garage door' : 'Shade', climate: 'Thermostat', lock: 'Lock', scene: 'Scene' } as Record<string, string>)[entry.kind] ?? 'Device')
   const icon = $derived(({ light: 'lights', fan: 'fans', switch: 'switches', cover: 'covers', climate: 'climate', lock: 'locks', scene: 'scenes' } as Record<string, string>)[entry.kind] ?? 'sensors')
 
@@ -74,7 +80,7 @@
   function preview(event: globalThis.Event) {
     if (!draft || !canAdjust) return
     const value = Number((event.currentTarget as globalThis.HTMLInputElement).value)
-    if (Number.isFinite(value)) draft = { ...draft, value: Math.max(1, Math.min(100, Math.round(value))) }
+    if (Number.isFinite(value)) draft = { ...draft, value: speeds?.[value - 1] ?? Math.max(1, Math.min(100, Math.round(value))) }
   }
 
   function commit(pointer: number | null) {
@@ -86,66 +92,38 @@
   }
 
   function pointerStart(event: globalThis.PointerEvent) {
-    if (event.button !== 0 || !event.isPrimary) return
+    if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return
     start(event.pointerId)
     if (draft) (event.currentTarget as globalThis.HTMLInputElement).setPointerCapture(event.pointerId)
   }
 
   function pointerEnd(event: globalThis.PointerEvent) {
-    if (draft?.pointer !== event.pointerId) return
+    if (!event.isTrusted || draft?.pointer !== event.pointerId) return
     preview(event)
     commit(event.pointerId)
   }
 
   function keyStart(event: globalThis.KeyboardEvent) {
+    if (!event.isTrusted || event.repeat) return
     if (event.key === 'Escape') { draft = null; return }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key) && !draft) start(null)
   }
 
   function keyEnd(event: globalThis.KeyboardEvent) {
+    if (!event.isTrusted) return
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
       preview(event)
       commit(null)
     }
   }
 
-  // Capture the original capability. A release after state/grant changes cannot
-  // acquire a new handle, and scrolling or a repeated key never submits again.
-  let pressed: (() => void) | undefined
-  let captured = false
-  let pressing: globalThis.EventTarget | null = null
-  let gesture: { x: number; y: number; pointer: number } | undefined
-  function capture(event: globalThis.Event, action: (() => void) | undefined) {
-    pressing = event.currentTarget; captured = true; pressed = action
-  }
-  function cancel(event: globalThis.Event) {
-    // Pointer-down on the next button precedes blur on the old one.
-    if (pressing !== event.currentTarget) return
-    captured = true; pressed = undefined; gesture = undefined
-  }
-  function press(event: globalThis.PointerEvent, action: (() => void) | undefined) {
-    if (event.button !== 0 || !event.isPrimary) return
-    capture(event, action)
-    gesture = { x: event.clientX, y: event.clientY, pointer: event.pointerId }
-  }
-  function move(event: globalThis.PointerEvent) {
-    if (gesture?.pointer === event.pointerId && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 10) cancel(event)
-  }
-  function keyPress(event: globalThis.KeyboardEvent, action: (() => void) | undefined) {
-    if (event.key === 'Escape') { cancel(event); return }
-    if (event.key !== 'Enter' && event.key !== ' ') return
-    if (event.repeat) event.preventDefault()
-    else capture(event, action)
-  }
-  function invoke(event: globalThis.MouseEvent, fallback: (() => void) | undefined) {
-    const action = captured && pressing === event.currentTarget ? pressed : fallback
-    captured = false; pressed = undefined; gesture = undefined; pressing = null
-    action?.()
-  }
+  const { press, move, cancel, keyPress, invoke } = devicePress()
   function step(delta: number): (() => void) | undefined {
     if (!canAdjust || !level) return
     const action = level
-    const value = Math.max(1, Math.min(100, action.value + delta))
+    const value = speeds ? speeds[speeds.indexOf(action.value) + Math.sign(delta)] :
+      Math.max(1, Math.min(100, action.value + delta))
+    if (!value) return
     return () => { draft = null; action.invoke(value) }
   }
 
@@ -171,7 +149,15 @@
         <div class="fan-disc"><span class="fan-icon" aria-hidden="true"><Icon name="fans" /></span><strong>{levelReading}</strong><span>{draft ? 'Preview speed' : 'Fan speed'}</span></div>
       </div>
       {#if level}
-        <label class="fan-adjust"><span>Fan speed</span><input data-testid="device-level" type="range" min="1" max="100" step="1" value={shownLevel ?? level.value} disabled={!canAdjust} aria-label={`${entry.label} fan speed`} aria-valuetext={levelReading} onpointerdown={pointerStart} oninput={preview} onpointerup={pointerEnd} onpointercancel={() => draft = null} onlostpointercapture={() => draft = null} onkeydown={keyStart} onkeyup={keyEnd} onblur={() => draft = null} /><span class="range-ends"><span>1%</span><span>100%</span></span></label>
+        <label class="fan-adjust">
+          <span>Fan speed</span>
+          <input data-testid="device-level" type="range" min="1" max={speeds?.length ?? 100} step="1"
+            value={speeds ? speeds.indexOf(shownLevel ?? 0) + 1 : shownLevel ?? level.value} disabled={!canAdjust}
+            aria-label={`${entry.label} fan speed`} aria-valuetext={levelReading}
+            onpointerdown={pointerStart} oninput={preview} onpointerup={pointerEnd} onpointercancel={() => draft = null}
+            onlostpointercapture={() => draft = null} onkeydown={keyStart} onkeyup={keyEnd} onblur={() => draft = null} />
+          <span class="range-ends"><span>{speeds?.[0] ?? 1}%</span><span>100%</span></span>
+        </label>
       {/if}
     {:else if entry.kind === 'cover'}
       <div class="shade-window" class:garage class:unknown={position === null} aria-hidden="true">
@@ -199,6 +185,14 @@
       <div class="target-card"><span class="eyebrow">{targetRange && target === null ? 'Target range' : 'Target temperature'}</span><strong>{target !== null ? degrees(target) : targetRange ? `${degrees(low)} – ${degrees(high)}` : 'Not reported'}</strong><span class="target-note">{available ? `Mode · ${stateLabel}` : stateLabel}</span></div>
     {/if}
 
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments}
+      {#if entry.kind === 'lock' || garage}
+        <EntryControls {entry} />
+      {:else if entry.kind === 'cover' || entry.kind === 'climate' || entry.kind === 'scene'}
+        <DeviceActions {entry} />
+      {/if}
+    {/if}
+
     {#if power}
       <button class="power-control" data-testid="device-power" class:on={isOn} type="button" disabled={!available || !power.enabled || power.pending} aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entry.label}`} aria-busy={power.pending} onpointerdown={event => press(event, power?.enabled && !power.pending ? power.invoke : undefined)} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, power?.enabled && !power.pending ? power.invoke : undefined)} onclick={event => invoke(event, power?.enabled && !power.pending ? power.invoke : undefined)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6a8 8 0 1 0 10 0"/></svg><span>{power.pending ? 'Updating…' : isOn ? 'Turn off' : 'Turn on'}</span></button>
     {/if}
@@ -206,7 +200,12 @@
     {#if level}
       <div class="level-steps" aria-label={`${levelLabel} adjustments`}>
         {#each [-5, 5] as delta (delta)}
-          <button type="button" disabled={!canAdjust || (delta < 0 ? level.value <= 1 : level.value >= 100)} aria-label={`${delta < 0 ? 'Decrease' : 'Increase'} ${entry.label} ${levelLabel.toLowerCase()} by 5 percent`} onpointerdown={event => press(event, step(delta))} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, step(delta))} onclick={event => invoke(event, step(delta))}>{delta < 0 ? '−5%' : '+5%'}</button>
+          <button type="button" disabled={!canAdjust || (delta < 0 ? level.value <= (speeds?.[0] ?? 1) : level.value >= 100)}
+            aria-label={`${delta < 0 ? 'Decrease' : 'Increase'} ${entry.label} ${levelLabel.toLowerCase()} by ${speeds ? 'one step' : '5 percent'}`}
+            onpointerdown={event => press(event, step(delta))} onpointermove={move} onpointercancel={cancel}
+            onblur={cancel} onkeydown={event => keyPress(event, step(delta))} onclick={event => invoke(event, step(delta))}>
+            {speeds ? delta < 0 ? 'Slower' : 'Faster' : delta < 0 ? '−5%' : '+5%'}
+          </button>
         {/each}
       </div>
     {/if}

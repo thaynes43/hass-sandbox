@@ -37,6 +37,7 @@ VIEWS = (
 
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("PANEL_CONTROLS_FILE", raising=False)
     dist = tmp_path / "dist"
     assets = dist / "assets"
     assets.mkdir(parents=True)
@@ -72,6 +73,92 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PANEL_BINDINGS_FILE", str(bindings))
     monkeypatch.setenv("PANEL_DISPLAYS_FILE", str(displays))
     return dist
+
+
+@pytest.fixture
+def controls_startup(config: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """One private opt-in and a tiny marked build; no HA connection is started."""
+    from panel_gateway.room_power import item_key
+
+    room, entity = "rooms/kitchen-dining", "light.synthetic_runtime_lamp"
+    key = item_key(room, entity)
+    bindings = config.parent / "bindings.json"
+    document = json.loads(bindings.read_text())
+    document["views"][room] = [
+        {"id": key, "entity": entity, "label": "Reading lamp", "group": "lights", "attributes": ["brightness"]},
+    ]
+    bindings.write_text(json.dumps(document))
+    (config.parent / "displays.json").write_text(json.dumps({"10.254.123.10": "test-display"}))
+    (config / ".room-controls").write_text("1")
+    grant = {"view": room, "key": key, "entity": entity}
+    private = config.parent / "controls.json"
+    private.write_text(json.dumps({"enabled": True, "display_addresses": ["10.254.123.10"],
+                                   "power_grants": [grant], "level_grants": [grant]}))
+    monkeypatch.setenv("PANEL_ADMISSION", "lan")
+    monkeypatch.setenv("PANEL_CONTROLS_FILE", str(private))
+    return private
+
+
+def test_explicit_controls_load_from_a_private_file_and_marked_build(controls_startup: Path) -> None:
+    # Constructing the runtime validates config but never enters its lifespan or connects to HA.
+    client = TestClient(create_app(), base_url=ORIGIN)
+    for path in ("/controls.json", "/.room-controls"):
+        reply = client.get(path, headers={"X-Forwarded-For": "10.254.123.10"})
+        assert reply.status_code == 404
+
+
+@pytest.mark.parametrize("mode", [None, "token"])
+def test_controls_refuse_token_admission(
+    controls_startup: Path, monkeypatch: pytest.MonkeyPatch, mode: str | None,
+) -> None:
+    (controls_startup.parent / "displays.json").write_text(json.dumps({token_digest(DISPLAY_TOKEN): "test-display"}))
+    if mode is None:
+        monkeypatch.delenv("PANEL_ADMISSION")
+    else:
+        monkeypatch.setenv("PANEL_ADMISSION", mode)
+    with pytest.raises(ConfigError, match="PANEL_CONTROLS_FILE"):
+        create_app()
+
+
+@pytest.mark.parametrize("document", ["null", "{}", "[]", "{", '{"enabled":true,"enabled":true}'])
+def test_controls_refuse_null_malformed_or_incomplete_documents(controls_startup: Path, document: str) -> None:
+    controls_startup.write_text(document)
+    with pytest.raises(ConfigError, match="PANEL_CONTROLS_FILE"):
+        create_app()
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_controls_file_must_resolve_outside_client_dist(
+    controls_startup: Path, config: Path, monkeypatch: pytest.MonkeyPatch, symlink: bool,
+) -> None:
+    public = config / "public-controls.json"
+    public.write_text(controls_startup.read_text())
+    if symlink:
+        linked = controls_startup.parent / "linked-controls.json"
+        linked.symlink_to(public)
+        monkeypatch.setenv("PANEL_CONTROLS_FILE", str(linked))
+    else:
+        monkeypatch.setenv("PANEL_CONTROLS_FILE", str(public))
+    with pytest.raises(ConfigError, match="PANEL_CONTROLS_FILE"):
+        create_app()
+
+
+@pytest.mark.parametrize("marker", [None, "", "0", "1\n", "true"])
+def test_controls_require_the_exact_client_build_marker(
+    controls_startup: Path, config: Path, marker: str | None,
+) -> None:
+    path = config / ".room-controls"
+    if marker is None:
+        path.unlink()
+    else:
+        path.write_text(marker)
+    with pytest.raises(ConfigError, match="PANEL_CONTROLS_FILE"):
+        create_app()
+
+
+def test_read_only_build_needs_no_controls_marker(config: Path) -> None:
+    assert not (config / ".room-controls").exists()
+    create_app()
 
 
 def test_static_routes_and_cache_headers(config: Path) -> None:

@@ -1,11 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import EntryControls from './EntryControls.svelte'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
   import { accessView, type AccessTile } from '../core/access-view.ts'
   import type { Entry } from '../core/view-model.ts'
 
-  // Read-only: the status of each lock, garage door and door sensor, and every other entry as reported.
+  // The status of each lock, garage door and door sensor, and every other entry as reported.
   let { entries, now, group, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; adjustments?: Snippet<[Entry]> } = $props()
 
   const access = $derived(accessView(entries, now))
@@ -65,6 +66,9 @@
       <Facts rows={tile.entry.kind === 'cover' && tile.entry.attributes.device_class === 'garage'
         ? tile.rows.filter(([key]) => key !== 'Type') : tile.rows} muted={!tile.flag} />
       {@render adjustments?.(tile.entry)}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}
+        <EntryControls entry={tile.entry} />
+      {/if}
     </article>
   {:else}
     <p class="card muted">This is no longer reported.</p>

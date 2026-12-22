@@ -19,8 +19,9 @@ Set these values explicitly in the deployment environment.
 | `PANEL_HA_URL` | HA's `ws://` or `wss://` URI ending in `/api/websocket`. |
 | `PANEL_HA_TOKEN` | HA credential injected privately. The gateway reads it at upstream connection time. |
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
-| `PANEL_ADMISSION` | `token` (default) or `lan` (read-only). |
-| `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. All displays use the `everyday` profile. |
+| `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
+| `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
+| `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
 | `PANEL_CAMERA_STILLS` | Unset or `0` by default. `1` enables stills in LAN mode with valid Home camera bindings. |
 | `PANEL_CAMERA_VIDEO` | Unset or `0` by default. `1` enables selected live video in LAN mode with stills enabled. |
@@ -37,13 +38,40 @@ Both modes allow 16 simultaneous WebSockets across the gateway. Each open
 dashboard tab uses one. At capacity the page can load while its socket is
 refused. Close unused tabs to free a slot. The panel retries automatically.
 
-### Read-only LAN access
+### LAN access
 
 With `PANEL_ADMISSION=lan`, key the display map by individual private IPv4
 addresses and use a policy with no actions. Only the trusted ingress may
 reach the listener. It must overwrite `X-Forwarded-For` with the single
 client address. Browsers at the same address share six connections and
 open `/` directly without activation or cookies.
+
+### LAN controls
+
+OP1355 is a separate opt-in. Set `PANEL_DIST_DIR=/app/dist-controls` and
+`PANEL_CONTROLS_FILE` together. Mount a private JSON document outside the client
+directory, supplied through encrypted deployment configuration. The gateway
+requires the controls build marker, LAN admission, `enabled` equal to true,
+a nonempty list of already admitted `display_addresses` and at least one grant.
+Keep the two display addresses reserved. A browser at either address gets
+that display's rights. Do not use a shared NAT address. Other addresses keep
+the everyday profile, media access and read-only behavior.
+
+Each row binds one `view`, opaque `key` and exact `entity` from the read policy.
+Supply `power_grants` and `level_grants` arrays for lights and fans, which
+can be empty. Optional `device_grants` rows add an explicit `actions` array
+for switches, listed shades and scenes, media playback and volume, or a
+single Fahrenheit setpoint between 60 and 80 in heat or cool mode. Optional
+`entry_grants` rows allow both directions for a named lock or garage door.
+The browser requires a second tap within ten seconds for each entry action.
+The gateway rechecks the active view, grant, freshness and current state and
+requires a matching Home Assistant observation. An unconfirmed response is
+never retried. Check actual state before trying again.
+
+To disable control, remove the controls file setting and select `/app/dist`
+in the same rollout. The original display map and Home Assistant credential
+remain unchanged. Verify zero actions and check the live read-only views.
+The [browser test](tests/connected-controls.md) uses a simulated upstream.
 
 ### Token access
 

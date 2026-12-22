@@ -22,7 +22,7 @@ Admit = Callable[[Mapping[str, Any], Any], bool]
 # The only service that may carry data, and the only data it may carry (OP1228).
 VOLUME_SET = ("media_player", "volume_set")
 
-# Raw HA states that are never a usable target, whatever an eligibility rule says.
+# Unusable raw states, except the explicit never-fired scene opt-in for unknown.
 _NO_USABLE_STATE = frozenset({"", "unavailable", "unknown"})
 
 # Internal attribute key under which the upstream keeps an entity's validated HA
@@ -98,6 +98,12 @@ class ActionSpec:
     # Opt-in serialization by bound entity across sessions. This confers
     # no authority and does not add to the allowed service payloads.
     reserve_target: bool = False
+    # Opt-in for proofs such as a scene activation timestamp: the confirming
+    # event must explicitly report the target state, never inherit it from cache.
+    confirm_state: bool = False
+    # Only a compiler-whitelisted, never-fired scene opts in. Unavailable,
+    # uninitialised and missing targets still cannot receive any call.
+    allow_unknown: bool = False
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""
@@ -113,13 +119,14 @@ class ActionSpec:
     def permits(self, args: Mapping[str, Any], state: str | None) -> bool:
         """Whether ``eligible`` allows the call on the target's raw ``state`` (``None``: unknown).
 
-        Without a rule this is always True. With one, a missing, empty, ``unavailable``
-        or ``unknown`` state is refused before the rule runs, and a rule that raises or
-        returns anything but ``True`` refuses too.
+        Without a rule this is always True. With one, missing, empty or unavailable
+        states refuse before the rule runs. Unknown also refuses unless the exact
+        never-fired scene action opts in. A broken rule or anything but True refuses.
         """
         if self.eligible is None:
             return True
-        if state is None or state in _NO_USABLE_STATE:
+        unusable = _NO_USABLE_STATE - {"unknown"} if self.allow_unknown else _NO_USABLE_STATE
+        if state is None or state in unusable:
             return False
         try:
             return self.eligible(args, state) is True
@@ -230,6 +237,16 @@ class Policy:
                 for call in action.allowed_calls:
                     keys[call.entity_id] = keys.get(call.entity_id, frozenset()) | action.confirm_attributes
         return keys
+
+    @property
+    def confirm_state_entities(self) -> frozenset[str]:
+        """Targets whose confirmation observations require an explicit state field."""
+        return frozenset(call.entity_id for action in self.actions.values() if action.confirm_state for call in action.allowed_calls)
+
+    @property
+    def unknown_calls(self) -> frozenset[ServiceCall]:
+        """Exact never-fired scene calls whose declarations permit an unknown state."""
+        return frozenset(call for action in self.actions.values() if action.allow_unknown for call in action.allowed_calls)
 
     @property
     def allowed_calls(self) -> frozenset[ServiceCall]:

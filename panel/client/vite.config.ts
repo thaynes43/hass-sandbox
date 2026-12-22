@@ -37,11 +37,12 @@ function buildVersion(env: Record<string, string>): string {
 }
 
 /** Emits `version.json` beside the index, holding the version compiled into the client. */
-function versionFile(version: string): Plugin {
+function versionFile(version: string, controls: boolean): Plugin {
   return {
     name: 'panel-version-file',
     apply: 'build',
     generateBundle() {
+      if (controls) this.emitFile({ type: 'asset', fileName: '.room-controls', source: '1' })
       this.emitFile({ type: 'asset', fileName: 'version.json', source: `${JSON.stringify({ version })}\n` })
     },
   }
@@ -119,13 +120,14 @@ function browserRuntime(): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const version = buildVersion(loadEnv(mode, root, 'VITE_'))
+  const env = loadEnv(mode, root, 'VITE_')
+  const version = buildVersion(env)
   return {
     // Relative asset URLs: the build carries no origin or mount path.
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
-    plugins: [iconSprite(), svelte(), browserRuntime(), versionFile(version)],
+    plugins: [iconSprite(), svelte(), browserRuntime(), versionFile(version, env.VITE_PANEL_CONTROLS === '1')],
     build: {
       target: 'chrome134',
       manifest: true,

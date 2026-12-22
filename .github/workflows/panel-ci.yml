@@ -98,6 +98,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run check:bundle
+      - run: nice -n 19 npm run build:controls
+      - run: nice -n 19 npm run check:controls
 
   gateway:
     needs: changes
@@ -186,6 +188,13 @@ jobs:
           nice -n 19 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
           nice -n 19 npm --prefix panel/client ci --no-audit --no-fund
           nice -n 19 npm --prefix panel/client run build
+          nice -n 19 npm --prefix panel/client run build:controls
+      - name: Exercise authorized and spectator sessions with a loopback HA peer
+        timeout-minutes: 3
+        run: |
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          export TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python"
+          timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
       - name: Generate a feature and render both sources offline
         timeout-minutes: 1
         env:

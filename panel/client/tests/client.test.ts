@@ -1008,7 +1008,7 @@ test('the room view keeps its title and total, puts the status between them and 
 
 // The production client holds no stand-in data source
 
-test('nothing under src is a fixture, demo or sample, and the client sends no command', () => {
+test('nothing under src is a fixture, demo or sample, and only the gated binding submits an action', () => {
   const root = join(import.meta.dirname, '..', 'src')
   const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter((file) => file.isFile())
   assert.ok(files.length > 10)
@@ -1017,8 +1017,10 @@ test('nothing under src is a fixture, demo or sample, and the client sends no co
     const text = readFileSync(path, 'utf8')
     assert.doesNotMatch(file.name, /fixture|demo|sample|mock/i, path)
     assert.doesNotMatch(text, /createFixtureGateway|fixture-gateway|VITE_PANEL_TRANSPORT|lamp\.set|\bdemo\b|sample data/i, path)
-    // The session keeps its command API for a later story. No view or wiring calls it.
+    // Generic command API stays in the isolated harness. Only the view binding
+    // calls the connected session's grant-checked sender.
     if (!path.endsWith(join('core', 'session.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
+    if (!path.endsWith(join('shell', 'controls.ts'))) assert.doesNotMatch(text, /\.sendGranted\(/, path)
     // Same origin only: no address is written into the client.
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)
   }

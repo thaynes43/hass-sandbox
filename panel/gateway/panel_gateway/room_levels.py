@@ -1,7 +1,7 @@
 """Explicit room light/fan level grants and composed power/level policy (OP1344).
 
-This source is excluded from the LAN image and has no runtime entrypoint. The
-connected read-only loader remains unchanged and grants no actions.
+The private LAN compiler reuses this source only for explicit address and
+capability grants. The connected loader remains read-only and grants no actions.
 
 ``compile_levels(binding, grants)`` adds only explicitly granted ``<key>.level``
 actions, with exactly ``{"percent": int 0..100}``. ``compile_room_devices(binding,

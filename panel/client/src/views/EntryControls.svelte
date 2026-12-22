@@ -1,0 +1,56 @@
+<script lang="ts">
+  import { controls } from '../shell/controls.ts'
+  import type { Entry } from '../core/view-model.ts'
+
+  let { entry }: { entry: Entry } = $props()
+  const intent = $derived(entry.kind === 'lock'
+    ? entry.state === 'locked' ? 'unlock' : 'lock'
+    : entry.state === 'closed' ? 'open_door' : 'close_door')
+  const verb = $derived(({ lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close' })[intent])
+  const action = $derived($controls?.action(entry, intent))
+  // Capture one gesture for one observed state. A stale handle is invalid even
+  // when a later session reports the same target and action again.
+  let request = $state.raw<{ item: Entry; invoke: () => void; until: number } | null>(null)
+  $effect(() => {
+    if (!request) return
+    if (request.item !== entry || !action?.enabled) {
+      request = null
+      return
+    }
+    const timeout = setTimeout(() => request = null, 10000)
+    return () => clearTimeout(timeout)
+  })
+
+  function arm(event: MouseEvent) {
+    if (!event.isTrusted) return
+    if (action?.enabled) request = { item: entry, invoke: action.invoke, until: performance.now() + 10000 }
+  }
+
+  function confirm(event: MouseEvent) {
+    if (!event.isTrusted) return
+    const armed = request
+    request = null
+    if (armed?.item === entry && action?.enabled && performance.now() < armed.until) armed.invoke()
+  }
+</script>
+
+{#if action}
+  {#if request && request.item === entry && action.enabled}
+    <p class="title" role="status">{verb} {entry.label}?</p>
+    <div class="confirm">
+      <button type="button" class="chip" data-testid="entry-cancel" onclick={() => request = null}>Cancel</button>
+      <button type="button" class="chip" data-testid="entry-confirm" onclick={confirm}>Confirm {verb.toLowerCase()}</button>
+    </div>
+  {:else if action.enabled || action.pending}
+    <button type="button" class="chip" data-testid="entry-action" disabled={!action.enabled} onclick={arm}>
+      {action.pending ? 'Waiting for response…' : verb}
+    </button>
+  {/if}
+  {#if action.note}<p role="status">{action.note}</p>{/if}
+{/if}
+
+<style>
+  .confirm { display: flex; gap: 10px; flex-wrap: wrap; }
+  .confirm .chip:last-child { background: var(--primary); color: var(--surface); }
+  button { min-height: 48px; }
+</style>

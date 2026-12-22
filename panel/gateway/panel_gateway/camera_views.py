@@ -321,9 +321,17 @@ class CameraViews:
         if session not in gw._sessions or session._closed:
             return False
         profile = session.profile
-        if profile.profile_id != self._profile_id or session.identity.profile_id != self._profile_id:
+        if session.identity.profile_id != profile.profile_id:
             return False
-        if gw.config.policy.profiles.get(self._profile_id) is not profile or HOME_VIEW not in profile.views:
+        if profile.profile_id != self._profile_id:
+            # Only the compiler's additional display profile shares this broker.
+            # Sessions still need their exact admission, view, epoch and live scope.
+            controls = gw.config.lan_controls
+            if (self._profile_id != PROFILE_ID or controls is None
+                    or session.identity not in controls.lan_displays.values()
+                    or profile.views != controls.policy.profiles[PROFILE_ID].views):
+                return False
+        if gw.config.policy.profiles.get(profile.profile_id) is not profile or HOME_VIEW not in profile.views:
             return False
         if type(epoch) is not int or session.view_id != HOME_VIEW or session.epoch != epoch:
             return False

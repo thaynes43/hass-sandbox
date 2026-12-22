@@ -112,6 +112,8 @@ class Gateway:
             limits=config.limits,
             forecast_entities=self._forecast_entities,
             observed_attributes=config.policy.confirm_attributes,
+            observed_states=config.policy.confirm_state_entities,
+            unknown_calls=config.policy.unknown_calls,
             last_changed_entities=config.policy.last_changed_entities,
         )
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
@@ -496,19 +498,23 @@ class Session:
         )
 
     def _snapshot_grants(self) -> list[str] | None:
-        """Advertise only the fixed opt-in pilot's scoped light actions.
+        """Advertise only explicitly compiled actions in this admitted view.
 
         This is presentation metadata; command authority still comes from the
-        admitted profile and the existing command guards. Keep the offline
-        compiler isolated from the connected runtime and its image.
+        admitted profile and the existing command guards.
         """
-        if (
-            self.identity.profile_id != "kitchen-light-pilot"
-            or self.profile.profile_id != "kitchen-light-pilot"
-            or self.view_id != "rooms/kitchen-dining"
-            or not self.ready
-        ):
+        pilot = (
+            self.identity.profile_id == self.profile.profile_id == "kitchen-light-pilot"
+            and self.view_id == "rooms/kitchen-dining"
+        )
+        controls = (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+            and self.view_id is not None
+        )
+        if not self.ready or not (pilot or controls):
             return None
+        assert self.view_id is not None
         policy = self.gw.config.policy
         view = policy.views[self.view_id]
         grants = []
@@ -517,13 +523,17 @@ class Session:
             if action is None or action.feature not in view.features:
                 continue
             feature = policy.features[action.feature]
+            if controls:
+                if action in feature.actions:
+                    grants.append(action_id)
+                continue
             if (
                 not isinstance(feature, ConnectedFeature)
                 or (feature.kind, feature.group) != ("light", "lights")
                 or feature.entities != frozenset({feature.entity})
                 or action_id not in {feature.key + ".set", feature.key + ".level"}
                 or action not in feature.actions
-                or any(call.domain != "light" or call.entity_id != feature.entity for call in action.allowed_calls)
+                or any(call.domain != feature.kind or call.entity_id != feature.entity for call in action.allowed_calls)
             ):
                 continue
             grants.append(action_id)
@@ -652,9 +662,9 @@ class Session:
             )  # snapshot predates the current HA connection
         if not self.ready or not self._scope_ready():
             return "scope_not_ready", "error", None  # HA has not sent this view's first event yet
-        if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id):
+        if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id, allow_unknown=action.allow_unknown):
             return "target_unavailable", "rejected", None  # never shown as controllable, or HA lacks it
-        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id)):
+        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest state
         if not self._admits(action, cmd.args):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
@@ -713,12 +723,12 @@ class Session:
             call = item.action.service_call(item.args)
             if item.call is not None and item.call != call:
                 raise PolicyError("call_changed")
-            if not self.gw.upstream.controllable(call.entity_id):
+            if not self.gw.upstream.controllable(call.entity_id, allow_unknown=item.action.allow_unknown):
                 self.deny("target_unavailable_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
-            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id)) or not (
+            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=item.action.allow_unknown)) or not (
                 self._admits(item.action, item.args)
             ):
                 self.deny("target_ineligible_at_dispatch")
