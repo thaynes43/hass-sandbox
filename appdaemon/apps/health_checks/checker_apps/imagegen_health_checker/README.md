@@ -80,5 +80,7 @@ The `alerting` block is passed through to the controller at registration and con
 
 ## Dependencies
 
+- `providers/secrets` resolves the endpoint with `optional_health_url()` and removes endpoint details from diagnostics with `redact_url()`.
+
 - `providers/ai_providers/comfyui` — `ComfyUIStatusClient` for the `GET /prompt` queue poll (read-only; independent of the image-generation provider)
 - `health_check_controller` — registration/status via HA events (never `get_app`); Alertmanager mirroring lives in the controller, not here

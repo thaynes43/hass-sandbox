@@ -49,6 +49,8 @@ Both escalations sit **above** the serial-sensor guard and the auto-repair toggl
 
 ## Dependencies
 
+- `providers/secrets` resolves the endpoint with `optional_health_url()` and removes endpoint details from diagnostics with `redact_url()`.
+
 - `shared/check_utils` -- `ping_check()` for ICMP pings, `http_check()` for HTTP GET checks; `apply_cross_check()` for the partial-failure downgrade
 - `providers/ha_provisioner` -- auto-repair helper provisioning (`RepairableNetworkProtocolChecker` only)
 - `shared/auto_repair_config` -- `AutoRepairConfigMixin`: the auto-repair toggle/delay helpers (`RepairableNetworkProtocolChecker` only)

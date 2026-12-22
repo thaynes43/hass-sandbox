@@ -52,10 +52,13 @@ The **single-address contract is unchanged**: a host that resolves to one addres
 
 ## Auth and URL configuration
 
-The Alertmanager API is **unauthenticated** — the client sends no credentials. It is only reachable in-cluster, so the URL is plain config (not a secret), set on the health-check controller in `apps.yaml`:
+The controller resolves the deployment variable through `providers.secrets.optional_health_url`.
+If the variable is unset or empty, the controller logs a warning and continues
+without the bridge. The client redacts configured service names and resolved
+replica addresses in error messages and logs.
 
 ```yaml
-alertmanager_url: http://alertmanager-operated.observability.svc.cluster.local:9093
+alertmanager_url_env: ALERTMANAGER_HEALTH_URL
 alertmanager_repost_interval_s: 120   # must stay below Alertmanager's resolve_timeout (5m)
 ```
 

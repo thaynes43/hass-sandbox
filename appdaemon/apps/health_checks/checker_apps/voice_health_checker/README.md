@@ -65,8 +65,10 @@ Uses `wyoming_check()` and `http_reachable_check()` from `shared/check_utils.py`
 
 ## Dependencies
 
-None in production: the local LLM needs no internet. A check that reaches a cloud LLM should declare `dependency: cloud`, so an internet outage (already paged by Cloud) shows it as `unknown` instead of paging twice.
+- `providers/secrets` resolves the endpoint with `optional_health_url()` and removes endpoint details from diagnostics with `redact_url()`.
+
+The local LLM needs no internet connection. A check that reaches a cloud LLM should declare `dependency: cloud`, so an internet outage (already paged by Cloud) shows it as `unknown` instead of paging twice.
 
 ## Manual Setup
 
-None. No HA entities are provisioned. The AppDaemon pod reaches the servers by their cluster service names. On 2026-09-26, from the pod, a `describe` to both speech servers succeeded and llama-server `/health` answered 200 `{"status":"ok"}` in 13 ms.
+Set `VOICE_HEALTH_URL` in the AppDaemon pod environment to the full health endpoint. If the variable is missing, the checker logs a warning and skips the HTTP probe. It continues checking the agent integration and speech services. No HA entities are provisioned. The AppDaemon pod reaches the servers by their cluster service names. On 2026-09-26, from the pod, a `describe` to both speech servers succeeded and llama-server `/health` answered 200 `{"status":"ok"}` in 13 ms.
