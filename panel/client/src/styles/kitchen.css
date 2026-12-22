@@ -86,17 +86,28 @@
   font-display: swap;
 }
 
-.group .photo,
-.portrait .photo {
+.photo-frame {
   flex: 1;
   width: 100%;
+  min-width: 0;
   min-height: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+}
+/* Fit the actual image edge to both axes. The default stage favours 3:4;
+ * each decoded image supplies its own ratio, without changing the card.
+ * Transparent unused space keeps the card's own surface visible. */
+.photo-frame > .photo {
+  width: min(100cqw, calc(100cqh * var(--photo-ratio, 0.75)));
+  height: auto;
+  aspect-ratio: var(--photo-ratio, 0.75);
   object-fit: contain;
   border-radius: 9px;
-  background: var(--canvas);
 }
+.photo-frame > .photo.muted { width: 100%; height: 100%; aspect-ratio: auto; }
 .portrait { display: flex; height: min(62vh, 650px); }
-.group .photo + .reading { margin-top: 0.38em; }
+.group .photo-frame + .reading { margin-top: 0.38em; }
 
 /* Short fields take their own lines. Long reports scroll inside the card
  * instead of losing the end of a label, event or menu. */

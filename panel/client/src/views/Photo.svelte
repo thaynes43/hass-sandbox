@@ -18,6 +18,7 @@
   let shownSource = ''
   let previousAlbum: string | undefined
   let expiry: ReturnType<typeof setTimeout> | undefined
+  let ratio = $state.raw(3 / 4)
   function show(next: string | null) {
     clearTimeout(expiry)
     expiry = undefined
@@ -98,8 +99,18 @@
   })
 </script>
 
-{#if url}
-  <img class={yard ? 'yard-bg' : art ? 'art' : 'photo'} src={url} alt={art || yard ? '' : 'Current Immich selection'} decoding="async" onerror={() => show('')} />
-{:else if !art && !yard}
-  <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
+{#if art || yard}
+  {#if url}
+    <img class={yard ? 'yard-bg' : 'art'} src={url} alt="" decoding="async" onerror={() => show('')} />
+  {/if}
+{:else}
+  <span class="photo-frame" style:--photo-ratio={ratio}>
+    {#if url}
+      <img class="photo" src={url} alt="Current Immich selection" decoding="async"
+        onload={(event) => { ratio = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight }}
+        onerror={() => show('')} />
+    {:else}
+      <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
+    {/if}
+  </span>
 {/if}

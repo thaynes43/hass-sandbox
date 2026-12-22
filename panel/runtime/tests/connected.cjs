@@ -1614,6 +1614,7 @@ async function checkWeek(display) {
   await photoShows('group-photos', 'Playing', initialFilter)
   // The real same-origin endpoint follows only the current frame. No browser
   // access to HA, filenames or an album. Never keep obsolete frames on screen.
+  const photoCardBefore = await photos.boundingBox()
   const currentFrame = async (portrait) => {
     await page.waitForFunction((portrait) => {
       const frame = document.querySelector('img.photo')
@@ -1623,6 +1624,25 @@ async function checkWeek(display) {
     assert.equal(await page.locator('img').count(), 1)
     assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
     assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
+    const fit = await page.locator('img.photo').evaluate(image => {
+      const stage = image.parentElement.getBoundingClientRect()
+      const box = image.getBoundingClientRect()
+      const ratio = image.naturalWidth / image.naturalHeight
+      return {
+        stage: stage.toJSON(), box: box.toJSON(), ratio,
+        background: getComputedStyle(image).backgroundColor,
+        stageBackground: getComputedStyle(image.parentElement).backgroundColor,
+        objectFit: getComputedStyle(image).objectFit,
+      }
+    })
+    const expectedWidth = Math.min(fit.stage.width, fit.stage.height * fit.ratio)
+    assert.ok(Math.abs(fit.box.width - expectedWidth) < 1, 'photo uses the largest proportional fit')
+    assert.ok(Math.abs(fit.box.height - expectedWidth / fit.ratio) < 1, 'photo keeps its original ratio')
+    assert.ok(Math.abs((fit.box.left + fit.box.right) - (fit.stage.left + fit.stage.right)) < 1, 'photo centres horizontally')
+    assert.ok(Math.abs((fit.box.top + fit.box.bottom) - (fit.stage.top + fit.stage.bottom)) < 1, 'photo centres vertically')
+    assert.equal(fit.background, 'rgba(0, 0, 0, 0)')
+    assert.equal(fit.stageBackground, 'rgba(0, 0, 0, 0)')
+    assert.equal(fit.objectFit, 'contain')
   }
   let portraitBytes
   await page.route('**/assets/frame/*', async route => {
@@ -1632,6 +1652,7 @@ async function checkWeek(display) {
   }, { times: 1 })
   await send('week portrait')
   await currentFrame(true)
+  assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a portrait preserves the Home card geometry')
   assert.ok(portraitBytes.length)
   const firstRevision = photoReading.photoRevision
   await photos.tap()

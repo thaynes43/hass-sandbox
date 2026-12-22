@@ -123,7 +123,7 @@
   font-size: 1.08em;
   line-height: 1.5;
 }
-.home .place > .group .photo + .reading {
+.home .place > .group .photo-frame + .reading {
   margin-top: 0.55em;
   font-size: 0.87em;
   gap: 12px;
