@@ -39,6 +39,10 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
+| `lunch_week.py` | Projects selected schools' seven-day menu rows and the full set of published months within the date limit. |
+| `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py` | Build the Schedule card, dated classes and six-day rotation. |
+| `photo_http.py`, `photo_config.py`, `photo_settings.py` | Restrict optional settings to authorized Home sessions and map edits to the existing relay scripts. See [LAN controls](../runtime/README.md#lan-controls). |
 | `fixture.py` | Synthetic fixture policy shared with OP1025 and OP1027. |
 | `connected.py` | Connected read-only policy (OP1119): `load_policy(data)` validates the private binding supplied at runtime from outside the repo; `project_view(policy, view_id, states, attributes)` is the same projection the gateway sends, for an independent HA inventory audit. |
 | `config.py` | Explicit configuration, limits and token digests. |
@@ -319,8 +323,15 @@ frame. Its `current_frame` JSON string of 6 rows of 22 codes becomes `boardFrame
 (code 0 is a space) with colour codes 63 to 70 as `a` to `h`. The frame appears
 only while the publisher reads `ok`. Strict JSON only: an unknown code, a boolean or
 float, the wrong shape or an oversized source drops the frame, and the card keeps
-its reading. The upstream caches only the derived cells, never the raw JSON, queue
-or library.
+its reading. A valid report can also supply `boardStatus` with a fixed source
+label, UTC expiry, sleep flag, wake time and up to 32 queue rows and 32
+scheduled automation rows. The gateway derives estimates from the time
+Home Assistant published the sequence. Without that timestamp it omits the
+estimate. Missing or malformed lists remain distinct from empty lists.
+Only these derived readings enter the cache. Raw frames, message templates,
+library entries, publisher labels and automation configuration stay out.
+The controller reports its intended frame even while board writes are
+suppressed during sleep.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
@@ -376,7 +387,8 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   with only `start_time`, `end_time` (timed: local ISO with offset; all-day: the
   date) and `message`. A summary with markup, a URL, an entity ID or control
   characters, or over 120 characters, is dropped and the configured label stays.
-  Other event fields are never read. An empty source keeps its own key, `off`, with
+  An event with an `rrule` or a `recurrence_id` also gets `recurring: true`; the
+  values themselves are never sent. Other event fields are never read. An empty source keeps its own key, `off`, with
   no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
 - **Failure.** A failed or malformed read, a reconnect, a rollover, an
   `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes
@@ -400,7 +412,16 @@ supplies an entity ID, upstream URL or service name.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
-- In season, `schoolDays` contains date, title, text and status. The limits
-  are 28 selected menu rows and seven schedule dates. Long text ends with
-  an ellipsis. Hidden dates and classes, school selection and season inputs
-  stay off the wire.
+- In season, `schoolDays` contains date, title, text and status for up to 28
+  selected menu rows or seven schedule dates. Optional `menuLines` preserve
+  numbered choices. Optional `classLines` preserve the day's note and up to
+  32 visible classes, including repeated periods and reported time ranges.
+- `lunchMenus` adds the target date and up to 256 school dates across the
+  selected schools, keeping the dates closest to the target. An aggregate
+  error marks every reported menu stale. With an otherwise healthy report,
+  a school reporting a failed fetch marks only its own menus stale. Older
+  publishers without school-level status use the aggregate status.
+- `scheduleCycle` contains six rotation days with up to 32 visible classes
+  each. A hidden date suppresses this overview. A rejected schedule field
+  suppresses the reading until replaced or removed, so a fallback cannot
+  reintroduce a hidden class. Selection and season inputs stay off the wire.

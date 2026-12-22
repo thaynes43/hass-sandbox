@@ -161,7 +161,22 @@ async def main() -> None:
         }
         records[BOARD_STATUS] = {
             "s": "ok",
-            "a": {"current_frame": board_frame(), "queue": ["NeverShowBoardQueue"], "library": ["NeverShowBoardLibrary"]},
+            "lu": 1735732800,
+            "a": {
+                "current_frame": board_frame(), "queue": ["NeverShowBoardQueue"], "library": ["NeverShowBoardLibrary"],
+                "current_source": "calendar_clock", "current_ttl_expires": "2025-01-01T12:05:00+00:00",
+                "sleeping": True, "sleep_end": "07:30:00",
+                "queue_sequence": [
+                    {"seq": 1, "source": "art_from_library", "zone": "fallback", "est_display_in_s": 300,
+                     "source_label": "NeverShowBoardSource"},
+                    {"seq": 2, "source": "user", "zone": "pending", "est_display_in_s": 900},
+                ],
+                "automations": [
+                    {"id": "weather_schedule", "name": "NeverShowBoardAuto", "enabled": True,
+                     "config": {"template": "NeverShowBoardTemplate"}, "next_fire_time": 1735736400},
+                    {"id": "message_generated_by_ai", "enabled": False, "next_fire_time": 1735733000},
+                ],
+            },
         }
 
     if art:
@@ -586,10 +601,16 @@ async def main() -> None:
                             else:
                                 attr = {
                                     "update": board_frame(updated=True),
+                                    "idle": None,
                                     "malformed": "[[",
                                 }[args[0]]
-                                record["a"]["current_frame"] = attr
-                                change = {"a": {"current_frame": attr}}
+                                fields = {"current_frame": attr}
+                                if args[0] == "update":
+                                    fields.update(current_source="user", sleeping=False, queue_sequence=[])
+                                elif args[0] == "idle":
+                                    fields.update(current_source=None, current_ttl_expires=None, queue_sequence=[])
+                                record["a"].update(fields)
+                                change = {"a": fields}
                         elif cmd == "week" and args[0].startswith("door_"):
                             assert week
                             key = "cover.test_left"

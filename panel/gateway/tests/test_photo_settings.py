@@ -1,0 +1,363 @@
+"""Photos service state machine with invented metadata and no network or device."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from collections.abc import Callable
+from typing import Any, cast
+
+import pytest
+
+from panel_gateway.gateway import Gateway
+from panel_gateway.photo_settings import FETCHER, PUBLISHERS, VIEWER, PhotoSettings
+from panel_gateway.upstream import UpstreamError
+from tests.fakes import FakeClock, settle
+from tests.harness import async_test
+
+
+class SyntheticUpstream:
+    def __init__(self) -> None:
+        self.available = True
+        self.generation = 1
+        self.subscribed = PUBLISHERS
+        self.states = {FETCHER: "idle", VIEWER: "playing"}
+        self.attributes: dict[str, dict[str, Any]] = {
+            FETCHER: {"config": {"filters": [{"name": "Invented"}], "num_photos": 25}},
+            VIEWER: {
+                "paused": "false", "interval_seconds": 30,
+                "pause_auto_resume_s": 600,
+                "image_url": "/local/photo-frame/live/1/photo_0001.jpg",
+            },
+        }
+        self.calls: list[tuple[str, dict[str, Any], int]] = []
+        self.respond: Callable[[str, dict[str, Any]], None] | None = None
+        self.fail = False
+        self.hold: asyncio.Event | None = None
+
+    def scope_ready(self, entities: frozenset[str]) -> bool:
+        return self.available and entities <= self.subscribed
+
+    async def photo_relay(self, command: str, payload: dict[str, Any], generation: int) -> None:
+        self.calls.append((command, copy.deepcopy(payload), generation))
+        if self.fail:
+            raise UpstreamError("invented private error must not escape")
+        if self.respond is not None:
+            self.respond(command, payload)
+        if self.hold is not None:
+            await self.hold.wait()
+
+
+class SyntheticGateway:
+    def __init__(self) -> None:
+        self.clock = FakeClock()
+        self.upstream = SyntheticUpstream()
+        self.home = True
+
+    def view_active(self, view: str) -> bool:
+        return self.home and view == "home"
+
+
+@pytest.fixture
+def service(monkeypatch: pytest.MonkeyPatch) -> tuple[PhotoSettings, SyntheticGateway]:
+    # Parser validation is owned by test_photo_config; isolate transport semantics here.
+    def parse(attrs: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(attrs.get("config"), dict):
+            raise ValueError("invented private parse detail")  # noqa: TRY004 - parser's documented error contract
+        return {
+            "config": copy.deepcopy(attrs["config"]), "people": ["Invented person"],
+            "albums": ["Invented album"], "active": 0, "empty": [],
+        }
+
+    def validate(proposed: object, current: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(proposed, dict) or set(proposed) != {"filters", "num_photos"}:
+            raise ValueError("invented private validation detail")
+        assert "config" in current and "people" in current
+        return copy.deepcopy(proposed)
+
+    monkeypatch.setattr("panel_gateway.photo_settings.photo_config", parse)
+    monkeypatch.setattr("panel_gateway.photo_settings.validate_config", validate)
+    gateway = SyntheticGateway()
+    return PhotoSettings(cast(Gateway, gateway)), gateway
+
+
+def test_read_is_sanitized_and_revision_tracks_only_configuration(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    first = photos.read()
+    assert first["viewer"] == {"paused": False, "interval": 30, "resume": 600}
+    assert first["status"] == "idle" and len(first["revision"]) == 64
+    assert "image_url" not in repr(first) and "/local/" not in repr(first)
+    gateway.upstream.attributes[VIEWER]["interval_seconds"] = 45
+    assert photos.read()["revision"] == first["revision"]
+    gateway.upstream.attributes[FETCHER]["config"]["num_photos"] = 50
+    assert photos.read()["revision"] != first["revision"]
+
+
+@pytest.mark.parametrize("condition", ["offline", "scope", "home", "fetcher", "viewer", "attributes"])
+def test_stale_or_incomplete_read_fails_closed(
+    service: tuple[PhotoSettings, SyntheticGateway], condition: str,
+) -> None:
+    photos, gateway = service
+    upstream = gateway.upstream
+    if condition == "offline":
+        upstream.available = False
+    elif condition == "scope":
+        upstream.subscribed = frozenset({FETCHER})
+    elif condition == "home":
+        gateway.home = False
+    elif condition == "fetcher":
+        upstream.states[FETCHER] = "unavailable"
+    elif condition == "viewer":
+        upstream.states[VIEWER] = "unknown"
+    else:
+        upstream.attributes[VIEWER]["paused"] = 1
+    with pytest.raises(ValueError, match="^unavailable$"):
+        photos.read()
+
+
+@pytest.mark.parametrize("body", [
+    None, [], {"op": "anything"}, {"op": "refresh", "entity": "script.arbitrary"},
+    {"op": "pause", "paused": 1}, {"op": "interval", "seconds": True},
+    {"op": "interval", "seconds": 0}, {"op": "interval", "seconds": 121},
+    {"op": "resume", "seconds": -1}, {"op": "resume", "seconds": 86401},
+    {"op": "fetch", "revision": "invalid", "index": 0},
+])
+@async_test
+async def test_invalid_requests_never_dispatch(
+    service: tuple[PhotoSettings, SyntheticGateway], body: object,
+) -> None:
+    photos, gateway = service
+    with pytest.raises(ValueError, match="^invalid$"):
+        await photos.command(body, lambda: True)
+    assert not gateway.upstream.calls
+
+
+@async_test
+async def test_conflict_and_invalid_fetch_index_never_dispatch(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    with pytest.raises(ValueError, match="^conflict$"):
+        await photos.command({"op": "save", "revision": "0" * 64, "config": {}}, lambda: True)
+    for index in [-1, 1, True, "0"]:
+        with pytest.raises(ValueError, match="^invalid$"):
+            await photos.command(
+                {"op": "fetch", "revision": photos.read()["revision"], "index": index}, lambda: True,
+            )
+    assert not gateway.upstream.calls
+
+
+@async_test
+async def test_scope_guard_before_and_after_dispatch(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    with pytest.raises(ValueError, match="^rejected$"):
+        await photos.command({"op": "refresh"}, lambda: False)
+    assert not gateway.upstream.calls
+    allowed = True
+
+    def revoke(command: str, payload: dict[str, Any]) -> None:
+        nonlocal allowed
+        allowed = False
+
+    gateway.upstream.respond = revoke
+    with pytest.raises(ValueError, match="^rejected$"):
+        await photos.command({"op": "refresh"}, lambda: allowed)
+    assert len(gateway.upstream.calls) == 1
+
+
+@async_test
+async def test_save_requires_own_persistence_ack_and_matching_config(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    before = photos.read()
+    proposed = {"filters": [{"name": "Invented"}], "num_photos": 50}
+    task = asyncio.create_task(photos.command(
+        {"op": "save", "revision": before["revision"], "config": proposed}, lambda: True,
+    ))
+    await settle()
+    command, payload, generation = gateway.upstream.calls[0]
+    assert command == "update_config" and generation == 1
+    assert payload["num_photos"] == 50 and len(payload["request_id"]) == 32
+    attrs = gateway.upstream.attributes[FETCHER]
+    attrs.update(config_save_request_id="someone-else", config_save_status="saved", config=proposed)
+    await gateway.clock.advance(0.2)
+    assert not task.done()
+    attrs["config_save_request_id"] = payload["request_id"]
+    await gateway.clock.advance(0.2)
+    result = await task
+    assert result["config"] == proposed and result["revision"] != before["revision"]
+
+
+@pytest.mark.parametrize(("status", "error"), [
+    ("error", "rejected"), ("saved", "conflict"),
+])
+@async_test
+async def test_save_rejection_or_wrong_persisted_configuration_is_not_success(
+    service: tuple[PhotoSettings, SyntheticGateway], status: str, error: str,
+) -> None:
+    photos, gateway = service
+    proposed = {"filters": [{"name": "Invented"}], "num_photos": 50}
+
+    def respond(command: str, payload: dict[str, Any]) -> None:
+        attrs = gateway.upstream.attributes[FETCHER]
+        attrs.update(config_save_request_id=payload["request_id"], config_save_status=status)
+
+    gateway.upstream.respond = respond
+    with pytest.raises(ValueError, match=f"^{error}$"):
+        await photos.command(
+            {"op": "save", "revision": photos.read()["revision"], "config": proposed}, lambda: True,
+        )
+
+
+@async_test
+async def test_receipt_alone_times_out_and_serializes_pending_operations(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    task = asyncio.create_task(photos.command(
+        {"op": "save", "revision": photos.read()["revision"], "config": photos.read()["config"]},
+        lambda: True,
+    ))
+    await settle()
+    with pytest.raises(ValueError, match="^busy$"):
+        await photos.command({"op": "refresh"}, lambda: True)
+    await gateway.clock.advance(31)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        await task
+    assert len(gateway.upstream.calls) == 1
+
+
+@pytest.mark.parametrize(("body", "command", "payload"), [
+    ({"op": "pause", "paused": True}, "toggle_pause", {}),
+    ({"op": "interval", "seconds": 45}, "set_interval", {"seconds": 45}),
+    ({"op": "resume", "seconds": 0}, "set_pause_auto_resume", {"seconds": 0}),
+    ({"op": "next"}, "next", {}),
+    ({"op": "previous"}, "previous", {}),
+])
+@async_test
+async def test_viewer_controls_require_observed_change(
+    service: tuple[PhotoSettings, SyntheticGateway], body: dict[str, Any],
+    command: str, payload: dict[str, Any],
+) -> None:
+    photos, gateway = service
+    task = asyncio.create_task(photos.command(body, lambda: True))
+    await settle()
+    assert gateway.upstream.calls == [(command, payload, 1)]
+    assert not task.done()
+    attrs = gateway.upstream.attributes[VIEWER]
+    if command == "toggle_pause":
+        attrs["paused"] = "true"
+        gateway.upstream.states[VIEWER] = "paused"
+    elif command == "set_interval":
+        attrs["interval_seconds"] = 45
+    elif command == "set_pause_auto_resume":
+        attrs["pause_auto_resume_s"] = 0
+    else:
+        attrs["image_url"] = "/local/photo-frame/live/1/photo_0002.jpg"
+    await gateway.clock.advance(0.2)
+    assert (await task)["status"] == "idle"
+
+
+@async_test
+async def test_navigation_with_no_new_image_is_unconfirmed(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    task = asyncio.create_task(photos.command({"op": "previous"}, lambda: True))
+    await gateway.clock.advance(6)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        await task
+
+
+@async_test
+async def test_reconnect_during_confirmation_fails_and_unlocks(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    task = asyncio.create_task(photos.command({"op": "pause", "paused": True}, lambda: True))
+    await settle()
+    gateway.upstream.generation += 1
+    await gateway.clock.advance(0.2)
+    with pytest.raises(ValueError, match="^unavailable$"):
+        await task
+    await gateway.clock.advance(0.5)
+    assert (await photos.command({"op": "refresh"}, lambda: True))["status"] == "idle"
+
+
+@async_test
+async def test_only_fixed_fetch_mapping_and_minimum_dispatch_gap(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    await photos.command({"op": "fetch", "revision": photos.read()["revision"], "index": 0}, lambda: True)
+    assert gateway.upstream.calls == [("sync_filter", {"filter_index": 0, "filter_name": "Invented"}, 1)]
+    with pytest.raises(ValueError, match="^busy$"):
+        await photos.command({"op": "refresh"}, lambda: True)
+    await gateway.clock.advance(0.5)
+    await photos.command({"op": "refresh"}, lambda: True)
+    assert gateway.upstream.calls[-1] == ("refresh_now", {}, 1)
+
+
+@async_test
+async def test_relay_failure_is_redacted_and_noop_does_not_toggle(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    assert (await photos.command({"op": "pause", "paused": False}, lambda: True))["viewer"]["paused"] is False
+    assert not gateway.upstream.calls
+    gateway.upstream.fail = True
+    with pytest.raises(ValueError, match="^unavailable$"):
+        await photos.command({"op": "refresh"}, lambda: True)
+
+
+@async_test
+async def test_invalid_config_details_do_not_escape_or_dispatch(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    with pytest.raises(ValueError, match="^invalid$"):
+        await photos.command(
+            {"op": "save", "revision": photos.read()["revision"], "config": {}}, lambda: True,
+        )
+    assert not gateway.upstream.calls
+    gateway.upstream.attributes[FETCHER].clear()
+    with pytest.raises(ValueError, match="^unavailable$"):
+        photos.read()
+
+
+@async_test
+async def test_cancellation_releases_command_lock_without_replay(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    gateway.upstream.hold = asyncio.Event()
+    task = asyncio.create_task(photos.command({"op": "refresh"}, lambda: True))
+    await settle()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    gateway.upstream.hold = None
+    await gateway.clock.advance(0.5)
+    await photos.command({"op": "refresh"}, lambda: True)
+    assert len(gateway.upstream.calls) == 2
+
+
+@async_test
+async def test_revoked_epoch_while_waiting_cannot_report_success(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    allowed = True
+    task = asyncio.create_task(photos.command({"op": "pause", "paused": True}, lambda: allowed))
+    await settle()
+    allowed = False
+    gateway.upstream.states[VIEWER] = "paused"
+    gateway.upstream.attributes[VIEWER]["paused"] = "true"
+    await gateway.clock.advance(0.2)
+    with pytest.raises(ValueError, match="^rejected$"):
+        await task

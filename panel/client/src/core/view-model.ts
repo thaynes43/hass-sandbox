@@ -10,10 +10,33 @@ export type AttributeValue = string | number | boolean
 
 export interface SchoolDay {
   menuLines?: string
+  classLines?: string
   date: string
   title: string
   text: string
   status: 'normal' | 'stale' | 'partial'
+}
+
+/** One published lunch day. `unreadable` marks a day the gateway refused, so it never looks like a blank. */
+export interface LunchDay {
+  date: string
+  notice?: string
+  options?: readonly string[]
+  includes?: readonly string[]
+  unreadable?: true
+}
+
+export interface LunchSchool {
+  title: string
+  /** `unavailable` is a selected school with no usable report. */
+  status: 'normal' | 'stale' | 'unavailable'
+  days: readonly LunchDay[]
+}
+
+/** Every date the lunch sensor holds for the selected schools. The publisher chooses the target day. */
+export interface LunchMenus {
+  target: string
+  schools: readonly LunchSchool[]
 }
 
 /** One row of the Schedule card: today or the next rotation, with the publisher's icon tokens. */
@@ -22,6 +45,17 @@ export interface GlanceDay {
   day: number | null
   note: string
   icons: readonly string[]
+}
+
+export interface RotationClass {
+  period: string
+  name: string
+  icon: string
+}
+
+export interface ScheduleCycle {
+  status: 'normal' | 'partial'
+  days: readonly (readonly RotationClass[])[]
 }
 
 export interface ForecastDay {
@@ -59,10 +93,14 @@ export interface Entry {
   photoRevision?: string
   yard?: number
   schoolDays?: readonly SchoolDay[]
+  lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
+  scheduleCycle?: ScheduleCycle
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
+  /** The controller can report its schedule even while there is no current frame. */
+  hasBoardStatus?: true
   key: string
   label: string
   group: string
@@ -164,13 +202,73 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
     const lines = row.menuLines
     const menuLines = group === 'lunch' && isText(lines) && lines.trim() && !NOT_PLAIN.test(lines.replaceAll('\n', ''))
       ? lines : undefined
-    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}) })
+    const classes = row.classLines
+    const classItems = group === 'schedule' && isText(classes, 4096) ? classes.split('\n') : []
+    const classLines = classItems.length <= 33 && classItems.every(line => line.trim() && !NOT_PLAIN.test(line))
+      ? classItems.join('\n') : undefined
+    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}), ...(classLines ? { classLines } : {}) })
   }
   return rows
 }
 
+const isDate = (value: unknown): value is string =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarInstant(value) !== null
+const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
+
+// Any fault drops the whole optional value. The detail then offers the seven-day rows as before.
+function lunchMenus(raw: unknown): LunchMenus | undefined {
+  if (!isModel(raw) || !isDate(raw.target) || !Array.isArray(raw.schools) || !raw.schools.length || raw.schools.length > 32) return
+  const schools: LunchSchool[] = []
+  let total = 0
+  for (const school of raw.schools) {
+    if (!isModel(school)) return
+    const { title, status, days } = school
+    if (!isLine(title, 80) || schools.some((other) => other.title === title) || !Array.isArray(days)) return
+    if (status !== 'normal' && status !== 'stale' && status !== 'unavailable') return
+    if ((total += days.length) > 256) return
+    const clean: LunchDay[] = []
+    for (const day of days) {
+      if (!isModel(day) || !isDate(day.date) || (clean.length && day.date <= clean[clean.length - 1].date)) return
+      const { date, notice, options, includes } = day
+      if (day.unreadable === true) {
+        clean.push({ date, unreadable: true })
+        continue
+      }
+      if (notice !== undefined && !isLine(notice, 1024)) return
+      for (const list of [options, includes]) {
+        if (list !== undefined && (!Array.isArray(list) || list.length > 64 || !list.every((item) => isLine(item, 1024)))) return
+      }
+      clean.push({ date, ...(notice ? { notice } : {}),
+        ...(options ? { options: [...options as string[]] } : {}), ...(includes ? { includes: [...includes as string[]] } : {}) })
+    }
+    schools.push({ title, status, days: clean })
+  }
+  return { target: raw.target, schools }
+}
+
 // Not plain text: control and layout characters and lone surrogates.
 const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
+
+function scheduleCycle(value: unknown): ScheduleCycle | undefined {
+  if (!isModel(value)) return
+  const { days, status } = value
+  if ((status !== 'normal' && status !== 'partial') || !Array.isArray(days) || days.length !== 6) return
+  const columns: RotationClass[][] = []
+  for (const day of days) {
+    if (!Array.isArray(day) || day.length > 32) return
+    const column: RotationClass[] = []
+    for (const block of day) {
+      if (!isModel(block)) return
+      const { name, period, icon } = block
+      if (!isText(name, 64) || !name.trim() || NOT_PLAIN.test(name) ||
+          !isText(period, 16) || !/^[A-Za-z0-9]+$/.test(period) ||
+          !isText(icon, 24) || !/^[a-z]+(-[a-z]+)*$/.test(icon)) return
+      column.push({ name, period, icon })
+    }
+    columns.push(column)
+  }
+  if (columns.some(day => day.length)) return { status, days: columns }
+}
 
 // One or two rows in date order, none of them empty and at least one with a day
 // and its icons. Any fault drops the whole list, and the summary text shows as before.
@@ -247,6 +345,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       clean[name] = value
     }
   }
+  if (group === 'calendar' && kind === 'calendar' && attributes.recurring === true) clean.recurring = true
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.
@@ -287,8 +386,14 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
-  if (group === 'schedule' && kind === 'sensor' && state !== null && !/^un(available|known)$/.test(state)) {
-    const glance = scheduleGlance(raw.scheduleGlance)
+  if (kind === 'sensor' && group === 'lunch') {
+    const menus = lunchMenus(raw.lunchMenus)
+    if (menus) entry.lunchMenus = menus
+  }
+  if (group === 'schedule' && kind === 'sensor' && !/^un(available|known)$/.test(state ?? '')) {
+    const cycle = scheduleCycle(raw.scheduleCycle)
+    if (cycle) entry.scheduleCycle = cycle
+    const glance = state === null ? undefined : scheduleGlance(raw.scheduleGlance)
     if (glance) entry.scheduleGlance = glance
   }
   if (group === 'weather' && kind === 'weather' && state !== null) {
@@ -350,10 +455,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }
-  // Exactly 132 cells from the Board's own alphabet. Anything else leaves the reading as it was.
-  const frame = raw.boardFrame
-  if (group === 'board' && kind === 'sensor' && state === 'ok' && typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) {
-    entry.boardFrame = frame
+  if (group === 'board' && kind === 'sensor' && state === 'ok') {
+    // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
+    const frame = raw.boardFrame
+    if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
+    if (isModel(raw.boardStatus)) entry.hasBoardStatus = true
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot
@@ -547,7 +653,7 @@ function calendarClockText(value: AttributeValue | undefined, now: number): stri
   return at === null || value.length === 10 ? value : formatClock(at, now)
 }
 
-function span(ms: number): string {
+export function span(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)

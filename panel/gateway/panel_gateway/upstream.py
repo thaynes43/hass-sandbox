@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from panel_gateway.board_frame import board_frame
+from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import compact_checkers
 from panel_gateway.clock import Clock, wait_for
@@ -42,6 +43,11 @@ _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
 _MAX_JSON = 65536
 
+# An absent schedule field can legitimately fall back to another publication.
+# A rejected one may have carried privacy flags. Keep only that fact until the
+# field is replaced or explicitly removed, including across partial HA updates.
+REJECTED_SCHEDULE_FIELD = object()
+
 
 def attribute_value(value: object) -> AttributeValue | None:
     """A bounded scalar HA attribute value, or ``None`` when it is not one we pass on."""
@@ -63,7 +69,7 @@ def _json_size(value: object) -> int | None:
         return None
 
 
-def upstream_value(key: str, raw: object) -> object:
+def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
@@ -76,10 +82,26 @@ def upstream_value(key: str, raw: object) -> object:
         # Keep only fixed checker rows and sanitized, bounded results.
         # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).
         return compact_checkers(raw)
+    if key in BOARD_FIELDS:
+        return board_field(key, raw, updated)
     if key == "current_frame":
         # Cache only the derived 132-cell board string; the raw JSON is never kept.
         return board_frame(raw)
-    if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
+    if key in {"today", "next", "days", "cycle"}:
+        if not isinstance(raw, dict):
+            return REJECTED_SCHEDULE_FIELD
+        size = _json_size(raw)
+        if size is None or size > _MAX_JSON:
+            return REJECTED_SCHEDULE_FIELD
+        if key != "cycle":
+            for row in raw.values() if key == "days" else (raw,):
+                if not isinstance(row, dict):
+                    return REJECTED_SCHEDULE_FIELD
+                classes = row.get("classes", [])
+                if not isinstance(classes, list) or any(not isinstance(item, dict) for item in classes):
+                    return REJECTED_SCHEDULE_FIELD
+        return raw
+    if key in {"active_countdown", "countdowns", "schools", "notifications"}:
         if not isinstance(raw, (dict, list)):
             return None
         # Countdowns keep only the fields rows read, so unused metadata (image
@@ -159,6 +181,7 @@ class Upstream:
         last_changed_entities: frozenset[str] = frozenset(),
         observed_states: frozenset[str] = frozenset(),
         unknown_calls: frozenset[ServiceCall] = frozenset(),
+        photo_settings: bool = False,
     ) -> None:
         self._transport = transport
         self._url = url
@@ -166,6 +189,7 @@ class Upstream:
         self.entity_ids = entity_ids  # the allowlist: the most that may ever be subscribed
         self._allowed_calls = allowed_calls
         self._unknown_calls = unknown_calls & allowed_calls
+        self._photo_settings = photo_settings
         self._clock = clock
         self._rng = rng
         self._limits = limits
@@ -300,6 +324,29 @@ class Upstream:
         result = reply.get("result")
         context = _context_id(result.get("context")) if isinstance(result, dict) else None
         return Dispatch(generation=generation, mark=mark, context_id=context)
+
+    async def photo_relay(self, command: str, payload: dict[str, Any], generation: int) -> None:
+        """One typed Photos operation, already validated by PhotoSettings, never a client service."""
+        from panel_gateway.photo_settings import PUBLISHERS
+
+        if not self._photo_settings or generation != self.generation or not self.scope_ready(PUBLISHERS):
+            raise UpstreamError("unavailable")
+        if command in {"toggle_pause", "set_interval", "set_pause_auto_resume", "next", "previous"}:
+            script = "wall_display_photo_frame_relay"
+        elif command in {"update_config", "sync_filter", "refresh_now"}:
+            script = "immich_fetcher_relay"
+        else:
+            raise UpstreamError("service_not_allowed")
+        conn = self._conn
+        if conn is None:
+            raise UpstreamError("unavailable")
+        data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        reply = await self._request(conn, {
+            "type": "call_service", "domain": "script", "service": script,
+            "service_data": {"command": command, "payload": data},
+        }, self._limits.service_timeout)
+        if reply.get("type") != "result" or reply.get("success") is not True:
+            raise UpstreamError("service_failed")
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.
@@ -674,7 +721,7 @@ class Upstream:
                     context = self._update_context(eid, data, replace=True)
                     self.attributes.pop(eid, None)
                     if state is not None:
-                        self._merge_attributes(eid, data.get("a"))
+                        self._merge_attributes(eid, data.get("a"), data.get("lu", data.get("lc")))
                     self._track_last_changed(eid, data, state, keep=False)
                     # A snapshot combines attributes from different events with only
                     # the entity's latest context. Only a change can prove an attribute.
@@ -700,7 +747,7 @@ class Upstream:
                 if state is None:
                     self.attributes.pop(eid, None)
                 else:
-                    self._merge_attributes(eid, plus.get("a"))
+                    self._merge_attributes(eid, plus.get("a"), plus.get("lu", plus.get("lc")))
                 # A last-updated-only, attribute-only or same-state change keeps the time.
                 same = "s" not in plus or (previous is not None and state == previous)
                 self._track_last_changed(eid, plus, state, keep=same)
@@ -827,15 +874,23 @@ class Upstream:
             self.forecasts[eid] = rows
             self._notify()
 
-    def _merge_attributes(self, eid: str, delta: object) -> None:
-        """Merge allowlisted attribute keys; an invalid value drops the key rather than keep it stale."""
+    def _merge_attributes(self, eid: str, delta: object, updated: object = None) -> None:
+        """Replace stale values with bounded data, a schedule rejection marker, or absence."""
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return
         attrs = self.attributes.setdefault(eid, {})
         for key in allowed:
             if key in delta:
-                value = upstream_value(key, delta[key])
+                raw = delta[key]
+                if self._photo_settings and eid == "sensor.immich_fetcher_status" and key in {
+                    "filters", "people_available", "location_aliases", "albums_available",
+                    "favorite_people", "empty_filters",
+                }:
+                    # A large or incomplete field must never become a writable subset.
+                    value: object = raw if type(raw) is str and len(raw) <= 524288 else None
+                else:
+                    value = upstream_value(key, raw, updated)
                 if value is None:
                     attrs.pop(key, None)
                 else:

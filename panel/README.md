@@ -22,13 +22,16 @@ short summaries from existing AppDaemon sensors. Missing readings appear as
 unavailable. During an outage, retained values carry a warning until a fresh
 snapshot arrives. There is no demonstration feed in the connected build.
 
-This version is read-only. Open the calendar, weather, school lunch, schedule,
-notifications, kitchen timers, health, countdown, garage, locks, climate, movies
-and cameras cards for [detailed views](client/README.md).
+Displays are read-only by default. The separate [LAN controls build](runtime/README.md#lan-controls)
+requires explicit grants for each authorized display. Photos settings have
+their own opt-in. Tap a Home card for its [detailed view](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
 entity readings. Room headers can show ordered facts from their existing
-bindings. Lunch offers the available dates and schools from the published menus.
+bindings. Lunch compares the selected schools' week and offers
+each school's published months and dates. Schedule shows the six-day
+rotation and dated classes when available. Board shows the controller
+preview, queue and sleep schedule.
 Photos follows the current Immich frame. The [LAN runtime](runtime/README.md#home-cameras)
 can serve still previews on demand and optionally play one selected camera.
 Both media options default to off.
@@ -52,6 +55,8 @@ npm run check
 npm test
 npm run build
 npm run check:bundle
+npm run build:controls
+npm run check:controls
 ```
 
 ```sh

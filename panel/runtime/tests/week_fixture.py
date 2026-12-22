@@ -57,12 +57,14 @@ def schedule_attributes(today: date):
         "day": i % 6 + 1, "classes": [{"short": f"Lab {i}"}],
     } for i, stamp in enumerate(dates)}
     days[dates[0]]["classes"] = [
-        {"short": "Science", "icon": "mdi:flask"},
+        {"short": "Science", "icon": "mdi:flask", "period": "6B1", "start": "08:15", "end": "09:05"},
         {"short": "NeverShowHiddenClass", "icon": "mdi:food", "hidden": "true"},
     ]
     days[dates[0]]["note"] = "Early release"
     for n, token in enumerate(("earth", "run", "music", "laptop", "cog", "trumpet", "library", "violin")):
-        days[dates[0]]["classes"].append({"short": f"Period {n + 2}", "icon": f"mdi:{token}"})
+        days[dates[0]]["classes"].append({
+            "short": "Science" if n == 7 else f"Lab {n + 2}", "period": f"6B{n + 2}", "icon": f"mdi:{token}",
+        })
     days[dates[1]]["classes"] = [
         {"short": "Art", "icon": "mdi:palette"},
         {"short": "NeverShowCalendarClass", "icon": "mdi:run", "hide_on_calendars": "1"},
@@ -72,8 +74,17 @@ def schedule_attributes(today: date):
         "today": {"date": dates[0], "day": 1}, "next": {"date": dates[1], "day": 2},
         "days": days,
         "cycle": {
-            "1": [{"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant"}],
-            "2": [{"short": "NeverShowCycleMusic", "icon": "mdi:music"}],
+            "1": [
+                {"short": "Science", "period": "6B1", "icon": "mdi:flask", "teacher": "NeverShowTeacher"},
+                {"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant", "period": "6B2", "hidden": True},
+                {"short": "History", "period": "6B3", "icon": "mdi:earth"},
+            ],
+            "2": [
+                {"short": "Art", "period": "6B1", "icon": "mdi:palette"},
+                {"short": "Music", "period": "6B2", "icon": "mdi:music"},
+                {"short": "NeverShowHiddenClass", "period": "6B3", "icon": "mdi:food"},
+            ],
+            "6": [{"short": "Science", "period": "6B1", "icon": "mdi:flask"}],
         },
     }
 

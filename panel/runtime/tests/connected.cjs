@@ -428,20 +428,43 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await escape()
   await home()
 
-  // Diagnostics owns its fault drill. It still needs a separate failure
-  // boundary, but opening it should only fetch one on-demand script.
+  // Inject one render failure into the test response. Production has no fault
+  // drill or switch; the real lazy route still exercises its error boundary.
   const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
   const loaded = scripts()
+  let injected = false
+  await page.route(/\/assets\/Diagnostics-[^/]+\.js(?:\?.*)?$/, async route => {
+    const response = await route.fetch()
+    const source = await response.text()
+    const exported = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\}\s*;?\s*$/
+    assert.match(source, exported, 'Diagnostics has one default component export')
+    const body = source.replace(exported, (_, component) => `
+      let faultOnce = true;
+      function DiagnosticsBoundaryProbe(...args) {
+        if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
+        return ${component}(...args);
+      }
+      export { DiagnosticsBoundaryProbe as default };
+    `)
+    injected = true
+    await route.fulfill({ response, body })
+  }, { times: 1 })
   await id('nav-diagnostics').tap()
-  await id('fault-drill').waitFor()
+  const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
+  await fault.waitFor()
+  assert.equal(injected, true)
   assert.equal(await page.locator('.home-layer .group').count(), 0)
   assert.equal(scripts(), loaded + 1)
-  await id('seed-fault').tap()
-  const fault = page.locator('[data-slot="diagnostics.fault-drill"][data-state="faulted"]')
-  await fault.waitFor()
-  await id('seed-fault').tap()
+  assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
+  assert.equal(await id('nav-home').isVisible(), true)
   await fault.getByRole('button', { name: 'Try again' }).tap()
-  await id('fault-drill').waitFor()
+  await id('panel-diagnostics').waitFor()
+  assert.equal(await id('seed-fault').count(), 0)
+  assert.equal(await id('fault-drill').count(), 0)
+  const facts = id('panel-diagnostics').locator('dl')
+  assert.match(await facts.innerText(), /Commands\s+(?:None\. Read-only build\.|Display and view grants required\. None in Diagnostics\.)/)
+  assert.match(await facts.innerText(), /Module faults\s+1\b/)
+  await id('reset-layout').waitFor()
   await top.tap()
   await home()
   assert.equal(scripts(), loaded + 1)
@@ -972,7 +995,7 @@ async function glanceShows(page, label, title, others) {
   }, [label, title, others])
 }
 
-async function checkBoard({ origin, page, home, id, send, faults, requests }) {
+async function checkBoard({ origin, page, cdp, home, id, send, faults, requests }) {
   let boardReading, imageReading
   page.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
@@ -980,7 +1003,7 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
       const model = message.type === 'snapshot' ? message.model : message.changes
       if (model?.board_status) boardReading = model.board_status
       if (model?.board_image) imageReading = model.board_image
-      if (/"(?:current_frame|entity_picture|queue|library)"\s*:|sensor\.vestaboard_configuration_status/.test(payload)) {
+      if (/"(?:current_frame|entity_picture|queue|queue_sequence|library|automations)"\s*:|sensor\.vestaboard_configuration_status|NeverShowBoard/.test(payload)) {
         faults.push('raw upstream board record leaked')
       }
     })
@@ -1055,23 +1078,80 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
   await fitsHome()
   assert.equal(imageReading?.kind, 'image')
   assert.equal(Object.hasOwn(imageReading, 'boardFrame'), false)
+  assert.equal(Object.hasOwn(imageReading, 'boardStatus'), false)
   assert.deepEqual(imageReading.attributes, {})
+  const posted = Date.parse('2025-01-01T12:00:00Z')
+  await setPanelTime(page, posted)
   await card.tap()
+  await id('board-detail').waitFor()
   await showsFrame(detail, initial)
+  await detail.getByText('Calendar clock', { exact: true }).waitFor()
+  await detail.getByText('Sleeping until 7:30 AM').waitFor()
+  await id('board-ttl').getByText('5:00 left').waitFor()
+  await id('board-schedule').getByText('Fallback').waitFor()
+  await id('board-schedule').getByText('Pending').waitFor()
+  await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
+  assert.equal(await id('board-schedule').getByText('AI message').count(), 0)
+  assert.equal(boardReading.boardStatus.sequence[0].at, posted / 1000 + 300)
+  await setPanelTime(page, posted + 60000)
+  await id('board-ttl').getByText('4:00 left').waitFor()
+  await id('board-schedule').getByText(/Fallback.*4:00 left/).waitFor()
+  await id('board-queue').tap()
+  await id('board-schedule').getByText('Pending').waitFor({ state: 'detached' })
+  await id('board-schedule').getByText('Art library', { exact: true }).waitFor()
+  await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
+  assert.equal(await id('board-schedule').getByText(/Fallback|left/).count(), 0)
+  await id('board-queue').press('Enter')
+  await id('board-schedule').getByText('Pending').waitFor()
+  await setPanelTime(page, posted + 301000)
+  await id('board-schedule').getByText(/Fallback.*Estimate passed/).waitFor()
+  await id('board-ttl').getByText('Expired').waitFor()
+  // An idle controller still reports sleep and upcoming automations.
+  await send('board idle')
+  await detail.getByTestId('board-frame').waitFor({ state: 'detached' })
+  await detail.getByText('No frame available').waitFor()
+  await detail.getByText('Sleeping until 7:30 AM').waitFor()
+  await id('board-ttl').getByText('No expiry reported').waitFor()
+  await id('board-schedule').getByText('Nothing queued').waitFor()
+  await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
+  assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
+  await id('board-info').tap()
+  await showsReadings(detail, 'detail', /^ok$/i)
+  await back.tap()
+  await card.tap()
+  await id('board-schedule').waitFor()
   await send('board update')
   await showsFrame(detail, updated)
+  await id('board-schedule').getByText('Nothing queued').waitFor()
+  assert.equal(await detail.getByText('Sleeping until 7:30 AM').count(), 0)
+  await setPanelTime(page, null)
   await page.setViewportSize({ width: 1280, height: 720 })
   await back.tap()
   await showsFrame(card, updated)
   await fitsHome()
+  const bounds = await card.boundingBox()
+  const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  await delay(650)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await id('detail-board_status').waitFor()
+  await showsFrame(detail, updated)
+  await back.tap()
+  await card.tap()
+  await id('board-queue').waitFor()
+  assert.ok(await id('board-detail').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  await back.tap()
   await page.setViewportSize({ width: 1920, height: 1080 })
 
   await send('board malformed')
   await showsReadings(card, 'entry', /^ok$/i)
   await card.tap()
-  await showsReadings(detail, 'detail', /^ok$/i)
+  await detail.getByText('No frame available').waitFor()
+  await detail.getByText('Manual', { exact: true }).waitFor()
+  assert.equal(await detail.getByTestId('board-frame').count(), 0)
   await send('board update')
   await showsFrame(detail, updated)
+  assert.equal(await detail.getByText('No frame available').count(), 0)
   await send('board lost')
   await showsReadings(detail, 'detail', 'Unavailable')
   await back.tap()
@@ -1416,7 +1496,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   })
   assert.equal(reads().at(-1), origin + '/assets/yard/day')
   await id('nav-diagnostics').tap()
-  await id('fault-drill').waitFor()
+  await id('panel-diagnostics').waitFor()
   await page.waitForFunction(async () => {
     const response = await fetch('./assets/yard/day', { headers: { 'X-Panel-Frame': '1' } })
     return response.status === 404
@@ -2315,6 +2395,11 @@ async function checkWeek(display) {
   await id('school-detail').waitFor()
   const later = lunchReport.schoolDays.find(row => row.text.startsWith('Soup 6,'))
   assert.ok(later, 'the later menu remains available in detail')
+  // The week opens first. The later date is in that school's month view, which may be the next month.
+  await id('lunch-week-menu').waitFor()
+  await id('lunch-tabs-menu').getByRole('button', { name: later.title, exact: true }).tap()
+  const shownMonth = await id('lunch-month-menu').getAttribute('data-month')
+  if (shownMonth !== later.date.slice(0, 7)) await id('lunch-next-menu').tap()
   await id(`school-day-menu-${later.date}`).tap()
   await text('Soup 6')
   await text('Stale')
@@ -2375,17 +2460,40 @@ async function checkWeek(display) {
   await rows.first().tap()
   await id('school-detail').waitFor()
   const schoolRows = id('school-rows-rotation')
+  const matrix = id('school-matrix-rotation')
+  await matrix.waitFor()
+  assert.doesNotMatch(JSON.stringify(rotationReport), /NeverShow/)
+  assert.deepEqual(await matrix.getByRole('rowheader').allTextContents(), ['6B1', '6B2', '6B3'])
+  assert.equal(await matrix.getByRole('columnheader').count(), 7)
+  assert.match(await matrix.getByRole('columnheader').nth(1).innerText(), /Today/)
+  assert.match(await matrix.getByRole('columnheader').nth(2).innerText(), /Tomorrow/)
+  assert.deepEqual(await id('school-legend-rotation').locator('.subject').allTextContents(),
+    ['Science', 'History', 'Art', 'Music'])
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    assert.ok(await within(matrix), 'rotation fits the sheet at ' + width)
+    assert.ok(await id('school-detail').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  }
   await id(`school-day-rotation-${today}`).tap()
-  await schoolRows.getByText(/Science.*Period 9.*Early release/).waitFor()
-  assert.match(await schoolRows.innerText(), /Early release/, 'the detail retains the published note')
+  await schoolRows.waitFor()
+  const lines = await schoolRows.getByRole('listitem').allTextContents()
+  assert.equal(lines.length, 10)
+  assert.equal(lines[0], 'Early release')
+  assert.equal(lines[1], 'Period 6B1 · 8:15–9:05 AM · Science')
+  assert.equal(lines.at(-1), 'Period 6B9 · Science')
+  assert.doesNotMatch(await schoolRows.innerText(), /History|NeverShow/)
   await id(`school-day-rotation-${next}`).tap()
   await schoolRows.getByText('Art', { exact: true }).waitFor()
   await id(`school-day-rotation-${scheduleDates.at(-1)}`).tap()
   await text('Lab 6')
   await text('Partial')
   assert.doesNotMatch(await detail.innerText(), /NeverShow/)
+  await id('school-rotation-rotation').tap()
+  await matrix.waitFor()
   await send('week summer')
+  await matrix.waitFor({ state: 'detached' })
   await text('Lab', false)
+  assert.equal(Object.hasOwn(rotationReport, 'scheduleCycle'), false)
   assert.equal(rotationReport?.state, null)
   assert.equal(Object.hasOwn(rotationReport, 'scheduleGlance'), false)
   assert.equal(Object.hasOwn(rotationReport, 'schoolDays'), false)

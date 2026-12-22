@@ -72,7 +72,13 @@ test('the build writes the sprite into the page and compiles the built component
   const config = read('../vite.config.ts')
   assert.match(config, /import \{ iconSprite \} from '\.\/icon-sprite\.ts'/)
   // Ahead of the Svelte plugin, so the compiler sees the built component.
-  assert.match(config, /plugins: \[iconSprite\(\), svelte\(\), browserRuntime\(\), versionFile\(version, env\.VITE_PANEL_CONTROLS === '1'\)\]/)
+  assert.match(config, /const controls = env\.VITE_PANEL_CONTROLS === '1'/)
+  assert.ok(config.includes(`plugins: [
+      iconSprite(),
+      svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
+      browserRuntime(controls),
+      versionFile(version, controls),
+    ]`))
   // The module is part of what the build is made from.
   assert.match(config, /const files = \[[^\]]*'icon-sprite\.ts'[^\]]*\]/)
   // The source page stays as it is: the sprite exists only in the built page.

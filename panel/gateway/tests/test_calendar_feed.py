@@ -134,12 +134,36 @@ def test_mixed_entries_have_the_exact_wire_shape_and_order() -> None:
         "label": "Family", "group": "calendar", "kind": "calendar", "state": "on",
         "attributes": {
             "start_time": "2026-12-14T09:30:00-05:00", "end_time": "2026-12-14T11:00:00-05:00", "message": "Dentist",
+            "recurring": True,
         },
     }
     assert values[2]["state"] == "off"
     text = json.dumps(model)
     for leaked in ("private note", "Private Rd", "uid-1", "FREQ", "Ended", "Next week", "Yesterday", CAL):
         assert leaked not in text
+
+
+@pytest.mark.parametrize(
+    ("extra", "marked"),
+    [
+        ({"rrule": "FREQ=WEEKLY;BYDAY=MO"}, True),
+        ({"recurrence_id": "20261215T090000"}, True),
+        ({"rrule": None, "recurrence_id": "20261215"}, True),
+        ({}, False),
+        ({"rrule": None, "recurrence_id": None}, False),
+        ({"rrule": "", "recurrence_id": "  "}, False),
+        ({"rrule": True, "recurrence_id": {"rrule": "FREQ=DAILY"}}, False),
+        ({"rrule": ["FREQ=DAILY"], "recurring": True}, False),
+    ],
+)
+def test_a_repeating_event_sends_a_flag_and_never_its_rule(extra: dict[str, object], marked: bool) -> None:
+    plain = _project([ev("2026-12-15", "2026-12-16", "Class")])
+    model = _project([ev("2026-12-15", "2026-12-16", "Class", **extra)])
+    (value,) = model.values()
+    assert value["attributes"].get("recurring") is (True if marked else None)
+    assert set(value["attributes"]) - {"recurring"} == {"start_time", "end_time", "message"}
+    assert list(model) == list(plain)  # the flag never changes a key
+    assert "FREQ" not in json.dumps(model) and "20261215" not in json.dumps(model)
 
 
 def test_keys_are_stable_unique_and_avoid_taken_ids() -> None:
@@ -290,7 +314,7 @@ async def test_feed_replaces_the_source_without_blocking_the_first_snapshot() ->
         model = _apply(snap["model"], await h.tick(c, 1))
         assert "item_002" not in model and len(_cal_keys(model)) == 3
         assert model["item_001"] == snap["model"]["item_001"]
-        assert all(set(v["attributes"]) <= {"message", "start_time", "end_time"} for v in model.values() if v["group"] == "calendar")
+        assert all(set(v["attributes"]) <= {"message", "start_time", "end_time", "recurring"} for v in model.values() if v["group"] == "calendar")
 
 
 @async_test

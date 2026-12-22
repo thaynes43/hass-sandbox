@@ -206,6 +206,56 @@ async function roomTileLevel(display, key, percent) {
     'tile background shows the confirmed ' + percent + '% level')
 }
 
+async function photoEditor(wall) {
+  const pattern = '**/assets/photo-settings'
+  const synthetic = {
+    revision: 'a'.repeat(64), status: 'idle', active: 0, empty: [],
+    viewer: { paused: false, interval: 30, resume: 600 },
+    people: ['Synthetic person'], albums: ['Synthetic album'],
+    config: {
+      filters: [{ name: 'Synthetic filter', selection: 'all_photos', rating: 4 }],
+      num_photos: 10, update_interval_minutes: 60, download_quality: 'original',
+      location_aliases: {}, favorite_people: [], people_cutoff: 5, show_favorite_people_only: false,
+    },
+  }
+  const requests = [], posts = []
+  const intercept = async route => {
+    const request = route.request()
+    requests.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'] })
+    if (request.method() === 'GET') {
+      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
+    } else if (request.method() === 'POST') {
+      const body = request.postDataJSON()
+      posts.push(body)
+      await route.fulfill(posts.length === 1
+        ? { status: 409, headers: { 'Cache-Control': 'no-store' }, body: '' }
+        : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify({ ...synthetic, revision: 'b'.repeat(64), config: body.config }) })
+    } else await route.fulfill({ status: 400, body: '' })
+  }
+  await wall.page.route(pattern, intercept)
+  try {
+    await wall.id('group-photos').tap()
+    const editor = wall.id('photo-settings')
+    await editor.getByTestId('photo-edit-0').tap()
+    const name = editor.getByLabel('Filter name', { exact: true })
+    await name.fill('Synthetic renamed')
+    await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
+    await editor.getByText('Settings changed elsewhere. Reload before saving.', { exact: true }).waitFor()
+    assert.equal(await name.inputValue(), 'Synthetic renamed', 'conflict must retain the unsaved draft')
+    await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
+    await editor.getByText('Saved', { exact: true }).waitFor()
+    const expected = { ...synthetic.config, filters: [{ ...synthetic.config.filters[0], name: 'Synthetic renamed' }] }
+    assert.deepEqual(posts, [1, 2].map(() => ({ op: 'save', revision: synthetic.revision, config: expected })))
+    assert.ok(posts.every(body => body.config.download_quality === 'original' && body.config.filters[0].rating === 4), 'saving must preserve hidden quality and rating')
+    assert.deepEqual(requests, ['GET', 'POST', 'POST'].map(method => ({ method, epoch: String(wall.observed.current().epoch) })))
+    await wall.page.locator('main > .scrim').tap({ position: { x: 8, y: 8 } })
+    await editor.waitFor({ state: 'detached' })
+    await wall.id('detail').waitFor({ state: 'detached' })
+  } finally {
+    await wall.page.unroute(pattern, intercept)
+  }
+}
+
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
   const wall = await display(browser, origin, wallAgent)
@@ -230,6 +280,7 @@ async function check(browser, fixture, send) {
       await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
       await display.id('detail').getByTestId('back').tap()
     }
+    await photoEditor(wall)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key])
