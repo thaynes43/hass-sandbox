@@ -158,6 +158,28 @@ async def test_device_dispatch_is_fixed_and_ack_is_not_confirmation(
         assert statuses(client) == ["confirmed"]
 
 
+@pytest.mark.parametrize(("entity", "action", "args", "attributes"), [
+    (THERMOSTAT, "temperature", {"step": 21}, {"temperature": 70.5}),
+    (PLAYER, "volume", {"percent": 35}, {"volume_level": 0.35}),
+])
+@async_test
+async def test_fresh_device_attribute_delta_inherits_prior_call_context(
+    entity: str, action: str, args: dict[str, Any], attributes: dict[str, Any],
+) -> None:
+    async with harness() as h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-compact-device"
+        await client.send(intent(snap["epoch"], entity, action, args))
+        assert statuses(client) == ["accepted"]
+        h.ha.push_raw_event({"c": {entity: {"+": {"c": "ctx-compact-device"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        h.ha.push_raw_event({"c": {entity: {"+": {"a": attributes}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["confirmed"]
+
+
 @async_test
 async def test_home_grants_keep_readers_and_other_views_unprivileged() -> None:
     async with harness() as h:

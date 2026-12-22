@@ -109,7 +109,7 @@ class UpstreamError(Exception):
     pass
 
 
-_Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object]]
+_Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object], bool]
 _EMPTY: Mapping[str, object] = {}
 
 
@@ -207,10 +207,13 @@ class Upstream:
         # Each ready upstream connection is a new generation; state and commands are bound to it.
         self.generation = 0
         self._obs_seq = 0
-        # Per entity, the last few observations: (sequence, HA context, the states HA held once
-        # that observation's event was applied, the target as reported, absent if unusable,
-        # and the target's observed attribute keys that this event itself reported).
+        # Per entity: (sequence, reconstructed HA context, states after this event with
+        # the target as observed, its declared attributes from this event, and whether
+        # this event explicitly reported the target state).
         self._observations: dict[str, deque[_Observation]] = {}
+        # Compact HA contexts are deltas too: an omitted id keeps the last explicit
+        # id on this subscription. Never learn one from a service ACK.
+        self._contexts: dict[str, str] = {}
         # Daily forecasts: only for weather entities the caller authorises that are also
         # allowlisted, desired, subscribed and reporting a usable state. Rows are sanitised
         # (``forecast.py``) and keyed by server-side entity_id.
@@ -330,17 +333,25 @@ class Upstream:
         other entity a confirmation rule reads, cannot lend a match to the command.
         The target is absent when the observation carried no usable state.
         With ``require_context`` a call HA returned no usable context for has none.
+        Strict state-only confirmation also requires an explicit target state field.
         """
-        return [states for states, _ in self.correlated_observations(entity_id, dispatch, require_context)]
+        return [
+            states for states, _ in self.correlated_observations(
+                entity_id, dispatch, require_context, require_state=require_context,
+            )
+        ]
 
     def correlated_observations(
-        self, entity_id: str, dispatch: Dispatch, require_context: bool = False
+        self, entity_id: str, dispatch: Dispatch, require_context: bool = False,
+        *, require_state: bool = False,
     ) -> list[tuple[Mapping[str, str], Mapping[str, object]]]:
         """Like ``correlated_states``, each with the target's observed attributes (OP1228).
 
         The attributes are only the keys declared for confirmation that this
         observation's own event reported with a valid value: never the cache, so an
         observation that carried only a state, or only other attributes, reports none.
+        Strict observations require a fresh target state or declared attribute;
+        ``require_state`` additionally excludes attribute-only observations.
         """
         if dispatch.generation != self.generation or not self.available:
             return []
@@ -353,8 +364,10 @@ class Upstream:
             return []
         return [
             (states, reported)
-            for seq, context, states, reported in self._observations.get(entity_id, ())
+            for seq, context, states, reported, fresh_state in self._observations.get(entity_id, ())
             if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id)
+            and (not require_context or fresh_state or reported)
+            and (not require_state or fresh_state)
         ]
 
     # -- internals -------------------------------------------------------------------
@@ -635,6 +648,7 @@ class Upstream:
     def _clear_state(self) -> None:
         self.states.clear()
         self.attributes.clear()
+        self._contexts.clear()
         self.state_revision += 1
 
     def _replace(self, event: dict[str, Any]) -> None:
@@ -651,19 +665,20 @@ class Upstream:
         """
         self.state_revision += 1
         scope = self.subscribed | self.desired
-        seen: list[tuple[str, object, str | None, Mapping[str, object]]] = []
+        seen: list[tuple[str, object, str | None, Mapping[str, object], bool]] = []
         added = event.get("a")
         if isinstance(added, dict):
             for eid, data in added.items():
                 if eid in scope and eid in self.entity_ids and isinstance(data, dict):
                     state = self._store(eid, data.get("s"))
+                    context = self._update_context(eid, data, replace=True)
                     self.attributes.pop(eid, None)
                     if state is not None:
                         self._merge_attributes(eid, data.get("a"))
                     self._track_last_changed(eid, data, state, keep=False)
                     # A snapshot combines attributes from different events with only
                     # the entity's latest context. Only a change can prove an attribute.
-                    seen.append((eid, data.get("c"), state, _EMPTY))
+                    seen.append((eid, context, state, _EMPTY, state is not None))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
@@ -690,16 +705,42 @@ class Upstream:
                 same = "s" not in plus or (previous is not None and state == previous)
                 self._track_last_changed(eid, plus, state, keep=same)
                 observed = None if eid in self._observed_states and "s" not in plus else state
-                seen.append((eid, plus.get("c"), observed, self._reported(eid, state, plus.get("a"))))
+                reported = self._reported(eid, state, plus.get("a"))
+                context = self._update_context(eid, plus)
+                # Context supplies identity, never evidence from cached values. Strict
+                # confirmations separately require a fresh state or declared attribute.
+                seen.append((eid, context, observed, reported, "s" in plus and state is not None))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
                     self.attributes.pop(eid, None)
+                    self._contexts.pop(eid, None)
         # The connected policy cannot dispatch commands. It needs no history of state maps.
         if seen and self._allowed_calls:
             self._observe(seen)
+
+    def _update_context(self, eid: str, data: dict[str, Any], *, replace: bool = False) -> str | None:
+        """Reconstruct only the id from HA's compact context, within one subscription."""
+        if not self._allowed_calls:
+            return None  # a read-only policy needs no command correlation data
+        if replace:
+            self._contexts.pop(eid, None)
+        if "c" in data:
+            raw = data["c"]
+            # HA sends only changed context fields; parent/user changes keep the id.
+            metadata_only = (
+                isinstance(raw, dict) and bool(raw) and "id" not in raw
+                and raw.keys() <= {"parent_id", "user_id"}
+            )
+            if not metadata_only:
+                context = _context_id(raw)
+                if context is None:
+                    self._contexts.pop(eid, None)
+                else:
+                    self._contexts[eid] = context
+        return self._contexts.get(eid)
 
     def _forecast_eligible(self, eid: str) -> bool:
         return (
@@ -839,7 +880,7 @@ class Upstream:
                     reported[key] = value
         return reported or _EMPTY
 
-    def _observe(self, seen: list[tuple[str, object, str | None, Mapping[str, object]]]) -> None:
+    def _observe(self, seen: list[tuple[str, object, str | None, Mapping[str, object], bool]]) -> None:
         """Record each observation with one consistent copy of the states after its event.
 
         Storage stays bounded: each entity keeps its last few observations, and each
@@ -847,7 +888,7 @@ class Upstream:
         confirmation attributes as that event reported them.
         """
         after = dict(self.states)
-        for eid, context, state, reported in seen:
+        for eid, context, state, reported, fresh_state in seen:
             states: Mapping[str, str] = after
             if after.get(eid) != state:  # the target exactly as this observation reported it
                 own = dict(after)
@@ -857,7 +898,7 @@ class Upstream:
                 states = own
             self._obs_seq += 1
             ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
-            ring.append((self._obs_seq, _context_id(context), states, reported))
+            ring.append((self._obs_seq, _context_id(context), states, reported, fresh_state))
 
     def _store(self, eid: str, state: object) -> str | None:
         """Cache a valid reported state and return it; an invalid one is ignored (``None``)."""
@@ -868,6 +909,8 @@ class Upstream:
         return None
 
     def _set_available(self, available: bool) -> None:
+        if not available:
+            self._contexts.clear()
         if available == self.available:
             return
         self.available = available
