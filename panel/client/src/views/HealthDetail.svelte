@@ -4,12 +4,7 @@
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
 
-  /*
-   * Home's Health group as a status board, in place of the plain sheets. The
-   * heartbeat keeps the left side. The other entries are in lanes at the
-   * right, the most pressing first. It is read-only: it takes the entries and
-   * the clock it is handed, and has no timer, request or action of its own.
-   */
+  // Only the shared clock and reported readings drive this board.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   const board = $derived(healthBoard(entries, now))
@@ -23,25 +18,23 @@
     <p class="card muted none">This is no longer reported.</p>
   {:else}
     <section class="pulse card" data-rank={beat?.rank ?? 'none'} aria-label="Heartbeat">
-      <div class="top">
-        <span class="mark"><Icon name="health" /></span>
-        <span class="kicker grow">Heartbeat</span>
-        {#if beat}
-          <span class="word">{beat.word}</span>
-        {/if}
-      </div>
+      <span class="mark"><Icon name="health" /></span>
       {#if beat}
         <article class="beat" data-testid="detail-{beat.entry.key}" data-tone={beat.reading.tone}>
-          <h2>{beat.entry.label}</h2>
-          <p class="age">{beat.reading.value}</p>
-          {#if beat.reading.detail}
-            <p class="stamp">{beat.reading.detail}</p>
-          {/if}
-          <Facts rows={beat.rows} />
+          <div>
+            <h2>{beat.entry.label}</h2>
+            {#if beat.reading.detail}
+              <p class="stamp">{beat.reading.detail}</p>
+            {/if}
+            <Facts rows={beat.rows} />
+          </div>
+          <div class="timing">
+            <span class="word">{beat.word}</span>
+            <span class="age">{beat.reading.value}</span>
+          </div>
         </article>
       {:else}
-        <p class="age">No heartbeat</p>
-        <p class="stamp">Health has no single date and time reading to use as a heartbeat.</p>
+        <p class="grow">No heartbeat reported</p>
       {/if}
       {#if board.tally.length > 0}
         <div class="tally">
@@ -56,19 +49,28 @@
     <div class="ledger" role="region" aria-label="Reported checks" tabindex="0">
       {#each board.lanes as lane (lane.rank)}
         <section class="lane" data-testid="health-lane-{lane.rank}" data-rank={lane.rank}>
-          <p class="lanehead"><span>{lane.title}</span><span class="lanecount">{lane.checks.length}</span></p>
+          {#if board.lanes.length > 1 || lane.rank !== 'ok'}
+            <p class="lanehead">{lane.title}</p>
+          {/if}
           <div class="checks">
             {#each lane.checks as check (check.entry.key)}
               {@const open = opened === check.entry.key}
+              {@const simple = check.rank === 'ok' && check.reading.value.toLowerCase() === 'ok' && !check.reading.detail && check.reading.title === check.entry.label && !check.rows.length && !check.long}
               <article
                 class="check"
+                class:simple
                 class:closed={check.long && !open}
                 data-testid="detail-{check.entry.key}"
                 data-tone={check.reading.tone}
                 data-rank={check.rank}
               >
+                {#if simple}
+                  <span class="tick" role="img" aria-label={check.word}><Icon name="check" /></span>
+                {/if}
                 <h2>{check.entry.label}</h2>
-                <p class="value" class:wordy={check.wordy}>{check.reading.value}</p>
+                {#if !simple}
+                  <p class="value" class:wordy={check.wordy}>{check.reading.value}</p>
+                {/if}
                 {#if check.reading.title !== check.entry.label}
                   <p class="clip">{check.reading.title}</p>
                 {/if}
@@ -93,34 +95,38 @@
 </div>
 
 <style>
-  /*
-   * Role tokens only, and only text on a fill the theme tests pair up. A block
-   * on a colored fill sets quiet and rule to its own text color, so nothing
-   * muted is put on a color it was not chosen for.
-   */
   .board {
     --quiet: var(--muted);
     --rule: var(--line);
+    --good: light-dark(#006959, #79e1b2);
     display: grid;
     flex: 1;
-    grid-template-columns: 540px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     gap: var(--gap);
     min-height: 0;
+    min-width: 0;
   }
 
   .none {
-    grid-column: 1 / -1;
+    grid-row: 1 / -1;
     align-self: start;
   }
 
   .pulse {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 28px;
+    align-items: center;
+    gap: 1em;
+    padding: 0.8em 1.1em;
+    max-height: 30vh;
     overflow-y: auto;
     overflow-wrap: anywhere;
     touch-action: pan-y;
+    font-size: clamp(16px, 1.12vw, 24px);
+    line-height: 1.25;
+  }
+
+  .pulse[data-rank='ok'] {
+    background: linear-gradient(105deg, color-mix(in srgb, var(--good) 12%, var(--surface)), var(--surface));
   }
 
   .pulse[data-rank='overdue'] {
@@ -138,44 +144,55 @@
     color: var(--on-attention);
   }
 
-  .top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+  .mark,
+  .tick {
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: 50%;
+    width: 2.7em;
+    height: 2.7em;
+    background: color-mix(in srgb, currentColor 12%, transparent);
   }
 
   .mark :global(svg) {
-    width: 44px;
-    height: 44px;
+    width: 65%;
+    height: 65%;
   }
 
-  .kicker,
-  .lanehead {
-    font: var(--label);
-    letter-spacing: 2px;
-    text-transform: uppercase;
-  }
-
-  .word {
-    padding: 6px 16px;
-    border: 2px solid currentColor;
-    border-radius: var(--pill);
-    font: var(--label);
-    white-space: nowrap;
+  .pulse[data-rank='ok'] .mark,
+  .pulse[data-rank='ok'] .word,
+  .tick {
+    color: var(--good);
   }
 
   .beat {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 8px;
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1em;
   }
 
-  .age {
-    font: var(--display);
-    letter-spacing: -3px;
+  .beat h2 {
+    font: 500 1.1em/1.3 var(--font);
   }
 
+  .timing {
+    text-align: end;
+  }
+
+  .word {
+    display: block;
+    font-weight: 500;
+  }
+
+  .stamp, .age {
+    font-size: 0.83em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .age,
   .stamp,
   .more,
   .board :global(dt) {
@@ -193,74 +210,56 @@
   }
 
   .tally {
-    display: grid;
-    gap: 4px;
-    margin-top: auto;
-    padding-top: 16px;
-    border-top: 1px solid var(--rule);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 1em;
+    align-items: center;
+    max-width: 42%;
+    padding-inline-start: 1em;
+    border-left: 1px solid var(--rule);
   }
 
   .count {
     display: flex;
-    align-items: baseline;
-    gap: 12px;
+    align-items: center;
+    gap: 0.5em;
+    font-size: 0.88em;
   }
 
   .n {
-    min-width: 44px;
-    font: var(--value);
-    text-align: right;
+    font-size: 1.95em;
+    font-weight: 500;
+  }
+
+  .ledger, .lane {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   .ledger {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
     min-height: 0;
     overflow-y: auto;
     touch-action: pan-y;
   }
 
   .lane {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    flex: none;
+  }
+
+  .lane:only-child[data-rank='ok'] {
+    flex-grow: 1;
   }
 
   .lanehead {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    color: var(--muted);
-  }
-
-  .lane[data-rank='fault'] > .lanehead {
-    color: var(--ink);
-  }
-
-  .lanecount {
-    padding: 2px 12px;
-    border-radius: var(--pill);
-    background: var(--surface);
-    color: var(--ink);
-    letter-spacing: 0;
-  }
-
-  .lane[data-rank='fault'] .lanecount {
-    background: var(--error);
-    color: var(--on-error);
-  }
-
-  .lane[data-rank='missing'] .lanecount {
-    background: var(--attention);
-    color: var(--on-attention);
+    font: var(--label);
   }
 
   .checks {
     display: grid;
+    flex: auto;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--gap);
-    align-items: start;
+    gap: clamp(4px, 0.7vh, 9px) var(--gap);
   }
 
   /* The lanes that ask for something get wider checks, with room for their reasons. */
@@ -279,6 +278,31 @@
     border-radius: var(--card);
     background: var(--surface);
     overflow-wrap: anywhere;
+  }
+
+  .simple {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.7em;
+    padding: 0.25em 0.9em;
+    font-size: clamp(16px, 1.08vw, 23px);
+    border: none;
+    border-radius: 0.6em;
+  }
+
+  .tick {
+    width: 1.4em;
+    height: 1.4em;
+  }
+
+  .tick :global(svg) {
+    width: 78%;
+    height: 78%;
+    stroke-width: 2.5;
+  }
+
+  .check.simple h2 {
+    font: 450 1em/1.25 var(--font);
   }
 
   .check[data-rank='fault'] {

@@ -106,7 +106,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown' && homeGroup !== 'health'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
       <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
     </div>
   {/if}
