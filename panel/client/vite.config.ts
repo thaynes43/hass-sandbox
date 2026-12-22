@@ -95,7 +95,7 @@ function browserRuntime(controls: boolean): Plugin {
         }] : []),
         {
           name: 'sheets',
-          test: /[/]src[/]views[/](?:WeatherDetail|SchoolDetail|MovieDetail|CameraDetail|HealthDetail|ClimateDetail|AccessDetail|NowPlaying)\.svelte$/,
+          test: /[/]src[/]views[/](?:CalendarAgenda|NowPlaying|(?:Board|Notice|Countdown|Timer|Weather|School|Movie|Camera|Health|Climate|Access)Detail)\.svelte$/,
         },
       ]
       return { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } }

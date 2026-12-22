@@ -20,7 +20,12 @@ const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
+const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const lazyDetails = new Map([
+  ['CalendarAgenda', { file: 'src/views/CalendarAgenda.svelte', condition: "homeGroup==='calendar'" }],
+  ['NoticeDetail', { file: 'src/views/NoticeDetail.svelte', condition: "homeGroup==='notifications'" }],
+  ['TimerDetail', { file: 'src/views/TimerDetail.svelte', condition: timeGroup }],
+  ['CountdownDetail', { file: 'src/views/CountdownDetail.svelte', condition: timeGroup }],
   ['BoardDetail', { file: 'src/views/BoardDetail.svelte', condition: "homeGroup==='board'" }],
   ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
   ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
@@ -32,7 +37,10 @@ const lazyDetails = new Map([
   ['PhotoSettings', { file: 'src/views/PhotoSettings.svelte', condition: "homeGroup==='photos'&&import.meta.env.VITE_PANEL_CONTROLS==='1'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
-const homeTemplates = [...photoEditors, HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/BoardDetail.svelte', 'src/views/StatePane.svelte']
+const homeTemplates = new Set([
+  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, SLOT, ICON, DETAIL,
+  ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
+])
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
@@ -152,6 +160,22 @@ function inspectHomeImports(node, complain) {
     complain('unsupported external, dynamic or asset import')
   }
   ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
+}
+
+// Timers and Countdown share a branch. Trace each import directly inside
+// the required onMount condition, including the second statement.
+function loadsDetail(tree, name, condition) {
+  return tree?.statements.some((statement) => {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression) ||
+        statement.expression.expression.getText() !== 'onMount') return false
+    const mount = statement.expression.arguments[0]
+    if (!mount || !ts.isArrowFunction(mount) || !ts.isBlock(mount.body)) return false
+    return mount.body.statements.some((branch) =>
+      ts.isIfStatement(branch) && compact(branch.expression.getText()) === condition &&
+      ts.isBlock(branch.thenStatement) && branch.thenStatement.statements.some((item) =>
+        ts.isExpressionStatement(item) && compact(item.getText()).startsWith(
+          `voidimport('./${name}.svelte').then(module=>${name}=module.default,`)))
+  })
 }
 
 function inspectCameraVideoSource(driver, component, complain) {
@@ -320,7 +344,9 @@ function inspectHome(files, components, scripts, report) {
       if (node.type === 'Component') {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
-        if (imported?.endsWith('.svelte')) {
+        if (lazyDetail && imported) {
+          complain(file, `${node.name} must load on demand`)
+        } else if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
           if (imported === CAMERA_VIDEO) {
@@ -333,8 +359,7 @@ function inspectHome(files, components, scripts, report) {
                 videoSlots === 0) videoSlots += 1
             else complain(file, 'CameraVideo must mount once on the camera wall with active demand and a live epoch')
           }
-        } else if (lazyDetail && compact(component.source).includes(
-          `if(${lazyDetail.condition}){voidimport('./${node.name}.svelte').then(module=>${node.name}=module.default,`)) {
+        } else if (lazyDetail && loadsDetail(component.scripts[0], node.name, lazyDetail.condition)) {
           visit(lazyDetail.file)
         } else if (file === SLOT && node.name === 'View') {
           const source = component.source

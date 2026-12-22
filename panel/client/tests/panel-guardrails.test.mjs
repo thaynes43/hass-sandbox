@@ -25,6 +25,13 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 })
 
 const regressions = [
+  ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
+    `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
+    "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),
+  ]),
+  ['an eager calendar detail', 'src/views/Detail.svelte', "let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()", "import CalendarAgenda from './CalendarAgenda.svelte'", /R11.*CalendarAgenda must load on demand/],
+  ['a timer switch without Countdown', 'src/views/Detail.svelte', "homeGroup === 'timers' || homeGroup === 'countdown'", "homeGroup === 'timers'", /R11.*untraced component CountdownDetail/],
+  ['an embedded calendar event', 'src/views/CalendarEvent.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarEvent.*<iframe>/],
   ['a changed board import', 'src/views/Detail.svelte', "void import('./BoardDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component BoardDetail/],
   ['a changed Photos import', 'src/views/Detail.svelte', "void import('./PhotoSettings.svelte')", "void import('./Other.svelte')", /R11.*untraced component PhotoSettings/],
   ['a form outside the editor', 'src/views/GroupCard.svelte', '</button>', '<input /></button>', /R11.*GroupCard.*<input>/],
