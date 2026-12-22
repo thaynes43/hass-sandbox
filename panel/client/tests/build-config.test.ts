@@ -18,7 +18,7 @@ test('on-demand sheets share a chunk and keep Diagnostics independent', () => {
       assert.ok(grouped(name), name)
     }
     assert.equal(grouped('ConnectedRoom'), controls)
-    assert.equal(grouped('PhotoSettings'), controls)
+    assert.equal(grouped('Photo'), false)
     for (const name of ['Diagnostics', 'Home', 'GroupCard', 'Detail']) assert.equal(grouped(name), false, name)
   }
 })

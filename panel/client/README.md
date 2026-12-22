@@ -197,14 +197,8 @@ Upcoming automations appear in time order. Hold Board or choose More info
 for the underlying readings. The preview shows what the controller selected.
 The physical display can differ while it sleeps or after a failed write.
 
-Photos follows the published Immich frame. With photo settings enabled, tapping
-the card opens the frame and Immich Fetcher together on a control display.
-The current filter stays at the top of the list with its saved position.
-Tap a filter to edit its source, people, dates, or place. Use Preferences for
-batch size, timing, favorite people, and location aliases. Playback changes
-and explicit fetches apply immediately. Filter and preference edits wait for
-Save changes. The editor loads on demand and stores no settings on the device.
-Other browsers can view the frame without access to the private settings.
+Photos follows the published Immich frame. Tap it to see the active filter,
+fetcher status, previous and next fetch times and count when reported.
 During a brief retry, the previous image can stay visible within the same
 album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
@@ -337,8 +331,7 @@ palettes look on a display is not covered by a test and needs a browser.
 One WebSocket to `/ws` on the origin that served the page. The address comes
 from `location`. No origin, host, token or identity is compiled in, and there
 is no build variable that selects another source. The same origin serves
-assets, `version.json`, session checks and authorized media. The controls
-build also requests Photos settings on demand from `/assets/photo-settings`.
+assets, `version.json`, session checks and authorized media.
 
 ## Wire behavior
 
@@ -557,7 +550,7 @@ The bundled Roboto retains the original character map, variable weight,
 kerning, standard ligatures and tabular figures. It was repacked with
 FontTools 4.69.1 from the original font at revision 7502090 using
 `--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
-For the settings release the face retains weights 400 through 800 for all
+The face retains weights 400 through 800 for all
 characters. The weather value also uses 350 for digits, the minus sign,
 decimal punctuation and degree symbol. To rebuild from the previous subset,
 use the following FontTools step on the file from revision 2104af1.

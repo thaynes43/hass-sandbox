@@ -75,11 +75,11 @@ export function usesDeepState(code: string): boolean {
 }
 
 // The controls build shares the same on-demand styles and Svelte imports
-// across room actions, photo settings and detail sheets. Diagnostics keeps
+// across room actions and detail sheets. Diagnostics keeps
 // its own loader so a failed sheet load cannot prevent troubleshooting.
 export function sheetEntry(id: string, controls: boolean): boolean {
   return /[/]src[/]views[/](?:CalendarAgenda|NowPlaying|(?:Board|Notice|Countdown|Timer|Weather|School|Movie|Camera|Health|Climate|Access)Detail)\.svelte$/.test(id) ||
-    (controls && /[/]src[/]views[/](?:ConnectedRoom|PhotoSettings)\.svelte$/.test(id))
+    (controls && /[/]src[/]views[/]ConnectedRoom\.svelte$/.test(id))
 }
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */

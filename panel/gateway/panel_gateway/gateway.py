@@ -101,34 +101,13 @@ class Gateway:
         self._forecast_entities = frozenset(feature.entity for feature in self._forecast_features)
         # OP1329: set only when Home health binds the health check publisher.
         self._checker_prefix = checker_prefix(policy)
-        attribute_keys = dict(policy.entity_attributes)
-        if config.photo_settings:
-            from panel_gateway.config import ConfigError
-            from panel_gateway.photo_config import FETCH_FIELDS
-            from panel_gateway.photo_settings import FETCHER, PUBLISHERS, VIEWER
-
-            photo_entities = {
-                feature.entity for key in (home.features if home else ())
-                if isinstance(feature := policy.features[key], ConnectedFeature) and feature.group == "photos"
-            }
-            if not PUBLISHERS <= photo_entities:
-                raise ConfigError("Photo settings require both Home photo publishers")
-            # Cache under fixed publishers only. Never add these private fields to
-            # the shared policy projection, the public Home snapshot or telemetry.
-            attribute_keys[FETCHER] = attribute_keys.get(FETCHER, frozenset()) | (
-                FETCH_FIELDS - {"config_save_error", "paused_filters", "last_fetch_filter", "status"}
-            )
-            attribute_keys[VIEWER] = attribute_keys.get(VIEWER, frozenset()) | {
-                "paused", "interval_seconds", "pause_auto_resume_s",
-            }
         self.upstream = Upstream(
             transport=transport,
             url=config.ha_url,
             token=config.ha_token,
             entity_ids=config.policy.entity_ids,  # allowlist; the live scope follows active views
             allowed_calls=config.policy.allowed_calls,
-            attribute_keys=attribute_keys,
-            photo_settings=config.photo_settings,
+            attribute_keys=config.policy.entity_attributes,
             clock=self.clock,
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,

@@ -21,7 +21,6 @@ Set these values explicitly in the deployment environment.
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
-| `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
 | `PANEL_CAMERA_STILLS` | Unset or `0` by default. `1` enables stills in LAN mode with valid Home camera bindings. |
@@ -75,27 +74,9 @@ Office scenes and spa source before validating grants. Missing, ambiguous or
 unexpected source rows prevent startup. Scene activation confirms a reported
 activation time. It does not prove physical travel.
 
-To disable control, unset `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+To disable control, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
-OP1378 adds a separate, default-off Photos editor. It requires the LAN controls
-profile and the two existing Home publishers. Route GET and POST for
-`/assets/photo-settings` to the application without caching. The browser sends
-its current Home epoch. The gateway checks the ingress address, profile,
-active session, view and upstream generation on every request. Only the wall
-displays receive filter content, person and album names, favorites or aliases.
-Keep request and response bodies out of logs. The public Home model is unchanged.
-
-AppDaemon remains the only writer. The gateway maps typed operations to the
-two existing relay scripts, with no client-selected service or entity. Explicit
-fetch can use a paused filter once. Navigation observes a frame change, which
-can also happen during rotation. Pause uses the existing toggle and checks
-the reported target state. The UI does not automatically retry commands.
-Saves require the current revision, a complete valid configuration and a
-matching AppDaemon save acknowledgment and readback. An independent writer
-can still race after the revision check. Reload after conflicts or uncertain
-outcomes. Unset the flag to remove settings access without changing the frame.
-
 The [browser test](tests/connected-controls.md) uses a simulated upstream.
 
 ### Token access

@@ -23,8 +23,8 @@ unavailable. During an outage, retained values carry a warning until a fresh
 snapshot arrives. There is no demonstration feed in the connected build.
 
 Displays are read-only by default. The separate [LAN controls build](runtime/README.md#lan-controls)
-requires explicit grants for each authorized display. Photos settings have
-their own opt-in. Tap a Home card for its [detailed view](client/README.md).
+requires explicit grants for each authorized display.
+Tap a Home card for its [detailed view](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
 entity readings. Room headers can show ordered facts from their existing

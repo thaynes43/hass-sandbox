@@ -357,7 +357,6 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         displays=displays if mode == "token" else {},
         lan_displays=controls.lan_displays if controls else displays if mode == "lan" else {},
         lan_controls=controls,
-        photo_settings=_opt_in("PANEL_PHOTO_SETTINGS"),
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
@@ -509,11 +508,6 @@ def create_app() -> FastAPI:
             f"/assets/{prefix}/{{revision}}", still_route(source), include_in_schema=False,
             methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         )
-
-    if config.photo_settings:
-        from panel_gateway.photo_http import mount_photo_settings
-
-        mount_photo_settings(app, gateway)
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:

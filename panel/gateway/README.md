@@ -42,7 +42,6 @@ because the gateway checks message size only after receiving a frame.
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
 | `lunch_week.py` | Projects selected schools' seven-day menu rows and the full set of published months within the date limit. |
 | `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py` | Build the Schedule card, dated classes and six-day rotation. |
-| `photo_http.py`, `photo_config.py`, `photo_settings.py` | Restrict optional settings to authorized Home sessions and map edits to the existing relay scripts. See [LAN controls](../runtime/README.md#lan-controls). |
 | `fixture.py` | Synthetic fixture policy shared with OP1025 and OP1027. |
 | `connected.py` | Connected read-only policy (OP1119): `load_policy(data)` validates the private binding supplied at runtime from outside the repo; `project_view(policy, view_id, states, attributes)` is the same projection the gateway sends, for an independent HA inventory audit. |
 | `config.py` | Explicit configuration, limits and token digests. |

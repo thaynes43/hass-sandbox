@@ -181,7 +181,6 @@ class Upstream:
         last_changed_entities: frozenset[str] = frozenset(),
         observed_states: frozenset[str] = frozenset(),
         unknown_calls: frozenset[ServiceCall] = frozenset(),
-        photo_settings: bool = False,
     ) -> None:
         self._transport = transport
         self._url = url
@@ -189,7 +188,6 @@ class Upstream:
         self.entity_ids = entity_ids  # the allowlist: the most that may ever be subscribed
         self._allowed_calls = allowed_calls
         self._unknown_calls = unknown_calls & allowed_calls
-        self._photo_settings = photo_settings
         self._clock = clock
         self._rng = rng
         self._limits = limits
@@ -324,29 +322,6 @@ class Upstream:
         result = reply.get("result")
         context = _context_id(result.get("context")) if isinstance(result, dict) else None
         return Dispatch(generation=generation, mark=mark, context_id=context)
-
-    async def photo_relay(self, command: str, payload: dict[str, Any], generation: int) -> None:
-        """One typed Photos operation, already validated by PhotoSettings, never a client service."""
-        from panel_gateway.photo_settings import PUBLISHERS
-
-        if not self._photo_settings or generation != self.generation or not self.scope_ready(PUBLISHERS):
-            raise UpstreamError("unavailable")
-        if command in {"toggle_pause", "set_interval", "set_pause_auto_resume", "next", "previous"}:
-            script = "wall_display_photo_frame_relay"
-        elif command in {"update_config", "sync_filter", "refresh_now"}:
-            script = "immich_fetcher_relay"
-        else:
-            raise UpstreamError("service_not_allowed")
-        conn = self._conn
-        if conn is None:
-            raise UpstreamError("unavailable")
-        data = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-        reply = await self._request(conn, {
-            "type": "call_service", "domain": "script", "service": script,
-            "service_data": {"command": command, "payload": data},
-        }, self._limits.service_timeout)
-        if reply.get("type") != "result" or reply.get("success") is not True:
-            raise UpstreamError("service_failed")
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.
@@ -882,15 +857,7 @@ class Upstream:
         attrs = self.attributes.setdefault(eid, {})
         for key in allowed:
             if key in delta:
-                raw = delta[key]
-                if self._photo_settings and eid == "sensor.immich_fetcher_status" and key in {
-                    "filters", "people_available", "location_aliases", "albums_available",
-                    "favorite_people", "empty_filters",
-                }:
-                    # A large or incomplete field must never become a writable subset.
-                    value: object = raw if type(raw) is str and len(raw) <= 524288 else None
-                else:
-                    value = upstream_value(key, raw, updated)
+                value = upstream_value(key, delta[key], updated)
                 if value is None:
                     attrs.pop(key, None)
                 else:
