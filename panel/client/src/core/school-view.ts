@@ -179,8 +179,10 @@ export interface LunchCell {
 
 const monthFormat = utcFormat({ month: 'long', year: 'numeric' })
 
+// The parser has checked these ISO dates. Date-only ISO strings parse at
+// UTC midnight and retain years 0001–0099, which Date.UTC maps into the 1900s.
 function lunchCell(date: string, school: LunchSchool | undefined, target: string, today: string | null): LunchCell {
-  const at = civilTime(date) ?? 0
+  const at = Date.parse(date)
   return {
     date,
     weekday: shortWeekday.format(at),
@@ -193,17 +195,17 @@ function lunchCell(date: string, school: LunchSchool | undefined, target: string
   }
 }
 
-/** Monday of the week a date is in. */
-function monday(date: string): string {
-  const at = civilTime(date) ?? 0
-  return isoDate(at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS)
+/** UTC midnight on Monday of the week a date is in. */
+function monday(date: string): number {
+  const at = Date.parse(date)
+  return at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS
 }
 
 /** Monday to Friday of the target's week for every selected school, with blanks kept. */
 export function lunchWeek(menus: LunchMenus, now: number) {
   const today = civilToday(now)
   const first = monday(menus.target)
-  const dates = [0, 1, 2, 3, 4].map((offset) => shiftDate(first, offset) ?? first)
+  const dates = [0, 1, 2, 3, 4].map((offset) => isoDate(first + offset * DAY_MS))
   return {
     days: dates.map((date) => lunchCell(date, undefined, menus.target, today)),
     schools: menus.schools.map((school) => ({
@@ -229,12 +231,16 @@ export function lunchMonth(menus: LunchMenus, school: LunchSchool, now: number, 
   const today = civilToday(now)
   const own = school.days.filter((day) => day.date.startsWith(month))
   // School weeks are Monday to Friday. Weekend columns appear only when one is published.
-  const width = own.some((day) => new Date(civilTime(day.date) ?? 0).getUTCDay() % 6 === 0) ? 7 : 5
+  const width = own.some((day) => new Date(day.date).getUTCDay() % 6 === 0) ? 7 : 5
   const weeks: { current: boolean; cells: (LunchCell | null)[] }[] = []
   const currentWeek = today === null ? null : monday(today)
-  for (let start = monday(`${month}-01`); start.slice(0, 7) <= month; start = shiftDate(start, 7) ?? '9999') {
+  const first = monday(`${month}-01`)
+  // A month fits in six rows. Never parse an out-of-range week back into
+  // the loop, even if the December grid crosses into the five-digit year 10000.
+  for (let row = 0; row < 6; row++) {
+    const start = first + row * 7 * DAY_MS
     const cells = Array.from({ length: width }, (_, offset) => {
-      const date = shiftDate(start, offset) ?? ''
+      const date = isoDate(start + offset * DAY_MS)
       return date.startsWith(month) ? lunchCell(date, school, menus.target, today) : null
     })
     if (cells.some(Boolean)) weeks.push({ current: start === currentWeek, cells })
@@ -244,10 +250,10 @@ export function lunchMonth(menus: LunchMenus, school: LunchSchool, now: number, 
     cells.find((cell) => cell.day) ?? cells[0]
   return {
     month,
-    label: monthFormat.format(civilTime(`${month}-01`) ?? 0),
+    label: monthFormat.format(Date.parse(`${month}-01`)),
     previous: months[at - 1],
     next: months[at + 1],
-    weekdays: Array.from({ length: width }, (_, offset) => shortWeekday.format((civilTime(monday(menus.target)) ?? 0) + offset * DAY_MS)),
+    weekdays: Array.from({ length: width }, (_, offset) => shortWeekday.format(first + offset * DAY_MS)),
     weeks,
     shown,
   }

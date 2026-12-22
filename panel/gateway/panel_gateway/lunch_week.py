@@ -190,18 +190,24 @@ def _menu_days(raw_days: object) -> dict[date, dict[str, object]]:
     """Every dated menu the sensor holds. A day that cannot be read is marked, never shown as empty."""
     days: dict[date, dict[str, object]] = {}
     seen: set[date] = set()
+    hidden: set[date] = set()
     for raw_day in _array(raw_days, 128):
         try:
             day = _object(raw_day)
             stamp = _reported_date(day)
         except ValueError:
             continue  # Without a date there is no place to mark.
+        # A hidden copy withholds the date itself, even if a duplicate would
+        # otherwise give it an unreadable marker or reveal another month.
+        if not _visible(day):
+            hidden.add(stamp)
+            days.pop(stamp, None)
+        if stamp in hidden:
+            continue
         if stamp in seen:
             days[stamp] = {"unreadable": True}
             continue
         seen.add(stamp)
-        if not _visible(day):
-            continue
         try:
             menu = _menu_day(day)
         except ValueError:

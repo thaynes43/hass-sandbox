@@ -104,6 +104,17 @@ def test_unreadable_days_are_marked_and_hidden_ones_stay_hidden() -> None:
     ]}]
 
 
+@pytest.mark.parametrize("visibility", [(True, True), (True, False), (False, True), (False, False, True, False)])
+def test_hidden_duplicate_withholds_the_date_in_any_order(visibility: tuple[bool, ...]) -> None:
+    result = menus(school(
+        "Sample West",
+        menu_day(WEDNESDAY, "Pasta"),
+        *(menu_day(date(2025, 11, 3), "Withheld", hidden=hidden) for hidden in visibility),
+    ))
+    assert result is not None
+    assert result["schools"][0]["days"] == [{"date": "2025-10-29", "options": ["Pasta"]}]  # type: ignore[index]
+
+
 @pytest.mark.parametrize("changes", [
     {"season": False}, {"source_state": "unavailable"}, {"source_state": None}, {"source_state": "stale"},
     {"selection": None}, {"selection": "[]"}, {"selection": "bad"}, {"now": datetime(2025, 10, 29)},

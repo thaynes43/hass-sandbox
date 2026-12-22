@@ -45,6 +45,7 @@ test('any malformed part drops the optional value and leaves the seven-day rows 
   const rows = [{ date: '2031-10-30', title: 'North', text: 'Soup', status: 'normal' }]
   for (const bad of [
     null, [], {}, { ...MENUS, target: '2031-02-30' }, { ...MENUS, schools: [] }, { ...MENUS, schools: Array(33).fill(EAST) },
+    { ...MENUS, target: '0000-01-01' }, one({ days: [{ ...day, date: '0000-01-01' }] }),
     { ...MENUS, schools: [NORTH, NORTH] }, one({ title: ' ' }), one({ status: 'ok' }), one({ days: null }), one({ days: [day, day] }),
     one({ days: [{ ...day, date: '2031-10-32' }] }), one({ days: [{ ...day, options: 'Soup' }] }), one({ days: [{ ...day, options: [1] }] }),
     one({ days: [{ ...day, notice: 'a\nb' }] }), one({ days: [{ ...day, includes: ['a\u202eb'] }] }), one({ days: Array(257).fill(day) }),
@@ -93,6 +94,20 @@ test('the month opens on the target and browses only reported months and their d
   // A month that a refresh removed returns to the target's month.
   assert.equal(lunchMonth(MENUS, SOUTH, NOW, '2032-01')?.month, '2031-10')
   assert.equal(lunchMonth(MENUS, EAST, NOW), null)
+})
+
+test('the full publisher year range keeps a bounded month and an addressable target', () => {
+  for (const date of ['0001-01-01', '0099-12-31', '0100-01-01', '9999-12-31']) {
+    const menus = parsed({ target: date, schools: [{ ...SOUTH, days: [{ date, options: ['Soup'] }] }] })
+    assert.ok(menus)
+    const month = lunchMonth(menus, menus.schools[0], NOW)
+    assert.ok(month)
+    assert.ok(month.weeks.length >= 4 && month.weeks.length <= 6)
+    assert.equal(month.shown.date, date)
+    assert.deepEqual(month.shown.day?.options, ['Soup'])
+    assert.equal(month.weekdays[0], 'Mon')
+    assert.equal(new Set(lunchWeek(menus, NOW).days.map(day => day.date)).size, 5)
+  }
 })
 
 test('weekend columns appear only in a month that publishes a weekend', () => {

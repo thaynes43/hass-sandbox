@@ -191,7 +191,7 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
 }
 
 const isDate = (value: unknown): value is string =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && calendarInstant(value) !== null
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarInstant(value) !== null
 const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
 
 // Any fault drops the whole optional value. The detail then offers the seven-day rows as before.
