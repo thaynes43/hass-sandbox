@@ -1,11 +1,10 @@
 # Panel client (OP1025, OP1119, OP1121, OP1133, OP1152)
 
 Svelte 5, strict TypeScript and Vite, built for `chrome134`. It follows the
-[architecture decision](../docs/architecture.md). The client is read-only and
-has one data source: the gateway on the origin that served the page. It shows
-the gateway's view model and nothing else. There is no built-in content, no
-stand-in data source and no fallback: a view with no data says that it is
-connecting, offline or not signed in.
+[architecture decision](../docs/architecture.md). Both the default read-only
+client and the [LAN controls build](../runtime/README.md#lan-controls) use
+the gateway on the origin that served the page. A view without data shows
+whether the display is connecting, offline or signed out.
 
 ## Layout of the code
 
@@ -34,8 +33,8 @@ A view's model is flat. Each top-level key is an opaque ID matching
 `{label, group, kind, state, attributes}`. `src/core/view-model.ts` checks
 every entry field by field. On Home `group` must be one of the sixteen Home
 groups, in a room one of `lights`, `switches`, `climate`, `sensors`, `covers`,
-`media`, `doors`, `fans`, `scenes`. Only the nineteen allowlisted attribute keys
-with string, finite number or boolean values are kept. An entry that fails a
+`media`, `doors`, `fans`, `scenes`. The parser keeps allowlisted scalar
+attributes and checks optional fields for their intended groups. An entry that fails a
 check is left out and counted (Diagnostics, "Entries shown and skipped"); it is
 never replaced by a default. Room banks and most details keep key order. The Home calendar
 and its detail put active events first, then other dated readings by start
@@ -63,9 +62,18 @@ left out, not guessed.
   calendar group has at least one `calendar` reading that is `on` or `off`. It
   shows today and the next six days, then `Later`, then `Calendars` for every
   reading that is not an event. Each reading keeps one `detail-<key>` hook. An
-  event covering several days repeats on each as `agenda-repeat-<key>`. Any
+  event covering several days repeats on each as `agenda-repeat-<key>`.
+  Previous, Next, `Week` and a button for each date choose one day or all
+  seven. The feed holds seven days, so there is no earlier or later week. Any
   other group, a single selected entry and a feed with no such reading keep
   the generic sheets.
+
+- **Event.** Tapping an event in the agenda opens `CalendarEvent.svelte` in its
+  place: calendar, start, end, length and `Repeats` for one of a series. An
+  all-day end shows the last day it covers. `Back to calendar` and Escape return
+  to the same day, scroll place and row. An event that leaves the feed says so.
+  Location, notes and guests are not sent to the panel, and nothing here edits
+  a calendar.
 
 The panel lists only the events the gateway sent. It cannot tell whether a
 calendar sent all of them, so it never says a day or the week is complete. An
@@ -84,6 +92,12 @@ unavailable calendar is counted in a notice. All test events are made up.
   categories. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
+  Tap a film to open its details above the shelves: ratings, certification, runtime,
+  genres, director, release date, box office and tagline, each only when the movie list
+  carries it. The details follow every refresh. A film that leaves the list says so.
+  Back to titles, or Escape, returns to the shelves; the next Back closes the pop-up.
+  Opening a film sends no command and asks no movie service for more, so the synopsis
+  and showtimes are not shown.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
   With wall playback enabled, all nine feeds play as a single muted video.
   Tap a tile for that camera’s full frame. Back or Escape restores the wall,
@@ -115,15 +129,25 @@ unavailable calendar is counted in a notice. All test events are made up.
   for counts by state and the full list with urgent readings first.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
-  A missing reading stays unreported.
-- Lunch lists the available published menu dates within the seven New York
-  dates starting today. When multiple schools have menus, browse all listed
-  schools or filter to one. The publisher's summary date opens by default
-  when available. Schedule keeps its weekly class view. A stale or partial
-  warning belongs to the readings from the affected source.
+  On a display with a setpoint grant, a heat or cool target between 60 and
+  80 °F can move to the next half-degree in either direction. If the target
+  falls between steps, the buttons show the exact temperatures they will request.
+- Lunch opens a Monday-to-Friday comparison. Tap a school for its published
+  months, then pick a date for the full menu. Warnings identify stale menus
+  and missing schools. If the full menus are unavailable, the detail can
+  still show the seven-day rows.
+- Schedule opens the six-day rotation by period when available. Choose a
+  date to see that day's note, classes and reported times. **Rotation**
+  returns to the grid. A partial report carries a warning.
 - Health shows the heartbeat age and groups checks that need attention.
+  Tap a checker or dependency to see its reported status, last check time,
+  passing count and individual results. The publisher may provide only
+  counts for large groups. **Back to checks** returns to the list. A stale
+  heartbeat or lost connection clears the results, including passing counts.
+  The view is read-only. Alert history, rechecks and repairs remain in Home
+  Assistant.
 
-Cameras, Movies, Lunch and Schedule load their specialized views on opening
+Board, Cameras, Movies, Lunch, Schedule and Health load their specialized views on opening
 the detail. The ordinary live text readings remain available while the
 chunk loads or if it fails to load.
 
@@ -172,6 +196,13 @@ shortcuts sit below all four columns.
 | 3 | Board, Calendar, Movies |
 | 4 | Photos, then Health with the AppDaemon checks at bottom right |
 
+Tap Board for the Vestaboard controller preview, source, remaining time
+and sleep schedule. Queue status switches between the next items and the
+full reported sequence. Fallback frames resume before pending frames.
+Upcoming automations appear in time order. Hold Board or choose More info
+for the underlying readings. The preview shows what the controller selected.
+The physical display can differ while it sleeps or after a failed write.
+
 Photos follows the published Immich frame. Tap it to see the active filter,
 fetcher status, previous and next fetch times and count when reported.
 During a brief retry, the previous image can stay visible within the same
@@ -201,7 +232,9 @@ that recreates an earlier default stays as chosen.
 
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
-group's. The header shows up to twelve facts with fixed labels and order when
+group's. Device tiles show reported levels as a percentage and a background
+fill. On a tile with a power or scene action, the icon runs the action and
+the caption opens details. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
@@ -303,8 +336,8 @@ palettes look on a display is not covered by a test and needs a browser.
 
 One WebSocket to `/ws` on the origin that served the page. The address comes
 from `location`. No origin, host, token or identity is compiled in, and there
-is no build variable that selects another source. The only other requests are
-the page's own assets and `version.json`.
+is no build variable that selects another source. The same origin serves
+assets, `version.json`, session checks and authorized media.
 
 ## Wire behavior
 
@@ -386,8 +419,9 @@ and replace an open socket whose liveness is overdue. One socket exists at a
 time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
-**Commands are disabled.** The shell uses `ReadOnlyPanelSession`. Only the
-separate `PanelSession` subclass has a command method and tracks pending actions.
+**Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
+The controls build uses `ConnectedPanelSession` and checks the current view's
+grants before submitting a device command. Diagnostics offers no commands.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
@@ -452,6 +486,8 @@ npm run check
 npm test
 npm run build
 npm run check:bundle
+npm run build:controls
+npm run check:controls
 ```
 
 The bundle check follows the built HTML and Vite dependency graph. The
@@ -501,8 +537,10 @@ gateway's origin and open it at 1920 × 1080.
 5. Tap each room on the rail: its own groups appear, a dense room scrolls, and
    a line opens its detail.
 6. Stop the gateway: the header says "Reconnecting" and the last values stay.
-7. Diagnostics, "Seed a module fault": the drill becomes a fault tile, the
-   rest of the page and the rail still work, and "Module faults" counts up.
+7. Open Diagnostics and check the connection, command permissions and module
+   fault count. The connected browser test in `panel/runtime/tests/connected.cjs`
+   injects a one-time render failure and verifies recovery and the fault count.
+   The dashboard has no failure injection control.
 8. Edit `dist/version.json` to another valid value: "Update ready" shows, and
    with no touch for 60 s the page reads the file again and loads
    `?panelVersion=<that value>&panelReload=1`.
@@ -518,4 +556,23 @@ The bundled Roboto retains the original character map, variable weight,
 kerning, standard ligatures and tabular figures. It was repacked with
 FontTools 4.69.1 from the original font at revision 7502090 using
 `--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
+The face retains weights 400 through 800 for all
+characters. The weather value also uses 350 for digits, the minus sign,
+decimal punctuation and degree symbol. To rebuild from the previous subset,
+use the following FontTools step on the file from revision 2104af1.
 Its license is included in the image.
+
+```python
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+
+font = TTFont("original.woff2")
+instantiateVariableFont(font, {"wght": (350, 800)}, inplace=True)
+weather = {font.getBestCmap()[ord(c)] for c in "0123456789.-°,"}
+for glyph, deltas in font["gvar"].variations.items():
+    if glyph not in weather:
+        font["gvar"].variations[glyph] = [d for d in deltas if d.axes["wght"][1] >= 0]
+font["fvar"].instances = []
+font["name"].removeUnusedNames(font)
+font.save("Roboto.woff2")
+```

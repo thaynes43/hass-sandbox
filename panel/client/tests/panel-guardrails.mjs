@@ -19,7 +19,13 @@ const CAMERA_DRIVER = 'src/views/camera-video.ts'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
+const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const lazyDetails = new Map([
+  ['CalendarAgenda', { file: 'src/views/CalendarAgenda.svelte', condition: "homeGroup==='calendar'" }],
+  ['NoticeDetail', { file: 'src/views/NoticeDetail.svelte', condition: "homeGroup==='notifications'" }],
+  ['TimerDetail', { file: 'src/views/TimerDetail.svelte', condition: timeGroup }],
+  ['CountdownDetail', { file: 'src/views/CountdownDetail.svelte', condition: timeGroup }],
+  ['BoardDetail', { file: 'src/views/BoardDetail.svelte', condition: "homeGroup==='board'" }],
   ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
   ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
   ['ClimateDetail', { file: 'src/views/ClimateDetail.svelte', condition: "homeGroup==='climate'" }],
@@ -29,7 +35,10 @@ const lazyDetails = new Map([
   ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
-const homeTemplates = [HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
+const homeTemplates = new Set([
+  HOME, PHOTO, CAMERA_VIDEO, GROUP, SLOT, ICON, DETAIL,
+  ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
+])
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
@@ -148,6 +157,22 @@ function inspectHomeImports(node, complain) {
     complain('unsupported external, dynamic or asset import')
   }
   ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
+}
+
+// Timers and Countdown share a branch. Trace each import directly inside
+// the required onMount condition, including the second statement.
+function loadsDetail(tree, name, condition) {
+  return tree?.statements.some((statement) => {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression) ||
+        statement.expression.expression.getText() !== 'onMount') return false
+    const mount = statement.expression.arguments[0]
+    if (!mount || !ts.isArrowFunction(mount) || !ts.isBlock(mount.body)) return false
+    return mount.body.statements.some((branch) =>
+      ts.isIfStatement(branch) && compact(branch.expression.getText()) === condition &&
+      ts.isBlock(branch.thenStatement) && branch.thenStatement.statements.some((item) =>
+        ts.isExpressionStatement(item) && compact(item.getText()).startsWith(
+          `voidimport('./${name}.svelte').then(module=>${name}=module.default,`)))
+  })
 }
 
 function inspectCameraVideoSource(driver, component, complain) {
@@ -316,7 +341,9 @@ function inspectHome(files, components, scripts, report) {
       if (node.type === 'Component') {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
-        if (imported?.endsWith('.svelte')) {
+        if (lazyDetail && imported) {
+          complain(file, `${node.name} must load on demand`)
+        } else if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
           if (imported === CAMERA_VIDEO) {
@@ -329,8 +356,7 @@ function inspectHome(files, components, scripts, report) {
                 videoSlots === 0) videoSlots += 1
             else complain(file, 'CameraVideo must mount once on the camera wall with active demand and a live epoch')
           }
-        } else if (lazyDetail && compact(component.source).includes(
-          `if(${lazyDetail.condition}){voidimport('./${node.name}.svelte').then(module=>${node.name}=module.default,`)) {
+        } else if (lazyDetail && loadsDetail(component.scripts[0], node.name, lazyDetail.condition)) {
           visit(lazyDetail.file)
         } else if (file === SLOT && node.name === 'View') {
           const source = component.source
@@ -397,7 +423,7 @@ function inspectStyles(file, root, home, report) {
   let declarations = 0
   // Only the bundled Latin face can load on Home. No remote fonts or CSS images.
   const localFont = (rule) => file === KITCHEN_CSS && rule.name === 'font-face' &&
-    compact(rule.toString()) === "@font-face{font-family:Roboto;src:url('./Roboto.woff2')format('woff2');font-weight:100900;font-display:swap;}"
+    compact(rule.toString()) === "@font-face{font-family:Roboto;src:url('./Roboto.woff2')format('woff2');font-weight:350800;font-display:swap;}"
   root.walkAtRules((rule) => {
     if (localFont(rule)) return
     if (home && /^(?:import|font-face)$/i.test(rule.name)) report('R11', file, `unsupported @${rule.name}`)
@@ -453,6 +479,43 @@ function inspectTimers(scripts, components, report) {
     seen.add(key)
   }
 
+  // The player has two watchdog arms, one delayed restart and a one-shot
+  // stop at the original deadline. Check their actual delays and callbacks.
+  function cameraTimer(node, owner) {
+    const assignment = node.parent
+    const block = assignment.parent?.parent
+    if (!ts.isBinaryExpression(assignment) || !block || !ts.isBlock(block)) return false
+    const call = compact(assignment.getText())
+    const name = owner?.name?.getText()
+    const value = (scope, key) => compact(variable(scope, key)?.getText() ?? '')
+    const timeout = numeric(variable(scripts.get(CAMERA_DRIVER), 'playbackTimeout'))
+    if (name === 'watchPlayback' && call === 'timer=setTimeout(stalled,playbackTimeout)' && timeout === 18_000) {
+      const listener = block.parent.parent
+      if (block === owner.body) exception(CAMERA_DRIVER, 'camera startup watchdog')
+      else if (ts.isCallExpression(listener) && listener.expression.getText() === 'video.addEventListener' &&
+          listener.arguments[0].getText() === "'timeupdate'") exception(CAMERA_DRIVER, 'camera progress watchdog')
+      else return false
+      return true
+    }
+    const player = owner?.parent
+    if (player?.parent?.name?.getText() !== 'playCamera' || value(player, 'opened') !== 'performance.now()' ||
+        value(player, 'deadline') !== 'opened+300_000') return false
+    if (name === 'start' && call === 'timer=setTimeout(recover,due-now)' && timeout === 18_000 &&
+        value(block, 'now') === 'performance.now()' &&
+        value(block, 'due') === 'Math.max(opened+45_000,now+30_000-playbackTimeout)') {
+      exception(CAMERA_DRIVER, 'camera retry')
+      return true
+    }
+    const minimum = block.statements[2]
+    if (name === 'recover' && call === 'timer=setTimeout(fail,remaining)' &&
+        minimum && compact(minimum.getText()) === 'if(remaining<1000||coolingDown())returnfail()' &&
+        value(block, 'remaining') === 'deadline-performance.now()' && value(player, 'fail') === "()=>finish('failed')") {
+      exception(CAMERA_DRIVER, 'camera deadline')
+      return true
+    }
+    return false
+  }
+
   function visit(file, node, owner) {
     if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) owner = node
     const name = owner?.name?.getText()
@@ -489,7 +552,7 @@ function inspectTimers(scripts, components, report) {
         } else if (knownTimeout && file === VERSION && name === 'schedule' && delayText === 'delay' &&
             callback && compact(callback.getText()) === '()=>{this.timer=nullrun()}') {
           exception(file, 'version scheduling adapter')
-        } else {
+        } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
@@ -526,7 +589,8 @@ function inspectTimers(scripts, components, report) {
       }
     })
   }
-  for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter']) {
+  for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')

@@ -4,7 +4,7 @@
   import type { Entry } from '../core/view-model.ts'
 
   // The whole Home card opens detail. These are readings, never playback controls.
-  let { entry, others = 0 }: { entry: Entry; others?: number } = $props()
+  let { entry, others }: { entry: Entry; others?: number } = $props()
   const playing = $derived(nowPlaying(entry))
 </script>
 

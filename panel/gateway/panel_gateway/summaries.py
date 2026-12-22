@@ -202,9 +202,13 @@ def _menu(
     items: Sequence[object] | None = None
     for raw_day in _array(school.get("days"), 128):
         day = _object(raw_day)
-        if not _visible(day):
-            continue
         year, month, number = day.get("year"), day.get("month"), day.get("day")
+        if not _visible(day):
+            # A hidden target withholds every copy, including a visible one
+            # already read. Other hidden dates contribute nothing.
+            if (year, month, number) == (target.year, target.month, target.day):
+                return ""
+            continue
         if type(year) is not int or type(month) is not int or type(number) is not int:
             raise _InvalidField
         if date(year, month, number) == target:
@@ -243,7 +247,7 @@ def _menu(
 
 def _lunch(
     attrs: Mapping[str, object], selection: str | None, now: datetime | None
-) -> str:
+) -> tuple[str, bool]:
     if not isinstance(selection, str) or len(selection) > 2048:
         raise _InvalidField
     selected: set[str] = set()
@@ -253,17 +257,23 @@ def _lunch(
             raise _InvalidField
         selected.add(cleaned)
     if not selected:
-        return ""
+        return "", False
 
     target = _lunch_date(attrs.get("show_tomorrow_after"), now)
     parts: list[str] = []
+    stale = False
     seen: set[str] = set()
-    for raw_school in _array(attrs.get("schools"), _MAX_SCHOOLS):
-        school = _object(raw_school)
+    schools = [_object(raw) for raw in _array(attrs.get("schools"), _MAX_SCHOOLS)]
+    # Check the whole publication before using a visible copy of a school.
+    withheld = {
+        name for school in schools
+        if not _visible(school) and isinstance(name := school.get("name"), str)
+    }
+    for school in schools:
         name = school.get("name")
         if not isinstance(name, str) or len(name) > _TEXT_LIMIT:
             raise _InvalidField
-        if name not in selected or not _visible(school):
+        if name not in selected or name in withheld:
             continue
         if name in seen:
             raise _InvalidField
@@ -271,7 +281,8 @@ def _lunch(
         menu = _menu(school, target)
         if menu:
             parts.append(f"{name} — {menu}")
-    return f"{target.isoformat()} · {' · '.join(parts)}" if parts else ""
+            stale |= school.get("fetch_status", "ok") != "ok"
+    return (f"{target.isoformat()} · {' · '.join(parts)}" if parts else "", stale)
 
 
 def _schedule_visible(entry: Mapping[str, object]) -> bool:
@@ -344,6 +355,7 @@ def summary(
     keys = KEYS.get(group)
     if keys is None or (group != "schedule" and not keys.issubset(attrs)):
         return None
+    stale_lunch = False
     try:
         match group:
             case "countdown":
@@ -354,7 +366,7 @@ def summary(
             case "notifications":
                 text = _notification(attrs)
             case "lunch":
-                text = _lunch(attrs, selection, now)
+                text, stale_lunch = _lunch(attrs, selection, now)
             case "schedule":
                 rows = (
                     _schedule_row(attrs.get("today"), attrs),
@@ -367,7 +379,7 @@ def summary(
         return None
     if not text:
         return None
-    if group == "lunch" and source_state == "error":
+    if group == "lunch" and (source_state == "error" or stale_lunch):
         text = f"Stale · {text}"
     elif group == "schedule" and source_state == "partial":
         text = f"Partial · {text}"

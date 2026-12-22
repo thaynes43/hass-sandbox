@@ -140,13 +140,25 @@ test('the shelves use only approved poster revisions and have no device actions,
   assert.match(poster, /\{#if visible\}<Photo art \{revision\} \/>\{\/if\}/)
   assert.match(poster, /observer\.disconnect\(\)/)
   assert.doesNotMatch(poster, /<img|fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
-  // Only the shelf's own horizontal scroll buttons may handle input.
-  assert.equal(source.match(/<button /g)?.length, 1)
-  assert.equal(source.match(/onclick=/g)?.length, 1)
-  const markup = source.replace(/<button type="button" aria-label=[^]*?onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/, '')
-    .replace('bind:this={lists[shelf.id]}', '')
+  // Only the shelf's scroll buttons, a film and Back handle input. Each one stays inside this view.
+  const inputs = [
+    /<button type="button" aria-label=[^]*?onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
+    /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
+    /<button type="button" class="chip back" data-testid="movie-back" onclick=\{close\}>/,
+    'bind:this={lists[shelf.id]}',
+    'bind:this={sheet}',
+    // The one thing kept is which title is open.
+    'let pick = $state.raw<MoviePick | null>(null)',
+  ]
+  assert.equal(source.match(/<button /g)?.length, 3)
+  assert.equal(source.match(/onclick=/g)?.length, 3)
+  const markup = inputs.reduce<string>((text, input) => {
+    const rest = text.replace(input, '')
+    assert.notEqual(rest, text, `the view keeps ${String(input)}`)
+    return rest
+  }, source)
   for (const [text, allowedImports] of [
-    [markup, ['../core/movie-view.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
+    [markup, ['svelte', '../core/movie-title.ts', '../core/movie-view.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/view-model.ts']],
     [facts, []],
   ] as const) {

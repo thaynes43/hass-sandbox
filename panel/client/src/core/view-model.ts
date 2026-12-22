@@ -10,10 +10,33 @@ export type AttributeValue = string | number | boolean
 
 export interface SchoolDay {
   menuLines?: string
+  classLines?: string
   date: string
   title: string
   text: string
   status: 'normal' | 'stale' | 'partial'
+}
+
+/** One published lunch day. `unreadable` marks a day the gateway refused, so it never looks like a blank. */
+export interface LunchDay {
+  date: string
+  notice?: string
+  options?: readonly string[]
+  includes?: readonly string[]
+  unreadable?: true
+}
+
+export interface LunchSchool {
+  title: string
+  /** `unavailable` is a selected school with no usable report. */
+  status: 'normal' | 'stale' | 'unavailable'
+  days: readonly LunchDay[]
+}
+
+/** Every date the lunch sensor holds for the selected schools. The publisher chooses the target day. */
+export interface LunchMenus {
+  target: string
+  schools: readonly LunchSchool[]
 }
 
 /** One row of the Schedule card: today or the next rotation, with the publisher's icon tokens. */
@@ -22,6 +45,17 @@ export interface GlanceDay {
   day: number | null
   note: string
   icons: readonly string[]
+}
+
+export interface RotationClass {
+  period: string
+  name: string
+  icon: string
+}
+
+export interface ScheduleCycle {
+  status: 'normal' | 'partial'
+  days: readonly (readonly RotationClass[])[]
 }
 
 export interface ForecastDay {
@@ -47,7 +81,7 @@ export interface Entry {
   roomSection?: string
   expectUnlocked?: true
   movieCategories?: readonly string[]
-  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
+  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
@@ -59,10 +93,14 @@ export interface Entry {
   photoRevision?: string
   yard?: number
   schoolDays?: readonly SchoolDay[]
+  lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
+  scheduleCycle?: ScheduleCycle
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
+  /** The controller can report its schedule even while there is no current frame. */
+  hasBoardStatus?: true
   key: string
   label: string
   group: string
@@ -72,6 +110,8 @@ export interface Entry {
   attributes: Readonly<Record<string, AttributeValue>>
   /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
   healthHeartbeat?: true
+  /** Validated by the on-demand Health view before any result is shown. */
+  healthReport?: unknown
 }
 
 export const ROOM_GROUPS: readonly (readonly [id: string, label: string])[] = [
@@ -162,13 +202,73 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
     const lines = row.menuLines
     const menuLines = group === 'lunch' && isText(lines) && lines.trim() && !NOT_PLAIN.test(lines.replaceAll('\n', ''))
       ? lines : undefined
-    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}) })
+    const classes = row.classLines
+    const classItems = group === 'schedule' && isText(classes, 4096) ? classes.split('\n') : []
+    const classLines = classItems.length <= 33 && classItems.every(line => line.trim() && !NOT_PLAIN.test(line))
+      ? classItems.join('\n') : undefined
+    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}), ...(classLines ? { classLines } : {}) })
   }
   return rows
 }
 
+const isDate = (value: unknown): value is string =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarInstant(value) !== null
+const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
+
+// Any fault drops the whole optional value. The detail then offers the seven-day rows as before.
+function lunchMenus(raw: unknown): LunchMenus | undefined {
+  if (!isModel(raw) || !isDate(raw.target) || !Array.isArray(raw.schools) || !raw.schools.length || raw.schools.length > 32) return
+  const schools: LunchSchool[] = []
+  let total = 0
+  for (const school of raw.schools) {
+    if (!isModel(school)) return
+    const { title, status, days } = school
+    if (!isLine(title, 80) || schools.some((other) => other.title === title) || !Array.isArray(days)) return
+    if (status !== 'normal' && status !== 'stale' && status !== 'unavailable') return
+    if ((total += days.length) > 256) return
+    const clean: LunchDay[] = []
+    for (const day of days) {
+      if (!isModel(day) || !isDate(day.date) || (clean.length && day.date <= clean[clean.length - 1].date)) return
+      const { date, notice, options, includes } = day
+      if (day.unreadable === true) {
+        clean.push({ date, unreadable: true })
+        continue
+      }
+      if (notice !== undefined && !isLine(notice, 1024)) return
+      for (const list of [options, includes]) {
+        if (list !== undefined && (!Array.isArray(list) || list.length > 64 || !list.every((item) => isLine(item, 1024)))) return
+      }
+      clean.push({ date, ...(notice ? { notice } : {}),
+        ...(options ? { options: [...options as string[]] } : {}), ...(includes ? { includes: [...includes as string[]] } : {}) })
+    }
+    schools.push({ title, status, days: clean })
+  }
+  return { target: raw.target, schools }
+}
+
 // Not plain text: control and layout characters and lone surrogates.
 const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
+
+function scheduleCycle(value: unknown): ScheduleCycle | undefined {
+  if (!isModel(value)) return
+  const { days, status } = value
+  if ((status !== 'normal' && status !== 'partial') || !Array.isArray(days) || days.length !== 6) return
+  const columns: RotationClass[][] = []
+  for (const day of days) {
+    if (!Array.isArray(day) || day.length > 32) return
+    const column: RotationClass[] = []
+    for (const block of day) {
+      if (!isModel(block)) return
+      const { name, period, icon } = block
+      if (!isText(name, 64) || !name.trim() || NOT_PLAIN.test(name) ||
+          !isText(period, 16) || !/^[A-Za-z0-9]+$/.test(period) ||
+          !isText(icon, 24) || !/^[a-z]+(-[a-z]+)*$/.test(icon)) return
+      column.push({ name, period, icon })
+    }
+    columns.push(column)
+  }
+  if (columns.some(day => day.length)) return { status, days: columns }
+}
 
 // One or two rows in date order, none of them empty and at least one with a day
 // and its icons. Any fault drops the whole list, and the summary text shows as before.
@@ -194,6 +294,14 @@ const conditions = new Set([
   'clear-night', 'cloudy', 'exceptional', 'fog', 'hail', 'lightning', 'lightning-rainy',
   'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
 ])
+
+/** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
+export function temperatureUnit(attributes: Readonly<Record<string, unknown>>): string | null {
+  for (const unit of [attributes.temperature_unit, attributes.unit_of_measurement]) {
+    if (isText(unit) && /^(?:°[CF]|K)$/.test(unit.trim())) return unit.trim()
+  }
+  return null
+}
 
 function bounded(value: unknown, min: number, max: number): value is number | null {
   return value === null || (typeof value === 'number' && value >= min && value <= max)
@@ -245,6 +353,16 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       clean[name] = value
     }
   }
+  if (group === 'calendar' && kind === 'calendar' && attributes.recurring === true) clean.recurring = true
+  if (group === 'weather' && kind === 'weather') {
+    const unit = temperatureUnit(attributes)
+    delete clean.unit_of_measurement
+    if (unit) clean.temperature_unit = unit
+    // The generic facts list otherwise repeats malformed measurements as raw text.
+    const humidity = numeric(clean.humidity)
+    if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
+    if (numeric(clean.temperature) === null) delete clean.temperature
+  }
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.
@@ -260,6 +378,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (!room && group === 'health' && (kind === 'checker' || kind === 'dependency') && isModel(raw.healthReport)) {
+    entry.healthReport = raw.healthReport
+  }
   const { roomOrder, roomSection } = raw
   if (room && typeof roomOrder === 'number' && Number.isInteger(roomOrder) && roomOrder > 0 && roomOrder <= 128 &&
       typeof roomSection === 'string' && /^[A-Za-z0-9 &,'()-]{0,48}$/.test(roomSection)) {
@@ -282,8 +403,14 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
-  if (group === 'schedule' && kind === 'sensor' && state !== null && !/^un(available|known)$/.test(state)) {
-    const glance = scheduleGlance(raw.scheduleGlance)
+  if (kind === 'sensor' && group === 'lunch') {
+    const menus = lunchMenus(raw.lunchMenus)
+    if (menus) entry.lunchMenus = menus
+  }
+  if (group === 'schedule' && kind === 'sensor' && !/^un(available|known)$/.test(state ?? '')) {
+    const cycle = scheduleCycle(raw.scheduleCycle)
+    if (cycle) entry.scheduleCycle = cycle
+    const glance = state === null ? undefined : scheduleGlance(raw.scheduleGlance)
     if (glance) entry.scheduleGlance = glance
   }
   if (group === 'weather' && kind === 'weather' && state !== null) {
@@ -303,7 +430,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         if (!isText(category) || !['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon'].includes(category)) return []
         if (!isText(title, 80) || !title.trim() || !isText(year, 4) || (year && !/^[1-9][0-9]{3}$/.test(year))) return []
         if (!isText(runtime, 4) || (runtime && (!/^[1-9][0-9]*$/.test(runtime) || Number(runtime) > 1440))) return []
-        return [{ category, title, year, runtime, ...rowArt(row.art) }]
+        const facts = isModel(row.details) ? Object.entries(row.details).filter((fact): fact is [string, string] =>
+          /^[a-z]{4,13}$/.test(fact[0]) && isText(fact[1], 160) && !!fact[1].trim()) : []
+        return [{ category, title, year, runtime, ...rowArt(row.art), ...(facts.length && { details: Object.fromEntries(facts) }) }]
       })
     }
   }
@@ -345,10 +474,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }
-  // Exactly 132 cells from the Board's own alphabet. Anything else leaves the reading as it was.
-  const frame = raw.boardFrame
-  if (group === 'board' && kind === 'sensor' && state === 'ok' && typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) {
-    entry.boardFrame = frame
+  if (group === 'board' && kind === 'sensor' && state === 'ok') {
+    // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
+    const frame = raw.boardFrame
+    if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
+    if (isModel(raw.boardStatus)) entry.hasBoardStatus = true
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot
@@ -480,7 +610,7 @@ function words(text: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-function numeric(value: AttributeValue | undefined): number | null {
+export function numeric(value: AttributeValue | undefined): number | null {
   // Number also accepts hexadecimal, binary and octal literals, which are not measurements.
   const parsed = typeof value === 'number' ? value : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) ? Number(value) : NaN
   return Number.isFinite(parsed) ? parsed : null
@@ -495,9 +625,9 @@ function withUnit(value: string, unit: AttributeValue | undefined): string {
   return /^[°%]/.test(unit) ? `${value}${unit}` : `${value} ${unit}`
 }
 
-function degrees(value: AttributeValue | undefined): string | null {
+function degrees(value: AttributeValue | undefined, unit = '°'): string | null {
   const parsed = numeric(value)
-  return parsed === null ? null : `${trim(parsed)}°`
+  return parsed === null ? null : withUnit(trim(parsed), unit)
 }
 
 /** An illuminated bulb must never be presented as off due to rounding. */
@@ -542,7 +672,7 @@ function calendarClockText(value: AttributeValue | undefined, now: number): stri
   return at === null || value.length === 10 ? value : formatClock(at, now)
 }
 
-function span(ms: number): string {
+export function span(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)
@@ -584,11 +714,11 @@ function heartbeatAge(state: string, now: number): number | 'stale' | null {
  * Preserve the heartbeat itself and independent Health sensors.
  */
 export function healthReadings(entries: readonly Entry[], now: number, offline: boolean): readonly Entry[] {
-  if (!entries.some(({ kind }) => kind === 'appdaemon')) return entries
+  if (!entries.some(({ kind }) => kind === 'appdaemon' || kind === 'checker' || kind === 'dependency')) return entries
   const beat = entries.find((entry) => entry.healthHeartbeat)
   return !offline && beat && describe(beat, now).tone === 'idle'
     ? entries
-    : entries.map((row) => ['checker', 'dependency', 'appdaemon'].includes(row.kind) ? { ...row, state: null } : row)
+    : entries.map((row) => ['checker', 'dependency', 'appdaemon'].includes(row.kind) ? { ...row, state: null, healthReport: undefined } : row)
 }
 
 function describeHeartbeat(label: string, state: string, now: number): Reading {
@@ -745,11 +875,11 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     case 'weather': {
-      const temperature = numeric(a.temperature)
+      const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
       const humidity = percent(a.humidity)
       return {
         title: label,
-        value: temperature === null ? plain : withUnit(trim(temperature), a.unit_of_measurement ?? '°'),
+        value: temperature ?? plain,
         detail: join([temperature !== null && plain, humidity && `${humidity} humidity`]),
         tone: 'idle',
       }
@@ -1000,6 +1130,14 @@ function compact(items: GlanceItem[]): GlanceItem[] {
 export function attributeRows(entry: Entry, now: number): [name: string, value: string][] {
   const rows: [string, string][] = []
   for (const [name, value] of Object.entries(entry.attributes)) {
+    if (entry.kind === 'weather') {
+      if (name === 'temperature_unit' || name === 'unit_of_measurement') continue
+      if (name === 'temperature') {
+        const temperature = degrees(value, temperatureUnit(entry.attributes) ?? '°')
+        if (temperature !== null) rows.push([ATTRIBUTE_LABELS[name], temperature])
+        continue
+      }
+    }
     let text: string | null
     if (typeof value === 'boolean') text = value ? 'Yes' : 'No'
     else if (name === 'brightness') text = brightnessText(value)

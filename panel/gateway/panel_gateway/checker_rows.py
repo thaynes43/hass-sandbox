@@ -1,23 +1,16 @@
-"""Health rows (OP1329): the health checkers the Home health group may list.
+"""Home Health checker rows and read-only results (OP1329, OP1393).
 
-HealthCheckController publishes ``sensor.health_check_status`` with the overall status as
-its state and ``checkers``, one entry per registered checker holding its name, status,
-checks, links, error text, repair state and timestamps. Nothing in an entry is passed
-on. The table below is the whole public vocabulary: each production checker ID in
-``appdaemon/apps/apps-prod.yaml`` maps to a fixed label and to whether another checker
-there names it under ``dependencies``. A published entry only selects a table row and one
-of four statuses for it; an ID outside the table, a reported name or a reported
-dependency flag is never read.
-
-The upstream keeps a ``CheckerReport`` (table indexes and statuses) in place of the raw
-attribute. Rows are built from it only for the exact publisher bound under Home health
-while it reports one of its own overall states.
+Only the existing HealthCheckController publisher under Home health authorizes
+these rows. Replace the checkers attribute upstream with a bounded CheckerReport.
+No issued IDs, arbitrary names, links, exception text or repair details survive.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 PUBLISHER = "sensor.health_check_status"
@@ -73,11 +66,133 @@ _SUFFIX_LEN = 4  # kind digit, severity digit, two-digit label rank
 _MAX_KEY_LEN = 40
 
 
+# The publisher includes all individual checks through 20, then only non-OK
+# checks. Larger or dynamic groups can still report their counts. Never echo
+# an arbitrary device name, even if it looks like plain text.
+_RESULT_LIMIT = 20
+_NAMES = frozenset({
+    "Registration", "Integration Status", "Coordinator Ping", "Radio Ping", "Web UI",
+    "Ping", "Controller Status", "Configuration Status", "Status", "Google", "Cloudflare",
+    "Apple", "Speech to Text", "Text to Speech", "Assistant", "Broker Connectivity",
+    "Gateway Link", "Gateway Ping", "Overall Connection", "Staleness", "Sensor Discovery", "Sensor Availability",
+    "Camera Events", "Entry Sensors", "API Reachable", "Queue Progress", "Boveda", "MON1800",
+    "MA50", "Jar 01", "Jar 02", "Tupperdor 01", "Tupperdor 02", "Tupperdor 03", "Tupperdor 04",
+} | {
+    f"{device} {probe}"
+    for devices, probes in (
+        (("Upstairs", "Downstairs"), ("Ping", "API")),
+        (("Movie Room", "Rumpus Room"), ("Ping", "Status")),
+        (("APC 2700W", "APC 900W"), ("Battery", "Load")),
+        (("Pink Room", "Blue Room", "White Room", "Primary Bedroom", "Living Room", "Study"), ("Ping", "State")),
+    )
+    for device in devices for probe in probes
+})
+_STAMP = re.compile(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
+# Match complete, known measurement formats. Nothing after an unexpected
+# suffix, including the apparent measurement itself, is safe to display.
+_VALUE = re.compile(
+    r"(?:round-trip )?[0-9]{1,5}(?:\.[0-9])?ms|2[0-9]{2} OK|HTTP [1-5][0-9]{2}"
+    r"|(?:100|[0-9]{1,2})(?:\.[0-9])?%|on|off|connected|disconnected|online|offline|idle|ready|active|ok"
+    r"|timeout|Queue empty|Endpoint unreachable|agent loaded|Entity not found"
+    r"|[0-9]{1,3} shade batteries reporting normally|[0-9]{1,3}/[0-9]{1,3} event sensors available"
+)
+_METRIC = re.compile(r"(humidity|temperature): (-?[0-9]{1,3}\.[0-9])(?: \((?:below|above) (?:warning|critical) -?[0-9.]{1,5}\))?")
+_PERCENT = re.compile(r"([0-9]{1,3}%) \((?:warning|critical) [<≤≥][0-9]{1,3}%\)")
+
+
+def _stamp(raw: object) -> str | None:
+    """A controller wall time, to the second. Keep it in the home's local time."""
+    if type(raw) is str and len(raw) == 19 and _STAMP.fullmatch(raw):
+        try:
+            return datetime.fromisoformat(raw).isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def _value(raw: object) -> str | None:
+    if type(raw) is not str or len(raw) > 64:
+        return None
+    if _VALUE.fullmatch(raw):
+        return raw
+    if match := re.fullmatch(r"queue_remaining=([0-9]{1,5})", raw):
+        return f"Queue size {match[1]}"
+    if match := re.fullmatch(r"([0-9]{1,3} event sensors discovered) \([0-9]{1,3} camera, [0-9]{1,3} entry\)", raw):
+        return match[1]
+    if match := re.fullmatch(r"(?:ping )?timeout \(([0-9]{1,3}(?:s| attempts))\)(?: \(partial failure\))?", raw):
+        return f"Timeout after {match[1]}"
+    if match := re.fullmatch(r"[Ss]tate: (on|off|unavailable|unknown)", raw):
+        return match[1]
+    if match := _METRIC.fullmatch(raw):
+        return f"{match[2]}% humidity" if match[1] == "humidity" else f"Temperature {match[2]}"
+    if match := _PERCENT.fullmatch(raw):
+        return match[1]
+    return None
+
+
+@dataclass(frozen=True)
+class _Result:
+    name: str
+    state: str | None
+    value: str | None
+    changed: str | None
+
+
+@dataclass(frozen=True)
+class _Details:
+    checked: str | None
+    passing: int | None
+    total: int | None
+    results: tuple[_Result, ...]
+    clipped: bool
+
+
 @dataclass(frozen=True)
 class CheckerReport:
-    """All the upstream keeps of ``checkers``: (table index, status or None), in table order."""
+    """Indexes into the fixed checker table, statuses and optional safe results."""
 
     statuses: tuple[tuple[int, str | None], ...]
+    details: tuple[tuple[int, _Details], ...] = ()
+
+
+def _details(entry: Mapping[str, Any]) -> _Details | None:
+    checked = _stamp(entry.get("last_check"))
+    summary = entry.get("checks_summary")
+    passing: int | None = None
+    total: int | None = None
+    if isinstance(summary, Mapping):
+        count, ok, other = summary.get("total"), summary.get("ok"), summary.get("non_ok")
+        if (type(count) is int and type(ok) is int and type(other) is int
+                and 0 <= ok <= count <= 9999 and count - ok == other):
+            total, passing = count, ok
+
+    rows = entry.get("checks")
+    results = []
+    clipped = False
+    if isinstance(rows, list):
+        clipped = len(rows) > _RESULT_LIMIT
+        for number, row in enumerate(rows[:_RESULT_LIMIT], 1):
+            if not isinstance(row, Mapping):
+                continue
+            name = row.get("name")
+            if type(name) is not str or len(name) > 40 or name not in _NAMES:
+                # Unknown dynamic names get only their position in a dated or
+                # counted report. Older entries without either keep status only.
+                if checked is None and total is None:
+                    continue
+                name = f"Check {number}"
+            state = row.get("status")
+            if type(state) is not str or state not in _STATUSES:
+                state = None
+            results.append(_Result(name, state, _value(row.get("detail")), _stamp(row.get("last_changed"))))
+    if not results and checked is None and total is None:
+        return None
+    if total is not None and passing is not None:
+        # Don't let inconsistent summary counts turn a reported fault into a pass.
+        hits = sum(r.state == "ok" for r in results)
+        if hits > passing or len(results) - hits > total - passing:
+            total = passing = None
+    return _Details(checked, passing, total, tuple(results), clipped)
 
 
 def compact_checkers(raw: object) -> CheckerReport | None:
@@ -90,6 +205,7 @@ def compact_checkers(raw: object) -> CheckerReport | None:
     if not isinstance(raw, Mapping):
         return None
     found: list[tuple[int, str | None]] = []
+    details: list[tuple[int, _Details]] = []
     for index, (checker_id, _, _) in enumerate(_CHECKERS):
         entry = raw.get(checker_id)
         if not isinstance(entry, Mapping):
@@ -102,7 +218,9 @@ def compact_checkers(raw: object) -> CheckerReport | None:
             if type(outcome) is str and outcome == "failed":
                 status = "warning"
         found.append((index, status))
-    return CheckerReport(tuple(found)) if found else None
+        if data := _details(entry):
+            details.append((index, data))
+    return CheckerReport(tuple(found), tuple(details)) if found else None
 
 
 def row_prefix(reserved: Collection[str]) -> str | None:
@@ -133,6 +251,7 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
     if not isinstance(report, CheckerReport):
         return {}
     rows: dict[str, dict[str, Any]] = {}
+    details = dict(report.details)
     for index, status in report.statuses:
         _, label, dependency = _CHECKERS[index]
         key = f"{prefix}{0 if dependency else 1}{_SEVERITY[status]}{_LABEL_RANK[index]:02d}"
@@ -143,4 +262,13 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
             "state": status,
             "attributes": {},
         }
+        if data := details.get(index):
+            rows[key]["healthReport"] = {
+                "checked": data.checked, "passing": data.passing, "total": data.total,
+                "clipped": data.clipped,
+                "results": [
+                    {"name": r.name, "state": r.state, "value": r.value, "changed": r.changed}
+                    for r in data.results
+                ],
+            }
     return dict(sorted(rows.items()))

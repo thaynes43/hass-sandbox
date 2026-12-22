@@ -33,14 +33,15 @@ def test_projects_the_published_schema_in_new_york_date_order() -> None:
             "title": "Day 2",
             "text": "Math — Early release",
             "status": "normal",
+            "classLines": "Early release\nMath",
         },
-        {"date": "2025-03-10", "title": "Day 3", "text": "Science", "status": "normal"},
-        {"date": "2025-03-13", "title": "Schedule", "text": "Art", "status": "normal"},
+        {"date": "2025-03-10", "title": "Day 3", "text": "Science", "status": "normal", "classLines": "Science"},
+        {"date": "2025-03-13", "title": "Schedule", "text": "Art", "status": "normal", "classLines": "Art"},
     ]
     after_midnight = datetime.fromisoformat("2025-03-08T05:00:00+00:00")
     assert schedule_week(attrs, now=after_midnight, source_state="ok", season=True) == [
-        {"date": "2025-03-10", "title": "Day 3", "text": "Science", "status": "normal"},
-        {"date": "2025-03-13", "title": "Schedule", "text": "Art", "status": "normal"},
+        {"date": "2025-03-10", "title": "Day 3", "text": "Science", "status": "normal", "classLines": "Science"},
+        {"date": "2025-03-13", "title": "Schedule", "text": "Art", "status": "normal", "classLines": "Art"},
         {"date": "2025-03-14", "title": "Day 4", "text": "", "status": "normal"},
     ]
 
@@ -72,6 +73,7 @@ def test_uses_cycle_for_a_published_day_and_preserves_note_only_rows() -> None:
             "title": "Day 1",
             "text": "Geometry, History",
             "status": "partial",
+            "classLines": "Geometry\nHistory\nHistory",
         },
     ]
 
@@ -112,6 +114,7 @@ def test_hidden_and_unsafe_fields_never_reappear_from_cycle() -> None:
             "title": "Day 2",
             "text": "Reading, History",
             "status": "normal",
+            "classLines": "Reading\nHistory",
         },
     ]
 
@@ -138,6 +141,7 @@ def test_handles_invalid_dates_rows_days_and_duplicate_publications() -> None:
             "title": "Day 2",
             "text": "Science — Published note",
             "status": "normal",
+            "classLines": "Published note\nScience",
         },
         {
             "date": "2025-03-10",
@@ -203,3 +207,72 @@ def test_hidden_date_cannot_leak_via_another_projection(hidden: str) -> None:
     attrs = {"today": today, "days": {stamp: dated}}
     assert schedule_week(attrs, now=NOW, source_state="ok", season=True) == []
     assert summary("schedule", attrs, now=NOW, source_state="ok") is None
+
+
+def test_class_lines_keep_published_order_repeats_and_only_safe_metadata() -> None:
+    attrs = {
+        "today": {"date": "2025-03-07", "day": 1, "note": "Early release"},
+        "days": {
+            "2025-03-07": {
+                "classes": [
+                    {"short": "Math", "period": "6B1", "start": "08:15", "end": "09:05",
+                     "teacher": "Private teacher", "room": "A209", "student_id": "Private ID"},
+                    {"course": "Hidden class", "period": "6B2", "hidden": "true"},
+                    {"course": "History", "period": "6B3", "start": "11:45", "end": "12:25"},
+                    {"short": "Math", "period": "6B4", "start": "12:25", "end": "13:15"},
+                ]
+            }
+        },
+        "cycle": {"1": [{"course": "Wrong fallback", "period": "9"}]},
+    }
+    row = schedule_week(attrs, now=NOW, source_state="ok", season=True)[0]
+    assert row == {
+        "date": "2025-03-07", "title": "Day 1", "status": "normal",
+        "text": "Math, History — Early release",
+        "classLines": "Early release\nPeriod 6B1 · 8:15–9:05 AM · Math\n"
+        "Period 6B3 · 11:45 AM–12:25 PM · History\nPeriod 6B4 · 12:25–1:15 PM · Math",
+    }
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [("8:00", "09:00"), ("24:00", "25:00"), ("08:60", "09:00"),
+     ("09:00", "08:00"), ("08:00", "08:00"), ("23:00", "01:00"),
+     ("08:00", None), (800, "09:00"), ("08:00 AM", "09:00 AM"),
+     ("08:00\n", "09:00"), ("０８:００", "09:00")],
+)
+def test_invalid_clock_pairs_are_omitted_without_hiding_class(start: object, end: object) -> None:
+    attrs = {"today": {"date": "2025-03-07", "day": 1}, "cycle": {
+        "1": [{"course": "Reading", "period": "6B1", "start": start, "end": end}]
+    }}
+    row = schedule_week(attrs, now=NOW, source_state="ok", season=True)[0]
+    assert row["classLines"] == "Period 6B1 · Reading"
+
+
+@pytest.mark.parametrize("period", [None, True, 1, "Private period", "A209 room", "1<script>",
+                                     "sensor.private", "A" * 17, "6B1\n", "６Ｂ１"])
+def test_period_is_only_a_bounded_ascii_token(period: object) -> None:
+    attrs = {"today": {"date": "2025-03-07", "classes": [{"course": "Art", "period": period}]}}
+    assert schedule_week(attrs, now=NOW, source_state="ok", season=True)[0]["classLines"] == "Art"
+
+
+def test_class_line_name_and_total_bounds_use_utf16_units() -> None:
+    attrs = {"today": {"date": "2025-03-07", "day": 1, "note": "🎨" * 300}, "cycle": {
+        "1": [{"short": "🎨" * 32, "period": "A" * 16, "start": "00:00", "end": "12:59"}] * 32
+    }}
+    row = schedule_week(attrs, now=NOW, source_state="ok", season=True)[0]
+    assert len(row["classLines"].encode("utf-16-le")) <= 4096 * 2
+    assert len(row["classLines"].splitlines()) == 33
+    assert "12:00 AM–12:59 PM" in row["classLines"]
+    assert row["classLines"].splitlines()[0] == "🎨" * 255 + "…"
+
+    attrs["cycle"] = {"1": [{"short": "🎨" * 33, "course": "Science"}]}
+    row = schedule_week(attrs, now=NOW, source_state="ok", season=True)[0]
+    assert row["classLines"].splitlines()[-1] == "Science"
+
+
+def test_too_many_classes_or_only_unsafe_names_add_no_detail() -> None:
+    for classes in ([{"course": "Art"}] * 33, [{"course": "🎨" * 33}],
+                    [{"short": "sensor.private", "course": "<b>Private</b>"}]):
+        attrs = {"today": {"date": "2025-03-07", "day": 1, "classes": classes}}
+        assert "classLines" not in schedule_week(attrs, now=NOW, source_state="ok", season=True)[0]

@@ -347,10 +347,30 @@ test('thermostat steps are half-degrees, only on a supported live single target'
   assert.deepEqual(buttons.map(button => button.enabled), [false, true])
   for (const button of buttons) button.invoke()
   assert.deepEqual(calls, [{ id: lightKey + '.temperature', args: { step: 1 } }])
-  for (const [mode, temperature] of [['off', 70], ['heat_cool', 72], ['heat', '70'], ['cool', 69.2], ['heat', 81]] as const) {
+  assert.deepEqual(buttons.map(button => button.label), ['−0.5°', '+0.5°'])
+  for (const [mode, temperature] of [['off', 70], ['heat_cool', 72], ['heat', '70'], ['heat', 59.9], ['heat', 80.1], ['heat', NaN], ['cool', Infinity], ['heat', true], ['heat', null]] as const) {
     assert.deepEqual(device('climate', 'climate', mode, { temperature }, ['temperature']).buttons, [])
   }
+  assert.deepEqual(device('climate', 'climate', 'heat', { current_temperature: 69.2, target_temp_low: 68, target_temp_high: 72 }, ['temperature']).buttons, [])
   assert.deepEqual(device('climate', 'climate', 'cool', { temperature: 70 }, []).buttons, [])
+})
+
+test('off-grid thermostat targets offer only adjacent supported positions with exact target labels', () => {
+  for (const viewId of ['home', 'rooms/primary']) {
+    for (const mode of ['heat', 'cool']) {
+      for (const [temperature, lower, higher] of [[60.01, 0, 1], [69.2, 18, 19], [70.25, 20, 21], [79.99, 39, 40]]) {
+        const { buttons, calls, binding } = device('climate', 'climate', mode, { temperature }, ['temperature'], viewId)
+        assert.deepEqual(buttons.map(button => button.enabled), [true, true])
+        assert.deepEqual(buttons.map(button => button.label), [`${60 + lower / 2}°`, `${60 + higher / 2}°`])
+        assert.equal(calls.length, 0)
+        for (const button of buttons) button.invoke()
+        assert.deepEqual(calls.map(call => call.args), [{ step: lower }, { step: higher }])
+        binding.clear()
+        for (const button of buttons) button.invoke()
+        assert.equal(calls.length, 2)
+      }
+    }
+  }
 })
 
 test('media actions stay independent and use bounded, reported volume', () => {

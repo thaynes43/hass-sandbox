@@ -113,6 +113,10 @@ Lunch (OP1338) projects bounded, published menus for the configured schools
 and available dates in the current seven-day New York window. The details
 allow local browsing by school and date while preserving source status and
 the publisher's choice of Home summary date.
+The detail (OP1398) also receives `lunchMenus` with each school's status,
+the target day and up to 256 published school dates closest to that day.
+It draws the Monday-to-Friday comparison and each school's available months
+from that value. Browsing sends no command.
 
 ## Panel protocol
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
-import { HEALTH_RANKS, healthBoard, type HealthBoard, type HealthRank } from '../src/core/health-detail.ts'
+import { HEALTH_RANKS, checkerReport, healthBoard, type HealthBoard, type HealthRank } from '../src/core/health-detail.ts'
 import { attributeRows, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -240,4 +240,63 @@ test('a lost source or missing, invalid or expired heartbeat clears the entire c
   assert.equal(healthReadings(rows, at, false).find((row) => row.key === 'a')?.state, 'ok')
   const legacy = health({ old: { state: 'warning' } })
   assert.equal(healthReadings(legacy, at, false), legacy)
+})
+
+
+const checked = '2031-12-31T23:57:32'
+const ping = { name: 'Ping', state: 'ok', value: '12ms', changed: checked }
+const report = {
+  checked, passing: 1, total: 2, clipped: false,
+  results: [ping, { name: 'Controller Status', state: 'warning', value: null, changed: null }],
+}
+
+function resultEntry(healthReport: unknown, kind = 'checker', group = 'health'): Entry {
+  return readView('home', {
+    hc1100: { label: 'Made-up monitor', group, kind, state: 'warning', attributes: {}, healthReport },
+  }).entries[0]
+}
+
+test('read selected results in name order, with status, values, counts and unshifted local times', () => {
+  for (const kind of ['checker', 'dependency']) {
+    const reading = checkerReport(resultEntry(report, kind))
+    assert.deepEqual(reading, {
+      checked: '2031-12-31 23:57:32', passing: 1, total: 2, clipped: false,
+      results: [report.results[1], { ...ping, changed: '2031-12-31 23:57:32' }],
+    })
+    assert.equal(report.results[0].name, 'Ping')
+  }
+  const summary = { checked: null, passing: 45, total: 45, clipped: false, results: [] }
+  assert.deepEqual(checkerReport(resultEntry(summary)), summary)
+  assert.equal(checkerReport(resultEntry(report, 'sensor')), null)
+  assert.equal(checkerReport(resultEntry(report, 'checker', 'weather')), null)
+})
+
+test('an invalid report never destroys the checker or shows unchecked fields', () => {
+  for (const bad of [undefined, null, {}, { ...report, clipped: 'false' }, { ...report, results: Array(21).fill(ping) },
+    ...[{}, null, { ...ping, state: 'success' }, { ...ping, name: 'sensor.invalid' }, { ...ping, name: 'P\ning' }]
+      .map(item => ({ ...report, results: [item] })),
+  ]) {
+    const entry = resultEntry(bad)
+    assert.equal(checkerReport(entry), null)
+    assert.equal(entry.state, 'warning')
+  }
+  const malformed = {
+    ...report, checked: '2031-02-29T02:03:04', passing: 2,
+    results: [{ ...ping, state: null, value: 'https://synthetic.invalid', changed: checked + 'Z' }],
+  }
+  assert.deepEqual(checkerReport(resultEntry(malformed)), {
+    checked: null, passing: null, total: null, clipped: false,
+    results: [{ name: 'Ping', state: null, value: null, changed: null }],
+  })
+})
+
+test('a selected result loses its passing rows and summary on disconnect or heartbeat expiry', () => {
+  const rows = [...health({ beat: { kind: 'input_datetime', state: stamp }, summary: { kind: 'appdaemon', state: 'ok' } }),
+    resultEntry(report)]
+  const latest = (now: number, offline: boolean) => checkerReport(healthReadings(rows, now, offline).at(-1)!)
+  assert.equal(latest(at, false)?.passing, 1)
+  assert.equal(latest(at, true), null)
+  assert.equal(latest(at + 180_001, false), null)
+  assert.equal(checkerReport(healthReadings([resultEntry(report)], at, false)[0]), null)
+  assert.equal(latest(at, false)?.results[1].value, '12ms')
 })

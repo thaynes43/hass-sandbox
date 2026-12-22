@@ -7,9 +7,9 @@ The binding is supplied at runtime from outside the repository. Its shape is exa
 with all 13 views present and non-empty, and each item exactly
 ``{"id", "entity", "label", "group", "attributes"}``. The model is flat: each key
 is an opaque feature ID, each value ``{label, group, kind, state, attributes}``.
-In-season school sensors may also carry sanitized schoolDays rows, and the Home
-schedule sensor a scheduleGlance of one or two rows when it has a readable summary
-(OP1043 H11; see schedule_glance), notification
+In-season school sensors may also carry sanitized schoolDays rows. The Home
+schedule sensor can carry a six-day scheduleCycle and, with a readable summary,
+a scheduleGlance of one or two rows (OP1043 H11, see schedule_glance). Notification
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
@@ -33,7 +33,8 @@ The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
 the Home model may gain one flat entry per checker that publisher reports, from a fixed
 table of labels (kind ``dependency`` or ``checker``, state ok, warning, degraded,
-critical or null; OP1329, see checker_rows).
+critical or null). The optional healthReport carries bounded public results and
+counts on those entries (OP1329, OP1393, see checker_rows).
 Bound Front Yard lights carry their integer ``yard`` marker (1 through 19) even
 when no state is reported. The marker identifies their position on the yard map.
 A room entry whose view, domain and complete entity match a room_facts row, and whose
@@ -61,13 +62,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from panel_gateway.board_frame import valid_frame
+from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
 from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
 from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
 from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.countdown_rows import countdown_rows
-from panel_gateway.lunch_week import lunch_week
+from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
 from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
 from panel_gateway.policy import (
@@ -87,6 +89,7 @@ from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
 from panel_gateway.room_facts import GlanceFact, glance_fact
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
+from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
 from panel_gateway.summaries import (
@@ -96,7 +99,11 @@ from panel_gateway.summaries import (
     notification_rows,
     summary,
 )
-from panel_gateway.upstream import attribute_value, upstream_value
+from panel_gateway.upstream import (
+    REJECTED_SCHEDULE_FIELD,
+    attribute_value,
+    upstream_value,
+)
 
 PROFILE_ID = "everyday"
 
@@ -224,8 +231,7 @@ _PHOTO_FILTER_UNSAFE = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 # VestaboardConfigurationApp publishes this sensor with state "ok" and current_frame, a
-# JSON string of 6x22 codes, beside the queue, library and automations. Only that key is
-# retained, as the derived 132-cell string (OP1043 H12).
+# JSON string of 6x22 codes. Keep the cells and a bounded schedule summary.
 _BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
 _BOARD_FRAME_KEY = "current_frame"
 # OP1331 H5: the expected readings in wall_display_entry_locks_status.yaml.
@@ -300,7 +306,9 @@ class ConnectedFeature(FeatureSpec):
             return scene
         label = self.label
         days: list[dict[str, str]] = []
+        menus: dict[str, object] | None = None
         glance: list[GlanceRow] | None = None
+        cycle: Rotation | None = None
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
         paused: bool | None = None
@@ -341,7 +349,12 @@ class ConnectedFeature(FeatureSpec):
                 selected = states.get(self.selection) if self.selection else None
                 school_summary = self.group in ("lunch", "schedule")
                 lunch_error = self.group == "lunch" and state == "error"
-                if school_summary and (not self.season or states.get(self.season) != "on"):
+                # Check before any fallback can reconstruct a rejected private
+                # date or class from another copy of the same publication.
+                rejected = self.group == "schedule" and any(
+                    value is REJECTED_SCHEDULE_FIELD for value in reported.values()
+                )
+                if rejected or (school_summary and (not self.season or states.get(self.season) != "on")):
                     state = None
                     attrs.clear()
                 elif lunch_error or state not in ("error", "failed", "stale"):
@@ -350,9 +363,11 @@ class ConnectedFeature(FeatureSpec):
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
+                        menus = lunch_menus(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
                         days = schedule_week(reported, now=now, source_state=state, season=True)
                         glance = schedule_glance(reported, now=now, source_state=state)
+                        cycle = schedule_cycle(reported, source_state=state)
                     elif self.group == "countdown" and state != "idle":
                         countdowns = countdown_rows(reported)
                     elif self.group == "notifications":
@@ -402,8 +417,12 @@ class ConnectedFeature(FeatureSpec):
                 result["movieCategories"] = list(movies.reported)
         if days:
             result["schoolDays"] = days
+        if menus:
+            result["lunchMenus"] = menus
         if glance:
             result["scheduleGlance"] = glance
+        if cycle:
+            result["scheduleCycle"] = cycle
         if countdowns:
             result["countdowns"] = countdowns
         if notices:
@@ -434,6 +453,8 @@ class ConnectedFeature(FeatureSpec):
             frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
             if valid_frame(frame):
                 result["boardFrame"] = frame
+            if status := board_status((attributes or {}).get(self.entity, {})):
+                result["boardStatus"] = status
         if self.timer_name is not None:
             for slot, (timer, name, ringing) in enumerate(_KITCHEN_TIMER_SLOTS, start=1):
                 if self.timer_name == name and self.entity in (timer, ringing):
@@ -646,7 +667,7 @@ def load_policy(data: object) -> Policy:
             if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
-                feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY})
+                feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY, *BOARD_FIELDS})
             if view_id == "home" and feature.group == _CHECKER_GROUP and feature.entity == _CHECKER_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_CHECKER_KEY})  # OP1329
             if feature.key in features:

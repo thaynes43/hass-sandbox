@@ -1,9 +1,9 @@
 """Independent exact room shade/switch and Home/room climate/media grants.
 
 Temperature grants explicitly select the site's Fahrenheit setpoint contract:
-60–80°F in half-degree steps, only while the thermostat already reports a valid
-setpoint in heat or cool. They grant no mode or range changes. Shade targets are
-positively identified by the curated room cards; arbitrary covers and garage
+60–80°F in half-degree steps, only while the thermostat already reports a finite
+setpoint within those bounds in heat or cool. They grant no mode or range changes.
+Shade targets are positively identified by the curated room cards; arbitrary covers and garage
 doors never qualify. Only the exact existing shade scenes listed below may be
 activated. Their confirmation proves a context-correlated activation timestamp,
 never a physical shade position. No capability is inferred from a label.
@@ -165,7 +165,7 @@ def _temperature(value: Any) -> float | None:
     if _state(value) not in {"heat", "cool"}:
         return None
     target = _number(_attribute(value, "temperature"))
-    return target if target is not None and 60 <= target <= 80 and target * 2 == int(target * 2) else None
+    return target if target is not None and 60 <= target <= 80 else None
 
 
 @dataclass(frozen=True)

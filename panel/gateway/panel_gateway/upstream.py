@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from panel_gateway.board_frame import board_frame
+from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import compact_checkers
 from panel_gateway.clock import Clock, wait_for
@@ -42,6 +43,11 @@ _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
 _MAX_JSON = 65536
 
+# An absent schedule field can legitimately fall back to another publication.
+# A rejected one may have carried privacy flags. Keep only that fact until the
+# field is replaced or explicitly removed, including across partial HA updates.
+REJECTED_SCHEDULE_FIELD = object()
+
 
 def attribute_value(value: object) -> AttributeValue | None:
     """A bounded scalar HA attribute value, or ``None`` when it is not one we pass on."""
@@ -63,7 +69,7 @@ def _json_size(value: object) -> int | None:
         return None
 
 
-def upstream_value(key: str, raw: object) -> object:
+def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
@@ -73,13 +79,29 @@ def upstream_value(key: str, raw: object) -> object:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
         return photo_reference(raw)
     if key == _CHECKER_KEY:
-        # Keep only which table rows are reported and their status; no published text,
-        # ID, check, link, error or repair detail is cached (OP1329).
+        # Keep only fixed checker rows and sanitized, bounded results.
+        # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).
         return compact_checkers(raw)
+    if key in BOARD_FIELDS:
+        return board_field(key, raw, updated)
     if key == "current_frame":
         # Cache only the derived 132-cell board string; the raw JSON is never kept.
         return board_frame(raw)
-    if key in {"active_countdown", "countdowns", "schools", "notifications", "today", "next", "days", "cycle"}:
+    if key in {"today", "next", "days", "cycle"}:
+        if not isinstance(raw, dict):
+            return REJECTED_SCHEDULE_FIELD
+        size = _json_size(raw)
+        if size is None or size > _MAX_JSON:
+            return REJECTED_SCHEDULE_FIELD
+        if key != "cycle":
+            for row in raw.values() if key == "days" else (raw,):
+                if not isinstance(row, dict):
+                    return REJECTED_SCHEDULE_FIELD
+                classes = row.get("classes", [])
+                if not isinstance(classes, list) or any(not isinstance(item, dict) for item in classes):
+                    return REJECTED_SCHEDULE_FIELD
+        return raw
+    if key in {"active_countdown", "countdowns", "schools", "notifications"}:
         if not isinstance(raw, (dict, list)):
             return None
         # Countdowns keep only the fields rows read, so unused metadata (image
@@ -674,7 +696,7 @@ class Upstream:
                     context = self._update_context(eid, data, replace=True)
                     self.attributes.pop(eid, None)
                     if state is not None:
-                        self._merge_attributes(eid, data.get("a"))
+                        self._merge_attributes(eid, data.get("a"), data.get("lu", data.get("lc")))
                     self._track_last_changed(eid, data, state, keep=False)
                     # A snapshot combines attributes from different events with only
                     # the entity's latest context. Only a change can prove an attribute.
@@ -700,7 +722,7 @@ class Upstream:
                 if state is None:
                     self.attributes.pop(eid, None)
                 else:
-                    self._merge_attributes(eid, plus.get("a"))
+                    self._merge_attributes(eid, plus.get("a"), plus.get("lu", plus.get("lc")))
                 # A last-updated-only, attribute-only or same-state change keeps the time.
                 same = "s" not in plus or (previous is not None and state == previous)
                 self._track_last_changed(eid, plus, state, keep=same)
@@ -827,15 +849,15 @@ class Upstream:
             self.forecasts[eid] = rows
             self._notify()
 
-    def _merge_attributes(self, eid: str, delta: object) -> None:
-        """Merge allowlisted attribute keys; an invalid value drops the key rather than keep it stale."""
+    def _merge_attributes(self, eid: str, delta: object, updated: object = None) -> None:
+        """Replace stale values with bounded data, a schedule rejection marker, or absence."""
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return
         attrs = self.attributes.setdefault(eid, {})
         for key in allowed:
             if key in delta:
-                value = upstream_value(key, delta[key])
+                value = upstream_value(key, delta[key], updated)
                 if value is None:
                     attrs.pop(key, None)
                 else:

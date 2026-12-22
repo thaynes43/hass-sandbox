@@ -2,8 +2,8 @@
 
 VestaboardConfigurationApp._publish_status publishes sensor.vestaboard_configuration_status
 with state "ok" and ``current_frame``, a JSON string of 6 rows of 22 codes, beside the
-queue, library, creators and automations. Only that one key is retained, as the derived
-132-cell string, only for the exact publisher bound under Home board. Every frame and
+queue, library, creators and automations. Only the derived 132-cell string and
+bounded Board summary are retained for the exact Home publisher. Every frame and
 value here is synthetic; no household data.
 """
 
@@ -161,11 +161,12 @@ def test_upstream_retains_only_the_derived_cells() -> None:
 # --- projection ------------------------------------------------------------------------
 
 
-def test_board_projects_only_the_frame() -> None:
+def test_board_projects_the_frame_and_only_normalized_status() -> None:
     model = _model()
     assert model["board"] == {
         "label": "Board", "group": "board", "kind": "sensor", "state": "ok",
         "attributes": {}, "boardFrame": HI_CELLS,
+        "boardStatus": {"source": "Other source", "expires": 1767225600, "sleeping": False},
     }
     text = repr(model)
     for private in ("synthetic_", "Synthetic", "q-0001", "[[", "2026-01-01", "prompt", "current_frame"):
@@ -176,6 +177,8 @@ def test_only_the_exact_publisher_under_home_board_carries_it() -> None:
     model = _model()
     assert "boardFrame" not in model["board_weather"]
     assert "boardFrame" not in model["other_board"]
+    assert "boardStatus" not in model["board_weather"]
+    assert "boardStatus" not in model["other_board"]
     assert HI_CELLS not in repr({k: v for k, v in model.items() if k != "board"})
 
 
@@ -183,6 +186,7 @@ def test_only_the_exact_publisher_under_home_board_carries_it() -> None:
 def test_frame_needs_an_ok_publisher(state: str | None) -> None:
     model = _model(state)
     assert "boardFrame" not in model["board"]
+    assert "boardStatus" not in model["board"]
     if state in ("unavailable", "unknown", None):
         assert model["board"]["state"] is None
 
@@ -210,7 +214,9 @@ def test_a_derived_looking_raw_string_is_not_passed_through() -> None:
 
 def test_only_the_publisher_binding_retains_the_raw_key() -> None:
     policy = _policy(_item("board_input", "input_text.vestaboard_configuration_status", "board", label="Input"))
-    assert policy.entity_attributes[BOARD] == {KEY}
+    assert policy.entity_attributes[BOARD] == {
+        KEY, "current_source", "current_ttl_expires", "sleeping", "sleep_end", "queue_sequence", "automations",
+    }
     assert KEY not in policy.entity_attributes[OTHER_BOARD]
     assert KEY not in policy.entity_attributes["input_text.vestaboard_configuration_status"]
     assert KEY not in policy.entity_attributes[TEMP]
@@ -240,6 +246,26 @@ def test_a_room_view_never_sees_the_frame() -> None:
     policy = load_policy(data)
     room = project_view(policy, "rooms/shed", {BOARD: "ok"}, {BOARD: _published()})
     assert "boardFrame" not in room["room_board"] and HI_CELLS not in repr(room)
+    assert "boardStatus" not in room["room_board"]
+
+
+def test_board_time_and_row_bounds() -> None:
+    attrs: dict[str, object] = {
+        "sleep_end": "24:00:00", "sleeping": "True", "current_ttl_expires": "2027-02-29T00:00:00+00:00",
+        "current_source": None, "automations": [{"enabled": False}] * 33,
+        "queue_sequence": [{"seq": True, "zone": "fallback", "source": "user"}],
+    }
+    assert "boardStatus" not in _model(raw=attrs)["board"]
+    for stamp in (False, None, -1, 1e12, "1735800000", float("nan")):
+        attrs["automations"] = [{"enabled": True, "id": "calendar_clock", "next_fire_time": stamp}]
+        assert not _model(raw=attrs)["board"].get("boardStatus", {}).get("scheduled")
+    slots = [
+        {"seq": i + 1, "zone": "pending", "source": "user", "est_display_in_s": 90} for i in range(33)
+    ]
+    attrs["queue_sequence"] = slots
+    assert "sequence" not in _model(raw=attrs)["board"].get("boardStatus", {})
+    attrs["queue_sequence"] = slots[:1]
+    assert _model(raw=attrs)["board"]["boardStatus"]["sequence"] == [{"source": "Manual", "zone": "pending"}]
 
 
 # --- live updates ----------------------------------------------------------------------
@@ -263,7 +289,7 @@ async def test_updates_malformed_frames_and_losses_reach_the_panel() -> None:
             # A new frame without a state change.
             ({"c": {BOARD: {"+": {"a": {KEY: _json([[0] * 22] * 6)}}}}}, "ok", blank),
             # Unrelated attribute churn keeps the frame.
-            ({"c": {BOARD: {"+": {"a": {"queue": [], "sleeping": True}}}}}, "ok", None),
+            ({"c": {BOARD: {"+": {"a": {"queue": [], "creators": []}}}}}, "ok", None),
             # A malformed frame removes the stale value instead of keeping it.
             ({"c": {BOARD: {"+": {"a": {KEY: _json(_with(62))}}}}}, "ok", None),
             ({"c": {BOARD: {"+": {"a": {KEY: _json(_HI)}}}}}, "ok", HI_CELLS),
@@ -298,3 +324,51 @@ async def test_updates_malformed_frames_and_losses_reach_the_panel() -> None:
         await h.clock.advance(0)
         for message in of_type(client.drain(), "diff"):
             assert "boardFrame" not in message["changes"].get("board", {})
+
+
+@async_test
+async def test_board_summary_follows_deltas_without_retaining_unapproved_fields() -> None:
+    async with Harness(states={BOARD: "ok", TEMP: "20"}, policy=_policy()) as h:
+        client = await h.client(view="home")
+        client.drain()
+        attrs = _published(
+            current_source="calendar_summary_family", sleeping=True, sleep_end="07:00:00",
+            queue_sequence=[
+                {"seq": 1, "zone": "fallback", "source": "art_from_library", "source_label": "private",
+                 "frame_id": "private", "est_display_in_s": 90.2},
+                {"seq": 2, "zone": "pending", "source": "private", "est_display_in_s": 180},
+            ],
+            automations=[
+                {"id": "weather_schedule", "name": "private", "enabled": True, "next_fire_time": 1735800900.1,
+                 "config": {"template": "private"}, "preview_frame": "private"},
+                {"id": "art_generated_by_ai", "enabled": False, "next_fire_time": 1735800200},
+            ],
+        )
+        h.ha.push_raw_event({"a": {BOARD: {"s": "ok", "a": attrs, "lu": 1735800000, "lc": 1735790000}}})
+        await h.clock.advance(0)
+        (diff,) = of_type(client.drain(), "diff")
+        observed = repr((diff, h.gateway.upstream.attributes.get(BOARD)))
+        assert not any(word in observed for word in ("private", "template", "synthetic_"))
+        summary = diff["changes"]["board"]["boardStatus"]
+        assert summary == {
+            "source": "Family calendar", "sleeping": True, "wake": "7:00 AM", "expires": 1767225600,
+            "sequence": [
+                {"source": "Art library", "zone": "fallback", "at": 1735800090},
+                {"source": "Other source", "zone": "pending", "at": 1735800180},
+            ],
+            "scheduled": [{"source": "Weather", "at": 1735800900}],
+        }
+        h.ha.push_raw_event({"c": {BOARD: {
+            "+": {"lu": 1735800210, "a": {"sleeping": False, "automations": [{"enabled": "false"}]}},
+            "-": {"a": ["sleep_end", "current_ttl_expires"]},
+        }}})
+        await h.clock.advance(0)
+        (diff,) = of_type(client.drain(), "diff")
+        assert diff["changes"]["board"]["boardStatus"] == {
+            "source": "Family calendar", "sleeping": False, "sequence": summary["sequence"],
+        }
+        h.ha.push_raw_event({"c": {BOARD: {"+": {"a": {"queue_sequence": [], "automations": []}}}}})
+        await h.clock.advance(0)
+        (diff,) = of_type(client.drain(), "diff")
+        assert diff["changes"]["board"]["boardStatus"]["sequence"] == []
+        assert diff["changes"]["board"]["boardStatus"]["scheduled"] == []

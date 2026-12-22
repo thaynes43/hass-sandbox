@@ -1,10 +1,10 @@
-import { attributeRows, describe, type Entry, type Reading } from './view-model.ts'
+import { isModel } from './protocol.ts'
+import { attributeRows, calendarInstant, describe, type Entry, type Reading } from './view-model.ts'
 
 /**
  * The Health board: Home's Health entries put in the order someone checking
- * on the house reads them. It adds no reading of its own. Every word and time
- * comes from `describe` and `attributeRows`, and a rank only says how loudly a
- * reading is shown.
+ * on the house reads them. A rank only says how loudly a reading is shown.
+ * Individual results come from the selected checker's current report.
  *
  * A reading is ranked from what it says outright, never from its key, label
  * or position. The heartbeat is overdue when `describe` calls it stale. A
@@ -133,5 +133,50 @@ export function healthBoard(entries: readonly Entry[], now: number): HealthBoard
     tally: lanes.map(({ rank, checks: { length } }) => ({ rank, count: length, words: tallyWords(rank, length) })),
     worst: HEALTH_RANKS.find((rank) => checks.some((item) => item.rank === rank)) ?? null,
     total: entries.length,
+  }
+}
+
+interface Result {
+  name: string
+  state: 'ok' | 'critical' | 'warning' | 'degraded' | null
+  value: string | null
+  changed: string | null
+}
+
+interface Report {
+  checked: string | null
+  passing: number | null
+  total: number | null
+  clipped: boolean
+  results: Result[]
+}
+
+function wallTime(raw: unknown): string | null {
+  return typeof raw === 'string' && /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(raw) && calendarInstant(raw) !== null
+    ? raw.replace('T', ' ') : null
+}
+
+/** Only read the sanitized result vocabulary. Keep the checker usable if its optional report is absent. */
+export function checkerReport(entry: Entry): Report | null {
+  const raw = entry.healthReport
+  if (entry.group !== 'health' || (entry.kind !== 'checker' && entry.kind !== 'dependency') || !isModel(raw)) return null
+  const { checked, passing, total, clipped, results } = raw
+  if (!Array.isArray(results) || results.length > 20 || typeof clipped !== 'boolean') return null
+  const rows: Result[] = []
+  for (const row of results) {
+    if (!isModel(row)) return null
+    const { name, state, value, changed } = row
+    if (typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9 -]{0,39}$/.test(name)) return null
+    if (state !== 'ok' && state !== 'critical' && state !== 'warning' && state !== 'degraded' && state !== null) return null
+    const reading = typeof value === 'string' && /^[A-Za-z0-9 %./-]{1,48}$/.test(value) && !/[a-z][./]|[./][a-z]/i.test(value)
+      ? value : null
+    rows.push({ name, state, value: reading, changed: wallTime(changed) })
+  }
+  const hits = rows.filter(row => row.state === 'ok').length
+  const counted = typeof total === 'number' && typeof passing === 'number' && Number.isInteger(total) &&
+    Number.isInteger(passing) && passing >= hits && total <= 9999 && total - passing >= rows.length - hits
+  return {
+    checked: wallTime(checked), passing: counted ? passing : null, total: counted ? total : null,
+    clipped, results: rows.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })),
   }
 }

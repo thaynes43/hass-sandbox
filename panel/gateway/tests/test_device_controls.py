@@ -185,6 +185,39 @@ async def test_device_dispatch_is_fixed_and_ack_is_not_confirmation(
         assert statuses(client) == ["confirmed"]
 
 
+@pytest.mark.parametrize(("view", "mode", "observed", "step"), [
+    ("home", "heat", 69.2, 18), ("home", "cool", 69.2, 19),
+    (ROOM, "heat", 60.01, 0), (ROOM, "cool", 79.99, 40),
+])
+@async_test
+async def test_off_grid_temperature_observations_dispatch_exact_steps_and_wait_for_exact_confirmation(
+    view: str, mode: str, observed: float, step: int,
+) -> None:
+    h = harness()
+    h.ha.states[THERMOSTAT] = mode
+    h.ha.attributes[THERMOSTAT] = {"temperature": observed}
+    async with h:
+        client = await h.display(FIRST, view)
+        snap = of_type(client.drain(), "snapshot")[-1]
+        assert h.ha.service_calls == []
+        h.ha.ack_context = "ctx-off-grid"
+        await client.send(intent(snap["epoch"], THERMOSTAT, "temperature", {"step": step}, view))
+        await h.clock.advance(0)
+        assert statuses(client) == ["accepted"]
+        (call,) = h.ha.service_calls
+        target = 60 + step / 2
+        assert call["service_data"] == {"temperature": target}
+        h.ha.push_raw_event({"c": {THERMOSTAT: {"+": {"a": {"temperature": observed}, "c": "ctx-off-grid"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        h.ha.push_raw_event({"c": {THERMOSTAT: {"+": {"a": {"temperature": target}, "c": "ctx-unrelated"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        h.ha.push_raw_event({"c": {THERMOSTAT: {"+": {"a": {"temperature": target}, "c": "ctx-off-grid"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["confirmed"]
+
+
 @pytest.mark.parametrize(("entity", "action", "args", "attributes"), [
     (THERMOSTAT, "temperature", {"step": 21}, {"temperature": 70.5}),
     (PLAYER, "volume", {"percent": 35}, {"volume_level": 0.35}),
@@ -229,10 +262,16 @@ async def test_home_grants_keep_readers_and_other_views_unprivileged() -> None:
     (THERMOSTAT, "temperature", {"step": 21}, "off", {"temperature": 70}),
     (THERMOSTAT, "temperature", {"step": 21}, "heat_cool", {"temperature": 70}),
     (THERMOSTAT, "temperature", {"step": 21}, "heat", {"temperature": 20}),
+    (THERMOSTAT, "temperature", {"step": 21}, "cool", {"temperature": 59.9}),
+    (THERMOSTAT, "temperature", {"step": 21}, "heat", {"temperature": 80.1}),
+    (THERMOSTAT, "temperature", {"step": 21}, "cool", {"temperature": math.nan}),
+    (THERMOSTAT, "temperature", {"step": 21}, "heat", {"temperature": math.inf}),
     (THERMOSTAT, "temperature", {"step": 21}, "heat", {"temperature": True}),
     (THERMOSTAT, "temperature", {"step": 21}, "heat", {}),
     (THERMOSTAT, "temperature", {"step": 41}, "heat", {"temperature": 70}),
     (THERMOSTAT, "temperature", {"step": True}, "heat", {"temperature": 70}),
+    (THERMOSTAT, "temperature", {"step": 20.5}, "heat", {"temperature": 69.2}),
+    (THERMOSTAT, "temperature", {"step": -1}, "cool", {"temperature": 69.2}),
     (THERMOSTAT, "temperature", {"step": 20}, "heat", {"temperature": 70}),
     (PLAYER, "play", {}, "buffering", {}), (PLAYER, "pause", {}, "paused", {}),
     (PLAYER, "volume", {"percent": 35}, "buffering", {"volume_level": 0.3}),

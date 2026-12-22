@@ -126,6 +126,8 @@ export interface AgendaEvent {
   active: boolean
   /** Off and over. */
   ended: boolean
+  /** One of a repeating series. The gateway sends the mark only, never the rule. */
+  recurring: boolean
 }
 
 /** One reading as an event, or null when it is not a readable calendar event. */
@@ -133,7 +135,7 @@ export function readEvent(entry: Entry, now: number): AgendaEvent | null {
   const { state, attributes: a } = entry
   if (entry.kind !== 'calendar' || (state !== 'on' && state !== 'off')) return null
   const message = typeof a.message === 'string' && a.message.trim() !== '' ? a.message.trim() : null
-  const named = { entry, title: message ?? entry.label, source: message === null ? '' : entry.label }
+  const named = { entry, title: message ?? entry.label, source: message === null ? '' : entry.label, recurring: a.recurring === true }
   const start = stamp(a.start_time)
   if (start === null) {
     // On without a start is happening now. Off without one is not an event.
@@ -234,6 +236,7 @@ export interface AgendaItem {
   tone: Tone
   /** The first place the event is listed. Later days of the same event repeat it. */
   first: boolean
+  recurring: boolean
 }
 
 export interface AgendaDay {
@@ -310,7 +313,7 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
       past.add(event.entry)
       continue
     }
-    const base = { entry: event.entry, title: event.title, source: event.source, span: span(from, to) }
+    const base = { entry: event.entry, title: event.title, source: event.source, span: span(from, to), recurring: event.recurring }
     if (!event.allDay && event.start !== null && (from < today || to > last)) {
       const begin = dateLabel(localDay(event.start)) + ' ' + timeLabel(event.start)
       base.span = event.end === null ? begin : begin + ' – ' + dateLabel(localDay(event.end)) + ' ' + timeLabel(event.end)
@@ -350,4 +353,49 @@ export function weekAgenda(entries: readonly Entry[], now: number): WeekAgenda {
         ? '1 calendar is unavailable, so its events are not shown'
         : `${unavailable} calendars are unavailable, so their events are not shown`
   return { days, later, empty, others, events: count, unavailable, range, summary, caution }
+}
+
+const fullDate = utcFormat({ weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+
+/** Elapsed time between two instants, so a night that changes the clocks keeps its true length. */
+function lengthText(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 1) return 'Less than a minute'
+  const hours = Math.floor(minutes / 60)
+  return [hours && `${hours} h`, minutes % 60 && `${minutes % 60} min`].filter(Boolean).join(' ')
+}
+
+export interface EventDetail {
+  title: string
+  status: 'Now' | 'Ended' | 'Upcoming'
+  rows: [name: string, value: string][]
+}
+
+/**
+ * One event in full, from the fields the gateway already sends. Null when the
+ * reading is no longer an event. A missing or unusable end is named as such.
+ */
+export function eventDetail(entry: Entry, now: number): EventDetail | null {
+  const event = readEvent(entry, now)
+  if (event === null) return null
+  const { start, end, allDay, firstDay, lastDay } = event
+  const { start_time: from, end_time: to } = entry.attributes
+  const point = (at: number, day = localDay(at)): string =>
+    `${fullDate.format(day * DAY_MS)} · ${allDay ? 'All day' : timeLabel(at)}`
+  const rows: EventDetail['rows'] = [['Calendar', entry.label]]
+  if (start === null || firstDay === null || lastDay === null) {
+    rows.push(['Starts', blank(from) ? 'Not reported' : 'Not readable'])
+  } else {
+    rows.push(['Starts', point(start, firstDay)])
+    if (end !== null) {
+      rows.push(['Ends', allDay ? point(end, lastDay) : point(end)])
+      const days = lastDay - firstDay + 1
+      rows.push(['Length', allDay ? `${days} day${days === 1 ? '' : 's'}` : lengthText(end - start)])
+    } else {
+      // An event may end the moment it starts. Any other end that was refused is not guessed at.
+      rows.push(['Ends', blank(to) ? 'Not reported' : !allDay && to === from ? point(start) : 'Not readable'])
+    }
+  }
+  if (event.recurring) rows.push(['Repeats', 'Repeating event'])
+  return { title: event.title, status: event.active ? 'Now' : event.ended ? 'Ended' : 'Upcoming', rows }
 }

@@ -1,5 +1,5 @@
 import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
-import type { Entry, GlanceDay, SchoolDay } from './view-model.ts'
+import type { Entry, GlanceDay, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
 
 /**
  * The weekly board of the Lunch and Schedule detail. The gateway sends the
@@ -158,6 +158,105 @@ export function lunchDetail(entry: SchoolEntry, now: number, pickedSchool?: stri
   const target = SUMMARY_DATE.exec(entry.state ?? '')?.[2]
   const preferred = board.days.some((day) => day.date === pickedDate) ? pickedDate : target
   return { schools, school, board, shown: pickDay(board, preferred) }
+}
+
+export interface LunchCell {
+  date: string
+  /** "Mon". */
+  weekday: string
+  /** "Dec 15". */
+  monthDay: string
+  /** "15". */
+  number: string
+  /** "Monday, December 15". */
+  heading: string
+  /** The publisher's target day. */
+  target: boolean
+  today: boolean
+  /** Undefined when nothing is published for the date. */
+  day?: LunchDay
+}
+
+const monthFormat = utcFormat({ month: 'long', year: 'numeric' })
+
+// The parser has checked these ISO dates. Date-only ISO strings parse at
+// UTC midnight and retain years 0001–0099, which Date.UTC maps into the 1900s.
+function lunchCell(date: string, school: LunchSchool | undefined, target: string, today: string | null): LunchCell {
+  const at = Date.parse(date)
+  return {
+    date,
+    weekday: shortWeekday.format(at),
+    monthDay: monthDay.format(at),
+    number: String(Number(date.slice(8))),
+    heading: fullFormat.format(at),
+    target: date === target,
+    today: date === today,
+    day: school?.days.find((day) => day.date === date),
+  }
+}
+
+/** UTC midnight on Monday of the week a date is in. */
+function monday(date: string): number {
+  const at = Date.parse(date)
+  return at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS
+}
+
+/** Monday to Friday of the target's week for every selected school, with blanks kept. */
+export function lunchWeek(menus: LunchMenus, now: number) {
+  const today = civilToday(now)
+  const first = monday(menus.target)
+  const dates = [0, 1, 2, 3, 4].map((offset) => isoDate(first + offset * DAY_MS))
+  return {
+    days: dates.map((date) => lunchCell(date, undefined, menus.target, today)),
+    schools: menus.schools.map((school) => ({
+      title: school.title,
+      status: school.status,
+      cells: dates.map((date) => lunchCell(date, school, menus.target, today)),
+    })),
+  }
+}
+
+/**
+ * One school's month, from the menus already reported. `previous` and `next`
+ * are the neighbouring months the report covers, so browsing asks for nothing.
+ * A picked month or date that is gone falls back to the target's month, then
+ * to the nearest reported one. Null when the school has no dated menu.
+ */
+export function lunchMonth(menus: LunchMenus, school: LunchSchool, now: number, pickedMonth?: string, pickedDate?: string) {
+  const months = [...new Set(school.days.map((day) => day.date.slice(0, 7)))]
+  if (!months.length) return null
+  const home = menus.target.slice(0, 7)
+  const month = months.find((value) => value === pickedMonth) ?? months.find((value) => value >= home) ?? months[months.length - 1]
+  const at = months.indexOf(month)
+  const today = civilToday(now)
+  const own = school.days.filter((day) => day.date.startsWith(month))
+  // School weeks are Monday to Friday. Weekend columns appear only when one is published.
+  const width = own.some((day) => new Date(day.date).getUTCDay() % 6 === 0) ? 7 : 5
+  const weeks: { current: boolean; cells: (LunchCell | null)[] }[] = []
+  const currentWeek = today === null ? null : monday(today)
+  const first = monday(`${month}-01`)
+  // A month fits in six rows. Never parse an out-of-range week back into
+  // the loop, even if the December grid crosses into the five-digit year 10000.
+  for (let row = 0; row < 6; row++) {
+    const start = first + row * 7 * DAY_MS
+    const cells = Array.from({ length: width }, (_, offset) => {
+      const date = isoDate(start + offset * DAY_MS)
+      return date.startsWith(month) ? lunchCell(date, school, menus.target, today) : null
+    })
+    if (cells.some(Boolean)) weeks.push({ current: start === currentWeek, cells })
+  }
+  const cells = weeks.flatMap((week) => week.cells).filter((cell) => cell !== null)
+  const shown = cells.find((cell) => cell.date === pickedDate) ?? cells.find((cell) => cell.target) ??
+    cells.find((cell) => cell.day) ?? cells[0]
+  return {
+    month,
+    label: monthFormat.format(Date.parse(`${month}-01`)),
+    previous: months[at - 1],
+    next: months[at + 1],
+    weekdays: Array.from({ length: width }, (_, offset) => shortWeekday.format(first + offset * DAY_MS)),
+    weeks,
+    shown,
+  }
 }
 
 export interface LunchGlance {

@@ -117,6 +117,95 @@ async function display(browser, origin, agent) {
   }
 }
 
+async function roomTileAlignment(display, room, keys) {
+  const popup = display.page.locator(`[data-testid="panel-room"][data-room="${room.split('/')[1]}"]`)
+  const tiles = []
+  for (const key of keys) {
+    const detail = popup.getByTestId('entry-' + key)
+    await detail.scrollIntoViewIfNeeded()
+    tiles.push(await detail.evaluate(button => {
+      const tile = button.closest('.device-tile')
+      const icon = tile?.querySelector('[data-device-icon]')
+      const caption = tile?.querySelector('.caption')
+      if (!tile || !icon || !caption) return null
+      const frame = tile.getBoundingClientRect()
+      const glyph = icon.getBoundingClientRect()
+      const text = caption.getBoundingClientRect()
+      return {
+        split: !!tile.querySelector('.power'),
+        iconX: glyph.x + glyph.width / 2 - frame.x,
+        iconY: glyph.y + glyph.height / 2 - (frame.y + frame.height / 2),
+        captionX: text.x - frame.x,
+        captionY: text.y + text.height / 2 - (frame.y + frame.height / 2),
+        targets: [...tile.querySelectorAll('button')].map(target => {
+          const rect = target.getBoundingClientRect()
+          return {
+            width: rect.width, height: rect.height,
+            left: rect.left - frame.left, right: rect.right - frame.left,
+            top: rect.top - frame.top, bottom: rect.bottom - frame.top,
+            hit: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button') === target,
+          }
+        }),
+        width: frame.width, height: frame.height,
+      }
+    }))
+  }
+  assert.ok(tiles.every(Boolean), 'every fixture room entry must render an icon and caption in a device tile')
+  assert.deepEqual(tiles.map(tile => tile.split), keys.map((_, index) => index === 0), 'the same popup must mix split and whole tiles')
+  const tolerance = 1 // CSS pixel: tolerate fractional grid rounding, not separate icon tracks.
+  const reference = tiles[0]
+  for (const [index, tile] of tiles.entries()) {
+    const label = 'room tile ' + keys[index]
+    assert.ok(Math.abs(tile.iconX - reference.iconX) <= tolerance, label + ' shares the icon center inset')
+    assert.ok(Math.abs(tile.iconY) <= tolerance, label + ' vertically centers its icon')
+    assert.ok(Math.abs(tile.captionX - reference.captionX) <= tolerance, label + ' shares the caption inset')
+    assert.ok(Math.abs(tile.captionY) <= tolerance, label + ' vertically centers the label and status')
+    assert.equal(tile.targets.length, tile.split ? 2 : 1, label + ' keeps separate power and detail targets')
+    for (const target of tile.targets) {
+      assert.ok(target.width >= 48 && target.height >= 48, label + ' preserves a 48px touch target')
+      assert.ok(target.left >= -tolerance && target.right <= tile.width + tolerance &&
+        target.top >= -tolerance && target.bottom <= tile.height + tolerance, label + ' contains its touch targets')
+      assert.ok(target.hit, label + ' leaves its touch target unobscured')
+    }
+    if (tile.split) assert.ok(tile.targets[0].right <= tile.targets[1].left + tolerance, label + ' keeps power and detail targets from overlapping')
+  }
+}
+
+async function roomTileLevel(display, key, percent) {
+  const level = display.id('level-' + key)
+  if (percent === null) {
+    assert.equal(await level.count(), 0, 'a tile without an active level must not show a fill: ' + key)
+    return
+  }
+  await level.waitFor()
+  const geometry = await level.evaluate(layer => {
+    const tile = layer.parentElement
+    const fill = layer.querySelector(':scope > span')
+    if (!tile?.classList.contains('device-tile') || !fill) return null
+    const frame = tile.getBoundingClientRect()
+    const track = layer.getBoundingClientRect()
+    const amount = fill.getBoundingClientRect()
+    return {
+      hidden: layer.getAttribute('aria-hidden'),
+      pointerEvents: getComputedStyle(layer).pointerEvents,
+      frame: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+      track: { x: track.x, y: track.y, width: track.width, height: track.height },
+      fill: { x: amount.x, y: amount.y, width: amount.width, height: amount.height },
+    }
+  })
+  assert.ok(geometry, 'level fill belongs directly to the tile, outside its buttons')
+  assert.equal(geometry.hidden, 'true', 'level fill is decorative')
+  assert.equal(geometry.pointerEvents, 'none', 'level fill leaves the controls touchable')
+  for (const axis of ['x', 'y', 'width', 'height']) {
+    assert.ok(Math.abs(geometry.track[axis] - geometry.frame[axis]) <= 1, 'level track covers the tile: ' + axis)
+  }
+  for (const axis of ['x', 'y', 'height']) {
+    assert.ok(Math.abs(geometry.fill[axis] - geometry.track[axis]) <= 1, 'level fill spans the tile height: ' + axis)
+  }
+  assert.ok(Math.abs(geometry.fill.width - geometry.track.width * percent / 100) <= 1,
+    'tile background shows the confirmed ' + percent + '% level')
+}
+
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
   const wall = await display(browser, origin, wallAgent)
@@ -143,6 +232,10 @@ async function check(browser, fixture, send) {
     }
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
+    await roomTileAlignment(wall, room, [key, shade.key])
+    await roomTileLevel(wall, key, null)
+    await roomTileLevel(wall, shade.key, null)
+    assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Closed · 0%$/, 'closed shade keeps its numeric position')
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
@@ -176,12 +269,21 @@ async function check(browser, fixture, send) {
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'accepted', 'power service acknowledgement')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="true"][aria-pressed="false"]:disabled`).waitFor()
     assert.equal(stats.controlState, 'off', 'service ACK must not change the authoritative state')
+    assert.equal(stats.controlBrightness, 128, 'the off lamp retains a 50% reading')
+    await roomTileLevel(wall, key, null)
     assert.equal(stats.controlPending, 1)
     assert.equal(wall.observed.messages('received', 'result').some(message => message.requestId === power.requestId && message.status === 'confirmed'), false)
     await send('controls confirm')
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'confirmed', 'power HA event confirmation')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="false"][aria-pressed="true"]:enabled`).waitFor()
     await spectator.id('entry-' + key).getByText(/On/).waitFor()
+    // Background brightness must preserve the same icon and caption tracks.
+    await roomTileLevel(wall, key, 50)
+    await roomTileAlignment(wall, room, [key, shade.key])
+    await wall.page.setViewportSize({ width: 1280, height: 720 })
+    await roomTileLevel(wall, key, 50)
+    await roomTileAlignment(wall, room, [key, shade.key])
+    await wall.page.setViewportSize({ width: 1920, height: 1080 })
 
     await wall.id('entry-' + key).tap()
     await wall.id('device-detail').waitFor()
@@ -213,6 +315,7 @@ async function check(browser, fixture, send) {
     await wall.page.locator('[data-testid="device-level"][aria-valuetext="100%"]:enabled').waitFor()
 
     await wall.id('detail').getByTestId('back').tap()
+    await roomTileLevel(wall, key, 100)
     await wall.visit(otherRoom)
     await wall.id('entry-' + otherKey).waitFor()
     assert.equal(wall.observed.current().grants, undefined)
@@ -257,6 +360,8 @@ async function check(browser, fixture, send) {
       await wall.page.locator('[data-testid="device-open"]:disabled').waitFor()
     }, () => wall.page.locator('[data-testid="device-close"]:enabled').waitFor())
     await wall.id('detail').getByTestId('back').tap()
+    await roomTileLevel(wall, shade.key, 100)
+    assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Open · 100%$/, 'open shade keeps its numeric position beside the fill')
     // Synthetic non-curated readings are intentionally hidden by the production
     // room layout. Make that reading visible through the actual local editor.
     if (!await wall.id('entry-' + thermostat.key).count()) {

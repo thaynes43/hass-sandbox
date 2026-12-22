@@ -11,17 +11,26 @@
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
   import { healthReadings, type Entry } from '../core/view-model.ts'
-  import CountdownDetail from './CountdownDetail.svelte'
-  import CalendarAgenda from './CalendarAgenda.svelte'
-
-  import NoticeDetail from './NoticeDetail.svelte'
-  import TimerDetail from './TimerDetail.svelte'
 
   // Only Room supplies the device instrument.
   let { device, controls }: { device?: Snippet<[Entry]>; controls?: DeviceControls } = $props()
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
+    if (homeGroup === 'calendar') {
+      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, () => {})
+    }
+    if (homeGroup === 'notifications') {
+      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, () => {})
+    }
+    // The header switches between these two without remounting this sheet.
+    if (homeGroup === 'timers' || homeGroup === 'countdown') {
+      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, () => {})
+      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => {})
+    }
+    if (homeGroup === 'board') {
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => {})
+    }
     if (homeGroup === 'weather') {
       void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
     }
@@ -73,13 +82,19 @@
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
+  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
+  let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
+  let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()
+  let CountdownDetail = $state.raw<typeof import('./CountdownDetail.svelte').default>()
   let HealthDetail = $state.raw<typeof import('./HealthDetail.svelte').default>()
+  let BoardDetail = $state.raw<typeof import('./BoardDetail.svelte').default>()
   let WeatherDetail = $state.raw<typeof import('./WeatherDetail.svelte').default>()
   let cameraFailed = $state(false)
   let ClimateDetail = $state.raw<typeof import('./ClimateDetail.svelte').default>()
@@ -106,7 +121,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown' && homeGroup !== 'health' && homeGroup !== 'board'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
       <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
     </div>
   {/if}
@@ -116,8 +131,11 @@
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
     </div>
-  {:else if agenda}
+  {:else if agenda && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
+  {:else if BoardDetail && board && !$detail?.boardInfo}
+    <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
+      more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} />
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
@@ -130,13 +148,13 @@
     {/if}
   {:else if homeGroup === 'climate' && ClimateDetail}
     <ClimateDetail {entries} now={$now} />
-  {:else if homeGroup === 'countdown'}
+  {:else if homeGroup === 'countdown' && CountdownDetail}
     <CountdownDetail {entries} now={$now} />
-  {:else if homeGroup === 'timers' && useTimerBoard(entries)}
+  {:else if homeGroup === 'timers' && TimerDetail && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} />
   {:else if homeGroup === 'weather' && WeatherDetail && entries.some((entry) => entry.forecast?.length)}
     <WeatherDetail {entries} now={$now} />
-  {:else if homeGroup === 'notifications'}
+  {:else if homeGroup === 'notifications' && NoticeDetail}
     <NoticeDetail {entries} now={$now} />
   {:else if homeGroup === 'health' && HealthDetail}
     <HealthDetail {entries} now={$now} />

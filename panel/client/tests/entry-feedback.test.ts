@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test'
+import { bindRoom, entryFeedback, type DeviceControls } from '../src/core/device-controls.ts'
+import { ConnectedPanelSession, DEFAULT_TIMINGS } from '../src/core/session.ts'
+import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { deviceIcon } from '../src/views/device-icons.ts'
+import { MockNet, read, snapshot } from './helpers.ts'
+
+const key = 'item_' + 'a'.repeat(24)
+const other = 'item_' + 'b'.repeat(24)
+const garage = { label: 'Door', kind: 'cover', group: 'garage', state: 'closed', attributes: { device_class: 'garage' } }
+const lock = { label: 'Lock', kind: 'lock', group: 'locks', state: 'locked', attributes: {} }
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 }))
+afterEach(() => mock.timers.reset())
+
+// Exercise the connected snapshot, grants and command lifecycle over memory only.
+function panel(t: TestContext, item: typeof garage | typeof lock, operations: string[]) {
+  const net = new MockNet()
+  let id = 0
+  const session = new ConnectedPanelSession({ connect: net.connect, newRequestId: () => 'r' + ++id })
+  const binding = bindRoom('home', (action, args) => session.sendGranted(action, args))
+  const cache: EntryCache = new WeakMap()
+  let controls: DeviceControls
+  let entries: readonly Entry[]
+  const unsubscribe = session.state.subscribe(state => {
+    entries = readView(state.viewId, state.model, cache).entries
+    controls = binding.update(state, entries, state.grants ?? [])
+  })
+  t.after(() => { unsubscribe(); binding.clear(); session.stop() })
+  session.start()
+  net.last.open()
+  const grants = [key, other].flatMap(target => operations.map(op => target + '.' + op))
+  net.last.push({ ...snapshot('r1', 'home', 1), model: { [key]: item, [other]: item }, grants })
+  let seq = 0
+  function change(state: string) {
+    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [key]: { ...item, state } }, removed: [] })
+  }
+  function tile(target = key) {
+    const entry = entries.find(row => row.key === target)
+    assert.ok(entry)
+    return { entry, controls, feedback: entryFeedback(controls, entry) }
+  }
+  const commands = () => net.sockets.flatMap(socket => socket.sent.filter(frame => frame.type === 'command'))
+  return { net, session, tile, change, commands }
+}
+
+for (const [item, op, verb, moving, endpoint, opposite] of [
+  [garage, 'open_door', 'Open', 'opening', 'open', 'close_door'],
+  [{ ...garage, state: 'open' }, 'close_door', 'Close', 'closing', 'closed', 'open_door'],
+  [lock, 'unlock', 'Unlock', 'unlocking', 'unlocked', 'lock'],
+  [{ ...lock, state: 'unlocked' }, 'lock', 'Lock', 'locking', 'locked', 'unlock'],
+] as const) {
+  test(verb + ' stays pending through motion and reversal until its own result', t => {
+    const { net, tile, change, commands } = panel(t, item, [op, opposite])
+    const first = tile()
+    const held = first.controls.action(first.entry, op)
+    assert.ok(held?.enabled)
+    assert.deepEqual(commands(), [])
+    held.invoke()
+    net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
+    for (const state of [moving, endpoint]) {
+      change(state)
+      const current = tile()
+      assert.equal(current.entry.state, state)
+      assert.deepEqual(current.feedback, { verb, pending: true, note: '' })
+      assert.equal(tile(other).feedback, undefined)
+      const reverse = current.controls.action(current.entry, opposite)
+      assert.equal(reverse?.enabled, false)
+      reverse?.invoke()
+      held.invoke()
+    }
+    net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
+    const failed = tile()
+    assert.deepEqual(failed.feedback, { verb, pending: false, note: 'Not confirmed' })
+    assert.equal(tile(other).feedback, undefined)
+    assert.equal(failed.controls.action(failed.entry, opposite)?.enabled, true)
+    assert.equal(failed.entry.state, endpoint)
+    mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
+    assert.equal(tile().feedback, undefined)
+    assert.deepEqual(commands(), [{ type: 'command', requestId: 'r2', epoch: 1, actionId: key + '.' + op, args: {} }])
+  })
+}
+
+test('a refusal and confirmation on different doors resolve independently', t => {
+  const { net, tile, change, commands } = panel(t, garage, ['open_door', 'close_door'])
+  for (const target of [key, other]) {
+    const row = tile(target)
+    row.controls.action(row.entry, 'open_door')?.invoke()
+  }
+  change('opening')
+  net.last.push({ type: 'result', requestId: 'r2', status: 'rejected' })
+  assert.deepEqual(tile().feedback, { verb: 'Open', pending: false, note: 'Change refused' })
+  assert.equal(tile(other).feedback?.pending, true)
+  net.last.push({ type: 'result', requestId: 'r3', status: 'confirmed' })
+  assert.equal(tile(other).feedback, undefined)
+  assert.equal(tile(other).entry.state, 'closed')
+  assert.equal(tile().feedback?.note, 'Change refused')
+  assert.equal(commands().length, 2)
+})
+
+test('a one-way grant shows the original timeout without creating a reverse command', t => {
+  const { net, tile, change, commands } = panel(t, garage, ['open_door'])
+  const first = tile()
+  first.controls.action(first.entry, 'open_door')?.invoke()
+  change('opening')
+  for (let elapsed = 0; elapsed < 35_000; elapsed += 5000) {
+    mock.timers.tick(5000)
+    net.last.push({ type: 'heartbeat', id: 'live', available: true })
+  }
+  assert.equal(tile().feedback?.pending, true)
+  mock.timers.tick(2000)
+  change('open')
+  const late = tile()
+  assert.deepEqual(late.feedback, { verb: 'Open', pending: false, note: 'No confirmation' })
+  assert.equal(late.controls.action(late.entry, 'close_door'), undefined)
+  assert.equal(commands().length, 1)
+})
+
+test('loss of authority clears waiting and invalidates held handles without replay', t => {
+  const { net, session, tile, commands } = panel(t, lock, ['unlock', 'lock'])
+  const first = tile()
+  const held = first.controls.action(first.entry, 'unlock')
+  held?.invoke()
+  assert.equal(tile().feedback?.pending, true)
+  net.last.push({ type: 'heartbeat', id: 'down', available: false })
+  assert.equal(tile().feedback, undefined)
+  net.last.push({ type: 'heartbeat', id: 'up', available: true })
+  assert.equal(tile().controls.action(tile().entry, 'unlock'), undefined)
+  net.last.drop()
+  assert.equal(read(session.state).stale, true)
+  assert.equal(tile().feedback, undefined)
+  mock.timers.tick(DEFAULT_TIMINGS.backoffBaseMs)
+  net.last.open()
+  net.last.push({ ...snapshot('r3', 'home', 2), model: { [key]: lock }, grants: [key + '.unlock'] })
+  assert.equal(tile().controls.action(tile().entry, 'unlock')?.enabled, true)
+  held?.invoke()
+  assert.equal(commands().length, 1)
+})
+
+test('a malformed grant list confers neither actions nor feedback', t => {
+  const { tile, commands } = panel(t, garage, ['open_door', 'close_door.extra'])
+  const row = tile()
+  assert.equal(row.controls.action(row.entry, 'open_door'), undefined)
+  assert.equal(row.feedback, undefined)
+  assert.deepEqual(commands(), [])
+})
+
+test('a changed or invalid reading invalidates the original confirmation handle', t => {
+  const { tile, change, commands } = panel(t, lock, ['unlock', 'lock'])
+  const first = tile()
+  const held = first.controls.action(first.entry, 'unlock')
+  assert.ok(held?.enabled)
+  for (const state of ['jammed', 'unknown', 'unavailable', 'locked ']) {
+    change(state)
+    const row = tile()
+    assert.equal(row.controls.action(row.entry, 'unlock')?.enabled, false)
+    assert.equal(row.controls.action(row.entry, 'lock')?.enabled, false)
+    assert.equal(row.feedback, undefined)
+  }
+  change('locked')
+  held.invoke()
+  assert.deepEqual(commands(), [])
+})
+
+test('the reported garage class distinguishes a room cover from a shade regardless of label', () => {
+  const icon = (device_class: unknown) => deviceIcon(readView('rooms/driveway-garage', {
+    [key]: { ...garage, group: 'covers', label: 'Garage', attributes: { device_class } },
+  }).entries[0])
+  assert.equal(icon('garage').name, 'garage')
+  for (const value of ['shade', 'blind', 'garage ', true, null, ['garage']]) {
+    assert.equal(icon(value).name, 'shades')
+    assert.notEqual(icon(value).path, icon('garage').path)
+  }
+})

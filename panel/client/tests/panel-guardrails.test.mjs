@@ -25,6 +25,15 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 })
 
 const regressions = [
+  ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
+    `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
+    "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),
+  ]),
+  ['an eager calendar detail', 'src/views/Detail.svelte', "let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()", "import CalendarAgenda from './CalendarAgenda.svelte'", /R11.*CalendarAgenda must load on demand/],
+  ['a timer switch without Countdown', 'src/views/Detail.svelte', "homeGroup === 'timers' || homeGroup === 'countdown'", "homeGroup === 'timers'", /R11.*untraced component CountdownDetail/],
+  ['an embedded calendar event', 'src/views/CalendarEvent.svelte', '</article>', '<iframe></iframe></article>', /R11.*CalendarEvent.*<iframe>/],
+  ['a changed board import', 'src/views/Detail.svelte', "void import('./BoardDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component BoardDetail/],
+  ['a form on the Home card', 'src/views/GroupCard.svelte', '</button>', '<input /></button>', /R11.*GroupCard.*<input>/],
   ['a changed access import', 'src/views/Detail.svelte', "void import('./AccessDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component AccessDetail/],
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
   ['a changed school import', 'src/views/Detail.svelte', "void import('./SchoolDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component SchoolDetail/],
@@ -62,6 +71,11 @@ const regressions = [
   ['layout transition', 'src/styles/app.css', '', '.card { transition: margin-left .15s, opacity .15s }', /R12.*app\.css.*margin-left/],
   ['layout animation', 'src/styles/app.css', '', '@keyframes grow { to { width: 100% } }', /R12.*app\.css.*keyframes.*width/],
   ['a fast recurring timer', 'src/shell/runtime.ts', '', 'window.setInterval(() => {}, 250)', /R12.*runtime\.ts.*250/],
+  ['a faster camera watchdog', 'src/views/camera-video.ts', 'playbackTimeout = 18_000', 'playbackTimeout = 200', /R12.*camera-video.*playbackTimeout/],
+  ['an immediate camera restart', 'src/views/camera-video.ts', 'now + 30_000', 'now + 18_000', /R12.*camera-video.*due-now/],
+  ['a camera deadline used to retry', 'src/views/camera-video.ts', 'setTimeout(fail, remaining)', 'setTimeout(recover, remaining)', /R12.*camera-video.*remaining/],
+  ['a sub-second camera deadline', 'src/views/camera-video.ts', 'remaining < 1000', 'remaining < 1', /R12.*camera-video.*remaining/],
+  ['an extra camera recovery timer', 'src/views/camera-video.ts', 'setTimeout(recover, due - now)', 'setTimeout(recover, due - now)\n      timer = setTimeout(recover, due - now)', /R12.*camera-video.*additional scheduling call/],
   ['a fast self-scheduling timeout', 'src/views/Home.svelte', '</script>', 'function poll() { setTimeout(poll, 200) }</script>', /R12.*Home\.svelte.*200/],
   ['a fast inline expression', 'src/views/Home.svelte', 'class="home"', 'class="home" data-clock={globalThis.setTimeout(tick, 20)}', /R12.*Home\.svelte.*20/],
   ['a fast timer nested in another scheduling call', 'src/views/Home.svelte', 'class="home"', 'class="home" data-clock={setTimeout(() => globalThis.setTimeout(tick, 20), 2000)}', /R12.*Home\.svelte.*20/],

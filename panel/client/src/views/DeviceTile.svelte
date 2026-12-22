@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
+  import { describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { detail, now } from '../shell/runtime.ts'
+  import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
   import { devicePress } from './device-press.ts'
 
@@ -17,17 +18,11 @@
     ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto', 'unlocked'].includes(entry.state ?? '')))
   const warm = $derived(entry.kind === 'light' || entry.group === 'lights')
 
-  // Retained attributes on an off or unavailable device must not imply a current output.
-  const level = $derived.by(() => {
-    if (entry.state !== 'on' || unavailable || fault) return null
-    const raw = entry.kind === 'light' ? entry.attributes.brightness : entry.kind === 'fan' ? entry.attributes.percentage : null
-    if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw))) return null
-    const number = Number(raw)
-    const max = entry.kind === 'light' ? 255 : 100
-    return Number.isFinite(number) && number >= 0 && number <= max ? (entry.kind === 'light' ? brightnessPercent(number) : Math.round(number)) : null
-  })
-  const status = $derived((reading.glance || reading.value) +
-    (level !== null ? ` · ${level}%` : reading.detail && ['light', 'fan', 'cover'].includes(entry.kind) ? ` · ${reading.detail}` : ''))
+  const shade = $derived(isShade(entry))
+  const level = $derived(unavailable || fault ? null : tileLevel(entry))
+  const detailText = $derived(shade || level !== null ? (level === null ? '' : `${level}%`) :
+    ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
+  const status = $derived((reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
   const open = () => detail.set({ title: entry.label, key: entry.key })
   const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
@@ -37,7 +32,7 @@
     {#if activation}
       Run
     {:else}
-      <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path d={icon.path} /></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path class:filled={icon.filled} d={icon.path} /></svg>
     {/if}
     {#if fault}<span class="issue" aria-hidden="true">!</span>{:else if unavailable}<span class="unavailable-mark" aria-hidden="true"></span>{/if}
   </span>
@@ -53,14 +48,15 @@
     {/if}
     {#if !activation && action?.note}
       <span class="action-note" role="status">{action.note}</span>
-    {:else if level !== null}
-      <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
     {/if}
   </span>
 {/snippet}
 
 <div class="device-tile" class:active class:warm class:fault class:unavailable class:controllable={!!action}
-  data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
+  class:metered={level !== null || (shade && active)} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
+  {#if level !== null && level > 0}
+    <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
+  {/if}
   {#if action}
     <button type="button" class="power" data-testid="entry-{entry.key}-{activation ? 'activate' : 'power'}"
       aria-label="{activation ? 'Run scene' : entry.state === 'on' ? 'Turn off' : 'Turn on'} {entry.label}"
@@ -82,6 +78,9 @@
 
 <style>
   .device-tile {
+    /* The power button and the leading cell of a single button use the same track. */
+    --icon-track: 56px;
+    position: relative;
     --device-accent: var(--primary);
     display: flex;
     align-items: stretch;
@@ -100,16 +99,17 @@
   }
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
   .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
-  button { min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
-  .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 4px; color: inherit; }
-  .whole { gap: 7px; padding-left: 5px; }
-  .power { display: grid; place-items: center; flex: 0 0 48px; min-width: 48px; min-height: 48px; padding: 0; margin-left: 2px; }
+  button { position: relative; min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
+  .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 0; color: inherit; }
+  .whole { display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr); }
+  .power { display: grid; place-items: center; flex: 0 0 var(--icon-track); }
   .power:disabled { opacity: 1; cursor: default; }
   .power:disabled .symbol { opacity: .66; }
-  .symbol { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; font: 500 14px/1 var(--font);
+  .symbol { position: relative; justify-self: center; display: grid; place-items: center; width: 38px; height: 38px; font: 500 14px/1 var(--font);
     color: var(--muted); border-radius: 13px; background: color-mix(in srgb, var(--muted) 9%, transparent); }
-  .symbol svg { width: 27px; height: 27px; overflow: visible; }
+  .symbol svg { width: 28px; height: 28px; overflow: visible; }
   .symbol path { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
   .controllable .power:not(:disabled) .symbol { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 23%, transparent); }
   .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 0; }
@@ -120,9 +120,12 @@
   .action-note { color: var(--on-error); font: 400 12px/1.15 var(--font); overflow-wrap: anywhere; }
   .unavailable .symbol { background: transparent; color: var(--muted); opacity: .7; }
   .unavailable .value { font-style: italic; }
-  .level { display: block; height: 2px; width: 100%; max-width: 100px; margin-top: 2px; border-radius: 3px;
-    background: color-mix(in srgb, var(--device-accent) 17%, transparent); overflow: hidden; }
-  .level > span { display: block; height: 100%; border-radius: inherit; background: var(--device-accent); }
+  /* Only the confirmed portion gets the active tint. Keep both buttons above it. */
+  .metered { background-color: var(--surface); }
+  .metered .value { color: color-mix(in srgb, var(--device-accent) 72%, var(--ink)); }
+  .level { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+  .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
+  .warm .level > span { background: light-dark(#ffbd43, #ffab40); opacity: .26; }
   .issue { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 15px; height: 15px;
     border-radius: 50%; background: var(--on-error); color: var(--error); font: 700 11px/1 var(--font); }
   .unavailable-mark { position: absolute; right: 0; bottom: 1px; width: 10px; height: 10px; border-radius: 50%;
@@ -140,10 +143,9 @@
     .symbol svg { width: 25px; height: 25px; }
     .name { font-size: clamp(14px, 1vw, 17px); }
     .value { font-size: clamp(13px, .9vw, 15px); }
-    .level { margin-top: 1px; }
   }
   @media (min-height: 960px) {
-    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .whole { padding-inline: 14px; gap: 14px; }
+    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .device-tile { --icon-track: 76px; }
     :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .symbol { width: 48px; height: 48px; border-radius: 50%; }
     :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .caption { gap: 3px; }
   }

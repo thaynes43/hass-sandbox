@@ -1,9 +1,9 @@
 """Health rows (OP1329): the checkers listed beside the Home health reading.
 
 HealthCheckController publishes sensor.health_check_status with ``checkers``, one entry
-per checker with its name, status, checks, links, error text and repair state. Only a
-fixed table row and one of four statuses may leave the gateway. Every published value
-here is synthetic; no household data.
+per checker with its name, status, checks, links, error text and repair state. Only
+fixed labels, statuses, counts, wall times and a bounded reading vocabulary may
+leave the gateway. All published values here are synthetic.
 """
 
 from __future__ import annotations
@@ -120,7 +120,7 @@ def test_the_table_matches_the_production_app_configuration() -> None:
 # --- what the upstream keeps -----------------------------------------------------------
 
 
-def test_only_table_indexes_and_statuses_are_kept() -> None:
+def test_legacy_entries_without_public_results_keep_only_table_indexes_and_statuses() -> None:
     raw = {**_published(zwave="critical"), "synthetic_extra": _entry("critical"), "Zigbee": _entry("critical")}
     report = upstream_value(ATTRIBUTE, raw)
     assert isinstance(report, CheckerReport)
@@ -172,6 +172,91 @@ def test_a_large_published_value_costs_nothing_extra() -> None:
     raw: dict[str, object] = {f"synthetic_{n}": _entry("critical") for n in range(5000)}
     raw["ups"] = _entry("degraded", error="x" * 100_000)
     assert compact_checkers(raw) == CheckerReport(((IDS.index("ups"), "degraded"),))
+
+
+# --- individual results (OP1393) -------------------------------------------------------
+
+CHECKED = "2026-12-22T17:13:55"
+CHANGED = "2026-12-21T08:05:01"
+
+
+def _reading(name: object = "Coordinator Ping", detail: object = "12ms", **extra: object) -> dict[str, object]:
+    return {"name": name, "status": "ok", "detail": detail, "last_changed": CHANGED, **extra}
+
+
+def _details(*checks: object, **extra: object) -> dict[str, Any]:
+    extra.setdefault("last_check", CHECKED)
+    (row,) = _rows({"zigbee": _entry(checks=list(checks), **extra)}).values()
+    return row
+
+
+def test_only_safe_results_survive_the_upstream_and_projection() -> None:
+    secret = "SyntheticSecret"
+    raw = {"zigbee": _entry(
+        "degraded", last_check=CHECKED, checks_summary={"total": 3, "ok": 1, "non_ok": 2},
+        checks=[
+            _reading(),
+            _reading("Web UI", "Connection error: " + secret, status="critical", last_changed="2026-02-29T00:00:00"),
+            _reading("sensor.private", "https://synthetic.invalid", status=secret, last_changed=secret),
+        ],
+        alert_history=[{"detail": secret}], repair_state={"status": "running", "detail": secret},
+    )}
+    report = upstream_value(ATTRIBUTE, raw)
+    model = _model("degraded", raw)
+    (row,) = _health(model).values()
+    assert row["healthReport"] == {
+        "checked": CHECKED, "total": 3, "passing": 1, "clipped": False,
+        "results": [
+            {"name": "Coordinator Ping", "state": "ok", "value": "12ms", "changed": CHANGED},
+            {"name": "Web UI", "state": "critical", "value": None, "changed": None},
+            {"name": "Check 3", "state": None, "value": None, "changed": None},
+        ],
+    }
+    for private in ("ynthetic", "sensor.private", "https:", "Connection error", "invalid", "2026-02-29"):
+        assert private not in repr(report) and private not in json.dumps(model)
+    assert all("healthReport" not in entry for entry in model.values() if entry is not row)
+
+
+@pytest.mark.parametrize(("detail", "shown"), [
+    ("round-trip 7ms", "round-trip 7ms"), ("200 OK", "200 OK"), ("online", "online"),
+    ("HTTP 503", "HTTP 503"), ("timeout", "timeout"), ("7% (critical ≤10%)", "7%"),
+    ("humidity: 69.1", "69.1% humidity"), ("temperature: 78.0 (above warning 75)", "Temperature 78.0"),
+    ("active", "active"), ("ok", "ok"), ("queue_remaining=3", "Queue size 3"),
+    ("25 event sensors discovered (15 camera, 10 entry)", "25 event sensors discovered"),
+    ("ping timeout (5s)", "Timeout after 5s"), ("timeout (3 attempts)", "Timeout after 3 attempts"),
+    ("state: on", "on"), ("dependency unavailable: Synthetic", None),
+    ("12ms https://synthetic.invalid", None), ("12ms\n", None), ("synthetic secret", None),
+    ("72% (sensor.synthetic)", None), pytest.param("1" * 100000 + "ms", None, id="oversized"), (False, None), ([], None),
+])
+def test_result_values_are_whole_measurements_or_known_states(detail: object, shown: str | None) -> None:
+    assert _details(_reading(detail=detail))["healthReport"]["results"][0]["value"] == shown
+
+
+def test_summary_only_reports_and_invalid_or_contradictory_counts() -> None:
+    summary = {"total": 45, "ok": 45, "non_ok": 0}
+    assert _details(checks_summary=summary)["healthReport"] == {
+        "checked": CHECKED, "total": 45, "passing": 45, "clipped": False, "results": [],
+    }
+    bad_counts: tuple[object, ...] = (
+        None, [], {"total": True, "ok": 1, "non_ok": 0}, {"total": 5, "ok": 5, "non_ok": 1},
+        {"total": 10000, "ok": 9999, "non_ok": 1}, summary,
+    )
+    for invalid in bad_counts:
+        data = _details(_reading(status="critical"), checks_summary=invalid)["healthReport"]
+        assert data["total"] is data["passing"] is None
+        assert data["results"][0]["state"] == "critical"
+    assert "healthReport" not in _details(None, 1, True, "text", last_check=CHECKED + "Z")
+    assert "healthReport" not in _details(last_check="2026-02-30T12:00:00")
+
+
+def test_all_26_reports_are_bounded_before_serialization() -> None:
+    result = _reading("Primary Bedroom State", "100 shade batteries reporting normally", status="critical")
+    raw = {key: _entry("critical", checks=[result] * 5000, last_check=CHECKED) for key in IDS}
+    rows = _health(_model("critical", raw))
+    assert len(rows) == 26
+    for row in rows.values():
+        assert row["healthReport"]["clipped"] and len(row["healthReport"]["results"]) == 20
+    assert len(json.dumps(rows, separators=(",", ":"))) < 80_000
 
 
 # --- rows ------------------------------------------------------------------------------
@@ -381,6 +466,15 @@ async def test_rows_reach_the_panel_within_the_snapshot_and_patch_sizes() -> Non
         churn = _published(spa="critical")
         churn["ups"] = _entry("ok", error="synthetic new error", checks=[])
         assert await push(change(churn)) == []
+        # A result update alone refreshes one row. No vendor detail reaches the patch.
+        churn["ups"] = _entry("ok", last_check=CHECKED, checks=[_reading("APC 900W Load", "42%")])
+        (diff,) = await push(change(churn))
+        assert list(diff["changes"]) == [calm["UPS"]] and not diff["removed"]
+        assert diff["changes"][calm["UPS"]]["healthReport"]["results"][0]["value"] == "42%"
+        churn["ups"] = _entry("ok", last_check=CHECKED, checks=[_reading("APC 900W Load", "synthetic error")])
+        (diff,) = await push(change(churn))
+        assert diff["changes"][calm["UPS"]]["healthReport"]["results"][0]["value"] is None
+        assert "synthetic" not in json.dumps(diff)
         # Invalid data removes every row and leaves the aggregate.
         (diff,) = await push(change("synthetic"))
         assert diff["changes"] == {} and len(diff["removed"]) == 26

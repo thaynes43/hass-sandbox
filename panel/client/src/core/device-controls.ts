@@ -30,6 +30,20 @@ const messages: Record<FeedbackReason, string> = {
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
+export const entryVerbs = { lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close' }
+
+// Motion or a new endpoint can reverse the next intent before the result arrives.
+// Read both exact grants for this entry, without returning a second command handle.
+export function entryFeedback(controls: DeviceControls | undefined, entry: Entry) {
+  const operations: Access[] = entry.kind === 'lock' ? ['lock', 'unlock'] : ['open_door', 'close_door']
+  for (const operation of operations) {
+    const action = controls?.action(entry, operation)
+    if (action?.pending || action?.note) {
+      return { verb: entryVerbs[operation], pending: action.pending, note: action.note }
+    }
+  }
+}
+
 function levelOf(entry: Entry): number | null {
   if (entry.state === 'off') return 0
   if (entry.state !== 'on') return null
@@ -159,14 +173,18 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         // Climate wire steps are half-degrees above 60. Never guess a target
         // from a range, a reported current temperature or an unsupported mode.
         const source = volume ? Math.round(value * 100) : (value - 60) * 2
-        if (!Number.isInteger(source) || source < 0 || source > max || (volume && (value < 0 || value > 1))) return buttons
+        if (!Number.isFinite(source) || source < 0 || source > max || (volume && (value < 0 || value > 1))) return buttons
         for (const delta of [-1, 1]) {
-          const next = Math.max(0, Math.min(max, source + delta * (volume ? 5 : 1)))
+          // An off-grid observation moves to its nearest supported position in
+          // the chosen direction; every submitted climate step stays integral.
+          const next = Math.max(0, Math.min(max, volume ? source + delta * 5 :
+            delta > 0 ? Math.floor(source) + 1 : Math.ceil(source) - 1))
           const a = handle(entry, op, next !== source)
           if (!a) continue
           buttons.push({
             id: op + (delta > 0 ? '-up' : '-down'),
-            label: (delta > 0 ? '+' : '−') + (volume ? '5%' : '0.5°'),
+            label: !volume && !Number.isInteger(source) ? `${60 + next / 2}°` :
+              (delta > 0 ? '+' : '−') + (volume ? '5%' : '0.5°'),
             enabled: a.enabled, pending: a.pending, note: a.note,
             invoke: () => a.submit(volume ? { percent: next } : { step: next }),
           })
