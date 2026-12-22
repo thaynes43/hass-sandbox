@@ -288,6 +288,8 @@ in other groups, including the same cover in a room view.
 
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
+A plain subtitle of up to 120 characters is optional. An unsafe one is left out
+and its countdown stays. A list over the cache bound drops subtitles and artwork first.
 The display receives no publisher record IDs, file paths, prompts or raw source objects.
 
 For Home Movies, only the media dashboard status publisher supplies listings.

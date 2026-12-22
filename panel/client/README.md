@@ -104,7 +104,12 @@ unavailable calendar is counted in a notice. All test events are made up.
 - Countdown follows the active family event and lists up to 32 published
   countdowns. The single-publisher detail pairs the active countdown with
   its existing illustration. It uses the remaining time from AppDaemon and shows target
-  dates in New York time when available.
+  dates in New York time when available. A published subtitle shows under the title.
+  On Home, swipe or press the arrow keys to see another countdown. Dots mark its place.
+  The card follows the active one again after about 30 seconds, or when a timer starts.
+  In the pop-up, tap a row, swipe the featured card, or use its two arrows. Show active
+  follows rotation again. The choice stays on this display and sends no command.
+  Adding, editing, deleting and artwork generation are not available here.
 - With all four entry locks configured, Locks follows the wall display's
   expectations. Three normally lock and one normally stays unlocked.
   All OK means their readings match those expectations. Tap for actual

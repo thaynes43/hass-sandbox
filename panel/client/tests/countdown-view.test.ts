@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { Buffer } from 'node:buffer'
 import { env } from 'node:process'
 import test, { after, before } from 'node:test'
+import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
+import { render } from 'svelte/server'
 import {
   MAX_COUNTDOWNS, countdownFace, countdownGlance, countdownMark, countdownPin, countdownSheets, countdownStep, countdownTurn, countdownTurns,
   targetText, type Countdown, type CountdownEntry, type CountdownHold,
@@ -349,6 +352,65 @@ test('the Home card turns countdowns only while they stand in for quiet timers, 
   }
   // The card is one button, so the dots mark a place and take no tap of their own.
   assert.doesNotMatch(read('TimerGlance'), /<button|\bon[a-z]+=/)
+})
+
+/** One view as markup. Its child components are named, not drawn: they need a browser. */
+async function drawn(name: string, props: Record<string, unknown>): Promise<string> {
+  const file = new URL(`../src/views/${name}.svelte`, import.meta.url)
+  const inline = (code: string) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
+  const stub = (child: string) => inline(
+    `export default (out, props) => out.push('<i data-child="${child}">' + (props.revision ?? props.reading?.value ?? '') + '</i>')`)
+  const code = compile(readFileSync(file, 'utf8'), { filename: `${name}.svelte`, generate: 'server' }).js.code
+    .replace(/from (['"])([^'"]+)\1/g, (_, quote: string, path: string) => {
+      const child = /(\w+)\.svelte$/.exec(path)?.[1]
+      return `from ${quote}${child ? stub(child) : path.startsWith('.') ? new URL(path, file).href : import.meta.resolve(path)}${quote}`
+    })
+  const view = (await import(inline(code))) as { default: Component<Record<string, unknown>> }
+  return render(view.default, { props }).body.replace(/<!--.*?-->/g, '')
+}
+const pips = (html: string) => [...html.matchAll(/class="pip( [^"]*)?"/g)].map((match) => match[1]?.includes('here') === true)
+
+test('the card draws the choice with its own subtitle, art and dot', async () => {
+  const card = (steps: readonly number[], reported: unknown = LIST) => drawn('TimerGlance', {
+    card: { board: { rows: [], slots: [], quiet: true }, stand: { rows: [], hidden: 0 } },
+    countdowns: [turned(steps, reported).face],
+  })
+  const live = await card([])
+  assert.match(live, /data-view="live"/)
+  assert.match(live, />Trip</)
+  assert.doesNotMatch(live, /countdown-subtitle|data-child="Photo"/)
+  assert.deepEqual(pips(live), [true, false, false])
+  const next = await card([1])
+  assert.match(next, /data-view="browse"/)
+  assert.match(next, new RegExp(`data-child="Photo">${ART}<`))
+  assert.match(next, /data-testid="countdown-subtitle">Bring cake</)
+  assert.match(next, /aria-label="2 of 3"/)
+  assert.deepEqual(pips(next), [false, true, false])
+  assert.doesNotMatch(await card([], [LIST[0]]), /countdown-dots/)
+  // Too many for dots: the place is written out.
+  const many = await card([1], Array.from({ length: 13 }, (_, index) => countdown(`Event ${index}`, '1D', '', index === 0)))
+  assert.deepEqual(pips(many), [])
+  assert.match(many, />\s*2\/13\s*</)
+})
+
+test('the detail draws the active countdown, a button for each row, and no controls when readings are lost', async () => {
+  const detail = (reported: unknown, state?: string | null) => drawn('CountdownDetail', { entries: [entry(reported, state)], now: NOW })
+  const page = await detail(LIST)
+  assert.match(page, /Active countdown/)
+  assert.match(page, /data-testid="countdown-position">1 of 3</)
+  assert.equal(page.match(/<button[^>]*data-testid="countdown-row"/g)?.length, 3)
+  assert.deepEqual([...page.matchAll(/aria-pressed="(\w+)"/g)].map((match) => match[1]), ['true', 'false', 'false'])
+  assert.doesNotMatch(page, /countdown-live|countdown-lost/)
+  assert.doesNotMatch(await detail([LIST[0]]), /countdown-next/)
+  // None is active: the rows can still be chosen.
+  const none = await detail([countdown('One'), countdown('Two')])
+  assert.doesNotMatch(none, /countdown-active/)
+  assert.equal(none.match(/data-testid="countdown-row"/g)?.length, 2)
+  for (const state of ['unavailable', 'unknown', null]) {
+    const lost = await detail(LIST, state)
+    assert.match(lost, /data-child="FactCard">Un(available|known)</)
+    assert.doesNotMatch(lost, /<button|Trip/)
+  }
 })
 
 test('the view keeps its hooks, its fallback and no clock of its own', () => {
