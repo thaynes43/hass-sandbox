@@ -13,11 +13,31 @@ sys.path.append(str(Path(__file__).resolve().parents[4]))  # adds appdaemon/
 
 import hassapi as hass
 
-from providers.vestaboard.character_encoding import COLOR_CODES, blank_grid
+from providers.vestaboard.character_encoding import (
+    CODE_TO_CHAR,
+    COLS,
+    COLOR_CODES,
+    ROWS,
+    blank_grid,
+)
 
 from vestaboard_apps._shared.base import VestaboardAutomation
 
 _ART_LIBRARY_PATH = Path(__file__).parent / "art_library.json"
+_VALID_CODES = {0, *CODE_TO_CHAR, *COLOR_CODES.values()}
+
+
+def _usable_art_grid(characters: Any) -> bool:
+    """Require a supported grid with something visible on the black board."""
+    if not isinstance(characters, list) or len(characters) != ROWS:
+        return False
+    if any(not isinstance(row, list) or len(row) != COLS for row in characters):
+        return False
+    cells = [cell for row in characters for cell in row]
+    if any(type(cell) is not int or cell not in _VALID_CODES for cell in cells):
+        return False
+    # Both a blank flap (0) and a black tile disappear on this board.
+    return any(cell not in (0, COLOR_CODES["black"]) for cell in cells)
 
 
 class ArtFromLibraryApp(hass.Hass, VestaboardAutomation):
@@ -72,7 +92,10 @@ class ArtFromLibraryApp(hass.Hass, VestaboardAutomation):
     def _load_library(self) -> None:
         try:
             with open(_ART_LIBRARY_PATH, "r", encoding="utf-8") as fh:
-                self._library = json.load(fh)
+                library = json.load(fh)
+            if not isinstance(library, list):
+                raise ValueError("Art library must be a list of frames")
+            self._library = library
             self.log(
                 f"Loaded {len(self._library)} art frames from library",
                 level="INFO",
@@ -115,22 +138,23 @@ class ArtFromLibraryApp(hass.Hass, VestaboardAutomation):
 
     async def generate_frame(self, **kwargs) -> list[list[int]]:
         if not self._library:
-            self.log("Art library is empty — returning blank grid", level="WARNING")
+            self.log("Art library is empty — skipping display", level="WARNING")
             return blank_grid()
 
         art = random.choice(self._library)
+        characters = art.get("characters") if isinstance(art, dict) else None
+        if not _usable_art_grid(characters):
+            name = art.get("name", "?") if isinstance(art, dict) else "?"
+            self.log(
+                f"Art frame {name!r} is invalid or visually empty — skipping display",
+                level="WARNING",
+            )
+            # The automation mixin skips this sentinel for scheduled and manual
+            # generation, preserving the board instead of displaying bad data.
+            return blank_grid()
+
         self.log(
             f"Selected art frame: {art.get('name', 'unknown')} — {art.get('description', '')}",
             level="INFO",
         )
-
-        characters = art.get("characters", [])
-        if not characters or len(characters) != 6 or any(len(r) != 22 for r in characters):
-            self.log(
-                f"Art frame {art.get('name', '?')!r} has invalid dimensions — "
-                "returning blank grid",
-                level="WARNING",
-            )
-            return blank_grid()
-
         return characters

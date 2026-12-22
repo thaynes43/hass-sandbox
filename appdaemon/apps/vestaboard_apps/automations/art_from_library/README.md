@@ -10,7 +10,8 @@ Vestaboard automation that randomly selects a pixel art frame from the bundled `
 4. After registration, the controller fires back a `vb_auto_config` event carrying the persisted UI config. The interval only starts at that point if `enabled` is true — it is never started during `initialize()`. The `enabled` flag comes from UI config, not YAML args.
 5. When the timer fires, calls `generate_frame()`:
    - Picks a random entry from the in-memory art library.
-   - Validates that the frame has exactly 6 rows × 22 columns. Returns a blank grid if validation fails.
+   - Requires exactly 6 rows × 22 columns of supported integer character codes, with at least one visible character or color tile. Blank (`0`) and black (`70`) alone are visually empty on the black board. The bundled Checkerboard alternates black (`70`) and white (`69`).
+   - If the library is missing, empty, or the selected entry is malformed or visually empty, logs the failure and returns the blank sentinel. Scheduled and on-demand generation skip that sentinel, preserving the current board display.
    - Returns the frame's `characters` grid.
 6. The frame is pushed to the controller by firing a `vestaboard_controller_command` event with `command="push_automation_frame"`, then the next random interval is scheduled.
 7. The automation can also be triggered on-demand via the controller's `generate_random_art` command, which fires a `vb_auto_generate (with automation_id in data)` event back to this app.
@@ -36,7 +37,7 @@ On-demand:
 
 ## Dependencies
 
-- `providers.vestaboard.character_encoding` — color code constants, `blank_grid`
+- `providers.vestaboard.character_encoding` — dimensions, supported character/color codes, `blank_grid` sentinel
 - `vestaboard_apps._shared.base.VestaboardAutomation` — controller registration and frame push API
 - `art_library.json` — bundled pixel art frames (in the same package directory)
 
