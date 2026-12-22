@@ -160,6 +160,7 @@ export function noteFault(): void {
 export interface DetailTarget {
   title: string
   group?: string
+  boardInfo?: boolean
   key?: string
   keys?: readonly string[]
 }
@@ -168,7 +169,8 @@ export const detail = writable<DetailTarget | null>(null)
 // Diagnostics can retain the Home model. Follow the visible route and sheets too.
 function updateClock(): void {
   const next = view.get()
-  const counting = next.entries.some(isCountingDown)
+  const counting = next.entries.some(isCountingDown) ||
+    (route.get().kind === 'home' && !themeOpen.get() && detail.get()?.group === 'board')
   // The legacy health card checks for expiry every 15 seconds. Share the
   // movie boundary even on a quiet Home or while inspecting Health.
   const glance = route.get().kind === 'home' && !themeOpen.get() && (

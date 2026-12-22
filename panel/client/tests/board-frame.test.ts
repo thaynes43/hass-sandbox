@@ -6,6 +6,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
+import { boardDetail, boardTime } from '../src/core/board-detail.ts'
 import { HOME_GROUP_IDS, ROOM_GROUPS, attributeRows, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
 // The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
@@ -47,6 +48,35 @@ function board(patch: Record<string, unknown> = {}): Entry {
 }
 
 const PLAIN: Entry = { key: 'board_001', label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {} }
+
+test('Board detail reads only normalized times, zones and fixed labels for this sensor', () => {
+  const summary = {
+    source: 'Calendar clock', sleeping: true, wake: '7:30 AM', expires: 1735800900,
+    sequence: [{ source: 'Weather', zone: 'fallback', at: 1735800120, name: 'private' }],
+    scheduled: [{ source: 'AI art', at: 1735800900 }, { source: 'Manual', at: 1735800060 }],
+  }
+  assert.deepEqual(boardDetail(raw({ boardStatus: summary })), {
+    source: 'Calendar clock', expires: 1735800900000, sleep: 'Sleeping until 7:30 AM',
+    sequence: [{ source: 'Weather', zone: 'Fallback', at: 1735800120000 }],
+    scheduled: [{ source: 'Manual', at: 1735800060000, zone: '' }, { source: 'AI art', at: 1735800900000, zone: '' }],
+  })
+  assert.equal(boardDetail(raw({ boardStatus: summary, state: null })).source, undefined)
+  assert.equal(boardDetail(raw({ boardStatus: summary, kind: 'image' })).sequence, undefined)
+  assert.equal(boardDetail(raw({ boardStatus: summary, group: 'health' })).scheduled, undefined)
+  const invalid = {
+    source: '{sensor.private}', sleeping: 'yes', wake: '24:00', expires: 1735800900000,
+    sequence: [{ source: 'Manual', zone: 'private' }], scheduled: Array(33).fill(summary.scheduled[0]),
+  }
+  assert.deepEqual(boardDetail(raw({ boardStatus: invalid })), boardDetail(null))
+  assert.match(boardTime(60001, 0, false), /1:01 left/)
+  assert.match(boardTime(3600000, 0, false), /1:00:00 left/)
+  assert.match(boardTime(60000, 61000, false), /Expired/)
+  assert.equal(boardTime(60000, 61000, false, true), 'Estimate passed')
+  assert.match(boardTime(60000, 0, false, true), /^Est\. .*1:00 left/)
+  assert.doesNotMatch(boardTime(60000, 61000, true, true), /Expired|passed|left/)
+  assert.doesNotMatch(boardTime(60000, 61000, true), /Expired|left/)
+  assert.match(boardTime(Date.parse('2031-01-03T01:45:00Z'), 0, true), /Jan 2.*8:45\s*PM/)
+})
 
 test('the alphabet is the card\'s codes as written and its eight colours as a to h', () => {
   assert.equal(CHARACTERS.length, 56)

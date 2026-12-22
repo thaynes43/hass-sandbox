@@ -393,11 +393,12 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /face === 'countdown' \? 'Countdown'/)
   assert.match(card, /find\(\(slot\) => slot\.id === face\)\?\.label \?\? face/)
   assert.match(card, /<span class="title grow ell">\{label\}<\/span>/)
-  // The one write the card makes is the detail it opens, and that is the detail of what it shows.
+  // A tap opens the detail of what it shows. Only Board also offers a hold for more information.
   assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)\n\s+else open\(event\.target, face\)\n/)
   assert.match(card, /function open\(target: unknown, group: string\): void \{\n[^\n]*\n\s+if \(group === .lunch. [^\n]+ return\n[^\n]*\n\s+if \(overflow && scroller\?\.contains\(target\)\) return\n\s+else if \(entries\.length > 0\) detail\.set\(\{ title: label, group \}\)\n\s+\}/)
   assert.equal(card.match(/\bopen\(/g)?.length, 2)
-  assert.equal(card.match(/detail\.set\(/g)?.length, 1)
+  assert.equal(card.match(/detail\.set\(/g)?.length, 2)
+  assert.match(card, /if \(group !== 'board'[^\n]+ return\s+event\.preventDefault\(\)\s+if \(!\$detail && !\$themeOpen\) detail\.set\(\{ title: label, group, boardInfo: true \}\)/)
   assert.match(card, /\{#if timers\}\s+<TimerGlance card=\{timers\} now=\{\$now\} \/>/)
   // The other groups' branches are as they were.
   for (const hook of ['calendar-scroll', 'notice-glance', 'movie-glance', 'entry-{row.entry.key}']) {

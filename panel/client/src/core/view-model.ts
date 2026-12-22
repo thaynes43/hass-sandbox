@@ -542,7 +542,7 @@ function calendarClockText(value: AttributeValue | undefined, now: number): stri
   return at === null || value.length === 10 ? value : formatClock(at, now)
 }
 
-function span(ms: number): string {
+export function span(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)

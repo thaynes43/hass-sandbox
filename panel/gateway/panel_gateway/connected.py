@@ -61,6 +61,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from panel_gateway.board_frame import valid_frame
+from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
 from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
@@ -224,8 +225,7 @@ _PHOTO_FILTER_UNSAFE = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 # VestaboardConfigurationApp publishes this sensor with state "ok" and current_frame, a
-# JSON string of 6x22 codes, beside the queue, library and automations. Only that key is
-# retained, as the derived 132-cell string (OP1043 H12).
+# JSON string of 6x22 codes. Keep the cells and a bounded schedule summary.
 _BOARD_PUBLISHER = "sensor.vestaboard_configuration_status"
 _BOARD_FRAME_KEY = "current_frame"
 # OP1331 H5: the expected readings in wall_display_entry_locks_status.yaml.
@@ -434,6 +434,8 @@ class ConnectedFeature(FeatureSpec):
             frame = (attributes or {}).get(self.entity, {}).get(_BOARD_FRAME_KEY)
             if valid_frame(frame):
                 result["boardFrame"] = frame
+            if status := board_status((attributes or {}).get(self.entity, {})):
+                result["boardStatus"] = status
         if self.timer_name is not None:
             for slot, (timer, name, ringing) in enumerate(_KITCHEN_TIMER_SLOTS, start=1):
                 if self.timer_name == name and self.entity in (timer, ringing):
@@ -646,7 +648,7 @@ def load_policy(data: object) -> Policy:
             if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:
-                feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY})
+                feature = replace(feature, attributes=feature.attributes | {_BOARD_FRAME_KEY, *BOARD_FIELDS})
             if view_id == "home" and feature.group == _CHECKER_GROUP and feature.entity == _CHECKER_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_CHECKER_KEY})  # OP1329
             if feature.key in features:

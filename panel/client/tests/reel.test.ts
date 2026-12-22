@@ -273,7 +273,11 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   // The handlers sit on the card's button, so the arrow keys reach it only while it has the focus.
   assert.ok(button.includes('onkeydown={(event) => turn(keyStep(event), event)}'))
   assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
-  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), ['onclick=', 'onkeydown=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart='])
+  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), [
+    'onclick=', 'oncontextmenu=', 'onkeydown=', 'onpointercancel=', 'onpointerdown=', 'onpointerleave=',
+    'onpointerup=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart=',
+  ])
+  assert.match(script, /function boardInfo[^{]*\{[^}]*\}\): void \{\s*if \(group !== 'board' \|\| \$arrange.on \|\| !entries.length\) return/)
   // One place turns the page: only a card with something to turn, never while arranging, and with the clock
   // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
   assert.ok(script.includes('const mark = $derived(movies?.label ?? noticeMark(notice))'))
@@ -289,7 +293,7 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state.raw(null)'))
-  assert.doesNotMatch(source, /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group \}\))/)
+  assert.doesNotMatch(source, /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group(?:, boardInfo: true)? \}\))/)
 })
 
 test('expiry starts at the gesture even with an older displayed clock sample', () => {

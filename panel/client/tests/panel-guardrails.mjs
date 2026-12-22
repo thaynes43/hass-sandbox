@@ -20,6 +20,7 @@ const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const lazyDetails = new Map([
+  ['BoardDetail', { file: 'src/views/BoardDetail.svelte', condition: "homeGroup==='board'" }],
   ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
   ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
   ['ClimateDetail', { file: 'src/views/ClimateDetail.svelte', condition: "homeGroup==='climate'" }],
@@ -29,7 +30,7 @@ const lazyDetails = new Map([
   ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
-const homeTemplates = [HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
+const homeTemplates = [HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/BoardDetail.svelte', 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'

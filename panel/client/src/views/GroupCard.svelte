@@ -160,7 +160,17 @@
     else if (event.cancelable) event.preventDefault()
   }
 
+  // Chromium delivers a touch hold as a context menu. Pointer duration also
+  // covers mouse presses and displays whose webview disables that menu.
+  let start: globalThis.PointerEvent | undefined
+  function boardInfo(event: { preventDefault(): void }): void {
+    if (group !== 'board' || $arrange.on || !entries.length) return
+    event.preventDefault()
+    if (!$detail && !$themeOpen) detail.set({ title: label, group, boardInfo: true })
+  }
+
   function tap(event: { target: unknown }): void {
+    if ($detail) return
     // Arranging always concerns the card's own group, whatever it shows.
     if ($arrange.on) pickGroup(group)
     else open(event.target, face)
@@ -189,6 +199,15 @@
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
+  oncontextmenu={boardInfo}
+  onpointerdown={event => start = group === 'board' && !$arrange.on && event.isPrimary && !event.button ? event : undefined}
+  onpointercancel={() => start = undefined}
+  onpointerleave={() => start = undefined}
+  onpointerup={event => {
+    if (start && event.pointerId === start.pointerId && event.timeStamp - start.timeStamp >= 500 &&
+        Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 9) boardInfo(event)
+    start = undefined
+  }}
   onkeydown={(event) => turn(keyStep(event), event)}
   ontouchstart={press}
   ontouchcancel={() => (from = undefined)}

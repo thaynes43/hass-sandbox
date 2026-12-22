@@ -22,6 +22,9 @@
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
+    if (homeGroup === 'board') {
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => {})
+    }
     if (homeGroup === 'weather') {
       void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
     }
@@ -73,6 +76,7 @@
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
+  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame) : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
@@ -80,6 +84,7 @@
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
   let HealthDetail = $state.raw<typeof import('./HealthDetail.svelte').default>()
+  let BoardDetail = $state.raw<typeof import('./BoardDetail.svelte').default>()
   let WeatherDetail = $state.raw<typeof import('./WeatherDetail.svelte').default>()
   let cameraFailed = $state(false)
   let ClimateDetail = $state.raw<typeof import('./ClimateDetail.svelte').default>()
@@ -106,7 +111,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown' && homeGroup !== 'board'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
       <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
     </div>
   {/if}
@@ -118,6 +123,9 @@
     </div>
   {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
+  {:else if BoardDetail && board?.boardFrame && !$detail?.boardInfo}
+    <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
+      more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} />
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}

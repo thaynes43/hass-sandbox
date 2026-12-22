@@ -172,6 +172,13 @@ shortcuts sit below all four columns.
 | 3 | Board, Calendar, Movies |
 | 4 | Photos, then Health with the AppDaemon checks at bottom right |
 
+Tap Board for the Vestaboard controller preview, source, remaining time
+and sleep schedule. Queue status switches between the next items and the
+full reported sequence. Fallback frames resume before pending frames.
+Upcoming automations appear in time order. Hold Board or choose More info
+for the underlying readings. The preview shows what the controller selected.
+The physical display can differ while it sleeps or after a failed write.
+
 Photos follows the published Immich frame. Tap it to see the active filter,
 fetcher status, previous and next fetch times and count when reported.
 During a brief retry, the previous image can stay visible within the same

@@ -25,6 +25,7 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 })
 
 const regressions = [
+  ['a changed board import', 'src/views/Detail.svelte', "void import('./BoardDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component BoardDetail/],
   ['a changed access import', 'src/views/Detail.svelte', "void import('./AccessDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component AccessDetail/],
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
   ['a changed school import', 'src/views/Detail.svelte', "void import('./SchoolDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component SchoolDetail/],

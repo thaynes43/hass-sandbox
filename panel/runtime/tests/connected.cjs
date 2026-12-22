@@ -972,7 +972,7 @@ async function glanceShows(page, label, title, others) {
   }, [label, title, others])
 }
 
-async function checkBoard({ origin, page, home, id, send, faults, requests }) {
+async function checkBoard({ origin, page, cdp, home, id, send, faults, requests }) {
   let boardReading, imageReading
   page.on('websocket', (ws) => {
     ws.on('framereceived', ({ payload }) => {
@@ -980,7 +980,7 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
       const model = message.type === 'snapshot' ? message.model : message.changes
       if (model?.board_status) boardReading = model.board_status
       if (model?.board_image) imageReading = model.board_image
-      if (/"(?:current_frame|entity_picture|queue|library)"\s*:|sensor\.vestaboard_configuration_status/.test(payload)) {
+      if (/"(?:current_frame|entity_picture|queue|queue_sequence|library|automations)"\s*:|sensor\.vestaboard_configuration_status|NeverShowBoard/.test(payload)) {
         faults.push('raw upstream board record leaked')
       }
     })
@@ -1055,15 +1055,60 @@ async function checkBoard({ origin, page, home, id, send, faults, requests }) {
   await fitsHome()
   assert.equal(imageReading?.kind, 'image')
   assert.equal(Object.hasOwn(imageReading, 'boardFrame'), false)
+  assert.equal(Object.hasOwn(imageReading, 'boardStatus'), false)
   assert.deepEqual(imageReading.attributes, {})
+  const posted = Date.parse('2025-01-01T12:00:00Z')
+  await setPanelTime(page, posted)
   await card.tap()
+  await id('board-detail').waitFor()
   await showsFrame(detail, initial)
+  await detail.getByText('Calendar clock', { exact: true }).waitFor()
+  await detail.getByText('Sleeping until 7:30 AM').waitFor()
+  await id('board-ttl').getByText('5:00 left').waitFor()
+  await id('board-schedule').getByText('Fallback').waitFor()
+  await id('board-schedule').getByText('Pending').waitFor()
+  await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
+  assert.equal(await id('board-schedule').getByText('AI message').count(), 0)
+  assert.equal(boardReading.boardStatus.sequence[0].at, posted / 1000 + 300)
+  await setPanelTime(page, posted + 60000)
+  await id('board-ttl').getByText('4:00 left').waitFor()
+  await id('board-schedule').getByText(/Fallback.*4:00 left/).waitFor()
+  await id('board-queue').tap()
+  await id('board-schedule').getByText('Pending').waitFor({ state: 'detached' })
+  await id('board-schedule').getByText('Art library', { exact: true }).waitFor()
+  await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
+  assert.equal(await id('board-schedule').getByText(/Fallback|left/).count(), 0)
+  await id('board-queue').press('Enter')
+  await id('board-schedule').getByText('Pending').waitFor()
+  await setPanelTime(page, posted + 301000)
+  await id('board-schedule').getByText(/Fallback.*Estimate passed/).waitFor()
+  await id('board-ttl').getByText('Expired').waitFor()
+  await id('board-info').tap()
+  await id('detail-board_status').waitFor()
+  await back.tap()
+  await card.tap()
+  await id('board-schedule').waitFor()
   await send('board update')
   await showsFrame(detail, updated)
+  await id('board-schedule').getByText('Nothing queued').waitFor()
+  assert.equal(await detail.getByText('Sleeping until 7:30 AM').count(), 0)
+  await setPanelTime(page, null)
   await page.setViewportSize({ width: 1280, height: 720 })
   await back.tap()
   await showsFrame(card, updated)
   await fitsHome()
+  const bounds = await card.boundingBox()
+  const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  await delay(650)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await id('detail-board_status').waitFor()
+  await showsFrame(detail, updated)
+  await back.tap()
+  await card.tap()
+  await id('board-queue').waitFor()
+  assert.ok(await id('board-detail').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1))
+  await back.tap()
   await page.setViewportSize({ width: 1920, height: 1080 })
 
   await send('board malformed')

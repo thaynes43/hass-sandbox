@@ -307,8 +307,15 @@ frame. Its `current_frame` JSON string of 6 rows of 22 codes becomes `boardFrame
 (code 0 is a space) with colour codes 63 to 70 as `a` to `h`. The frame appears
 only while the publisher reads `ok`. Strict JSON only: an unknown code, a boolean or
 float, the wrong shape or an oversized source drops the frame, and the card keeps
-its reading. The upstream caches only the derived cells, never the raw JSON, queue
-or library.
+its reading. A valid report can also supply `boardStatus` with a fixed source
+label, UTC expiry, sleep flag, wake time and up to 32 queue rows and 32
+scheduled automation rows. The gateway derives estimates from the time
+Home Assistant published the sequence. Without that timestamp it omits the
+estimate. Missing or malformed lists remain distinct from empty lists.
+Only these derived readings enter the cache. Raw frames, message templates,
+library entries, publisher labels and automation configuration stay out.
+The controller reports its intended frame even while board writes are
+suppressed during sleep.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`
