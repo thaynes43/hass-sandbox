@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
-import type { Entry } from '../src/core/view-model.ts'
+import { attributeRows, describe, readView, type Entry } from '../src/core/view-model.ts'
 import {
   PLACE_ROWS,
   civilToday,
@@ -105,6 +105,27 @@ test('temperatures carry a degree sign and never a guessed scale', () => {
     NOON,
   )
   assert.equal(strange.unit, null)
+})
+
+test('the Home weather projection keeps only its own reported scale, including without a forecast', () => {
+  for (const [units, expected] of [
+    [{ temperature_unit: ' °F ', unit_of_measurement: '°C' }, '16°F'],
+    [{ temperature_unit: '°C' }, '16°C'],
+    [{ unit_of_measurement: '°C' }, '16°C'],
+    [{ temperature_unit: 'K' }, '16 K'],
+    [{ temperature_unit: false, unit_of_measurement: 'mph' }, '16°'],
+    [{ temperature_unit: 'C' }, '16°'],
+    [{ temperature_unit: ['°F'] }, '16°'],
+    [{}, '16°'],
+  ] as const) {
+    const raw = { ...entry('w'), attributes: { temperature: '16', ...units } }
+    const [weather] = readView('home', { w: raw }).entries
+    assert.equal(describe(weather, NOON).value, expected)
+    assert.equal(weatherReading(weather, NOON).value, expected)
+    assert.deepEqual(attributeRows(weather, NOON), [['Temperature', expected]])
+  }
+  const sensor = entry('s', { kind: 'sensor', attributes: { temperature_unit: '°F', unit_of_measurement: 'mph' } })
+  assert.deepEqual(readView('home', { s: sensor }).entries[0].attributes, { unit_of_measurement: 'mph' })
 })
 
 test('bad rows, repeats, past days and extra days are left out without inventing any', () => {

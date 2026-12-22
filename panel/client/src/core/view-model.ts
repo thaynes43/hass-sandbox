@@ -195,6 +195,14 @@ const conditions = new Set([
   'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
 ])
 
+/** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
+export function temperatureUnit(attributes: Readonly<Record<string, unknown>>): string | null {
+  for (const unit of [attributes.temperature_unit, attributes.unit_of_measurement]) {
+    if (isText(unit) && /^(?:°[CF]|K)$/.test(unit.trim())) return unit.trim()
+  }
+  return null
+}
+
 function bounded(value: unknown, min: number, max: number): value is number | null {
   return value === null || (typeof value === 'number' && value >= min && value <= max)
 }
@@ -244,6 +252,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (isText(value) || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) {
       clean[name] = value
     }
+  }
+  if (group === 'weather' && kind === 'weather') {
+    const unit = temperatureUnit(attributes)
+    delete clean.unit_of_measurement
+    if (unit) clean.temperature_unit = unit
   }
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
@@ -480,7 +493,7 @@ function words(text: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-function numeric(value: AttributeValue | undefined): number | null {
+export function numeric(value: AttributeValue | undefined): number | null {
   // Number also accepts hexadecimal, binary and octal literals, which are not measurements.
   const parsed = typeof value === 'number' ? value : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) ? Number(value) : NaN
   return Number.isFinite(parsed) ? parsed : null
@@ -495,9 +508,9 @@ function withUnit(value: string, unit: AttributeValue | undefined): string {
   return /^[°%]/.test(unit) ? `${value}${unit}` : `${value} ${unit}`
 }
 
-function degrees(value: AttributeValue | undefined): string | null {
+function degrees(value: AttributeValue | undefined, unit = '°'): string | null {
   const parsed = numeric(value)
-  return parsed === null ? null : `${trim(parsed)}°`
+  return parsed === null ? null : withUnit(trim(parsed), unit)
 }
 
 /** An illuminated bulb must never be presented as off due to rounding. */
@@ -745,11 +758,11 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     case 'weather': {
-      const temperature = numeric(a.temperature)
+      const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
       const humidity = percent(a.humidity)
       return {
         title: label,
-        value: temperature === null ? plain : withUnit(trim(temperature), a.unit_of_measurement ?? '°'),
+        value: temperature ?? plain,
         detail: join([temperature !== null && plain, humidity && `${humidity} humidity`]),
         tone: 'idle',
       }
@@ -1000,6 +1013,14 @@ function compact(items: GlanceItem[]): GlanceItem[] {
 export function attributeRows(entry: Entry, now: number): [name: string, value: string][] {
   const rows: [string, string][] = []
   for (const [name, value] of Object.entries(entry.attributes)) {
+    if (entry.kind === 'weather') {
+      if (name === 'temperature_unit' || name === 'unit_of_measurement') continue
+      if (name === 'temperature') {
+        const temperature = degrees(value, temperatureUnit(entry.attributes) ?? '°')
+        if (temperature !== null) rows.push([ATTRIBUTE_LABELS[name], temperature])
+        continue
+      }
+    }
     let text: string | null
     if (typeof value === 'boolean') text = value ? 'Yes' : 'No'
     else if (name === 'brightness') text = brightnessText(value)
