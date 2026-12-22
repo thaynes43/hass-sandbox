@@ -9,7 +9,7 @@
 {#if plan.primary}
   {@const reading = weatherReading(plan.primary, now)}
   {#if plan.hero}
-    <span class="lead" data-sky={plan.primary.state} data-testid="entry-{reading.key}" data-tone={reading.tone}>
+    <span class="lead" data-testid="entry-{reading.key}" data-tone={reading.tone}>
       <span class="big ell">{reading.value}</span>
       <span class="ell">{reading.condition ?? reading.label}</span>
       {#if reading.detail}
