@@ -52,6 +52,9 @@
     if (homeGroup === 'lunch' || homeGroup === 'schedule') {
       void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
     }
+    if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
+      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => {})
+    }
     if (homeGroup === 'movies') {
       void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => {})
     }
@@ -102,6 +105,7 @@
   let AccessDetail = $state.raw<typeof import('./AccessDetail.svelte').default>()
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
+  let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
   const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
@@ -121,11 +125,13 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown' && homeGroup !== 'health' && homeGroup !== 'board'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'photos' && homeGroup !== 'notifications' && homeGroup !== 'countdown' && homeGroup !== 'health' && homeGroup !== 'board'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
       <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
     </div>
   {/if}
-  {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+  {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
+    <PhotoSettings {entries} {epoch} />
+  {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
   {:else if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">

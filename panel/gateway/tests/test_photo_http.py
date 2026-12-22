@@ -332,3 +332,91 @@ async def test_pending_home_snapshot_conveys_no_configuration_access() -> None:
         rig.ha.hold_sub_events = False
         rig.ha.release_sub_events()
         await rig.clock.advance(0)
+
+
+@pytest.mark.parametrize("save_status", ["saved", "error"])
+@async_test
+async def test_save_uses_exact_existing_relay_and_awaits_its_publisher_ack(save_status: str) -> None:
+    async with PhotoRig() as rig:
+        client, epoch, _ = await rig.home()
+        original = json.loads((await call(rig, "GET", headers(epoch))).body)
+        proposed = _config()
+        proposed["num_photos"] = 40
+        proposed["filters"] = [proposed["filters"][0] | {"rating": 4}]
+        task = asyncio.create_task(post(rig, epoch, {
+            "op": "save", "revision": original["revision"], "config": proposed,
+        }))
+        await rig.clock.advance(0)
+        assert len(rig.ha.service_calls) == 1
+        sent = rig.ha.service_calls[0]
+        assert set(sent) == {"id", "type", "domain", "service", "service_data"}
+        assert sent["type"] == "call_service"
+        assert sent["domain"] == "script" and sent["service"] == "immich_fetcher_relay"
+        service_data = sent["service_data"]
+        assert set(service_data) == {"command", "payload"}
+        assert service_data["command"] == "update_config" and type(service_data["payload"]) is str
+        decoded = json.loads(service_data["payload"])
+        request_id = decoded["request_id"]
+        assert type(request_id) is str and len(request_id) == 32
+        assert set(request_id) <= set("0123456789abcdef")
+        # Matches immich-fetcher-card.js _callRelay and the command/payload fields
+        # provisioned by ImmichFetcherApp._provision_relay; no caller-chosen target.
+        assert decoded == {**proposed, "request_id": request_id}
+        assert service_data["payload"] == json.dumps(
+            decoded, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        )
+        assert decoded["download_quality"] == "original" and decoded["filters"][0]["rating"] == 4
+        assert not task.done()  # A successful HA service receipt is not persistence.
+
+        rig.ha.push_raw_event({"c": {FETCHER: {"+": {"a": {
+            "config_save_request_id": "another-request", "config_save_status": save_status,
+        }}}}})
+        await rig.clock.advance(0.2)
+        assert not task.done()
+
+        # AppDaemon republishes JSON strings for structured settings after saving;
+        # its error path republishes the old config with the matching request ID.
+        published = _attrs()
+        if save_status == "saved":
+            structured = {"filters", "location_aliases", "favorite_people"}
+            published.update({
+                key: json.dumps(value) if key in structured else value
+                for key, value in proposed.items()
+            })
+        published.update({
+            "config_save_request_id": request_id,
+            "config_save_status": save_status,
+            "config_save_error": "private-error-detail" if save_status == "error" else "",
+        })
+        rig.ha.attributes[FETCHER] = published
+        rig.ha.push_raw_event({"c": {FETCHER: {"+": {"s": "idle", "a": published}}}})
+        await rig.clock.advance(0.2)
+        reply = await task
+        current = json.loads((await call(rig, "GET", headers(epoch))).body)
+        if save_status == "saved":
+            assert reply.status == 200
+            result = json.loads(reply.body)
+            assert result["config"] == proposed == current["config"]
+            assert result["revision"] == current["revision"] != original["revision"]
+            assert request_id.encode() not in reply.body
+        else:
+            refused(reply, 422)
+            assert current["config"] == _config() and current["revision"] == original["revision"]
+        assert len(rig.ha.service_calls) == 1
+        assert not any(marker in json.dumps(client.drain()).encode() for marker in _PRIVATE)
+
+
+@async_test
+async def test_save_revision_conflict_after_another_publish_sends_no_relay() -> None:
+    async with PhotoRig() as rig:
+        _, epoch, _ = await rig.home()
+        original = json.loads((await call(rig, "GET", headers(epoch))).body)
+        rig.ha.push_raw_event({"c": {FETCHER: {"+": {"a": {"num_photos": 25}}}}})
+        await rig.clock.advance(0)
+        current = json.loads((await call(rig, "GET", headers(epoch))).body)
+        assert current["revision"] != original["revision"]
+        proposed = _config() | {"num_photos": 40}
+        refused(await post(rig, epoch, {
+            "op": "save", "revision": original["revision"], "config": proposed,
+        }), 409)
+        assert rig.ha.service_calls == []
