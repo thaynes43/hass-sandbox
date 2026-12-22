@@ -90,7 +90,10 @@ test('a paused timer shows the time left, and says paused either way', () => {
   assert.equal(known.rows[0].value, timerBoard(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00' }), at + 60_000).rows[0].value)
   const bare = timerBoard(pair(3, 'paused', 'off', 'Bread'), at).rows[0]
   assert.deepEqual([bare.value, bare.note], ['Paused', ''])
-  for (const attributes of [{ remaining: '0:12:00' }, { remaining: '0:12:00', duration: '' }, { remaining: '0:12:00', duration: 1800 }]) {
+  const cases: Record<string, AttributeValue>[] = [
+    { remaining: '0:12:00' }, { remaining: '0:12:00', duration: '' }, { remaining: '0:12:00', duration: 1800 },
+  ]
+  for (const attributes of cases) {
     assert.equal(timerBoard(pair(3, 'paused', 'off', 'Bread', attributes), at).rows[0].note, 'Paused')
   }
   assert.equal(known.quiet, false)
