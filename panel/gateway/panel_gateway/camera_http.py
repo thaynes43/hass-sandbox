@@ -191,7 +191,7 @@ def authorize_camera(
         raise _Refused(_STATUS.get(err.reason, 403)) from None
 
 
-def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool = False) -> None:
+def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool = False, wall_enabled: bool = False) -> None:
     """Add the camera routes to ``app``. Refuses a gateway without LAN ingress admission."""
     if not gateway.config.lan_displays:
         raise ValueError("camera HTTP requires the gateway's LAN ingress admission")
@@ -259,6 +259,8 @@ def mount_camera_http(app: FastAPI, gateway: Gateway, views: CameraViews, *, vid
         headers = dict(_HEADERS)
         if video_enabled and keys:
             headers["X-Panel-Camera-Video"] = "1"
+            if wall_enabled:
+                headers["X-Panel-Camera-Wall"] = "1"
         return Response(status_code=204, headers=headers)
 
     async def still(request: Request) -> Response:

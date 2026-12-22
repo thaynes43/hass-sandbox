@@ -10,12 +10,13 @@ function labels(...names: string[]) {
 
 test('camera names drop channel metadata and known hardware suffixes', () => {
   assert.deepEqual(labels(
-    'G4 Doorbell Pro High resolution channel',
+    'G4 Doorbell Pro PoE High resolution channel',
+    'West G6 Pro Bullet Medium resolution channel',
     'East Gate G5 Dome Medium resolution channel',
     'North Hall - G6 Instant - low resolution channel',
     'Upper Deck AI Pro MEDIUM RESOLUTION CHANNEL',
     'Dock G6 Pro Medium resolution channel',
-  ), ['Doorbell', 'East Gate', 'North Hall', 'Upper Deck', 'Dock'])
+  ), ['Doorbell', 'West', 'East Gate', 'North Hall', 'Upper Deck', 'Dock'])
 })
 
 test('only ambiguous locations need a camera type, model or slot number', () => {

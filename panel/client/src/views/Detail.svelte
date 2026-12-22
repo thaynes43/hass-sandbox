@@ -63,7 +63,7 @@
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
-  const cctv = $derived(homeGroup === 'cameras')
+  const cctv = $derived(cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.

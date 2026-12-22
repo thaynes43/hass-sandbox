@@ -282,7 +282,16 @@ def _mount_camera_video(app: FastAPI, gateway: _CameraGateway) -> None:
             reader = CameraVideoReader(config.ha_url, config.ha_token(), max_segment_bytes=MAX_CHUNK)
             return reader.stream(entity)
 
-    mount_camera_video(app, gateway, gateway.views, VideoSource())
+    source = VideoSource()
+    if _opt_in("PANEL_CAMERA_WALL"):
+        from panel_gateway.camera_wall import CameraWall
+        from panel_gateway.camera_stills import home_cameras
+
+        if len(home_cameras(config.policy)) != 9:
+            raise ConfigError("PANEL_CAMERA_WALL requires nine Home cameras")
+        mount_camera_video(app, gateway, gateway.views, source, wall=CameraWall(source.stream))
+    else:
+        mount_camera_video(app, gateway, gateway.views, source)
 
 
 def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
@@ -316,6 +325,8 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         raise ConfigError("unknown PANEL_ADMISSION")
     stills = _opt_in("PANEL_CAMERA_STILLS")
     video = _opt_in("PANEL_CAMERA_VIDEO")
+    if _opt_in("PANEL_CAMERA_WALL") and not video:
+        raise ConfigError("PANEL_CAMERA_WALL requires PANEL_CAMERA_VIDEO=1")
     if video and (mode != "lan" or not stills):
         raise ConfigError("PANEL_CAMERA_VIDEO requires PANEL_ADMISSION=lan and PANEL_CAMERA_STILLS=1")
     if stills and mode != "lan":
@@ -539,7 +550,9 @@ def create_app() -> FastAPI:
         # display's demand, GET /media/cameras/{key} with X-Panel-Epoch reads one still.
         from panel_gateway.camera_http import mount_camera_http
 
-        mount_camera_http(app, gateway, gateway.views, video_enabled=video)
+        mount_camera_http(
+            app, gateway, gateway.views, video_enabled=video, wall_enabled=_opt_in("PANEL_CAMERA_WALL")
+        )
         if video:
             _mount_camera_video(app, gateway)
 

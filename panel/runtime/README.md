@@ -24,6 +24,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
 | `PANEL_CAMERA_STILLS` | Unset or `0` by default. `1` enables stills in LAN mode with valid Home camera bindings. |
 | `PANEL_CAMERA_VIDEO` | Unset or `0` by default. `1` enables selected live video in LAN mode with stills enabled. |
+| `PANEL_CAMERA_WALL` | Defaults off. `1` adds automatic wall and focus playback. Requires video and nine Home cameras. |
 
 Mount the client build and the two configuration files read-only, with both
 private files outside the client directory. Serve this app through the LAN HTTPS
@@ -80,13 +81,27 @@ inactive demand after 150 seconds if the release did not arrive.
 
 Stills are JPEG responses of at most 300,000 bytes with
 `Cache-Control: no-store`. The gateway serializes upstream still reads and
-shares concurrent requests for the same camera. Live playback uses one
-stream per gateway process for at most five minutes at a time. The gateway
-reads HA's HLS stream server-side and relays H.264 fragmented MP4 with
-optional AAC. Playback requires browser Media Source Extensions support for
-the reported codec. Camera URLs, entity IDs and credentials stay on the
-server. A missing still uses the status and label, and failed live playback
-leaves the still in place when one is available.
+shares concurrent requests for the same camera. The focused feed and the wall
+share one live output per gateway process for at most five minutes. Playback
+requires Media Source Extensions and the reported codec. A focused view
+receives the original H.264 fragmented MP4 with optional AAC. The player is
+muted. Camera URLs, entity IDs and credentials stay on the server.
+
+When the wall is enabled, the demand response advertises
+`X-Panel-Camera-Wall: 1`. Only the admitted Home session can request
+`GET /media/cameras/wall/mosaic`. It supplies all nine opaque keys in ASCII
+order in one comma-separated `X-Panel-Keys` header. The gateway derives that
+order independently and keeps all nine grants under review. Revoking any
+grant ends delivery. The selected feed uses the same slot.
+
+The gateway opens one HLS reader per authorized tile on demand. It decodes
+complete HA segments in memory on one worker and emits a silent 1152×648
+H.264 stream at five frames per second on another. Expect the delay of a
+complete source segment plus output buffering. Each tile keeps one sampled
+segment of up to twelve seconds. A lost input gets an offline mark. When the
+stream fails, the display labels the fallback snapshots. Hiding or closing
+the view releases media. Set the wall flag to zero to retain the still grid
+and manual single-camera playback.
 
 ### Card artwork
 

@@ -1,13 +1,13 @@
 // Strip only known suffixes. Words like "High" inside a location are meaningful.
 const channel = /(?:^| (?:[-–—] )?)(?:low|medium|high) resolution channel$/i
-const model = /(?:^| (?:[-–—] )?)(?:G[3-6]|AI) (Doorbell(?: Pro)?|Pro|PTZ|Turret|Dome|Instant|Bullet|Flex)$/i
+const model = /(?:^| (?:[-–—] )?)(?:G[3-6]|AI) (Doorbell(?: Pro)?(?: PoE)?|Pro(?: Bullet)?|PTZ|Turret|Dome|Instant|Bullet|Flex)$/i
 
 function names(label: string) {
   const full = label.trim().replace(/\s+/g, ' ').replace(channel, '') || 'Camera'
   const match = model.exec(full)
   if (!match) return { brief: full, typed: full, full }
   const location = full.slice(0, match.index)
-  const type = match[1].replace(/Doorbell Pro/i, 'Doorbell')
+  const type = match[1].replace(/Doorbell(?: Pro)?(?: PoE)?/i, 'Doorbell')
   const typed = location ? location + ' ' + type : type
   return { brief: location || (/^Doorbell$/i.test(type) ? type : full), typed, full }
 }
