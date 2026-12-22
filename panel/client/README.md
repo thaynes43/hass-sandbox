@@ -115,7 +115,11 @@ unavailable calendar is counted in a notice. All test events are made up.
   for counts by state and the full list with urgent readings first.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
-  A missing reading stays unreported.
+  A missing reading stays unreported. Other readings are grouped by their
+  reported type. Tap Details on a thermostat, or any sensor, for its own
+  live view with every reported attribute; a thermostat also compares its
+  current temperature with the target. Back or Escape returns to the same
+  place in the list. The views only read, and no history is kept.
 - Lunch lists the available published menu dates within the seven New York
   dates starting today. When multiple schools have menus, browse all listed
   schools or filter to one. The publisher's summary date opens by default

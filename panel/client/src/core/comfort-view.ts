@@ -1,4 +1,4 @@
-import { attributeRows, describe, type Entry, type Tone } from './view-model.ts'
+import { attributeRows, describe, type Entry, type Reading, type Tone } from './view-model.ts'
 
 /**
  * The climate detail, read only. A thermostat is an entry whose kind is
@@ -20,6 +20,8 @@ export interface Zone {
    * target, a heat and cool pair is one Target range, and half a pair is two named targets.
    */
   temps: [name: string, value: string | null][]
+  /** How the current temperature compares with the target, or null when either was not sent or the mode is off. */
+  gap: string | null
   /** Mode and activity, each under its own name, then any humidity that was sent. */
   status: Row[]
   /** Every other attribute sent, so nothing the generic detail lists is lost. */
@@ -35,6 +37,23 @@ export interface ComfortView {
 export const NOT_REPORTED = 'Not reported'
 
 const NUMBER = /^-?\d+(?:\.\d+)?°$/
+
+const difference = (from: string, to: string): number => Math.round((parseFloat(from) - parseFloat(to)) * 10) / 10
+
+/** Compares the numbers as shown, so the words always agree with the temperatures beside them. */
+function gapText(current: string | null, single: string | null, low: string | null, high: string | null): string | null {
+  if (!current) return null
+  if (single) {
+    const gap = difference(current, single)
+    return gap === 0 ? 'At target' : `${Math.abs(gap)}° ${gap > 0 ? 'above' : 'below'} target`
+  }
+  // A pair out of order is shown as sent but says nothing about the reading.
+  if (!low || !high || difference(high, low) < 0) return null
+  const under = difference(low, current)
+  const over = difference(current, high)
+  if (under > 0) return `${under}° below heat target`
+  return over > 0 ? `${over}° above cool target` : 'Within target range'
+}
 
 function zone(entry: Entry, now: number): Zone {
   // The state in the words every other view uses, read without the attributes.
@@ -63,6 +82,7 @@ function zone(entry: Entry, now: number): Zone {
   if (low && high) temps.push(['Target', `${low} – ${high}`])
   else if (low || high) temps.push(['Heat target', low], ['Cool target', high])
   else temps.push(['Target', single])
+  const gap = entry.state === 'off' ? null : gapText(current, single, low, high)
   names.forEach((name, index) => {
     const row = named[index]
     if (large.has(name)) return
@@ -70,7 +90,7 @@ function zone(entry: Entry, now: number): Zone {
     else if (name.endsWith('humidity')) status.push(row)
     else rows.push(row)
   })
-  return { entry, tone: live ? tone : 'na', live, mode, temps, status, rows }
+  return { entry, tone: live ? tone : 'na', live, mode, temps, gap, status, rows }
 }
 
 /** Splits a group's entries into thermostats and the rest. Each entry appears once and the list is not changed. */
@@ -82,4 +102,36 @@ export function comfortView(entries: readonly Entry[], now: number): ComfortView
     else others.push(entry)
   }
   return { zones, others }
+}
+
+export interface SensorSection {
+  title: string
+  entries: Entry[]
+}
+
+const PRESENCE: ReadonlySet<unknown> = new Set(['occupancy', 'motion', 'presence'])
+
+// Sorted by the reported type or unit, never by a name. A bare percentage could be a battery, so it proves nothing.
+function sensorTitle({ kind, attributes: { device_class: type, unit_of_measurement: unit } }: Entry): string {
+  if (kind === 'sensor' && (type === 'temperature' || (type === undefined && (unit === '°F' || unit === '°C')))) return 'Temperature'
+  if (kind === 'sensor' && type === 'humidity') return 'Humidity'
+  return kind === 'binary_sensor' && PRESENCE.has(type) ? 'Occupancy and motion' : 'Other readings'
+}
+
+/** The readings beside the thermostats under one heading per type. Each appears once, in the order given. */
+export function sensorSections(others: readonly Entry[]): SensorSection[] {
+  return ['Temperature', 'Humidity', 'Occupancy and motion', 'Other readings']
+    .map((title) => ({ title, entries: others.filter((entry) => sensorTitle(entry) === title) }))
+    .filter(({ entries }) => entries.length > 0)
+}
+
+/**
+ * A sensor's words as every other view has them, with two exceptions: a state with no letter or digit
+ * says it was not reported, and a word where a number belongs does not carry the unit.
+ */
+export function sensorReading(entry: Entry, now: number): Reading {
+  const { state, kind, attributes } = entry
+  const unitless = kind === 'sensor' && state !== null && !/\d/.test(state)
+  const reading = describe(unitless ? { ...entry, attributes: { ...attributes, unit_of_measurement: '' } } : entry, now)
+  return state === null || /[\p{L}\p{N}]/u.test(state) ? reading : { ...reading, value: NOT_REPORTED, tone: 'na' }
 }
