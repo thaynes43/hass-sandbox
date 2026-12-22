@@ -15,7 +15,7 @@
   const current = $derived($live.viewId === 'home' && $live.epoch === epoch && !bannerText($live))
   let video: globalThis.HTMLVideoElement
   let phase = $state<CameraPhase>('idle')
-  const active = $derived(phase === 'starting' || phase === 'playing')
+  const active = $derived(phase === 'starting' || phase === 'playing' || phase === 'stalled')
   let cancel: (() => void) | undefined
   let switching = false
 
@@ -26,8 +26,8 @@
     }, retryBusy)
   }
 
-  // Only a new target or grant can start automatic playback. Stop and
-  // playback failures must leave the player idle until another tap.
+  // A queued recovery belongs to this target and grant. Stop and terminal
+  // failures leave the player idle until another tap.
   $effect(() => {
     if (!current || !epoch || !(cameraKey || wallKeys)) return
     if (wallEnabled) untrack(() => start(switching))
@@ -46,9 +46,11 @@
 </script>
 
 <video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>
-{#if cameraKey}
+{#if cameraKey || phase !== 'playing'}
   <div>
-    {#if phase === 'starting' || phase === 'failed'}
+    {#if cameraKey && phase === 'stalled'}
+      <span role="status">Playback stalled. Retrying…</span>
+    {:else if cameraKey && (phase === 'starting' || phase === 'failed')}
       <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
     {/if}
     <button type="button" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>

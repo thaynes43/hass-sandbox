@@ -1,6 +1,6 @@
 <script lang="ts">
   import { accessFlag, accessView } from '../core/access-view.ts'
-  import { planGlance, PLACE_ROWS } from '../core/weather-view.ts'
+  import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
@@ -52,9 +52,12 @@
   const plan = $derived(planCard(entries, room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
-  // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
   const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
     ? planGlance(entries, place, $now) : null)
+  const badge = $derived(group === 'weather'
+    ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
+    : face)
+  // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch: both schools keep their own space on the published date.
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
@@ -215,7 +218,7 @@
 >
   {#if !music || $arrange.on}
   <span class="head">
-    <span class="badge tint"><Icon name={face} /></span>
+    {#if badge}<span class="badge tint"><Icon name={badge} /></span>{/if}
     <span class="title grow ell">{label}</span>
     {#if mode === 'fixed'}
       <span class="tag quiet">Stays here</span>

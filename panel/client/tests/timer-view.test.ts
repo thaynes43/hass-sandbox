@@ -384,7 +384,9 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /data-slot=\{slotId\}\s+data-testid="group-\{group\}"\s+data-arr=\{mode\}\s+data-count=\{entries\.length\}/)
   assert.match(card, /const place = \$derived\(\$slotOrder\.indexOf\(group\)\)/)
   assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)/)
-  assert.match(card, /<Icon name=\{face\} \/>/)
+  // Only Weather substitutes a condition icon. The shared slot follows its Timers or Countdown face.
+  assert.match(card, /const badge = \$derived\(group === 'weather'\s+\? weatherIcon\([^\n]+\)\s+: face\)/)
+  assert.match(card, /\{#if badge\}<span class="badge tint"><Icon name=\{badge\} \/><\/span>\{\/if\}/)
   // The board is read once. The heading and the tap follow the same reading as the rows.
   assert.equal(card.match(/timerCard\(/g)?.length, 1)
   assert.equal(/useTimerBoard|timerBoard\(/.test(card), false)

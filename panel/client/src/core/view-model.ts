@@ -81,7 +81,7 @@ export interface Entry {
   roomSection?: string
   expectUnlocked?: true
   movieCategories?: readonly string[]
-  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
+  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
@@ -295,6 +295,14 @@ const conditions = new Set([
   'partlycloudy', 'pouring', 'rainy', 'snowy', 'snowy-rainy', 'sunny', 'windy', 'windy-variant',
 ])
 
+/** Weather measurements share the scale supplied by their own source. Never convert or infer it. */
+export function temperatureUnit(attributes: Readonly<Record<string, unknown>>): string | null {
+  for (const unit of [attributes.temperature_unit, attributes.unit_of_measurement]) {
+    if (isText(unit) && /^(?:°[CF]|K)$/.test(unit.trim())) return unit.trim()
+  }
+  return null
+}
+
 function bounded(value: unknown, min: number, max: number): value is number | null {
   return value === null || (typeof value === 'number' && value >= min && value <= max)
 }
@@ -346,6 +354,15 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     }
   }
   if (group === 'calendar' && kind === 'calendar' && attributes.recurring === true) clean.recurring = true
+  if (group === 'weather' && kind === 'weather') {
+    const unit = temperatureUnit(attributes)
+    delete clean.unit_of_measurement
+    if (unit) clean.temperature_unit = unit
+    // The generic facts list otherwise repeats malformed measurements as raw text.
+    const humidity = numeric(clean.humidity)
+    if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
+    if (numeric(clean.temperature) === null) delete clean.temperature
+  }
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.
@@ -413,7 +430,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         if (!isText(category) || !['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon'].includes(category)) return []
         if (!isText(title, 80) || !title.trim() || !isText(year, 4) || (year && !/^[1-9][0-9]{3}$/.test(year))) return []
         if (!isText(runtime, 4) || (runtime && (!/^[1-9][0-9]*$/.test(runtime) || Number(runtime) > 1440))) return []
-        return [{ category, title, year, runtime, ...rowArt(row.art) }]
+        const facts = isModel(row.details) ? Object.entries(row.details).filter((fact): fact is [string, string] =>
+          /^[a-z]{4,13}$/.test(fact[0]) && isText(fact[1], 160) && !!fact[1].trim()) : []
+        return [{ category, title, year, runtime, ...rowArt(row.art), ...(facts.length && { details: Object.fromEntries(facts) }) }]
       })
     }
   }
@@ -591,7 +610,7 @@ function words(text: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
-function numeric(value: AttributeValue | undefined): number | null {
+export function numeric(value: AttributeValue | undefined): number | null {
   // Number also accepts hexadecimal, binary and octal literals, which are not measurements.
   const parsed = typeof value === 'number' ? value : typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) ? Number(value) : NaN
   return Number.isFinite(parsed) ? parsed : null
@@ -606,9 +625,9 @@ function withUnit(value: string, unit: AttributeValue | undefined): string {
   return /^[°%]/.test(unit) ? `${value}${unit}` : `${value} ${unit}`
 }
 
-function degrees(value: AttributeValue | undefined): string | null {
+function degrees(value: AttributeValue | undefined, unit = '°'): string | null {
   const parsed = numeric(value)
-  return parsed === null ? null : `${trim(parsed)}°`
+  return parsed === null ? null : withUnit(trim(parsed), unit)
 }
 
 /** An illuminated bulb must never be presented as off due to rounding. */
@@ -856,11 +875,11 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     case 'weather': {
-      const temperature = numeric(a.temperature)
+      const temperature = degrees(a.temperature, temperatureUnit(a) ?? '°')
       const humidity = percent(a.humidity)
       return {
         title: label,
-        value: temperature === null ? plain : withUnit(trim(temperature), a.unit_of_measurement ?? '°'),
+        value: temperature ?? plain,
         detail: join([temperature !== null && plain, humidity && `${humidity} humidity`]),
         tone: 'idle',
       }
@@ -1111,6 +1130,14 @@ function compact(items: GlanceItem[]): GlanceItem[] {
 export function attributeRows(entry: Entry, now: number): [name: string, value: string][] {
   const rows: [string, string][] = []
   for (const [name, value] of Object.entries(entry.attributes)) {
+    if (entry.kind === 'weather') {
+      if (name === 'temperature_unit' || name === 'unit_of_measurement') continue
+      if (name === 'temperature') {
+        const temperature = degrees(value, temperatureUnit(entry.attributes) ?? '°')
+        if (temperature !== null) rows.push([ATTRIBUTE_LABELS[name], temperature])
+        continue
+      }
+    }
     let text: string | null
     if (typeof value === 'boolean') text = value ? 'Yes' : 'No'
     else if (name === 'brightness') text = brightnessText(value)

@@ -310,6 +310,12 @@ An `ok` or `partial` report can add `movieRows` with category, title, optional
 year and runtime in minutes. Four known categories provide up to twenty visible
 titles each. Filtering precedes caching. Hidden records, poster paths and raw metadata
 stay out of the model. Errors remove all listings.
+A row can also carry `details`, bounded text for the title a viewer opens: subtitle,
+certification, genres, director, tagline, release date, TMDb, IMDb and Rotten Tomatoes
+ratings, box office, and `showing` when a configured theater lists the film. Only
+facts already in that status list are sent. The synopsis and the showtimes themselves
+are published only on the publisher's detail sensor after a `get_detail` command, which
+can query TMDb. The gateway neither reads that sensor nor sends the command.
 
 On Home, visible movie, notice and countdown rows may include an opaque `art`
 revision. It identifies an already published file on the same HA instance.

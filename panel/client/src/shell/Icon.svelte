@@ -40,6 +40,20 @@
   path[data-icon="photos"] { d: path("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 16l5-5 5 5 3-3 5 5M15 9h.1"); }
   path[data-icon="health"] { d: path("M2 12h5l3-9 4 18 3-9h5"); }
 
+  /* Weather conditions. Sunny, clear-night and exceptional use weather, moon and alert. */
+  path[data-icon="weather-cloudy"] { d: path("M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z"); }
+  path[data-icon="weather-partlycloudy"] { d: path("M7 21a4 4 0 0 1 0-8 5.5 5.5 0 0 1 11 1 3.5 3.5 0 0 1 0 7ZM5 10a4 4 0 0 1 7-4M8 1v2M2 3l1.5 1.5M1 8h1"); }
+  path[data-icon="weather-fog"] { d: path("M4 11a3 3 0 0 1 3-4 5 5 0 0 1 10 0 3 3 0 0 1 3 4M2 14h12m3 0h5M5 17.5h14M2 21h5m3 0h12"); }
+  path[data-icon="weather-rainy"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM8 18l-1 2m6-2-2 4m6-4-1 2"); }
+  path[data-icon="weather-pouring"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM6 17l-2 4m6-4-2 5m6-5-2 5m6-5-2 5m6-5-2 4"); }
+  path[data-icon="weather-hail"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM7 18a1 1 0 1 0 .01 0M12 20a1 1 0 1 0 .01 0M17 18a1 1 0 1 0 .01 0"); }
+  path[data-icon="weather-lightning"] { d: path("M14 2 4 14h7l-1 8 10-13h-7Z"); }
+  path[data-icon="weather-lightning-rainy"] { d: path("M7 14H6a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7h-1M13 10l-4 6h5l-4 6M6 17l-1 3m13-3-1 3"); }
+  path[data-icon="weather-snowy"] { d: path("M12 2v20M9 4l3 3 3-3M9 20l3-3 3 3M3 7l18 10M3 10l4-1-1-4m12 14-1-4 4-1M3 17 21 7M3 14l4 1-1 4M18 5l-1 4 4 1"); }
+  path[data-icon="weather-snowy-rainy"] { d: path("M6 14a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM8 16v6m-3-4.5 6 3m-6 0 6-3M16 17l-2 4m6-4-1 2"); }
+  path[data-icon="weather-windy"] { d: path("M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-2-5M5 16h9a3 3 0 1 1-3 3"); }
+  path[data-icon="weather-windy-variant"] { d: path("M5 11a3 3 0 0 1 2-5 5 5 0 0 1 10 1 3 3 0 0 1 3 4M2 15h12a2 2 0 1 0-2-2M6 19h13a2 2 0 1 0 0-4"); }
+
   /* Access readings. Closed garage, locked, closed door and jammed reuse garage, locks, doors and alert. */
   path[data-icon="access-unavailable"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM5.6 18.4 18.4 5.6"); }
   path[data-icon="access-unknown"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3v.1"); }
@@ -61,19 +75,19 @@
   path[data-icon="fans"] { d: path("M12 12c0-5 1-8 4-8s3 5-4 8Zm0 0c5 0 8 1 8 4s-5 3-8-4Zm0 0c0 5-1 8-4 8s-3-5 4-8Zm0 0c-5 0-8-1-8-4s5-3 8 4Z"); }
   path[data-icon="scenes"] { d: path("M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z"); }
 
-  /* Rooms, by slug */
-  path[data-icon="shed"] { d: path("M2 10l10-7 10 7M4 9v12h16V9M9 21v-8h6v8"); }
-  path[data-icon="front-yard"] { d: path("M12 17v5M6 17a4 4 0 0 1-1-8 7 7 0 0 1 14 0 4 4 0 0 1-1 8Z"); }
-  path[data-icon="back-yard"] { d: path("M5 18C-2 4 15 6 21 3q0 20-16 15Zm-2 3 12-11"); }
-  path[data-icon="driveway-garage"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 14h12M6 18h12"); }
-  path[data-icon="entrance"] { d: path("M3 21h18M6 21V3h12v18M14 12h1"); }
-  path[data-icon="kitchen-dining"] { d: path("M3 3v5q0 4 4 4t4-4V3M7 3v18M20 3q-5 1-5 11h5Zm0 11v7"); }
-  path[data-icon="living-room"] { d: path("M5 10V7q0-3 3-3h8q3 0 3 3v3M5 19v2m14-2v2M2 16v-4a2.5 2.5 0 0 1 5 0v2h10v-2a2.5 2.5 0 0 1 5 0v4q0 3-3 3H5q-3 0-3-3Z"); }
-  path[data-icon="study-foyer"] { d: path("M2 5q5-2 10 1 5-3 10-1v15q-5-2-10 1-5-3-10-1Zm10 1v15"); }
-  path[data-icon="primary"] { d: path("M2 5v15M2 17h20v3m0-3v-5q0-3-3-3h-7v8M4.5 11a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"); }
-  path[data-icon="cloffice"] { d: path("M6 3h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM12 12v4M2 16h20M4 16v5m16-5v5"); }
-  path[data-icon="kids-bedrooms"] { d: path("M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1Z"); }
-  path[data-icon="bed-bath-beyond"] { d: path("M2 11h20M4 11v3q0 5 5 5h6q5 0 5-5v-3M7 19l-1 2m11-2 1 2M5 11V5a3 3 0 0 1 6 0"); }
+  /* UniFi Connect dock, in navigation order. Stroke outlines for the Bubble sub-button icons. */
+  path[data-icon="shed"] { d: path("M3 21V9l9-6 9 6v12ZM3 9h18M8 9l4-6 4 6M12 21v-4q-5 0-5-5 5 0 5 5 0-5 5-5 0 5-5 5"); }
+  path[data-icon="front-yard"] { d: path("M12 2v2M5 8l7-4 7 4ZM7 8l2 7h6l2-7M12 15v7M9 22h6"); }
+  path[data-icon="back-yard"] { d: path("M2 20h20M7 20q0-5-5-9 7 1 9 9M10 15Q9 9 6 5q6 2 7 9M12 20Q13 9 21 5q-4 5-4 10M16 20q1-6 6-7-3 3-3 7"); }
+  path[data-icon="driveway-garage"] { d: path("M7 3 2 21M17 3l5 18M12 3v2m0 4v3m0 4v5"); }
+  path[data-icon="entrance"] { d: path("M12 2v15M6 4q0 5 6 5t6-5M4 10q0 4 8 4t8-4M6 22l6-5 6 5M12 17v5"); }
+  path[data-icon="kitchen-dining"] { d: path("M2 10h20M4 10v11h16V10M12 10v11M8 14h1m6 0h1M6 10V6a3 3 0 0 1 6 0v1"); }
+  path[data-icon="living-room"] { d: path("M4 10V8q0-3 3-3h10q3 0 3 3v2M12 5v9M2 16v-4a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v4q0 2-2 2H4q-2 0-2-2ZM5 18v2m14-2v2"); }
+  path[data-icon="study-foyer"] { d: path("M12 3a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13ZM9 15l6-11M6.5 6.5l11 6M5 2.5a9.9 9.9 0 0 0 14 14M12 19.5V22m-4 0h8"); }
+  path[data-icon="primary"] { d: path("M4 12V6q0-2 2-2h12q2 0 2 2v6M7 12V8h10v4M12 8v4M2 20v-6q0-2 2-2h16q2 0 2 2v6M2 17h20"); }
+  path[data-icon="cloffice"] { d: path("M2 11h20M4 11v10m16 0V11M13 11v8h7m-7-4h7M5 11V4h4M7 7l1-3h3l1 3Z"); }
+  path[data-icon="kids-bedrooms"] { d: path("M3 3v18M21 3v18M3 9h18M3 18h18M3 6h5v3M3 15h5v3M15 9v12M15 13h6"); }
+  path[data-icon="bed-bath-beyond"] { d: path("M2 17h4l-4 5h4M8 10h5l-5 6h5M15 2h7l-7 7h7"); }
 
   /* School subjects, by the publisher's icon token. The first rule is the neutral ring for any other token. */
   path[data-set][data-icon] { d: path("M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"); }
