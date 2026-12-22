@@ -9,7 +9,7 @@
 
   let { entries, epoch, demand }: { entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
   const labels = $derived(cameraLabels(entries))
-  let visible = $state(!document.hidden)
+  let visible = $state.raw(!document.hidden)
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
   const keys = $derived(visible ? demand : '')
@@ -21,7 +21,7 @@
   const videoEnabled = $derived(!!grant && grant.epoch === epoch && grant.keys === feedKeys)
   const wallEnabled = $derived(videoEnabled && !!grant?.wall)
   const wallKeys = $derived(wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
-  let phase = $state<CameraPhase>('idle')
+  let phase = $state.raw<CameraPhase>('idle')
   let feed: ReturnType<typeof watchCameras>
   let idle: ReturnType<typeof setTimeout>
 

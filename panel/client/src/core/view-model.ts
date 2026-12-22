@@ -80,6 +80,15 @@ export interface Notice extends NoticeMeta {
   art?: string
 }
 
+export interface Countdown {
+  title: string
+  text: string
+  target: string
+  active: boolean
+  subtitle?: string
+  art?: string
+}
+
 export interface Entry {
   /** The gateway selects and names room readings. Neither field supplies a value. */
   glanceLabel?: string
@@ -90,7 +99,7 @@ export interface Entry {
   expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
-  countdowns?: readonly { title: string; text: string; target: string; active: boolean; subtitle?: string; art?: string }[]
+  countdowns?: readonly Countdown[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
@@ -288,7 +297,7 @@ function scheduleGlance(raw: unknown): GlanceDay[] | undefined {
     if (!isModel(row)) return
     const { date, day, note, icons } = row
     if (!isText(date, 10) || calendarInstant(date) === null || (rows.length && date <= rows[0].date)) return
-    if (!bounded(day, 1, 6) || !Number.isInteger(day ?? 1) || !isText(note, 80) || NOT_PLAIN.test(note)) return
+    if ((day !== null && !whole(day, 1, 6)) || !isText(note, 80) || NOT_PLAIN.test(note)) return
     // A token is a short lower-case word. Its shape is looked up in the stylesheet, never fetched.
     if (!Array.isArray(icons) || icons.length > 9 || !icons.every((icon) => isText(icon, 24) && /^[a-z]+(-[a-z]+)*$/.test(icon))) return
     if (day === null && !note.trim() && !icons.length) return
@@ -343,18 +352,36 @@ export function noticeMeta(row: Record<string, unknown>): NoticeMeta {
   }
 }
 
-function noticeList(raw: unknown): Notice[] | undefined {
-  if (!Array.isArray(raw) || !raw.length || raw.length > 32) return
-  const notices: Notice[] = []
+export const MAX_ROTATION = 32
+
+/** A faulty feed keeps its summary. Never admit part of a list or two active rows. */
+function rotation<T extends { active: boolean }>(raw: unknown, read: (row: Model) => T | undefined): T[] | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > MAX_ROTATION) return
+  const rows: T[] = []
   let current = false
-  for (const row of raw) {
-    if (!isModel(row)) return
-    const { text, active } = row
-    if (!isText(text) || !text.trim() || typeof active !== 'boolean' || (active && current)) return
-    notices.push({ text, active, ...noticeMeta(row), ...rowArt(row.art) })
-    current ||= active
+  for (const item of raw) {
+    if (!isModel(item)) return
+    const row = read(item)
+    if (!row || (row.active && current)) return
+    current ||= row.active
+    rows.push(row)
   }
-  return notices
+  return rows
+}
+
+function readNotice(row: Model): Notice | undefined {
+  const { text, active } = row
+  if (isText(text) && text.trim() && typeof active === 'boolean') {
+    return { text, active, ...noticeMeta(row), ...rowArt(row.art) }
+  }
+}
+
+/** Copy only approved countdown fields. The optional subtitle and art may fail independently. */
+export function readCountdown(row: Model): Countdown | undefined {
+  const { title, text, target, active, subtitle } = row
+  if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return
+  if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return
+  return { title, text, target, active, ...(isText(subtitle, 120) && subtitle.trim() && { subtitle }), ...rowArt(row.art) }
 }
 
 // Not a name to read: control and layout characters, slashes, markup, and dotted words such as hosts and entity IDs.
@@ -402,20 +429,19 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.healthReport = raw.healthReport
   }
   const { roomOrder, roomSection } = raw
-  if (room && typeof roomOrder === 'number' && Number.isInteger(roomOrder) && roomOrder > 0 && roomOrder <= 128 &&
+  if (room && whole(roomOrder, 1, 128) &&
       typeof roomSection === 'string' && /^[A-Za-z0-9 &,'()-]{0,48}$/.test(roomSection)) {
     entry.roomSection = roomSection
     entry.roomOrder = roomOrder
   }
   const { glanceLabel, glanceOrder } = raw
   if (room && isText(glanceLabel, 26) && /^[A-Za-z0-9][A-Za-z0-9 ()-]*$/.test(glanceLabel) &&
-      typeof glanceOrder === 'number' && Number.isInteger(glanceOrder) && glanceOrder >= 1 && glanceOrder <= 12) {
+      whole(glanceOrder, 1, 12)) {
     entry.glanceLabel = glanceLabel
     entry.glanceOrder = glanceOrder
   }
   if (group === 'locks' && kind === 'lock' && raw.expectUnlocked === true) entry.expectUnlocked = true
-  if (group === 'lights' && kind === 'light' && typeof raw.yard === 'number' &&
-      Number.isInteger(raw.yard) && raw.yard > 0 && raw.yard <= 19) entry.yard = raw.yard
+  if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
   if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
@@ -457,22 +483,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     }
   }
   if (group === 'countdown' && kind === 'sensor' && state !== null) {
-    const rows = raw.countdowns
-    if (Array.isArray(rows) && rows.length > 0 && rows.length <= 32) {
-      const valid = rows.flatMap((row: unknown) => {
-        if (!isModel(row)) return []
-        const { title, text, target, active } = row
-        if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return []
-        if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return []
-        // A bad subtitle is left out. It never costs the countdown its row.
-        const more = isText(row.subtitle, 120) && row.subtitle.trim() ? { subtitle: row.subtitle } : {}
-        return [{ title, text, target, active, ...more, ...rowArt(row.art) }]
-      })
-      if (valid.length === rows.length && valid.filter((row) => row.active).length <= 1) entry.countdowns = valid
-    }
+    const countdowns = rotation(raw.countdowns, readCountdown)
+    if (countdowns) entry.countdowns = countdowns
   }
   if (group === 'notifications' && kind === 'sensor' && state !== null) {
-    const notices = noticeList(raw.notices)
+    const notices = rotation(raw.notices, readNotice)
     if (notices) {
       entry.notices = notices
       if (raw.notificationPaused === true) entry.notificationPaused = true
@@ -484,7 +499,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       const stamp = raw[field]
       if (!isText(stamp, 20) || new Date(stamp).toJSON() !== stamp.replace('Z', '.000Z')) continue
       clean[name] = stamp
-      if (field === 'lastFetch' && raw.lastFetchCount !== null && bounded(raw.lastFetchCount, 0, 100000) && Number.isInteger(raw.lastFetchCount)) {
+      if (field === 'lastFetch' && whole(raw.lastFetchCount, 0, 100000)) {
         clean['Photos fetched'] = raw.lastFetchCount
       }
     }

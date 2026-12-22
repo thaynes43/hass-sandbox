@@ -63,56 +63,38 @@ const URGENCY: Readonly<Record<TimerStatus, number>> = { ringing: 0, active: 1, 
 const FALLBACK_ROOM = 6
 const FALLBACK_PER_LINE = 36
 
-function slotOf(entry: Entry): TimerSlot | undefined {
-  const slot = (entry as SlottedEntry).timerSlot
-  return SLOTS.find((known) => known === slot)
-}
-
 /** The word for a state that is not one the board knows: never off, idle or silent. */
 function unreadWord(state: string | null): string {
   return state === null || state === 'unavailable' ? 'Unavailable' : 'Unknown'
 }
 
 function readSlot(slot: TimerSlot, timer: Entry, ring: Entry, now: number): TimerSlotView {
-  const reading = describe(timer, now)
-  const base = { slot, timer, ring }
+  const { state, attributes } = timer
   const ringText = ring.state === 'on' ? 'Ringing' : ring.state === 'off' ? 'Not ringing' : unreadWord(ring.state)
-  // As on the kitchen card, a running or paused timer outranks an indicator left on, for
-  // example while an extension is applied. Otherwise a ringing indicator comes first.
-  if (ring.state === 'on' && timer.state !== 'active' && timer.state !== 'paused') {
-    const name = ring.label.replace(/^Ringing · /, '') || ring.label
-    return { ...base, status: 'ringing', name, value: 'Ringing', note: '', tone: 'on', ringText, key: ring.key }
+  const base = { slot, timer, ring, ringText, name: timer.label, key: timer.key }
+  // A running or paused timer outranks an indicator left on during an extension.
+  // An idle timer needs the explicit off signal as well.
+  if (state === 'active' || (state === 'idle' && ring.state === 'off')) {
+    const { value, detail, tone } = describe(timer, now)
+    return { ...base, status: state, value, note: detail, tone }
   }
-  const rest = { name: timer.label, ringText, key: timer.key }
-  if (timer.state === 'active') {
-    return { ...base, ...rest, status: 'active', value: reading.value, note: reading.detail, tone: 'on' }
-  }
-  if (timer.state === 'paused') {
-    const left = timer.attributes.remaining
-    const known = typeof left === 'string' && left !== ''
-    const total = timer.attributes.duration
+  if (state === 'paused') {
+    const { remaining, duration } = attributes
+    const left = typeof remaining === 'string' && remaining
     return {
-      ...base,
-      ...rest,
-      status: 'paused',
-      value: known ? left : 'Paused',
-      note: !known ? '' : typeof total === 'string' && total !== '' ? `Paused · of ${total}` : 'Paused',
-      tone: 'idle',
+      ...base, status: state, tone: 'idle', value: left || 'Paused',
+      note: !left ? '' : typeof duration === 'string' && duration ? `Paused · of ${duration}` : 'Paused',
     }
   }
-  // Idle is said only when the timer says idle and the indicator says off.
-  if (timer.state === 'idle' && ring.state === 'off') {
-    return { ...base, ...rest, status: 'idle', value: 'Idle', note: reading.detail, tone: 'idle' }
+  if (ring.state === 'on') {
+    const name = ring.label.replace(/^Ringing · /, '') || ring.label
+    return { ...base, status: 'ringing', name, value: ringText, note: '', tone: 'on', key: ring.key }
   }
-  // A state that cannot be read, or is not one named here, is never shown as idle or silent.
-  const idle = timer.state === 'idle'
+  // Never infer silence from an unreadable timer or indicator.
   return {
-    ...base,
-    ...rest,
-    status: 'unknown',
-    value: idle ? ringText : unreadWord(timer.state),
-    note: idle ? 'Ringing not reported' : '',
-    tone: 'na',
+    ...base, status: 'unknown', tone: 'na',
+    value: state === 'idle' ? ringText : unreadWord(state),
+    note: state === 'idle' ? 'Ringing not reported' : '',
   }
 }
 
@@ -121,17 +103,17 @@ export function timerBoard(entries: readonly Entry[], now: number): TimerBoard {
   const slots: TimerSlotView[] = []
   const used = new Set<Entry>()
   for (const slot of SLOTS) {
-    const marked = entries.filter((entry) => slotOf(entry) === slot)
-    const timers = marked.filter((entry) => entry.kind === 'timer')
-    const rings = marked.filter((entry) => entry.kind === 'input_boolean')
-    // Anything but one timer and one indicator is not a pair, so none of it is paired here.
-    if (marked.length !== 2 || timers.length !== 1 || rings.length !== 1) continue
-    slots.push(readSlot(slot, timers[0], rings[0], now))
-    used.add(timers[0]).add(rings[0])
+    const marked = entries.filter((entry) => entry.timerSlot === slot)
+    if (marked.length !== 2) continue
+    const timer = marked.find((entry) => entry.kind === 'timer')
+    const ring = marked.find((entry) => entry.kind === 'input_boolean')
+    if (!timer || !ring) continue
+    slots.push(readSlot(slot, timer, ring, now))
+    used.add(timer).add(ring)
   }
   const rows = slots
     .filter(({ status }) => status !== 'idle')
-    .sort((a, b) => URGENCY[a.status] - URGENCY[b.status] || a.slot - b.slot)
+    .sort((a, b) => URGENCY[a.status] - URGENCY[b.status])
   const others = entries.filter((entry) => !used.has(entry))
   const whole = others.every((entry) => entry.kind !== 'timer' && entry.kind !== 'input_boolean')
   // One or two slots can show what is running, but cannot say that nothing is.

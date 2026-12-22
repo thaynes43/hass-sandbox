@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
   import { bindGrants } from '../core/device-grants.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import type { Entry } from '../core/view-model.ts'
@@ -8,13 +7,14 @@
 
   // Home and the detail sheets share a grant check. Mounting this button
   // never loads a sheet or sends a command.
-  type Playback = ReturnType<DeviceControls['playback']>
-  let { entry, report }: { entry: Entry; report: (action: Playback) => void } = $props()
+  let { entry, report }: { entry: Entry; report: (note?: string) => void } = $props()
   const controls = controlStore<Pick<DeviceControls, 'playback'>>(bindGrants)
   const action = $derived($controls?.playback(entry))
-  onDestroy(() => report(undefined))
-  // The card keeps room for the button and shows a refusal.
-  $effect(() => report(action))
+  // Leave the command handle here and clear the card's note when the button unmounts.
+  $effect(() => {
+    report(action?.note)
+    return () => report()
+  })
   const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
 
@@ -24,7 +24,6 @@
     disabled={!action.enabled} aria-busy={action.pending}
     onpointerdown={event => press(event, action?.invoke)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, action?.invoke)} onclick={event => invoke(event, action?.invoke)}>
-    <span class={action.operation}></span>
   </button>
   <span class="told" role="status">{action.pending ? 'Updating…' : action.note}</span>
 {/if}
@@ -46,8 +45,8 @@
   }
   .playback:disabled { opacity: 0.6; }
   .playback:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-  .playback > span { width: 20px; height: 22px; background: currentColor; }
-  .playback > .play { margin-left: 4px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-  .playback > .pause { clip-path: polygon(0 0, 35% 0, 35% 100%, 65% 100%, 65% 0, 100% 0, 100% 100%, 0 100%); }
+  .playback::before { content: ''; width: 20px; height: 22px; background: currentColor; }
+  [data-operation='play']::before { margin-left: 4px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+  [data-operation='pause']::before { background: none; border-inline: 7px solid; box-sizing: border-box; }
   .told { position: absolute; clip-path: inset(50%); }
 </style>

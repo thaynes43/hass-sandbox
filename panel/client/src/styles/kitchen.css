@@ -48,19 +48,12 @@
 .home .place[data-place='10'] { grid-area: 1 / 7 / span 35 / span 2; }
 .home .place[data-place='11'] { grid-area: 36 / 7 / span 13 / span 2; }
 
-/* Noctis type: Roboto regular for readings, medium for headings and values. */
-.home .place > .group .title,
-.home .place > .group .val {
-  font-weight: 500;
-}
-
 /* Short places: a tighter box, so a heading and its rows still fit after a swap. */
 .home .place[data-fit='snug'] > .group,
 .home .place[data-fit='compact'] > .group,
 .home .place[data-fit='half'] > .group {
   --pad: clamp(6px, 1vh, 11px);
   --badge: clamp(22px, 2.8vh, 30px);
-  padding-block: var(--pad);
 }
 
 .home .place[data-fit='snug'] > .group > .head,
@@ -104,7 +97,6 @@
   border-radius: 9px;
 }
 .portrait { display: flex; height: min(62vh, 650px); }
-.group .photo-frame + .reading { margin-top: 0.38em; }
 
 /* Short fields take their own lines. Long reports scroll inside the card
  * instead of losing the end of a label, event or menu. */
@@ -113,9 +105,6 @@
   padding: 0.65vh 1.05vw 1.3vh;
   --gap: clamp(8px, 1.1vh, 12px);
 }
-.frame header .chip { min-height: clamp(48px, 5vh, 58px); }
-.frame .clock { font-size: clamp(38px, 4.9vh, 56px); font-weight: 500; }
-.frame .date { font-size: clamp(16px, 1.82vh, 20px); }
 /* All twelve rooms use the same icon and caption tracks. */
 .rail { gap: clamp(5px, .55vw, 10px); }
 .rail a {
@@ -143,24 +132,20 @@
 @media (hover: hover) and (pointer: fine) {
   .rail a:not([aria-current]):hover { border-color: var(--tint); }
 }
-.frame header .chip { font-size: clamp(14px, 1.5vh, 16px); gap: 7px; }
+.frame header .chip { min-height: clamp(48px, 5vh, 58px); font-size: clamp(14px, 1.5vh, 16px); gap: 7px; }
 .frame header .chip svg { width: clamp(21px, 2.2vh, 25px); height: auto; }
 .frame .clock { font-size: clamp(34px, 4.3vh, 48px); letter-spacing: -.035em; }
-.frame .date { font-size: clamp(14px, 1.62vh, 18px); font-weight: 400; }
+.frame .date { font-size: clamp(14px, 1.62vh, 18px); }
 .frame header > .row:first-child { gap: 16px; }
 
 .home .group {
-  --text: clamp(14px, min(1.14vw, 1.9vh), 20px);
-  --row: max(1.24em, 2.3vh);
-  --badge: clamp(22px, 3.1vh, 34px);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
   touch-action: pan-y;
 }
-.home .group .title { font-size: 1.12em; letter-spacing: 0; }
-.home .group .head { flex: none; height: auto; min-height: var(--badge); }
+.home .group .head { min-height: var(--badge); }
 .home .group .ell, .home .group .note, .home .group .clamp2,
 .room .ell, .detail .ell, .room .clamp2, .detail .clamp2 {
   white-space: normal;
@@ -169,32 +154,19 @@
   overflow: visible;
   -webkit-line-clamp: unset;
 }
-.home .group .reading, .home .group .reading.tall,
-.home .group .sub, .home .group .note {
-  height: auto;
-  min-height: var(--row);
-  line-height: 1.22;
-}
+.home .group :is(.reading, .sub, .note) { min-height: var(--row); }
 .home .group .reading > .val { max-width: 64%; }
 .home .group .reading.cal-row {
   flex-direction: column;
   align-items: stretch;
-  gap: 0.07em;
-  background: color-mix(in srgb, var(--primary) 9%, var(--surface));
-  padding: 0.18em 0.69em;
-  border-radius: 0 9px 9px 0;
-  font-weight: 500;
 }
-.home .group .cal-row .val { max-width: none; font-weight: 400; }
-.home .group .cal-scroll { gap: 0.4vh; }
+.home .group .cal-row .val { max-width: none; }
 /* Leave room for the entire fourth event and the footer. On shorter
  * screens and longer days, times can share a line or wrap below. */
 @media (max-height: 950px) {
   .home .group .reading.cal-row {
     flex-flow: row wrap;
     align-items: baseline;
-    column-gap: 0.6em;
-    padding-block: 0.3em;
   }
   .home .group .cal-row > .grow { flex-basis: auto; }
 }
@@ -205,22 +177,9 @@
 }
 .home .group .cal-scroll:has(:nth-child(5)) .cal-row > .grow { flex-basis: auto; }
 .home .group .cal-foot { min-height: 1.2em; }
-.home .group .event {
-  flex: 1 0 auto;
-  overflow: visible;
-  text-align: center;
-  align-items: center;
-  gap: 0.18em;
-  font-size: 1.04em;
-}
-.home .group .event .remaining { font-size: 1.72em; line-height: 1.13; }
 .home .group[data-slot='home.timers'] {
   background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--surface), #a464ab 21%));
 }
-.home .group[data-slot='home.timers'] .head { margin-bottom: 0; }
-.home .group .timers { flex: 1 0 auto; grid-auto-rows: auto; }
-.home .group .timer { min-height: 1.4em; padding: 0 5px; overflow: visible; }
-.home .group .timer .who { flex-direction: row; gap: 6px; align-items: baseline; }
 .home .group .timer .time { line-height: 1.1; }
 .home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
 .home .group > .vb { width: 100%; }
@@ -233,12 +192,7 @@
 .home .group.hero .muted, .home .group.hero .badge { color: inherit; }
 .home .group.hero .lead { flex: none; }
 .home .group.hero .lead .big { color: var(--ink); }
-.home .group[data-slot='home.notifications'] .note {
-  margin-block: auto;
-  font-size: 1.19em;
-  font-weight: 400;
-  line-height: 1.36;
-}
+.home .group[data-slot='home.notifications'] .note { margin-block: auto; font-weight: 400; }
 .counts { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 0.94em; }
 .counts span { padding: 0.22em 0.6em; border-radius: var(--pill); }
 .home .place[data-fit='half'] .counts span { padding: 0.16em 0.28em; }
@@ -316,23 +270,18 @@ main {
 .roomhead, .detail:not(.theme) > .line { gap: var(--gap); }
 .roomhead { padding-right: calc(var(--tap) + var(--gap)); }
 .detail .close { flex: none; font: var(--value); }
-/* A single room reading only needs a small sheet. Keep long lists scrollable. */
-.room > .detail:has(> .sheets.single) {
-  width: min(760px, 100% - 12vw);
-  height: fit-content;
-  max-height: calc(100% - 96px);
-  margin: auto;
-}
-.room .sheets.single { flex: 0 1 auto; }
-/* Center short access lists over Home. A long list can scroll within the sheet. */
+/* Center single readings and short access lists. Keep longer lists scrollable. */
+.room > .detail:has(> .sheets.single),
 .home > .detail:has(> .access-sheets) {
   height: fit-content;
   max-height: calc(100% - 96px);
   margin: auto;
 }
+.room > .detail:has(> .sheets.single) { width: min(760px, 100% - 12vw); }
+.room .sheets.single,
+.home > .detail > .access-sheets { flex: 0 1 auto; }
 .home > .detail:has(> .access-sheets.single) { max-width: 760px; }
 .home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 1080px; }
-.home > .detail > .access-sheets { flex: 0 1 auto; }
 .room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
 /* Direct entries already have a title above and a named percentage in Facts. */
 .room .detail[data-entry] .fact > h2,
@@ -356,8 +305,8 @@ main > .close {
   font: var(--value);
   z-index: 3;
 }
-.room .roomhead { min-height: 54px; height: auto; }
-.room .glance { max-width: min(62%, 100% - 480px); max-height: none; overflow: visible; font-size: clamp(16px, 1.1vw, 21px); }
+.room .roomhead { min-height: 54px; }
+.room .glance { max-width: min(62%, 100% - 480px); font-size: clamp(16px, 1.1vw, 21px); }
 .room .room-facts {
   display: flex;
   flex: none;
@@ -382,10 +331,8 @@ main > .close {
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 .home > .detail, .room > .detail { min-height: 0; }
 @media (max-height: 850px) {
-  .home .place[data-keep] > .group { --pad: 6px; --badge: 20px; padding-inline: 10px; }
+  .home .place[data-keep] > .group { --pad: 6px; --badge: 20px; }
   .home .group[data-slot='home.timers']:not([data-arr]) .head { display: none; }
-  .home .group .cal-scroll { gap: 3px; }
-  .home .group .reading.cal-row { padding-block: 0.19em; gap: 1px; }
 }
 
 /* The single running timer stays readable from across the kitchen. */
@@ -394,7 +341,6 @@ main > .close {
   line-height: 1.08;
 }
 .home .group .timers[data-rows='3'] .time { font-size: min(1.68vw, 2.84vh); }
-.home .group .reading.cal-row .val,
 .home .group .reading.cal-foot,
 .home .group .reading.more,
 .home .group .timer .hint,
@@ -412,6 +358,7 @@ main > .close {
   column-gap: 7px;
 }
 .home .place[data-fit='compact'] .group[data-slot='home.climate'] .head {
+  min-height: 1.25em;
   grid-column: 1 / -1;
   font-size: 0.88em;
   margin: 0;
@@ -429,7 +376,6 @@ main > .close {
   max-width: 100%;
 }
 .home .place[data-fit='compact'] .group[data-slot='home.climate'] .badge { display: none; }
-.home .place[data-fit='compact'] .group[data-slot='home.climate'] .head { min-height: 1.25em; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .badge { display: none; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .head { flex-wrap: wrap; gap: 2px; }
 .home .place[data-fit='half'] .group[data-arr='picked'] .title { flex: 1 0 100%; }
@@ -440,7 +386,6 @@ main > .close {
 .home .place:is([data-fit='half'], [data-fit='compact']) .group[data-slot='home.movies'] .reading.muted,
 .home .place:is([data-fit='half'], [data-fit='compact']) .group .cal-row .val { display: none; }
 .home .place[data-fit='half'] .group:has(.photo) .reading { display: none; }
-.home .place[data-fit='half'] .group .badge { flex: none; }
 .home .group .photo.muted { display: grid; place-items: center; }
 .home .place[data-fit='half'] .group .reading.tall .sub .muted,
 .home .place[data-fit='half'] .group[data-slot='home.climate'] .reading + .reading,
@@ -451,7 +396,6 @@ main > .close {
 .home .place[data-fit='half'] .group .sub { flex: none; }
 .home .place[data-fit='half'] .group .reading .val { max-width: 100%; }
 .home .place[data-fit='half'] .group .cal-foot { display: none; }
-.home .place[data-fit='half'] .group[data-slot='home.calendar'] .cal-scroll { min-height: 0; }
 .home .place[data-fit='half'] .group[data-slot='home.calendar'] .head::after { content: '›'; }
 
 /* Fit the scroll window and all four columns to the same line grid. Each
@@ -489,7 +433,6 @@ main > .close {
 /* Only illustrate the current page. With no picture, the text fills the card. */
 .art { width: 100%; object-fit: cover; border-radius: 10px; min-height: 0; }
 .group > .art { flex: 1 0 7vh; }
-.home .group > .art + .note { font-size: 0.94em; margin-top: 0.48em; }
 .home .group:has(.art):not([data-arr]) > .head { display: none; }
 .home .group:has(.event .art) { padding: 0; }
 .home .group .event:has(.art) {
@@ -512,7 +455,7 @@ main > .close {
 }
 .event .art + span { margin-bottom: auto; font-weight: 500; letter-spacing: 0.04em; }
 .home .event:has(.art) :is(.remaining, .muted) { color: white; }
-.home .event:has(.art) .remaining { font-weight: 500; letter-spacing: 0.02em; }
+.home .event:has(.art) .remaining { letter-spacing: 0.02em; }
 [data-testid='movie-glance']:has(.art) {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -525,14 +468,12 @@ main > .close {
 .home .group [data-testid='movie-glance']:has(.art) > .reading:first-child {
   grid-column: 1/-1;
   font-weight: 500;
-  color: var(--ink);
 }
 .home .group [data-testid='movie-glance']:has(.art) > .reading:not(:first-child) {
   display: flex;
   flex-direction: column;
   gap: 0.4em;
   align-items: stretch;
-  font-size: max(14px, 0.75em);
   min-height: 0;
 }
 .reading .art { flex: 1 0 6vh; height: 0; }

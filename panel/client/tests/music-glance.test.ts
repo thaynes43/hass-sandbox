@@ -15,11 +15,11 @@ test('the compact music glance uses the validated reading and opens the existing
   assert.doesNotThrow(() => compile(source, { filename: 'MusicGlance.svelte', generate: 'server' }))
   assert.match(source, /const playing = \$derived\(nowPlaying\(entry\)\)/)
   assert.match(group, /\{#if !music \|\| \$arrange\.on\}/)
-  assert.match(group, /<MusicGlance entry=\{music\} others=\{Math\.max\(0, entries\.length - 1\)\} control=\{!!playback\} note=\{playback\?\.note\} \/>/)
+  assert.match(group, /<MusicGlance entry=\{music\} others=\{entries\.length - 1\} note=\{playbackNote\} \/>/)
   assert.match(source, /\{entry\.label\}/)
   assert.match(source, /\{playing\.title \|\| playing\.state\}/)
-  assert.match(source, /\{#if playing\.artist\}<span class="artist ell">\{playing\.artist\}<\/span>\{\/if\}/)
-  assert.match(source, /\{#if playing\.title\}<span class="status">\{playing\.state\}<\/span>\{\/if\}/)
+  assert.match(source, /<span class="artist ell">\{playing\.artist\}<\/span>/)
+  assert.match(source, /<span class="status">\{playing\.title && playing\.state\}<\/span>/)
   assert.match(source, /\{#if playing\.volume\}/)
   assert.ok(source.includes('data-width={parseInt(playing.volume)}'))
   assert.match(source, /Vol\. \{playing\.volume\}/)
@@ -31,7 +31,7 @@ test('the card contains passive text and a static speaker, with no apparent play
   assert.doesNotMatch(source, /DeviceActions|shell\/runtime|\.command\(|callService|entity_picture|media_(?:title|artist)|volume_level/)
   assert.match(source, /class="speaker" aria-hidden="true"/)
   assert.match(source, /class="level" aria-hidden="true"/)
-  assert.match(source, /\{#if others\}<span class="others">\+\{others\}<\/span>\{\/if\}/)
+  assert.ok(source.includes("others ? `+${others}` : ''"))
 })
 
 test('Play or Pause lies beside the Home card, only from the gated binding on Home and never while arranging', () => {
@@ -40,8 +40,11 @@ test('Play or Pause lies beside the Home card, only from the gated binding on Ho
   for (const [filename, text] of [['GroupCard', group], ['MusicPlayback', toggle], ['VolumeSlider', slider]]) {
     assert.deepEqual(compile(text, { filename: filename + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [], filename)
   }
-  assert.match(group, /<\/button>\s*\{#if music && \$route\.kind === 'home' && !\$arrange\.on\}<MusicPlayback entry=\{music\} report=/,
-    'a sibling, so a press cannot open the detail')
+  assert.match(group, /<\/button>\s*\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && music && \$route\.kind === 'home' && !\$arrange\.on\}\s*<MusicPlayback entry=\{music\} report=/,
+    'only the controls build mounts the sibling, so a press cannot open the detail')
+  assert.match(toggle, /report\(action\?\.note\)\s+return \(\) => report\(\)/)
+  assert.match(group, /class:shared=\{playbackNote !== undefined\}/)
+  assert.match(source, /<span class="refusal ell">\{note\}<\/span>/)
   const store = readFileSync(join(client, 'src/shell/control-store.ts'), 'utf8')
   const grants = readFileSync(join(client, 'src/core/device-grants.ts'), 'utf8')
   assert.doesNotMatch(group + toggle + store + grants, /^\s*import [^\n]*shell\/controls/m, 'room controls stay on demand')
@@ -72,6 +75,7 @@ test('scoped styles contain the content and use existing theme roles', () => {
   assert.equal(rules.get('.music')?.overflow, 'hidden')
   assert.equal(rules.get('.music')?.['min-height'], '0')
   assert.equal(rules.get('.words')?.['min-width'], '0')
+  assert.equal(rules.get('.words span:empty')?.display, 'none', 'absent fields occupy no row or gap')
   assert.equal(rules.get('.words')?.['overflow-y'], 'auto')
   const sheet = readFileSync(join(client, 'src/styles/glance.css'), 'utf8')
   assert.ok(sheet.includes('width: attr(data-width %)'))

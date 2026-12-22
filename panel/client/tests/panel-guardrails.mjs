@@ -19,7 +19,6 @@ const CAMERA_DRIVER = 'src/views/camera-video.ts'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
-const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const lazyDetails = new Map([
   ['CalendarAgenda', { file: 'src/views/CalendarAgenda.svelte', condition: "homeGroup==='calendar'" }],
@@ -34,11 +33,10 @@ const lazyDetails = new Map([
   ['AccessDetail', { file: ACCESS, condition: "homeGroup==='garage'||homeGroup==='locks'" }],
   ['CameraDetail', { file: CAMERA, condition: "homeGroup==='cameras'" }],
   ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
-  ['PhotoSettings', { file: 'src/views/PhotoSettings.svelte', condition: "homeGroup==='photos'&&import.meta.env.VITE_PANEL_CONTROLS==='1'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
 const homeTemplates = new Set([
-  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, SLOT, ICON, DETAIL,
+  HOME, PHOTO, CAMERA_VIDEO, GROUP, SLOT, ICON, DETAIL,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
 const CSS = 'src/styles/app.css'
@@ -49,7 +47,6 @@ const VERSION = 'src/core/version.ts'
 const TELEMETRY = 'src/core/telemetry.ts'
 
 const plainElements = new Set('a article button dd div dl dt h1 h2 header main nav p path section span svg'.split(' '))
-const editorElements = new Set([...plainElements, 'input', 'select', 'datalist', 'option', 'label', 'small', 'strong', 'fieldset', 'legend'])
 const entryElements = new Set('!doctype html head meta title body script'.split(' '))
 const uncheckedMarkup = new Set(['HtmlTag', 'SvelteElement', 'SvelteComponent', 'SpreadAttribute', 'AttachTag', 'UseDirective'])
 const motionDirectives = new Set(['AnimateDirective', 'TransitionDirective'])
@@ -303,7 +300,7 @@ function inspectHome(files, components, scripts, report) {
       if (node.type === 'RegularElement') {
         elements += 1
         const name = node.name.toLowerCase()
-        const allowed = file === ENTRY ? entryElements : photoEditors.has(file) ? editorElements : plainElements
+        const allowed = file === ENTRY ? entryElements : plainElements
         const frame = (file === PHOTO || file === CAMERA) &&
           name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&

@@ -13,15 +13,13 @@
     now: number
   }
 
-  interface Point { pointerId: number; pointerType: string; isPrimary: boolean; clientX: number; clientY: number }
-
   // Read-only: the remaining time is the publisher's text, so readings move only
   // when the live view or clock does. A tap, a swipe or an arrow key chooses which
   // countdown is featured on this display, and nothing is sent.
   const { entries, now }: Props = $props()
   let pins: Readonly<Record<string, CountdownPin | null>> = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
-  let touch: { id: number; x: number; y: number } | null = null
+  let touch: globalThis.PointerEvent | null = null
   const faces = $derived(countdownSheets(entries, now).map((sheet) =>
     countdownFace(sheet, Object.hasOwn(pins, sheet.entry.key) ? pins[sheet.entry.key] : null)))
 
@@ -43,14 +41,14 @@
   }
 
   // A mouse keeps its drag for selecting text. A vertical move scrolls and ends here as a cancel.
-  function down(event: Point): void {
-    touch = event.isPrimary && event.pointerType !== 'mouse' ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null
+  function down(event: globalThis.PointerEvent): void {
+    touch = event.isPrimary && event.pointerType !== 'mouse' ? event : null
   }
 
-  function up(face: CountdownFace, event: Point): void {
+  function up(face: CountdownFace, event: globalThis.PointerEvent): void {
     const start = touch
     touch = null
-    if (start?.id === event.pointerId) turn(face, swipeStep(event.clientX - start.x, event.clientY - start.y))
+    if (start?.pointerId === event.pointerId) turn(face, swipeStep(event.clientX - start.clientX, event.clientY - start.clientY))
   }
 </script>
 
@@ -191,7 +189,7 @@
     touch-action: pan-y;
   }
 
-  .feature :global(.art) { height: clamp(110px, 44vh - 173px, 320px); object-fit: cover; object-position: center; pointer-events: none; }
+  .feature :global(.art) { height: clamp(110px, 44vh - 173px, 320px); pointer-events: none; }
 
   .name {
     font: 600 clamp(28px, 3vw, 48px)/1.16 var(--font);
@@ -236,8 +234,6 @@
   }
 
   .row {
-    display: flex;
-    align-items: center;
     gap: 16px;
     min-height: 96px;
     padding: 16px 24px;

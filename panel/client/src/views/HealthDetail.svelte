@@ -14,7 +14,7 @@
   let opened = $state.raw<string | null>(null)
   // Status changes also change row keys. Only the fixed public label follows a
   // checker across lanes. Never retain the opened report across a diff or outage.
-  let selected = $state<string | null>(null)
+  let selected = $state.raw<string | null>(null)
   const current = $derived(entries.find(entry =>
     (entry.kind === 'checker' || entry.kind === 'dependency') && entry.label === selected))
   const report = $derived(current && checkerReport(current))

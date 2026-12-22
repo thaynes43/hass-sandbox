@@ -28,7 +28,7 @@
   const sections = $derived(roomLayout($view, grants))
   const curated = $derived($view.entries.some(e => e.roomOrder))
   let changed = $state.raw<RoomPreference | null>(null)
-  let kept = $state(true)
+  let kept = $state.raw(true)
   let arrangeButton = $state.raw<globalThis.HTMLButtonElement>()
   const preference = $derived(changed ?? loadRoomPreference(storage(), DISPLAY_ID, slotId, sections))
   const visible = $derived(roomSections(sections, preference))

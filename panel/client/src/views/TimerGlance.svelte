@@ -78,8 +78,6 @@
 
   .sub {
     display: block;
-    font-size: 0.76em;
-    font-weight: 400;
   }
 
   /* One dot per countdown, as a row under the date. The wide one is shown now. */
@@ -106,11 +104,10 @@
     opacity: 1;
   }
 
-  /* One to three rows share the card's fixed box equally, so a row never moves the card. */
+  /* Each row grows to fit its name and time. */
   .timers {
     display: grid;
-    flex: 1;
-    grid-auto-rows: minmax(0, 1fr);
+    flex: 1 0 auto;
     gap: 4px;
     min-height: 0;
   }
@@ -120,16 +117,16 @@
     align-items: center;
     gap: 12px;
     min-width: 0;
-    min-height: 0;
-    padding: 0 12px;
+    min-height: 1.4em;
+    padding: 0 5px;
     border-radius: var(--control);
-    overflow: hidden;
   }
 
   .who {
     display: flex;
     flex: 1;
-    flex-direction: column;
+    gap: 6px;
+    align-items: baseline;
     min-width: 0;
   }
 
@@ -150,10 +147,6 @@
     white-space: nowrap;
   }
 
-  [data-rows='2'] .name {
-    font: var(--title);
-  }
-
   [data-rows='2'] .time {
     font: var(--headline);
     letter-spacing: -1.5px;
@@ -169,10 +162,6 @@
 
   [data-rows='1'] .who {
     flex: none;
-  }
-
-  [data-rows='1'] .name {
-    font: var(--title);
   }
 
   [data-rows='1'] .time {

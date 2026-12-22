@@ -1,5 +1,4 @@
 <script lang="ts">
-  import type { DeviceControls } from '../core/device-controls.ts'
   import { accessFlag, accessView } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
@@ -68,8 +67,8 @@
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
-  // Play or Pause beside the music card, as the music component reports it. None behind a room or while arranging.
-  let playback = $state.raw<ReturnType<DeviceControls['playback']>>()
+  // An empty note reserves room for a granted button. Undefined means the button is absent.
+  let playbackNote = $state.raw<string>()
   // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
@@ -206,7 +205,7 @@
   class="card group"
   class:hero={place === 0 && group === 'weather'}
   class:schedule-ready={!!schedule}
-  class:shared={!!playback}
+  class:shared={playbackNote !== undefined}
   data-slot={slotId}
   data-testid="group-{group}"
   data-arr={mode}
@@ -250,7 +249,7 @@
   {#if timers}
     <TimerGlance card={timers} {countdowns} />
   {:else if music}
-    <MusicGlance entry={music} others={Math.max(0, entries.length - 1)} control={!!playback} note={playback?.note} />
+    <MusicGlance entry={music} others={entries.length - 1} note={playbackNote} />
   {:else if checks}
     <span class="checkers" data-testid="health-glance">
       {#each checkKinds as kind (kind)}
@@ -386,11 +385,14 @@
   {/if}
   {/if}
 </button>
-{#if music && $route.kind === 'home' && !$arrange.on}<MusicPlayback entry={music} report={(action) => (playback = action)} />{/if}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && music && $route.kind === 'home' && !$arrange.on}
+  <MusicPlayback entry={music} report={(note) => (playbackNote = note)} />
+{/if}
 
 <style>
   /* The card shares the one cell of its place with Play or Pause. */
   .shared { grid-area: 1 / 1; }
+  .shared :global(.music) { padding-right: 68px; }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

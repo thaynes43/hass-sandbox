@@ -1,4 +1,5 @@
-import { describe, formatClock, noticeMeta, rowArt, type Entry, type NoticeMeta, type Reading } from './view-model.ts'
+import { isModel } from './protocol.ts'
+import { describe, formatClock, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Notice as ReportedNotice, type Reading } from './view-model.ts'
 
 /**
  * The notification center's reading of one sensor: the current list of display
@@ -8,21 +9,13 @@ import { describe, formatClock, noticeMeta, rowArt, type Entry, type NoticeMeta,
  */
 
 /** The most texts one sensor lists, and the longest one text may be. Anything past either is left out. */
-export const MAX_NOTICES = 32
+export const MAX_NOTICES = MAX_ROTATION
 export const MAX_NOTICE_CHARS = 512
 
-export interface Notice extends NoticeMeta {
-  readonly text: string
-  readonly active: boolean
-  readonly art?: string
-}
+export type Notice = Readonly<ReportedNotice>
 
 /** An entry that may carry the list. The parser owns the field: this file only reads it. */
 export type NoticeEntry = Entry & { readonly notices?: readonly Notice[] }
-
-function field(item: unknown, name: string): unknown {
-  return typeof item === 'object' && item !== null ? (item as Record<string, unknown>)[name] : undefined
-}
 
 /**
  * The entry's list in publisher order, or null when it carries none. The caps
@@ -31,19 +24,18 @@ function field(item: unknown, name: string): unknown {
  * wrongly shaped ones left out, and only the first active one counted as active.
  */
 export function noticesOf(entry: Entry): readonly Notice[] | null {
-  const raw: unknown = (entry as NoticeEntry).notices
+  const raw: unknown = entry.notices
   if (!Array.isArray(raw)) return null
   const list: Notice[] = []
   let live = false
   for (const item of raw.slice(0, MAX_NOTICES) as unknown[]) {
-    const value = field(item, 'text')
-    if (typeof value !== 'string') continue
-    const whole = value.trim()
+    if (!isModel(item) || typeof item.text !== 'string') continue
+    const whole = item.text.trim()
     if (whole === '') continue
     const text = whole.length > MAX_NOTICE_CHARS ? Array.from(whole).slice(0, MAX_NOTICE_CHARS).join('').trimEnd() : whole
-    const active: boolean = !live && field(item, 'active') === true
+    const active: boolean = !live && item.active === true
     live ||= active
-    list.push({ text, active, ...noticeMeta(item as Record<string, unknown>), ...rowArt(field(item, 'art')) })
+    list.push({ text, active, ...noticeMeta(item), ...rowArt(item.art) })
   }
   return list
 }
@@ -149,10 +141,14 @@ export interface NoticeSheet {
 export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): NoticeSheet {
   const reading = describe(entry, now)
   const listed = reading.tone === 'na' ? null : noticesOf(entry)
-  const base = { entry, reading, notices: listed ?? [], index: -1, shown: null, activeIndex: -1, live: true, lost: false, paused: false, summary: '', scale: 'md' as const }
-  // The publisher's own count for an empty feed. Its list is not sent when nothing is in it.
-  if (!listed) return { ...base, mode: entry.kind === 'sensor' && entry.state === '0 notifications' ? 'empty' : 'generic' }
-  if (listed.length === 0) return { ...base, mode: 'empty' }
+  if (!listed?.length) {
+    // The publisher omits the list when it reports zero notices.
+    const empty = listed || (entry.kind === 'sensor' && entry.state === '0 notifications')
+    return {
+      entry, reading, mode: empty ? 'empty' : 'generic', notices: [], index: -1, shown: null,
+      activeIndex: -1, live: true, lost: false, paused: false, summary: '', scale: 'md',
+    }
+  }
 
   const activeIndex = listed.findIndex((notice) => notice.active)
   const held = pin ? locate(listed, pin) : -1
@@ -164,7 +160,7 @@ export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): 
     .filter((part, at, parts) => part !== '' && !texts.has(part) && parts.indexOf(part) === at)
     .join(' · ')
   return {
-    ...base,
+    entry, reading, notices: listed,
     mode: 'list',
     index,
     shown,
@@ -185,7 +181,7 @@ export function stepPin(sheet: NoticeSheet, delta: number): Pin | null {
 
 /** Keep the text shown while the display moves on. This is the reader's place only: the publisher is not paused. */
 export function holdPin(sheet: NoticeSheet): Pin | null {
-  return sheet.mode === 'list' && sheet.notices.length > 1 ? pinAt(sheet.notices, sheet.index) : null
+  return stepPin(sheet, 0)
 }
 
 /** The reader's place on the Home card: the sensor it is in and the text chosen there. */
@@ -266,7 +262,9 @@ export interface KeyPress {
 /** The step a key asks for: the plain left and right arrows only, and never while a field is being edited. */
 export function keyStep(event: KeyPress): -1 | 0 | 1 {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return 0
-  const tag = field(event.target, 'tagName')
-  if ((typeof tag === 'string' && /^(?:input|textarea|select)$/i.test(tag)) || field(event.target, 'isContentEditable') === true) return 0
+  if (isModel(event.target)) {
+    const { tagName, isContentEditable } = event.target
+    if ((typeof tagName === 'string' && /^(?:input|textarea|select)$/i.test(tagName)) || isContentEditable === true) return 0
+  }
   return event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
 }

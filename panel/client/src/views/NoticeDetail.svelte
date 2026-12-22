@@ -7,33 +7,32 @@
 
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
-  interface Point {
-    pointerId: number
-    pointerType: string
-    isPrimary: boolean
-    clientX: number
-    clientY: number
-  }
-
   // The reader's place per sensor. A sensor with no place follows the display.
   let pins: Readonly<Record<string, Pin | null>> = $state.raw({})
   // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
-  let current: string | null = $state.raw(null)
+  let current: string | null = null
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
-  let touch: { id: number; x: number; y: number } | null = null
+  let touch: globalThis.PointerEvent | null = null
 
   const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
 
   // Null is a dismissed selection awaiting acknowledgement. Forget the
   // selected text as soon as it leaves the feed, even if it returns later.
   $effect(() => {
-    const missing = Object.keys(pins).filter((key) => pins[key] !== null &&
-      !sheets.some((sheet) => sheet.entry.key === key && !sheet.live))
-    if (missing.length) pins = { ...pins, ...Object.fromEntries(missing.map((key) => [key, null])) }
+    let next: Record<string, Pin | null> | undefined
+    for (const key of Object.keys(pins)) {
+      if (pins[key] && !sheets.some((sheet) => sheet.entry.key === key && !sheet.live)) {
+        next ??= { ...pins }
+        next[key] = null
+      }
+    }
+    if (next) pins = next
   })
 
   function place(key: string, pin: Pin | null): void {
-    pins = Object.fromEntries([...Object.entries(pins).filter(([held]) => held !== key), ...(pin ? [[key, pin] as const] : [])])
+    const next = { ...pins, [key]: pin }
+    if (!pin) delete next[key]
+    pins = next
     current = key
   }
 
@@ -56,16 +55,16 @@
 
   // A mouse keeps its drag for selecting text. The stage pans up and down natively, so a
   // vertical move scrolls the text and ends here as a cancel.
-  function down(key: string, event: Point): void {
+  function down(key: string, event: globalThis.PointerEvent): void {
     current = key
-    touch = event.isPrimary && event.pointerType !== 'mouse' ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null
+    touch = event.isPrimary && event.pointerType !== 'mouse' ? event : null
   }
 
-  function up(sheet: NoticeSheet, event: Point): void {
+  function up(sheet: NoticeSheet, event: globalThis.PointerEvent): void {
     const start = touch
     touch = null
-    if (!start || start.id !== event.pointerId) return
-    const delta = swipeStep(event.clientX - start.x, event.clientY - start.y)
+    if (!start || start.pointerId !== event.pointerId) return
+    const delta = swipeStep(event.clientX - start.clientX, event.clientY - start.clientY)
     if (delta) turn(sheet, delta)
   }
 </script>
@@ -231,10 +230,14 @@
     max-width: 920px;
   }
 
-  .notice {
+  .notice,
+  .stage {
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .notice {
     overflow-wrap: anywhere;
   }
 
@@ -251,10 +254,7 @@
 
   /* The text sits on a raised stage. Its edge is the second sign, after the words, of what is on display. */
   .stage {
-    display: flex;
     flex: 1;
-    flex-direction: column;
-    gap: 12px;
     min-height: 0;
     padding: 16px 24px 20px;
     background: var(--high);
@@ -280,11 +280,9 @@
   }
 
   .caption {
-    flex: 1;
     display: grid;
     flex: 1;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     min-height: 0;
   }
 
@@ -294,7 +292,6 @@
   }
 
   .caption :global(img.art) {
-    width: 100%;
     height: 100%;
     align-self: center;
     object-fit: contain;
@@ -346,18 +343,13 @@
     border-radius: var(--pill);
   }
 
-  .pip.now {
-    border-color: var(--primary);
-    background: var(--primary);
-  }
-
   .pip.here {
     width: 36px;
     border-color: var(--ink);
     background: var(--ink);
   }
 
-  .pip.here.now {
+  .pip.now {
     border-color: var(--primary);
     background: var(--primary);
   }

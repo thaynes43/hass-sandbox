@@ -14,7 +14,7 @@
   const live = session.state
   const current = $derived($live.viewId === 'home' && $live.epoch === epoch && !bannerText($live))
   let video: globalThis.HTMLVideoElement
-  let phase = $state<CameraPhase>('idle')
+  let phase = $state.raw<CameraPhase>('idle')
   const active = $derived(phase === 'starting' || phase === 'playing' || phase === 'stalled')
   let cancel: (() => void) | undefined
   let switching = false
