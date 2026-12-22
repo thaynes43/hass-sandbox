@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte'
+  import CalendarEvent from './CalendarEvent.svelte'
   import { isEmptySource, weekAgenda, type AgendaItem } from '../core/agenda.ts'
   import { weekWeather } from '../core/agenda-weather.ts'
   import { attributeRows, describe, type Entry } from '../core/view-model.ts'
@@ -11,13 +13,42 @@
   const forecast = $derived(weekWeather(weather ?? [], now))
   const rest = $derived([...plan.empty, ...plan.others])
 
+  // The day chosen, or null for the whole week. A day that leaves the week at midnight returns to the week.
+  let picked: string | null = $state.raw(null)
+  const at = $derived(plan.days.findIndex((day) => day.iso === picked))
+  const shown = $derived(at < 0 ? plan.days : [plan.days[at]])
+
+  // The event on view, with the row that opened it and how far the list was scrolled.
+  let opened: { key: string; row: string; top: number } | null = $state.raw(null)
+  let list: { scrollTop: number } | null | undefined = $state.raw()
+
+  function pick(day: string | null): void {
+    picked = day
+    if (list) list.scrollTop = 0
+  }
+
+  function open(item: AgendaItem): void {
+    opened = { key: item.entry.key, row: hook(item), top: list?.scrollTop ?? 0 }
+  }
+
+  /** Back to the same day, the same place in the list and the same row, when it is still listed. */
+  function back(): void {
+    const from = opened
+    opened = null
+    void tick().then(() => {
+      if (list && from) list.scrollTop = from.top
+      const row = document.querySelector<globalThis.HTMLElement>(`[data-testid="${from?.row}"]`)
+      ;(row ?? document.getElementById('detail-back'))?.focus({ preventScroll: true })
+    })
+  }
+
   function hook(item: AgendaItem): string {
     return `${item.first ? 'detail' : 'agenda-repeat'}-${item.entry.key}`
   }
 </script>
 
 {#snippet event(item: AgendaItem)}
-  <div class="agenda-event" data-testid={hook(item)} data-tone={item.tone} data-state={item.state || undefined}>
+  <button type="button" class="agenda-event" data-testid={hook(item)} data-tone={item.tone} data-state={item.state || undefined} onclick={() => open(item)}>
     <span class="agenda-when">
       {item.when}
       {#if item.state === 'now'}
@@ -27,12 +58,15 @@
       {/if}
     </span>
     <span class="agenda-title">{item.title}</span>
-    {#if item.source || item.span}
-      <span class="agenda-sub muted">{[item.source, item.span].filter(Boolean).join(' · ')}</span>
+    {#if item.source || item.span || item.recurring}
+      <span class="agenda-sub muted">{[item.source, item.span, item.recurring && 'Repeats'].filter(Boolean).join(' · ')}</span>
     {/if}
-  </div>
+  </button>
 {/snippet}
 
+{#if opened}
+  <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
+{:else}
 <div class="agenda" data-testid="agenda" data-events={plan.events}>
   <p class="agenda-status" data-testid="agenda-status">
     <span class="agenda-range">{plan.range}</span>
@@ -41,8 +75,18 @@
       <span class="agenda-caution" data-testid="agenda-caution">{plan.caution}</span>
     {/if}
   </p>
-  <div class="agenda-days">
-    {#each plan.days as day (day.day)}
+  <div class="agenda-nav" role="group" aria-label="Choose a day">
+    <button type="button" class="chip" data-testid="agenda-prev" disabled={at < 1} onclick={() => pick(plan.days[at - 1].iso)}>Previous</button>
+    <button type="button" class="chip" class:tint={at < 0} aria-pressed={at < 0} data-testid="agenda-week" onclick={() => pick(null)}>Week</button>
+    {#each plan.days as day, index (day.iso)}
+      <button type="button" class="chip" class:tint={at === index} aria-pressed={at === index} aria-label="{day.name}, {day.date}" data-testid="agenda-pick-{day.iso}" onclick={() => pick(day.iso)}>
+        {day.today ? 'Today' : day.date.replace(/, .* /, ' ')}
+      </button>
+    {/each}
+    <button type="button" class="chip" data-testid="agenda-next" disabled={at === plan.days.length - 1} onclick={() => pick(plan.days[at + 1].iso)}>Next</button>
+  </div>
+  <div class="agenda-days" class:one={at >= 0} bind:this={list}>
+    {#each shown as day (day.day)}
       <section class="card agenda-day" class:today={day.today} data-testid="agenda-day-{day.iso}" data-count={day.items.length}>
         <header class="agenda-dayhead">
           <h2>{day.name}</h2>
@@ -58,7 +102,7 @@
         {/each}
       </section>
     {/each}
-    {#if plan.later.length > 0}
+    {#if at < 0 && plan.later.length > 0}
       <section class="card agenda-day" data-testid="agenda-later" data-count={plan.later.length}>
         <header class="agenda-dayhead">
           <h2>Later</h2>
@@ -100,8 +144,22 @@
     {/if}
   </div>
 </div>
+{/if}
 
 <style>
+  .agenda-nav {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .agenda-nav > :disabled { opacity: 0.4; }
+
+  .agenda-days.one { grid-template-columns: minmax(0, 1fr); }
+
+  button.agenda-event { width: 100%; }
+
   /* A reported forecast takes its own line under the day and its date. A heading without one is laid out as before. */
   .agenda-dayhead:has(.agenda-weather) {
     flex-wrap: wrap;

@@ -18,7 +18,8 @@ Rules:
   previous events, so the item falls back to its entity state; nothing old is shown.
 * Event text is untrusted: a summary with markup, a URL, an entity ID or control
   characters is dropped and the entry keeps the configured label. Only ``summary``,
-  ``start`` and ``end`` are read; every other field is ignored.
+  ``start`` and ``end`` are read, plus whether ``rrule`` or ``recurrence_id`` is set:
+  that becomes ``recurring: true`` and their values go nowhere. Every other field is ignored.
 * Logs carry a fixed reason only: no entity ID, URL, credential or payload.
 """
 
@@ -221,6 +222,7 @@ class CalendarEvent:
     end: datetime  # aware and exclusive, as HA reports it
     start_text: str
     end_text: str
+    recurring: bool = False
 
 
 def window(now: datetime) -> tuple[date, datetime, datetime]:
@@ -253,6 +255,11 @@ def _point(value: object) -> tuple[datetime, str, bool]:
     raise CalendarFetchError("event_time")
 
 
+def _recurring(item: Mapping[str, object]) -> bool:
+    """Whether HA names a rule or a series for the event. A value of another type is not a mark."""
+    return any(isinstance(raw := item.get(name), str) and raw.strip() for name in ("rrule", "recurrence_id"))
+
+
 def parse_events(body: bytes, start: datetime, end: datetime, max_events: int = 500) -> tuple[CalendarEvent, ...]:
     """The events of one reply that overlap ``[start, end)``, ordered. Any malformed event fails it."""
 
@@ -277,8 +284,8 @@ def parse_events(body: bytes, start: datetime, end: datetime, max_events: int = 
             raise CalendarFetchError("event_time")
         if not (s < end and (e > start or (e == s and s >= start))):
             continue  # outside the seven local dates
-        events.append(CalendarEvent(calendar_title(item.get("summary")), s, e, s_text, e_text))
-    events.sort(key=lambda ev: (ev.start, ev.end, ev.message or ""))
+        events.append(CalendarEvent(calendar_title(item.get("summary")), s, e, s_text, e_text, _recurring(item)))
+    events.sort(key=lambda ev: (ev.start, ev.end, ev.message or "", ev.recurring))
     return tuple(events)
 
 
@@ -319,9 +326,11 @@ def project_source(
         identity = (ev.start_text, ev.end_text, ev.message or "")
         dup = seen.get(identity, 0)
         seen[identity] = dup + 1
-        attrs: dict[str, str] = {"start_time": ev.start_text, "end_time": ev.end_text}
+        attrs: dict[str, str | bool] = {"start_time": ev.start_text, "end_time": ev.end_text}
         if ev.message is not None:
             attrs["message"] = ev.message
+        if ev.recurring:
+            attrs["recurring"] = True
         key = _key("\0".join((feature_key, *identity, str(dup))), used, taken)
         state = "on" if ev.start <= now < ev.end else "off"
         out[key] = {"label": label, "group": "calendar", "kind": "calendar", "state": state, "attributes": attrs}

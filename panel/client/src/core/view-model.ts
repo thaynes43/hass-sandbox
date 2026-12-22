@@ -245,6 +245,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
       clean[name] = value
     }
   }
+  if (group === 'calendar' && kind === 'calendar' && attributes.recurring === true) clean.recurring = true
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.

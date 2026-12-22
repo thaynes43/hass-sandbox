@@ -364,7 +364,8 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   with only `start_time`, `end_time` (timed: local ISO with offset; all-day: the
   date) and `message`. A summary with markup, a URL, an entity ID or control
   characters, or over 120 characters, is dropped and the configured label stays.
-  Other event fields are never read. An empty source keeps its own key, `off`, with
+  An event with an `rrule` or a `recurrence_id` also gets `recurring: true`; the
+  values themselves are never sent. Other event fields are never read. An empty source keeps its own key, `off`, with
   no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
 - **Failure.** A failed or malformed read, a reconnect, a rollover, an
   `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes

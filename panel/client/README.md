@@ -63,9 +63,18 @@ left out, not guessed.
   calendar group has at least one `calendar` reading that is `on` or `off`. It
   shows today and the next six days, then `Later`, then `Calendars` for every
   reading that is not an event. Each reading keeps one `detail-<key>` hook. An
-  event covering several days repeats on each as `agenda-repeat-<key>`. Any
+  event covering several days repeats on each as `agenda-repeat-<key>`.
+  Previous, Next, `Week` and a button for each date choose one day or all
+  seven. The feed holds seven days, so there is no earlier or later week. Any
   other group, a single selected entry and a feed with no such reading keep
   the generic sheets.
+
+- **Event.** Tapping an event in the agenda opens `CalendarEvent.svelte` in its
+  place: calendar, start, end, length and `Repeats` for one of a series. An
+  all-day end shows the last day it covers. `Back to calendar` and Escape return
+  to the same day, scroll place and row. An event that leaves the feed says so.
+  Location, notes and guests are not sent to the panel, and nothing here edits
+  a calendar.
 
 The panel lists only the events the gateway sent. It cannot tell whether a
 calendar sent all of them, so it never says a day or the week is complete. An
