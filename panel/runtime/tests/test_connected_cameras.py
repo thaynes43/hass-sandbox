@@ -512,7 +512,7 @@ def test_authorize_camera_grants_one_demanded_home_camera_and_tracks_revocation(
     grants: list[CameraGrant] = []
     mount = camera_http.mount_camera_http
 
-    def mount_with_peer(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool) -> None:
+    def mount_with_peer(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool, wall_enabled: bool) -> None:
         """A stand-in for the sibling's stream route: it authorizes and reads nothing."""
 
         async def peer(request: Request) -> Response:
@@ -523,7 +523,7 @@ def test_authorize_camera_grants_one_demanded_home_camera_and_tracks_revocation(
             return Response(status_code=204)
 
         app.router.routes.append(Route("/peer/{key}", peer))
-        mount(app, gateway, views, video_enabled=video_enabled)
+        mount(app, gateway, views, video_enabled=video_enabled, wall_enabled=wall_enabled)
 
     monkeypatch.setattr(camera_http, "mount_camera_http", mount_with_peer)
     monkeypatch.setenv("PANEL_CAMERA_STILLS", "1")
@@ -597,7 +597,7 @@ def test_a_closing_socket_drops_its_demand_before_the_session_cleans_up(
     left: list[tuple[bool, bool, int]] = []
     mount = camera_http.mount_camera_http
 
-    def mount_and_watch(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool) -> None:
+    def mount_and_watch(app: FastAPI, gateway: Gateway, views: CameraViews, *, video_enabled: bool, wall_enabled: bool) -> None:
         leave = views.leave
 
         def watched_leave(session: Any) -> None:
@@ -606,7 +606,7 @@ def test_a_closing_socket_drops_its_demand_before_the_session_cleans_up(
             left.append((session in gateway._sessions, session._closed, before - views.displays))
 
         monkeypatch.setattr(views, "leave", watched_leave)
-        mount(app, gateway, views, video_enabled=video_enabled)
+        mount(app, gateway, views, video_enabled=video_enabled, wall_enabled=wall_enabled)
 
     monkeypatch.setattr(camera_http, "mount_camera_http", mount_and_watch)
     monkeypatch.setenv("PANEL_CAMERA_STILLS", "1")

@@ -205,8 +205,13 @@ test('the card and the detail sheet show the reading with no new control', () =>
   assertFactCard(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>/)
   assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
   assert.match(factCard, /\{shown\.value\}<\/p>[\s\S]*?\{:else if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
-  // The sheet owns both exits. Neither may trigger a device command.
-  const buttons = sheet.replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
+  // The camera-only exit replaces the standard sheet header. All exits
+  // dismiss the detail without triggering a device command.
+  const cameraExit = /\{#if cctv\}\s*(<button\b[^]*?<\/button>)\s*\{:else\}/
+  const exit = sheet.match(cameraExit)?.[1] ?? ''
+  assert.match(exit, /class="exit-cctv" id="detail-back" aria-label="Back to Home"/)
+  assert.match(exit, /onclick=\{\(\) => detail\.set\(null\)\}/)
+  const buttons = sheet.replace(cameraExit, '').replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
   assert.equal(buttons.length, 2)
   assert.match(buttons[0], /id="detail-back"/)
   assert.match(buttons[1], /aria-label="Close"/)

@@ -84,14 +84,14 @@ unavailable calendar is counted in a notice. All test events are made up.
   categories. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
-- Cameras shows labels and status on Home. Opening the detail can request
-  still previews for the available bound cameras on an enabled LAN runtime.
-  Selecting a camera narrows preview refresh to that camera. **Play live**
-  starts a single muted stream when the runtime and browser can play it.
-  Stills-only installations hide the play button. A failed stream shows
-  **Video unavailable** and keeps the still. Closing or hiding the detail
-  stops media. The detail closes after two minutes without
-  pointer or focus activity. See the [runtime settings](../runtime/README.md#home-cameras).
+- Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
+  With wall playback enabled, all nine feeds play as a single muted video.
+  Tap a tile for that camera’s full frame. Back or Escape restores the wall,
+  and the Home icon closes it. If the stream cannot start, **Snapshots**
+  identifies the fallback grid. On installations with only selected video
+  enabled, tap **Play live** in an enlarged view. Hiding the view stops media.
+  The wall closes after two minutes without pointer or focus activity.
+  See [runtime settings](../runtime/README.md#home-cameras).
 - Notifications follows the active message. Swipe horizontally, use Previous
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live. On Home and in the

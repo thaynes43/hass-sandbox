@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { cameraLabels } from '../core/camera-labels.ts'
   import { cameraFeedKeys, watchCameras, type CameraSelection } from '../core/camera-view.ts'
+  import type { Entry } from '../core/view-model.ts'
+  import Icon from '../shell/Icon.svelte'
+  import { detail, themeOpen } from '../shell/runtime.ts'
   import CameraVideo from './CameraVideo.svelte'
-  import { describe, type Entry } from '../core/view-model.ts'
-  import { detail } from '../shell/runtime.ts'
+  import type { CameraPhase } from './camera-video.ts'
 
   let { entries, epoch, demand }: { entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
+  const labels = $derived(cameraLabels(entries))
   let visible = $state(!document.hidden)
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
@@ -13,13 +17,35 @@
   const selected = $derived(selection?.key ?? '')
   const feedKeys = $derived(cameraFeedKeys(keys, selection))
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
-  let videoEnabled = $state(false)
+  let grant = $state.raw<{ epoch: number; keys: string; wall: boolean }>()
+  const videoEnabled = $derived(!!grant && grant.epoch === epoch && grant.keys === feedKeys)
+  const wallEnabled = $derived(videoEnabled && !!grant?.wall)
+  const wallKeys = $derived(wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
+  let phase = $state<CameraPhase>('idle')
   let feed: ReturnType<typeof watchCameras>
   let idle: ReturnType<typeof setTimeout>
 
-  function touch() {
+  function onphase(next: CameraPhase) {
+    phase = next
+    // visibilitychange can stop the player before the watcher is disposed.
+    if (!document.hidden && videoEnabled) feed.setPlaying(next === 'playing')
+  }
+
+  function touch(event?: globalThis.Event) {
     clearTimeout(idle)
     idle = setTimeout(() => detail.set(null), 120_000)
+    if (event?.isTrusted && !document.hidden && videoEnabled && phase === 'playing') feed.activity()
+  }
+
+  function onkeydown(event: globalThis.KeyboardEvent) {
+    if ($themeOpen || event.defaultPrevented || event.repeat) return
+    if (event.key === 'Escape' && selected) {
+      // App handles the next Escape. Keep focus on this camera when the grid returns.
+      event.preventDefault()
+      document.querySelector<globalThis.HTMLButtonElement>('.camera-wall .back')?.focus({ preventScroll: true })
+      selection = null
+      touch()
+    }
   }
 
   $effect(() => {
@@ -29,66 +55,85 @@
 
   $effect(() => {
     if (!epoch || !feedKeys) return
+    const requested = { epoch, keys: feedKeys }
     feed = watchCameras(
-      epoch, feedKeys.split(','), () => selected, next => frames = next, enabled => videoEnabled = enabled,
+      epoch, feedKeys.split(','), () => selected, next => frames = next, (video, wall) => {
+        grant = video ? { ...requested, wall } : undefined
+      },
     )
     return () => {
       feed.stop()
       frames = undefined
+      phase = 'idle'
       selection = null
     }
   })
 </script>
 
-<svelte:document onvisibilitychange={() => visible = !document.hidden} />
+<svelte:document {onkeydown} onvisibilitychange={() => visible = !document.hidden} />
 
-<section class="sheets" data-selected={selected} data-testid="cameras" aria-label="Cameras" onpointerdown={touch} onfocusin={touch}>
+<section class="camera-wall" data-selected={selected} data-testid="cameras" aria-label="Cameras" onpointerdown={touch} onfocusin={touch}>
   {#each entries.filter(e => !selected || e.key === selected) as entry (entry.key)}
     {@const url = frames?.get(entry.key)}
     {@const available = keys.split(',').includes(entry.key)}
-    <article class="card stack">
-      <div class="preview grow muted">
-        {#if available && url}
-          <img src={url} alt="" onerror={() => feed.failed(entry.key)} />
+    {@const label = labels.get(entry.key)}
+    <article class="preview">
+      {#if available && url}
+        <img src={url} alt="" onerror={() => feed.failed(entry.key, url)} />
+      {:else}
+        <span class="notice">{url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}</span>
+      {/if}
+      <button type="button" class:back={!!selected} data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
+        aria-label={selected ? 'Back to all cameras' : 'Enlarge ' + label}
+        disabled={!selected && (!available || frames === null)}
+        onclick={() => selection = selection ? null : { key: entry.key, gridKeys: keys }}>
+        {#if selected}
+          <Icon name="back" />Back
         {:else}
-          {url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}
+          <span class="name">{label}</span>
         {/if}
-        {#if videoEnabled}
-          {#if selected && frames && epoch}
-            <CameraVideo cameraKey={entry.key} {epoch} />
-          {/if}
-        {/if}
-      </div>
-      <button class="row" type="button" data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
-        disabled={!available} onclick={() => selection = selection ? null : { key: entry.key, gridKeys: keys }}>
-        <span class="grow">{entry.label}</span>
-        {describe(entry, 0).value}
-        {selected ? ' · All cameras' : ''}
       </button>
+      {#if selected}<span class="name">{label}</span>{/if}
     </article>
   {/each}
+  {#if videoEnabled && frames && epoch && (selected || wallKeys)}
+    <CameraVideo cameraKey={selected} {wallKeys} {wallEnabled} {epoch} {onphase} />
+  {/if}
+  {#if !selected && frames && phase !== 'playing'}
+    <span class="wall-status" role="status">{wallKeys && phase !== 'failed' ? 'Starting live…' : 'Snapshots'}</span>
+  {/if}
 </section>
 
 <style>
-  section {
-    grid-template-rows: repeat(3, minmax(0, 1fr));
-    align-items: stretch;
-  }
-  section:not([data-selected=""]) { grid-template: 1fr / 1fr; }
-  article.card {
+  .camera-wall {
+    --camera-control: 400 clamp(14px, 1.5vh, 16px)/1.25 var(--font);
     position: relative;
-    gap: 0;
-    padding: 0;
-    overflow: hidden;
-    border: 1px solid var(--line);
-    font: 400 clamp(14px, 1.85vh, 20px)/1.2 var(--font);
-  }
-  .preview {
-    position: relative;
+    isolation: isolate;
+    flex: 1;
     min-height: 0;
     display: grid;
+    grid-template: repeat(3, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+    background: #000;
+    color: #fff;
+    font: 400 clamp(12px, 1.4vh, 15px)/1.25 var(--font);
+  }
+  .camera-wall:not([data-selected=""]) { grid-template: 1fr / 1fr; }
+  .preview {
+    position: relative;
+    overflow: hidden;
+    display: grid;
     place-items: center;
-    background: var(--high);
+  }
+  .notice { color: #aaa; text-align: center; }
+  .wall-status {
+    position: absolute;
+    z-index: 3;
+    top: 8px;
+    left: 8px;
+    padding: 4px 8px;
+    background: #000a;
+    border-radius: 2px;
+    pointer-events: none;
   }
   img {
     position: absolute;
@@ -97,40 +142,50 @@
     height: 100%;
     object-fit: contain;
   }
-
-  button {
-    flex-wrap: wrap;
-    gap: 0 var(--gap);
-    padding: 0.35em 0.7em;
-    min-height: 48px;
-    overflow-wrap: anywhere;
-    font-weight: 600;
-    color: var(--primary);
+  @media (min-aspect-ratio: 3/2) and (max-aspect-ratio: 2/1) {
+    [data-selected=""] img { object-fit: cover; }
   }
-  button .grow { color: var(--ink); flex: 1 1 auto; }
-  [data-selected=""] button { min-height: 0; }
-  /* The grid button's hit area reaches the edges of its card. A press
-     transform would make the button itself the containing block. */
-  button:active:enabled { transform: none; }
-  article:active { border-color: var(--primary); }
-  [data-selected=""] button::after {
-    content: '';
+
+  /* Keep the hit targets and seams aligned with exact thirds of the picture. */
+  .preview > button {
     position: absolute;
     inset: 0;
+    z-index: 2;
+    min-height: 0;
+    min-width: 0;
+    color: #fff;
   }
-  @media (max-width: 540px) {
-    :global(.detail):has(> section) :global(#detail-back) {
-      width: 54px;
-      font-size: 0;
-      padding: 0;
-      gap: 0;
-    }
+  .preview:not(:nth-of-type(3n)) > button:not(.back) { border-right: 1px solid #000; }
+  .preview:nth-of-type(-n+6) > button:not(.back) { border-bottom: 1px solid #000; }
+  button:active:enabled { transform: none; outline: 2px solid #fffb; outline-offset: -2px; }
+  .name {
+    position: absolute;
+    z-index: 2;
+    left: 0.55em;
+    bottom: 0.5em;
+    padding: 0.17em 0.4em;
+    max-width: calc(100% - 1.1em);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    background: #000a;
+    border-radius: 2px;
+    pointer-events: none;
   }
-  @media (max-width: 800px) {
-    section[data-selected=""] {
-      grid-template: none / repeat(auto-fit, minmax(min(210px, 100%), 1fr));
-      grid-auto-rows: 175px;
-      overflow: auto;
-    }
+  .preview > .name {
+    font: var(--camera-control);
+    max-width: calc(100% - 9em);
   }
+  .preview > button.back {
+    inset: 8px auto auto 8px;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    padding: 0 14px 0 6px;
+    min-height: 48px;
+    background: #000a;
+    border-radius: 4px;
+    font: var(--camera-control);
+  }
+  .back :global(svg) { width: 23px; height: 23px; }
 </style>

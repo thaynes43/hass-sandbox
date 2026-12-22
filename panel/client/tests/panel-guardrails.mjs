@@ -297,7 +297,12 @@ function inspectHome(files, components, scripts, report) {
         }
       }
       if (node.type === 'Attribute' && /^(?:style|popover|popovertarget|aria-modal|http-equiv|srcset|poster)$/i.test(node.name)) {
-        complain(file, `unsupported ${node.name} attribute`)
+        const owner = parents.at(-1)
+        const cameraDialog = file === DETAIL && owner?.type === 'RegularElement' &&
+          classes(owner).includes('detail') && attr(owner, 'role')[0]?.data === 'dialog' &&
+          compact(component.source.slice(node.start, node.end)) === "aria-modal={cctv?'true':undefined}" &&
+          compact(variable(component.scripts[0], 'cctv')?.getText() ?? '') === "$derived(homeGroup==='cameras'&&cameras.length>0)"
+        if (!cameraDialog) complain(file, `unsupported ${node.name} attribute`)
       }
       if (node.type === 'StyleDirective' || node.type === 'SvelteHead') {
         complain(file, `unsupported ${node.type}`)
@@ -309,13 +314,14 @@ function inspectHome(files, components, scripts, report) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
           if (imported === CAMERA_VIDEO) {
-            const preview = parents.findLast((parent) => parent.type === 'RegularElement')
+            const wall = parents.findLast((parent) => parent.type === 'RegularElement')
             const branch = parents.findLast((parent) => parent.type === 'IfBlock')
-            if (file === CAMERA && preview && classes(preview).includes('preview') && branch?.consequent.nodes.includes(node) &&
-                compact(component.source.slice(branch.test.start, branch.test.end)) === 'selected&&frames&&epoch' &&
-                compact(component.source.slice(node.start, node.end)) === '<CameraVideocameraKey={entry.key}{epoch}/>' &&
+            if (file === CAMERA && wall && classes(wall).includes('camera-wall') && wall.fragment.nodes.includes(branch) &&
+                branch?.consequent.nodes.includes(node) &&
+                compact(component.source.slice(branch.test.start, branch.test.end)) === 'videoEnabled&&frames&&epoch&&(selected||wallKeys)' &&
+                compact(component.source.slice(node.start, node.end)) === '<CameraVideocameraKey={selected}{wallKeys}{wallEnabled}{epoch}{onphase}/>' &&
                 videoSlots === 0) videoSlots += 1
-            else complain(file, 'CameraVideo must mount once in the selected camera preview with a live epoch')
+            else complain(file, 'CameraVideo must mount once on the camera wall with active demand and a live epoch')
           }
         } else if (lazyDetail && compact(component.source).includes(
           `if(${lazyDetail.condition}){voidimport('./${node.name}.svelte').then(module=>${node.name}=module.default,`)) {
@@ -352,7 +358,7 @@ function inspectHome(files, components, scripts, report) {
   for (const template of homeTemplates) {
     if (!visited.has(template)) complain(template, 'missing reachable template coverage')
   }
-  if (videoSlots !== 1) complain(CAMERA, 'missing selected camera video coverage')
+  if (videoSlots !== 1) complain(CAMERA, 'missing camera wall video coverage')
   inspectCameraVideoSource(scripts.get(CAMERA_DRIVER), components.get(CAMERA_VIDEO), complain)
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
   if (!mains?.statements.some((statement) => ts.isImportDeclaration(statement) &&

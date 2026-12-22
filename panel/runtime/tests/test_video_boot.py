@@ -99,3 +99,37 @@ def test_video_opt_in_mounts_without_reading_the_upstream_credential(
     assert denied.headers["cache-control"] == "no-store"
     assert denied.content == b""
     assert client.get("/media/cameras/cam_test").status_code == 403
+
+
+def test_wall_requires_video_and_nine_bindings(camera_lan: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANEL_CAMERA_WALL", "1")
+    monkeypatch.setenv("PANEL_CAMERA_STILLS", "1")
+    with pytest.raises(ConfigError, match="PANEL_CAMERA_WALL requires PANEL_CAMERA_VIDEO"):
+        create_app()
+    monkeypatch.setenv("PANEL_CAMERA_VIDEO", "1")
+    with pytest.raises(ConfigError, match="requires nine Home cameras"):
+        create_app()
+
+
+def test_wall_requires_active_session(
+    camera_lan: None, config: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for flag in ("PANEL_CAMERA_VIDEO", "PANEL_CAMERA_STILLS"):
+        monkeypatch.setenv(flag, "1")
+    path = config.parent / "bindings.json"
+    bindings = json.loads(path.read_text())
+    for i in range(8):
+        bindings["views"]["home"].append({
+            "id": f"cam_test_{i}", "entity": f"camera.synthetic_test_{i}", "label": f"Camera {i}",
+            "group": "cameras", "attributes": [],
+        })
+    path.write_text(json.dumps(bindings))
+    route = "/media/cameras/wall/mosaic"
+    assert TestClient(create_app(), base_url=ORIGIN).get(route).status_code == 404
+    monkeypatch.setenv("PANEL_CAMERA_WALL", "1")
+    monkeypatch.delenv("PANEL_HA_TOKEN")
+    denied = TestClient(create_app(), base_url=ORIGIN).get(route, headers={
+        "X-Forwarded-For": DISPLAY_ADDRESS, "X-Panel-Epoch": "1", "Sec-Fetch-Site": "same-origin",
+        "X-Panel-Keys": ",".join(["cam_test", *(f"cam_test_{i}" for i in range(8))]),
+    })
+    assert denied.status_code == 403 and not denied.content

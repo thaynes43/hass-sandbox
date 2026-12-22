@@ -6,7 +6,7 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import { hasCalendarReadings } from '../core/agenda.ts'
   import Icon from '../shell/Icon.svelte'
-  import { cameraDemand, cameraEntries } from '../core/camera-view.ts'
+  import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
   import { healthReadings, type Entry } from '../core/view-model.ts'
@@ -27,7 +27,7 @@
   const opener = document.activeElement as globalThis.HTMLElement
   onMount(() => {
     if (homeGroup === 'cameras') {
-      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => {})
+      void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => cameraFailed = true)
     }
     if (homeGroup === 'lunch' || homeGroup === 'schedule') {
       void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
@@ -63,9 +63,11 @@
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
+  const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
   // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  let cameraFailed = $state(false)
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
@@ -73,18 +75,24 @@
   const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
 </script>
 
-<div class="detail" role="dialog" aria-label={$detail?.title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
-  <div class="line">
-    <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
-      <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
+<div class="detail" class:cctv role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={$detail?.title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+  {#if cctv}
+    <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
+      <Icon name="home" />
     </button>
-    {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{$detail?.title}</h1>{/if}
-    {#if alternate && $view.byGroup[alternate.group]?.length}
-      <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
-    {/if}
-    {#if !$detail?.key && homeGroup !== 'cameras' && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
-    <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
-  </div>
+  {:else}
+    <div class="line">
+      <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
+        <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
+      </button>
+      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{$detail?.title}</h1>{/if}
+      {#if alternate && $view.byGroup[alternate.group]?.length}
+        <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
+      {/if}
+      {#if !$detail?.key && homeGroup !== 'movies' && homeGroup !== 'notifications' && homeGroup !== 'countdown'}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
+    </div>
+  {/if}
   {#if entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
   {:else if device && instrument}
@@ -97,8 +105,12 @@
     <MovieDetail {entries} now={$now} />
   {:else if homeGroup === 'garage' || homeGroup === 'locks'}
     <AccessDetail {entries} now={$now} group={homeGroup} />
-  {:else if homeGroup === 'cameras' && CameraDetail && cameras.length}
-    <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
+  {:else if cctv}
+    {#if CameraDetail}
+      <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />
+    {:else}
+      <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
+    {/if}
   {:else if homeGroup === 'climate'}
     <ClimateDetail {entries} now={$now} />
   {:else if homeGroup === 'countdown'}

@@ -24,6 +24,8 @@
 !panel/gateway/panel_gateway/camera_video.py
 !panel/gateway/panel_gateway/camera_video_http.py
 !panel/gateway/panel_gateway/camera_views.py
+!panel/gateway/panel_gateway/camera_wall.py
+!panel/gateway/panel_gateway/wall_codec.py
 !panel/gateway/panel_gateway/clock.py
 !panel/gateway/panel_gateway/config.py
 !panel/gateway/panel_gateway/connected.py

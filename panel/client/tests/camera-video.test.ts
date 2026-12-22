@@ -8,6 +8,7 @@ import { playCamera } from '../src/views/camera-video.ts'
 const line = 'avc1.64001F,mp4a.40.2\n'
 const bytes = (text: string) => new TextEncoder().encode(text)
 const mime = 'application/octet-stream'
+const wall = ['west', 'south', 'north', 'east', 'one', 'two', 'three', 'four', 'five']
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
 afterEach(() => {
@@ -62,10 +63,61 @@ function rig() {
   return {
     page, appends, removals, revoked, states, requests, types, ranges, buffer, video,
     Source, create, chunks, pull, input, reply,
-    start: (key = 'Test_1-a', epoch = 23) =>
-      playCamera(video as unknown as HTMLVideoElement, key, epoch, (state) => states.push(state)),
+    start: (key: string | string[] = 'Test_1-a', epoch = 23, switching = false) =>
+      playCamera(video as unknown as HTMLVideoElement, key, epoch, (state) => states.push(state), switching),
     update: async () => { buffer.dispatchEvent(new Event('updateend')); await setImmediate() },
   }
+}
+
+test('one muted mosaic sends all nine Home keys in the exact supplied order', async () => {
+  const r = rig()
+  r.chunks.push(bytes('avc1.64001F\nx'))
+  const stop = r.start(wall)
+  await setImmediate()
+  assert.equal(r.requests.length, 1)
+  const [{ path, options: { signal, ...options } }] = r.requests
+  assert.equal(path, './media/cameras/wall/mosaic')
+  assert.deepEqual(options, {
+    method: 'GET', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+    headers: { 'X-Panel-Epoch': '23', 'X-Panel-Keys': wall.join() },
+  })
+  assert.ok(r.video.muted)
+  r.ranges.length = 1
+  await r.update()
+  assert.deepEqual(r.states, ['starting', 'playing'])
+  stop()
+  assert.ok(signal?.aborted)
+  assert.deepEqual(r.revoked, ['blob:owned'])
+})
+
+test('partial, excess, duplicate and malformed wall keys cannot start a request', () => {
+  const r = rig()
+  r.start(wall.slice(1))
+  r.start([...wall, 'six'])
+  for (const key of ['south', 'one,two', 'a/b', 'a\nb', '', 'x'.repeat(65)]) {
+    r.start([key, ...wall.slice(1)])
+  }
+  assert.equal(r.requests.length, 0)
+})
+
+for (const mode of ['first open', 'switch', 'cancel switch', 'denied switch']) {
+  test(`a busy slot gets one delayed retry only on an active switch: ${mode}`, async () => {
+    const r = rig()
+    r.reply.status = mode === 'denied switch' ? 403 : 503
+    const stop = r.start(wall, 23, mode !== 'first open')
+    await setImmediate()
+    mock.timers.tick(999)
+    await setImmediate()
+    assert.equal(r.requests.length, 1)
+    if (mode === 'cancel switch') stop()
+    mock.timers.tick(1)
+    await setImmediate()
+    mock.timers.tick(5000)
+    await setImmediate()
+    assert.equal(r.requests.length, mode === 'switch' ? 2 : 1)
+    assert.deepEqual(r.states, ['starting', mode === 'cancel switch' ? 'idle' : 'failed'])
+    assert.ok(r.requests[0].options.signal?.aborted)
+  })
 }
 
 test('one exact request, a split prelude, binary tail and no read during an append', async () => {
@@ -171,8 +223,11 @@ for (const fault of ['denied', 'redirected', 'partial', 'wrong type', 'unsupport
 
 test('a cold upstream can start past the playback timeout but cannot hold the player indefinitely', async () => {
   const r = rig()
+  r.chunks.push(bytes(line + 'x'))
   r.start()
   await setImmediate()
+  // An initial seek can emit timeupdate before playback starts.
+  r.video.dispatchEvent(new Event('timeupdate'))
   mock.timers.tick(60_000)
   assert.deepEqual(r.states, ['starting'])
   assert.equal(r.requests[0].options.signal?.aborted, false)
@@ -224,12 +279,15 @@ test('stopping during the prelude ignores even a late successful read', async ()
   assert.equal(r.create.mock.callCount(), 0)
 })
 
-test('the selected view owns the tap, session gate and disposal on key or epoch change', () => {
+test('the player watches session and target changes, but starts automatically only on a wall grant', () => {
   const source = readFileSync(new URL('../src/views/CameraVideo.svelte', import.meta.url), 'utf8')
   assert.match(source, /<video bind:this=\{video\} muted playsinline class:playing=\{phase === 'playing'\}/)
   assert.doesNotMatch(source, /autoplay|<source|<img|\bsrc=/)
   assert.match(source, /\$live.epoch === epoch && !bannerText\(\$live\)/)
-  assert.match(source, /\$effect.pre\(\(\) => \{\s*if \(current && cameraKey && epoch\) return \(\) => \{\s*cancel\?\.\(\)/)
+  assert.match(source, /if \(!current \|\| !epoch \|\| !\(cameraKey \|\| wallKeys\)\) return/)
+  assert.match(source, /if \(wallEnabled\) untrack\(\(\) => start\(switching\)\)/)
+  assert.match(source, /return \(\) => \{\s*switching = active\s*cancel\?\.\(\)/)
+  assert.match(source, /playCamera\(video, cameraKey \|\| wallKeys\.split\(','\), epoch/)
   assert.match(source, /onclick=\{toggle\}/)
   assert.match(source, /min-width: 44px; min-height: 48px/)
 })

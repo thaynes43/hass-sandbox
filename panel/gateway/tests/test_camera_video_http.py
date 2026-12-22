@@ -1,8 +1,7 @@
-"""Live camera video route (OP1335): admission, single stream, revocation, bounds, teardown.
+"""Live camera video routes (OP1335, OP1353): admission, revocation, bounds, teardown.
 
-Synthetic only: a fake ``authorize_camera``/``CameraRefused`` patched into
-``camera_http`` (the base may not carry them yet), a queue-driven fake reader and
-in-process ASGI calls. No network, HA, camera or credential is involved.
+Synthetic only: a fake authorizer for isolated failures, real gateway grants for
+the mosaic, queue-driven fake readers and in-process ASGI calls.
 """
 
 from __future__ import annotations
@@ -19,8 +18,10 @@ from fastapi import FastAPI
 from panel_gateway import camera_http
 from panel_gateway import camera_video_http as cvh
 from panel_gateway.camera_views import CameraViews
-from panel_gateway.gateway import Gateway
+from panel_gateway.gateway import Gateway, Session
+from tests import test_camera_http as camera_rig
 from tests.harness import ORIGIN, async_test
+from tests.test_camera_stills import BACK, FRONT, binding
 
 ENTITY = "camera.synthetic_front"
 SECRET = "synthetic-secret-token"
@@ -392,6 +393,162 @@ async def test_slot_is_shared_across_mounts(auth: Auth) -> None:
     await first.finish()
 
 
+# --- nine-camera wall with real LAN session, epoch and demand checks ----------------
+
+# The binding puts front and back first. The client sorts keys, and the
+# corresponding entity IDs deliberately follow neither alphabetical nor binding order.
+WALL_KEYS = (*(f"cam_{i}" for i in range(7)), "cam_back", "cam_front")
+WALL_ENTITIES = (*(f"camera.synthetic_{6-i}" for i in range(7)), BACK, FRONT)
+WALL_HEADER = ",".join(WALL_KEYS)
+
+
+class Wall:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self.source = Reader()
+
+    def stream(self, entities: tuple[str, ...]) -> AsyncIterator[bytes]:
+        self.calls.append(entities)
+        return self.source._gen()
+
+
+@pytest.fixture
+def wall(monkeypatch: pytest.MonkeyPatch) -> Wall:
+    extra: list[dict[str, Any]] = [
+        {"id": key, "entity": entity, "group": "cameras", "label": key, "attributes": []}
+        for key, entity in zip(WALL_KEYS[:-2], WALL_ENTITIES[:-2], strict=True)
+    ]
+    monkeypatch.setattr(camera_rig, "binding", lambda: binding(extra))
+    for entity in WALL_ENTITIES[:-2]:
+        monkeypatch.setitem(camera_rig.STATES, entity, "idle")
+    return Wall()
+
+
+async def mount_wall(r: camera_rig.Rig, wall: Wall, selected: Reader | None = None) -> Session:
+    cvh.mount_camera_video(r.app, r.gateway, r.views, selected or Reader(), wall=wall)
+    _, session = await r.display(camera_rig.IP_A)
+    assert (await camera_rig.post(r, {"epoch": session.epoch, "keys": WALL_KEYS})).status == 204
+    return session
+
+
+def wall_headers(session: Session) -> Headers:
+    return headers(str(session.epoch), x_panel_keys=WALL_HEADER)
+
+
+@async_test
+async def test_mosaic_uses_only_home_entities_in_ascii_key_order(wall: Wall, caplog: pytest.LogCaptureFixture) -> None:
+    async with camera_rig.rig() as r:
+        session = await mount_wall(r, wall)
+        wall.source.feed(LINE, INIT, SEG1, SEG2, END)
+        call = await Call(r.app, wall_headers(session), path="/media/cameras/wall/mosaic").finish()
+        assert call.status == 200 and call.body == LINE + INIT + SEG1 + SEG2 and call.ended
+        assert call.header("content-type") == ["application/octet-stream"]
+        assert call.header("cache-control") == ["no-store"]
+        assert call.header("x-content-type-options") == ["nosniff"]
+        assert wall.calls == [WALL_ENTITIES] and wall.source.closed == 1
+        no_leak(call, caplog)
+
+
+@async_test
+async def test_mosaic_requires_opt_in_and_exactly_nine_policy_cameras() -> None:
+    async with camera_rig.rig() as r:
+        cvh.mount_camera_video(r.app, r.gateway, r.views, Reader())
+        refused(await Call(r.app, headers(x_panel_keys=WALL_HEADER), path=cvh.WALL_PATH).finish(), 404)
+    async with camera_rig.rig() as r:
+        reader = Wall()
+        cvh.mount_camera_video(r.app, r.gateway, r.views, Reader(), wall=reader)
+        _, session = await r.display(camera_rig.IP_A)
+        r.views.demand(session, session.epoch, WALL_KEYS[-2:])
+        hdrs = headers(str(session.epoch), x_panel_keys="cam_back,cam_front")
+        refused(await Call(r.app, hdrs, path=cvh.WALL_PATH).finish(), 403)
+        assert not reader.calls
+
+
+@async_test
+async def test_mosaic_rejects_partial_duplicate_misordered_and_other_invalid_headers(wall: Wall) -> None:
+    async with camera_rig.rig() as r:
+        session = await mount_wall(r, wall)
+        epoch = str(session.epoch)
+        for value in (
+            None, "", ",".join(WALL_KEYS[:-1]), ",".join(reversed(WALL_KEYS)), WALL_HEADER + ",cam_extra",
+            ",".join(("cam_front", "cam_back", *WALL_KEYS[:-2])),  # declaration order
+            WALL_HEADER.replace("cam_back", "cam_front"), WALL_HEADER.replace("cam_back", BACK),
+            WALL_HEADER.replace(",", ", "), "a" * 4096,
+        ):
+            hdrs = headers(epoch, x_panel_keys=value)
+            refused(await Call(r.app, hdrs, path=cvh.WALL_PATH).finish(), 400)
+        good = wall_headers(session)
+        for duplicate in [("X-Panel-Keys", WALL_HEADER), ("X-Panel-Epoch", epoch)]:
+            refused(await Call(r.app, good + [duplicate], path=cvh.WALL_PATH).finish(), 400)
+        refused(await Call(r.app, good, method="POST", path=cvh.WALL_PATH).finish(), 405)
+        refused(await Call(r.app, good, path=cvh.WALL_PATH, query=b"keys=x").finish(), 400)
+        for name, value, status in (
+            ("origin", "http://evil.test", 403), ("sec_fetch_site", "same-site", 403),
+            ("content_length", "5", 400), ("x_forwarded_for", camera_rig.IP_B, 403),
+            ("x_panel_epoch", "0" + epoch, 403),
+        ):
+            hdrs = headers(epoch, x_panel_keys=WALL_HEADER, **{name: value})
+            refused(await Call(r.app, hdrs, path=cvh.WALL_PATH).finish(), status)
+        assert not wall.calls
+
+
+@async_test
+async def test_mosaic_cannot_combine_demand_across_sessions_sharing_an_ip(wall: Wall) -> None:
+    async with camera_rig.rig() as r:
+        a = await mount_wall(r, wall)
+        _, b = await r.display(camera_rig.IP_A)
+        r.views.demand(a, a.epoch, WALL_KEYS[:-1])
+        r.views.demand(b, b.epoch, WALL_KEYS[-1:])
+        assert r.stills.scope == set(WALL_KEYS)
+        for session in (a, b):
+            refused(await Call(r.app, wall_headers(session), path=cvh.WALL_PATH).finish(), 403)
+        assert not wall.calls
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+@async_test
+async def test_losing_one_wall_grant_stops_a_blocked_or_active_reader(
+    wall: Wall, monkeypatch: pytest.MonkeyPatch, blocked: bool,
+) -> None:
+    monkeypatch.setattr(cvh, "REVOKE_POLL", 0.02 if blocked else 60.0)
+    async with camera_rig.rig() as r:
+        session = await mount_wall(r, wall)
+        wall.source.feed(LINE, INIT)
+        call = Call(r.app, wall_headers(session), path=cvh.WALL_PATH)
+        await call.until_body(len(LINE + INIT))
+        r.views.demand(session, session.epoch, WALL_KEYS[:-1])
+        r.views.demand(session, session.epoch, WALL_KEYS)  # re-adding cannot revive a grant
+        if not blocked:
+            wall.source.feed(SEG1)
+        await call.finish()
+        assert call.body == LINE + INIT and call.ended
+        assert wall.source.closed == 1 and not cvh._SLOT.busy
+
+
+@async_test
+async def test_wall_and_selected_share_one_slot_until_disconnect(wall: Wall) -> None:
+    async with camera_rig.rig() as r:
+        selected = Reader()
+        session = await mount_wall(r, wall, selected)
+        hdrs = headers(str(session.epoch))
+        wall.source.feed(LINE, INIT)
+        mosaic = Call(r.app, wall_headers(session), path=cvh.WALL_PATH)
+        await mosaic.until_body(len(LINE + INIT))
+        refused(await Call(r.app, hdrs).finish(), 503)
+        assert not selected.entities
+        mosaic.gone.set()
+        await mosaic.finish()
+        assert wall.source.closed == 1 and not cvh._SLOT.busy
+        selected.feed(LINE, INIT)
+        live = Call(r.app, hdrs)
+        await live.until_body(len(LINE + INIT))
+        refused(await Call(r.app, wall_headers(session), path=cvh.WALL_PATH).finish(), 503)
+        assert wall.calls == [WALL_ENTITIES]
+        live.gone.set()
+        await live.finish()
+        assert selected.closed == 1 and not cvh._SLOT.busy
+
+
 # --- revocation -------------------------------------------------------------------
 
 
@@ -634,6 +791,9 @@ def test_mount_refusals(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(TypeError):
         gw = gateway()
         cvh.mount_camera_video(app, gw, views_for(gw), cast(cvh.VideoReader, object()))
+    with pytest.raises(TypeError):
+        gw = gateway()
+        cvh.mount_camera_video(app, gw, views_for(gw), Reader(), wall=cast(cvh.WallReader, object()))
     monkeypatch.setattr(camera_http, "CameraRefused", "not a class")
     with pytest.raises(TypeError):
         gw = gateway()
@@ -647,9 +807,7 @@ def test_mount_refusals(auth: Auth, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @async_test
 async def test_route_wins_over_the_camera_http_catch_all(auth: Auth) -> None:
-    from tests.test_camera_http import rig
-
-    async with rig() as r:
+    async with camera_rig.rig() as r:
         reader = Reader()
         cvh.mount_camera_video(r.app, r.gateway, r.views, reader)
         reader.feed(LINE, INIT, END)

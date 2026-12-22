@@ -1,16 +1,18 @@
-"""Same-origin live video route for one user-selected Home camera (OP1335, OP1109).
+"""Same-origin live video for one Home camera or the nine-camera wall (OP1335, OP1353).
 
 Source-only and not mounted by default: the coordinator runtime calls
 :func:`mount_camera_video` only when live video is explicitly enabled, after
-:func:`~panel_gateway.camera_http.mount_camera_http`. The route is inserted ahead of
+:func:`~panel_gateway.camera_http.mount_camera_http`. The routes are inserted ahead of
 that module's ``/media/{rest:path}`` catch-all.
 
 ``GET /media/cameras/{key}/live`` with exactly one ``Sec-Fetch-Site: same-origin``,
 exactly one canonical ``X-Panel-Epoch``, no query string and no body. Admission is
 delegated to ``camera_http.authorize_camera(request, gateway, views, key)``, which
 returns a grant (``entity_id``, ``valid()``) or raises ``CameraRefused(status)``.
-Both are resolved when the route is mounted, so this module imports on a base that
-does not have them yet, and mounting fails closed until it does.
+The optional ``GET /media/cameras/wall/mosaic`` additionally requires a single
+``X-Panel-Keys`` listing all nine opaque Home keys in ascending ASCII order,
+comma-separated. This matches the tile order produced by the client's ``readView``.
+Only policy keys go to the authorizer, each with the same request and epoch.
 
 On success the reply is ``200 application/octet-stream``, ``no-store``, ``nosniff``,
 and the body is the reader's output unchanged and in order: one ASCII LF-terminated
@@ -21,7 +23,7 @@ length framing. Nothing is buffered beyond the bytes needed to validate that pre
 Bounds, all fail closed:
 
 * one stream per process; any other selection is refused with ``503`` while it runs;
-* the grant is rechecked before the reader is opened, before every chunk is read and
+* every grant is rechecked before the reader is opened, before every chunk is read and
   relayed, and by a watcher every ``REVOKE_POLL`` seconds, which cancels a pump that
   is blocked on the reader or on a slow client;
 * deadlines for the first bytes, each later chunk, each send, and the whole stream;
@@ -49,12 +51,15 @@ from starlette.requests import Request
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from panel_gateway.camera_stills import home_cameras
 from panel_gateway.camera_views import CameraViews
 from panel_gateway.gateway import Gateway
 
 log = logging.getLogger(__name__)
 
 LIVE_PATH: Final = "/media/cameras/{key}/live"
+WALL_PATH: Final = "/media/cameras/wall/mosaic"
+_WALL_SIZE: Final = 9
 
 # Tunable bounds (module attributes so a test can shrink them).
 FIRST_TIMEOUT = 60.0  # codec line plus the start of the init segment
@@ -86,11 +91,20 @@ class VideoReader(Protocol):
     def stream(self, entity: str) -> AsyncIterator[bytes]: ...
 
 
+class WallReader(Protocol):
+    """One composite in VideoReader format, with tiles ordered by ASCII camera key."""
+
+    def stream(self, entities: tuple[str, ...]) -> AsyncIterator[bytes]: ...
+
+
 class _Grant(Protocol):
     @property
     def entity_id(self) -> str: ...
 
     def valid(self) -> bool: ...
+
+
+_Grants = tuple[_Grant, ...]
 
 
 class _Refused(Exception):
@@ -135,9 +149,9 @@ def _one(scope: Scope, name: bytes) -> bytes | None:
     return values[0] if values else None
 
 
-def _still_valid(grant: _Grant) -> bool:
+def _still_valid(grants: _Grants) -> bool:
     try:
-        return grant.valid() is True
+        return all(grant.valid() is True for grant in grants)
     except Exception:  # noqa: BLE001 - a failing check is a revocation
         return False
 
@@ -153,10 +167,13 @@ async def _respond(send: Send, status: int, allow: bytes | None = None) -> None:
 class _Live:
     """Raw ASGI endpoint: Starlette routes every method here, so no reply bypasses it."""
 
-    def __init__(self, gateway: Gateway, views: CameraViews, reader: VideoReader) -> None:
+    def __init__(
+        self, gateway: Gateway, views: CameraViews, reader: VideoReader, *, wall: WallReader | None = None,
+    ) -> None:
         self._gateway = gateway
         self._views = views
         self._reader = reader
+        self._wall = wall
         self._authorize, self._refused = _resolve_authorizer()
         self._origins = {o.encode("latin-1") for o in gateway.config.allowed_origins}
 
@@ -164,7 +181,7 @@ class _Live:
         if scope.get("type") != "http":
             return
         try:
-            grant = await self._admit(scope, receive)
+            grants = await self._admit(scope, receive)
         except _Refused as refused:
             await _respond(send, refused.status, b"GET" if refused.status == 405 else None)
             return
@@ -176,7 +193,7 @@ class _Live:
             return
         _SLOT.busy = True
         try:
-            finish = await self._serve(grant, receive, send)
+            finish = await self._serve(grants, receive, send)
         finally:
             _SLOT.busy = False  # the reader is closed by now; the last write below is bounded
         if finish is None:
@@ -189,7 +206,7 @@ class _Live:
                 else:
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
 
-    async def _admit(self, scope: Scope, receive: Receive) -> _Grant:
+    async def _admit(self, scope: Scope, receive: Receive) -> _Grants:
         if scope.get("method") != "GET":
             raise _Refused(405)
         if scope.get("query_string"):
@@ -202,13 +219,32 @@ class _Live:
         if _one(scope, b"content-length") not in (None, b"0") or _one(scope, b"transfer-encoding") is not None:
             raise _Refused(400)
         epoch = _one(scope, b"x-panel-epoch")
-        key = scope.get("path_params", {}).get("key")
-        if not isinstance(key, str) or not _KEY.fullmatch(key):
-            raise _Refused(404)
         if epoch is None or not _DECIMAL.fullmatch(epoch.decode("latin-1")):
             raise _Refused(403)
+        request = Request(scope, receive)
+        if self._wall is None:
+            key = scope.get("path_params", {}).get("key")
+            if not isinstance(key, str) or not _KEY.fullmatch(key):
+                raise _Refused(404)
+            return (await self._grant(request, key),)
+
+        # Compare directly against the bounded policy mapping. Never parse client
+        # text into reader inputs or allow the client to rearrange the tiles.
+        supplied = _one(scope, b"x-panel-keys")
+        cameras = home_cameras(self._gateway.config.policy)
+        if len(cameras) != _WALL_SIZE or not all(_KEY.fullmatch(k) for k in cameras):
+            raise _Refused(403)
+        keys = sorted(cameras)  # readView sorts ASCII keys independently of binding order
+        if supplied != ",".join(keys).encode("ascii"):
+            raise _Refused(400)
+        grants = [await self._grant(request, key) for key in keys]
+        if tuple(g.entity_id for g in grants) != tuple(cameras[key] for key in keys):
+            raise _Refused(403)
+        return tuple(grants)
+
+    async def _grant(self, request: Request, key: str) -> _Grant:
         try:
-            result = self._authorize(Request(scope, receive), self._gateway, self._views, key)
+            result = self._authorize(request, self._gateway, self._views, key)
             grant = await result if inspect.isawaitable(result) else result
         except self._refused as refused:
             status = getattr(refused, "status", 403)
@@ -218,17 +254,20 @@ class _Live:
             raise _Refused(500)
         return cast(_Grant, grant)
 
-    async def _serve(self, grant: _Grant, receive: Receive, send: Send) -> tuple[bool, int] | None:
+    async def _serve(self, grants: _Grants, receive: Receive, send: Send) -> tuple[bool, int] | None:
         """Run one stream; returns what is left to write (headers sent?, status), or None."""
-        if not _still_valid(grant):
+        if not _still_valid(grants):
             return False, 403
         state: dict[str, bool] = {"started": False}
         try:
-            stream = self._reader.stream(grant.entity_id)
+            if self._wall is None:
+                stream = self._reader.stream(grants[0].entity_id)
+            else:
+                stream = self._wall.stream(tuple(g.entity_id for g in grants))
         except Exception:  # noqa: BLE001 - nothing opened, nothing to close
             return False, 502
-        pump = asyncio.create_task(self._pump(grant, stream, send, state))
-        revoked = asyncio.create_task(self._revocation(grant))
+        pump = asyncio.create_task(self._pump(grants, stream, send, state))
+        revoked = asyncio.create_task(self._revocation(grants))
         gone = asyncio.create_task(self._disconnect(receive))
         reason, status = "deadline", 504
         try:
@@ -258,13 +297,13 @@ class _Live:
             return None
         return state["started"], status if status != 200 else 502
 
-    async def _pump(self, grant: _Grant, stream: AsyncIterator[bytes], send: Send, state: dict[str, bool]) -> None:
+    async def _pump(self, grants: _Grants, stream: AsyncIterator[bytes], send: Send, state: dict[str, bool]) -> None:
         loop = asyncio.get_running_loop()
         began = loop.time()
         sent = 0
 
         async def next_chunk(timeout: float) -> bytes | None:
-            if not _still_valid(grant):
+            if not _still_valid(grants):
                 raise _Ended("revoked", 403)
             try:
                 async with asyncio.timeout(timeout):
@@ -284,7 +323,7 @@ class _Live:
 
         async def relay(data: bytes) -> None:
             nonlocal sent
-            if not _still_valid(grant):
+            if not _still_valid(grants):
                 raise _Ended("revoked", 403)
             sent += len(data)
             if sent > BURST + RATE * (loop.time() - began):
@@ -314,7 +353,7 @@ class _Live:
             if chunk is None:
                 raise _Ended("content")
             head += chunk
-        if not _still_valid(grant):
+        if not _still_valid(grants):
             raise _Ended("revoked", 403)
         async with asyncio.timeout(SEND_TIMEOUT):
             await send({"type": "http.response.start", "status": 200, "headers": list(_STREAM_HEADERS)})
@@ -326,8 +365,8 @@ class _Live:
                 await relay(chunk)
 
     @staticmethod
-    async def _revocation(grant: _Grant) -> None:
-        while _still_valid(grant):
+    async def _revocation(grants: _Grants) -> None:
+        while _still_valid(grants):
             await asyncio.sleep(REVOKE_POLL)
 
     @staticmethod
@@ -349,8 +388,10 @@ class _Live:
             log.warning("camera video reader did not close cleanly")
 
 
-def mount_camera_video(app: FastAPI, gateway: Gateway, views: CameraViews, reader: VideoReader) -> None:
-    """Add the live route to ``app`` ahead of any ``/media`` catch-all.
+def mount_camera_video(
+    app: FastAPI, gateway: Gateway, views: CameraViews, reader: VideoReader, *, wall: WallReader | None = None,
+) -> None:
+    """Add live video and optionally the mosaic ahead of any ``/media`` catch-all.
 
     Refuses a gateway without LAN ingress admission, views of another gateway, or a
     base whose ``camera_http`` does not yet provide ``authorize_camera``.
@@ -361,5 +402,10 @@ def mount_camera_video(app: FastAPI, gateway: Gateway, views: CameraViews, reade
         raise ValueError("camera views must belong to this gateway")
     if not callable(getattr(reader, "stream", None)):
         raise TypeError("camera video requires a reader with stream(entity)")
+    if wall is not None and not callable(getattr(wall, "stream", None)):
+        raise TypeError("camera wall requires a reader with stream(entities)")
     endpoint = _Live(gateway, views, reader)
     app.router.routes.insert(0, Route(LIVE_PATH, endpoint, include_in_schema=False))
+    if wall is not None:
+        mosaic = _Live(gateway, views, reader, wall=wall)
+        app.router.routes.insert(0, Route(WALL_PATH, mosaic, include_in_schema=False))

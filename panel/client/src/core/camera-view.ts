@@ -1,18 +1,3 @@
-import type { ReadOnlySessionState } from './session.ts'
-import { bannerText } from './status.ts'
-import { describe, type Entry } from './view-model.ts'
-
-// Both the lazy grid and its text fallback use the same Home bindings.
-// readView validated each opaque key, so none can contain a comma or slash.
-export function cameraEntries(entries: readonly Entry[]) {
-  return entries.filter(e => e.group === 'cameras' && e.kind === 'camera').slice(0, 9)
-}
-
-export function cameraDemand(rows: readonly Entry[], live: ReadOnlySessionState, epoch: number | null, visible: boolean) {
-  if (!visible || !epoch || epoch !== live.epoch || live.viewId !== 'home' || bannerText(live)) return ''
-  return rows.filter(e => e.state && describe(e, 0).tone !== 'na').map(e => e.key).join()
-}
-
 export interface CameraSelection {
   key: string
   gridKeys: string
@@ -38,12 +23,16 @@ async function demand(epoch: number, keys: string[], signal: AbortSignal) {
   return response
 }
 
+function getStill(epoch: number, key: string, signal: AbortSignal) {
+  return fetch(path + '/' + key, {
+    ...direct, signal, headers: { Accept: 'image/jpeg', 'X-Panel-Epoch': String(epoch) },
+  })
+}
+
 // Same transport as the connected fixture. Read into a fixed-size buffer so
 // even a misleading length cannot turn a still into an unbounded download.
 async function still(epoch: number, key: string, signal: AbortSignal) {
-  const { status, headers, body } = await fetch(path + '/' + key, {
-    ...direct, signal, headers: { Accept: 'image/jpeg', 'X-Panel-Epoch': String(epoch) },
-  })
+  const { status, headers, body } = await getStill(epoch, key, signal)
   const size = Number(headers.get('content-length'))
   if (status !== 200 || headers.get('content-type') !== 'image/jpeg' || headers.has('content-encoding') ||
       headers.get('cache-control') !== 'no-store' || !Number.isInteger(size) || size < 4 || size > 300_000 || !body) {
@@ -69,7 +58,7 @@ const due = new Map<string, number>()
 export function watchCameras(
   epoch: number, keys: string[], selected: () => string,
   publish: (frames: ReadonlyMap<string, string> | null) => void,
-  setVideoEnabled: (enabled: boolean) => void,
+  setVideoEnabled: (enabled: boolean, wall: boolean) => void,
 ) {
   const controller = new AbortController()
   const { signal } = controller
@@ -77,6 +66,10 @@ export function watchCameras(
   const pictures = new Map<string, string>()
   const expiry = new Map<string, ReturnType<typeof setTimeout>>()
   let timer: ReturnType<typeof setTimeout>
+  let poller: AbortController | undefined
+  let playback: AbortController | undefined
+  let renewAt = 0
+  let video = false
   let sent = false
 
   function replace(key: string, blob?: Blob) {
@@ -90,22 +83,58 @@ export function watchCameras(
   }
 
   // One transfer at a time. Selection narrows refresh, never the binding.
-  async function next() {
+  async function next(round: AbortSignal) {
     for (const key of keys) {
       const focus = selected()
       const now = performance.now()
       if ((focus && key !== focus) || (due.get(key) ?? 0) > now) continue
       due.set(key, now + 5000)
+      renewAt = now + 25_000
       try {
-        const blob = await still(epoch, key, request())
-        if (signal.aborted) return
+        const blob = await still(epoch, key, AbortSignal.any([round, timeout()]))
+        if (round.aborted) return
         replace(key, blob)
       } catch {
-        if (signal.aborted) return
+        if (round.aborted) return
         replace(key)
       }
     }
-    timer = setTimeout(next, 5000)
+    timer = setTimeout(() => next(round), 5000)
+  }
+
+  // Pause even an in-flight JPEG while video is visible. A resumed poll
+  // gets a fresh signal and still observes the per-key rate limit.
+  function pause() {
+    clearTimeout(timer)
+    poller?.abort()
+    poller = undefined
+  }
+
+  function setPlaying(playing: boolean) {
+    if (signal.aborted || !sent) return
+    if (playing && video) {
+      pause()
+      playback ??= new AbortController()
+    } else if (!poller) {
+      playback?.abort()
+      playback = undefined
+      poller = new AbortController()
+      void next(poller.signal)
+    }
+  }
+
+  // An admitted media GET renews the 150s grant. Activity can extend the
+  // client idle deadline by 120s, so allow a new GET after 25s of playback.
+  // No background refresh and no extra picture to decode or display.
+  function activity() {
+    const now = performance.now()
+    if (!playback || signal.aborted || now < renewAt) return
+    const key = selected() || keys[0]
+    if (!key || !keys.includes(key) || (due.get(key) ?? 0) > now) return
+    renewAt = now + 25_000
+    due.set(key, now + 5000)
+    void getStill(epoch, key, AbortSignal.any([playback.signal, timeout()]))
+      .then(response => response.body?.cancel()).catch(() => {})
   }
 
   async function release() {
@@ -121,23 +150,29 @@ export function watchCameras(
     try {
       const response = await demand(epoch, keys, request())
       sent = response.status === 204
-      if (!signal.aborted) setVideoEnabled(sent && response.headers.get('x-panel-camera-video') === '1')
+      video = sent && response.headers.get('x-panel-camera-video') === '1'
+      if (!signal.aborted) setVideoEnabled(video, video && response.headers.get('x-panel-camera-wall') === '1')
     } catch {
       // A lost reply may hide acceptance.
       await release()
     }
     if (signal.aborted) return
     publish(sent ? new Map() : null)
-    if (sent) void next()
+    setPlaying(false)
   })
 
   return {
-    failed: replace,
+    activity,
+    setPlaying,
+    failed(key: string, url = pictures.get(key)) {
+      if (!signal.aborted && url === pictures.get(key)) replace(key)
+    },
     stop() {
       if (signal.aborted) return
       controller.abort()
-      setVideoEnabled(false)
-      clearTimeout(timer)
+      playback?.abort()
+      setVideoEnabled(false, false)
+      pause()
       for (const key of keys) replace(key)
       pending = pending.then(release)
     },
