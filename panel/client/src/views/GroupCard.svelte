@@ -18,8 +18,8 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
+  import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { devicePress } from './device-press.ts'
   import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
@@ -64,26 +64,8 @@
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
-  // Play or Pause beside the music card, on a display granted it. The binding loads only while Home
-  // itself is the view, so a Home kept behind a room holds no control. Read-only builds have none.
-  const playable = $derived(!!music && $route.kind === 'home')
-  let controls = $state.raw<DeviceControls>()
-  $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && playable) {
-      let stop: (() => void) | undefined
-      let ended = false
-      void import('../shell/controls.ts').then((module) => {
-        if (!ended) stop = module.controls.subscribe((value) => (controls = value))
-      }, () => {})
-      return () => {
-        ended = true
-        stop?.()
-        controls = undefined
-      }
-    }
-  })
-  const playback = $derived(music && !$arrange.on ? controls?.playback(music) : undefined)
-  const { press: hold, move, cancel, keyPress, invoke } = devicePress()
+  // Play or Pause beside the music card, as the music component reports it. None behind a room or while arranging.
+  let playback = $state.raw<ReturnType<DeviceControls['playback']>>()
   // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
@@ -374,40 +356,11 @@
   {/if}
   {/if}
 </button>
-{#if playback && music}
-  {@const verb = playback.operation === 'pause' ? 'Pause' : 'Play'}
-  <!-- Beside the card, not in it: a press here never opens the detail. -->
-  <button type="button" class="playback" data-testid="music-{playback.operation}" aria-label="{verb} {music.label}"
-    disabled={!playback.enabled} aria-busy={playback.pending}
-    onpointerdown={(event) => hold(event, playback.invoke)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
-    onkeydown={(event) => keyPress(event, playback.invoke)} onclick={(event) => invoke(event, playback.invoke)}>
-    <span class={playback.operation}></span>
-  </button>
-  <span class="told" role="status">{playback.pending ? 'Updating…' : playback.note}</span>
-{/if}
+{#if music && $route.kind === 'home' && !$arrange.on}<MusicPlayback entry={music} report={(action) => (playback = action)} />{/if}
 
 <style>
-  /* The card and its Play or Pause share the one cell of their place. */
-  .shared, .playback { grid-area: 1 / 1; }
-  .playback {
-    position: relative;
-    display: grid;
-    place-items: center;
-    place-self: center end;
-    width: 56px;
-    height: 56px;
-    margin-right: 14px;
-    border-radius: 50%;
-    background: var(--selected);
-    color: var(--on-selected);
-    touch-action: manipulation;
-  }
-  .playback:disabled { opacity: 0.6; }
-  .playback:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-  .playback > span { width: 20px; height: 22px; background: currentColor; }
-  .play { margin-left: 4px; clip-path: polygon(0 0, 100% 50%, 0 100%); }
-  .pause { clip-path: polygon(0 0, 35% 0, 35% 100%, 65% 100%, 65% 0, 100% 0, 100% 100%, 0 100%); }
-  .told { position: absolute; clip-path: inset(50%); }
+  /* The card shares the one cell of its place with Play or Pause. */
+  .shared { grid-area: 1 / 1; }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

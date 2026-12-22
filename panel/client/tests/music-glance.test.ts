@@ -35,17 +35,19 @@ test('the card contains passive text and a static speaker, with no apparent play
 })
 
 test('Play or Pause lies beside the Home card, only from the gated binding on Home and never while arranging', () => {
-  assert.doesNotThrow(() => compile(group, { filename: 'GroupCard.svelte', generate: 'client' }))
-  const card = group.indexOf('</button>')
-  assert.ok(card > 0 && group.indexOf('class="playback"') > card, 'a sibling, so a press cannot open the detail')
-  assert.equal(group.match(/<button/g)?.length, 2)
-  assert.match(group, /const playable = \$derived\(!!music && \$route\.kind === 'home'\)/)
-  assert.match(group, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && playable\) \{/)
-  assert.match(group, /const playback = \$derived\(music && !\$arrange\.on \? controls\?\.playback\(music\) : undefined\)/)
-  assert.match(group, /import type \{ DeviceControls \}/)
-  assert.doesNotMatch(group, /^\s*import [^\n]*shell\/controls/m, 'Home never loads the binding up front')
-  assert.match(group, /disabled=\{!playback\.enabled\} aria-busy=\{playback\.pending\}/)
-  assert.match(group, /onclick=\{\(event\) => invoke\(event, playback\.invoke\)\}/)
+  const toggle = readFileSync(join(client, 'src/views/MusicPlayback.svelte'), 'utf8')
+  const slider = readFileSync(join(client, 'src/views/VolumeSlider.svelte'), 'utf8')
+  for (const [filename, text] of [['GroupCard', group], ['MusicPlayback', toggle], ['VolumeSlider', slider]]) {
+    assert.deepEqual(compile(text, { filename: filename + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [], filename)
+  }
+  assert.match(group, /<\/button>\s*\{#if music && \$route\.kind === 'home' && !\$arrange\.on\}<MusicPlayback entry=\{music\} report=/,
+    'a sibling, so a press cannot open the detail')
+  assert.match(toggle, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1'\) \{\s*void import\('\.\.\/shell\/controls\.ts'\)/)
+  assert.doesNotMatch(group + toggle, /^\s*import [^\n]*shell\/controls/m, 'Home never loads the binding up front')
+  assert.match(toggle, /const action = \$derived\(controls\?\.playback\(entry\)\)/)
+  assert.match(toggle, /\{#if action\}\s*<button/)
+  assert.match(toggle, /disabled=\{!action\.enabled\} aria-busy=\{action\.pending\}/)
+  assert.match(toggle, /onclick=\{event => invoke\(event, action\?\.invoke\)\}/)
 })
 
 test('scoped styles contain the content and use existing theme roles', () => {

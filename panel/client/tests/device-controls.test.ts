@@ -463,7 +463,7 @@ test('exact volume needs its own grant, a usable report and a whole percent', ()
   const volume = player.controls.volume(player.entry)
   assert.equal(volume?.value, 25)
   for (const percent of [25, -1, 101, 30.5, Number.NaN, Infinity]) volume?.invoke(percent)
-  assert.deepEqual(player.calls, [])
+  assert.equal(player.calls.length, 0)
   for (const percent of [0, 37, 100]) volume?.invoke(percent)
   assert.deepEqual(player.calls.map(call => call.args), [{ percent: 0 }, { percent: 37 }, { percent: 100 }])
   for (const volume_level of [undefined, null, '0.5', -0.1, 1.1, true]) {
