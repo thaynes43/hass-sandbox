@@ -243,7 +243,7 @@ def _menu(
 
 def _lunch(
     attrs: Mapping[str, object], selection: str | None, now: datetime | None
-) -> str:
+) -> tuple[str, bool]:
     if not isinstance(selection, str) or len(selection) > 2048:
         raise _InvalidField
     selected: set[str] = set()
@@ -253,10 +253,11 @@ def _lunch(
             raise _InvalidField
         selected.add(cleaned)
     if not selected:
-        return ""
+        return "", False
 
     target = _lunch_date(attrs.get("show_tomorrow_after"), now)
     parts: list[str] = []
+    stale = False
     seen: set[str] = set()
     for raw_school in _array(attrs.get("schools"), _MAX_SCHOOLS):
         school = _object(raw_school)
@@ -271,7 +272,8 @@ def _lunch(
         menu = _menu(school, target)
         if menu:
             parts.append(f"{name} — {menu}")
-    return f"{target.isoformat()} · {' · '.join(parts)}" if parts else ""
+            stale |= school.get("fetch_status", "ok") != "ok"
+    return (f"{target.isoformat()} · {' · '.join(parts)}" if parts else "", stale)
 
 
 def _schedule_visible(entry: Mapping[str, object]) -> bool:
@@ -344,6 +346,7 @@ def summary(
     keys = KEYS.get(group)
     if keys is None or (group != "schedule" and not keys.issubset(attrs)):
         return None
+    stale_lunch = False
     try:
         match group:
             case "countdown":
@@ -354,7 +357,7 @@ def summary(
             case "notifications":
                 text = _notification(attrs)
             case "lunch":
-                text = _lunch(attrs, selection, now)
+                text, stale_lunch = _lunch(attrs, selection, now)
             case "schedule":
                 rows = (
                     _schedule_row(attrs.get("today"), attrs),
@@ -367,7 +370,7 @@ def summary(
         return None
     if not text:
         return None
-    if group == "lunch" and source_state == "error":
+    if group == "lunch" and (source_state == "error" or stale_lunch):
         text = f"Stale · {text}"
     elif group == "schedule" and source_state == "partial":
         text = f"Partial · {text}"

@@ -81,6 +81,9 @@ class SchoolLunchApp(hass.Hass):
 
         # State: last good school data for sensor (list of school dicts)
         self._school_data: List[Dict[str, Any]] = []
+        # Only a full refresh changes this outcome; month browsing does not
+        # establish that the daily refresh window is healthy again.
+        self._refresh_state: str = "ok"
 
         # State: per school, the (year, month) pairs the last successful
         # refresh published. fetch_month keeps these months' days so browsing
@@ -161,7 +164,7 @@ class SchoolLunchApp(hass.Hass):
         self._school_data = await self._fetch_all_menus()
 
         # Publish initial sensor state
-        self._publish_sensor(self._school_data)
+        self._publish_sensor(self._school_data, state="ok" if self._school_data else "error")
 
         # Register event listener for relay commands
         self.listen_event(self._on_command, "school_lunch_command")
@@ -520,15 +523,14 @@ class SchoolLunchApp(hass.Hass):
     def _publish_sensor(
         self,
         schools: List[Dict[str, Any]],
-        state: str = "ok",
+        state: Optional[str] = None,
     ) -> None:
         """Publish (or update) sensor.school_lunch_menu."""
-        # Browsing a month must not clear an earlier total refresh failure.
-        # Keep the existing aggregate states for older HA card consumers.
-        if state == "ok" and schools and all(
-            s.get("fetch_status") == "stale" for s in schools
-        ):
-            state = "error"
+        # Refresh callers set the outcome explicitly. Browse callers only
+        # republish it, even if they add a school that was previously absent.
+        if state is not None:
+            self._refresh_state = state
+        state = self._refresh_state
         attrs = {
             "schools": schools,
             "show_tomorrow_after": self._show_tomorrow_after,
@@ -595,7 +597,7 @@ class SchoolLunchApp(hass.Hass):
             f"Daily fetch complete: {len(new_data)} schools updated",
             level="INFO",
         )
-        self._publish_sensor(self._school_data)
+        self._publish_sensor(self._school_data, state="ok")
 
     def _merge_school_data(
         self,

@@ -255,6 +255,49 @@ def test_schedule_rejects_malformed_rows(today: dict[str, object]) -> None:
     assert summary("schedule", {"today": today, "next": None}) is None
 
 
+@pytest.mark.parametrize("status", ["stale", "error", None, True])
+def test_lunch_summary_marks_stale_contributors_and_recovers(status: object) -> None:
+    west = {
+        "name": "West", "days": [menu_day(27, 6, 2025, "Pasta")],
+        "fetch_status": status,
+    }
+    east = {
+        "name": "East", "days": [menu_day(27, 6, 2025, "Soup")],
+        "fetch_status": "ok",
+    }
+    attrs = {"schools": [west, east], "show_tomorrow_after": "15:30:00"}
+    now = datetime.fromisoformat("2025-06-27T12:00:00+00:00")
+    result = summary("lunch", attrs, selection='["West", "East"]', now=now, source_state="ok")
+    assert result == "Stale · 2025-06-27 · West — Pasta with Fruit · East — Soup with Fruit"
+    # An unselected stale school does not qualify the selected fresh meal.
+    assert summary("lunch", attrs, selection='["East"]', now=now) == (
+        "2025-06-27 · East — Soup with Fruit"
+    )
+    west["fetch_status"] = "ok"
+    assert summary("lunch", attrs, selection='["West"]', now=now) == (
+        "2025-06-27 · West — Pasta with Fruit"
+    )
+
+
+def test_lunch_summary_ignores_stale_noncontributors_and_keeps_error_compatibility() -> None:
+    attrs = {
+        "schools": [
+            {"name": "West", "days": [menu_day(27, 6, 2025, "Pasta")]},
+            {"name": "East", "days": [], "fetch_status": "stale"},
+            {"name": "Hidden", "days": [menu_day(27, 6, 2025, "Soup")],
+             "fetch_status": "stale", "hidden": True},
+        ],
+        "show_tomorrow_after": "15:30:00",
+    }
+    now = datetime.fromisoformat("2025-06-27T12:00:00+00:00")
+    expected = "2025-06-27 · West — Pasta with Fruit"
+    selection = '["West", "East", "Hidden"]'
+    assert summary("lunch", attrs, selection=selection, now=now) == expected
+    assert summary("lunch", attrs, selection=selection, now=now, source_state="error") == (
+        f"Stale · {expected}"
+    )
+
+
 def test_notice_only_lunch_day() -> None:
     day = {"year": 2025, "month": 6, "day": 27, "items": [], "notice": "Bring lunch"}
     attrs = {

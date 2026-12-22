@@ -836,19 +836,34 @@ class TestPerSchoolFreshness:
         assert app._merge_school_data([old], []) == [dict(old, fetch_status="stale")]
         assert old == {"name": "Elementary", "days": []}
 
-    def test_month_browsing_does_not_clear_refresh_failure(self):
+    @pytest.mark.parametrize("previously_missing", [False, True])
+    def test_month_browsing_does_not_clear_refresh_failure(self, previously_missing):
         app = _make_app()
         client = _make_mock_client()
         _startup(app, _make_mock_provisioner(), client)
-        app._school_data = [dict(s, fetch_status="stale") for s in app._school_data]
+        successful_fetch = client.fetch_menu.side_effect
         original = app._school_data[0]
+        if previously_missing:
+            app._school_data = [s for s in app._school_data if s["name"] != "Elementary"]
+        client.fetch_menu = AsyncMock(side_effect=ValueError("Network error"))
+        self._refresh(app, _FROZEN_NOW + datetime.timedelta(days=1))
+        assert app.set_state.call_args.kwargs["state"] == "error"
+
         client.fetch_menu = AsyncMock(return_value=_make_menu_month(month=8))
         _run(app._do_fetch_month("Elementary", "browsed-month"))
         browsed = next(s for s in app._school_data if s["name"] == "Elementary")
         assert browsed["month"] == 9
-        assert browsed["fetch_status"] == "stale"
-        assert browsed["last_successful_fetch"] == original["last_successful_fetch"]
+        if previously_missing:
+            assert "last_successful_fetch" not in browsed
+        else:
+            assert browsed["fetch_status"] == "stale"
+            assert browsed["last_successful_fetch"] == original["last_successful_fetch"]
         assert app.set_state.call_args.kwargs["state"] == "error"
+
+        client.fetch_menu = AsyncMock(side_effect=successful_fetch)
+        self._refresh(app, _FROZEN_NOW + datetime.timedelta(days=2))
+        assert app.set_state.call_args.kwargs["state"] == "ok"
+        assert all(s["fetch_status"] == "ok" for s in app._school_data)
 
 
 class TestMonthAdvance:
