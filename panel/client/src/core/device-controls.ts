@@ -23,6 +23,10 @@ export interface DeviceControls {
   level(entry: Entry): (Action & { value: number; steps?: number[]; invoke(value: number): void }) | undefined
   action(entry: Entry, operation: Operation): Button | undefined
   adjustments(entry: Entry): Adjustment[]
+  /** The one playback action that fits what the player reports: pause while playing, play while paused or idle. */
+  playback(entry: Entry): (Button & { operation: 'play' | 'pause' }) | undefined
+  /** An exact volume, as a whole percent. */
+  volume(entry: Entry): (Action & { value: number; invoke(percent: number): void }) | undefined
 }
 
 const messages: Record<FeedbackReason, string> = {
@@ -46,6 +50,13 @@ function fanLevels(step: unknown): number[] | undefined {
   const count = Math.round(100 / step)
   if (Math.abs(100 / count - step) > 0.00005) return
   return Array.from({ length: count }, (_, index) => Math.floor(100 * (index + 1) / count))
+}
+
+/** The reported volume of a player that takes one. A missing or invalid level is never read as zero. */
+function volumeOf({ kind, state, attributes }: Entry): number | null {
+  const value = attributes.volume_level
+  return kind === 'media_player' && (state === 'playing' || state === 'paused' || state === 'idle') &&
+    typeof value === 'number' && value >= 0 && value <= 1 ? Math.round(value * 100) : null
 }
 
 function ready({ state, attributes }: Entry, op: Operation): boolean {
@@ -178,6 +189,21 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
     return {
       has: entry => current.get(entry.key)?.entry === entry,
       action, adjustments,
+      playback(entry) {
+        if (entry.kind !== 'media_player') return
+        const operation = entry.state === 'playing' ? 'pause' : entry.state === 'paused' || entry.state === 'idle' ? 'play' : undefined
+        const a = operation && action(entry, operation)
+        if (a) return { ...a, operation }
+      },
+      volume(entry) {
+        const value = volumeOf(entry)
+        const a = value === null ? undefined : handle(entry, 'volume', true)
+        if (!a || value === null) return
+        const { enabled, pending, note } = a
+        return { enabled, pending, note, value, invoke(percent) {
+          if (Number.isInteger(percent) && percent >= 0 && percent <= 100 && percent !== value) a.submit({ percent })
+        } }
+      },
       power(entry) {
         const a = handle(entry, 'set', entry.state === 'on' || entry.state === 'off')
         if (!a) return

@@ -3,12 +3,13 @@
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
 
-  // The whole Home card opens detail. These are readings, never playback controls.
-  let { entry, others = 0 }: { entry: Entry; others?: number } = $props()
+  // The whole Home card opens detail. These are readings, never playback controls: a granted
+  // display's Play or Pause lies beside the card, over the space `control` keeps free.
+  let { entry, others = 0, control = false, note = '' }: { entry: Entry; others?: number; control?: boolean; note?: string } = $props()
   const playing = $derived(nowPlaying(entry))
 </script>
 
-<span class="music" data-testid="music-glance" data-state={playing.status} data-tone={playing.tone}>
+<span class="music" class:control data-testid="music-glance" data-state={playing.status} data-tone={playing.tone}>
   <span class="speaker" aria-hidden="true">
     <Icon name="speaker" />
   </span>
@@ -20,6 +21,7 @@
     </span>
     <span class="track ell">{playing.title || playing.state}</span>
     {#if playing.artist}<span class="artist ell">{playing.artist}</span>{/if}
+    {#if note}<span class="refusal ell">{note}</span>{/if}
   </span>
   <span class="edge">
     <span class="details" aria-hidden="true">Details <span>›</span></span>
@@ -45,6 +47,7 @@
     overflow: hidden;
     text-align: left;
   }
+  .control { padding-right: 68px; }
   .speaker {
     display: grid;
     place-items: center;
@@ -61,6 +64,7 @@
   .others { flex: none; }
   .track { color: var(--ink); font-size: 1.15em; font-weight: 550; line-height: 1.18; letter-spacing: -0.02em; }
   .artist { color: var(--muted); font-size: 0.82em; line-height: 1.2; }
+  .words > .refusal { color: var(--on-error); font-size: 0.76em; line-height: 1.2; }
   .status { flex: none; color: var(--primary); }
   [data-tone='na'] .track { color: var(--muted); font-weight: 450; }
   .edge { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 10px; }
