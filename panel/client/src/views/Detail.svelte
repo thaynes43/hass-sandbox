@@ -153,7 +153,7 @@
       <p role="status">{cameraFailed ? 'Cameras unavailable' : 'Opening cameras…'}</p>
     {/if}
   {:else if homeGroup === 'climate' && ClimateDetail}
-    <ClimateDetail {entries} now={$now} />
+    <ClimateDetail {entries} now={$now} stale={!!bannerText($live)} />
   {:else if homeGroup === 'countdown' && CountdownDetail}
     <CountdownDetail {entries} now={$now} />
   {:else if homeGroup === 'timers' && TimerDetail && useTimerBoard(entries)}

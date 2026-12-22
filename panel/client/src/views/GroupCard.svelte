@@ -1,7 +1,9 @@
 <script lang="ts">
+  import type { DeviceControls } from '../core/device-controls.ts'
   import { accessFlag, accessView } from '../core/access-view.ts'
-  import { planGlance, PLACE_ROWS } from '../core/weather-view.ts'
+  import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
+  import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
   import { homeAgenda } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
@@ -17,8 +19,9 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
+  import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -52,9 +55,12 @@
   const plan = $derived(planCard(entries, room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
-  // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
   const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
     ? planGlance(entries, place, $now) : null)
+  const badge = $derived(group === 'weather'
+    ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
+    : face)
+  // The calendar lists whole local days, so its rows scroll inside the card when they do not fit.
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch: both schools keep their own space on the published date.
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
@@ -62,6 +68,8 @@
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
+  // Play or Pause beside the music card, as the music component reports it. None behind a room or while arranging.
+  let playback = $state.raw<ReturnType<DeviceControls['playback']>>()
   // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
@@ -81,12 +89,18 @@
   const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
   const paused = $derived(notice?.entry.notificationPaused === true)
   const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
+  // Countdown: a swipe or an arrow key shows another countdown for a while, then the card follows the
+  // publisher again. A timer that takes the card ends the choice. Nothing is sent.
+  let chosen: CountdownHold | null = $state.raw(null)
+  const countdowns = $derived(timers?.stand ? countdownGlance(timers.stand.rows.map((row) => row.entry), $now, chosen) : null)
+  const reel = $derived(countdowns?.find(countdownTurns))
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label ?? noticeMark(notice))
+  const mark = $derived(movies?.label ?? countdownMark(reel) ?? noticeMark(notice))
 
   $effect(() => {
     // A chosen text that is no longer listed is forgotten, even if it is listed again later.
     if (pinned && notice?.live !== false) pinned = null
+    if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
   /** The parts of the scrolling rows this card reads. */
   type Scroller = globalThis.Element & {
@@ -130,7 +144,8 @@
   function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
     if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
-    if (notice) pinned = noticeTurn(notice, pinned, step)
+    if (reel) chosen = countdownTurn(reel, step, movieDeadline())
+    else if (notice) pinned = noticeTurn(notice, pinned, step)
     else held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
@@ -148,7 +163,7 @@
     const dx = at.clientX - start.x, dy = at.clientY - start.y
     const step = swipeStep(dx, dy)
     // Chromium may suppress the synthetic click of a tap right after a swipe.
-    // Handle a stationary touch here on the two paging cards, exactly once.
+    // Handle a stationary touch here on the paging cards, exactly once.
     if (!step) {
       if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
         event.preventDefault()
@@ -191,6 +206,7 @@
   class="card group"
   class:hero={place === 0 && group === 'weather'}
   class:schedule-ready={!!schedule}
+  class:shared={!!playback}
   data-slot={slotId}
   data-testid="group-{group}"
   data-arr={mode}
@@ -215,7 +231,7 @@
 >
   {#if !music || $arrange.on}
   <span class="head">
-    <span class="badge tint"><Icon name={face} /></span>
+    {#if badge}<span class="badge tint"><Icon name={badge} /></span>{/if}
     <span class="title grow ell">{label}</span>
     {#if mode === 'fixed'}
       <span class="tag quiet">Stays here</span>
@@ -232,9 +248,9 @@
   </span>
   {/if}
   {#if timers}
-    <TimerGlance card={timers} now={$now} />
+    <TimerGlance card={timers} {countdowns} />
   {:else if music}
-    <MusicGlance entry={music} others={Math.max(0, entries.length - 1)} />
+    <MusicGlance entry={music} others={Math.max(0, entries.length - 1)} control={!!playback} note={playback?.note} />
   {:else if checks}
     <span class="checkers" data-testid="health-glance">
       {#each checkKinds as kind (kind)}
@@ -370,8 +386,11 @@
   {/if}
   {/if}
 </button>
+{#if music && $route.kind === 'home' && !$arrange.on}<MusicPlayback entry={music} report={(action) => (playback = action)} />{/if}
 
 <style>
+  /* The card shares the one cell of its place with Play or Pause. */
+  .shared { grid-area: 1 / 1; }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

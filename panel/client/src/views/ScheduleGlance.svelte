@@ -3,7 +3,7 @@
   import type { ScheduleRow } from '../core/school-view.ts'
 
   // Read-only rows inside the card's one button: text and local outlines, nothing to press.
-  let { rows, partial = false }: { rows: readonly ScheduleRow[]; partial?: boolean } = $props()
+  let { rows, partial }: { rows: readonly ScheduleRow[]; partial?: boolean } = $props()
 </script>
 
 <span class="rotation" data-testid="schedule-glance">

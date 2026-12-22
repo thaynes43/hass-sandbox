@@ -2,6 +2,7 @@
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
   import DeviceActions from './DeviceActions.svelte'
+  import VolumeSlider from './VolumeSlider.svelte'
 
   // One media player's board under the detail header.
   let { entry }: { entry: Entry } = $props()
@@ -23,7 +24,7 @@
   {#if playing.volume}
     <p class="volume"><span class="muted">Volume</span> {playing.volume}</p>
   {/if}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions {entry} />{/if}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<VolumeSlider {entry} /><DeviceActions {entry} />{/if}
 </article>
 
 <style>

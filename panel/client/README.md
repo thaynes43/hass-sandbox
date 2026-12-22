@@ -92,6 +92,12 @@ unavailable calendar is counted in a notice. All test events are made up.
   categories. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
+  Tap a film to open its details above the shelves: ratings, certification, runtime,
+  genres, director, release date, box office and tagline, each only when the movie list
+  carries it. The details follow every refresh. A film that leaves the list says so.
+  Back to titles, or Escape, returns to the shelves; the next Back closes the pop-up.
+  Opening a film sends no command and asks no movie service for more, so the synopsis
+  and showtimes are not shown.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
   With wall playback enabled, all nine feeds play as a single muted video.
   Tap a tile for that camera’s full frame. Back or Escape restores the wall,
@@ -104,15 +110,26 @@ unavailable calendar is counted in a notice. All test events are made up.
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live. On Home and in the
   single-publisher pop-up the illustration follows the selected notice.
-  A missing image leaves the full caption available.
+  A missing image leaves the full caption available. Previous and Next go round
+  either end. The pop-up also shows the published priority, the time created and
+  the time remaining, and says when the publisher has paused its rotation.
+  Hold here keeps one notice on this display only. The panel cannot dismiss a
+  notice or pause the shared rotation.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
-  first, followed by running, paused and unknown timers. The fixed card can
+  first, followed by running, paused and unknown timers. A running or paused
+  timer is shown as such even if its indicator was left on. The detail says it
+  is view only: no display is granted a timer action. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
   Incomplete groups retain ordinary readings.
 - Countdown follows the active family event and lists up to 32 published
   countdowns. The single-publisher detail pairs the active countdown with
   its existing illustration. It uses the remaining time from AppDaemon and shows target
-  dates in New York time when available.
+  dates in New York time when available. A published subtitle shows under the title.
+  On Home, swipe or press the arrow keys to see another countdown. Dots mark its place.
+  The card follows the active one again after about 30 seconds, or when a timer starts.
+  In the pop-up, tap a row, swipe the featured card, or use its two arrows. Show active
+  follows rotation again. The choice stays on this display and sends no command.
+  Adding, editing, deleting and artwork generation are not available here.
 - With all four entry locks configured, Locks follows the wall display's
   expectations. Three normally lock and one normally stays unlocked.
   All OK means their readings match those expectations. Tap for actual
@@ -123,6 +140,11 @@ unavailable calendar is counted in a notice. All test events are made up.
   for counts by state and the full list with urgent readings first.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
+  A missing reading stays unreported. Other readings are grouped by their
+  reported type. Tap Details on a thermostat, or any sensor, for its own
+  live view with the reported attributes. A thermostat also compares its
+  current temperature with the target. Back or Escape returns to the same
+  place in the list. The panel keeps no reading history.
   On a display with a setpoint grant, a heat or cool target between 60 and
   80 °F can move to the next half-degree in either direction. If the target
   falls between steps, the buttons show the exact temperatures they will request.

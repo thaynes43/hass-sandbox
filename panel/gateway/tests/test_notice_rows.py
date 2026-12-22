@@ -251,3 +251,38 @@ async def test_pause_only_updates_reach_the_panel_without_a_summary_change() -> 
         assert of_type(client.drain(), "result") == [{"type": "result", "requestId": "c1", "status": "rejected"}]
         assert h.ha.service_calls == []
         assert h.ha.subscriptions[-1] == sorted({_PAUSE_SOURCE, _PAUSE_SWITCH, _PAUSE_OTHER, TEMP, "sensor.synthetic_missing"})
+
+
+# --- priority and lifetime (OP1408) ---------------------------------------------------
+# DashboardNotifyApp._publish_state sends these beside each text, times in epoch seconds.
+
+
+def test_notice_rows_carry_the_published_priority_and_lifetime() -> None:
+    item = {"text": "Water the plants", "priority": 50, "created_at": 1_900_000_000.75, "expires_at": 1_900_003_600.75,
+            "class": "BasicTextImage", "id": "opaque-123", "source_id": "opaque-456"}
+    assert notification_rows({"notifications": [item], "active_index": 0}) == [{
+        "text": "Water the plants", "active": True, "priority": 50,
+        "createdAt": 1_900_000_000, "expiresAt": 1_900_003_600,
+    }]
+
+
+@pytest.mark.parametrize("bad", [
+    {"priority": True}, {"priority": "50"}, {"priority": 50.0}, {"priority": -1}, {"priority": 101}, {"priority": None},
+    {"created_at": 1_900_000_000}, {"expires_at": 1_900_000_000},
+    {"created_at": 1_900_000_001, "expires_at": 1_900_000_000},
+    {"created_at": True, "expires_at": 1_900_000_000}, {"created_at": "1", "expires_at": 1_900_000_000},
+    {"created_at": float("nan"), "expires_at": 1_900_000_000}, {"created_at": 1, "expires_at": float("inf")},
+    {"created_at": 0, "expires_at": 1_900_000_000}, {"created_at": 1, "expires_at": 10**400},
+])
+def test_malformed_notice_metadata_is_dropped_without_losing_the_text(bad: dict[str, object]) -> None:
+    attrs = {"notifications": [{"text": "Reminder", **bad}], "active_index": 0}
+    assert notification_rows(attrs) == [{"text": "Reminder", "active": True}]
+
+
+def test_metadata_never_reveals_a_hidden_notice_or_reaches_another_entry() -> None:
+    lifetime = {"priority": 100, "created_at": 1_900_000_000, "expires_at": 1_900_003_600}
+    raw = {"notifications": [{"text": "Private", "private": True, **lifetime}, {"text": "Reminder", **lifetime}], "active_index": 1}
+    states = {_PAUSE_SOURCE: "2 notifications", _PAUSE_SWITCH: "on"}
+    model = project_view(_pause_policy(), "home", states, {_PAUSE_SOURCE: raw, _PAUSE_SWITCH: raw})
+    assert [row["text"] for row in model["source"]["notices"]] == ["Reminder"]
+    assert "createdAt" not in repr(model["status"])

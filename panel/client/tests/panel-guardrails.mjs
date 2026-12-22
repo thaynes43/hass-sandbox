@@ -482,6 +482,43 @@ function inspectTimers(scripts, components, report) {
     seen.add(key)
   }
 
+  // The player has two watchdog arms, one delayed restart and a one-shot
+  // stop at the original deadline. Check their actual delays and callbacks.
+  function cameraTimer(node, owner) {
+    const assignment = node.parent
+    const block = assignment.parent?.parent
+    if (!ts.isBinaryExpression(assignment) || !block || !ts.isBlock(block)) return false
+    const call = compact(assignment.getText())
+    const name = owner?.name?.getText()
+    const value = (scope, key) => compact(variable(scope, key)?.getText() ?? '')
+    const timeout = numeric(variable(scripts.get(CAMERA_DRIVER), 'playbackTimeout'))
+    if (name === 'watchPlayback' && call === 'timer=setTimeout(stalled,playbackTimeout)' && timeout === 18_000) {
+      const listener = block.parent.parent
+      if (block === owner.body) exception(CAMERA_DRIVER, 'camera startup watchdog')
+      else if (ts.isCallExpression(listener) && listener.expression.getText() === 'video.addEventListener' &&
+          listener.arguments[0].getText() === "'timeupdate'") exception(CAMERA_DRIVER, 'camera progress watchdog')
+      else return false
+      return true
+    }
+    const player = owner?.parent
+    if (player?.parent?.name?.getText() !== 'playCamera' || value(player, 'opened') !== 'performance.now()' ||
+        value(player, 'deadline') !== 'opened+300_000') return false
+    if (name === 'start' && call === 'timer=setTimeout(recover,due-now)' && timeout === 18_000 &&
+        value(block, 'now') === 'performance.now()' &&
+        value(block, 'due') === 'Math.max(opened+45_000,now+30_000-playbackTimeout)') {
+      exception(CAMERA_DRIVER, 'camera retry')
+      return true
+    }
+    const minimum = block.statements[2]
+    if (name === 'recover' && call === 'timer=setTimeout(fail,remaining)' &&
+        minimum && compact(minimum.getText()) === 'if(remaining<1000||coolingDown())returnfail()' &&
+        value(block, 'remaining') === 'deadline-performance.now()' && value(player, 'fail') === "()=>finish('failed')") {
+      exception(CAMERA_DRIVER, 'camera deadline')
+      return true
+    }
+    return false
+  }
+
   function visit(file, node, owner) {
     if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) owner = node
     const name = owner?.name?.getText()
@@ -518,7 +555,7 @@ function inspectTimers(scripts, components, report) {
         } else if (knownTimeout && file === VERSION && name === 'schedule' && delayText === 'delay' &&
             callback && compact(callback.getText()) === '()=>{this.timer=nullrun()}') {
           exception(file, 'version scheduling adapter')
-        } else {
+        } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
@@ -555,7 +592,8 @@ function inspectTimers(scripts, components, report) {
       }
     })
   }
-  for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter']) {
+  for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')

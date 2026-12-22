@@ -1011,6 +1011,7 @@ test('the room view keeps its title and total, puts the status between them and 
 test('nothing under src is a fixture, demo or sample, and only the gated binding submits an action', () => {
   const root = join(import.meta.dirname, '..', 'src')
   const files = readdirSync(root, { recursive: true, withFileTypes: true }).filter((file) => file.isFile())
+  const grantedCalls: string[] = []
   assert.ok(files.length > 10)
   for (const file of files) {
     const path = join(file.parentPath, file.name)
@@ -1020,10 +1021,11 @@ test('nothing under src is a fixture, demo or sample, and only the gated binding
     // Generic command API stays in the isolated harness. Only the view binding
     // calls the connected session's grant-checked sender.
     if (!path.endsWith(join('core', 'session.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
-    if (!path.endsWith(join('shell', 'controls.ts'))) assert.doesNotMatch(text, /\.sendGranted\(/, path)
+    grantedCalls.push(...Array.from(text.matchAll(/\.sendGranted\s*\(/g), () => path))
     // Same origin only: no address is written into the client.
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)
   }
+  assert.deepEqual(grantedCalls, [join(root, 'shell', 'control-store.ts')])
 })
 
 test('room ranges compare full units before shortening their visible labels', () => {

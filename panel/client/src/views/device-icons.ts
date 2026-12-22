@@ -22,6 +22,7 @@ const icons = {
   switch: 'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 4h6v10H9Zm3 2v3',
   plug: 'M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0Zm6 9v4',
   television: 'M4 5h16v12H4Zm4 16h8m-4-4v4',
+  garage: 'M2 21V7l10-5 10 5v14M6 21V10h12v11M6 14h12M6 18h12',
   scene: 'm12 3 1.8 5.7L20 11l-6.2 2.3L12 19l-1.8-5.7L4 11l6.2-2.3ZM20 3v3m-1.5-1.5h3M4 17v4m-2-2h4',
   climate: 'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0Zm3-6v10m6-12h3m-3 4h2',
   door: 'M5 21V3h14v18M5 21h14M14 12h.01',
@@ -46,7 +47,7 @@ export function deviceIcon(entry: Entry): { name: DeviceIcon; path: string; fill
       : /ceiling|main|recessed|can light/.test(label) ? 'ceiling'
       : 'bulb'
   } else if (entry.kind === 'fan' || entry.group === 'fans') name = 'fan'
-  else if (entry.kind === 'cover' || entry.group === 'covers') name = 'shades'
+  else if (entry.kind === 'cover' || entry.group === 'covers') name = entry.attributes.device_class === 'garage' ? 'garage' : 'shades'
   else if (entry.kind === 'scene' || entry.group === 'scenes') name = 'scene'
   else if (entry.kind === 'switch' || entry.group === 'switches') name = /outlet|plug/.test(label) ? 'plug' : 'switch'
   else if (entry.kind === 'media_player' || entry.group === 'media') name = /\btv\b|television|display/.test(label) ? 'television' : 'media'

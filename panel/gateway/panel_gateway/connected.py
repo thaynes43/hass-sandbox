@@ -310,7 +310,7 @@ class ConnectedFeature(FeatureSpec):
         glance: list[GlanceRow] | None = None
         cycle: Rotation | None = None
         countdowns: list[dict[str, str | bool]] = []
-        notices: list[dict[str, str | bool]] = []
+        notices: list[dict[str, str | bool | int]] = []
         paused: bool | None = None
         attrs: dict[str, AttributeValue] = {}
         if not isinstance(state, str) or state in _NO_STATE:

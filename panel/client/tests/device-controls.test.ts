@@ -5,6 +5,7 @@ import type { Model } from '../src/core/protocol.ts'
 import { PanelSession, type FeedbackReason, type SessionState } from '../src/core/session.ts'
 import { attributeRows, describe, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { devicePress } from '../src/views/device-press.ts'
+import { volumeDrag } from '../src/views/volume-drag.ts'
 import { MockNet, read } from './helpers.ts'
 
 const room = 'rooms/kitchen-dining'
@@ -453,4 +454,189 @@ test('a native button click uses its original handle once and a moved, cancelled
   invoke(pointer, current)
   invoke({ ...pointer, isTrusted: false, detail: 0 }, current)
   assert.deepEqual(hits, ['original'])
+})
+
+test('Home playback offers the one action that fits the reported state, and only when granted', () => {
+  const media = (state: string | null, ops: string[]) => device('media_player', 'music', state, {}, ops, 'home')
+  for (const [state, operation] of [['playing', 'pause'], ['paused', 'play'], ['idle', 'play']]) {
+    const player = media(state, ['play', 'pause'])
+    const playback = player.controls.playback(player.entry)
+    assert.equal(playback?.operation, operation)
+    assert.equal(playback?.enabled, true)
+    playback?.invoke()
+    assert.deepEqual(player.calls, [{ id: lightKey + '.' + operation, args: {} }])
+  }
+  for (const state of ['off', 'standby', 'buffering', 'unknown', 'unavailable', '', null]) {
+    const player = media(state, ['play', 'pause'])
+    assert.equal(player.controls.playback(player.entry), undefined, String(state))
+  }
+  // No grant, or only another one: no button at all.
+  for (const player of [media('playing', []), media('playing', ['play', 'volume'])]) {
+    assert.equal(player.controls.playback(player.entry), undefined)
+  }
+  const light = device('light', 'lights', 'on', {}, ['set'])
+  assert.equal(light.controls.playback(light.entry), undefined)
+})
+
+test('Home playback retains the submitted action across player updates and reports its own failure', () => {
+  for (const [op, from, to, reverse, verb] of [
+    ['pause', 'playing', 'paused', 'play', 'Pause'],
+    ['play', 'idle', 'playing', 'pause', 'Play'],
+  ] as const) {
+    for (const both of [true, false]) {
+      const ops = both ? [op, reverse] : [op]
+      const { binding, controls, entry, calls } = device('media_player', 'music', from, {}, ops, 'home')
+      const id = entry.key + '.' + op
+      const allowed = ops.map(name => entry.key + '.' + name)
+      const update = (state: string, patch: Partial<SessionState>, grants = allowed) => {
+        const model = { [entry.key]: { ...entry, state } }
+        const player = get(readView('home', model).entries)
+        const session = live(model, { viewId: 'home', requestedViewId: 'home', ...patch })
+        return binding.update(session, [player], grants).playback(player)
+      }
+      controls.playback(entry)?.invoke()
+      for (const state of ['buffering', to]) {
+        const pending = update(state, { pendingActions: [id] })
+        assert.equal(pending?.operation, op)
+        assert.equal(pending?.pending, true)
+        assert.equal(pending?.enabled, false)
+        pending?.invoke()
+      }
+      const feedback = { id: 1, actionId: id, reason: both ? 'error' : 'timeout' } as const
+      const failed = update(to, { feedback })
+      assert.equal(failed?.note, verb + (both ? ' · Not confirmed' : ' · No confirmation'))
+      assert.equal(failed?.operation, both ? reverse : op)
+      assert.equal(failed?.enabled, both)
+      if (!both) failed?.invoke()
+      assert.deepEqual(calls, [{ id, args: {} }])
+      assert.equal(update(to, { feedback }, []), undefined)
+      assert.equal(update(to, {})?.operation, both ? reverse : undefined)
+    }
+  }
+})
+
+test('exact volume needs its own grant, a usable report and a whole percent', () => {
+  const player = device('media_player', 'music', 'playing', { volume_level: 0.254 }, ['volume'], 'home')
+  const volume = player.controls.volume(player.entry)
+  assert.equal(volume?.value, 25)
+  for (const percent of [25, -1, 101, 30.5, Number.NaN, Infinity]) volume?.invoke(percent)
+  assert.equal(player.calls.length, 0)
+  for (const percent of [0, 37, 100]) volume?.invoke(percent)
+  assert.deepEqual(player.calls.map(call => call.args), [{ percent: 0 }, { percent: 37 }, { percent: 100 }])
+  for (const volume_level of [undefined, null, '0.5', -0.1, 1.1, true]) {
+    const bad = device('media_player', 'music', 'playing', { volume_level: volume_level as never }, ['volume'], 'home')
+    assert.equal(bad.controls.volume(bad.entry), undefined, String(volume_level))
+  }
+  for (const state of ['off', 'buffering', 'unknown', 'unavailable', null]) {
+    const bad = device('media_player', 'music', state, { volume_level: 0.5 }, ['volume'], 'home')
+    assert.equal(bad.controls.volume(bad.entry), undefined, String(state))
+  }
+  const ungranted = device('media_player', 'music', 'playing', { volume_level: 0.5 }, ['play', 'pause'], 'home')
+  assert.equal(ungranted.controls.volume(ungranted.entry), undefined)
+})
+
+/** One granted Home player, a slider 200 px wide from x = 100, and every percent the drag showed. */
+function slider() {
+  const model = { [lightKey]: { label: 'Kitchen', group: 'music', kind: 'media_player', state: 'playing', attributes: { volume_level: 0.25 } } }
+  const calls: { id: string; args: Model }[] = []
+  const cache: EntryCache = new WeakMap()
+  const binding = bindRoom('home', (id, args) => { calls.push({ id, args }); return 'sent' }, true)
+  const shown: (number | null)[] = []
+  const drag = volumeDrag(percent => shown.push(percent))
+  const update = (patch: Partial<SessionState> = {}, current: Model = model) => {
+    const entry = get(readView('home', current, cache).entries)
+    const controls = binding.update(live(current, { viewId: 'home', requestedViewId: 'home', ...patch }), [entry], [lightKey + '.volume'])
+    const volume = controls.volume(entry)
+    drag.sync(entry, volume)
+    return { entry, volume }
+  }
+  const track = Object.assign(new EventTarget(), {
+    getBoundingClientRect: () => ({ left: 100, width: 200 }), setPointerCapture() {},
+  })
+  const at = (clientX: number, patch = {}) => ({
+    isTrusted: true, currentTarget: track, isPrimary: true, pointerId: 1, button: 0, clientX, ...patch,
+  }) as unknown as PointerEvent
+  const key = (name: string, patch = {}) => ({ isTrusted: true, key: name, repeat: false, preventDefault() {}, ...patch }) as KeyboardEvent
+  return { model, calls, binding, shown, drag, update, at, key }
+}
+
+test('a volume drag previews every point and sends one exact level, on release only', () => {
+  const { calls, shown, drag, update, at } = slider()
+  const { entry, volume } = update()
+  drag.down(at(160), entry, volume)
+  drag.move(at(200))
+  // An unrelated update of the same reading does not end the gesture.
+  update()
+  drag.move(at(900))
+  drag.move(at(0))
+  drag.move(at(174))
+  drag.move(at(300, { pointerId: 2 }))
+  drag.up(at(300, { pointerId: 2 }))
+  assert.deepEqual(shown, [30, 50, 100, 0, 37])
+  assert.deepEqual(calls, [])
+  drag.up(at(174))
+  drag.up(at(174))
+  assert.deepEqual(calls, [{ id: lightKey + '.volume', args: { percent: 37 } }])
+  assert.equal(shown.at(-1), null)
+  // Released where it began: nothing to change.
+  drag.down(at(200), entry, volume)
+  drag.up(at(150))
+  assert.equal(calls.length, 1)
+})
+
+test('a drag ends unsent on cancel, a new reading, a pending command, stale data or a closed layer', () => {
+  const louder = (model: Model) => ({ [lightKey]: { ...(model[lightKey] as Model), attributes: { volume_level: 0.6 } } })
+  const endings: ((rig: ReturnType<typeof slider>) => void)[] = [
+    ({ drag }) => drag.cancel(),
+    ({ drag, key, update }) => { const { entry, volume } = update(); drag.keydown(key('Escape'), entry, volume) },
+    ({ update, model }) => update({}, louder(model)),
+    ({ update }) => update({ pendingActions: [lightKey + '.pause'] }),
+    ({ update }) => update({ stale: true }),
+    ({ update }) => update({ available: false }),
+    ({ update }) => update({ controlsEnabled: false }),
+    ({ update }) => update({ epoch: 8 }),
+    ({ binding }) => binding.clear(),
+  ]
+  for (const [index, end] of endings.entries()) {
+    const rig = slider()
+    const { entry, volume } = rig.update()
+    rig.drag.down(rig.at(200), entry, volume)
+    end(rig)
+    rig.drag.up(rig.at(200))
+    assert.deepEqual(rig.calls, [], 'ending ' + index)
+    assert.equal(rig.shown.at(-1), null)
+  }
+  // Nothing begins while pending, without a grant, from a script or a second button.
+  const rig = slider()
+  const busy = rig.update({ pendingActions: [lightKey + '.volume'] })
+  assert.equal(busy.volume?.pending, true)
+  rig.drag.down(rig.at(200), busy.entry, busy.volume)
+  rig.drag.down(rig.at(200), busy.entry, undefined)
+  const free = rig.update()
+  rig.drag.down(rig.at(200, { isTrusted: false }), free.entry, free.volume)
+  rig.drag.down(rig.at(200, { button: 2 }), free.entry, free.volume)
+  rig.drag.up(rig.at(200))
+  assert.deepEqual([rig.shown, rig.calls], [[], []])
+})
+
+test('held volume keys move by whole percents and send once, when released', () => {
+  const { calls, shown, drag, update, key } = slider()
+  const { entry, volume } = update()
+  drag.keydown(key('ArrowRight'), entry, volume)
+  drag.keydown(key('ArrowRight', { repeat: true }), entry, volume)
+  drag.keydown(key('PageUp'), entry, volume)
+  assert.deepEqual([shown, calls], [[26, 27, 37], []])
+  drag.keyup(key('Shift'))
+  assert.equal(calls.length, 0)
+  drag.keyup(key('PageUp'))
+  drag.keyup(key('ArrowRight'))
+  assert.deepEqual(calls.map(call => call.args), [{ percent: 37 }])
+  // A repeat left over from an ended gesture starts nothing, and Tab is not taken.
+  drag.keydown(key('ArrowLeft', { repeat: true }), entry, volume)
+  drag.keydown(key('Tab'), entry, volume)
+  drag.keyup(key('ArrowLeft'))
+  assert.equal(calls.length, 1)
+  drag.keydown(key('Home'), entry, volume)
+  drag.keyup(key('Home'))
+  assert.deepEqual(calls.at(-1)?.args, { percent: 0 })
 })

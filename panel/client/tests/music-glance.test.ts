@@ -15,7 +15,7 @@ test('the compact music glance uses the validated reading and opens the existing
   assert.doesNotThrow(() => compile(source, { filename: 'MusicGlance.svelte', generate: 'server' }))
   assert.match(source, /const playing = \$derived\(nowPlaying\(entry\)\)/)
   assert.match(group, /\{#if !music \|\| \$arrange\.on\}/)
-  assert.match(group, /<MusicGlance entry=\{music\} others=\{Math\.max\(0, entries\.length - 1\)\} \/>/)
+  assert.match(group, /<MusicGlance entry=\{music\} others=\{Math\.max\(0, entries\.length - 1\)\} control=\{!!playback\} note=\{playback\?\.note\} \/>/)
   assert.match(source, /\{entry\.label\}/)
   assert.match(source, /\{playing\.title \|\| playing\.state\}/)
   assert.match(source, /\{#if playing\.artist\}<span class="artist ell">\{playing\.artist\}<\/span>\{\/if\}/)
@@ -32,6 +32,29 @@ test('the card contains passive text and a static speaker, with no apparent play
   assert.match(source, /class="speaker" aria-hidden="true"/)
   assert.match(source, /class="level" aria-hidden="true"/)
   assert.match(source, /\{#if others\}<span class="others">\+\{others\}<\/span>\{\/if\}/)
+})
+
+test('Play or Pause lies beside the Home card, only from the gated binding on Home and never while arranging', () => {
+  const toggle = readFileSync(join(client, 'src/views/MusicPlayback.svelte'), 'utf8')
+  const slider = readFileSync(join(client, 'src/views/VolumeSlider.svelte'), 'utf8')
+  for (const [filename, text] of [['GroupCard', group], ['MusicPlayback', toggle], ['VolumeSlider', slider]]) {
+    assert.deepEqual(compile(text, { filename: filename + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [], filename)
+  }
+  assert.match(group, /<\/button>\s*\{#if music && \$route\.kind === 'home' && !\$arrange\.on\}<MusicPlayback entry=\{music\} report=/,
+    'a sibling, so a press cannot open the detail')
+  const store = readFileSync(join(client, 'src/shell/control-store.ts'), 'utf8')
+  const grants = readFileSync(join(client, 'src/core/device-grants.ts'), 'utf8')
+  assert.doesNotMatch(group + toggle + store + grants, /^\s*import [^\n]*shell\/controls/m, 'room controls stay on demand')
+  assert.doesNotMatch(toggle + store + grants, /\bimport\s*\(/, 'mounting music never fetches an on-demand sheet')
+  assert.match(store, /import\.meta\.env\.VITE_PANEL_CONTROLS !== '1' \|\| !active \|\| !\('sendGranted' in client\)/)
+  assert.match(toggle, /controlStore<Pick<DeviceControls, 'playback'>>\(bindGrants\)/)
+  assert.match(toggle, /const action = \$derived\(\$controls\?\.playback\(entry\)\)/)
+  assert.match(slider, /class="volume-fill" data-width=\{shown\}/)
+  assert.doesNotMatch(slider, /style[:=]|attr\(data-width/)
+  assert.match(readFileSync(join(client, 'src/styles/glance.css'), 'utf8'), /\.detail \.volume-fill \{ width: attr\(data-width %\)/)
+  assert.match(toggle, /\{#if action\}\s*<button/)
+  assert.match(toggle, /disabled=\{!action\.enabled\} aria-busy=\{action\.pending\}/)
+  assert.match(toggle, /onclick=\{event => invoke\(event, action\?\.invoke\)\}/)
 })
 
 test('scoped styles contain the content and use existing theme roles', () => {

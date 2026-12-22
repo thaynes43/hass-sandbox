@@ -7,7 +7,9 @@ import {
   MAX_NOTICE_CHARS,
   SWIPE_MIN_PX,
   glanceFit,
+  holdPin,
   keyStep,
+  lifetimeText,
   locate,
   noticeGlance,
   noticeMark,
@@ -16,6 +18,7 @@ import {
   noticeTurn,
   noticesOf,
   pinAt,
+  priorityText,
   stepPin,
   swipeStep,
   type Notice,
@@ -23,7 +26,7 @@ import {
   type NoticeHold,
   type Pin,
 } from '../src/core/notice-view.ts'
-import type { Entry } from '../src/core/view-model.ts'
+import { formatClock, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -124,12 +127,13 @@ test('the live view follows the active text, and the first text when none is act
   assert.deepEqual([idle.index, idle.activeIndex, idle.shown?.active, idle.live], [0, -1, false, true])
 })
 
-test('Previous and Next reach every text in order and stop at both ends', () => {
+test('Previous and Next reach every text in order and go round both ends, as the deployed card does', () => {
   const texts = Array.from({ length: MAX_NOTICES }, (_, at) => notice(`Sample ${at + 1}`, at === 4))
   const entry = sensor(texts)
   const seen = new Set<string>()
-  let pin = walk(entry, Array.from({ length: MAX_NOTICES }, () => -1))
-  assert.equal(pin?.index, 0, 'Previous stops on the first text')
+  let pin = walk(entry, [-1, -1, -1, -1])
+  assert.equal(pin?.index, 0)
+  assert.equal(walk(entry, [-1], pin)?.index, MAX_NOTICES - 1, 'Previous goes round to the last text')
   for (let at = 0; at < MAX_NOTICES; at += 1) {
     const sheet = noticeSheet(entry, NOW, pin)
     assert.equal(sheet.index, at)
@@ -138,7 +142,7 @@ test('Previous and Next reach every text in order and stop at both ends', () => 
     pin = stepPin(sheet, 1) ?? pin
   }
   assert.equal(seen.size, MAX_NOTICES)
-  assert.equal(pin?.index, MAX_NOTICES - 1, 'Next stops on the last text')
+  assert.equal(pin?.index, 0, 'Next goes round to the first text')
 })
 
 test('a reader who browses stays on their text while the display rotates', () => {
@@ -264,7 +268,7 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   assert.doesNotMatch(source, /https?:|\/\/[a-z]|<a\b|<img|\{@html|href=|\bsend\(|session\b|runtime\.ts/i)
   assert.equal(source.match(/\$effect\(/g)?.length, 1, 'one reactive cleanup for removed selections')
   // Steps and Back to live are chips, and a chip is at least the 64px touch target.
-  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 5)
+  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 6)
   assert.match(source, /\.top,\s*nav \{[^}]*min-height: var\(--tap\)/)
   // The stage leaves a vertical move to the page, so a swipe never blocks scrolling the text.
   assert.match(source, /\.stage \{[^}]*touch-action: pan-y/)
@@ -304,16 +308,17 @@ test('with no text on the display the Home card keeps its usual readings and sho
   }
 })
 
-test('a step on the Home card reads the next or the previous text and stops at either end', () => {
+test('a step on the Home card reads the next or the previous text and goes round either end', () => {
   const entries = [sensor(THREE)]
   const next = browse(entries, [1])
   assert.equal(next.sheet?.shown?.text, 'Sample three')
   assert.equal(next.sheet?.live, false)
   assert.deepEqual(next.hold, { key: 'notice_001', pin: { text: 'Sample three', index: 2 } })
   assert.equal(browse(entries, [-1]).sheet?.shown?.text, 'Sample one')
-  // Past either end nothing changes: the place is kept as it was.
-  assert.deepEqual(browse(entries, [1, 1, 1]).hold, next.hold)
-  assert.equal(browse(entries, [-1, -1]).sheet?.shown?.text, 'Sample one')
+  // Past either end it goes round, and a full turn is back on the display.
+  assert.equal(browse(entries, [1, 1]).sheet?.shown?.text, 'Sample one')
+  assert.equal(browse(entries, [-1, -1]).sheet?.shown?.text, 'Sample three')
+  assert.equal(browse(entries, [1, 1, 1]).hold, null)
   // A list of one has nowhere to step.
   const one = [sensor([notice('Sample one', true)])]
   assert.equal(browse(one, [1]).hold, null)
@@ -322,7 +327,7 @@ test('a step on the Home card reads the next or the previous text and stops at e
 
 test('a step back onto the text on the display follows it again', () => {
   const entries = [sensor(THREE)]
-  for (const steps of [[1, -1], [-1, 1], [1, 1, -1], [-1, 1, 1, -1]]) {
+  for (const steps of [[1, -1], [-1, 1], [1, 1, 1], [-1, 1, 1, -1]]) {
     const back = browse(entries, steps)
     assert.equal(back.hold, null)
     assert.equal(back.sheet?.live, true)
@@ -447,4 +452,69 @@ test('browsing on Home is kept in the card only: no timer, storage, request or c
   assert.ok(card.includes('if (pinned && notice?.live !== false) pinned = null'))
   assert.equal(card.match(/\bontouchend=/g)?.length, 1)
   assert.equal(card.match(/\bonkeydown=/g)?.length, 1)
+})
+
+// Priority, lifetime and holding: what the deployed card shows or does, without its write path.
+
+const MADE = NOW / 1000 - 600
+
+function dated(text: string, active: boolean, createdAt: number, art?: string): Notice {
+  return { text, active, priority: 50, createdAt, expiresAt: createdAt + 3600, ...(art && { art }) }
+}
+
+test('malformed metadata is left out and never costs the notice its text', () => {
+  const good = { priority: 100, createdAt: MADE, expiresAt: MADE + 60 }
+  assert.deepEqual(noticesOf(sensor([{ ...notice('Sample'), ...good, source_id: 'x' }])), [{ ...notice('Sample'), ...good }])
+  for (const bad of [
+    { priority: '100' }, { priority: 101 }, { priority: -1 }, { priority: 2.5 }, { priority: true }, { priority: null },
+    { createdAt: MADE }, { expiresAt: MADE }, { createdAt: MADE, expiresAt: MADE - 1 }, { createdAt: '1', expiresAt: MADE },
+    { createdAt: NaN, expiresAt: MADE }, { createdAt: MADE, expiresAt: Infinity }, { createdAt: MADE * 1000, expiresAt: MADE * 1000 },
+  ]) assert.deepEqual(noticesOf(sensor([{ ...notice('Sample'), ...bad }])), [notice('Sample')], JSON.stringify(bad))
+})
+
+test('priority and lifetime are worded from what the publisher sent, or not at all', () => {
+  assert.deepEqual([100, 50, 25, 10, 0, undefined].map(priorityText),
+    ['Urgent', 'Standard priority', 'Low priority', 'Low priority', 'Low priority', ''])
+  const at = (left: number) => lifetimeText({ ...notice('Sample'), createdAt: MADE, expiresAt: NOW / 1000 + left }, NOW)
+  const made = `Created ${formatClock(MADE * 1000, NOW)} · `
+  assert.deepEqual([7200, 5400, 3599, 60, 59, 0, -30].map(at), [
+    '2h remaining', '1h 30m remaining', '59m remaining', '1m remaining', 'Under 1m remaining', 'Expired', 'Expired',
+  ].map(words => made + words))
+  assert.equal(lifetimeText(notice('Sample'), NOW), '')
+})
+
+test('two notices with the same words keep their own picture through a reorder', () => {
+  const [first, second] = ['a'.repeat(32), 'b'.repeat(32)]
+  const list = [dated('Same', true, MADE), dated('Same', false, MADE - 60), notice('Other')]
+  const pin = pinAt(list, 1)
+  assert.deepEqual(pin, { text: 'Same', index: 1, createdAt: MADE - 60 })
+  const moved = [dated('New', true, MADE + 5), dated('Same', false, MADE, first), dated('Same', false, MADE - 60, second)]
+  assert.equal(locate(moved, pin as Pin), 2)
+  // Published again with a new time, the same words are still what was being read.
+  assert.equal(locate([dated('Same', true, MADE + 90)], pin as Pin), 0)
+})
+
+test('a hold keeps the text on this display only, and reports a publisher pause apart from it', () => {
+  const entry = sensor(THREE)
+  const pin = holdPin(noticeSheet(entry, NOW))
+  const rotated = sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)])
+  const held = noticeSheet(rotated, NOW, pin)
+  assert.deepEqual([held.shown?.text, held.live, held.paused], ['Sample two', false, false])
+  assert.equal(noticeSheet(sensor(THREE, { notificationPaused: true }), NOW).paused, true)
+  assert.equal(noticeSheet(sensor(THREE, { notificationPaused: true, state: null }), NOW, pin).paused, false)
+  assert.equal(holdPin(noticeSheet(sensor([notice('Sample only', true)]), NOW)), null)
+  assert.equal(holdPin(noticeSheet(sensor(THREE, { state: 'unavailable' }), NOW)), null)
+})
+
+test('an empty feed says so, and an unavailable one never reads as empty', () => {
+  assert.equal(noticeSheet(sensor(undefined, { state: '0 notifications', attributes: {} }), NOW).mode, 'empty')
+  for (const state of ['2 notifications', 'error', null, 'unavailable']) {
+    assert.equal(noticeSheet(sensor(undefined, { state, attributes: {} }), NOW).mode, 'generic', String(state))
+  }
+})
+
+test('the detail offers no dismissal and no shared pause, and says which pause it reports', () => {
+  assert.doesNotMatch(source, /dismiss(?!ed selection)|toggle_pause|sendGranted|controls\b/i)
+  assert.match(source, /\{#if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
+  assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => place\(entry\.key, holdPin\(sheet\)\)\}/)
 })

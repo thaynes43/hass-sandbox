@@ -1,5 +1,23 @@
-export type CameraPhase = 'idle' | 'starting' | 'playing' | 'failed'
-const validKey = (key: string) => /^[\w-]{1,64}$/.test(key)
+export type CameraPhase = 'idle' | 'starting' | 'playing' | 'stalled' | 'failed'
+const validKey = (key: unknown) => typeof key === 'string' && /^[\w-]{1,64}$/.test(key)
+const visible = () => !document.hidden && document.visibilityState === 'visible'
+const playbackTimeout = 18_000
+const cooldown = 300_000
+const recoveryKey = 'panel-camera-recovery'
+let nextRecovery = 0
+
+// Share the watchdog cooldown across wall/focus changes. Store only a time,
+// never camera keys, epochs or media. Restricted displays can use memory alone.
+function coolingDown() {
+  if (performance.now() < nextRecovery) return true
+  try {
+    const last = Number(window.localStorage.getItem(recoveryKey))
+    const age = Date.now() - last
+    return Number.isSafeInteger(last) && last > 0 && age >= 0 && age < cooldown
+  } catch {
+    return false
+  }
+}
 
 // One view owns one request, one SourceBuffer and one object URL. The parent
 // keeps the still underneath until play() confirms playback.
@@ -7,29 +25,101 @@ export function playCamera(
   video: HTMLVideoElement, target: string | readonly string[], epoch: number,
   show: (state: CameraPhase) => void, switching = false,
 ) {
-  const controller = new AbortController()
-  const { signal } = controller
+  // Retain the exact admitted order even if the calling view replaces its list.
+  const requested = Array.isArray(target) ? [...target] : target
+  const opened = performance.now()
+  const deadline = opened + 300_000 // A recovery cannot extend the original live output.
+  let attempt: AbortController
+  let timer: ReturnType<typeof setTimeout>
+  let done = false
+  function finish(state: 'idle' | 'failed') {
+    if (done) return
+    done = true
+    clearTimeout(timer)
+    document.removeEventListener('visibilitychange', stop)
+    attempt.abort()
+    show(state)
+  }
+  const stop = () => finish('idle')
+  const fail = () => finish('failed')
+
+  function recover() {
+    if (done || !visible()) return stop()
+    const remaining = deadline - performance.now()
+    // Avoid starting a stream that would need a sub-second stop timer.
+    if (remaining < 1000 || coolingDown()) return fail()
+    nextRecovery = performance.now() + cooldown
+    try {
+      window.localStorage.setItem(recoveryKey, String(Date.now()))
+    } catch { /* the in-memory deadline still applies */ }
+    timer = setTimeout(fail, remaining)
+    start(true)
+  }
+
+  function start(retry: boolean) {
+    attempt = new AbortController()
+    show('starting')
+    connect(video, requested, epoch, attempt.signal, switching && !retry, state => {
+      if (state === 'playing') return show(state)
+      if (state === 'failed' || retry || coolingDown()) return fail()
+      // Release the slot at the existing 18s cutoff. Wait on stills for
+      // 30s without progress and at least 45s since this player opened.
+      const now = performance.now()
+      const due = Math.max(opened + 45_000, now + 30_000 - playbackTimeout)
+      if (due >= deadline) return fail()
+      attempt.abort()
+      timer = setTimeout(recover, due - now)
+      show('stalled')
+    })
+  }
+
+  if (!visible()) return () => {}
+  document.addEventListener('visibilitychange', stop)
+  start(false)
+  return stop
+}
+
+function connect(
+  video: HTMLVideoElement, target: string | readonly string[], epoch: number,
+  signal: AbortSignal, switching: boolean, report: (state: 'playing' | 'stalled' | 'failed') => void,
+) {
   let url = ''
   let pending = 0
   let timer: ReturnType<typeof setTimeout>
 
-  function close(state: CameraPhase) {
-    if (signal.aborted) return
+  signal.addEventListener('abort', () => {
     clearTimeout(timer)
-    controller.abort()
     if (url) {
       URL.revokeObjectURL(url)
       video.removeAttribute('src')
       video.load()
     }
-    show(state)
-  }
-  const fail = () => close('failed')
-  const stop = () => close('idle')
-  function watchdog() {
-    pending = 0
+  }, { once: true })
+  const fail = () => { if (!signal.aborted) report('failed') }
+
+  function watchPlayback() {
+    let last = video.currentTime
+    if (!Number.isFinite(last) || last < 0) return fail()
+    let advanced = false
+    function stalled() {
+      // A missing event alone does not establish a freeze. Only retry when
+      // the clock is still at the last observed playback position.
+      if (!advanced || video.currentTime !== last || video.paused || video.ended || video.seeking || !visible()) return fail()
+      report('stalled')
+    }
     clearTimeout(timer)
-    timer = setTimeout(fail, 18_000)
+    timer = setTimeout(stalled, playbackTimeout)
+    video.addEventListener('timeupdate', () => {
+      const time = video.currentTime
+      if (!Number.isFinite(time) || time < 0) return fail()
+      if (time <= last || video.paused || video.ended || video.seeking) return
+      last = time
+      advanced = true
+      pending = 0
+      clearTimeout(timer)
+      timer = setTimeout(stalled, playbackTimeout)
+    }, { signal })
+    report('playing')
   }
   function once(target: EventTarget, event: string) {
     return new Promise<void>((resolve) => {
@@ -45,7 +135,7 @@ export function playCamera(
       if (!validKey(target)) return fail()
       path = `./media/cameras/${target}/live`
     } else {
-      if (target.length !== 9 || new Set(target).size !== 9 || !target.every(validKey)) return fail()
+      if (!Array.isArray(target) || target.length !== 9 || new Set(target).size !== 9 || !target.every(validKey)) return fail()
       headers['X-Panel-Keys'] = target.join()
     }
     const open = () => fetch(path, {
@@ -58,7 +148,7 @@ export function playCamera(
       await response.body?.cancel()
       if (signal.aborted) return
       await new Promise<void>(resolve => setTimeout(resolve, 1000))
-      if (signal.aborted) return
+      if (signal.aborted || !visible()) return fail()
       response = await open()
     }
     if (response.redirected || response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || !response.body) return fail()
@@ -112,11 +202,7 @@ export function playCamera(
           // HLS fragments need not start at timestamp zero.
           video.currentTime = ranges.start(0)
           void video.play().then(() => {
-            if (!signal.aborted) {
-              video.addEventListener('timeupdate', watchdog, { signal })
-              watchdog()
-              show('playing')
-            }
+            if (!signal.aborted) watchPlayback()
           }, fail)
         }
         while (ranges.end(ranges.length - 1) - video.currentTime > 8) {
@@ -132,12 +218,7 @@ export function playCamera(
     }
   }
 
-  if (!document.hidden) {
-    show('starting')
-    document.addEventListener('visibilitychange', stop, { signal })
-    // Allow a cold HA stream to publish its first complete HLS segment.
-    timer = setTimeout(fail, 75_000)
-    void stream().catch(fail)
-  }
-  return stop
+  // Allow a cold HA stream to publish its first complete HLS segment.
+  timer = setTimeout(fail, 75_000)
+  void stream().catch(fail)
 }

@@ -52,6 +52,7 @@ because the gateway checks message size only after receiving a frame.
 | `server.py` | FastAPI factory. |
 | `transport.py` | Production `websockets` client, used only when configured. |
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
+| `timer_commands.py` | Isolated kitchen timer commands (OP1411): exact add, cancel and stop calls for the existing relay script. Not wired: nothing imports it and no display is granted a timer action. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
@@ -304,6 +305,8 @@ in other groups, including the same cover in a room view.
 
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
+A plain subtitle of up to 120 characters is optional. An unsafe one is left out
+and its countdown stays. A list over the cache bound drops subtitles and artwork first.
 The display receives no publisher record IDs, file paths, prompts or raw source objects.
 
 For Home Movies, only the media dashboard status publisher supplies listings.
@@ -311,6 +314,12 @@ An `ok` or `partial` report can add `movieRows` with category, title, optional
 year and runtime in minutes. Four known categories provide up to twenty visible
 titles each. Filtering precedes caching. Hidden records, poster paths and raw metadata
 stay out of the model. Errors remove all listings.
+A row can also carry `details`, bounded text for the title a viewer opens: subtitle,
+certification, genres, director, tagline, release date, TMDb, IMDb and Rotten Tomatoes
+ratings, box office, and `showing` when a configured theater lists the film. Only
+facts already in that status list are sent. The synopsis and the showtimes themselves
+are published only on the publisher's detail sensor after a `get_detail` command, which
+can query TMDb. The gateway neither reads that sensor nor sends the command.
 
 On Home, visible movie, notice and countdown rows may include an opaque `art`
 revision. It identifies an already published file on the same HA instance.
@@ -410,6 +419,8 @@ supplies an entity ID, upstream URL or service name.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
+  A well-formed published `priority` (0 to 100) and lifetime (`createdAt` with
+  `expiresAt`, epoch seconds) go with the text. Malformed values are dropped.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
 - In season, `schoolDays` contains date, title, text and status for up to 28

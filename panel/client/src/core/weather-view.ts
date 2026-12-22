@@ -1,5 +1,5 @@
 import { DAY_MS, civilTime, civilToday, isoDate, longWeekday, monthDay, shortWeekday } from './civil.ts'
-import { describe, type AttributeValue, type Entry, type Tone } from './view-model.ts'
+import { describe, numeric, temperatureUnit, type Entry, type Tone } from './view-model.ts'
 
 /**
  * The daily forecast beside a weather reading. Nothing here invents a value:
@@ -31,7 +31,9 @@ export interface DayRow {
   /** The month and day, such as Mar 12. */
   monthDay: string
   condition: string | null
-  /** Whole degrees with a degree sign and no scale letter. */
+  /** Local sprite name for a recognised condition only. */
+  icon?: string
+  /** Whole temperatures with the source's scale when available. */
   high: string | null
   low: string | null
   /** A complete, increasing interval for comparing visible days. */
@@ -68,6 +70,15 @@ const CONDITIONS: ReadonlyMap<string, string> = new Map([
   ['windy-variant', 'Windy and cloudy'],
 ])
 
+/** Only exact HA codes select shapes. Never use an arbitrary state as a sprite name. */
+export function weatherIcon(code: unknown): string | undefined {
+  if (typeof code !== 'string' || !CONDITIONS.has(code)) return
+  if (code === 'sunny') return 'weather'
+  if (code === 'clear-night') return 'moon'
+  if (code === 'exceptional') return 'alert'
+  return `weather-${code}`
+}
+
 /** The name of a condition slug, or null when there is no condition to name. */
 export function conditionName(slug: unknown): string | null {
   if (typeof slug !== 'string') return null
@@ -88,9 +99,9 @@ function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function wholeDegrees(parsed: number | null): string | null {
+function wholeDegrees(parsed: number | null, unit: string | null = null): string | null {
   // Adding zero turns a rounded negative zero into zero.
-  return parsed === null ? null : `${Math.round(parsed) + 0}°`
+  return parsed === null ? null : `${Math.round(parsed) + 0}${unit === 'K' ? ' K' : unit ?? '°'}`
 }
 
 /**
@@ -101,6 +112,7 @@ function wholeDegrees(parsed: number | null): string | null {
 export function forecastDays(entry: Entry, now: number): DayRow[] {
   const raw: unknown = (entry as WeatherEntry).forecast
   if (!Array.isArray(raw)) return []
+  const unit = temperatureUnit(entry.attributes)
   const today = civilToday(now)
   const todayTime = civilTime(today)
   const tomorrow = todayTime === null ? null : isoDate(todayTime + DAY_MS)
@@ -116,17 +128,16 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
     const condition = conditionName(source.condition)
     const upper = finite(source.high)
     const lower = finite(source.low)
-    const high = wholeDegrees(upper)
-    const low = wholeDegrees(lower)
     const chance = finite(source.precipitation)
     const known = chance !== null && chance >= 0 && chance <= 100 ? Math.round(chance) : null
     const precipitation = known === null ? null : `${known}%`
     const name = date === today ? 'Today' : date === tomorrow ? 'Tomorrow' : longWeekday.format(time)
     const dated = monthDay.format(time)
+    // Calendar headings use the original scale-free summary.
     const said = [
       condition,
-      high && `high ${high}`,
-      low && `low ${low}`,
+      upper !== null && `high ${wholeDegrees(upper)}`,
+      lower !== null && `low ${wholeDegrees(lower)}`,
       precipitation && `${precipitation} chance of precipitation`,
     ].filter(Boolean)
     seen.set(date, {
@@ -135,8 +146,9 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
       name,
       monthDay: dated,
       condition,
-      high,
-      low,
+      icon: weatherIcon(source.condition),
+      high: wholeDegrees(upper, unit),
+      low: wholeDegrees(lower, unit),
       range: lower !== null && upper !== null && lower < upper ? [lower, upper] : undefined,
       precipitation,
       wet: known !== null && known > 0,
@@ -160,11 +172,6 @@ export interface WeatherReading {
   note: boolean
 }
 
-function hasNumber(value: AttributeValue | undefined): boolean {
-  if (typeof value === 'number') return true
-  return typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))
-}
-
 export function weatherReading(entry: Entry, now: number): WeatherReading {
   const reading = describe(entry, now)
   const base = { key: entry.key, label: entry.label, value: reading.value, tone: reading.tone, note: reading.note === true }
@@ -173,21 +180,13 @@ export function weatherReading(entry: Entry, now: number): WeatherReading {
     return { ...base, condition: reading.title !== entry.label ? reading.title : null, detail: reading.detail }
   }
   const condition = conditionName(entry.state)
-  const humidity = hasNumber(entry.attributes.humidity) ? `${Math.round(Number(entry.attributes.humidity))}% humidity` : ''
+  const percent = numeric(entry.attributes.humidity)
+  const humidity = percent !== null && percent >= 0 && percent <= 100 ? `${Math.round(percent)}% humidity` : ''
   // With no temperature the condition is the reading itself, so it is said once.
-  if (!hasNumber(entry.attributes.temperature)) {
+  if (numeric(entry.attributes.temperature) === null) {
     return { ...base, value: condition ?? reading.value, condition: null, detail: humidity }
   }
   return { ...base, condition, detail: humidity }
-}
-
-/** The scale the entry itself names for its temperatures, or null. It is never guessed. */
-function temperatureUnit(entry: Entry): string | null {
-  for (const name of ['temperature_unit', 'unit_of_measurement']) {
-    const unit = entry.attributes[name]
-    if (typeof unit === 'string' && /^(?:°[CF]|K)$/.test(unit.trim())) return unit.trim()
-  }
-  return null
 }
 
 export interface ForecastSection {
@@ -203,7 +202,7 @@ export function forecastSections(entries: readonly Entry[], now: number): Foreca
   for (const entry of entries) {
     if (entry.kind !== 'weather') continue
     const days = forecastDays(entry, now)
-    if (days.length > 0) sections.push({ key: entry.key, label: entry.label, unit: temperatureUnit(entry), days })
+    if (days.length > 0) sections.push({ key: entry.key, label: entry.label, unit: temperatureUnit(entry.attributes), days })
   }
   return sections
 }
