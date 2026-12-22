@@ -100,7 +100,9 @@
     <CameraVideo cameraKey={selected} {wallKeys} {wallEnabled} {epoch} {onphase} />
   {/if}
   {#if !selected && frames && phase !== 'playing'}
-    <span class="wall-status" role="status">{wallKeys && phase !== 'failed' ? 'Starting live…' : 'Snapshots'}</span>
+    <span class="wall-status" role="status">
+      {phase === 'stalled' ? 'Playback stalled. Retrying…' : phase === 'starting' ? 'Starting live…' : 'Snapshots'}
+    </span>
   {/if}
 </section>
 

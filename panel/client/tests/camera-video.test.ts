@@ -10,16 +10,23 @@ const bytes = (text: string) => new TextEncoder().encode(text)
 const mime = 'application/octet-stream'
 const wall = ['west', 'south', 'north', 'east', 'one', 'two', 'three', 'four', 'five']
 
-beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+let now = 0
+beforeEach(() => {
+  // Each case starts beyond the previous display cooldown.
+  now += 1_000_000
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now })
+  mock.method(performance, 'now', () => Date.now())
+})
 afterEach(() => {
   mock.timers.reset()
   mock.restoreAll()
   Reflect.deleteProperty(globalThis, 'MediaSource')
   Reflect.deleteProperty(globalThis, 'document')
+  Reflect.deleteProperty(globalThis, 'window')
 })
 
 function rig() {
-  const page = Object.assign(new EventTarget(), { hidden: false })
+  const page = Object.assign(new EventTarget(), { hidden: false, visibilityState: 'visible' })
   const appends: Uint8Array[] = []
   const removals: number[][] = []
   const revoked: string[] = []
@@ -33,7 +40,7 @@ function rig() {
     remove(start: number, end: number) { removals.push([start, end]) },
   })
   const video = Object.assign(new EventTarget(), {
-    muted: false, currentTime: 0, src: '',
+    muted: false, currentTime: 0, src: '', paused: false, ended: false, seeking: false,
     play: async () => {},
     removeAttribute(name: string) { assert.equal(name, 'src'); video.src = '' },
     load: mock.fn(),
@@ -63,11 +70,65 @@ function rig() {
   return {
     page, appends, removals, revoked, states, requests, types, ranges, buffer, video,
     Source, create, chunks, pull, input, reply,
+    advance(time: number) {
+      video.currentTime = time
+      video.dispatchEvent(new Event('timeupdate'))
+    },
+    nextBody(prelude = 'avc1.64001F\nx') {
+      reply.body = new ReadableStream({ start(c) { c.enqueue(bytes(prelude)) } })
+    },
     start: (key: string | string[] = 'Test_1-a', epoch = 23, switching = false) =>
       playCamera(video as unknown as HTMLVideoElement, key, epoch, (state) => states.push(state), switching),
     update: async () => { buffer.dispatchEvent(new Event('updateend')); await setImmediate() },
   }
 }
+
+async function playing(target: string | string[] = 'Test_1-a') {
+  const r = rig()
+  r.chunks.push(bytes('avc1.64001F\nx'))
+  const stop = r.start(target)
+  await setImmediate()
+  r.ranges.length = 1
+  await r.update()
+  assert.deepEqual(r.states, ['starting', 'playing'])
+  return { ...r, stop }
+}
+
+test('a frozen wall releases the slot, waits through grace, then reopens the same muted wall only once', async () => {
+  const keys = [...wall]
+  const r = await playing(keys)
+  keys.reverse()
+  r.advance(21)
+  mock.timers.tick(17_999)
+  r.advance(21)
+  mock.timers.tick(1)
+  assert.deepEqual(r.states, ['starting', 'playing', 'stalled'])
+  assert.ok(r.requests[0].options.signal?.aborted)
+  assert.deepEqual(r.revoked, ['blob:owned'])
+  assert.equal(r.video.src, '')
+  r.input.error(new Error('late read'))
+  r.nextBody()
+  mock.timers.tick(26_999)
+  await setImmediate()
+  assert.equal(r.requests.length, 1)
+  mock.timers.tick(1)
+  await setImmediate()
+  assert.equal(r.requests.length, 2)
+  const [first, second] = r.requests
+  assert.equal(second.path, first.path)
+  assert.deepEqual(second.options.headers, first.options.headers)
+  assert.equal(second.options.signal?.aborted, false)
+  await r.update()
+  assert.ok(r.video.muted)
+  assert.deepEqual(r.states, ['starting', 'playing', 'stalled', 'starting', 'playing'])
+  r.advance(22)
+  mock.timers.tick(18_000)
+  assert.equal(r.states.at(-1), 'failed')
+  assert.ok(second.options.signal?.aborted)
+  assert.equal(r.revoked.length, 2)
+  mock.timers.tick(600_000)
+  assert.equal(r.requests.length, 2)
+})
 
 test('one muted mosaic sends all nine Home keys in the exact supplied order', async () => {
   const r = rig()
