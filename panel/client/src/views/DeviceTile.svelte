@@ -12,7 +12,7 @@
   const fault = $derived(!unavailable && (['jammed', 'error', 'fault', 'problem'].includes(entry.state ?? '') ||
     (entry.state === 'on' && ['problem', 'smoke', 'gas', 'moisture', 'battery'].includes(String(entry.attributes.device_class)))))
   const active = $derived(!unavailable && !fault && (entry.kind === 'scene' ? false :
-    ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto'].includes(entry.state ?? '')))
+    ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto', 'unlocked'].includes(entry.state ?? '')))
   const warm = $derived(entry.kind === 'light' || entry.group === 'lights')
 
   // Retained attributes on an off or unavailable device must not imply a current output.
@@ -103,6 +103,7 @@
     background: color-mix(in srgb, var(--device-accent) 13%, var(--surface));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--device-accent) 17%, transparent);
   }
+  .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
   .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
   button { min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
   .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 4px; color: inherit; }
@@ -147,8 +148,8 @@
     .level { margin-top: 1px; }
   }
   @media (min-height: 960px) {
-    :global(.room[data-room='kitchen-dining']) .whole { padding-inline: 14px; gap: 14px; }
-    :global(.room[data-room='kitchen-dining']) .symbol { width: 48px; height: 48px; border-radius: 50%; }
-    :global(.room[data-room='kitchen-dining']) .caption { gap: 3px; }
+    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .whole { padding-inline: 14px; gap: 14px; }
+    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .symbol { width: 48px; height: 48px; border-radius: 50%; }
+    :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .caption { gap: 3px; }
   }
 </style>

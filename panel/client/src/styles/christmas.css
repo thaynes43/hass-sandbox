@@ -24,7 +24,7 @@
 }
 
 [data-palette='christmas'] .clock,
-[data-palette='christmas'] .rail a:not([aria-current]) span,
+[data-palette='christmas'] .rail a:not([aria-current]) span:first-child,
 [data-palette='christmas'] .home .group .badge {
   color: var(--primary);
 }

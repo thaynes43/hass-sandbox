@@ -196,6 +196,7 @@ function inspectHome(files, components, scripts, report) {
   let entryScripts = 0
   let slotViews = 0
   let appSlots = 0
+  let homeSlots = 0
   let videoSlots = 0
 
   const registry = scripts.get(REGISTRY)
@@ -230,6 +231,8 @@ function inspectHome(files, components, scripts, report) {
     const expression = value && compact(component.source.slice(value.start, value.end))
     if (file === APP && expression === 'ROUTE_MODULES[$route.kind]' && usesRegistry(component.scripts[0], file, 'ROUTE_MODULES')) {
       appSlots += 1
+    } else if (file === APP && expression === 'ROUTE_MODULES.home' && usesRegistry(component.scripts[0], file, 'ROUTE_MODULES')) {
+      homeSlots += 1
       mounted(REGISTRY, 'ROUTE_MODULES', { key: 'home', file: HOME })
     } else if (file === HOME && expression === 'load') {
       const parent = parents.findLast((ancestor) => ancestor.type === 'RegularElement')
@@ -343,7 +346,7 @@ function inspectHome(files, components, scripts, report) {
   const app = boot && defaultImports(mains, MAIN).get(boot.expression.arguments[0]?.getText())
   if (app !== APP) complain(MAIN, 'missing connected App mount')
   else visit(app)
-  if (entryScripts !== 1 || appSlots !== 1 || slotViews !== 1 || lanes.sort().join() !== 'free,keep,wide') {
+  if (entryScripts !== 1 || appSlots !== 1 || homeSlots !== 1 || slotViews !== 1 || lanes.sort().join() !== 'free,keep,wide') {
     complain(HOME, 'incomplete entry, route or three-lane slot coverage')
   }
   for (const template of homeTemplates) {

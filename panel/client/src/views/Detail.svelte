@@ -36,7 +36,9 @@
       void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => {})
     }
     document.getElementById('detail-back')?.focus()
-    return () => void tick().then(() => opener?.focus({ preventScroll: true }))
+    return () => void tick().then(() => {
+      if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true })
+    })
   })
 
   // The sheet reads the live view, so it keeps up with diffs while it is open.
@@ -71,7 +73,7 @@
   const agenda = $derived(homeGroup === 'calendar' && hasCalendarReadings(entries))
 </script>
 
-<div class="detail" data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" role="dialog" aria-label={$detail?.title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   <div class="line">
     <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}

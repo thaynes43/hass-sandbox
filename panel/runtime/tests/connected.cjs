@@ -10,7 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
-async function withDisplay(browser, admission, check, week = false, cameras = null) {
+async function withDisplay(browser, admission, check, week = false, cameras = null, hasTouch = true) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
     ['panel/runtime/tests/browser_server.py'],
@@ -46,7 +46,7 @@ async function withDisplay(browser, admission, check, week = false, cameras = nu
     assert.ok(origin.startsWith('https://127.0.0.1:'))
     ctx = await browser.newContext({
       ignoreHTTPSErrors: true,
-      hasTouch: true,
+      hasTouch,
       viewport: { width: 1920, height: 1080 },
       timezoneId: 'America/New_York',
     })
@@ -176,7 +176,7 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   await send('disconnect')
   await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
-  assert.equal(await page.locator('[data-backdrop]').count(), 0, 'denial must release room context')
+  assert.equal(await page.locator('.home-layer .group, .home-layer img, .home-layer video').count(), 0, 'denial must release retained Home readings and media')
   assert.deepEqual(faults, [])
   await page.reload()
   assert.equal(new URL(page.url()).pathname, '/activate')
@@ -358,20 +358,55 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await id('arrange-bar').waitFor(hidden)
   assert.equal(snapshots.length, start)
 
-  for (const [index, slug] of slugs.entries()) {
-    const current = room(slug)
-    const before = snapshots.length
-    await current.tap()
-    await id('entry-row_' + (index + 1) + '_0').waitFor()
-    assert.equal(await current.getAttribute('aria-current'), 'page')
-    assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
-    if (index % 2) {
-      await id('group-lights-detail').tap()
-      await detail.waitFor()
+  const viewportBeforeDock = page.viewportSize()
+  const paint = (link) => link.evaluate(node => {
+    const style = getComputedStyle(node)
+    return ['backgroundColor', 'backgroundImage', 'color', 'borderColor', 'boxShadow', 'transform']
+      .map(name => style[name])
+  })
+  try {
+    for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+      await page.setViewportSize(viewport)
+      for (const input of ['mouse', 'touch']) {
+        for (const [index, slug] of slugs.entries()) {
+          const current = room(slug)
+          await page.mouse.move(1, 1)
+          const idle = await paint(current)
+          if (input === 'mouse') await current.hover()
+          const resting = await paint(current)
+          const activate = () => input === 'mouse' ? current.click() : current.tap()
+          const before = snapshots.length
+          await activate()
+          await id('entry-row_' + (index + 1) + '_0').waitFor()
+          assert.equal(await current.getAttribute('aria-current'), 'page')
+          assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
+          if (index % 2) {
+            await id('group-lights-detail').tap()
+            await detail.waitFor()
+          }
+          await activate()
+          await home()
+          await id('panel-room').waitFor({ state: 'detached' })
+          await page.waitForFunction(() => !document.querySelector('.rail [aria-current]'))
+          assert.equal(await detail.count(), 0, 'dock retap must discard nested room state')
+          await page.waitForFunction(({ testId, expected }) => {
+            const style = getComputedStyle(document.querySelector(`[data-testid="${testId}"]`))
+            return ['backgroundColor', 'backgroundImage', 'color', 'borderColor', 'boxShadow', 'transform']
+              .every((name, i) => style[name] === expected[i])
+          }, { testId: 'nav-' + slug, expected: resting })
+          assert.deepEqual(await paint(current), resting,
+            `${input} retap must restore the resting dock paint: ${slug} at ${viewport.width}`)
+          await page.mouse.move(1, 1)
+          assert.deepEqual(await paint(current), idle, 'leaving the dock must remove pointer hover paint')
+          await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
+          assert.equal(await page.locator('[data-state="faulted"]').count(), 0,
+            `${input} dock retap must leave Home free of fault tiles`)
+          assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
+        }
+      }
     }
-    await current.tap()
-    await home()
-    assert.deepEqual(snapshots.slice(before), ['rooms/' + slug, 'home'])
+  } finally {
+    await page.setViewportSize(viewportBeforeDock)
   }
 
   await room(slugs[0]).tap()
@@ -399,7 +434,7 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   const loaded = scripts()
   await id('nav-diagnostics').tap()
   await id('fault-drill').waitFor()
-  assert.equal(await page.locator('[data-backdrop]').count(), 0)
+  assert.equal(await page.locator('.home-layer .group').count(), 0)
   assert.equal(scripts(), loaded + 1)
   await id('seed-fault').tap()
   const fault = page.locator('[data-slot="diagnostics.fault-drill"][data-state="faulted"]')
@@ -411,6 +446,46 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await home()
   assert.equal(scripts(), loaded + 1)
   assert.equal(sockets.length, initial)
+}
+
+// Mouse events in a touch context do not exercise fine-pointer hover rules.
+async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
+  await page.goto(origin + '/')
+  await home()
+  assert.equal(await page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), true)
+  const properties = ['backgroundColor', 'backgroundImage', 'color', 'borderColor', 'boxShadow', 'transform']
+  const paint = link => link.evaluate((node, names) => {
+    const style = getComputedStyle(node)
+    return names.map(name => style[name])
+  }, properties)
+  for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
+    await page.setViewportSize(viewport)
+    for (const [index, slug] of slugs.entries()) {
+      const link = id('nav-' + slug)
+      await page.mouse.move(1, 1)
+      const idle = await paint(link)
+      await link.hover()
+      const hovered = await paint(link)
+      assert.notDeepEqual(hovered, idle, 'desktop hover must visibly identify the room')
+      await link.click()
+      await id('entry-row_' + (index + 1) + '_0').waitFor()
+      assert.equal(await link.getAttribute('aria-current'), 'page')
+      if (index % 2) await page.getByRole('button', { name: 'Close room', exact: true }).click()
+      else await link.click()
+      await home()
+      await id('panel-room').waitFor({ state: 'detached' })
+      await page.waitForFunction(() => !document.querySelector('.rail [aria-current], .home-layer .wide[inert]'))
+      await link.hover()
+      await page.waitForFunction(({ testId, expected, names }) => {
+        const style = getComputedStyle(document.querySelector(`[data-testid="${testId}"]`))
+        return names.every((name, i) => style[name] === expected[i])
+      }, { testId: 'nav-' + slug, expected: hovered, names: properties })
+      await page.mouse.move(1, 1)
+      assert.deepEqual(await paint(link), idle, 'closing a room must restore its idle desktop paint')
+      assert.equal(await page.locator('[data-state="faulted"]').count(), 0)
+    }
+  }
+  assert.deepEqual(faults, [])
 }
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
@@ -446,7 +521,7 @@ async function checkSharedAddress({ ctx, origin, page, send }) {
 async function checkMargins({ page, id, home, slugs, requests }) {
   const sheet = id('detail')
   const room = id('panel-room')
-  const backdrop = page.locator('[data-backdrop]')
+  const backdrop = page.locator('.home-layer')
   const originalViewport = page.viewportSize()
   const focused = async (trigger) => {
     await page.waitForFunction((testId) => document.activeElement?.getAttribute('data-testid') === testId,
@@ -455,22 +530,38 @@ async function checkMargins({ page, id, home, slugs, requests }) {
   const bareHome = async () => {
     await home()
     assert.equal(new URL(page.url()).hash, '#/')
-    assert.equal(await backdrop.count(), 0, 'dismissed Home must release its room context')
+    assert.equal(await backdrop.getAttribute('inert'), null, 'dismissed Home must be interactive again')
+    assert.equal(await room.count(), 0, 'dismissed room state must be removed')
     assert.equal(await sheet.count(), 0, 'an outside tap must not open a Home card underneath')
     assert.equal(await id('arrange-bar').count(), 0)
   }
+  const captureHome = async () => {
+    await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
+    return backdrop.evaluate(node => {
+      window.retainedHomeCards = [...node.querySelectorAll('.group[data-count]')]
+      return window.retainedHomeCards.map(card => [card.dataset.slot, card.dataset.count, card.textContent.trim()])
+    })
+  }
+  let expectedHome
   const staticContext = async () => {
     await backdrop.waitFor()
     assert.equal(await backdrop.getAttribute('aria-hidden'), 'true')
     assert.equal(await backdrop.evaluate((node) => node.hasAttribute('inert') && node.inert), true,
       'the backdrop itself must be inert in Chromium 134')
-    assert.equal(await backdrop.locator('a, button, input, select, textarea, [role="button"], [tabindex]').count(), 0)
-    assert.equal(await backdrop.locator('img, video, audio, source, iframe, object, embed').count(), 0)
-    assert.equal(await backdrop.evaluate((node) => [...node.children].some(child => {
-      const box = child.getBoundingClientRect()
-      return box.width > 0 && box.height > 0
-    })), true, 'room backdrop must retain visible structural Home context')
-    const effects = await page.locator('[data-backdrop], main > .scrim').evaluateAll((nodes) => nodes.map(node => {
+    const cards = await backdrop.evaluate(node => {
+      const cards = [...node.querySelectorAll('.group[data-count]')]
+      return {
+        sameNodes: cards.length === window.retainedHomeCards.length && cards.every((card, i) => card === window.retainedHomeCards[i]),
+        readings: cards.map(card => [card.dataset.slot, card.dataset.count, card.textContent.trim()]),
+        visible: cards.every(card => { const box = card.getBoundingClientRect(); return box.width > 0 && box.height > 0 }),
+      }
+    })
+    assert.ok(expectedHome.length >= 14 && expectedHome.every(card => Number(card[1]) > 0), 'capture actual populated Home cards')
+    assert.equal(cards.sameNodes, true, 'opening a room must preserve every real Home card node')
+    assert.deepEqual(cards.readings, expectedHome, 'room navigation must retain the real Home readings')
+    assert.equal(cards.visible, true, 'real Home cards remain laid out behind the room')
+    assert.equal(await backdrop.locator('video, audio, source, iframe, object, embed').count(), 0)
+    const effects = await page.locator('.home-layer, main > .scrim').evaluateAll((nodes) => nodes.map(node => {
       const style = getComputedStyle(node)
       return [style.filter, style.backdropFilter || 'none', style.animationName]
     }))
@@ -486,7 +577,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
       const ids = nodes.map(node => node.getAttribute('data-testid'))
       return ids.filter((id, index) => ids.indexOf(id) !== index)
     })
-    assert.deepEqual(duplicates, [], 'static Home must not duplicate interactive test IDs')
+    assert.deepEqual(duplicates, [], 'retained Home must not duplicate interactive test IDs')
   }
   const tapOutside = async (layer, side) => {
     const box = await layer.boundingBox()
@@ -507,7 +598,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
       if (keyboard) await page.keyboard.press('Enter')
       else await weather.tap()
       await sheet.waitFor()
-      assert.equal(await backdrop.count(), 0, 'a Home detail does not need a room backdrop')
+      assert.equal(await backdrop.getAttribute('inert'), null, 'Home detail preserves its own card tree')
       if (keyboard) await page.keyboard.press('Escape')
       else await tapOutside(sheet, false)
       await sheet.waitFor({ state: 'hidden' })
@@ -520,6 +611,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
       for (const [i, slug] of selected.entries()) {
         const trigger = id('nav-' + slug)
         const light = id('entry-row_' + (slugs.indexOf(slug) + 1) + '_0')
+        expectedHome = await captureHome()
         const before = requests.length
         await trigger.tap()
         await light.waitFor()
@@ -552,12 +644,13 @@ async function checkMargins({ page, id, home, slugs, requests }) {
           await focused(light)
         }
         assert.deepEqual(requests.slice(before).filter(url => /\/(?:assets\/(?:art|frame|yard)|media\/cameras)\//.test(new URL(url).pathname)), [],
-          'a static room backdrop must issue no media requests')
+          'retained Home must issue no hidden media requests')
         await tapOutside(room, i % 2)
         await bareHome()
         await focused(trigger)
         // Exercise the room's keyboard route independently of touch focus behavior.
         if (i === 0) {
+          expectedHome = await captureHome()
           await trigger.focus()
           await page.keyboard.press('Enter')
           await light.waitFor()
@@ -570,6 +663,7 @@ async function checkMargins({ page, id, home, slugs, requests }) {
       }
     }
   } finally {
+    await page.evaluate(() => { delete window.retainedHomeCards })
     await page.setViewportSize(originalViewport)
   }
 }
@@ -639,12 +733,24 @@ async function checkRoomArrange({ page, id, home, slugs }) {
       const first = links[0].icon
       assert.ok(first && first.width > 0 && first.height > 0)
       for (const { hit, icon, labels } of links) {
-        assert.ok(icon && ['top', 'bottom', 'width', 'height'].every(edge => Math.abs(icon[edge] - first[edge]) <= 1),
-          'all twelve rail icon boxes must align at ' + viewport.height)
+        assert.ok(icon && ['width', 'height'].every(edge => Math.abs(icon[edge] - first[edge]) <= 1),
+          'all twelve rail icon boxes must have consistent dimensions at ' + viewport.height)
         assert.ok(Math.abs((icon.left + icon.right) - (hit.left + hit.right)) <= 2,
           'each rail icon must be centered in its hit target')
         assert.ok(labels.length > 0 && labels.every(label => label.left >= hit.left - 1 && label.right <= hit.right + 1 &&
           label.top >= hit.top - 1 && label.bottom <= hit.bottom + 1), 'rail labels must fit their hit targets')
+        const group = {
+          left: Math.min(icon.left, ...labels.map(label => label.left)),
+          right: Math.max(icon.right, ...labels.map(label => label.right)),
+          top: Math.min(icon.top, ...labels.map(label => label.top)),
+          bottom: Math.max(icon.bottom, ...labels.map(label => label.bottom)),
+        }
+        // Measure the union of rendered label lines and icon, including the
+        // second line of a wrapped name; a centered empty label track is insufficient.
+        assert.ok(Math.abs((group.left + group.right - hit.left - hit.right) / 2) <= 2,
+          'the actual icon and label group must center horizontally at ' + viewport.width)
+        assert.ok(Math.abs((group.top + group.bottom - hit.top - hit.bottom) / 2) <= 2,
+          'the actual icon and label group must center vertically at ' + viewport.width + ': ' + JSON.stringify({ hit, group }))
       }
     }
     await id('nav-' + slug).tap()
@@ -688,7 +794,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
       await focusedArrange()
       assert.equal(new URL(page.url()).hash, '#/rooms/' + slug, 'cancel must dismiss only the editor')
       assert.deepEqual(await rendered(), rowIds('entry-', [keys[1]]), 'cancel must discard the reset draft')
-      await page.locator('[data-backdrop]').waitFor()
+      await page.locator('.home-layer[inert] .group[data-count]').first().waitFor()
     }
     await openEditor()
     assert.deepEqual(await draftOrder(), [...keys].reverse(), 'cancel must leave the saved order intact')
@@ -702,7 +808,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
     assert.equal(await room.count(), 0)
     assert.equal(await editor.count(), 0)
     assert.equal(await detail.count(), 0)
-    assert.equal(await page.locator('[data-backdrop], main > .scrim').count(), 0, 'finish on bare Home')
+    assert.equal(await page.locator('.home-layer[inert], main > .scrim').count(), 0, 'finish on bare Home')
   } finally {
     await page.setViewportSize(originalViewport)
   }
@@ -788,35 +894,44 @@ async function checkLan(display) {
   await checkRoomArrange(display)
   await audit()
 
-  // A stale room must release the backdrop and recover without losing the open sheet.
+  // An outage discards retained Home; room-only recovery must not revive it.
   await id('nav-' + slugs[0]).tap()
   await id('entry-row_1_0').tap()
   await detail.waitFor()
-  const backdrop = page.locator('[data-backdrop]')
-  await backdrop.waitFor()
+  const backdrop = page.locator('.home-layer .group')
+  await backdrop.first().waitFor()
   await send('outage')
   await stale.waitFor()
-  await backdrop.waitFor({ state: 'detached' })
+  await backdrop.first().waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.home-layer img, .home-layer video').count(), 0)
   assert.ok(await detail.isVisible())
   await send('resume')
   await stale.waitFor({ state: 'hidden' })
-  await backdrop.waitFor()
+  assert.equal(await backdrop.count(), 0, 'room recovery cannot resurrect pre-outage Home data')
   await detail.getByTestId('detail-row_1_0').waitFor()
   await back.tap()
+  await id('nav-home').tap()
+  await home()
+  await weather.getByText('62°C', { exact: true }).waitFor()
+  await id('nav-' + slugs[0]).tap()
+  await id('entry-row_1_0').waitFor()
+  await backdrop.first().waitFor()
+  await backdrop.filter({ hasText: '62°C' }).first().waitFor()
 
-  // Revocation must release a room's static context even beneath Theme.
+
+  // Revocation must release retained readings and media even beneath Theme.
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   await send('unlist')
   await stale.getByText('This display is not signed in').waitFor()
   await id('theme-close').tap()
-  await page.locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
+  await id('panel-room').locator('[data-testid="panel-state"][data-state="unauthorized"]').waitFor()
   assert.equal(await page.locator('[data-testid^="entry-"]').count(), 0)
-  assert.equal(await page.locator('[data-backdrop]').count(), 0, 'denial must release room context')
+  assert.equal(await page.locator('.home-layer .group, .home-layer img, .home-layer video').count(), 0, 'denial must release retained Home readings and media')
   const denied = await page.reload()
   assert.equal(denied.status(), 403)
   assert.equal(await page.title(), 'Panel access denied')
-  assert.equal(await page.locator('[data-backdrop]').count(), 0)
+  assert.equal(await page.locator('.home-layer .group').count(), 0)
   await page.getByRole('heading', { name: 'Panel access denied' }).waitFor()
   assert.equal(await page.locator('script, link, img, iframe, form').count(), 0)
   // The outgoing app can still retry up to navigation commit. Check the denied
@@ -2228,6 +2343,7 @@ if (require.main === module) (async () => {
       browser.version(),
     )
     await withDisplay(browser, 'lan', checkLan)
+    await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

@@ -1,10 +1,14 @@
 <script lang="ts">
   import { staleNotice } from '../core/status.ts'
-  import { session, themeOpen } from '../shell/runtime.ts'
+  import { route, session, themeOpen } from '../shell/runtime.ts'
 
   let { revision, album, art, yard }: { revision: string; album?: string; art?: boolean; yard?: boolean } = $props()
   const live = session.state
-  const current = $derived(!staleNotice($live, yard ? 'rooms/front-yard' : 'home'))
+  const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
+  const current = $derived(!$live.denied && !$live.stale && $live.available &&
+    (!active || !staleNotice($live, yard ? 'rooms/front-yard' : 'home')))
+  const canLoad = $derived(active && $live.phase === 'live' &&
+    $live.viewId === (yard ? 'rooms/front-yard' : 'home') && $live.requestedViewId === $live.viewId)
   // A timer tick can replace a reading with an equivalent object. Only a
   // new revision should cancel the request.
   const source = $derived((yard ? './assets/yard/' : art ? './assets/art/' : './assets/frame/') + revision)
@@ -42,6 +46,10 @@
   // upstream URL, photo library access or independent polling in the browser.
   $effect(() => {
     if (!visible || !current) return show(null)
+    // A room covers Home, without starting or retrying hidden image work.
+    // A decoded frame can remain behind it only while this connection is healthy.
+    if (!canLoad) return
+    if (owned && source === shownSource) return
     // An illustration belongs to one caption. Never show the previous
     // artwork under the next caption while its request is in flight.
     const path = source

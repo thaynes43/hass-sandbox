@@ -16,7 +16,7 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -91,7 +91,7 @@
     scrollTop: number
     contains(other: unknown): boolean
   }
-  let scroller: Scroller | undefined = $state.raw()
+  let scroller: Scroller | null | undefined = $state.raw()
   let overflow = $state.raw(false)
   let atEnd = $state.raw(false)
 
@@ -100,7 +100,7 @@
     // How far the rows can move.
     const reach = box ? box.scrollHeight - box.clientHeight : 0
     overflow = reach > 1
-    atEnd = box !== undefined && box.scrollTop >= reach - 1
+    atEnd = !!box && box.scrollTop >= reach - 1
   }
 
   $effect(() => {
