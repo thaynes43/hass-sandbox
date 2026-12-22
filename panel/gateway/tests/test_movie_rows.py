@@ -4,7 +4,13 @@ import json
 
 import pytest
 
-from panel_gateway.movie_rows import CATEGORIES, movie_rows
+from panel_gateway.movie_rows import (
+    CATEGORIES,
+    MovieListing,
+    art_rows,
+    listing,
+    movie_rows,
+)
 
 ROW_KEYS = ["category", "title", "year", "runtime"]
 
@@ -318,3 +324,140 @@ def test_input_is_not_mutated() -> None:
     movie_rows(attrs)
 
     assert json.dumps(attrs, sort_keys=True) == snapshot
+
+
+FACTS: dict[str, object] = {
+    "subtitle": "Opens Jan 9",
+    "rating": "NR",
+    "certification": "PG-13",
+    "genres": "Drama, Sci-Fi & Fantasy",
+    "director": "A. B. Sample",
+    "tagline": "Every tide turns.",
+    "release_date": "2031-01-09",
+    "tmdb_score": 7.449,
+    "imdb_rating": 8,
+    "rt_critics": 91,
+    "rt_audience": 100,
+    "revenue": 120_400_000,
+    "has_showtimes": True,
+}
+
+
+def sent(**categories: object) -> list[dict[str, object]]:
+    kept = listing(categories)
+    assert kept is not None
+    return art_rows(kept)
+
+
+def test_a_title_sends_only_the_named_facts_its_list_already_carries() -> None:
+    private = {
+        "summary": "secret plot", "tmdb_id": 4412, "poster_path": "/abc.jpg", "liked": True,
+        "added_at": "2030-12-01T00:00:00", "vote_count": 5150, "tmdb_popularity": 61.5, "source": "tmdb",
+    }
+    [row] = sent(coming_soon=[item("Sample Harbor", **FACTS, **private)])
+
+    assert row["details"] == {
+        "subtitle": "Opens Jan 9",
+        "certification": "PG-13",
+        "genres": "Drama, Sci-Fi & Fantasy",
+        "director": "A. B. Sample",
+        "tagline": "Every tide turns.",
+        "released": "2031-01-09",
+        "tmdb": "7.4",
+        "imdb": "8.0",
+        "critics": "91",
+        "audience": "100",
+        "revenue": "120400000",
+        "showing": "yes",
+    }
+    blob = json.dumps(row)
+    for leaked in ("tmdb-", "secret", "4412", "abc.jpg", "liked", "2030-12", "5150", "61.5", "source"):
+        assert leaked not in blob
+
+
+def test_a_content_rating_stands_in_only_without_a_certification() -> None:
+    rows = sent(plex_shows=[item("One", rating="TV-14"), item("Two", rating="NR", certification="PG")])
+
+    assert [row["details"] for row in rows] == [{"certification": "TV-14"}, {"certification": "PG"}]
+
+
+def test_a_row_without_facts_keeps_its_exact_shape() -> None:
+    [row] = sent(plex_movies=[item("Plain", year=2031)])
+
+    assert row == {"category": "plex_movies", "title": "Plain", "year": "2031", "runtime": ""}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        dict.fromkeys(FACTS),
+        dict.fromkeys(FACTS, ""),
+        dict.fromkeys(FACTS, 0),
+        dict.fromkeys(FACTS, -1),
+        {key: ["Sample"] for key in FACTS},
+        {key: {"a": 1} for key in FACTS},
+        dict.fromkeys(FACTS, "<b>Bold</b>"),
+        dict.fromkeys(FACTS, "https://example.test/x"),
+        dict.fromkeys(FACTS, "x" * 1025),
+        {"tmdb_score": float("nan"), "imdb_rating": float("inf")},
+        {"tmdb_score": 10.1, "imdb_rating": "8.1", "rt_critics": 101, "rt_audience": 55.5},
+        {"tmdb_score": True, "imdb_rating": 0.01, "rt_critics": True, "revenue": 10**11},
+        {"release_date": "2031-02-30"},
+        {"release_date": "2031-02-03T00:00"},
+        {"release_date": "20310203"},
+        {"has_showtimes": "true"},
+        {"has_showtimes": 1},
+    ],
+)
+def test_a_malformed_fact_is_left_out_and_never_costs_its_row(fields: dict[str, object]) -> None:
+    [row] = sent(in_theaters=[item("Kept", **fields)])
+
+    assert row == {"category": "in_theaters", "title": "Kept", "year": "", "runtime": ""}
+
+
+def test_a_fact_that_echoes_an_identifier_is_left_out() -> None:
+    entry = {
+        "id": "plex-991", "title": "Kept", "tagline": "See plex-991", "director": "abcdef0123456789abcdef01",
+        "genres": "Drama",
+    }
+    [row] = sent(plex_movies=[entry])
+
+    assert row["details"] == {"genres": "Drama"}
+
+
+def test_long_facts_are_clipped_within_their_own_limit() -> None:
+    long = "é😀" * 200
+    [row] = sent(plex_movies=[item("Kept", **dict.fromkeys(("tagline", "genres", "certification"), long))])
+
+    details = row["details"]
+    assert isinstance(details, dict)
+    for key, units in (("tagline", 160), ("genres", 80), ("certification", 16)):
+        assert details[key].endswith("…")
+        assert len(details[key].encode("utf-16-le")) <= units * 2
+
+
+def test_facts_stay_with_their_own_row_past_hidden_duplicate_and_bad_entries() -> None:
+    rows = sent(
+        in_theaters=[
+            item("Masked", hidden=True, director="No One"),
+            item("First", director="Ada"),
+            item("first", director="Copy"),
+            item("<i>Bad</i>", director="Bad"),
+            item("Second"),
+            item("Third", director="Cam"),
+        ],
+        plex_shows=[item("First", director="Dee")],
+    )
+
+    assert [(row["title"], row.get("details")) for row in rows] == [
+        ("First", {"director": "Ada"}), ("Second", None), ("Third", {"director": "Cam"}), ("First", {"director": "Dee"}),
+    ]
+
+
+def test_details_that_do_not_line_up_with_the_rows_are_not_sent() -> None:
+    row = {"category": "plex_movies", "title": "Kept", "year": "", "runtime": ""}
+
+    assert art_rows(MovieListing([row], ("plex_movies",), (None,), ())) == [row]
+    assert art_rows(MovieListing([row], ("plex_movies",), (), ({"genres": "Drama"},))) == [
+        {**row, "details": {"genres": "Drama"}}
+    ]
