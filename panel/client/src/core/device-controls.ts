@@ -30,6 +30,20 @@ const messages: Record<FeedbackReason, string> = {
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
+export const entryVerbs = { lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close' }
+
+// Motion or a new endpoint can reverse the next intent before the result arrives.
+// Read both exact grants for this entry, without returning a second command handle.
+export function entryFeedback(controls: DeviceControls | undefined, entry: Entry) {
+  const operations: Access[] = entry.kind === 'lock' ? ['lock', 'unlock'] : ['open_door', 'close_door']
+  for (const operation of operations) {
+    const action = controls?.action(entry, operation)
+    if (action?.pending || action?.note) {
+      return { verb: entryVerbs[operation], pending: action.pending, note: action.note }
+    }
+  }
+}
+
 function levelOf(entry: Entry): number | null {
   if (entry.state === 'off') return 0
   if (entry.state !== 'on') return null

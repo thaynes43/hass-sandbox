@@ -1,13 +1,15 @@
 <script lang="ts">
   import { controls } from '../shell/controls.ts'
+  import { entryFeedback, entryVerbs } from '../core/device-controls.ts'
   import type { Entry } from '../core/view-model.ts'
 
   let { entry }: { entry: Entry } = $props()
   const intent = $derived(entry.kind === 'lock'
     ? entry.state === 'locked' ? 'unlock' : 'lock'
     : entry.state === 'closed' ? 'open_door' : 'close_door')
-  const verb = $derived(({ lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close' })[intent])
+  const verb = $derived(entryVerbs[intent])
   const action = $derived($controls?.action(entry, intent))
+  const feedback = $derived(entryFeedback($controls, entry))
   // Capture one gesture for one observed state. A stale handle is invalid even
   // when a later session reports the same target and action again.
   let request = $state.raw<{ item: Entry; invoke: () => void; until: number } | null>(null)
@@ -34,20 +36,22 @@
   }
 </script>
 
-{#if action}
-  {#if request && request.item === entry && action.enabled}
+{#if feedback?.pending}
+  <button type="button" class="chip" data-testid="entry-action" disabled aria-busy="true">
+    {feedback.verb} · Waiting for response…
+  </button>
+{:else if action?.enabled}
+  {#if request && request.item === entry}
     <p class="title" role="status">{verb} {entry.label}?</p>
     <div class="confirm">
       <button type="button" class="chip" data-testid="entry-cancel" onclick={() => request = null}>Cancel</button>
       <button type="button" class="chip" data-testid="entry-confirm" onclick={confirm}>Confirm {verb.toLowerCase()}</button>
     </div>
-  {:else if action.enabled || action.pending}
-    <button type="button" class="chip" data-testid="entry-action" disabled={!action.enabled} onclick={arm}>
-      {action.pending ? 'Waiting for response…' : verb}
-    </button>
+  {:else}
+    <button type="button" class="chip" data-testid="entry-action" onclick={arm}>{verb}</button>
   {/if}
-  {#if action.note}<p role="status">{action.note}</p>{/if}
 {/if}
+{#if feedback?.note}<p role="status">{feedback.verb} · {feedback.note}</p>{/if}
 
 <style>
   .confirm { display: flex; gap: 10px; flex-wrap: wrap; }
