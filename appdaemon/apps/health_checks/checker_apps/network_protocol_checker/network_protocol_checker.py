@@ -34,7 +34,7 @@ if _appdaemon_root not in sys.path:
 
 import hassapi as hass
 
-from providers.secrets import redact_url, resolve_arg_secret
+from providers.secrets import optional_health_url, redact_url
 
 from shared.check_utils import apply_cross_check, http_check, ping_check
 
@@ -85,7 +85,7 @@ class NetworkProtocolChecker(hass.Hass):
         self._radio_check_name: str = args.get("radio_check_name", "Radio Ping")
 
         # Web UI check
-        self._web_ui_url: str = resolve_arg_secret(args, "web_ui_url", default="")
+        self._web_ui_url: str = optional_health_url(args, "web_ui_url", self.log)
         self._web_ui_check_name: str = args.get("web_ui_check_name", "Web UI")
 
         # Dependencies (list of dicts with checker_id, optional affects_checks)

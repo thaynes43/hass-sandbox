@@ -1977,6 +1977,27 @@ def _close_created_coros(app: HealthCheckController) -> None:
 
 
 class TestAlertmanagerWiring:
+    @pytest.mark.parametrize("env_value", [None, ""], ids=["missing", "empty"])
+    def test_unavailable_alertmanager_env_disables_bridge(
+        self, monkeypatch, caplog, env_value
+    ):
+        if env_value is None:
+            monkeypatch.delenv("ALERTMANAGER_HEALTH_URL", raising=False)
+        else:
+            monkeypatch.setenv("ALERTMANAGER_HEALTH_URL", env_value)
+        app = _make_app({"alertmanager_url_env": "ALERTMANAGER_HEALTH_URL"})
+        with patch(
+            "health_checks.controller.health_check_controller.AlertmanagerClient"
+        ) as client:
+            app.initialize()
+
+        client.assert_not_called()
+        assert app._alert_bridge is None
+        app.run_in.assert_called_once()
+        assert any(
+            call.kwargs.get("level") == "WARNING" for call in app.log.call_args_list
+        ) or any(record.levelname == "WARNING" for record in caplog.records)
+
     @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
     def test_alertmanager_url_resolution(self, monkeypatch, source):
         url = "http://alertmanager.example.test:9093"

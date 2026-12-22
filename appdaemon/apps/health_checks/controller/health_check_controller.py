@@ -54,7 +54,7 @@ sys.path.append(str(Path(__file__).resolve().parents[3]))
 import hassapi as hass
 
 from providers.alertmanager import AlertmanagerClient
-from providers.secrets import resolve_arg_secret
+from providers.secrets import optional_health_url, resolve_arg_secret
 from providers.ha_provisioner import HAProvisioner
 from providers.metrics import get_metrics, prometheus_available, start_metrics_server
 
@@ -194,9 +194,7 @@ class HealthCheckController(hass.Hass):
         self._mutes: Dict[str, Dict[str, Any]] = {}
 
         # Alertmanager bridge (optional — enabled when alertmanager_url is set)
-        self._alertmanager_url: str = str(
-            resolve_arg_secret(args, "alertmanager_url", default="") or ""
-        )
+        self._alertmanager_url: str = optional_health_url(args, "alertmanager_url", self.log)
         self._alert_repost_interval_s: int = int(
             args.get("alertmanager_repost_interval_s", 120)
         )

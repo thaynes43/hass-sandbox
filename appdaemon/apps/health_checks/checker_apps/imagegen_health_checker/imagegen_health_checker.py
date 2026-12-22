@@ -36,7 +36,7 @@ if _appdaemon_root not in sys.path:
 
 import hassapi as hass
 
-from providers.secrets import redact_url, resolve_arg_secret
+from providers.secrets import optional_health_url, redact_url
 
 from providers.ai_providers.comfyui.comfyui_status_client import (
     ComfyUIStatusClient,
@@ -70,7 +70,7 @@ class ImageGenHealthChecker(hass.Hass):
         self._checker_name: str = args.get("checker_name", "Image Gen")
 
         # Polling
-        self._comfyui_url: str = resolve_arg_secret(args, "comfyui_url", default="")
+        self._comfyui_url: str = optional_health_url(args, "comfyui_url", self.log)
         self._check_interval_s: int = int(args.get("check_interval_s", 120))
         self._request_timeout_s: int = int(args.get("request_timeout_s", 10))
 

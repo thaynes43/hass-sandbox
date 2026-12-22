@@ -199,6 +199,10 @@ configuration. Keep endpoint values in the runtime environment. Do not put them 
 app YAML, examples, logs, or Home Assistant state. Local variable placeholders are
 listed in `appdaemon/.env.example`.
 
+A missing or empty target variable produces a warning and disables that endpoint.
+The controller keeps registering checkers even if the Alertmanager bridge is
+unavailable. Restore the variable and reload the affected app to resume the probe.
+
 ### Alertmanager Bridge
 
 When `alertmanager_url_env` is configured on the controller, checker health is mirrored into the cluster's Prometheus Alertmanager. Most checkers produce one alert per unhealthy checker. A checker with physical and technical conditions produces independent alert streams while keeping its original checker ID and its single dashboard tile. The decision logic lives in `shared/alertmanager_bridge.py` (pure, no HTTP); `providers/alertmanager` does the actual `POST /api/v2/alerts`.

@@ -98,6 +98,27 @@ def _startup(app: NetworkProtocolChecker) -> None:
 
 class TestLifecycle:
     @pytest.mark.parametrize("env_name", ["ZIGBEE_HEALTH_URL", "ZWAVE_HEALTH_URL"])
+    @pytest.mark.parametrize("env_value", [None, ""], ids=["missing", "empty"])
+    def test_unavailable_web_ui_env_keeps_other_checks(
+        self, monkeypatch, caplog, env_name, env_value
+    ):
+        if env_value is None:
+            monkeypatch.delenv(env_name, raising=False)
+        else:
+            monkeypatch.setenv(env_name, env_value)
+        app = _make_app({"web_ui_url_env": env_name})
+        app.args.pop("web_ui_url")
+
+        app.initialize()
+
+        assert not app._web_ui_url
+        assert app._build_check_names() == ["Integration Status", "Coordinator Ping"]
+        app.run_in.assert_called_once()
+        assert any(
+            call.kwargs.get("level") == "WARNING" for call in app.log.call_args_list
+        ) or any(record.levelname == "WARNING" for record in caplog.records)
+
+    @pytest.mark.parametrize("env_name", ["ZIGBEE_HEALTH_URL", "ZWAVE_HEALTH_URL"])
     @pytest.mark.parametrize("source", ["env", "env_over_direct", "direct"])
     def test_web_ui_url_resolution_reaches_probe(self, monkeypatch, env_name, source):
         url = "https://protocol.example.test/health"

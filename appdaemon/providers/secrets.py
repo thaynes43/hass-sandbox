@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 
@@ -57,6 +57,16 @@ def resolve_arg_secret(
         )
 
     return default
+
+
+def optional_health_url(args: dict[str, Any], key: str, log: Callable[..., Any]) -> str:
+    """A missing probe endpoint must not disable monitoring of other services."""
+    try:
+        return str(resolve_arg_secret(args, key, default="") or "")
+    except ValueError:
+        # Never fall back to an inline target when an explicit pointer failed.
+        log(f"{key}_env is unset or empty. Disabling this endpoint.", level="WARNING")
+        return ""
 
 
 def redact_url(message: Any, url: str) -> str:

@@ -439,6 +439,36 @@ class TestUnreachable:
 # ---------------------------------------------------------------------------
 
 class TestNotConfigured:
+    @pytest.mark.parametrize("env_value", [None, ""], ids=["missing", "empty"])
+    def test_unavailable_comfyui_env_uses_not_configured_results(
+        self, monkeypatch, env_value
+    ):
+        if env_value is None:
+            monkeypatch.delenv("COMFYUI_URL", raising=False)
+        else:
+            monkeypatch.setenv("COMFYUI_URL", env_value)
+        app = _make_app({"comfyui_url_env": "COMFYUI_URL"})
+        app.args.pop("comfyui_url")
+        with patch(
+            "health_checks.checker_apps.imagegen_health_checker.imagegen_health_checker.ComfyUIStatusClient"
+        ) as client:
+            app.initialize()
+
+        client.assert_not_called()
+        assert app._client is None
+        app.run_in.assert_called_once()
+        results = _run(app._poll_comfyui())
+        assert _by_name(results, API_CHECK) == {
+            "name": API_CHECK,
+            "status": "critical",
+            "detail": "comfyui_url not configured",
+        }
+        assert _by_name(results, QUEUE_CHECK) == {
+            "name": QUEUE_CHECK,
+            "status": "unknown",
+            "detail": "comfyui_url not configured",
+        }
+
     def test_missing_url_is_critical(self):
         app = _make_app({"comfyui_url": ""})
         _init_only(app)

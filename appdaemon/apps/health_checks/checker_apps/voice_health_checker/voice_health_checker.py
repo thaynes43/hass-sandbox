@@ -38,7 +38,7 @@ if _appdaemon_root not in sys.path:
 
 import hassapi as hass
 
-from providers.secrets import redact_url, resolve_arg_secret
+from providers.secrets import optional_health_url, redact_url
 
 from shared.check_utils import http_reachable_check, wyoming_check
 
@@ -105,8 +105,8 @@ class VoiceHealthChecker(hass.Hass):
             return None
         check = dict(entry)
         if kind == "agent":
-            check["reachability_url"] = resolve_arg_secret(
-                entry, "reachability_url", default=""
+            check["reachability_url"] = optional_health_url(
+                entry, "reachability_url", self.log
             )
         dep = check.get("dependency")
         if dep is not None and not isinstance(dep, str):
