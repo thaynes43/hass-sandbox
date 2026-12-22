@@ -68,6 +68,7 @@ class _Queued:
     args: Any
     call: ServiceCall | None = None
     confirming: bool = False
+    initial_value: Any = None
 
     @property
     def reserved_target(self) -> str | None:
@@ -733,6 +734,9 @@ class Session:
             ):
                 self.deny("target_ineligible_at_dispatch")
                 return await self._send(p.result(item.request_id, "rejected"))
+            if item.action.confirm_observation is not None:
+                feature = self.gw.config.policy.features[item.action.feature]
+                item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
             dispatch = await self.gw.upstream.call_service(call, item.generation)
         except PolicyError as exc:
             self.deny(str(exc))
@@ -760,10 +764,17 @@ class Session:
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
-            for value in self._correlated_values(item.action, feature, entity_id, dispatch):
-                # Judge what HA reported at this observation, never a mix with the cache now.
-                if item.action.confirm(item.args, value):
-                    return await self._send(p.result(item.request_id, "confirmed"))
+            observed_rule = item.action.confirm_observation
+            if observed_rule is not None:
+                for states, reported in upstream.correlated_observations(entity_id, dispatch, item.action.require_context):
+                    attributes = {key: value for key, value in reported.items() if key in item.action.confirm_attributes}
+                    if observed_rule(item.args, item.initial_value, states.get(entity_id), attributes):
+                        return await self._send(p.result(item.request_id, "confirmed"))
+            else:
+                for value in self._correlated_values(item.action, feature, entity_id, dispatch):
+                    # Judge this observation, never a mix with the cache now.
+                    if item.action.confirm(item.args, value):
+                        return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()
             if remaining <= 0:
                 break

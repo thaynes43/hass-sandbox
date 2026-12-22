@@ -27,13 +27,13 @@ from panel_gateway.connected import PROFILE_ID, ConnectedFeature, load_policy
 from panel_gateway.device_controls import compile_device_controls
 from panel_gateway.policy import ActionSpec, Policy, PolicyError, Profile
 from panel_gateway.room_levels import compile_room_devices, display_percent
-from panel_gateway.room_power import _grant
+from panel_gateway.room_power import _grant, item_key
 
 CONTROL_PROFILE_ID = "lan-room-controls"
 _DISPLAY_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
 _PRIVATE = tuple(IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _FIELDS = frozenset({"enabled", "display_addresses", "power_grants", "level_grants"})
-_OPTIONAL = frozenset({"device_grants", "entry_grants"})
+_OPTIONAL = frozenset({"device_grants", "entry_grants", "refresh_room_sources"})
 _COMPILED = object()
 
 
@@ -150,6 +150,46 @@ def _compose(left: Policy, right: Policy) -> Policy:
     return Policy(features, left.views, {PROFILE_ID: profile})
 
 
+# Only the four independently verified replacements in the installed binding.
+# Do not substitute a target on the basis of a label, area or caller input.
+_REPLACEMENTS = {
+    ("rooms/back-yard", "binary_sensor.westford_spa_transport_connection"):
+        ("binary_sensor.back_yard_westford_spa_transport_connection", "sensors"),
+    **{
+        ("rooms/study-foyer", f"scene.laundry_gateway_study_{verb}"):
+            (f"scene.laundry_gateway_office_{verb}", "scenes")
+        for verb in ("open", "tilt_open", "close")
+    },
+}
+_SCENE_NAMES = {
+    "kitchen": "Kitchen", "dining_room": "Dining", "family_room": "Living room", "office": "Study",
+    "main_bedroom": "Bedroom", "main_bed_bath": "Bathroom", "blue_room": "Blue room", "pink_room": "Pink room",
+    "white_room": "White room", "2nd_floor_bath": "Kids bath", "1st_floor_bath": "Bathroom", "cloffice": "Cloffice",
+}
+
+
+def _refresh_sources(binding: object) -> object:
+    """Copy validated input. Revalidate its new exact keys before compiling any grants."""
+    if not isinstance(binding, dict):
+        raise PolicyError("controls_sources")
+    views = {view: [dict(row) for row in items] for view, items in binding["views"].items()}
+    for (view, old), (new, group) in _REPLACEMENTS.items():
+        rows = [row for row in views[view] if row["entity"] in (old, new)]
+        if len(rows) != 1 or rows[0]["group"] != group or rows[0]["id"] != item_key(view, rows[0]["entity"]):
+            raise PolicyError("controls_sources")
+        rows[0].update(entity=new, id=item_key(view, new))
+    for rows in views.values():
+        for row in rows:
+            if row["group"] != "scenes":
+                continue
+            name = row["entity"].removeprefix("scene.laundry_gateway_").removeprefix("scene.upstairs_gateway_")
+            for verb, label in (("_tilt_open", "Tilt"), ("_open", "Open"), ("_close", "Close"), ("_privacy", "Privacy")):
+                if name.endswith(verb) and (room := _SCENE_NAMES.get(name.removesuffix(verb))):
+                    row["label"] = f"{room} · {label}"
+                    break
+    return {"version": binding["version"], "views": views}
+
+
 def compile_lan_controls(binding: object, lan_displays: object, control_doc: object = None) -> LanControls:
     """Compile independent exact grants for selected, already admitted LAN displays."""
     base = load_policy(binding)
@@ -160,6 +200,11 @@ def compile_lan_controls(binding: object, lan_displays: object, control_doc: obj
         raise PolicyError("controls_shape")
     if control_doc["enabled"] is not True:
         raise PolicyError("controls_enabled")
+    if "refresh_room_sources" in control_doc:
+        if control_doc["refresh_room_sources"] is not True:
+            raise PolicyError("controls_sources")
+        binding = _refresh_sources(binding)
+        base = load_policy(binding)
     addresses = control_doc["display_addresses"]
     if type(addresses) is not list or not addresses or len(addresses) > len(identities):
         raise PolicyError("controls_displays")

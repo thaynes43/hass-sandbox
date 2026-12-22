@@ -216,8 +216,10 @@ async def test_scene_timestamp_and_other_entity_cannot_confirm_shade_motion() ->
         h.ha.push_raw_event({"c": {GARAGE: {"+": {"s": "opening", "c": "ctx-shade"}}}})
         await h.clock.advance(0)
         assert statuses(client) == []
-        await h.clock.advance(h.config.limits.confirm_timeout)
-        assert statuses(client) == ["error"]
+        timeout = h.config.policy.actions[item_key(ROOM, SHADE) + ".shade_open"].confirm_timeout
+        assert timeout == 25
+        results = of_type(await h.tick(client, timeout + 0.1), "result")
+        assert [message["status"] for message in results] == ["error"]
 
 
 @async_test
@@ -246,7 +248,7 @@ async def test_shade_stop_waits_for_correlated_movement_then_uses_its_own_observ
         assert statuses(client) == ["confirmed"]
 
 
-def test_every_allowed_shade_scene_is_an_exact_existing_room_dashboard_reference() -> None:
+def test_shade_scene_provenance_preserves_verified_study_replacements() -> None:
     root = Path(__file__).resolve().parents[3] / "home-assistant/cards/unifi-connect/dock-bar"
     pages = {
         "rooms/kitchen-dining": "kitchen", "rooms/living-room": "livingroom", "rooms/study-foyer": "study-foyer",
@@ -254,7 +256,15 @@ def test_every_allowed_shade_scene_is_an_exact_existing_room_dashboard_reference
         "rooms/entrance": "entrance", "rooms/cloffice": "cloffice",
     }
     assert len(KNOWN_SHADE_SCENES) == 37
+    study_replacements = {
+        ("rooms/study-foyer", "scene.laundry_gateway_office_open"),
+        ("rooms/study-foyer", "scene.laundry_gateway_office_tilt_open"),
+        ("rooms/study-foyer", "scene.laundry_gateway_office_close"),
+    }
+    assert {(view, entity) for view, entity in KNOWN_SHADE_SCENES if view == "rooms/study-foyer"} == study_replacements
     for view, entity in KNOWN_SHADE_SCENES:
+        if view == "rooms/study-foyer":
+            continue  # Verified Office replacements supersede the copied Study dashboard IDs.
         assert f"entity: {entity}\n" in (root / f"{pages[view]}-page-card.yaml").read_text()
     policy = compile_device_controls(device_binding(), [device_grant(SCENE, ["scene_activate"])])
     (action,) = policy.actions.values()
@@ -265,6 +275,36 @@ def test_every_allowed_shade_scene_is_an_exact_existing_room_dashboard_reference
     assert policy.unknown_calls == frozenset({call})
     assert policy.confirm_state_entities == frozenset({SCENE})
     assert not load_policy(device_binding()).actions
+
+
+def test_verified_study_replacements_compile_exact_calls_and_allow_never_fired_scenes() -> None:
+    data = device_binding()
+    view = "rooms/study-foyer"
+    entities = (
+        "scene.laundry_gateway_office_open",
+        "scene.laundry_gateway_office_tilt_open",
+        "scene.laundry_gateway_office_close",
+    )
+    for entity in entities:
+        data["views"][view].append({
+            "id": item_key(view, entity), "entity": entity, "label": "Study shade scene", "group": "scenes", "attributes": [],
+        })
+    policy = compile_device_controls(data, [device_grant(entity, ["scene_activate"], view) for entity in entities])
+    assert len(policy.actions) == 3
+    assert {call.entity_id for call in policy.unknown_calls} == set(entities)
+    for entity in entities:
+        action = policy.actions[item_key(view, entity) + ".activate"]
+        assert action.allow_unknown and action.permits({}, "unknown")
+        assert action.require_context and action.confirm_state
+        call = action.service_call({})
+        assert (call.domain, call.service, call.entity_id) == ("scene", "turn_on", entity)
+        assert not action.confirm({}, {"state": None, "unknown": True})
+    stale = "scene.laundry_gateway_study_open"
+    data["views"][view].append({
+        "id": item_key(view, stale), "entity": stale, "label": "Stale Study scene", "group": "scenes", "attributes": [],
+    })
+    with pytest.raises(PolicyError, match="^device_kind$"):
+        compile_device_controls(data, [device_grant(stale, ["scene_activate"], view)])
 
 
 @pytest.mark.parametrize("view", [ROOM, OTHER])
@@ -397,3 +437,68 @@ async def test_partial_open_dispatch_needs_actual_progress_or_fully_open_positio
         h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"current_position": 100}, "c": "ctx-partial-open"}}}})
         await h.clock.advance(0)
         assert statuses(client) == ["confirmed"]
+
+
+@async_test
+async def test_closed_shade_can_confirm_fresh_open_without_position_but_never_cached_open() -> None:
+    async with harness() as h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-bare-open"
+        await client.send(intent(snap["epoch"], SHADE, "shade_open", {}))
+        assert statuses(client) == ["accepted"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-unrelated"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"c": "ctx-bare-open"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-bare-open"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["confirmed"]
+        assert len(h.ha.service_calls) == 1
+
+
+@async_test
+async def test_partial_shade_never_confirms_bare_or_cached_open_even_after_wrong_context_completion() -> None:
+    h = harness()
+    h.ha.states[SHADE] = "open"
+    h.ha.attributes[SHADE] = {"current_position": 50, "device_class": "shade"}
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-strict-partial"
+        await client.send(intent(snap["epoch"], SHADE, "shade_open", {}))
+        assert statuses(client) == ["accepted"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "a": {"current_position": 100}, "c": "ctx-other"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        for delta in ({"c": "ctx-strict-partial"}, {"s": "open", "c": "ctx-strict-partial"}):
+            h.ha.push_raw_event({"c": {SHADE: {"+": delta}}})
+            await h.clock.advance(0)
+            assert statuses(client) == []
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"current_position": 100}, "c": "ctx-strict-partial"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["confirmed"]
+
+
+@async_test
+async def test_shade_position_can_climb_for_twenty_seconds_without_timing_out_or_claiming_early_arrival() -> None:
+    async with harness() as h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        action = h.config.policy.actions[item_key(ROOM, SHADE) + ".shade_open"]
+        assert action.confirm_timeout == 25
+        assert h.config.policy.actions[item_key(ROOM, SHADE) + ".shade_close"].confirm_timeout == 25
+        h.ha.ack_context = "ctx-slow-open"
+        await client.send(intent(snap["epoch"], SHADE, "shade_open", {}))
+        assert statuses(client) == ["accepted"]
+        for position in (10, 25, 50, 75, 100):
+            assert not of_type(await h.tick(client, 4), "result")
+            delta = {"a": {"current_position": position}, "c": "ctx-slow-open"}
+            if position == 10:
+                delta["s"] = "open"
+            h.ha.push_raw_event({"c": {SHADE: {"+": delta}}})
+            await h.clock.advance(0)
+            assert statuses(client) == (["confirmed"] if position == 100 else [])
+        assert len(h.ha.service_calls) == 1

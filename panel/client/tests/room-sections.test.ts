@@ -23,6 +23,25 @@ test('source order and headings take precedence over key and domain, leaving hel
   assert.deepEqual(sections.slice(3).map(s => s.hiddenByDefault), [['e'], ['f']])
 })
 
+test('only granted scenes gain default visibility, preserving saved order and hidden choices', () => {
+  const scene = { group: 'scenes', kind: 'scene', state: null, unknown: true, attributes: {} }
+  const view = readView(room, {
+    a: { ...light, roomOrder: 1, roomSection: 'Kitchen' },
+    b: { ...scene, label: 'Open shades' },
+    c: { ...scene, label: 'Close shades' },
+    d: { ...scene, label: 'Tilt shades' },
+  })
+  const sections = roomLayout(view, ['b.activate', 'c.set', 'd.activate'])
+  const defaults = resolveRoomPreference(room, sections, null)
+  assert.deepEqual(defaults.hidden, ['c'])
+  assert.deepEqual(roomSections(sections, defaults).map(s => [s.id, s.entries.map(e => e.key)]),
+    [['area0', ['a']], ['scenes', ['b', 'd']]])
+  const saved = { ...defaults, order: ['d', 'c', 'b', 'a'], hidden: ['b'] }
+  assert.deepEqual(resolveRoomPreference(room, sections, saved), saved)
+  assert.deepEqual(resolveRoomPreference(room, roomLayout(view), saved), saved)
+  assert.deepEqual(resolveRoomPreference(room, roomLayout(view), null).hidden, ['b', 'c', 'd'])
+})
+
 test('incomplete, foreign or unsafe card metadata cannot convert generic groups into a curated room', () => {
   const view = readView(room, {
     a: { ...light, roomOrder: -1, roomSection: 'Hidden' },

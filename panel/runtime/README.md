@@ -68,6 +68,12 @@ The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is
 never retried. Check actual state before trying again.
 
+The optional `refresh_room_sources: true` setting requires the three exact
+Study shade scene rows and Back Yard spa transport row. It selects the current
+Office scenes and spa source before validating grants. Missing, ambiguous or
+unexpected source rows prevent startup. Scene activation confirms a reported
+activation time. It does not prove physical travel.
+
 To disable control, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.

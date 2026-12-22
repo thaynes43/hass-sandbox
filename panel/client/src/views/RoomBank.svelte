@@ -29,7 +29,7 @@
       <Icon name="next" />
     </button>
     {#each entries as entry (entry.key)}
-      {#if controls?.power(entry)}
+      {#if controls?.power(entry) || (entry.kind === 'scene' && controls?.has(entry))}
         <DeviceTile {entry} {controls} />
       {:else}
         {@const reading = describe(entry, $now)}

@@ -654,10 +654,11 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
     const requestId = this.newRequestId()
     // One deadline from dispatch. Allow 5s for service acceptance, then
-    // 30s/10s/3s for observation and 2s for delivery. ACK never restarts it.
+    // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
     const expire = () => this.#onCommandDeadline(requestId)
     const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
       grantedOperation === 'open_door' || grantedOperation === 'close_door' ? setTimeout(expire, 37_000) :
+      grantedOperation === 'shade_open' || grantedOperation === 'shade_close' ? setTimeout(expire, 32_000) :
       grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })

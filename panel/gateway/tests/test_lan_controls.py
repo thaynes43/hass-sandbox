@@ -356,3 +356,36 @@ async def test_unsupported_fan_setpoints_or_missing_metadata_dispatch_nothing(pe
         await client.send(command(snap["epoch"], FAN, ".level", {"percent": percent}))
         assert statuses(client) == ["rejected"]
         assert h.ha.service_calls == []
+
+
+def test_refreshed_bindings_keep_exact_scope_and_require_corrected_grants() -> None:
+    data = binding()
+    room = "rooms/study-foyer"
+    old = "scene.laundry_gateway_study_open"
+    new = "scene.laundry_gateway_office_open"
+    spa = "binary_sensor.westford_spa_transport_connection"
+    current = "binary_sensor.back_yard_westford_spa_transport_connection"
+    for view, entity in (("rooms/back-yard", spa), *((room, old.removesuffix("open") + op)
+                                                   for op in ("open", "tilt_open", "close"))):
+        data["views"][view].append({
+            "id": item_key(view, entity), "entity": entity, "label": "Reading",
+            "group": "sensors" if view != room else "scenes", "attributes": [],
+        })
+    doc = approval() | {"refresh_room_sources": True, "device_grants": [
+        grant(new, room) | {"actions": ["scene_activate"]},
+    ]}
+    policy = compile_lan_controls(data, identities(), doc).policy
+    assert new in policy.entity_ids and current in policy.entity_ids
+    assert old not in policy.entity_ids and spa not in policy.entity_ids
+    assert old in load_policy(data).entity_ids
+    assert item_key(room, new) + ".activate" in policy.actions
+    assert project_view(policy, room, {new: "unknown"}, {})[item_key(room, new)]["label"] == "Study · Open"
+    with pytest.raises(PolicyError):
+        compile_lan_controls(data, identities(), doc | {"refresh_room_sources": 1})
+    with pytest.raises(PolicyError):
+        compile_lan_controls(data, identities(), doc | {"device_grants": [
+            grant(old, room) | {"actions": ["scene_activate"]},
+        ]})
+    data["views"][room].pop()
+    with pytest.raises(PolicyError):
+        compile_lan_controls(data, identities(), doc)

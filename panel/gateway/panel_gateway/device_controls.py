@@ -41,11 +41,13 @@ KNOWN_SHADES = frozenset(
 )
 # Exact scene families from home-assistant/cards/unifi-connect/dock-bar's
 # kitchen, livingroom, study-foyer, primary, kids, bbb and entrance page cards.
+# Study's Office replacements match home-assistant/scripts/voice/voice_shades.yaml;
+# its copied dashboard IDs are stale.
 # The generated set is finite; client names, prefixes and wildcards select nothing.
 _SCENE_FAMILIES = {
     "rooms/kitchen-dining": ("kitchen", "dining_room"),
     "rooms/living-room": ("family_room",),
-    "rooms/study-foyer": ("study",),
+    "rooms/study-foyer": ("office",),
     "rooms/primary": ("main_bedroom", "main_bed_bath"),
     "rooms/kids-bedrooms": ("blue_room", "pink_room"),
     "rooms/bed-bath-beyond": ("white_room", "2nd_floor_bath"),
@@ -120,12 +122,29 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
             return state == "opening" or (state == "open" and _number(_attribute(value, "current_position")) == 100)
         return state in confirmed
 
+    def confirm_observation(
+        _args: Mapping[str, Any], initial: Any, state: str | None, attributes: Mapping[str, object],
+    ) -> bool:
+        if state == "opening":
+            return True  # observed movement releases the reservation so Stop remains available
+        position = _number(attributes.get("current_position"))
+        if position == 100 and state in (None, "open"):
+            return True  # a reported position can change while HA's state remains 'open'
+        if state != "open" or "current_position" in attributes:
+            return False
+        # Bare 'open' is sufficient only for a fresh transition from a non-open
+        # initial state. An unchanged partial 'open' needs actual position proof.
+        return _state(initial) in {"closed", "closing"}
+
     return ActionSpec(
         action_id=key + "." + name, feature=key, args=MappingProxyType({}),
         resolve=lambda _args: call, confirm=confirm,
         allowed_calls=frozenset({call}), eligible=lambda _args, state: state in eligible,
         admit=admit, require_context=True, reserve_target=True,
         confirm_attributes=frozenset({"current_position"}) if name == "shade_open" else frozenset(),
+        confirm_state=name == "shade_open",
+        confirm_observation=confirm_observation if name == "shade_open" else None,
+        confirm_timeout=25.0 if name in {"shade_open", "shade_close"} else None,
     )
 
 

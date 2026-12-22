@@ -18,6 +18,7 @@ AttributeValue = str | int | float | bool
 Attributes = Mapping[str, Mapping[str, object]]
 Eligible = Callable[[Mapping[str, Any], str], bool]
 Admit = Callable[[Mapping[str, Any], Any], bool]
+ObservationConfirm = Callable[[Mapping[str, Any], Any, str | None, Mapping[str, object]], bool]
 
 # The only service that may carry data, and the only data it may carry (OP1228).
 VOLUME_SET = ("media_player", "volume_set")
@@ -106,6 +107,9 @@ class ActionSpec:
     allow_unknown: bool = False
     # Optional action-specific observation window; None retains the gateway limit.
     confirm_timeout: float | None = None
+    # Optional proof using the dispatch-time value and this event's explicit
+    # state/declared attributes. It never borrows attributes from the live cache.
+    confirm_observation: ObservationConfirm | None = None
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""
