@@ -196,6 +196,9 @@ async def test_school_state_only_deltas_show_degradation_then_recover(school_pol
             "lunch": {
                 **model["lunch"], "state": f"Stale · {lunch}", "attributes": {},
                 "schoolDays": [{**model["lunch"]["schoolDays"][0], "status": "stale"}],
+                    "lunchMenus": {**model["lunch"]["lunchMenus"], "schools": [
+                        {**school, "status": "stale"} for school in model["lunch"]["lunchMenus"]["schools"]
+                    ]},
             },
             "rotation": {
                 **model["rotation"], "state": f"Partial · {rotation}", "attributes": {},

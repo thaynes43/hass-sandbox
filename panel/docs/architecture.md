@@ -113,6 +113,10 @@ Lunch (OP1338) projects bounded, published menus for the configured schools
 and available dates in the current seven-day New York window. The details
 allow local browsing by school and date while preserving source status and
 the publisher's choice of Home summary date.
+The detail (OP1398) also receives `lunchMenus`: every date the sensor already
+holds for the selected schools, with each school's status and the target day.
+It draws the Monday-to-Friday comparison and one month per school from that
+value. Browsing sends no command, so a month the sensor does not hold is not offered.
 
 ## Panel protocol
 

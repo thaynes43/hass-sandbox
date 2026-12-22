@@ -1,5 +1,6 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
+  import LunchDetail from './LunchDetail.svelte'
   import { boardNotices, lunchDetail, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type SchoolEntry } from '../core/school-view.ts'
   import { attributeRows, describe } from '../core/view-model.ts'
 
@@ -26,7 +27,9 @@
     {@const board = entry.group === 'lunch' ? lunch?.board : schoolBoard(entry.schoolDays, now)}
     <article class="card school-entry" data-testid="detail-{entry.key}" data-tone={reading.tone}>
       <h2>{entry.label}</h2>
-      {#if !board || reading.tone !== 'na'}
+      {#if entry.lunchMenus}
+        <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now} />
+      {:else if !board || reading.tone !== 'na'}
         <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
       {:else if lunch}
         <p class="muted">Current menu unavailable.</p>
@@ -37,7 +40,7 @@
       {#if reading.detail}
         <p class="muted">{reading.detail}</p>
       {/if}
-      {#if board}
+      {#if board && !entry.lunchMenus}
         {@const shown = lunch?.shown ?? pickDay(board, picked[entry.key])}
         {#each boardNotices(board) as notice (notice.status)}
           <p class="banner school-notice" data-testid="school-notice-{entry.key}-{notice.status}" data-status={notice.status}>
@@ -110,7 +113,7 @@
             <p class="school-none">Nothing is listed for this day.</p>
           {/each}
         </section>
-      {:else if entry.group === 'lunch' && reading.tone !== 'na'}
+      {:else if entry.group === 'lunch' && !entry.lunchMenus && reading.tone !== 'na'}
         <p class="school-none">No dated menus reported.</p>
       {/if}
       <Facts rows={attributeRows(entry, now)} />

@@ -28,7 +28,8 @@ and cameras cards for [detailed views](client/README.md).
 The [gateway](gateway/README.md) requests the calendar week and daily
 forecasts only for eligible Home sources. Missing feeds retain the available
 entity readings. Room headers can show ordered facts from their existing
-bindings. Lunch offers the available dates and schools from the published menus.
+bindings. Lunch compares the selected schools' week and offers
+each school's published months and dates.
 Photos follows the current Immich frame. The [LAN runtime](runtime/README.md#home-cameras)
 can serve still previews on demand and optionally play one selected camera.
 Both media options default to off.

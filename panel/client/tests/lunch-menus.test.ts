@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import type { Component } from 'svelte'
+import { compile } from 'svelte/compiler'
+import { render } from 'svelte/server'
+import { lunchMonth, lunchWeek } from '../src/core/school-view.ts'
+import { readView, type LunchMenus } from '../src/core/view-model.ts'
+
+// Synthetic menus only. Wednesday 2031-10-29 10:00 in New York is 14:00 UTC.
+const NOW = Date.UTC(2031, 9, 29, 14)
+const MENUS: LunchMenus = {
+  target: '2031-10-30',
+  schools: [
+    { title: 'North', status: 'normal', days: [
+      { date: '2031-10-01', options: ['Early month'] },
+      { date: '2031-10-27', notice: 'Early release', options: ['Pasta', 'Soup'], includes: ['Fruit', 'Milk'] },
+      { date: '2031-10-29', unreadable: true },
+      { date: '2031-10-30', options: ['Rice & beans'] },
+      { date: '2031-11-03', options: ['Next month'] },
+      { date: '2032-01-05', notice: 'No school' },
+    ] },
+    { title: 'South', status: 'stale', days: [{ date: '2031-10-30', options: ['Salad'] }] },
+    { title: 'East', status: 'unavailable', days: [] },
+  ],
+}
+const [NORTH, SOUTH, EAST] = MENUS.schools
+const base = { label: 'School', group: 'lunch', kind: 'sensor', state: null, attributes: {} }
+
+function parsed(lunchMenus: unknown, changes = {}) {
+  return readView('home', { menu: { ...base, ...changes, lunchMenus } }).entries[0].lunchMenus
+}
+
+test('the wire value keeps only approved fields and only on a lunch sensor', () => {
+  assert.deepEqual(parsed(MENUS), MENUS)
+  const extra = { ...MENUS, menu_id: 'x', schools: [{ ...SOUTH, next_month_id: 'x', days: [{ ...SOUTH.days[0], id: 'x' }] }] }
+  assert.deepEqual(parsed(extra), { target: MENUS.target, schools: [SOUTH] })
+  assert.equal(parsed(MENUS, { group: 'schedule' }), undefined)
+  assert.equal(parsed(MENUS, { kind: 'input_text' }), undefined)
+})
+
+test('any malformed part drops the optional value and leaves the seven-day rows and reading', () => {
+  const day = { date: '2031-10-30', options: ['Soup'] }
+  const one = (changes: object) => ({ ...MENUS, schools: [{ title: 'North', status: 'normal', days: [day], ...changes }] })
+  const rows = [{ date: '2031-10-30', title: 'North', text: 'Soup', status: 'normal' }]
+  for (const bad of [
+    null, [], {}, { ...MENUS, target: '2031-02-30' }, { ...MENUS, schools: [] }, { ...MENUS, schools: Array(33).fill(EAST) },
+    { ...MENUS, schools: [NORTH, NORTH] }, one({ title: ' ' }), one({ status: 'ok' }), one({ days: null }), one({ days: [day, day] }),
+    one({ days: [{ ...day, date: '2031-10-32' }] }), one({ days: [{ ...day, options: 'Soup' }] }), one({ days: [{ ...day, options: [1] }] }),
+    one({ days: [{ ...day, notice: 'a\nb' }] }), one({ days: [{ ...day, includes: ['a\u202eb'] }] }), one({ days: Array(257).fill(day) }),
+  ]) {
+    const [entry] = readView('home', { menu: { ...base, state: 'Current menu', schoolDays: rows, lunchMenus: bad } }).entries
+    assert.equal(entry.lunchMenus, undefined)
+    assert.deepEqual(entry.schoolDays, rows)
+    assert.equal(entry.state, 'Current menu')
+  }
+})
+
+test('the week is Monday to Friday of the target week for every school, with blanks kept', () => {
+  const week = lunchWeek(MENUS, NOW)
+  assert.deepEqual(week.days.map((day) => `${day.weekday} ${day.monthDay}`), ['Mon Oct 27', 'Tue Oct 28', 'Wed Oct 29', 'Thu Oct 30', 'Fri Oct 31'])
+  assert.deepEqual(week.days.map((day) => [day.today, day.target]), [[false, false], [false, false], [true, false], [false, true], [false, false]])
+  assert.deepEqual(week.schools.map((school) => [school.title, school.status, school.cells.map((cell) => cell.day?.options?.[0] ?? null)]), [
+    ['North', 'normal', ['Pasta', null, null, 'Rice & beans', null]],
+    ['South', 'stale', [null, null, null, 'Salad', null]],
+    ['East', 'unavailable', [null, null, null, null, null]],
+  ])
+  // A week that spans two months or years, and a clock that cannot be read.
+  assert.deepEqual(lunchWeek({ ...MENUS, target: '2032-01-01' }, Number.NaN).days.map((day) => day.date),
+    ['2031-12-29', '2031-12-30', '2031-12-31', '2032-01-01', '2032-01-02'])
+})
+
+test('the month opens on the target and browses only reported months and their dates', () => {
+  const october = lunchMonth(MENUS, NORTH, NOW)
+  assert.ok(october)
+  assert.deepEqual([october.month, october.label, october.previous, october.next], ['2031-10', 'October 2031', undefined, '2031-11'])
+  assert.deepEqual(october.weekdays, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'])
+  // October 1, 2031 is a Wednesday.
+  assert.deepEqual(october.weeks[0].cells.map((cell) => cell?.number ?? null), [null, null, '1', '2', '3'])
+  assert.deepEqual(october.weeks.map((week) => week.current), [false, false, false, false, true])
+  assert.equal(october.shown.date, '2031-10-30')
+  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-10-27')?.shown.day?.notice, 'Early release')
+  // A blank date can be chosen, and a date of another month cannot.
+  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-10-28')?.shown.day, undefined)
+  assert.equal(lunchMonth(MENUS, NORTH, NOW, '2031-10', '2031-11-03')?.shown.date, '2031-10-30')
+
+  const november = lunchMonth(MENUS, NORTH, NOW, october.next)
+  assert.deepEqual([november?.previous, november?.next, november?.shown.date], ['2031-10', '2032-01', '2031-11-03'])
+  // November 2031 starts on a Saturday, so its first school week starts on the 3rd.
+  assert.equal(november?.weeks[0].cells[0]?.number, '3')
+  const january = lunchMonth(MENUS, NORTH, NOW, november?.next)
+  assert.deepEqual([january?.month, january?.next, january?.shown.day?.notice], ['2032-01', undefined, 'No school'])
+  // A month that a refresh removed returns to the target's month.
+  assert.equal(lunchMonth(MENUS, SOUTH, NOW, '2032-01')?.month, '2031-10')
+  assert.equal(lunchMonth(MENUS, EAST, NOW), null)
+})
+
+test('weekend columns appear only in a month that publishes a weekend', () => {
+  const school = { ...SOUTH, days: [{ date: '2031-11-01', options: ['Fair'] }, { date: '2031-12-01', options: ['Soup'] }] }
+  const november = lunchMonth(MENUS, school, NOW, '2031-11')
+  assert.deepEqual(november?.weekdays, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
+  assert.equal(november?.weeks[0].cells[5]?.day?.options?.[0], 'Fair')
+  assert.equal(november?.weeks.at(-1)?.cells[6]?.number, '30')
+  assert.equal(lunchMonth(MENUS, school, NOW, '2031-12')?.weekdays.length, 5)
+})
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+const source = read('../src/views/LunchDetail.svelte')
+
+/** The component's own server render. `tab` stands in for a tap on that school. */
+async function drawn(menus: LunchMenus, tab = ''): Promise<string> {
+  const start = "let tab = $state.raw('')"
+  assert.ok(source.includes(start))
+  const { js, warnings } = compile(source.replace(start, `let tab = $state.raw(${JSON.stringify(tab)})`), { filename: 'LunchDetail.svelte', generate: 'server' })
+  assert.deepEqual(warnings, [])
+  const code = js.code.replace(/from '(svelte[^']*|\.\.[^']*)'/g, (_, name: string) =>
+    `from '${name.startsWith('.') ? new URL(name, new URL('../src/views/', import.meta.url)).href : import.meta.resolve(name)}'`)
+  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<Record<string, unknown>> }
+  return render(module.default, { props: { menus, key: 'menu', label: 'Lunch', now: NOW } }).body
+    .replaceAll(/<!--[\s\S]*?-->/g, '').replaceAll(/\s+/g, ' ')
+}
+const words = (html: string) => html.replaceAll(/<[^>]+>/g, ' ').replaceAll(/\s+/g, ' ')
+
+test('the week draws numbered options, includes, blanks and the stale school', async () => {
+  const html = await drawn(MENUS)
+  const text = words(html)
+  assert.match(text, /Early release 1\. Pasta 2\. Soup Includes: Fruit &amp; Milk/)
+  assert.match(text, /Stale: menus for South may be out of date\./)
+  assert.match(text, /No menus are available for East\./)
+  assert.equal(text.match(/No menu listed/g)?.length, 6)
+  assert.equal(text.match(/Menu unavailable/g)?.length, 5)
+  assert.match(text, /Menu could not be read\./)
+  assert.equal(html.match(/<td /g)?.length, 15)
+  const fresh = await drawn({ ...MENUS, schools: [NORTH] })
+  assert.doesNotMatch(words(fresh), /Stale|unavailable/)
+})
+
+test('a school tab draws its month, disables months it does not hold and reads out the chosen day', async () => {
+  const north = await drawn(MENUS, 'North')
+  assert.match(north, /data-testid="lunch-previous-menu"[^>]*disabled/)
+  assert.doesNotMatch(north, /data-testid="lunch-next-menu"[^>]*disabled/)
+  assert.match(north, /data-testid="school-day-menu-2031-10-30"[^>]*aria-pressed="true"/)
+  assert.match(words(north), /Thursday, October 30 North 1\. Rice &amp; beans/)
+  assert.match(words(await drawn(MENUS, 'South')), /South Stale 1\. Salad/)
+  assert.match(words(await drawn(MENUS, 'East')), /No dated menus reported for East\./)
+  // A school that is no longer selected returns to the week.
+  assert.match(await drawn(MENUS, 'Gone'), /data-testid="lunch-week-menu"/)
+})
+
+test('browsing is local: the view has no action, relay or fetch path', () => {
+  assert.doesNotMatch(source, /fetch|callService|relay|session|send\(/)
+  const detail = read('../src/views/SchoolDetail.svelte')
+  assert.match(detail, /\{#if entry\.lunchMenus\}\s*<LunchDetail menus=\{entry\.lunchMenus\}/)
+  assert.match(detail, /\{#if board && !entry\.lunchMenus\}/)
+})

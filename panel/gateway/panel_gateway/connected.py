@@ -67,7 +67,7 @@ from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
 from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
 from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.countdown_rows import countdown_rows
-from panel_gateway.lunch_week import lunch_week
+from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
 from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
 from panel_gateway.policy import (
@@ -300,6 +300,7 @@ class ConnectedFeature(FeatureSpec):
             return scene
         label = self.label
         days: list[dict[str, str]] = []
+        menus: dict[str, object] | None = None
         glance: list[GlanceRow] | None = None
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool]] = []
@@ -350,6 +351,7 @@ class ConnectedFeature(FeatureSpec):
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
+                        menus = lunch_menus(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
                         days = schedule_week(reported, now=now, source_state=state, season=True)
                         glance = schedule_glance(reported, now=now, source_state=state)
@@ -402,6 +404,8 @@ class ConnectedFeature(FeatureSpec):
                 result["movieCategories"] = list(movies.reported)
         if days:
             result["schoolDays"] = days
+        if menus:
+            result["lunchMenus"] = menus
         if glance:
             result["scheduleGlance"] = glance
         if countdowns:

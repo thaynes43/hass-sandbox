@@ -16,6 +16,28 @@ export interface SchoolDay {
   status: 'normal' | 'stale' | 'partial'
 }
 
+/** One published lunch day. `unreadable` marks a day the gateway refused, so it never looks like a blank. */
+export interface LunchDay {
+  date: string
+  notice?: string
+  options?: readonly string[]
+  includes?: readonly string[]
+  unreadable?: true
+}
+
+export interface LunchSchool {
+  title: string
+  /** `unavailable` is a selected school with no usable report. */
+  status: 'normal' | 'stale' | 'unavailable'
+  days: readonly LunchDay[]
+}
+
+/** Every date the lunch sensor holds for the selected schools. The publisher chooses the target day. */
+export interface LunchMenus {
+  target: string
+  schools: readonly LunchSchool[]
+}
+
 /** One row of the Schedule card: today or the next rotation, with the publisher's icon tokens. */
 export interface GlanceDay {
   date: string
@@ -59,6 +81,7 @@ export interface Entry {
   photoRevision?: string
   yard?: number
   schoolDays?: readonly SchoolDay[]
+  lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
@@ -165,6 +188,41 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
     rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}) })
   }
   return rows
+}
+
+const isDate = (value: unknown): value is string =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && calendarInstant(value) !== null
+const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
+
+// Any fault drops the whole optional value. The detail then offers the seven-day rows as before.
+function lunchMenus(raw: unknown): LunchMenus | undefined {
+  if (!isModel(raw) || !isDate(raw.target) || !Array.isArray(raw.schools) || !raw.schools.length || raw.schools.length > 32) return
+  const schools: LunchSchool[] = []
+  let total = 0
+  for (const school of raw.schools) {
+    if (!isModel(school)) return
+    const { title, status, days } = school
+    if (!isLine(title, 80) || schools.some((other) => other.title === title) || !Array.isArray(days)) return
+    if (status !== 'normal' && status !== 'stale' && status !== 'unavailable') return
+    if ((total += days.length) > 256) return
+    const clean: LunchDay[] = []
+    for (const day of days) {
+      if (!isModel(day) || !isDate(day.date) || (clean.length && day.date <= clean[clean.length - 1].date)) return
+      const { date, notice, options, includes } = day
+      if (day.unreadable === true) {
+        clean.push({ date, unreadable: true })
+        continue
+      }
+      if (notice !== undefined && !isLine(notice, 1024)) return
+      for (const list of [options, includes]) {
+        if (list !== undefined && (!Array.isArray(list) || list.length > 64 || !list.every((item) => isLine(item, 1024)))) return
+      }
+      clean.push({ date, ...(notice ? { notice } : {}),
+        ...(options ? { options: [...options as string[]] } : {}), ...(includes ? { includes: [...includes as string[]] } : {}) })
+    }
+    schools.push({ title, status, days: clean })
+  }
+  return { target: raw.target, schools }
 }
 
 // Not plain text: control and layout characters and lone surrogates.
@@ -282,6 +340,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   }
   const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
   if (days) entry.schoolDays = days
+  if (kind === 'sensor' && group === 'lunch') {
+    const menus = lunchMenus(raw.lunchMenus)
+    if (menus) entry.lunchMenus = menus
+  }
   if (group === 'schedule' && kind === 'sensor' && state !== null && !/^un(available|known)$/.test(state)) {
     const glance = scheduleGlance(raw.scheduleGlance)
     if (glance) entry.scheduleGlance = glance

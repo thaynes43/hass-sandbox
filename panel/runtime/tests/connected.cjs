@@ -2315,6 +2315,11 @@ async function checkWeek(display) {
   await id('school-detail').waitFor()
   const later = lunchReport.schoolDays.find(row => row.text.startsWith('Soup 6,'))
   assert.ok(later, 'the later menu remains available in detail')
+  // The week opens first. The later date is in that school's month view, which may be the next month.
+  await id('lunch-week-menu').waitFor()
+  await id('lunch-tabs-menu').getByRole('button', { name: later.title, exact: true }).tap()
+  const shownMonth = await id('lunch-month-menu').getAttribute('data-month')
+  if (shownMonth !== later.date.slice(0, 7)) await id('lunch-next-menu').tap()
   await id(`school-day-menu-${later.date}`).tap()
   await text('Soup 6')
   await text('Stale')
