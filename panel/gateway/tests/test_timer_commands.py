@@ -62,8 +62,8 @@ def begin(timers: tc.TimerCommands, action: str, now: float = NOW, grants: froze
     return timers.begin(grants, action, {"episode": timers.episode(int(action[5]))}, now)
 
 
-def observe(timers: tc.TimerCommands, ticket: tc.Ticket, house: House, correlated: Any = True) -> bool:
-    return timers.observe(ticket, house.states, house.attributes, correlated=correlated)
+def observe(timers: tc.TimerCommands, ticket: tc.Ticket, house: House, *, correlated: Any = True, now: float = NOW) -> bool:
+    return timers.observe(ticket, house.states, house.attributes, correlated=correlated, now=now)
 
 
 def test_calls_are_exactly_the_cards_and_the_offline_proofs() -> None:
@@ -102,7 +102,7 @@ def test_each_state_permits_only_its_own_commands(slot: int, setup: str, allowed
                 begin(timers, f"timer{slot}.{command}")
             continue
         ticket = begin(timers, f"timer{slot}.{command}")
-        assert timers.release(ticket, NOW) == tc.TimerCall(slot, command)
+        assert timers.release(ticket, NOW, grants=frozenset({f"timer{slot}.{command}"})) == tc.TimerCall(slot, command)
         assert all(not timers.offered(ALL, other, NOW) for other in tc.SLOTS)
 
 
@@ -117,6 +117,48 @@ def test_nothing_is_granted_by_default_and_a_grant_is_exact() -> None:
     for action in ("timer4.add", "timer1.start", "timer1.cancel_all", "script.kitchen_timer_relay", "", None, 1, ["timer1.add"]):
         with pytest.raises(PolicyError, match="action_not_allowed"):
             timers.begin(ALL | {"timer4.add", "timer1.start"}, action, {"episode": timers.episode(1)}, NOW)
+
+
+@pytest.mark.parametrize("grants", [
+    frozenset(), frozenset({"timer2.add", "timer1.cancel", "timer1.*", "TIMER1.add"}), "timer1.add_all", None,
+])
+def test_release_requires_the_current_grant_for_this_slot_and_command(grants: Any) -> None:
+    timers = commands(House().active(1))
+    assert "add" not in timers.offered(grants, 1, NOW)
+    with pytest.raises(PolicyError, match="action_not_allowed"):
+        begin(timers, "timer1.add", grants=grants)
+    ticket = begin(timers, "timer1.add")
+    with pytest.raises(PolicyError, match="action_not_allowed"):
+        timers.release(ticket, NOW, grants=grants)
+    assert timers.offered(ALL, 1, NOW) == ("add", "cancel")
+    with pytest.raises(PolicyError, match="timer_expired"):
+        timers.release(ticket, NOW, grants=ALL)
+
+
+def test_only_one_release_and_only_post_release_observations_can_confirm() -> None:
+    timers = commands(House().active(1))
+    ticket = begin(timers, "timer1.cancel")
+    assert not observe(timers, ticket, House())
+    assert timers.release(ticket, NOW + 1, grants=ALL) == tc.TimerCall(1, "cancel")
+    assert not observe(timers, ticket, House(), now=NOW + 0.5)  # earlier event delivered late
+    with pytest.raises(PolicyError, match="timer_released"):
+        timers.release(ticket, NOW + 2, grants=ALL)
+    with pytest.raises(PolicyError, match="target_pending"):
+        begin(timers, "timer1.add", NOW + 2)
+    assert observe(timers, ticket, House(), now=NOW + 1 + tc.CONFIRM_TIMEOUT - 0.001)
+
+
+@pytest.mark.parametrize("delay", [0.0, tc.DEADLINE - 1])
+@pytest.mark.parametrize("late", [0.0, 0.001])
+def test_confirmation_expires_at_the_earlier_of_both_deadlines(delay: float, late: float) -> None:
+    timers = commands(House().ringing(2))
+    ticket = begin(timers, "timer2.stop")
+    timers.release(ticket, NOW + delay, grants=ALL)
+    expiry = min(ticket.deadline, NOW + delay + tc.CONFIRM_TIMEOUT)
+    assert timers.offered(ALL, 2, expiry - 0.001) == ()
+    assert not observe(timers, ticket, House(), now=expiry + late)
+    assert timers.offered(ALL, 2, expiry + late) == ("stop",)
+    assert not observe(timers, ticket, House(), now=expiry - 0.001)  # expiry is final
 
 
 def test_arguments_are_one_well_formed_episode_and_nothing_else() -> None:
@@ -148,7 +190,7 @@ def test_a_transition_after_the_tap_was_drawn_refuses_it(change: Any) -> None:
     change(house)
     timers.update(house.states, house.attributes)
     with pytest.raises(PolicyError, match="timer_stale|target_unavailable"):
-        timers.release(held, NOW)  # it changed while the command was queued
+        timers.release(held, NOW, grants=ALL)  # it changed while the command was queued
     with pytest.raises(PolicyError, match="timer_stale|target_unavailable"):
         timers.begin(ALL, "timer1.add", drawn, NOW)
 
@@ -220,7 +262,7 @@ def test_a_timer_past_its_end_is_not_extended_or_cancelled() -> None:
     timers = commands(House().active(1, left=10))
     ticket = begin(timers, "timer1.add", NOW + 9)
     with pytest.raises(PolicyError, match="target_ineligible"):
-        timers.release(ticket, NOW + 10)
+        timers.release(ticket, NOW + 10, grants=ALL)
     assert timers.offered(ALL, 1, NOW + 9) == ("add", "cancel")  # the refusal freed the slot
     assert timers.offered(ALL, 1, NOW + 10) == ()
     # An end further off than the timer is long is not a reading to act on.
@@ -244,11 +286,12 @@ def test_one_command_at_a_time_in_a_slot_and_slots_are_independent() -> None:
         with pytest.raises(PolicyError, match="target_pending"):
             begin(timers, action)
     second = begin(timers, "timer2.stop")
+    timers.release(second, NOW, grants=ALL)
     house.idle(2)
     assert observe(timers, second, house)
     timers.update(house.states, house.attributes)
     assert timers.offered(ALL, 3, NOW) == ("stop",)  # stopping one ring leaves the other
-    assert timers.release(first, NOW) == tc.TimerCall(1, "add")
+    assert timers.release(first, NOW, grants=ALL) == tc.TimerCall(1, "add")
 
 
 def test_a_ticket_expires_and_never_acts_on_or_frees_a_newer_one() -> None:
@@ -258,16 +301,17 @@ def test_a_ticket_expires_and_never_acts_on_or_frees_a_newer_one() -> None:
     assert timers.offered(ALL, 1, NOW + tc.DEADLINE - 0.001) == ()
     new = begin(timers, "timer1.cancel", NOW + tc.DEADLINE)
     with pytest.raises(PolicyError, match="timer_expired"):
-        timers.release(old, NOW + tc.DEADLINE)
+        timers.release(old, NOW + tc.DEADLINE, grants=ALL)
     timers.finish(old)
+    timers.release(new, NOW + tc.DEADLINE, grants=ALL)
     house.idle(1)
-    assert not observe(timers, old, house)
-    assert observe(timers, new, house)
-    assert not observe(timers, new, house)  # confirmed once
+    assert not observe(timers, old, house, now=NOW + tc.DEADLINE)
+    assert observe(timers, new, house, now=NOW + tc.DEADLINE)
+    assert not observe(timers, new, house, now=NOW + tc.DEADLINE)  # confirmed once
     lone = commands(House().active(1))
     late = begin(lone, "timer1.add")
     with pytest.raises(PolicyError, match="timer_expired"):
-        lone.release(late, NOW + tc.DEADLINE)
+        lone.release(late, NOW + tc.DEADLINE, grants=ALL)
 
 
 def test_a_disconnect_forgets_readings_and_commands() -> None:
@@ -277,7 +321,7 @@ def test_a_disconnect_forgets_readings_and_commands() -> None:
     timers.disconnect()
     assert timers.offered(ALL, 1, NOW) == () and timers.episode(1) is None
     with pytest.raises(PolicyError, match="timer_expired"):
-        timers.release(ticket, NOW)
+        timers.release(ticket, NOW, grants=ALL)
     with pytest.raises(PolicyError, match="target_unavailable"):
         timers.begin(ALL, "timer1.cancel", {"episode": episode}, NOW)
     house.idle(1)
@@ -288,7 +332,7 @@ def test_a_disconnect_forgets_readings_and_commands() -> None:
 def test_add_confirms_on_the_moved_end_and_the_new_length() -> None:
     timers = commands(House().active(1))
     ticket = begin(timers, "timer1.add")
-    timers.release(ticket, NOW)
+    timers.release(ticket, NOW, grants=ALL)
     assert not observe(timers, ticket, House().active(1))  # not changed yet
     assert not observe(timers, ticket, House().active(1, "0:06:00", left=360))  # restarted, end not yet moved back
     assert not observe(timers, ticket, House().active(1, "0:07:00", left=320))  # two minutes: not this command alone
@@ -303,6 +347,7 @@ def test_add_confirms_on_the_moved_end_and_the_new_length() -> None:
 def test_add_to_a_paused_timer_confirms_only_once_paused_again() -> None:
     timers = commands(House().paused(1))
     ticket = begin(timers, "timer1.add")
+    timers.release(ticket, NOW, grants=ALL)
     assert not observe(timers, ticket, House().active(1, "0:06:00", left=260))
     assert observe(timers, ticket, House().paused(1, "0:06:00", "0:04:19"))
 
@@ -313,6 +358,7 @@ def test_cancel_and_stop_confirm_only_on_idle_and_silent_for_this_call(setup: st
     getattr(house, setup)(1)
     timers = commands(house)
     ticket = begin(timers, action)
+    timers.release(ticket, NOW, grants=ALL)
     assert not observe(timers, ticket, house)
     assert not observe(timers, ticket, House().ringing(1))
     # The same result from another screen, voice or a natural finish proves nothing about this call.
@@ -324,7 +370,7 @@ def test_cancel_and_stop_confirm_only_on_idle_and_silent_for_this_call(setup: st
 
 def test_the_service_data_is_flat_strings_with_no_target_or_name() -> None:
     timers = commands(House().active(1))
-    data = timers.release(begin(timers, "timer1.add"), NOW).service_data()
+    data = timers.release(begin(timers, "timer1.add"), NOW, grants=ALL).service_data()
     assert set(data) == {"command", "payload"} and all(type(value) is str for value in data.values())
     assert json.loads(data["payload"]) == {"slot": 1, "seconds": 60}
 

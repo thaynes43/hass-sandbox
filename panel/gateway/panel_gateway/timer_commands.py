@@ -13,11 +13,12 @@ kitchen timer card makes, ``script.kitchen_timer_relay`` with::
 A request is ``timer{1,2,3}.{add,cancel,stop}`` with exactly ``{"episode": <token>}``.
 The token names the reading the screen acted on. Any change to that run of the timer
 (end, length, pause, a new ring) changes it, so a late tap is refused, not applied to
-another timer. It is judged at ``begin`` and again at ``release``, just before sending.
+another timer. Both checks, at ``begin`` and at the single ``release`` just before
+sending, require the originating display's current grants.
 
 ``observe`` confirms only on an observation the caller correlated to this call's HA
-context. Anything else, such as another screen's +1 min, proves nothing: the ticket
-stays pending until its deadline. Nothing is retried.
+context, received after release and within the confirmation window. Another
+screen's +1 min leaves the ticket pending until its deadline. Nothing is retried.
 """
 
 from __future__ import annotations
@@ -50,6 +51,8 @@ MAX_TOTAL = 7 * 24 * 3600
 DRIFT = 5.0
 # From ``begin``: covers the queue, the call and its confirmation.
 DEADLINE = 10.0
+# From release, within the overall deadline, matching the panel protocol.
+CONFIRM_TIMEOUT = 3.0
 
 State = Literal["idle", "active", "paused", "ringing"]
 _PERMITS: Mapping[str, tuple[str, ...]] = {"active": ("add", "cancel"), "paused": ("add", "cancel"), "ringing": ("stop",)}
@@ -97,6 +100,17 @@ class Ticket:
     call: TimerCall
     before: TimerReading
     deadline: float
+
+
+@dataclass
+class _Pending:
+    ticket: Ticket
+    released_at: float | None = None
+
+    def expires_at(self) -> float:
+        if self.released_at is None:
+            return self.ticket.deadline
+        return min(self.ticket.deadline, self.released_at + CONFIRM_TIMEOUT)
 
 
 def entities(slot: int) -> tuple[str, str]:
@@ -174,6 +188,11 @@ def _permitted(reading: TimerReading | None, now: float) -> tuple[str, ...]:
     return commands
 
 
+def _granted(grants: frozenset[str], slot: int, command: str) -> bool:
+    # A malformed string in place of the set would give substring membership.
+    return isinstance(grants, frozenset) and f"timer{slot}.{command}" in grants
+
+
 class TimerCommands:
     """The three slots of one HA connection, shared by every display that may act on them.
 
@@ -183,7 +202,7 @@ class TimerCommands:
 
     def __init__(self) -> None:
         self._seen: dict[int, TimerReading | None] = {}
-        self._pending: dict[int, Ticket] = {}
+        self._pending: dict[int, _Pending] = {}
 
     def update(self, states: Mapping[str, str], attributes: Attributes) -> None:
         """Replaces every reading from HA's scoped cache."""
@@ -200,14 +219,14 @@ class TimerCommands:
 
     def offered(self, grants: frozenset[str], slot: int, now: float) -> tuple[str, ...]:
         """The commands this display could send now: what a screen may show as enabled."""
-        if self._busy(slot, now):
+        if self._active(slot, now) is not None:
             return ()
-        return tuple(c for c in _permitted(self._seen.get(slot), now) if f"timer{slot}.{c}" in grants)
+        return tuple(c for c in _permitted(self._seen.get(slot), now) if _granted(grants, slot, c))
 
     def begin(self, grants: frozenset[str], action_id: object, args: object, now: float) -> Ticket:
         """Admits one command and reserves its slot, or raises ``PolicyError``."""
         target = _ACTIONS.get(action_id) if isinstance(action_id, str) else None
-        if target is None or action_id not in grants:
+        if target is None or not _granted(grants, *target):
             raise PolicyError("action_not_allowed")
         if type(args) is not dict or set(args) != {"episode"}:
             raise PolicyError("args_shape")
@@ -215,31 +234,40 @@ class TimerCommands:
         if type(episode) is not str or not _EPISODE.fullmatch(episode):
             raise PolicyError("args_type")
         slot, command = target
-        if self._busy(slot, now):
+        if self._active(slot, now) is not None:
             raise PolicyError("target_pending")
         ticket = Ticket(TimerCall(slot, command), self._current(slot, command, episode, now), now + DEADLINE)
-        self._pending[slot] = ticket
+        self._pending[slot] = _Pending(ticket)
         return ticket
 
-    def release(self, ticket: Ticket, now: float) -> TimerCall:
-        """The call to send at once, judged again on HA's latest reading. A refusal ends the ticket."""
+    def release(self, ticket: Ticket, now: float, *, grants: frozenset[str]) -> TimerCall:
+        """Return the call once. A duplicate release must leave the original awaiting confirmation."""
         call = ticket.call
+        pending = self._active(call.slot, now)
+        if pending is None or pending.ticket is not ticket:
+            raise PolicyError("timer_expired")
+        if pending.released_at is not None:
+            raise PolicyError("timer_released")
         try:
-            if self._pending.get(call.slot) is not ticket or now >= ticket.deadline:
-                raise PolicyError("timer_expired")
+            if not _granted(grants, call.slot, call.command):
+                raise PolicyError("action_not_allowed")
             self._current(call.slot, call.command, ticket.before.episode, now)
         except PolicyError:
             self.finish(ticket)
             raise
+        pending.released_at = now
         return call
 
-    def observe(self, ticket: Ticket, states: Mapping[str, str], attributes: Attributes, *, correlated: bool) -> bool:
+    def observe(self, ticket: Ticket, states: Mapping[str, str], attributes: Attributes, *, correlated: bool, now: float) -> bool:
         """True, once, when an observation carrying this call's own HA context shows its result.
 
         ``states`` and ``attributes`` are the slot's whole reading at that observation. HA's
         events carry only what changed, so one event's attributes alone never confirm an add.
         """
-        if correlated is not True or self._pending.get(ticket.call.slot) is not ticket:
+        pending = self._active(ticket.call.slot, now)
+        if pending is None or pending.ticket is not ticket or correlated is not True:
+            return False
+        if pending.released_at is None or now < pending.released_at:
             return False
         after = read_slot(ticket.call.slot, states, attributes)
         if after is None or not _achieved(ticket, after):
@@ -249,12 +277,16 @@ class TimerCommands:
 
     def finish(self, ticket: Ticket) -> None:
         """Frees the slot after a failure or timeout. An old ticket never frees a newer one."""
-        if self._pending.get(ticket.call.slot) is ticket:
+        pending = self._pending.get(ticket.call.slot)
+        if pending is not None and pending.ticket is ticket:
             del self._pending[ticket.call.slot]
 
-    def _busy(self, slot: int, now: float) -> bool:
-        ticket = self._pending.get(slot)
-        return ticket is not None and now < ticket.deadline
+    def _active(self, slot: int, now: float) -> _Pending | None:
+        pending = self._pending.get(slot)
+        if pending is None or now < pending.expires_at():
+            return pending
+        del self._pending[slot]
+        return None
 
     def _current(self, slot: int, command: str, episode: str, now: float) -> TimerReading:
         reading = self._seen.get(slot)
