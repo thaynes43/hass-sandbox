@@ -2440,8 +2440,11 @@ async function checkWeek(display) {
   assert.equal(await id('health-detail').getByRole('img', { name: 'Reported OK' }).count(), 0)
   assert.match(await healthResults.innerText(), /Current results are unavailable/)
   assert.doesNotMatch(await healthResults.innerText(), /12ms|passing|OK|Last checked/)
-  await backToChecks.tap()
-  await id('health-lane-missing').waitFor()
+  // Heartbeat expiry moved Zigbee to another lane and replaced its original button.
+  await backToChecks.press('Enter')
+  const movedCheck = id('health-lane-missing').getByRole('button', { name: 'Zigbee', exact: true })
+  await movedCheck.waitFor()
+  assert.ok(await movedCheck.evaluate(button => document.activeElement === button))
   await setPanelTime(page, null)
   await send('week lost')
   await text('Unavailable')

@@ -19,19 +19,22 @@
     (entry.kind === 'checker' || entry.kind === 'dependency') && entry.label === selected))
   const report = $derived(current && checkerReport(current))
   let back = $state.raw<globalThis.HTMLButtonElement>()
-  let opener: globalThis.HTMLButtonElement
+  let ledger = $state.raw<globalThis.HTMLDivElement>()
 
-  async function show(label: string, button: globalThis.HTMLButtonElement) {
-    opener = button
+  async function show(label: string) {
     selected = label
     await tick()
     back?.focus()
   }
 
   async function close() {
+    const label = selected
     selected = null
     await tick()
-    opener?.focus()
+    if (!ledger) return
+    const button = Array.from(ledger.querySelectorAll('button')).find(item => item.value === label)
+    const target = button ?? ledger
+    target.focus()
   }
 </script>
 
@@ -106,7 +109,7 @@
     {/if}
     <!-- The lanes scroll when they are long, so the keyboard has to be able to reach them. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="ledger scroll" class:concealed={!!selected} role="region" aria-label="Reported checks" tabindex="0">
+    <div class="ledger scroll" bind:this={ledger} class:concealed={!!selected} role="region" aria-label="Reported checks" tabindex="0">
       {#each board.lanes as lane (lane.rank)}
         <section class="lane" data-testid="health-lane-{lane.rank}" data-rank={lane.rank}>
           {#if board.lanes.length > 1 || lane.rank !== 'ok'}
@@ -128,7 +131,7 @@
                   <span class="tick" role="img" aria-label={check.word}><Icon name="check" /></span>
                 {/if}
                 {#if check.entry.kind === 'checker' || check.entry.kind === 'dependency'}
-                  <button class="drill line" type="button" onclick={e => show(check.entry.label, e.currentTarget)}>
+                  <button class="drill line" type="button" value={check.entry.label} onclick={() => show(check.entry.label)}>
                     {check.entry.label}<Icon name="next" />
                   </button>
                 {:else}
