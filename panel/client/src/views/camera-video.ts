@@ -1,5 +1,5 @@
 export type CameraPhase = 'idle' | 'starting' | 'playing' | 'stalled' | 'failed'
-const validKey = (key: string) => typeof key === 'string' && /^[\w-]{1,64}$/.test(key)
+const validKey = (key: unknown) => typeof key === 'string' && /^[\w-]{1,64}$/.test(key)
 const visible = () => !document.hidden && document.visibilityState === 'visible'
 const playbackTimeout = 18_000
 const cooldown = 300_000
@@ -98,16 +98,20 @@ function connect(
 
   function watchPlayback() {
     let last = video.currentTime
+    if (!Number.isFinite(last) || last < 0) return fail()
     let advanced = false
     function stalled() {
-      if (!advanced || video.paused || video.ended || video.seeking || !visible()) return fail()
+      // A missing event alone does not establish a freeze. Only retry when
+      // the clock is still at the last observed playback position.
+      if (!advanced || video.currentTime !== last || video.paused || video.ended || video.seeking || !visible()) return fail()
       report('stalled')
     }
     clearTimeout(timer)
     timer = setTimeout(stalled, playbackTimeout)
     video.addEventListener('timeupdate', () => {
       const time = video.currentTime
-      if (!Number.isFinite(time) || time <= last || video.paused || video.ended || video.seeking) return
+      if (!Number.isFinite(time) || time < 0) return fail()
+      if (time <= last || video.paused || video.ended || video.seeking) return
       last = time
       advanced = true
       pending = 0
