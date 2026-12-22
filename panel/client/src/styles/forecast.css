@@ -21,7 +21,7 @@
 .forecast {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: max-content fit-content(6em) max-content max-content 1fr max-content;
+  grid-template-columns: max-content fit-content(9em) max-content max-content 1fr max-content;
   column-gap: 0.32em;
   align-content: space-evenly;
   font-variant-numeric: tabular-nums;
@@ -29,8 +29,21 @@
 .forecast:not(:has([data-from])) { grid-template-columns: max-content 1fr max-content max-content 0 max-content; }
 .forecast > span { grid-column: 1 / -1; }
 .group .forecast .day { display: grid; grid-template-columns: subgrid; column-gap: normal; }
+.forecast .sky { display: flex; align-items: center; gap: 0.32em; }
+.forecast .sky svg { width: 1.25em; height: 1.25em; color: var(--primary); }
 .forecast .rain { grid-column: 3; text-align: right; }
-.forecast .sr {
+
+/* Put the current reading beside the heading in the shortest two-row places. */
+.home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast):not([data-arr]) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding-block: 2px;
+  column-gap: 0.5em;
+}
+.home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast) > .head { margin: 0; }
+.home .place[data-fit='half'] .group:has(.forecast) > .reading { justify-content: end; }
+.home .place[data-fit='half'] .forecast { column-gap: 0.12em; }
+.group[data-slot='home.weather'] .sr {
   position: absolute;
   width: 1px;
   height: 1px;

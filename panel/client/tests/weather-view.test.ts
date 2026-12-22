@@ -3,6 +3,9 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
 import { iconBuild } from '../icon-sprite.ts'
+import { keyStep } from '../src/core/notice-view.ts'
+import { ReadOnlyPanelSession } from '../src/core/session.ts'
+import { staleNotice } from '../src/core/status.ts'
 import { attributeRows, describe, readView, type Entry } from '../src/core/view-model.ts'
 import {
   PLACE_ROWS,
@@ -16,6 +19,7 @@ import {
   type ForecastDay,
 } from '../src/core/weather-view.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
+import { MockNet, read, snapshot } from './helpers.ts'
 
 // Every value here is made up for the test: no real place, reading or forecast.
 const NOON = Date.parse('2031-03-10T16:00:00Z') // Monday, noon in New York
@@ -269,6 +273,54 @@ test('a group with no forecast still lists what it has', () => {
   ])
 })
 
+test('missing or malformed weather cannot supply a day, a scale or an invented current number', () => {
+  const attributes = { temperature: '0x10', temperature_unit: 'unknown', humidity: 'NaN' }
+  for (const condition of ['weather', 'partlycloudy ', 'rainy-alert', 'constructor', false, 5]) {
+    const raw = entry('w', { attributes, forecast: [{ ...day(WEEK[0]), condition }] })
+    const [w] = readView('home', { w: raw }).entries
+    assert.equal(w.forecast, undefined)
+    assert.deepEqual(planGlance([w], 0, NOON).cells, [])
+    assert.deepEqual(forecastSections([w], NOON), [])
+    const reading = weatherReading(w, NOON)
+    assert.deepEqual([reading.value, reading.condition, reading.detail], ['Partly cloudy', null, ''])
+  }
+  const absent = entry('w', { state: null, attributes: {}, forecast: [day(WEEK[0])] })
+  const [missing] = readView('home', { w: absent }).entries
+  assert.equal(weatherReading(missing, NOON).tone, 'na')
+  assert.equal(weatherIcon(missing.state), undefined)
+  assert.deepEqual(forecastSections([missing], NOON), [])
+})
+
+test('a held weather snapshot retains its units and outage notice until the replacement arrives', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOON })
+  const net = new MockNet()
+  let next = 0
+  const session = new ReadOnlyPanelSession({ connect: net.connect, newRequestId: () => `r${++next}` })
+  t.after(() => session.stop())
+  const state = () => read(session.state)
+  const entries = () => readView('home', state().model).entries
+  session.start()
+  net.last.open()
+  const w = entry('w', { attributes: { temperature: 60, temperature_unit: '°F' }, forecast: [day(WEEK[0])] })
+  net.last.push({ ...snapshot('r1', 'home', 1), model: { w } })
+  assert.equal(staleNotice(state(), 'home'), null)
+  net.last.push({ type: 'heartbeat', id: 'h', available: false })
+  assert.match(staleNotice(state(), 'home') ?? '', /not answering/)
+  assert.equal(weatherReading(entries()[0], NOON).value, '60°F')
+  net.last.drop()
+  assert.match(staleNotice(state(), 'home') ?? '', /Reconnecting/)
+  assert.equal(planGlance(entries(), 0, NOON).cells[0].day?.icon, 'weather-rainy')
+  assert.equal(forecastSections(entries(), NOON)[0].days[0].high, '64°F')
+  assert.deepEqual(forecastSections(entries(), NOON + 86_400_000), [])
+  t.mock.timers.tick(2000)
+  net.last.open()
+  net.last.push({ ...snapshot('r2', 'home', 2), model: { w: entry('w', { state: 'fog' }) } })
+  assert.equal(staleNotice(state(), 'home'), null)
+  assert.equal(weatherReading(entries()[0], NOON).value, '61.4°')
+  assert.deepEqual(forecastSections(entries(), NOON), [])
+  assert.deepEqual(net.sockets.flatMap((socket) => socket.sent.map((message) => message.type)), ['hello', 'heartbeat', 'hello'])
+})
+
 const root = new URL('../', import.meta.url)
 const source = (file: string): string => readFileSync(new URL(file, root), 'utf8')
 
@@ -304,11 +356,29 @@ test('the row table matches the Home card it is planned for', () => {
   assert.equal(PLACE_ROWS.length, 12)
 })
 
-test('the glance is spans inside the card button and the detail keeps its hooks', () => {
+test('weather keeps one native tap and keyboard target, with Back and Close in detail', () => {
+  const card = source('src/views/GroupCard.svelte')
+  assert.equal(card.match(/<button\b/g)?.length, 1)
+  assert.match(card, /<button\s+type="button"[^>]*onclick=\{tap\}/)
+  assert.match(card, /if \(\$arrange.on\) pickGroup\(group\)\s+else open\(event.target, face\)/)
+  assert.match(card, /if \(entries.length > 0\) detail.set\(\{ title: label, group \}\)/)
+  assert.match(card, /onkeydown=\{\(event\) => turn\(keyStep\(event\), event\)\}/)
+  assert.match(card, /if \(!step \|\| mark === undefined \|\| \$arrange.on\) return/)
+  for (const key of ['Enter', ' ']) assert.equal(keyStep({ key }), 0)
+  const sheet = source('src/views/Detail.svelte')
+  assert.match(sheet, /homeGroup === 'weather' && WeatherDetail && entries.some\(\(entry\) => entry.forecast\?\.length\)\}\s*<WeatherDetail \{entries\} now=\{\$now\}/)
+  assert.match(sheet, /data-testid="back" onclick=\{\(\) => detail.set\(null\)\}/)
+  assert.match(sheet, /aria-label="Close" onclick=\{\(\) => detail.set\(null\)\}/)
+})
+
+test('the glance keeps icons and words inside the card button and the detail keeps its hooks', () => {
   const glance = source('src/views/WeatherGlance.svelte')
-  const tags = [...glance.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '').matchAll(/<([a-z][\w-]*)/g)]
+  const tags = [...glance.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, '').matchAll(/<([a-zA-Z][\w-]*)/g)]
   assert.ok(tags.length > 0)
-  assert.deepEqual([...new Set(tags.map((tag) => tag[1]))], ['span'])
+  assert.deepEqual([...new Set(tags.map((tag) => tag[1]))], ['span', 'Icon'])
+  assert.match(glance, /\{#if cell.day.icon\}<Icon name=\{cell.day.icon\} \/>\{\/if\}/)
+  assert.match(glance, /\{cell.day.condition \?\? ''\}/)
+  assert.match(source('src/shell/Icon.svelte'), /<svg [^>]*aria-hidden="true"/)
   assert.match(glance, /data-testid="entry-\{reading\.key\}"/)
   assert.match(glance, /data-testid="entry-\{cell\.entry\.key\}"/)
   assert.doesNotMatch(glance, /onclick|href|tabindex|role=/)
@@ -317,7 +387,9 @@ test('the glance is spans inside the card button and the detail keeps its hooks'
 
   const detail = source('src/views/WeatherDetail.svelte')
   assert.match(detail, /data-testid="weather-detail"/)
-  assertFactCard(detail, /\{#each entries as entry \(entry\.key\)\}\s*\{@const reading = weatherReading\(entry, now\)\}\s*<FactCard \{entry\} \{now\} \{reading\} said=\{reading\.condition\} \/>/)
+  assert.match(detail, /\{#each entries as entry \(entry\.key\)\}\s*\{@const reading = weatherReading\(entry, now\)\}/)
+  assert.match(detail, /\{#if day.icon\}<Icon name=\{day.icon\} \/>\{\/if\}\s*\{day.condition\}/)
+  assertFactCard(detail, /<FactCard \{entry\} \{now\} \{reading\} said=\{reading\.condition\} \/>/)
   assert.match(factCard, /\{#if said !== undefined\}\s*\{#if said\}\s*<p class="said">\{said\}<\/p>/)
   assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
   for (const text of [glance, detail, factCard, facts]) {

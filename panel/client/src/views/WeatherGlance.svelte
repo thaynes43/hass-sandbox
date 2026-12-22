@@ -1,8 +1,9 @@
 <script lang="ts">
   import { describe } from '../core/view-model.ts'
   import { type GlancePlan, weatherReading } from '../core/weather-view.ts'
+  import Icon from '../shell/Icon.svelte'
 
-  // Rendered inside a Home card's button, after its heading: text spans only.
+  // The whole forecast belongs to the existing Home button, including its icons.
   let { now, plan }: { now: number; plan: GlancePlan } = $props()
 </script>
 
@@ -19,7 +20,7 @@
   {:else}
     <span class="reading" data-testid="entry-{reading.key}" data-tone={reading.tone}>
       <span class="val ell">{reading.value}</span>
-      <span class="grow ell">{reading.condition ?? reading.label}</span>
+      <span class={plan.roomy ? 'grow ell' : 'sr'}>{reading.condition ?? reading.label}</span>
     </span>
   {/if}
 {/if}
@@ -29,7 +30,10 @@
       {#if cell.day}
         <span class="reading day" data-testid="forecast-day-{cell.day.date}">
           <span>{cell.day.short}</span>
-          <span class={plan.roomy || (!cell.day.high && !cell.day.low) ? 'muted ell' : 'sr'}>{cell.day.condition ?? ''}</span>
+          <span class="sky">
+            {#if cell.day.icon}<Icon name={cell.day.icon} />{/if}
+            <span class={plan.roomy || !cell.day.icon ? 'muted ell' : 'sr'}>{cell.day.condition ?? ''}</span>
+          </span>
           <span class="rain muted">
             {#if cell.day.precipitation}
               <span class="sr">Precipitation </span>{cell.day.precipitation}

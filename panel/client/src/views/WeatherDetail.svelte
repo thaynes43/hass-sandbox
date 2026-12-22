@@ -1,7 +1,8 @@
 <script lang="ts">
   import FactCard from './FactCard.svelte'
+  import Icon from '../shell/Icon.svelte'
   import { type Entry } from '../core/view-model.ts'
-  import { forecastSections, weatherReading } from '../core/weather-view.ts'
+  import { forecastSections, weatherIcon, weatherReading } from '../core/weather-view.ts'
 
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
@@ -13,7 +14,11 @@
   <div class="side">
     {#each entries as entry (entry.key)}
       {@const reading = weatherReading(entry, now)}
-      <FactCard {entry} {now} {reading} said={reading.condition} />
+      {@const icon = entry.kind === 'weather' && weatherIcon(entry.state)}
+      <div class="current">
+        {#if icon}<Icon name={icon} />{/if}
+        <FactCard {entry} {now} {reading} said={reading.condition} />
+      </div>
     {:else}
       <p class="card muted">This is no longer reported.</p>
     {/each}
@@ -39,7 +44,10 @@
             <div class="frow" role="row" data-testid="forecast-day-{day.date}">
               <span class="when" role="rowheader">{day.name} <span class="dated muted">{day.monthDay}</span></span>
               {#if day.condition}
-                <span class="said" role="cell">{day.condition}</span>
+                <span class="sky said" role="cell">
+                  {#if day.icon}<Icon name={day.icon} />{/if}
+                  {day.condition}
+                </span>
               {:else}
                 <span class="said muted" role="cell">Not reported</span>
               {/if}
@@ -83,6 +91,16 @@
     min-width: 0;
   }
 
+  .current {
+    display: flex;
+    background: var(--surface);
+    border-radius: var(--card);
+  }
+
+  .current > :global(svg) { margin: 20px 0 0 20px; color: var(--primary); }
+  .current > :global(.fact) { flex: 1; min-width: 0; }
+  .sky { display: flex; align-items: center; gap: 8px; }
+
   .outlook {
     display: flex;
     flex-direction: column;
@@ -124,6 +142,8 @@
 
   .temp {
     font: var(--value);
+    font-size: clamp(18px, 1.65vw, 32px);
+    white-space: nowrap;
     letter-spacing: -1px;
   }
 
@@ -135,5 +155,6 @@
   .num > .muted {
     font: var(--body);
     letter-spacing: 0;
+    white-space: normal;
   }
 </style>
