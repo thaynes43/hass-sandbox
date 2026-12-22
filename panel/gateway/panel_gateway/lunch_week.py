@@ -252,19 +252,16 @@ def lunch_menus(
         if isinstance(raw, Mapping) and isinstance(raw.get("name"), str) and raw["name"] in selected
     ]
     counts = Counter(name for name, _ in published)
-    # Publisher order first, as on the dashboard, then selected schools it did not report.
-    names = list(dict.fromkeys([name for name, _ in published] + sorted(selected)))
+    # Only a visible publication can supply a display name. The selection
+    # helper can also contain obsolete names or arbitrary text.
     by_name = dict(published)
     schools: list[dict[str, object]] = []
     dated: list[tuple[int, int, date, dict[str, object]]] = []
-    for name in names:
-        school = by_name.get(name)
-        if not _fits(name, 80) or (
-            school is not None and not all(_visible(raw) for title, raw in published if title == name)
-        ):
+    for name, school in by_name.items():
+        if not _fits(name, 80) or not all(_visible(raw) for title, raw in published if title == name):
             continue
         status = "unavailable"
-        if school is not None and counts[name] == 1:
+        if counts[name] == 1:
             try:
                 days = _menu_days(school.get("days"))
             except ValueError:
@@ -275,6 +272,14 @@ def lunch_menus(
                 status = "normal" if fresh else "stale"
                 dated += [(abs((stamp - target).days), len(schools), stamp, menu) for stamp, menu in days.items()]
         schools.append({"title": name, "status": status, "days": []})
+    # Keep missing schools distinct for the tabs. Hidden schools are in
+    # by_name, so they never produce a placeholder or disclose their presence.
+    number = 0
+    for _missing in selected.difference(by_name):
+        number += 1
+        while f"Selected school {number}" in selected:
+            number += 1
+        schools.append({"title": f"Selected school {number}", "status": "unavailable", "days": []})
     if not schools:
         return None
 

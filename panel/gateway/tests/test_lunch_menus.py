@@ -81,6 +81,30 @@ def test_status_belongs_to_each_school_and_an_aggregate_failure_marks_all() -> N
     assert statuses(east, east, west) == ["unavailable", "stale"]
 
 
+def test_unpublished_selection_text_never_becomes_a_school_title() -> None:
+    result = menus(
+        school("Selected school 1"),
+        selection=json.dumps(["Family note", "Selected school 1", "Former school"]),
+    )
+    assert result == {"target": "2025-10-29", "schools": [
+        {"title": "Selected school 1", "status": "normal", "days": []},
+        {"title": "Selected school 2", "status": "unavailable", "days": []},
+        {"title": "Selected school 3", "status": "unavailable", "days": []},
+    ]}
+
+
+def test_hidden_school_is_neither_named_nor_counted_as_missing() -> None:
+    result = menus(
+        school("Withheld", hidden=True),
+        school("Withheld", menu_day(WEDNESDAY, "Private")),
+        school("Also withheld", hide_on_calendars="1"),
+        selection=json.dumps(["Withheld", "Also withheld", "Absent"]),
+    )
+    assert result == {"target": "2025-10-29", "schools": [
+        {"title": "Selected school 1", "status": "unavailable", "days": []},
+    ]}
+
+
 def test_unreadable_days_are_marked_and_hidden_ones_stay_hidden() -> None:
     result = menus(school(
         "Sample West",
