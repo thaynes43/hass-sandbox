@@ -2,13 +2,25 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
-import config, { componentScope, usesDeepState } from '../vite.config.ts'
+import config, { componentScope, sheetEntry, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
   const resolved = (config as (env: { command: 'build'; mode: string }) => UserConfig)({ command: 'build', mode: 'production' })
   assert.equal(resolved.build?.target, 'chrome134')
   assert.deepEqual(resolved.build?.modulePreload, { polyfill: false })
+})
+
+test('on-demand sheets share a chunk and keep Diagnostics independent', () => {
+  for (const controls of [false, true]) {
+    const grouped = (name: string) => sheetEntry(`/panel/client/src/views/${name}.svelte`, controls)
+    for (const name of ['CalendarAgenda', 'NoticeDetail', 'CountdownDetail', 'TimerDetail', 'BoardDetail', 'AccessDetail']) {
+      assert.ok(grouped(name), name)
+    }
+    assert.equal(grouped('ConnectedRoom'), controls)
+    assert.equal(grouped('PhotoSettings'), controls)
+    for (const name of ['Diagnostics', 'Home', 'GroupCard', 'Detail']) assert.equal(grouped(name), false, name)
+  }
 })
 
 test('only replacement state can use the smaller Svelte setter', () => {
