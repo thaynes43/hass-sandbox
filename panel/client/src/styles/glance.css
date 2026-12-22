@@ -151,6 +151,8 @@
 }
 
 @media (max-height: 850px) {
+  .home .place[data-keep="lunch"] > .group { padding-block: 4px; }
+  .home .place[data-keep="lunch"] > .group > .head { margin-bottom: 0; }
   .home .place[data-keep] > .group { --pad: 6px; padding-inline: 10px; }
   .home .place > .group .reading.cal-row { padding-block: 0.19em; }
 }
