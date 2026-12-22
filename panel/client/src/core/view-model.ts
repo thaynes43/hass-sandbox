@@ -257,6 +257,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     const unit = temperatureUnit(attributes)
     delete clean.unit_of_measurement
     if (unit) clean.temperature_unit = unit
+    // The generic facts list otherwise repeats malformed measurements as raw text.
+    const humidity = numeric(clean.humidity)
+    if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
+    if (numeric(clean.temperature) === null) delete clean.temperature
   }
   // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.

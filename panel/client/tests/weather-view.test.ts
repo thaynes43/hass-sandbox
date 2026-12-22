@@ -279,10 +279,16 @@ test('missing or malformed weather cannot supply a day, a scale or an invented c
     const raw = entry('w', { attributes, forecast: [{ ...day(WEEK[0]), condition }] })
     const [w] = readView('home', { w: raw }).entries
     assert.equal(w.forecast, undefined)
+    assert.deepEqual(attributeRows(w, NOON), [])
     assert.deepEqual(planGlance([w], 0, NOON).cells, [])
     assert.deepEqual(forecastSections([w], NOON), [])
     const reading = weatherReading(w, NOON)
     assert.deepEqual([reading.value, reading.condition, reading.detail], ['Partly cloudy', null, ''])
+  }
+  for (const humidity of [-1, 101, '0x10', false, '']) {
+    const [w] = readView('home', { w: entry('w', { attributes: { temperature: 0, humidity } }) }).entries
+    assert.deepEqual(attributeRows(w, NOON), [['Temperature', '0°']])
+    assert.equal(weatherReading(w, NOON).detail, '')
   }
   const absent = entry('w', { state: null, attributes: {}, forecast: [day(WEEK[0])] })
   const [missing] = readView('home', { w: absent }).entries
