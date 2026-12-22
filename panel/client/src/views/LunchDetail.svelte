@@ -66,31 +66,27 @@
 </div>
 
 {#if !school}
-  <table class="lunch-week" data-testid="lunch-week-{key}" data-target={menus.target}>
-    <thead>
-      <tr>
-        <th scope="col"><span class="lunch-hidden">School</span></th>
-        {#each week.days as day (day.date)}
-          <th scope="col" data-when={when(day)} data-target={day.target || undefined}>{day.weekday} {day.monthDay}</th>
-        {/each}
-      </tr>
-    </thead>
-    <tbody>
-      {#each week.schools as row (row.title)}
-        <tr data-status={row.status}>
-          <th scope="row">
-            {row.title}
-            {#if row.status === 'stale'}<span class="school-flag" data-status="stale">{STATUS_LABEL.stale}</span>{/if}
-          </th>
-          {#each row.cells as cell (cell.date)}
-            <td data-date={cell.date} data-label="{cell.weekday} {cell.monthDay}" data-target={cell.target || undefined}>
-              {@render menu(cell.day, row.status)}
-            </td>
-          {/each}
-        </tr>
+  <div class="lunch-week" role="table" aria-label="{label}, Monday to Friday" data-testid="lunch-week-{key}" data-target={menus.target}>
+    <div class="lunch-line lunch-head" role="row">
+      <span role="columnheader"><span class="lunch-hidden">School</span></span>
+      {#each week.days as day (day.date)}
+        <span role="columnheader" data-when={when(day)} data-target={day.target || undefined}>{day.weekday} {day.monthDay}</span>
       {/each}
-    </tbody>
-  </table>
+    </div>
+    {#each week.schools as row (row.title)}
+      <div class="lunch-line" role="row" data-status={row.status}>
+        <div role="rowheader">
+          {row.title}
+          {#if row.status === 'stale'}<span class="school-flag" data-status="stale">{STATUS_LABEL.stale}</span>{/if}
+        </div>
+        {#each row.cells as cell (cell.date)}
+          <div role="cell" data-date={cell.date} data-label="{cell.weekday} {cell.monthDay}" data-target={cell.target || undefined}>
+            {@render menu(cell.day, row.status)}
+          </div>
+        {/each}
+      </div>
+    {/each}
+  </div>
 {:else if month}
   <div class="lunch-months">
     <button type="button" class="chip" data-testid="lunch-previous-{key}" aria-label="Previous month"
@@ -99,7 +95,7 @@
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
       disabled={!month.next} onclick={() => browse(month.next)}>›</button>
   </div>
-  <div class="lunch-month" style:--lunch-days={month.weekdays.length} role="group" aria-label="{month.label} for {school.title}">
+  <div class="lunch-month" class:weekend={month.weekdays.length === 7} role="group" aria-label="{month.label} for {school.title}">
     {#each month.weekdays as name (name)}
       <span class="lunch-weekday" aria-hidden="true">{name}</span>
     {/each}
@@ -143,14 +139,17 @@
   .lunch-tabs .chip:not(.tint), .lunch-months .chip { background: var(--high); }
   .lunch-months .chip:disabled { opacity: 0.4; }
   .lunch-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .lunch-week { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .lunch-week th, .lunch-week td { padding: 12px; border: 1px solid var(--line); text-align: start; vertical-align: top; }
-  .lunch-week th { font: var(--label); }
+  .lunch-week { border: 1px solid var(--line); border-radius: var(--control); overflow: hidden; }
+  .lunch-line { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .lunch-line + .lunch-line { border-top: 1px solid var(--line); }
+  .lunch-line > * { padding: 12px; overflow-wrap: anywhere; }
+  .lunch-head, .lunch-line > [role='rowheader'] { font: var(--label); }
   .lunch-week [data-target] { background: var(--selected); color: var(--on-selected); }
   .lunch-option, .lunch-note, .lunch-includes, .lunch-blank { margin: 0 0 8px; }
   .lunch-number, .lunch-note { font-weight: 700; }
   .lunch-blank { font-style: italic; }
-  .lunch-month { display: grid; grid-template-columns: repeat(var(--lunch-days), minmax(0, 1fr)); gap: 8px; }
+  .lunch-month { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .lunch-month.weekend { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .lunch-weekday { font: var(--label); }
   .lunch-date {
     display: flex; flex-direction: column; gap: 4px; min-height: 96px; padding: 8px 12px; text-align: start;
@@ -165,9 +164,9 @@
     -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4;
   }
   @media (max-width: 700px) {
-    .lunch-week thead { display: none; }
-    .lunch-week, .lunch-week tbody, .lunch-week tr, .lunch-week th, .lunch-week td { display: block; }
-    .lunch-week td::before { content: attr(data-label); font: var(--label); }
+    .lunch-head { display: none; }
+    .lunch-line { grid-template-columns: minmax(0, 1fr); }
+    .lunch-line > [role='cell']::before { content: attr(data-label); font: var(--label); }
     .lunch-date { min-height: 56px; padding: 4px 8px; }
     .lunch-brief { display: none; }
     .school-row { grid-template-columns: minmax(0, 1fr); }

@@ -130,7 +130,7 @@ test('the week draws numbered options, includes, blanks and the stale school', a
   assert.equal(text.match(/No menu listed/g)?.length, 6)
   assert.equal(text.match(/Menu unavailable/g)?.length, 5)
   assert.match(text, /Menu could not be read\./)
-  assert.equal(html.match(/<td /g)?.length, 15)
+  assert.equal(html.match(/role="cell"/g)?.length, 15)
   const fresh = await drawn({ ...MENUS, schools: [NORTH] })
   assert.doesNotMatch(words(fresh), /Stale|unavailable/)
 })
