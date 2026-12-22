@@ -26,7 +26,7 @@ export interface DeviceControls {
 }
 
 const messages: Record<FeedbackReason, string> = {
-  rejected: 'Change refused', timeout: 'No confirmation', error: 'Change failed',
+  rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
