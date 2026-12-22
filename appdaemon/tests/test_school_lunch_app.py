@@ -768,6 +768,89 @@ class TestDailyFetch:
         assert last_call[1]["state"] == "error"
 
 
+class TestPerSchoolFreshness:
+    @staticmethod
+    def _refresh(app, now):
+        with patch("school_lunch_app.school_lunch_app.datetime") as mock_dt:
+            mock_dt.datetime.now.return_value = now
+            _run(app._do_daily_fetch())
+
+    def test_partial_failure_preserves_menu_and_success_time_then_recovers(self):
+        app = _make_app()
+        client = _make_mock_client()
+        _startup(app, _make_mock_provisioner(), client)
+        original = {s["name"]: s for s in app._school_data}
+        successful_fetch = client.fetch_menu.side_effect
+        tomorrow = _FROZEN_NOW + datetime.timedelta(days=1)
+
+        async def _middle_down(menu_id):
+            if menu_id == "mongo-middle":
+                raise ValueError("Network error")
+            return await successful_fetch(menu_id)
+
+        client.fetch_menu = AsyncMock(side_effect=_middle_down)
+        self._refresh(app, tomorrow)
+        partial = {s["name"]: s for s in app._school_data}
+        assert partial["Middle School"] == dict(original["Middle School"], fetch_status="stale")
+        assert original["Middle School"]["fetch_status"] == "ok"
+        assert partial["Elementary"]["fetch_status"] == "ok"
+        assert (
+            partial["Elementary"]["last_successful_fetch"]
+            != original["Elementary"]["last_successful_fetch"]
+        )
+        assert app.set_state.call_args.kwargs["state"] == "ok"
+        assert (
+            app.set_state.call_args.kwargs["attributes"]["show_tomorrow_after"]
+            == app._show_tomorrow_after
+        )
+        app.call_service.assert_not_called()
+
+        client.fetch_menu = AsyncMock(side_effect=successful_fetch)
+        self._refresh(app, tomorrow + datetime.timedelta(days=1))
+        recovered = {s["name"]: s for s in app._school_data}
+        assert all(s["fetch_status"] == "ok" for s in recovered.values())
+        assert (
+            recovered["Middle School"]["last_successful_fetch"]
+            != original["Middle School"]["last_successful_fetch"]
+        )
+        assert recovered["Middle School"]["days"] == original["Middle School"]["days"]
+
+    @pytest.mark.parametrize("raises", [False, True])
+    def test_total_failure_retains_all_menus_and_success_times(self, raises):
+        app = _make_app()
+        client = _make_mock_client()
+        _startup(app, _make_mock_provisioner(), client)
+        original = list(app._school_data)
+        app._fetch_all_menus = AsyncMock(
+            side_effect=ValueError("Batch failure") if raises else None,
+            return_value=[],
+        )
+        self._refresh(app, _FROZEN_NOW + datetime.timedelta(days=1))
+        assert app._school_data == [dict(s, fetch_status="stale") for s in original]
+        assert app.set_state.call_args.kwargs["state"] == "error"
+
+    def test_legacy_retained_school_does_not_get_an_invented_success_time(self):
+        app = _make_app()
+        app._resolved_menus = {"Elementary": {}}
+        old = {"name": "Elementary", "days": []}
+        assert app._merge_school_data([old], []) == [dict(old, fetch_status="stale")]
+        assert old == {"name": "Elementary", "days": []}
+
+    def test_month_browsing_does_not_clear_refresh_failure(self):
+        app = _make_app()
+        client = _make_mock_client()
+        _startup(app, _make_mock_provisioner(), client)
+        app._school_data = [dict(s, fetch_status="stale") for s in app._school_data]
+        original = app._school_data[0]
+        client.fetch_menu = AsyncMock(return_value=_make_menu_month(month=8))
+        _run(app._do_fetch_month("Elementary", "browsed-month"))
+        browsed = next(s for s in app._school_data if s["name"] == "Elementary")
+        assert browsed["month"] == 9
+        assert browsed["fetch_status"] == "stale"
+        assert browsed["last_successful_fetch"] == original["last_successful_fetch"]
+        assert app.set_state.call_args.kwargs["state"] == "error"
+
+
 class TestMonthAdvance:
     """Tests for the auto-advance logic that follows nextMonthPublished."""
 

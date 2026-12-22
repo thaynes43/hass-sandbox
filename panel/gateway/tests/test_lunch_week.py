@@ -149,6 +149,43 @@ def test_bad_cutoff_and_naive_clock_fail_closed() -> None:
     assert week(west, now=datetime(2025, 6, 27)) == []
 
 
+def test_partial_refresh_marks_only_the_failed_school_stale_without_extra_fields() -> None:
+    west = school(
+        "Sample West", menu_day(FRIDAY), fetch_status="stale",
+        last_successful_fetch="2025-06-26T05:00:00-04:00",
+    )
+    east = school(
+        "Sample East", menu_day(FRIDAY, "Soup"), fetch_status="ok",
+        last_successful_fetch="2025-06-27T05:00:00-04:00",
+    )
+    rows = week(west, east, selection='["Sample West", "Sample East"]')
+    assert [(row["title"], row["status"]) for row in rows] == [
+        ("Sample West", "stale"), ("Sample East", "normal"),
+    ]
+    assert all(set(row) == {"date", "title", "text", "status"} for row in rows)
+    west["fetch_status"] = "ok"
+    assert all(
+        row["status"] == "normal"
+        for row in week(west, east, selection='["Sample West", "Sample East"]')
+    )
+
+
+def test_aggregate_failure_overrides_school_success_and_old_publishers_still_work() -> None:
+    fresh = school("Sample West", menu_day(FRIDAY), fetch_status="ok")
+    assert week(fresh, source_state="error")[0]["status"] == "stale"
+    legacy = school("Sample West", menu_day(FRIDAY))
+    assert week(legacy)[0]["status"] == "normal"
+    assert week(legacy, source_state="error")[0]["status"] == "stale"
+    assert week(fresh, season=False) == []
+    assert week(fresh, selection='["Sample East"]') == []
+
+
+@pytest.mark.parametrize("status", [None, True, False, 0, "unknown", "error", {}, []])
+def test_unrecognized_school_fetch_status_cannot_claim_freshness(status: object) -> None:
+    rows = week(school("Sample West", menu_day(FRIDAY), fetch_status=status))
+    assert rows[0]["status"] == "stale"
+
+
 @pytest.mark.parametrize(
     "bad_text",
     [

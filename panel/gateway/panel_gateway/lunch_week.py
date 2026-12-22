@@ -126,7 +126,6 @@ def lunch_week(
 
     counts = Counter(name for name, _ in schools)
     rows: list[dict[str, str]] = []
-    status = "stale" if source_state == "error" else "normal"
     for name, school in schools:
         if counts[name] != 1 or not _visible(school):
             continue
@@ -134,6 +133,14 @@ def lunch_week(
             menus = _school_menus(school.get("days"), today)
         except ValueError:
             continue
+        # Older publishers have no school-local freshness metadata. Preserve
+        # their aggregate-state behavior; an explicit unrecognized status
+        # cannot establish freshness. Never send timestamps/source fields.
+        status = (
+            "stale"
+            if source_state == "error" or school.get("fetch_status", "ok") != "ok"
+            else "normal"
+        )
         rows.extend(
             {"date": stamp.isoformat(), "title": name, **menu, "status": status}
             for stamp, menu in menus.items()

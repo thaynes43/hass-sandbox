@@ -353,6 +353,12 @@ class SchoolLunchApp(hass.Hass):
                                 level="WARNING",
                             )
 
+                    # Freshness belongs to this school's refresh, not to the
+                    # time the aggregate sensor was most recently published.
+                    school_dict["fetch_status"] = "ok"
+                    school_dict["last_successful_fetch"] = (
+                        datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+                    )
                     schools.append(school_dict)
                     windows[name] = self._published_months(school_dict)
                     self.log(
@@ -517,6 +523,12 @@ class SchoolLunchApp(hass.Hass):
         state: str = "ok",
     ) -> None:
         """Publish (or update) sensor.school_lunch_menu."""
+        # Browsing a month must not clear an earlier total refresh failure.
+        # Keep the existing aggregate states for older HA card consumers.
+        if state == "ok" and schools and all(
+            s.get("fetch_status") == "stale" for s in schools
+        ):
+            state = "error"
         attrs = {
             "schools": schools,
             "show_tomorrow_after": self._show_tomorrow_after,
@@ -562,6 +574,7 @@ class SchoolLunchApp(hass.Hass):
                 f"Daily fetch failed entirely: {exc!r}",
                 level="ERROR",
             )
+            self._school_data = [dict(s, fetch_status="stale") for s in self._school_data]
             self._publish_sensor(self._school_data, state="error")
             return
 
@@ -570,6 +583,7 @@ class SchoolLunchApp(hass.Hass):
                 "Daily fetch returned no data for any school",
                 level="ERROR",
             )
+            self._school_data = [dict(s, fetch_status="stale") for s in self._school_data]
             self._publish_sensor(self._school_data, state="error")
             return
 
@@ -602,7 +616,9 @@ class SchoolLunchApp(hass.Hass):
                     f"Using stale data for '{name}' (fetch failed)",
                     level="WARNING",
                 )
-                merged.append(old_by_name[name])
+                # Copy instead of mutating an already published snapshot;
+                # retain its last successful fetch time, if one is known.
+                merged.append(dict(old_by_name[name], fetch_status="stale"))
         return merged
 
     # ------------------------------------------------------------------
@@ -753,6 +769,10 @@ class SchoolLunchApp(hass.Hass):
             and (d.get("year"), d.get("month"), d.get("day")) not in browsed_keys
         ]
         merged = dict(browsed)
+        # A single browsed month cannot certify the retained refresh window.
+        for key in ("fetch_status", "last_successful_fetch"):
+            if key in existing:
+                merged[key] = existing[key]
         merged["days"] = sorted(
             kept + browsed["days"],
             key=lambda d: (d.get("year") or 0, d.get("month") or 0, d.get("day") or 0),
