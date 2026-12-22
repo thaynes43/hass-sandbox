@@ -1,11 +1,14 @@
 <script lang="ts">
   import Photo from './Photo.svelte'
   import type { TimerCard } from '../core/timer-view.ts'
-  import { countdownSheets } from '../core/countdown-view.ts'
+  import type { CountdownFace } from '../core/countdown-view.ts'
 
   // Rendered inside the Timers card's button, after its heading: spans only.
   // The card reads the board once and hands it in, so the heading, the tap and these rows agree.
-  let { card, now }: { card: TimerCard; now: number } = $props()
+  let { card, countdowns }: { card: TimerCard; countdowns: readonly CountdownFace[] | null } = $props()
+
+  // More dots than this no longer read as places: the place is written out.
+  const DOTS = 12
 
   const board = $derived(card.board)
   const plan = $derived(card.stand)
@@ -26,17 +29,34 @@
     {/each}
   </span>
 {:else if plan}
-  {#each countdownSheets(plan.rows.map(row => row.entry), now) as sheet (sheet.entry.key)}
-    <span class="event" data-testid="timer-countdown-{sheet.entry.key}">
-      {#if sheet.active}
-        {#if sheet.active.art}
-          <Photo art revision={sheet.active.art} />
+  {#each countdowns ?? [] as { sheet, shown, at, live } (sheet.entry.key)}
+    {@const count = sheet.rows.length}
+    <span class="event" data-testid="timer-countdown-{sheet.entry.key}" data-view={live ? 'live' : 'browse'}>
+      {#if shown}
+        {#if shown.art}
+          <Photo art revision={shown.art} />
         {/if}
-        <span class="clamp2">{sheet.active.title}</span>
-        <span class="remaining ell">{sheet.active.text}</span>
-        <span class="muted ell">{sheet.active.when}</span>
+        <span class="what">
+          <span class="clamp2">{shown.title}</span>
+          {#if shown.subtitle}
+            <span class="sub ell" data-testid="countdown-subtitle">{shown.subtitle}</span>
+          {/if}
+        </span>
+        <span class="remaining ell">{shown.text}</span>
+        <span class="muted ell">{shown.when}</span>
       {:else}
         <span class="clamp2">{sheet.reading.value}</span>
+      {/if}
+      {#if count > 1}
+        <span class="pips" role="img" aria-label={shown ? `${at + 1} of ${count}` : sheet.count} data-testid="countdown-dots">
+          {#if count > DOTS}
+            {shown ? `${at + 1}/${count}` : count}
+          {:else}
+            {#each sheet.rows as row, place (row.index)}
+              <span class="pip" class:here={place === at}></span>
+            {/each}
+          {/if}
+        </span>
       {/if}
     </span>
   {/each}
@@ -51,6 +71,41 @@
 {/if}
 
 <style>
+  .what {
+    display: block;
+    max-width: 100%;
+  }
+
+  .sub {
+    display: block;
+    font-size: 0.76em;
+    font-weight: 400;
+  }
+
+  /* One dot per countdown, as a row under the date. The wide one is shown now. */
+  .pips {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 8px;
+    font: var(--detail);
+  }
+
+  .pip {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--pill);
+    background: currentColor;
+    opacity: 0.45;
+  }
+
+  .pip.here {
+    width: 22px;
+    opacity: 1;
+  }
+
   /* One to three rows share the card's fixed box equally, so a row never moves the card. */
   .timers {
     display: grid;

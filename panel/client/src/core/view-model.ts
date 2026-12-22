@@ -66,7 +66,15 @@ export interface ForecastDay {
   precipitation: number | null
 }
 
-export interface Notice {
+export interface NoticeMeta {
+  /** The publisher's own rank, 0 to 100. */
+  priority?: number
+  /** Epoch seconds. Both or neither. */
+  createdAt?: number
+  expiresAt?: number
+}
+
+export interface Notice extends NoticeMeta {
   text: string
   active: boolean
   art?: string
@@ -82,7 +90,7 @@ export interface Entry {
   expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
-  countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
+  countdowns?: readonly { title: string; text: string; target: string; active: boolean; subtitle?: string; art?: string }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
@@ -323,6 +331,18 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
   return days
 }
 
+const whole = (value: unknown, min: number, max: number): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max
+
+/** Only well-formed metadata. A bad value is left out and never costs the notice its text. */
+export function noticeMeta(row: Record<string, unknown>): NoticeMeta {
+  const { priority, createdAt, expiresAt } = row
+  return {
+    ...(whole(priority, 0, 100) && { priority }),
+    ...(whole(createdAt, 1, 4_102_444_800) && whole(expiresAt, createdAt, 4_102_444_800) && { createdAt, expiresAt }),
+  }
+}
+
 function noticeList(raw: unknown): Notice[] | undefined {
   if (!Array.isArray(raw) || !raw.length || raw.length > 32) return
   const notices: Notice[] = []
@@ -331,7 +351,7 @@ function noticeList(raw: unknown): Notice[] | undefined {
     if (!isModel(row)) return
     const { text, active } = row
     if (!isText(text) || !text.trim() || typeof active !== 'boolean' || (active && current)) return
-    notices.push({ text, active, ...rowArt(row.art) })
+    notices.push({ text, active, ...noticeMeta(row), ...rowArt(row.art) })
     current ||= active
   }
   return notices
@@ -444,7 +464,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         const { title, text, target, active } = row
         if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return []
         if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return []
-        return [{ title, text, target, active, ...rowArt(row.art) }]
+        // A bad subtitle is left out. It never costs the countdown its row.
+        const more = isText(row.subtitle, 120) && row.subtitle.trim() ? { subtitle: row.subtitle } : {}
+        return [{ title, text, target, active, ...more, ...rowArt(row.art) }]
       })
       if (valid.length === rows.length && valid.filter((row) => row.active).length <= 1) entry.countdowns = valid
     }
@@ -654,7 +676,7 @@ function instant(value: AttributeValue | undefined): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
-function formatClock(at: number, now: number): string {
+export function formatClock(at: number, now: number): string {
   const sameDay = new Date(at).toDateString() === new Date(now).toDateString()
   return (sameDay ? timeFormat : dayFormat).format(at)
 }

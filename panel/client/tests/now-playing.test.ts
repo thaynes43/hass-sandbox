@@ -133,8 +133,8 @@ test('the board only delegates actions to the gated device component and has no 
   })
   assert.deepEqual([...elements].sort(), ['article', 'div', 'h2', 'p', 'span'])
   assert.deepEqual([...attributes].sort(), ['class', 'data-state', 'data-testid', 'data-tone', 'entry'])
-  assert.deepEqual(components, ['DeviceActions'])
-  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions {entry} />{/if}"))
+  assert.deepEqual(components, ['VolumeSlider', 'DeviceActions'])
+  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<VolumeSlider {entry} /><DeviceActions {entry} />{/if}"))
   for (const type of ['OnDirective', 'BindDirective', 'UseDirective', 'HtmlTag', 'SvelteElement', 'StyleDirective', 'EachBlock']) {
     assert.ok(!tags.has(type), type)
   }
@@ -144,7 +144,7 @@ test('the board only delegates actions to the gated device component and has no 
   assert.match(source, /let \{ entry \}: \{ entry: Entry \} = \$props\(\)/)
   const script = source.slice(0, source.indexOf('</script>'))
   assert.deepEqual([...script.matchAll(/from '([^']+)'/g)].map((match) => match[1]),
-    ['../core/now-playing.ts', '../core/view-model.ts', './DeviceActions.svelte'])
+    ['../core/now-playing.ts', '../core/view-model.ts', './DeviceActions.svelte', './VolumeSlider.svelte'])
   assert.deepEqual([...core.matchAll(/from '([^']+)'/g)].map((match) => match[1]), ['./view-model.ts'])
   for (const text of [source, core]) {
     assert.doesNotMatch(text, /shell\/|runtime|fetch|WebSocket|setTimeout|setInterval|requestAnimationFrame|addEventListener|Date\.now|new Date/)
@@ -202,5 +202,6 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
   const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
   const without = detail.replace("void import('./NowPlaying.svelte')", 'void Promise.resolve()')
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 1)
+  // The board and the volume slider only it mounts.
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 2)
 })
