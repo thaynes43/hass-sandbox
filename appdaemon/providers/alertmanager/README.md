@@ -71,6 +71,7 @@ Point it at the **headless** service (`alertmanager-operated`, created by the Pr
 
 ## Dependencies
 
+- `providers.secrets.redact_url()` removes service and replica addresses from diagnostics.
 - `aiohttp` — async HTTP client
 - No AppDaemon or HA dependencies — fully testable in isolation
 
