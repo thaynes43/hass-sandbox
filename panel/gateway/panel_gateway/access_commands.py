@@ -47,6 +47,7 @@ def _action(item: ConnectedFeature, suffix: str, service: str, initial: str, res
         eligible=lambda _, state: state == initial,
         require_context=True,
         confirm_state=True,
+        confirm_timeout=10.0 if item.kind == "lock" else 30.0,
         admit=admit,
         reserve_target=True,
     )

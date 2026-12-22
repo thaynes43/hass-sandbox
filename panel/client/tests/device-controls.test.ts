@@ -402,6 +402,18 @@ test('entry actions match the view and door class, and a cleared confirmation ca
   assert.equal(gate.controls.action(gate.entry, 'open_door')?.enabled, false)
 })
 
+test('a shade reporting open may open further only at a known partial position', () => {
+  for (const current_position of [undefined, null, true, '44', -1, 0, 100, 101, NaN, Infinity, 0.5, 44, 99.5]) {
+    const { buttons, calls } = device('cover', 'covers', 'open', { current_position }, ['shade_open', 'shade_close', 'shade_stop'])
+    const partial = typeof current_position === 'number' && current_position > 0 && current_position < 100
+    assert.deepEqual(buttons.map(button => button.enabled), [partial, false, true])
+    buttons[0].invoke()
+    assert.deepEqual(calls, partial ? [{ id: lightKey + '.shade_open', args: {} }] : [])
+  }
+  const garage = device('cover', 'covers', 'open', { device_class: 'garage', current_position: 40 }, ['shade_open'])
+  assert.deepEqual(garage.buttons, [])
+})
+
 test('a native button click uses its original handle once and a moved, cancelled or synthetic press sends nothing', () => {
   const { press, move, cancel, invoke } = devicePress()
   const target = new EventTarget()

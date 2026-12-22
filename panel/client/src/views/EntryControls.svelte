@@ -21,12 +21,12 @@
     return () => clearTimeout(timeout)
   })
 
-  function arm(event: MouseEvent) {
+  function arm(event: globalThis.MouseEvent) {
     if (!event.isTrusted) return
     if (action?.enabled) request = { item: entry, invoke: action.invoke, until: performance.now() + 10000 }
   }
 
-  function confirm(event: MouseEvent) {
+  function confirm(event: globalThis.MouseEvent) {
     if (!event.isTrusted) return
     const armed = request
     request = null

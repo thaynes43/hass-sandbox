@@ -59,7 +59,12 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
     case 'pause': return state === 'playing'
     // A known, granted shade scene has no timestamp until its first activation.
     case 'activate': return !!state && state !== 'unavailable'
-    case 'shade_open': return state === 'closed' || state === 'closing'
+    case 'shade_open': {
+      // HA also reports a stopped, partly raised shade as open.
+      const position = attributes.current_position
+      return state === 'closed' || state === 'closing' ||
+        (state === 'open' && typeof position === 'number' && position > 0 && position < 100)
+    }
     case 'shade_close': return state === 'open' || state === 'opening'
     case 'shade_stop': return state === 'opening' || state === 'closing'
   }

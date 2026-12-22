@@ -265,3 +265,35 @@ test('only post-dispatch confirmation reports scene activation and the message e
   mock.timers.tick(5000)
   assert.equal(state().activated, undefined)
 })
+
+test('connected command deadlines include service acknowledgement and the device observation window', () => {
+  for (const [kind, group, initial, op, deadline] of [
+    ['media_player', 'music', 'paused', 'play', 10_000],
+    ['lock', 'locks', 'unlocked', 'lock', 17_000],
+    ['lock', 'locks', 'locked', 'unlock', 17_000],
+    ['cover', 'garage', 'closed', 'open_door', 37_000],
+    ['cover', 'garage', 'open', 'close_door', 37_000],
+  ] as const) {
+    const { net, session, state } = boot()
+    session.setView('home')
+    const id = KEY + '.' + op
+    const entry = { ...LIGHT, kind, group, state: initial, attributes: kind === 'cover' ? { device_class: 'garage' } : {} }
+    net.last.push(frame(1, { viewId: 'home', requestId: 'r3', model: { [KEY]: entry }, grants: [id] }))
+    const requestId = session.sendGranted(id, {})
+    assert.ok(requestId)
+    mock.timers.tick(4900)
+    net.last.push({ type: 'result', requestId, status: 'accepted' })
+    // A healthy gateway keeps replying throughout a long garage movement.
+    for (let remaining = deadline - 4901; remaining > 0; remaining -= 5000) {
+      mock.timers.tick(Math.min(remaining, 5000))
+      net.last.push({ type: 'heartbeat', id: 'alive', available: true })
+    }
+    assert.deepEqual(state().pendingActions, [id])
+    assert.equal(state().feedback, null)
+    mock.timers.tick(1)
+    assert.deepEqual(state().pendingActions, [])
+    assert.equal(state().feedback?.reason, 'timeout')
+    assert.equal(net.last.sent.filter(message => message.type === 'command').length, 1)
+    session.stop()
+  }
+})

@@ -104,6 +104,8 @@ class ActionSpec:
     # Only a compiler-whitelisted, never-fired scene opts in. Unavailable,
     # uninitialised and missing targets still cannot receive any call.
     allow_unknown: bool = False
+    # Optional action-specific observation window; None retains the gateway limit.
+    confirm_timeout: float | None = None
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""
@@ -193,6 +195,11 @@ class Policy:
             for action in feature.actions:
                 if action.action_id in actions or action.feature != key or not action.allowed_calls:
                     raise PolicyError("action_declaration")
+                timeout = action.confirm_timeout
+                if timeout is not None and (
+                    type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 120
+                ):
+                    raise PolicyError("action_confirmation_timeout")
                 if any(call.entity_id not in feature.entities for call in action.allowed_calls):
                     raise PolicyError("action_target_undeclared")
                 if not all(call.well_formed for call in action.allowed_calls):

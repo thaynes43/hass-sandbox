@@ -349,3 +349,51 @@ async def test_unknown_power_target_still_refuses_even_with_never_fired_scene_gr
         await client.send(intent(snap["epoch"], LAMP, "set", {"on": True}))
         assert statuses(client) == ["rejected"]
         assert h.ha.service_calls == []
+
+
+@pytest.mark.parametrize("position", [1, 50, 99.5])
+def test_partial_open_shade_can_request_fully_open_without_confirming_unchanged_position(position: float) -> None:
+    action = compile_device_controls(device_binding(), [device_grant(SHADE, ["shade_open"])]).actions[
+        item_key(ROOM, SHADE) + ".shade_open"
+    ]
+    value = {"state": "open", "attributes": {"current_position": position}}
+    assert action.permits({}, "open") and action.admits({}, value)
+    assert not action.confirm({}, value)
+    assert not action.confirm({}, {"state": "open", "attributes": {}})
+    assert action.confirm({}, {"state": "open", "attributes": {"current_position": 100}})
+    assert action.confirm({}, {"state": "opening", "attributes": {}})
+
+
+@pytest.mark.parametrize("position", [None, True, False, 0, 100, -1, 101, "50", float("nan"), float("inf")])
+def test_shade_open_rejects_invalid_or_nonpartial_open_position(position: object) -> None:
+    action = compile_device_controls(device_binding(), [device_grant(SHADE, ["shade_open"])]).actions[
+        item_key(ROOM, SHADE) + ".shade_open"
+    ]
+    assert not action.admits({}, {"state": "open", "attributes": {"current_position": position}})
+
+
+@async_test
+async def test_partial_open_dispatch_needs_actual_progress_or_fully_open_position() -> None:
+    h = harness()
+    h.ha.states[SHADE] = "open"
+    h.ha.attributes[SHADE] = {"device_class": "shade", "current_position": 50}
+    async with h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-partial-open"
+        await client.send(intent(snap["epoch"], SHADE, "shade_open", {}))
+        assert statuses(client) == ["accepted"]
+        (call,) = h.ha.service_calls
+        assert call["target"] == {"entity_id": SHADE} and call["service"] == "open_cover"
+        for delta in (
+            {"s": "open", "a": {"current_position": 50}, "c": "ctx-partial-open"},
+            {"c": "ctx-partial-open"},
+            {"a": {"current_position": 75}, "c": "ctx-partial-open"},
+        ):
+            h.ha.push_raw_event({"c": {SHADE: {"+": delta}}})
+            await h.clock.advance(0)
+            assert statuses(client) == []
+        # Attribute-only progress can reach 100 without changing HA's 'open' state.
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"current_position": 100}, "c": "ctx-partial-open"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["confirmed"]

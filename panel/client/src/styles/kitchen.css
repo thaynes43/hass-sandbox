@@ -553,6 +553,9 @@ main > .close {
 .reading .art + .grow { flex: none; min-height: 2lh; }
 
 @media (max-height: 790px) {
+  /* Leave two lines for each full garage label plus one for its state. */
+  .home .place[data-fit='compact'] .group:has(.doors) { padding: 3px; }
+  .home .place[data-fit='compact'] .doors { gap: 2px; letter-spacing: -0.01em; }
   .home .place[data-place='6'] { grid-area: 11 / 3 / span 8 / span 2; }
   .home .place[data-keep='timers'] { grid-area: 19 / 3 / span 12 / span 2; }
   .home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 10 / span 2; }

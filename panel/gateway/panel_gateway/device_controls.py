@@ -102,15 +102,30 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
         "shade_stop": ("stop_cover", {"opening", "closing"}, {"open", "closed"}),
     }[name]
     call = ServiceCall("cover", service, entity)
+    if name == "shade_open":
+        eligible = eligible | {"open"}
 
     def admit(_args: Mapping[str, Any], value: Any) -> bool:
-        return _state(value) in eligible and _attribute(value, "device_class") not in {"garage", "door", "gate"}
+        state = _state(value)
+        if state not in eligible or _attribute(value, "device_class") in {"garage", "door", "gate"}:
+            return False
+        if name == "shade_open" and state == "open":
+            position = _number(_attribute(value, "current_position"))
+            return position is not None and 0 < position < 100
+        return True
+
+    def confirm(_args: Mapping[str, Any], value: Any) -> bool:
+        state = _state(value)
+        if name == "shade_open":
+            return state == "opening" or (state == "open" and _number(_attribute(value, "current_position")) == 100)
+        return state in confirmed
 
     return ActionSpec(
         action_id=key + "." + name, feature=key, args=MappingProxyType({}),
-        resolve=lambda _args: call, confirm=lambda _args, value: _state(value) in confirmed,
+        resolve=lambda _args: call, confirm=confirm,
         allowed_calls=frozenset({call}), eligible=lambda _args, state: state in eligible,
         admit=admit, require_context=True, reserve_target=True,
+        confirm_attributes=frozenset({"current_position"}) if name == "shade_open" else frozenset(),
     )
 
 

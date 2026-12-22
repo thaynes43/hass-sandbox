@@ -755,7 +755,8 @@ class Session:
         clock = self.gw.clock
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[item.action.feature]
-        deadline = clock.now() + self.limits.confirm_timeout
+        timeout = self.limits.confirm_timeout if item.action.confirm_timeout is None else item.action.confirm_timeout
+        deadline = clock.now() + timeout
         while not self._closed:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command

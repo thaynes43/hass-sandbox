@@ -637,7 +637,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     } else if (op === 'temperature') {
       if (fields.length !== 1 || typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > 40) return null
     } else if (fields.length) return null
-    return this.submit(actionId, args)
+    return this.submit(actionId, args, {}, op)
   }
 
   /**
@@ -646,14 +646,19 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
    * null when controls are disabled or the action is already pending. A refused
    * command is not queued and nothing is ever replayed.
    */
-  protected submit(actionId: string, args: Model, overlay: Model = {}): string | null {
+  protected submit(actionId: string, args: Model, overlay: Model = {}, grantedOperation?: string): string | null {
     if (!this.#controlsEnabled() || this.epoch === null) return null
     for (const entry of this.#pending.values()) {
       if (entry.actionId === actionId || (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0])) return null
     }
     if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
     const requestId = this.newRequestId()
-    const timer = setTimeout(() => this.#onCommandDeadline(requestId), this.timings.commandTimeoutMs)
+    // One deadline from dispatch. Allow 5s for service acceptance, then
+    // 30s/10s/3s for observation and 2s for delivery. ACK never restarts it.
+    const expire = () => this.#onCommandDeadline(requestId)
+    const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
+      grantedOperation === 'open_door' || grantedOperation === 'close_door' ? setTimeout(expire, 37_000) :
+      grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
     this.publish()
