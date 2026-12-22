@@ -1,11 +1,8 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
-  import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { toWireMetrics } from '../core/telemetry.ts'
   import { themeLabel } from '../core/theme.ts'
-  import FaultDrill from './FaultDrill.svelte'
   import {
-    faultDrill,
     lastReport,
     moduleFaults,
     resetLayout,
@@ -19,8 +16,6 @@
 
   let { slotId }: { slotId: string } = $props()
 
-  // The drill is only shown here. Load both on the first visit to Diagnostics.
-  const loadDrill = () => Promise.resolve({ default: FaultDrill })
   const live = session.state
   const versionState = version.state
 
@@ -31,7 +26,9 @@
     ['Signed in', $live.denied ? 'No' : 'Yes'],
     ['Upstream available', $live.available ? 'Yes' : 'No'],
     ['Stale', $live.stale ? 'Yes' : 'No'],
-    ['Commands', 'None. This build only reads.'],
+    ['Commands', import.meta.env.VITE_PANEL_CONTROLS === '1'
+      ? 'Display and view grants required. None in Diagnostics.'
+      : 'None. Read-only build.'],
     ['View', $live.viewId ?? 'None'],
     ['Entries shown and skipped', `${$view.entries.length} / ${$view.skipped}`],
     ['Epoch and sequence', `${$live.epoch ?? 'None'} / ${$live.seq}`],
@@ -56,10 +53,6 @@
     <Facts rows={rows} />
   </div>
   <div class="stack" style="grid-column: span 4">
-    <ModuleSlot slotId="diagnostics.fault-drill" label="Fault drill" load={loadDrill} />
-    <button type="button" class="chip" data-testid="seed-fault" onclick={() => faultDrill.set(!$faultDrill)}>
-      {$faultDrill ? 'Clear seeded fault' : 'Seed a module fault'}
-    </button>
     <button type="button" class="chip" data-testid="reset-layout" onclick={resetLayout}>Reset layout</button>
   </div>
 </section>

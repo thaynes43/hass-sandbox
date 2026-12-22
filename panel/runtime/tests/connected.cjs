@@ -428,20 +428,43 @@ async function checkDismissal({ page, id, home, slugs, snapshots, sockets, reque
   await escape()
   await home()
 
-  // Diagnostics owns its fault drill. It still needs a separate failure
-  // boundary, but opening it should only fetch one on-demand script.
+  // Inject one render failure into the test response. Production has no fault
+  // drill or switch; the real lazy route still exercises its error boundary.
   const scripts = () => requests.filter((url) => new URL(url).pathname.endsWith('.js')).length
   const loaded = scripts()
+  let injected = false
+  await page.route(/\/assets\/Diagnostics-[^/]+\.js(?:\?.*)?$/, async route => {
+    const response = await route.fetch()
+    const source = await response.text()
+    const exported = /export\s*\{\s*([\w$]+)\s+as\s+default\s*\}\s*;?\s*$/
+    assert.match(source, exported, 'Diagnostics has one default component export')
+    const body = source.replace(exported, (_, component) => `
+      let faultOnce = true;
+      function DiagnosticsBoundaryProbe(...args) {
+        if (faultOnce) { faultOnce = false; throw new Error('test-only render fault'); }
+        return ${component}(...args);
+      }
+      export { DiagnosticsBoundaryProbe as default };
+    `)
+    injected = true
+    await route.fulfill({ response, body })
+  }, { times: 1 })
   await id('nav-diagnostics').tap()
-  await id('fault-drill').waitFor()
+  const fault = page.locator('[data-slot="diagnostics"][data-state="faulted"]')
+  await fault.waitFor()
+  assert.equal(injected, true)
   assert.equal(await page.locator('.home-layer .group').count(), 0)
   assert.equal(scripts(), loaded + 1)
-  await id('seed-fault').tap()
-  const fault = page.locator('[data-slot="diagnostics.fault-drill"][data-state="faulted"]')
-  await fault.waitFor()
-  await id('seed-fault').tap()
+  assert.doesNotMatch(await fault.innerText(), /test-only render fault/)
+  assert.equal(await id('nav-home').isVisible(), true)
   await fault.getByRole('button', { name: 'Try again' }).tap()
-  await id('fault-drill').waitFor()
+  await id('panel-diagnostics').waitFor()
+  assert.equal(await id('seed-fault').count(), 0)
+  assert.equal(await id('fault-drill').count(), 0)
+  const facts = id('panel-diagnostics').locator('dl')
+  assert.match(await facts.innerText(), /Commands\s+(?:None\. Read-only build\.|Display and view grants required\. None in Diagnostics\.)/)
+  assert.match(await facts.innerText(), /Module faults\s+1\b/)
+  await id('reset-layout').waitFor()
   await top.tap()
   await home()
   assert.equal(scripts(), loaded + 1)
@@ -1416,7 +1439,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   })
   assert.equal(reads().at(-1), origin + '/assets/yard/day')
   await id('nav-diagnostics').tap()
-  await id('fault-drill').waitFor()
+  await id('panel-diagnostics').waitFor()
   await page.waitForFunction(async () => {
     const response = await fetch('./assets/yard/day', { headers: { 'X-Panel-Frame': '1' } })
     return response.status === 404

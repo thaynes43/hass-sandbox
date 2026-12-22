@@ -59,7 +59,6 @@ export function openTheme(): void {
 export function closeTheme(): void {
   if (themeOpen.get()) themeOpen.set(false)
 }
-export const faultDrill = writable(false)
 export const lastReport = writable<Metrics>({})
 
 export const telemetry = new TelemetryCollector()
