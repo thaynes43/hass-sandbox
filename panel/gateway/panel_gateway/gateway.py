@@ -491,8 +491,43 @@ class Session:
                 self.epoch,
                 self.ready,
                 self.model,
+                grants=self._snapshot_grants(),
             )
         )
+
+    def _snapshot_grants(self) -> list[str] | None:
+        """Advertise only the fixed opt-in pilot's scoped light actions.
+
+        This is presentation metadata; command authority still comes from the
+        admitted profile and the existing command guards. Keep the offline
+        compiler isolated from the connected runtime and its image.
+        """
+        if (
+            self.identity.profile_id != "kitchen-light-pilot"
+            or self.profile.profile_id != "kitchen-light-pilot"
+            or self.view_id != "rooms/kitchen-dining"
+            or not self.ready
+        ):
+            return None
+        policy = self.gw.config.policy
+        view = policy.views[self.view_id]
+        grants = []
+        for action_id in sorted(self.profile.actions):
+            action = policy.actions.get(action_id)
+            if action is None or action.feature not in view.features:
+                continue
+            feature = policy.features[action.feature]
+            if (
+                not isinstance(feature, ConnectedFeature)
+                or (feature.kind, feature.group) != ("light", "lights")
+                or feature.entities != frozenset({feature.entity})
+                or action_id not in {feature.key + ".set", feature.key + ".level"}
+                or action not in feature.actions
+                or any(call.domain != "light" or call.entity_id != feature.entity for call in action.allowed_calls)
+            ):
+                continue
+            grants.append(action_id)
+        return grants or None
 
     async def _resync_if_new_generation(self) -> bool:
         """Publish a readiness change with a fresh snapshot.

@@ -39,6 +39,17 @@
   path[data-icon="photos"] { d: path("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 16l5-5 5 5 3-3 5 5M15 9h.1"); }
   path[data-icon="health"] { d: path("M2 12h5l3-9 4 18 3-9h5"); }
 
+  /* Access readings. Closed garage, locked, closed door and jammed reuse garage, locks, doors and alert. */
+  path[data-icon="access-unavailable"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM5.6 18.4 18.4 5.6"); }
+  path[data-icon="access-unknown"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3v.1"); }
+  path[data-icon="lock-open"] { d: path("M7 10h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3ZM7 10V7a5 5 0 0 1 10 0m-5 8v2"); }
+  path[data-icon="lock-moving"] { d: path("M5 8a8 8 0 0 1 13-3l3 3m0-5v5h-5M19 16a8 8 0 0 1-13 3l-3-3m0 5v-5h5"); }
+  path[data-icon="garage-open"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 12h12M3 21h18"); }
+  path[data-icon="garage-opening"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 13h12m-6 3v6m-3-3 3-3 3 3"); }
+  path[data-icon="garage-closing"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 13h12m-6 3v6m-3-3 3 3 3-3"); }
+  path[data-icon="door-open"] { d: path("M3 21h18M6 21V3h12v18M8 5l7 3v14l-7-3V5Zm4 8h.1"); }
+  path[data-icon="access-note"] { d: path("M6 3h12v18H6V3Zm3 5h6m-6 4h6m-6 4h4"); }
+
   /* Room groups */
   path[data-icon="lights"] { d: path("M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3Z"); }
   path[data-icon="switches"] { d: path("M8 7h8a5 5 0 0 1 0 10H8A5 5 0 0 1 8 7ZM13.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"); }

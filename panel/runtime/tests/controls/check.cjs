@@ -12,6 +12,10 @@ async function run() {
   try {
     await check(browser, bundle, 'room', exercise)
     await check(browser, bundle, 'access', exerciseAccess)
+    const accessSheet = await script('access-sheet-driver.ts')
+    for (const kind of ['lock', 'garage']) {
+      await check(browser, accessSheet, 'access', exerciseSheet, kind)
+    }
     await check(browser, bundle, 'transport', exerciseTransport)
     await check(browser, bundle, 'volume', exerciseVolume)
     await check(browser, bundle, 'shades', exerciseShades)
@@ -22,7 +26,7 @@ async function run() {
   }
 }
 
-async function check(browser, bundle, suite, exerciseSuite) {
+async function check(browser, bundle, suite, exerciseSuite, kind) {
   const driver = { timers: 'timer_peer.py', climate: 'climate_peer.py', volume: 'volume_peer.py' }[suite] || 'peer.py'
   const peer = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/controls/' + driver, suite], {
     env: { PYTHONPATH: 'panel/gateway', PATH: process.env.PATH },
@@ -71,10 +75,11 @@ async function check(browser, bundle, suite, exerciseSuite) {
     await page.evaluate(name => { document.body.dataset.suite = name }, suite)
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
+    if (kind) await page.evaluate(id => window.driver.start(id, [id + '.set']), kind)
     await exchange()
     assert.equal((await state()).viewId, ['timers', 'climate'].includes(suite) ? 'home' : 'rooms/kitchen')
     assert.equal((await state()).controlsEnabled, true)
-    await exerciseSuite(page, state, exchange)
+    await exerciseSuite(page, state, exchange, kind)
     await page.close()
     assert.deepEqual(faults, [])
   } finally {
@@ -129,6 +134,41 @@ async function exercise(page, state, exchange) {
   assert.equal((await state()).feedback.reason, 'rejected')
   await page.evaluate(() => window.driver.stop())
   console.log('Room controls passed. Four confirmed power changes, one unconfirmed scene and one rejected intent.')
+}
+
+// Drive the actual Home detail plus the test-only confirmation row through
+// the same isolated gateway and correlated mock observations as the controls.
+async function exerciseSheet(page, state, exchange, kind) {
+  const button = name => page.getByTestId(kind + '-' + name)
+  const value = page.getByTestId('detail-' + kind).locator('.big')
+  const phase = name => page.locator(`[data-testid="${kind}-actions"][data-status="${name}"]`).waitFor()
+  const initial = kind === 'lock' ? 'Locked' : 'Closed'
+  const changed = kind === 'lock' ? 'Unlocked' : 'Open'
+  await phase('ready')
+  assert.equal(await value.innerText(), initial)
+  await button('intent').tap()
+  await phase('armed')
+  assert.deepEqual(await exchange(), { calls: 0, results: [] })
+  const other = kind === 'lock' ? 'moving' : 'jammed'
+  assert.deepEqual(await exchange(other), { calls: 0, results: [] })
+  await page.clock.runFor(650)
+  await phase('armed')
+  await button('confirm').tap()
+  await phase('pending')
+  assert.deepEqual((await state()).pendingActions, [kind + '.set'])
+  assert.deepEqual(await exchange(), { calls: 1, results: ['accepted'] })
+  assert.equal(await value.innerText(), initial)
+  const observed = await exchange('deliver', async () => {
+    await phase('pending')
+    assert.equal(await value.innerText(), initial)
+    assert.equal(await button('status').getAttribute('data-waiting'), 'observation')
+  })
+  assert.deepEqual(observed, { calls: 1, results: ['confirmed'] })
+  await phase('confirmed')
+  assert.equal(await value.innerText(), changed)
+  assert.deepEqual(await exchange(), { calls: 1, results: [] })
+  await page.evaluate(() => window.driver.stop())
+  console.log('Access sheet passed through isolated gateway with one observed change for ' + kind)
 }
 
 async function exerciseAccess(page, state, exchange) {

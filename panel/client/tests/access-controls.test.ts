@@ -667,6 +667,11 @@ test('the controls stay test code: no runtime or transport, and nothing in src i
     'synthetic.ts': ['../../src/core/protocol.ts', './access-control.ts'],
     'mount.ts': ['svelte', './AccessControls.svelte', './access-control.ts'],
     'AccessControl.svelte': ['./access-control.ts'],
+    'ConfirmActions.svelte': ['svelte', './access-control.ts'],
+    'Sheet.svelte': [
+      '../../src/views/AccessDetail.svelte', '../../src/core/session.ts', '../../src/core/store.ts',
+      '../../src/core/view-model.ts', './access-control.ts', './ConfirmActions.svelte',
+    ],
     'AccessControls.svelte': ['./AccessControl.svelte', './access-control.ts'],
   }
   assert.deepEqual(readdirSync(accessDir).sort(), Object.keys(allowed).sort())

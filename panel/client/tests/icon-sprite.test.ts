@@ -24,7 +24,7 @@ function drawn(name: string, set?: string): string | undefined {
 }
 
 test('the build draws every icon as a path with its own geometry, not through a style rule', () => {
-  assert.equal(rules.length, 68)
+  assert.equal(rules.length, 77)
   // The source keeps its declared form; the build output carries no geometry in CSS.
   assert.match(source, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><\/svg>/)
   assert.doesNotMatch(component, /<style|d: path\(/)
@@ -77,4 +77,17 @@ test('the build writes the sprite into the page and compiles the built component
   assert.match(config, /const files = \[[^\]]*'icon-sprite\.ts'[^\]]*\]/)
   // The source page stays as it is: the sprite exists only in the built page.
   assert.doesNotMatch(read('../index.html'), /<svg|<path/)
+})
+
+test('access readings use distinct sprite geometry while reusing established closed and fault symbols', () => {
+  const access = read('../src/views/AccessDetail.svelte')
+  assert.match(access, /import Icon from '\.\.\/shell\/Icon\.svelte'/)
+  assert.doesNotMatch(access, /<(?:svg|path)\b|:global/)
+  const names = ['access-unavailable', 'access-unknown', 'alert', 'lock-moving', 'locks', 'lock-open', 'garage', 'garage-opening', 'garage-closing', 'garage-open', 'doors', 'door-open', 'access-note']
+  for (const name of names) {
+    assert.ok(access.includes(`'${name}'`), `${name} is used by the access sheet`)
+    assert.ok(rules.some((rule) => !rule.set && rule.name === name), `${name} has declared geometry`)
+  }
+  assert.equal(new Set(names.map((name) => drawn(name))).size, names.length, 'every access reading has a distinct shape')
+  assert.match(access, /entry\.state === 'opening' \? 'garage-opening' : 'garage-closing'/)
 })

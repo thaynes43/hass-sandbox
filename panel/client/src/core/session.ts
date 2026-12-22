@@ -1,6 +1,7 @@
 import {
   HELLO_VIEW_ID,
   PROTOCOL_VERSION,
+  isModel,
   parseServerMessage,
   type ClientMessage,
   type CommandMessage,
@@ -102,6 +103,8 @@ export interface ReadOnlySessionState {
 }
 
 export interface SessionState extends ReadOnlySessionState {
+  /** Current accepted kitchen-dining pilot capabilities; absent once revoked. */
+  readonly grants?: readonly string[]
   /**
    * The model with optimistic values of commands still in flight laid over it.
    * Once a command ends, however it ends, this is the model again.
@@ -234,6 +237,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   /** Requests a view. Navigating to the view that is already current sends nothing. */
   setView(viewId: string): void {
     if (viewId === this.#requestedViewId) return
+    this.onAuthorityInvalidated?.()
     this.#requestedViewId = viewId
     if (this.#open) this.#requestView()
     else this.publish()
@@ -311,6 +315,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #requestView(): void {
+    this.onAuthorityInvalidated?.()
     const requestId = this.newRequestId()
     this.#latestRequestId = requestId
     this.#awaitingSnapshot = true
@@ -352,6 +357,10 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   protected onUnavailable?(reason: SessionUnavailable): void
+
+  /** Control-session hooks; the read-only session retains no capabilities. */
+  protected onAuthorityInvalidated?(): void
+  protected onSnapshotAccepted?(message: SnapshotMessage): void
 
   #scheduleRetry(): void {
     if (!this.#started || this.#retryTimer !== null) return
@@ -412,6 +421,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     if (!this.#open) return
     const message = parseServerMessage(text)
     if (!message) {
+      // A malformed snapshot cannot leave capabilities from an older one live.
+      this.onAuthorityInvalidated?.()
       this.#drop()
       return
     }
@@ -449,6 +460,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   }
 
   #onSnapshot(message: SnapshotMessage): void {
+    // Rejected, replayed and replacement snapshots all revoke prior authority.
+    this.onAuthorityInvalidated?.()
     // One rule covers the first snapshot and every recovery snapshot: it must
     // answer the latest request on this connection, for the view now wanted,
     // under an epoch newer than any accepted here. A snapshot for an earlier
@@ -475,6 +488,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.available = message.available
     this.stale = false
     this.#denied = false
+    this.onSnapshotAccepted?.(message)
     this.#failedAttempts = 0
     if (this.#downSince !== null) {
       const duration = Math.max(0, this.#now() - this.#downSince)
@@ -567,6 +581,8 @@ export class PanelSession extends GatewaySession<SessionState> {
   #feedback: Feedback | null = null
   #feedbackId = 0
   #feedbackTimer: Timer = null
+  #grants: readonly string[] | undefined
+  #grantsEpoch: number | null = null
 
   constructor(options: SessionOptions) {
     // Only the control session receives the private wire sender for commands.
@@ -614,6 +630,7 @@ export class PanelSession extends GatewaySession<SessionState> {
    * first one. Nothing is re-sent.
    */
   protected override onUnavailable(reason: SessionUnavailable): void {
+    this.onAuthorityInvalidated()
     let failed: PendingCommand | null = null
     for (const entry of [...this.#pending.values()]) {
       clearTimeout(entry.timer)
@@ -621,6 +638,27 @@ export class PanelSession extends GatewaySession<SessionState> {
       failed ??= entry
     }
     if (failed) this.#showFeedback(failed.actionId, reason)
+  }
+
+  protected override onAuthorityInvalidated(): void {
+    this.#grants = undefined
+    this.#grantsEpoch = null
+  }
+
+  protected override onSnapshotAccepted(message: SnapshotMessage): void {
+    if (message.viewId !== 'rooms/kitchen-dining' || !message.available || !message.grants) return
+    if (!this.#matchesGrantedLight(message.model, message.grants)) return
+    this.#grants = message.grants
+    this.#grantsEpoch = message.epoch
+  }
+
+  #matchesGrantedLight(model: Model | null, grants: readonly string[]): boolean {
+    const id = grants[0]
+    if (!id || model === null) return false
+    const key = id.slice(0, id.lastIndexOf('.'))
+    if (!Object.hasOwn(model, key)) return false
+    const entry = model[key]
+    return isModel(entry) && entry.kind === 'light' && entry.group === 'lights'
   }
 
   protected override onResult(message: ResultMessage): boolean {
@@ -673,6 +711,11 @@ export class PanelSession extends GatewaySession<SessionState> {
   }
 
   protected snapshotState(state: ReadOnlySessionState): SessionState {
+    if (this.#grants && (
+      !this.#controlsEnabled() || state.denied || state.viewId !== 'rooms/kitchen-dining' ||
+      state.requestedViewId !== state.viewId || state.epoch !== this.#grantsEpoch ||
+      !this.#matchesGrantedLight(state.model, this.#grants)
+    )) this.onAuthorityInvalidated()
     let display = state.model
     const pendingActions: string[] = []
     for (const entry of this.#pending.values()) {
@@ -685,6 +728,7 @@ export class PanelSession extends GatewaySession<SessionState> {
       controlsEnabled: this.#controlsEnabled(),
       pendingActions,
       feedback: this.#feedback,
+      ...(this.#grants === undefined ? {} : { grants: this.#grants }),
     }
   }
 }

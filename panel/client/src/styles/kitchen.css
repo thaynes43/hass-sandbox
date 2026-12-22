@@ -336,6 +336,15 @@ main {
   margin: auto;
 }
 .room .sheets.single { flex: 0 1 auto; }
+/* Center short access lists over Home. A long list can scroll within the sheet. */
+.home > .detail:has(> .access-sheets) {
+  height: fit-content;
+  max-height: calc(100% - 96px);
+  margin: auto;
+}
+.home > .detail:has(> .access-sheets.single) { max-width: 760px; }
+.home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 1080px; }
+.home > .detail > .access-sheets { flex: 0 1 auto; }
 .room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
 /* Direct entries already have a title above and a named percentage in Facts. */
 .room .detail[data-entry] .fact > h2,
