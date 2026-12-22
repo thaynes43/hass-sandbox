@@ -86,17 +86,25 @@
   font-display: swap;
 }
 
-.group .photo,
-.portrait .photo {
+.photo-frame {
   flex: 1;
   width: 100%;
+  min-width: 0;
   min-height: 0;
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+/* Size portraits by height. Wider photos fit the same transparent frame. */
+.photo-frame > .photo {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
   object-fit: contain;
   border-radius: 9px;
-  background: var(--canvas);
 }
 .portrait { display: flex; height: min(62vh, 650px); }
-.group .photo + .reading { margin-top: 0.38em; }
+.group .photo-frame + .reading { margin-top: 0.38em; }
 
 /* Short fields take their own lines. Long reports scroll inside the card
  * instead of losing the end of a label, event or menu. */
