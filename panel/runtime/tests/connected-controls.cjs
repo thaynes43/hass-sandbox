@@ -174,7 +174,7 @@ async function roomTileAlignment(display, room, keys) {
 async function roomTileLevel(display, key, percent) {
   const level = display.id('level-' + key)
   if (percent === null) {
-    assert.equal(await level.count(), 0, 'an off lamp must not show retained brightness as a fill')
+    assert.equal(await level.count(), 0, 'a tile without an active level must not show a fill: ' + key)
     return
   }
   await level.waitFor()
@@ -193,17 +193,17 @@ async function roomTileLevel(display, key, percent) {
       fill: { x: amount.x, y: amount.y, width: amount.width, height: amount.height },
     }
   })
-  assert.ok(geometry, 'brightness belongs directly to the tile, outside its buttons')
-  assert.equal(geometry.hidden, 'true', 'brightness is decorative')
-  assert.equal(geometry.pointerEvents, 'none', 'brightness leaves the controls touchable')
+  assert.ok(geometry, 'level fill belongs directly to the tile, outside its buttons')
+  assert.equal(geometry.hidden, 'true', 'level fill is decorative')
+  assert.equal(geometry.pointerEvents, 'none', 'level fill leaves the controls touchable')
   for (const axis of ['x', 'y', 'width', 'height']) {
-    assert.ok(Math.abs(geometry.track[axis] - geometry.frame[axis]) <= 1, 'brightness track covers the tile: ' + axis)
+    assert.ok(Math.abs(geometry.track[axis] - geometry.frame[axis]) <= 1, 'level track covers the tile: ' + axis)
   }
   for (const axis of ['x', 'y', 'height']) {
-    assert.ok(Math.abs(geometry.fill[axis] - geometry.track[axis]) <= 1, 'brightness fill spans the tile height: ' + axis)
+    assert.ok(Math.abs(geometry.fill[axis] - geometry.track[axis]) <= 1, 'level fill spans the tile height: ' + axis)
   }
   assert.ok(Math.abs(geometry.fill.width - geometry.track.width * percent / 100) <= 1,
-    'tile background shows the confirmed ' + percent + '% brightness')
+    'tile background shows the confirmed ' + percent + '% level')
 }
 
 async function check(browser, fixture, send) {
@@ -234,6 +234,8 @@ async function check(browser, fixture, send) {
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key])
     await roomTileLevel(wall, key, null)
+    await roomTileLevel(wall, shade.key, null)
+    assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Closed · 0%$/, 'closed shade keeps its numeric position')
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
@@ -358,6 +360,8 @@ async function check(browser, fixture, send) {
       await wall.page.locator('[data-testid="device-open"]:disabled').waitFor()
     }, () => wall.page.locator('[data-testid="device-close"]:enabled').waitFor())
     await wall.id('detail').getByTestId('back').tap()
+    await roomTileLevel(wall, shade.key, 100)
+    assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Open · 100%$/, 'open shade keeps its numeric position beside the fill')
     // Synthetic non-curated readings are intentionally hidden by the production
     // room layout. Make that reading visible through the actual local editor.
     if (!await wall.id('entry-' + thermostat.key).count()) {

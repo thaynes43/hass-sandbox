@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
+  import { describe, type Entry } from '../core/view-model.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import { detail, now } from '../shell/runtime.ts'
+  import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
   import { devicePress } from './device-press.ts'
 
@@ -17,17 +18,11 @@
     ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto', 'unlocked'].includes(entry.state ?? '')))
   const warm = $derived(entry.kind === 'light' || entry.group === 'lights')
 
-  // Retained attributes on an off or unavailable device must not imply a current output.
-  const level = $derived.by(() => {
-    if (entry.state !== 'on' || unavailable || fault) return null
-    const raw = entry.kind === 'light' ? entry.attributes.brightness : entry.kind === 'fan' ? entry.attributes.percentage : null
-    if (typeof raw !== 'number' && !(typeof raw === 'string' && /^\d+(?:\.\d+)?$/.test(raw))) return null
-    const number = Number(raw)
-    const max = entry.kind === 'light' ? 255 : 100
-    return Number.isFinite(number) && number >= 0 && number <= max ? (entry.kind === 'light' ? brightnessPercent(number) : Math.round(number)) : null
-  })
-  const status = $derived((reading.glance || reading.value) +
-    (level !== null ? ` · ${level}%` : reading.detail && ['light', 'fan', 'cover'].includes(entry.kind) ? ` · ${reading.detail}` : ''))
+  const shade = $derived(isShade(entry))
+  const level = $derived(unavailable || fault ? null : tileLevel(entry))
+  const detailText = $derived(shade || level !== null ? (level === null ? '' : `${level}%`) :
+    ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
+  const status = $derived((reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
   const open = () => detail.set({ title: entry.label, key: entry.key })
   const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
@@ -58,8 +53,8 @@
 {/snippet}
 
 <div class="device-tile" class:active class:warm class:fault class:unavailable class:controllable={!!action}
-  class:metered={level !== null} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
-  {#if level !== null}
+  class:metered={level !== null || (shade && active)} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
+  {#if level !== null && level > 0}
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
   {/if}
   {#if action}
