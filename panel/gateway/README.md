@@ -142,6 +142,11 @@ limit in characters and in UTF-8 bytes, up to 4096.
   one consistent copy of the allowlisted states, so a rule that reads several
   entities is never judged on a mix of that event and later values from
   another actor, of the target or of any other entity.
+  HA sends compact context changes. An omitted ID keeps the last explicit ID
+  for that entity in the same subscription. Replacement snapshots, removals
+  and reconnects discard the old ID. A strict state command needs an actual
+  state report. A level command needs its declared attribute in that update.
+  A context change alone cannot prove a cached reading.
   For actions with `require_context=True`, a missing context or an ID containing
   whitespace or control characters cannot confirm. The default allows any
   post-dispatch target event to supply evidence when the ACK lacks a usable

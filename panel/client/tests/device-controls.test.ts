@@ -196,7 +196,7 @@ test('a pending operation disables both operations while retaining only its own 
 test('feedback belongs only to its exact action and never changes the authoritative reading', () => {
   const model = { [lightKey]: lamp }
   const messages: Record<FeedbackReason, string> = {
-    rejected: 'Change refused', timeout: 'No confirmation', error: 'Change failed',
+    rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
     disconnected: 'Connection lost', unavailable: 'No confirmation',
   }
   for (const reason of Object.keys(messages) as FeedbackReason[]) {

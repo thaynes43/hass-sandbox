@@ -320,7 +320,7 @@ async def test_matching_observation_from_before_the_call_never_confirms() -> Non
         await c.send(step("kitchen", 40, epoch=epoch))
         await h.clock.advance(0)
         assert results(c.drain()) == [("c1", "accepted")]
-        assert any(r == {VOLUME_ATTRIBUTE: 0.4} for *_, r in h.gateway.upstream._observations[KITCHEN_PLAYER])
+        assert any(r == {VOLUME_ATTRIBUTE: 0.4} for _, _, _, r, _ in h.gateway.upstream._observations[KITCHEN_PLAYER])
         await h.clock.advance(CONFIRM_WINDOW)
         assert results(c.drain()) == [("c1", "error")]
 
@@ -563,9 +563,9 @@ async def test_observations_keep_only_the_volume_each_event_reported() -> None:
         report(h, "kitchen", state="playing", context="ctx-c")
         await h.clock.advance(0)
         ring = h.gateway.upstream._observations[KITCHEN_PLAYER]
-        reported = [(ctx, dict(attrs)) for _, ctx, _, attrs in ring if ctx and ctx.startswith("ctx-") and ctx[4] in "abc"]
+        reported = [(ctx, dict(attrs)) for _, ctx, _, attrs, _ in ring if ctx and ctx.startswith("ctx-") and ctx[4] in "abc"]
         assert reported == [("ctx-a", {}), ("ctx-b", {VOLUME_ATTRIBUTE: 0.4}), ("ctx-c", {})]
-        assert all(set(states) <= VOLUME_ENTITIES for _, _, states, _ in ring)
+        assert all(set(states) <= VOLUME_ENTITIES for _, _, states, _, _ in ring)
         assert h.gateway.upstream.attributes[KITCHEN_PLAYER] == {VOLUME_ATTRIBUTE: 0.4}
         assert c is not None
 
@@ -579,7 +579,7 @@ async def test_legacy_policy_observations_carry_no_attributes() -> None:
         report(h, "kitchen", level=0.4, state="playing", context="ctx-a")
         await h.clock.advance(0)
         assert h.gateway.upstream._observed_keys == {}
-        assert all(attrs == {} for ring in h.gateway.upstream._observations.values() for *_, attrs in ring)
+        assert all(attrs == {} for ring in h.gateway.upstream._observations.values() for _, _, _, attrs, _ in ring)
         assert h.gateway.upstream.attributes == {}
 
 
