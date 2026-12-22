@@ -185,7 +185,7 @@
   data-testid="group-{group}"
   data-arr={mode}
   data-count={entries.length}
-  aria-label={board || schedule ? label : undefined}
+  aria-label={board ? label : undefined}
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
@@ -353,5 +353,6 @@
 </button>
 
 <style>
-  .schedule-ready:not([data-arr]) > .head { display: none; }
+  /* Keep the schedule name and the two dates together for assistive technology. */
+  .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

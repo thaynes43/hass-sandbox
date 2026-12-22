@@ -175,7 +175,7 @@ test('the grid has 132 cells in order: one character each, and a colour in place
   const { html, cells: shown } = await drawn(FRAME)
   assert.match(html, /^<span class="vb" data-testid="board-frame" role="img" aria-label="[^"]+">(?:<span(?: data-color="[a-h]")?>[^<]*<\/span>){132}<\/span>$/)
   assert.match(html.replace(/ +/g, ' '), /aria-label="red orange MADE-UP BOARD 2031!.*red orange yellow green blue violet white black"/)
-  assert.match(card, /aria-label=\{board \|\| schedule \? label : undefined\}/)
+  assert.match(card, /aria-label=\{board \? label : undefined\}/)
   assert.equal(shown.length, 132)
   for (const [at, char] of [...FRAME].entries()) {
     const chip = CHIPS.includes(char)

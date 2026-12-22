@@ -49,6 +49,7 @@ test('scoped styles contain the content and use existing theme roles', () => {
   assert.equal(rules.get('.music')?.overflow, 'hidden')
   assert.equal(rules.get('.music')?.['min-height'], '0')
   assert.equal(rules.get('.words')?.['min-width'], '0')
+  assert.equal(rules.get('.words')?.['overflow-y'], 'auto')
   const sheet = readFileSync(join(client, 'src/styles/glance.css'), 'utf8')
   assert.ok(sheet.includes('width: attr(data-width %)'))
 })

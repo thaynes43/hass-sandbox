@@ -79,4 +79,9 @@
   .meal-scroll { --snap-step: menu; display: block; height: max(var(--meal-line), round(down, 100cqh, var(--meal-line))); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: var(--line) transparent; line-height: var(--meal-line); }
   .meal-scroll:focus-visible { outline: 1px solid var(--primary); outline-offset: -1px; }
   .meal-board .meal-school .lunch-menu { display: block; flex: none; font: inherit; line-height: var(--meal-line); white-space: pre-line; overflow-wrap: anywhere; }
+  @media (max-height: 850px) {
+    .meal-board, .meal-schools { gap: 2px; }
+    .meal-school { gap: 0; }
+    .meal-school + .meal-school { padding-top: 2px; }
+  }
 </style>

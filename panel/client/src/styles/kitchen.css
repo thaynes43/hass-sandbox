@@ -544,3 +544,5 @@ main > .close {
   .home .place[data-keep='timers'] { grid-row: 18 / span 10; }
   .home .place[data-keep='lunch'] { grid-row: 28 / span 14; }
 }
+/* Keep three lines of text inside the compact garage row at large type sizes. */
+.home .place[data-fit='compact'] > .group:has(.doors) { padding-block: 3px; }

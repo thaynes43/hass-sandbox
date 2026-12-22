@@ -160,7 +160,7 @@ test('the card gives two rotation rows the full card and keeps notes in detail',
   assert.ok(card.includes("group === 'schedule' ? scheduleGlance(entries, $now) : null"))
   assert.match(card, /\{:else if schedule\}\s*<ScheduleGlance rows=\{schedule\.rows\} partial=\{schedule\.partial\} \/>/)
   assert.ok(card.includes('class:schedule-ready={!!schedule}'))
-  assert.match(card, /\.schedule-ready:not\(\[data-arr\]\) > \.head \{ display: none; \}/)
+  assert.ok(card.includes('.schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }'))
   // The summary fallback keeps its existing line budget.
   assert.match(card, /FIXED_LINES: Record<string, number> = \{[^}]*schedule: 2[^}]*\}/)
   assert.equal(card.match(/<button\b/g)?.length, 1)

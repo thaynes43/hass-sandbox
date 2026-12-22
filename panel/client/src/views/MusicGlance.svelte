@@ -35,6 +35,7 @@
 <style>
   .music {
     display: grid;
+    grid-template-rows: minmax(0, 1fr);
     grid-template-columns: clamp(30px, 3.8vh, 42px) minmax(0, 1fr) auto;
     align-items: center;
     gap: clamp(9px, 0.8vw, 15px);
@@ -54,7 +55,8 @@
   }
   .speaker :global(svg) { width: 100%; height: auto; max-height: 46px; }
   [data-state='playing'] .speaker { color: var(--primary); }
-  .words { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow: hidden; }
+  .words { display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+  .words > span { flex: none; }
   .source { display: flex; gap: 7px; min-width: 0; color: var(--muted); font-size: 0.76em; line-height: 1.2; }
   .others { flex: none; }
   .track { color: var(--ink); font-size: 1.15em; font-weight: 550; line-height: 1.18; letter-spacing: -0.02em; }

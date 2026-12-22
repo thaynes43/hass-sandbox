@@ -1831,6 +1831,20 @@ async function checkWeek(display) {
   await homeMusic.getByText('Paper Sails').waitFor()
   await homeMusic.getByText('Test Artist').waitFor()
   assert.equal(await homeMusic.getByTestId('music-volume').innerText(), 'Vol. 25%')
+  const beforeMusic = page.viewportSize()
+  await page.setViewportSize({ width: 1280, height: 720 })
+  assert.ok(await homeMusic.locator('.words').evaluate(words => {
+    const title = words.querySelector('.track')
+    const original = title.textContent
+    title.textContent = original.repeat(20)
+    words.scrollTop = words.scrollHeight
+    const reached = words.scrollTop > 0 && words.scrollWidth <= words.clientWidth + 1 &&
+      words.lastElementChild.getBoundingClientRect().bottom <= words.getBoundingClientRect().bottom + 1
+    title.textContent = original
+    words.scrollTop = 0
+    return reached
+  }), 'long tracks still allow reaching the artist')
+  await page.setViewportSize(beforeMusic)
   await id('group-music').tap()
   await id('now-playing').waitFor()
   await text('Paper Sails')
