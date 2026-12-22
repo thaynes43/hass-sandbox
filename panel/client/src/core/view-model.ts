@@ -32,7 +32,15 @@ export interface ForecastDay {
   precipitation: number | null
 }
 
-export interface Notice {
+export interface NoticeMeta {
+  /** The publisher's own rank, 0 to 100. */
+  priority?: number
+  /** Epoch seconds. Both or neither. */
+  createdAt?: number
+  expiresAt?: number
+}
+
+export interface Notice extends NoticeMeta {
   text: string
   active: boolean
   art?: string
@@ -215,6 +223,18 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
   return days
 }
 
+const whole = (value: unknown, min: number, max: number): value is number =>
+  Number.isInteger(value) && (value as number) >= min && (value as number) <= max
+
+/** Only well-formed metadata. A bad value is left out and never costs the notice its text. */
+export function noticeMeta(row: Record<string, unknown>): NoticeMeta {
+  const { priority, createdAt, expiresAt } = row
+  return {
+    ...(whole(priority, 0, 100) && { priority }),
+    ...(whole(createdAt, 1, 4_102_444_800) && whole(expiresAt, createdAt, 4_102_444_800) && { createdAt, expiresAt }),
+  }
+}
+
 function noticeList(raw: unknown): Notice[] | undefined {
   if (!Array.isArray(raw) || !raw.length || raw.length > 32) return
   const notices: Notice[] = []
@@ -223,7 +243,7 @@ function noticeList(raw: unknown): Notice[] | undefined {
     if (!isModel(row)) return
     const { text, active } = row
     if (!isText(text) || !text.trim() || typeof active !== 'boolean' || (active && current)) return
-    notices.push({ text, active, ...rowArt(row.art) })
+    notices.push({ text, active, ...noticeMeta(row), ...rowArt(row.art) })
     current ||= active
   }
   return notices
@@ -524,7 +544,7 @@ function instant(value: AttributeValue | undefined): number | null {
   return Number.isNaN(parsed) ? null : parsed
 }
 
-function formatClock(at: number, now: number): string {
+export function formatClock(at: number, now: number): string {
   const sameDay = new Date(at).toDateString() === new Date(now).toDateString()
   return (sameDay ? timeFormat : dayFormat).format(at)
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
   import Photo from './Photo.svelte'
-  import { keyStep, noticeSheet, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
+  import { holdPin, keyStep, lifetimeText, noticeSheet, priorityText, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
   import { attributeRows, type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
 
@@ -37,7 +37,7 @@
     current = key
   }
 
-  // A step past either end does nothing: the list has a first and a last text.
+  // A step past either end goes round, as on the deployed card. Turning never pauses the publisher.
   function turn(sheet: NoticeSheet, delta: number): void {
     const pin = stepPin(sheet, delta)
     if (pin) place(sheet.entry.key, pin)
@@ -79,6 +79,8 @@
     {#if sheet.mode === 'list' && sheet.shown}
       {@const shown = sheet.shown}
       {@const count = sheet.notices.length}
+      {@const priority = priorityText(shown.priority)}
+      {@const lifetime = lifetimeText(shown, now)}
       <article
         class="card notice"
         data-testid="detail-{entry.key}"
@@ -93,8 +95,14 @@
           {#if sheet.summary}
             <span class="summary muted ell" data-testid="notice-summary">{sheet.summary}</span>
           {/if}
+          {#if sheet.paused}
+            <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
+          {/if}
           {#if sheet.live}
             <span class="chip tint" data-testid="notice-following"><Icon name="notifications" />Live</span>
+            {#if count > 1}
+              <button type="button" class="chip" data-testid="notice-hold" onclick={() => place(entry.key, holdPin(sheet))}>Hold here</button>
+            {/if}
           {:else}
             <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
               <Icon name="undo" />Back to live
@@ -124,6 +132,12 @@
             {:else}
               <span class="mark muted" data-testid="notice-inactive">Not on display now</span>
             {/if}
+            {#if priority}
+              <span class="mark" class:tag={shown.priority === 100} class:muted={shown.priority !== 100} data-testid="notice-priority">{priority}</span>
+            {/if}
+            {#if lifetime}
+              <span class="mark muted" data-testid="notice-lifetime">{lifetime}</span>
+            {/if}
             <span class="count" data-testid="notice-position">{sheet.index + 1} of {count}</span>
           </p>
           <div class="caption">
@@ -147,7 +161,6 @@
               type="button"
               class="chip step"
               data-testid="notice-previous"
-              aria-disabled={sheet.index === 0}
               onclick={() => turn(sheet, -1)}
             >
               <Icon name="back" />Previous
@@ -161,7 +174,6 @@
               type="button"
               class="chip step"
               data-testid="notice-next"
-              aria-disabled={sheet.index === count - 1}
               onclick={() => turn(sheet, 1)}
             >
               Next<Icon name="next" />
@@ -180,7 +192,7 @@
           <p class="muted">{reading.detail}</p>
         {/if}
         {#if sheet.mode === 'empty'}
-          <p class="muted" data-testid="notice-none">No notices are listed right now.</p>
+          <p class="muted" data-testid="notice-none">No new notifications.</p>
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>
@@ -315,11 +327,6 @@
     flex: none;
     min-width: 200px;
     background: var(--high);
-  }
-
-  .step[aria-disabled='true'] {
-    color: var(--muted);
-    transform: none;
   }
 
   /* One mark per text: the wide one is the text shown, the filled one is on display. */

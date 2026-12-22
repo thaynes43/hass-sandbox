@@ -96,7 +96,11 @@ unavailable calendar is counted in a notice. All test events are made up.
   and Next, or press the arrow keys to read another one. Back to live follows
   rotation again. A removed selection also returns to live. On Home and in the
   single-publisher pop-up the illustration follows the selected notice.
-  A missing image leaves the full caption available.
+  A missing image leaves the full caption available. Previous and Next go round
+  either end. The pop-up also shows the published priority, the time created and
+  the time remaining, and says when the publisher has paused its rotation.
+  Hold here keeps one notice on this display only. The panel cannot dismiss a
+  notice or pause the shared rotation.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.

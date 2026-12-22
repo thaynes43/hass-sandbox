@@ -386,6 +386,8 @@ supplies an entity ID, upstream URL or service name.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
+  A well-formed published `priority` (0 to 100) and lifetime (`createdAt` with
+  `expiresAt`, epoch seconds) go with the text. Malformed values are dropped.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
 - In season, `schoolDays` contains date, title, text and status. The limits

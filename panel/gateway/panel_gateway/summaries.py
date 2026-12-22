@@ -25,6 +25,8 @@ _TEXT_LIMIT = 1024
 _MAX_NOTIFICATIONS = 128
 _MAX_NOTICE_ROWS = 32
 _NOTICE_TEXT_UNITS = 512
+_MAX_NOTICE_PRIORITY = 100
+_MAX_NOTICE_EPOCH = 4_102_444_800  # 2100-01-01 UTC, in seconds
 _MAX_SCHOOLS = 32
 _CUTOFF = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}")
 _UNSAFE_TEXT = re.compile(
@@ -113,18 +115,43 @@ def _notification(attrs: Mapping[str, object]) -> str:
     return _notification_text(notifications[index])
 
 
-def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool]]:
+def _notice_epoch(value: object) -> int | None:
+    if type(value) not in (int, float) or not isinstance(value, (int, float)):
+        return None
+    # NaN and infinities fail the bounds too, and an oversized integer is never made a float.
+    return int(value) if 1 <= value <= _MAX_NOTICE_EPOCH else None
+
+
+def _notice_metadata(item: Mapping[str, object]) -> dict[str, int]:
+    """The published priority and lifetime, each only when well formed.
+
+    ``DashboardNotifyApp`` publishes an integer ``priority`` and ``created_at`` and
+    ``expires_at`` in epoch seconds. The deployed card shows a lifetime only when both
+    times are there, so one alone, or an expiry before its creation, is no reading.
+    """
+    result: dict[str, int] = {}
+    priority = item.get("priority")
+    if type(priority) is int and 0 <= priority <= _MAX_NOTICE_PRIORITY:
+        result["priority"] = priority
+    created, expires = _notice_epoch(item.get("created_at")), _notice_epoch(item.get("expires_at"))
+    if created is not None and expires is not None and created <= expires:
+        result["createdAt"], result["expiresAt"] = created, expires
+    return result
+
+
+def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool | int]]:
     """Project visible display text in publisher order, retaining a valid active row.
 
     A row whose published image is in the exact approved shape also carries ``art``, an
-    opaque name for that image; any other row is exactly ``{text, active}``.
+    opaque name for that image, and one with a readable priority or lifetime carries
+    those numbers (see _notice_metadata); any other row is exactly ``{text, active}``.
     """
     try:
         notifications, active_index = _notification_source(attrs)
     except _InvalidField:
         return []
 
-    rows: list[dict[str, str | bool]] = []
+    rows: list[dict[str, str | bool | int]] = []
     for index, item in enumerate(notifications):
         active = index == active_index
         if len(rows) == _MAX_NOTICE_ROWS and not active:
@@ -138,7 +165,7 @@ def notification_rows(attrs: Mapping[str, object]) -> list[dict[str, str | bool]
             text = encoded[: (_NOTICE_TEXT_UNITS - 1) * 2].decode("utf-16-le", errors="ignore").rstrip() + "…"
         if len(rows) == _MAX_NOTICE_ROWS:
             rows.pop()  # Reserve the last row for a valid active item beyond the cap.
-        row: dict[str, str | bool] = {"text": text, "active": active}
+        row: dict[str, str | bool | int] = {"text": text, "active": active, **_notice_metadata(_object(item))}
         art = art_revision(notice_art(_object(item).get(IMAGE_URL_KEY)))
         if art is not None:
             row[ART_KEY] = art
