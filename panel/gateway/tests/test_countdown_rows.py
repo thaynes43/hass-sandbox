@@ -17,7 +17,6 @@ def _entry(n: int, **extra: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "id": f"id-{n:04d}",
         "title": f"Event {n}",
-        "subtitle": "Synthetic subtitle",
         "target_datetime": "2026-12-25T07:30",
         "image_prompt": "a synthetic prompt",
         "image_filename": f"countdown_{n}.png",
@@ -276,7 +275,6 @@ def test_output_carries_no_metadata_paths_prompts_or_ids() -> None:
         "prompt",
         "/local",
         ".png",
-        "subtitle",
         "ffd24a",
         "1765700000",
     ):
@@ -344,7 +342,7 @@ def test_compaction_keeps_rows_and_active_match_but_drops_metadata() -> None:
     assert countdown_rows(compact) == countdown_rows(raw)
     assert countdown_rows(compact)[-1]["active"] is True
     flat = str(compact)
-    for dropped in ("image_prompt", "image_url", "subtitle", "text_style", "Event 1", "Event 2"):
+    for dropped in ("image_prompt", "image_url", "text_style", "Event 1", "Event 2"):
         assert dropped not in flat
 
 
@@ -361,3 +359,34 @@ def test_compaction_never_makes_an_invalid_field_valid() -> None:
     assert compact_countdown("x") is None
     assert compact_countdowns({"a": 1}) is None
     assert compact_countdowns([_entry(1)] * 1025) is None
+
+
+def test_plain_subtitle_is_kept_and_a_bad_one_never_costs_the_row() -> None:
+    def rows(value: object) -> list[dict[str, str | bool]]:
+        raw = _entry(1, subtitle=value)
+        shown = countdown_rows(_attrs([raw], raw))
+        # The cached form gives the same rows as the published one.
+        cached = {"countdowns": compact_countdowns([raw]), "active_countdown": compact_countdown(raw)}
+        assert countdown_rows(cached) == shown
+        assert len(shown) == 1 and shown[0]["active"] is True
+        return shown
+
+    assert rows("  Bring a coat ")[0]["subtitle"] == "Bring a coat"
+    assert rows("s" * 200)[0]["subtitle"] == "s" * 120
+    assert rows("s" * 119 + "\U0001f389")[0]["subtitle"] == "s" * 119
+    for bad in (
+        None, "", "  ", 7, ["x"], "x" * 2000, "<b>x</b>", "a\nb", "https://example.test",
+        "/media/x.png", "sensor.sample_name", "0123456789abcdef01234567",
+    ):
+        assert "subtitle" not in rows(bad)[0]
+
+
+def test_hidden_subtitle_is_never_cached_and_a_dropped_one_keeps_the_active_match() -> None:
+    for extra in ({"hidden": True}, {"private": True}, {"countdown_text": ""}):
+        assert "Secret" not in repr(compact_countdown(_entry(1, subtitle="Secret", **extra)))
+    # Over the size bound the list drops its optional fields while the active copy keeps them.
+    twins = [_entry(1, id="dup", title="First", subtitle="One"), _entry(2, id="dup", title="Second", subtitle="Two")]
+    small = compact_countdowns(twins, art=False)
+    assert "Two" not in repr(small)
+    rows = countdown_rows({"countdowns": small, "active_countdown": compact_countdown(twins[1])})
+    assert [row["active"] for row in rows] == [False, True]

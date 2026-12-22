@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { env } from 'node:process'
 import test, { after, before } from 'node:test'
-import { MAX_COUNTDOWNS, countdownSheets, targetText, type Countdown, type CountdownEntry } from '../src/core/countdown-view.ts'
-import { describe } from '../src/core/view-model.ts'
+import { compile } from 'svelte/compiler'
+import {
+  MAX_COUNTDOWNS, countdownFace, countdownGlance, countdownMark, countdownPin, countdownSheets, countdownStep, countdownTurn, countdownTurns,
+  targetText, type Countdown, type CountdownEntry, type CountdownHold,
+} from '../src/core/countdown-view.ts'
+import { describe, parseEntry } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -258,6 +262,95 @@ test('several entries each keep their own sheet in the order given', () => {
   ])
 })
 
+const ART = 'a'.repeat(24)
+const LIST = [
+  countdown('Trip', '3D', '2031-12-17T16:05', true),
+  { ...countdown('Party', '11D', '2031-12-25T00:00'), subtitle: ' Bring cake ', art: ART },
+  countdown('Visit', '40D', '2032-01-23T14:00'),
+]
+/** What the Home card shows after steps taken one after another at one time. */
+function turned(steps: readonly number[], reported: unknown = LIST, hold: CountdownHold | null = null) {
+  for (const step of steps) hold = countdownTurn(countdownGlance([entry(reported)], NOW, hold)[0], step, NOW + 30_000)
+  return { hold, face: countdownGlance([entry(reported)], NOW, hold)[0] }
+}
+
+test('a step turns to the next or previous countdown, wraps, and follows the publisher again on the active one', () => {
+  assert.deepEqual([[], [1], [1, 1], [1, 1, 1], [-1], [-1, 1]].map((steps) => {
+    const { face, hold } = turned(steps)
+    return [face.shown?.title, face.at, face.live, hold === null]
+  }), [
+    ['Trip', 0, true, true], ['Party', 1, false, false], ['Visit', 2, false, false],
+    ['Trip', 0, true, true], ['Visit', 2, false, false], ['Trip', 0, true, true],
+  ])
+  // Its own subtitle and art come with it, and nothing is borrowed for one that has none.
+  assert.deepEqual([turned([1]).face.shown?.subtitle, turned([1]).face.shown?.art], ['Bring cake', ART])
+  assert.deepEqual([turned([-1]).face.shown?.subtitle, turned([-1]).face.shown?.art], [undefined, undefined])
+})
+
+test('a choice outlasts rotation, new readings and a new order, and ends on time or on removal', () => {
+  const { hold } = turned([1])
+  const at = (reported: unknown, now = NOW, state?: string | null) => countdownGlance([entry(reported, state)], now, hold)[0]
+  const [trip, party, visit] = LIST
+  assert.equal(at([visit, { ...trip, active: false }, { ...party, text: '10D', active: true }]).shown?.text, '10D')
+  assert.deepEqual([at(LIST, NOW + 29_999).shown?.title, at(LIST, NOW + 30_000).shown?.title], ['Party', 'Trip'])
+  assert.deepEqual([at([trip, visit]).shown?.title, at([trip, visit]).live], ['Trip', true])
+  // The same title on another date is another countdown.
+  assert.equal(at([trip, { ...party, target: '2032-12-25T00:00' }]).live, true)
+  // Lost readings show no countdown, chosen or not. Another entry never takes the choice.
+  for (const state of ['unavailable', 'unknown', null]) {
+    const face = at(LIST, NOW, state)
+    assert.deepEqual([face.shown, face.at, countdownTurns(face)], [null, -1, false])
+  }
+  assert.equal(countdownGlance([entry(LIST, undefined, 'other')], NOW, hold)[0].live, true)
+})
+
+test('twins stay apart by place, and a list without an active countdown starts at either end', () => {
+  const twins = sheet([countdown('Same', '1D'), countdown('Same', '2D'), countdown('Same', '3D')])
+  assert.deepEqual(twins.rows.map((row) => countdownFace(twins, countdownPin(row)).at), [0, 1, 2])
+  const none = countdownFace(twins)
+  assert.deepEqual([none.shown, countdownTurns(none), countdownStep(none, 1)?.index, countdownStep(none, -1)?.index], [null, true, 0, 2])
+})
+
+test('one countdown, no countdowns or malformed ones leave nothing to turn', () => {
+  for (const reported of [[LIST[0]], [], undefined, 'x', [null, 3, { title: 'x' }], [LIST[0], { ...LIST[1], text: '' }]]) {
+    const face = countdownFace(sheet(reported))
+    assert.equal(countdownTurns(face), false)
+    assert.equal(countdownTurn(face, 1, NOW), null)
+  }
+})
+
+test('a gesture is named by the countdown on show, not by its changing reading', () => {
+  const mark = (reported: unknown) => countdownMark(countdownFace(sheet(reported)))
+  assert.equal(mark(LIST), mark([{ ...LIST[0], text: '2D' }, ...LIST.slice(1)]))
+  assert.notEqual(mark(LIST), mark(LIST.map((row, index) => ({ ...row, active: index === 1 }))))
+  assert.equal(countdownMark(undefined), undefined)
+})
+
+test('a subtitle is optional: a bad one is left out and the countdown stays', () => {
+  const parse = (subtitle: unknown) => parseEntry('sample', {
+    group: 'countdown', kind: 'sensor', label: 'Sample', state: 'ok', attributes: {}, countdowns: [{ ...LIST[0], subtitle }],
+  }, new Set(['countdown']))?.countdowns
+  assert.deepEqual(parse('At noon'), [{ ...LIST[0], subtitle: 'At noon' }])
+  for (const bad of [undefined, null, '', '  ', 7, ['x'], 'x'.repeat(121)]) {
+    assert.deepEqual(parse(bad), [LIST[0]])
+    assert.deepEqual(sheet([{ ...LIST[0], subtitle: bad }]).rows.map((row) => 'subtitle' in row), [false])
+  }
+})
+
+test('the Home card turns countdowns only while they stand in for quiet timers, and sends nothing', () => {
+  const read = (name: string) => readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
+  const card = read('GroupCard')
+  assert.match(card, /timers\?\.stand \? countdownGlance\(timers\.stand\.rows\.map\(\(row\) => row\.entry\), \$now, chosen\) : null/)
+  assert.ok(card.includes('if (reel) chosen = countdownTurn(reel, step, movieDeadline())'))
+  assert.ok(card.includes('if (chosen && !countdowns?.some((face) => !face.live)) chosen = null'))
+  for (const name of ['GroupCard', 'TimerGlance', 'CountdownDetail']) {
+    assert.deepEqual(compile(read(name), { filename: `${name}.svelte`, generate: 'client' }).warnings.map(({ code }) => code), [], name)
+    assert.doesNotMatch(read(name), /callService|countdown_relay|\bsend\(|localStorage|sessionStorage/, name)
+  }
+  // The card is one button, so the dots mark a place and take no tap of their own.
+  assert.doesNotMatch(read('TimerGlance'), /<button|\bon[a-z]+=/)
+})
+
 test('the view keeps its hooks, its fallback and no clock of its own', () => {
   const source = readFileSync(new URL('../src/views/CountdownDetail.svelte', import.meta.url), 'utf8')
   assert.match(source, /data-testid="countdown-detail"/)
@@ -269,6 +362,8 @@ test('the view keeps its hooks, its fallback and no clock of its own', () => {
   assert.match(factCard, /\{shown\.value\}<\/p>/)
   assert.match(source, /entries: readonly Entry\[\]\s+now: number/)
   for (const text of [source, factCard, facts]) {
-    assert.doesNotMatch(text, /setTimeout|setInterval|requestAnimationFrame|Date\.now|\$effect|fetch\(|<img|<button|onclick|url\(/)
+    assert.doesNotMatch(text, /setTimeout|setInterval|requestAnimationFrame|Date\.now|\$effect|fetch\(|<img|url\(/)
+    // Choosing a countdown is the view's only action. The shared cards have none.
+    if (text !== source) assert.doesNotMatch(text, /<button|onclick/)
   }
 })

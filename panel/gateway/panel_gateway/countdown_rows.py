@@ -8,7 +8,8 @@ module is read-only and keeps AppDaemon authoritative: it never computes its own
 remaining time, never invents a countdown, and drops anything it cannot vouch for.
 A visible row whose published image is in the exact approved shape also carries
 ``art``, an opaque name for that image; the path itself stays on the server
-(see art_reference).
+(see art_reference). A plain subtitle is optional: a bad one is left out and never
+costs its row.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _InvalidField, _
 
 MAX_ROWS = 32
 TITLE_UTF16_LIMIT = 80
+SUBTITLE_UTF16_LIMIT = 120
 TEXT_LIMIT = 40
 
 _MAX_ENTRIES = 1024
@@ -35,6 +37,7 @@ _TARGET_LIMIT = 64
 _ID_LIMIT = 255
 _FIELD_LIMIT = 1024  # the longest text ``_plain`` accepts
 _TEXT_FIELDS = ("title", "countdown_text", "target_datetime")
+_SUBTITLE = "subtitle"
 _FLAGS = ("hidden", "private")
 _ZONE = ZoneInfo("America/New_York")
 
@@ -72,6 +75,17 @@ def _target(value: object) -> str:
     )
 
 
+def _subtitle(value: object) -> str:
+    """The entry's second line as plain text, or "" when it has none that is safe to show."""
+    try:
+        text = _plain(value, optional=True)
+    except _InvalidField:
+        return ""
+    if _INTERNAL_NAME.search(text) or _NOTICE_ID.search(text):
+        return ""
+    return _utf16_cap(text, SUBTITLE_UTF16_LIMIT)
+
+
 def _visible(entry: object) -> Row | None:
     """Return the safe row for a visible entry, or None to drop it."""
     if not isinstance(entry, Mapping):
@@ -95,6 +109,9 @@ def _visible(entry: object) -> Row | None:
     except _InvalidField:
         return None
     row: Row = {"title": title, "text": remaining, "target": target, "active": False}
+    subtitle = _subtitle(entry.get(_SUBTITLE))
+    if subtitle:
+        row[_SUBTITLE] = subtitle
     art = art_revision(countdown_art(entry))
     if art is not None:
         row[ART_KEY] = art
@@ -107,7 +124,8 @@ def compact_countdown(entry: object, *, art: bool = True) -> dict[str, object] |
     Prompts, unapproved image fields and other metadata are dropped so they cannot
     push the list past the upstream size bound. A visible entry keeps its image path
     and version only when together they are the exact approved shape, and not at all
-    with ``art=False``. A hidden, private or expired entry keeps only
+    with ``art=False``, which also leaves out the optional subtitle so that neither can
+    cost a long list its rows. A hidden, private or expired entry keeps only
     its id and flags: enough to stay out of the rows and to keep id matching honest.
     A field that is present but cannot be vouched for (too long, not a string)
     becomes ``False``, which every reader rejects, so compaction never turns a bad
@@ -133,6 +151,9 @@ def compact_countdown(entry: object, *, art: bool = True) -> dict[str, object] |
             out[field] = (
                 value if value is None or (isinstance(value, str) and len(value) <= _FIELD_LIMIT) else False
             )
+    subtitle = _subtitle(entry.get(_SUBTITLE)) if art else ""
+    if subtitle:
+        out[_SUBTITLE] = subtitle
     if art and countdown_art(entry) is not None:
         out[IMAGE_URL_KEY] = entry[IMAGE_URL_KEY]
         out[IMAGE_VERSION_KEY] = entry[IMAGE_VERSION_KEY]
@@ -147,8 +168,8 @@ def compact_countdowns(entries: object, *, art: bool = True) -> list[dict[str, o
 
 
 def _identity(entry: Mapping[str, object]) -> dict[str, object]:
-    """An entry as compared for the active match: image fields never decide it."""
-    return {k: v for k, v in entry.items() if k not in (IMAGE_URL_KEY, IMAGE_VERSION_KEY)}
+    """An entry as compared for the active match: optional display fields never decide it."""
+    return {k: v for k, v in entry.items() if k not in (IMAGE_URL_KEY, IMAGE_VERSION_KEY, _SUBTITLE)}
 
 
 def _active_position(entries: list[object], rows: list[Row | None], active: object) -> int | None:
@@ -177,8 +198,8 @@ def _active_position(entries: list[object], rows: list[Row | None], active: obje
 def countdown_rows(attrs: Mapping[str, object]) -> list[Row]:
     """Return up to ``MAX_ROWS`` visible countdown rows in published order.
 
-    Each row is exactly ``{title, text, target, active}``, plus ``art`` only when the
-    entry has an approved image. ``active`` is True on
+    Each row is exactly ``{title, text, target, active}``, plus ``subtitle`` only when
+    the entry has a plain one and ``art`` only when it has an approved image. ``active`` is True on
     at most one row: the visible entry matching ``active_countdown`` (not the raw
     ``active_index``, which the publisher keeps counting over visible rows). When
     the list is longer than the bound, the active row is kept in place of the

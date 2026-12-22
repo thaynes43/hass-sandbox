@@ -48,7 +48,7 @@ export interface Entry {
   expectUnlocked?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
-  countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
+  countdowns?: readonly { title: string; text: string; target: string; active: boolean; subtitle?: string; art?: string }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
@@ -315,7 +315,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         const { title, text, target, active } = row
         if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return []
         if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return []
-        return [{ title, text, target, active, ...rowArt(row.art) }]
+        // A bad subtitle is left out. It never costs the countdown its row.
+        const more = isText(row.subtitle, 120) && row.subtitle.trim() ? { subtitle: row.subtitle } : {}
+        return [{ title, text, target, active, ...more, ...rowArt(row.art) }]
       })
       if (valid.length === rows.length && valid.filter((row) => row.active).length <= 1) entry.countdowns = valid
     }
