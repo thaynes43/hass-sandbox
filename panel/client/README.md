@@ -501,8 +501,10 @@ gateway's origin and open it at 1920 × 1080.
 5. Tap each room on the rail: its own groups appear, a dense room scrolls, and
    a line opens its detail.
 6. Stop the gateway: the header says "Reconnecting" and the last values stay.
-7. Diagnostics, "Seed a module fault": the drill becomes a fault tile, the
-   rest of the page and the rail still work, and "Module faults" counts up.
+7. Open Diagnostics and check the connection, command permissions and module
+   fault count. The connected browser test in `panel/runtime/tests/connected.cjs`
+   injects a one-time render failure and verifies recovery and the fault count.
+   The dashboard has no failure injection control.
 8. Edit `dist/version.json` to another valid value: "Update ready" shows, and
    with no touch for 60 s the page reads the file again and loads
    `?panelVersion=<that value>&panelReload=1`.
