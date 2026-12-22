@@ -39,6 +39,8 @@ jobs:
           version=$(<panel/VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::panel/VERSION is not semver"; exit 1; }
           echo "tag=$version" >> "$GITHUB_OUTPUT"
+      - name: Test publish handling offline
+        run: bash panel/docker/test-push.sh
       - &build
         name: Build the runtime image
         env:
@@ -84,7 +86,5 @@ jobs:
           set -euo pipefail
           target="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/panel-runtime:${TAG}-${GITHUB_SHA}"
           docker tag "panel-runtime:${TAG}" "$target"
-          docker push "$target" | tee "$RUNNER_TEMP/panel-push.log"
-          digest=$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) .*$/\1/p' "$RUNNER_TEMP/panel-push.log")
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          digest=$(bash panel/docker/push.sh "$target")
           echo "Panel artifact $target@$digest" | tee -a "$GITHUB_STEP_SUMMARY"

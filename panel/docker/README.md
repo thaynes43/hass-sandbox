@@ -76,3 +76,9 @@ from `panel/VERSION`, a hyphen and the full commit SHA. Copy the reference
 including the digest from the job summary into the private service release.
 A rollback uses the prior verified digest. No credentials or household
 configuration belong in the image.
+
+If GHCR reports only `unknown blob` after ordinary layer progress, the
+publisher retries the same tested tag after 10 seconds and then 20 seconds.
+Other errors stop the job immediately. The release requires a successful
+push with one valid digest. Run `bash panel/docker/test-push.sh` to check
+these paths offline.
