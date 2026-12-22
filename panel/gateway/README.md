@@ -47,6 +47,7 @@ because the gateway checks message size only after receiving a frame.
 | `server.py` | FastAPI factory. |
 | `transport.py` | Production `websockets` client, used only when configured. |
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
+| `timer_commands.py` | Isolated kitchen timer commands (OP1411): exact add, cancel and stop calls for the existing relay script. Not wired: nothing imports it and no display is granted a timer action. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)

@@ -85,16 +85,27 @@ test('a paused timer shows the time left, and says paused either way', () => {
   const known = timerBoard(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00', duration: '0:30:00' }), at)
   assert.deepEqual(
     known.rows.map(({ slot, status, name, value, note, tone }) => [slot, status, name, value, note, tone]),
-    [[3, 'paused', 'Bread', '0:12:00', 'Paused', 'idle']],
+    [[3, 'paused', 'Bread', '0:12:00', 'Paused · of 0:30:00', 'idle']],
   )
   assert.equal(known.rows[0].value, timerBoard(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00' }), at + 60_000).rows[0].value)
   const bare = timerBoard(pair(3, 'paused', 'off', 'Bread'), at).rows[0]
   assert.deepEqual([bare.value, bare.note], ['Paused', ''])
+  for (const attributes of [{ remaining: '0:12:00' }, { remaining: '0:12:00', duration: '' }, { remaining: '0:12:00', duration: 1800 }]) {
+    assert.equal(timerBoard(pair(3, 'paused', 'off', 'Bread', attributes), at).rows[0].note, 'Paused')
+  }
   assert.equal(known.quiet, false)
 })
 
-test('a ringing indicator outranks every timer state and takes its name from its own label', () => {
-  for (const timerState of ['idle', 'active', 'paused', 'unavailable', 'unknown', null, 'odd']) {
+test('a running or paused timer outranks an indicator left on, which stays reported on the detail board', () => {
+  const entries = pair(1, 'active', 'on', 'Roast', { finishes_at: ends(60) })
+  const [row] = timerBoard(entries, at).rows
+  assert.deepEqual([row.status, row.value, row.key, row.ringText], ['active', '1:00', entries[1].key, 'Ringing'])
+  const [paused] = timerBoard(pair(1, 'paused', 'on', 'Roast', { remaining: '0:01:00' }), at).rows
+  assert.deepEqual([paused.status, paused.value, paused.ringText], ['paused', '0:01:00', 'Ringing'])
+})
+
+test('a ringing indicator outranks every other timer state and takes its name from its own label', () => {
+  for (const timerState of ['idle', 'unavailable', 'unknown', null, 'odd']) {
     const entries = pair(1, timerState, 'on', 'Roast', { finishes_at: ends(60), remaining: '0:01:00' })
     const board = timerBoard(entries, at)
     assert.deepEqual(
@@ -121,7 +132,7 @@ test('several timers list ringing first, then running, paused and unread, each b
   assert.deepEqual(mixed.slots.map(({ slot }) => slot), [1, 2, 3])
 
   const ties = timerBoard([...pair(3, 'active', 'on'), ...pair(1, 'idle', 'on'), ...pair(2, 'unavailable', 'off')], at)
-  assert.deepEqual(ties.rows.map(({ slot, status }) => [slot, status]), [[1, 'ringing'], [3, 'ringing'], [2, 'unknown']])
+  assert.deepEqual(ties.rows.map(({ slot, status }) => [slot, status]), [[1, 'ringing'], [3, 'active'], [2, 'unknown']])
 
   const one = timerBoard([...pair(1, 'idle', 'off'), ...pair(2, 'active', 'off', 'Tea', { finishes_at: ends(5) }), ...pair(3, 'idle', 'off')], at)
   assert.deepEqual(one.rows.map(({ slot }) => slot), [2])
@@ -453,6 +464,8 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   assert.equal(detail.source.match(/data-testid="detail-\{/g)?.length, 2)
   assertFactCard(detail.source, /\{#each board\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
   assert.ok(detail.names.filter((name) => name === 'h2').length >= 2)
+  // With no timer action granted, the board says so and draws no control.
+  assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not set up on this screen\.</)
   for (const { names } of [detail, factCard, facts]) {
     assert.deepEqual(names.filter((name) => !allowed.has(name)), [])
   }

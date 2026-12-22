@@ -234,7 +234,11 @@ class TimerCommands:
         return call
 
     def observe(self, ticket: Ticket, states: Mapping[str, str], attributes: Attributes, *, correlated: bool) -> bool:
-        """True, once, when an observation carrying this call's own HA context shows its result."""
+        """True, once, when an observation carrying this call's own HA context shows its result.
+
+        ``states`` and ``attributes`` are the slot's whole reading at that observation. HA's
+        events carry only what changed, so one event's attributes alone never confirm an add.
+        """
         if correlated is not True or self._pending.get(ticket.call.slot) is not ticket:
             return False
         after = read_slot(ticket.call.slot, states, attributes)

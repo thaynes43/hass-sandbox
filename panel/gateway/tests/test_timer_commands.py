@@ -295,6 +295,7 @@ def test_add_confirms_on_the_moved_end_and_the_new_length() -> None:
     assert not observe(timers, ticket, House().ringing(1))
     assert not observe(timers, ticket, House().set(1, "unavailable"))
     assert not observe(timers, ticket, House().active(1, "0:06:00", left=266))
+    assert not observe(timers, ticket, House().set(1, "active", finishes_at=clock(260)))  # one event's delta
     assert observe(timers, ticket, House().active(1, "0:06:00", left=260.6))
 
 

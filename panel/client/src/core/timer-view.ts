@@ -77,8 +77,9 @@ function readSlot(slot: TimerSlot, timer: Entry, ring: Entry, now: number): Time
   const reading = describe(timer, now)
   const base = { slot, timer, ring }
   const ringText = ring.state === 'on' ? 'Ringing' : ring.state === 'off' ? 'Not ringing' : unreadWord(ring.state)
-  // A ringing indicator outranks whatever the timer says.
-  if (ring.state === 'on') {
+  // As on the kitchen card, a running or paused timer outranks an indicator left on, for
+  // example while an extension is applied. Otherwise a ringing indicator comes first.
+  if (ring.state === 'on' && timer.state !== 'active' && timer.state !== 'paused') {
     const name = ring.label.replace(/^Ringing · /, '') || ring.label
     return { ...base, status: 'ringing', name, value: 'Ringing', note: '', tone: 'on', ringText, key: ring.key }
   }
@@ -89,12 +90,13 @@ function readSlot(slot: TimerSlot, timer: Entry, ring: Entry, now: number): Time
   if (timer.state === 'paused') {
     const left = timer.attributes.remaining
     const known = typeof left === 'string' && left !== ''
+    const total = timer.attributes.duration
     return {
       ...base,
       ...rest,
       status: 'paused',
       value: known ? left : 'Paused',
-      note: known ? 'Paused' : '',
+      note: !known ? '' : typeof total === 'string' && total !== '' ? `Paused · of ${total}` : 'Paused',
       tone: 'idle',
     }
   }

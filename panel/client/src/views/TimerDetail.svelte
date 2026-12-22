@@ -26,6 +26,8 @@
         </section>
       {/each}
     </div>
+    <!-- No display is granted a timer action, so say so instead of drawing buttons that cannot work. -->
+    <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not set up on this screen.</p>
   {/if}
   <div class="others">
     {#each board.others as entry (entry.key)}

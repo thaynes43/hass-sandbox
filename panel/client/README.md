@@ -98,7 +98,9 @@ unavailable calendar is counted in a notice. All test events are made up.
   single-publisher pop-up the illustration follows the selected notice.
   A missing image leaves the full caption available.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
-  first, followed by running, paused and unknown timers. The fixed card can
+  first, followed by running, paused and unknown timers. A running or paused
+  timer is shown as such even if its indicator was left on. The detail says it
+  is view only: no display is granted a timer action. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
   Incomplete groups retain ordinary readings.
 - Countdown follows the active family event and lists up to 32 published
