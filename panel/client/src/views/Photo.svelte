@@ -107,7 +107,9 @@
   <span class="photo-frame" style:--photo-ratio={ratio}>
     {#if url}
       <img class="photo" src={url} alt="Current Immich selection" decoding="async"
-        onload={(event) => { ratio = event.currentTarget.naturalWidth / event.currentTarget.naturalHeight }}
+        onload={({ currentTarget }) => {
+          if (currentTarget instanceof globalThis.HTMLImageElement) ratio = currentTarget.naturalWidth / currentTarget.naturalHeight
+        }}
         onerror={() => show('')} />
     {:else}
       <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
