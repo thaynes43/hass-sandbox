@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { healthBoard } from '../core/health-detail.ts'
+  import { tick } from 'svelte'
+  import { checkerReport, healthBoard } from '../core/health-detail.ts'
   import type { Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -11,10 +12,31 @@
   const beat = $derived(board.heartbeat)
   // The one check opened to its full text. A key that is no longer reported opens nothing.
   let opened = $state.raw<string | null>(null)
+  // Status changes also change row keys. Only the fixed public label follows a
+  // checker across lanes. Never retain the opened report across a diff or outage.
+  let selected = $state<string | null>(null)
+  const current = $derived(entries.find(entry =>
+    (entry.kind === 'checker' || entry.kind === 'dependency') && entry.label === selected))
+  const report = $derived(current && checkerReport(current))
+  let back = $state.raw<globalThis.HTMLButtonElement>()
+  let opener: globalThis.HTMLButtonElement
+
+  async function show(label: string, button: globalThis.HTMLButtonElement) {
+    opener = button
+    selected = label
+    await tick()
+    back?.focus()
+  }
+
+  async function close() {
+    selected = null
+    await tick()
+    opener?.focus()
+  }
 </script>
 
 <div class="board" data-testid="health-detail" data-state={board.worst ?? 'empty'}>
-  {#if board.total === 0}
+  {#if board.total === 0 && !selected}
     <p class="card muted none">This is no longer reported.</p>
   {:else}
     <section class="pulse card" data-rank={beat?.rank ?? 'none'} aria-label="Heartbeat">
@@ -44,9 +66,47 @@
         </div>
       {/if}
     </section>
+    {#if selected}
+      <section class="stack scroll" data-testid="health-results" aria-label={selected}>
+        <div class="row">
+          <button type="button" class="chip" bind:this={back} onclick={close}>
+            <Icon name="back" />Back to checks
+          </button>
+          <div class="grow">
+            <h2>{selected}</h2>
+            {#if report?.checked}<p class="stamp">Last checked {report.checked}</p>{/if}
+          </div>
+          {#if report?.total}<p>{report.passing} of {report.total} passing</p>{/if}
+          <span class="status" data-status={current?.state}>{current?.state === 'ok' ? 'OK' : current?.state ?? 'Unavailable'}</span>
+        </div>
+        {#if report?.results.length}
+          <div class="card" role="table" aria-label={selected}>
+            <div role="row" class="muted">
+              <span role="columnheader">Check</span>
+              <span role="columnheader">Status</span>
+              <span role="columnheader">Reading</span>
+              <span role="columnheader">Changed</span>
+            </div>
+            {#each report.results as result, index (index)}
+              <div role="row">
+                <span role="rowheader">{result.name}</span>
+                <span role="cell" class="status" data-status={result.state}>{result.state === 'ok' ? 'OK' : result.state ?? 'Unknown'}</span>
+                <span role="cell">{result.value && result.value !== result.state ? result.value : '—'}</span>
+                <span role="cell" class="stamp">{result.changed ?? '—'}</span>
+              </div>
+            {/each}
+          </div>
+          {#if report.clipped || (report.total && report.total > report.results.length)}
+            <p class="muted">Showing {report.results.length} individual results.</p>
+          {/if}
+        {:else}
+          <p class="card muted">{current?.state || report ? 'No individual results reported.' : 'Current results are unavailable.'}</p>
+        {/if}
+      </section>
+    {/if}
     <!-- The lanes scroll when they are long, so the keyboard has to be able to reach them. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="ledger" role="region" aria-label="Reported checks" tabindex="0">
+    <div class="ledger scroll" class:concealed={!!selected} role="region" aria-label="Reported checks" tabindex="0">
       {#each board.lanes as lane (lane.rank)}
         <section class="lane" data-testid="health-lane-{lane.rank}" data-rank={lane.rank}>
           {#if board.lanes.length > 1 || lane.rank !== 'ok'}
@@ -67,7 +127,13 @@
                 {#if simple}
                   <span class="tick" role="img" aria-label={check.word}><Icon name="check" /></span>
                 {/if}
-                <h2>{check.entry.label}</h2>
+                {#if check.entry.kind === 'checker' || check.entry.kind === 'dependency'}
+                  <button class="drill line" type="button" onclick={e => show(check.entry.label, e.currentTarget)}>
+                    {check.entry.label}<Icon name="next" />
+                  </button>
+                {:else}
+                  <h2>{check.entry.label}</h2>
+                {/if}
                 {#if !simple}
                   <p class="value" class:wordy={check.wordy}>{check.reading.value}</p>
                 {/if}
@@ -79,7 +145,7 @@
                 {/if}
                 <Facts rows={check.rows} />
                 {#if check.long}
-                  <button type="button" class="toggle" aria-expanded={open} onclick={() => (opened = open ? null : check.entry.key)}>
+                  <button type="button" class="chip toggle" aria-expanded={open} onclick={() => (opened = open ? null : check.entry.key)}>
                     {open ? 'Show less' : 'Show all'}
                   </button>
                 {/if}
@@ -239,8 +305,6 @@
 
   .ledger {
     min-height: 0;
-    overflow-y: auto;
-    touch-action: pan-y;
   }
 
   .lane {
@@ -258,7 +322,7 @@
   .checks {
     display: grid;
     flex: auto;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: clamp(4px, 0.7vh, 9px) var(--gap);
   }
 
@@ -269,6 +333,7 @@
   }
 
   .check {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -283,8 +348,8 @@
   .simple {
     flex-direction: row;
     align-items: center;
-    gap: 0.7em;
-    padding: 0.25em 0.9em;
+    gap: 0.5em;
+    padding: 0 0.75em;
     font-size: clamp(16px, 1.08vw, 23px);
     border: none;
     border-radius: 0.6em;
@@ -301,7 +366,7 @@
     stroke-width: 2.5;
   }
 
-  .check.simple h2 {
+  .check.simple :is(h2, .drill) {
     font: 450 1em/1.25 var(--font);
   }
 
@@ -323,7 +388,7 @@
     font-style: italic;
   }
 
-  .check h2 {
+  .check :is(h2, .drill) {
     font: var(--label);
     letter-spacing: 0;
   }
@@ -348,23 +413,75 @@
     overflow: hidden;
   }
 
-  .toggle {
-    display: flex;
-    align-items: center;
-    align-self: flex-start;
-    justify-content: center;
-    min-height: var(--tap);
-    margin-top: 6px;
-    padding: 0 20px;
-    border-radius: var(--pill);
-    background: var(--high);
-    color: var(--ink);
-    font: var(--label);
-    white-space: nowrap;
+  .ledger.concealed {
+    display: none;
   }
 
-  .toggle[aria-expanded='true'] {
-    background: var(--selected);
-    color: var(--on-selected);
+  .drill {
+    align-self: stretch;
+    width: 100%;
+    gap: 4px;
+    min-height: clamp(44px, 6vh, 64px);
+  }
+
+  .drill:active:enabled {
+    transform: none;
+  }
+
+  .drill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .row {
+    flex-wrap: wrap;
+  }
+
+  [role='table'] {
+    flex: none;
+  }
+
+  [role='row'] {
+    display: grid;
+    grid-template-columns: 3fr 2fr 3fr 3fr;
+    align-items: center;
+    gap: var(--gap);
+    padding: 0.55em 0;
+    overflow-wrap: anywhere;
+  }
+
+  [role='row'] + div {
+    border-top: 1px solid var(--rule);
+  }
+
+  .status {
+    justify-self: start;
+    text-transform: capitalize;
+    border-radius: var(--pill);
+    padding: 0.2em 0.6em;
+    color: var(--quiet);
+  }
+
+  .status[data-status='ok'] {
+    padding-inline: 0;
+    color: var(--good);
+  }
+
+  .status:is([data-status='warning'], [data-status='degraded']) {
+    background: var(--attention);
+    color: var(--on-attention);
+  }
+
+  .status[data-status='critical'] {
+    background: var(--error);
+    color: var(--on-error);
+  }
+
+  .toggle {
+    align-self: flex-start;
+    margin-top: 6px;
+    background: var(--high);
+    color: var(--ink);
   }
 </style>

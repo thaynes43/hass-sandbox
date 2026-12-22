@@ -169,9 +169,21 @@ def install_week(views, records):
     add("rotation", "sensor.test_classes", "schedule", "partial", schedule_attributes(today))
     add("checks", "sensor.health_check_status", "health", "warning", {
         "checkers": {
-            "zigbee": {"status": "ok", "name": "NeverShow"},
-            "mqtt_broker": {"status": "degraded"},
-            "ups": {"status": "ok"},
+            "zigbee": {
+                "status": "ok", "name": "NeverShow", "last_check": "2001-12-21T14:32:54",
+                "checks_summary": {"total": 3, "ok": 3, "non_ok": 0},
+                "checks": [
+                    {"name": "Web UI", "status": "ok", "detail": "200 OK"},
+                    {"name": "Integration Status", "status": "ok", "detail": "NeverShow"},
+                    {"name": "Coordinator Ping", "status": "ok", "detail": "12ms",
+                     "last_changed": "2001-12-20T11:10:09"},
+                ],
+            },
+            "mqtt_broker": {
+                "status": "degraded", "last_check": "2001-12-21T14:33:00",
+                "checks": [{"name": "Broker Connectivity", "status": "critical", "detail": "timeout"}],
+            },
+            "ups": {"status": "ok", "checks": [], "checks_summary": {"total": 24, "ok": 24, "non_ok": 0}},
             "printer": {"status": "warning"},
             "voice": {"status": "not_reported"},
         },

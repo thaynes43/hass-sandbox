@@ -73,8 +73,8 @@ def upstream_value(key: str, raw: object) -> object:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
         return photo_reference(raw)
     if key == _CHECKER_KEY:
-        # Keep only which table rows are reported and their status; no published text,
-        # ID, check, link, error or repair detail is cached (OP1329).
+        # Keep only fixed checker rows and sanitized, bounded results.
+        # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).
         return compact_checkers(raw)
     if key == "current_frame":
         # Cache only the derived 132-cell board string; the raw JSON is never kept.

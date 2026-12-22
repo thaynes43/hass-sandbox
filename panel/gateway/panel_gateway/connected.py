@@ -33,7 +33,8 @@ The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
 the Home model may gain one flat entry per checker that publisher reports, from a fixed
 table of labels (kind ``dependency`` or ``checker``, state ok, warning, degraded,
-critical or null; OP1329, see checker_rows).
+critical or null). The optional healthReport carries bounded public results and
+counts on those entries (OP1329, OP1393, see checker_rows).
 Bound Front Yard lights carry their integer ``yard`` marker (1 through 19) even
 when no state is reported. The marker identifies their position on the yard map.
 A room entry whose view, domain and complete entity match a room_facts row, and whose

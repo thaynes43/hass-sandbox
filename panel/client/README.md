@@ -122,8 +122,14 @@ unavailable calendar is counted in a notice. All test events are made up.
   when available. Schedule keeps its weekly class view. A stale or partial
   warning belongs to the readings from the affected source.
 - Health shows the heartbeat age and groups checks that need attention.
+  Tap a checker or dependency to see its reported status, last check time,
+  passing count and individual results. The publisher may provide only
+  counts for large groups. **Back to checks** returns to the list. A stale
+  heartbeat or lost connection clears the results, including passing counts.
+  The view is read-only. Alert history, rechecks and repairs remain in Home
+  Assistant.
 
-Cameras, Movies, Lunch and Schedule load their specialized views on opening
+Cameras, Movies, Lunch, Schedule and Health load their specialized views on opening
 the detail. The ordinary live text readings remain available while the
 chunk loads or if it fails to load.
 

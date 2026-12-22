@@ -72,6 +72,8 @@ export interface Entry {
   attributes: Readonly<Record<string, AttributeValue>>
   /** The sole typed datetime in Home's Health group. Assigned on the view, outside the parse cache. */
   healthHeartbeat?: true
+  /** Validated by the on-demand Health view before any result is shown. */
+  healthReport?: unknown
 }
 
 export const ROOM_GROUPS: readonly (readonly [id: string, label: string])[] = [
@@ -260,6 +262,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (!room && group === 'health' && (kind === 'checker' || kind === 'dependency') && isModel(raw.healthReport)) {
+    entry.healthReport = raw.healthReport
+  }
   const { roomOrder, roomSection } = raw
   if (room && typeof roomOrder === 'number' && Number.isInteger(roomOrder) && roomOrder > 0 && roomOrder <= 128 &&
       typeof roomSection === 'string' && /^[A-Za-z0-9 &,'()-]{0,48}$/.test(roomSection)) {
@@ -584,11 +589,11 @@ function heartbeatAge(state: string, now: number): number | 'stale' | null {
  * Preserve the heartbeat itself and independent Health sensors.
  */
 export function healthReadings(entries: readonly Entry[], now: number, offline: boolean): readonly Entry[] {
-  if (!entries.some(({ kind }) => kind === 'appdaemon')) return entries
+  if (!entries.some(({ kind }) => kind === 'appdaemon' || kind === 'checker' || kind === 'dependency')) return entries
   const beat = entries.find((entry) => entry.healthHeartbeat)
   return !offline && beat && describe(beat, now).tone === 'idle'
     ? entries
-    : entries.map((row) => ['checker', 'dependency', 'appdaemon'].includes(row.kind) ? { ...row, state: null } : row)
+    : entries.map((row) => ['checker', 'dependency', 'appdaemon'].includes(row.kind) ? { ...row, state: null, healthReport: undefined } : row)
 }
 
 function describeHeartbeat(label: string, state: string, now: number): Reading {

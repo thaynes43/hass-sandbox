@@ -38,6 +38,7 @@ because the gateway checks message size only after receiving a frame.
 | Module | Role |
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
+| `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
 | `fixture.py` | Synthetic fixture policy shared with OP1025 and OP1027. |
 | `connected.py` | Connected read-only policy (OP1119): `load_policy(data)` validates the private binding supplied at runtime from outside the repo; `project_view(policy, view_id, states, attributes)` is the same projection the gateway sends, for an independent HA inventory audit. |
 | `config.py` | Explicit configuration, limits and token digests. |
@@ -90,6 +91,17 @@ limit in characters and in UTF-8 bytes, up to 4096.
 | diff | `{type:"diff",epoch,seq,changes,removed}` (keys are top-level model keys) |
 | heartbeat | `{type:"heartbeat",id,available}` |
 | result | `{type:"result",requestId,status}` with status `accepted`, `confirmed`, `rejected` or `error` |
+
+### Health results
+
+The Home Health publisher can add `healthReport` to a `checker` or
+`dependency` entry. It carries the local wall time `checked`, counts
+`passing` and `total`, a `clipped` flag and up to 20 published `results`.
+Each result has a fixed or numbered `name`, a `state`, a recognized
+`value` and the local time `changed`. Unknown readings and times are
+null. The publisher can omit individual passing results for large groups.
+The gateway never forwards arbitrary device names, links, error messages,
+repair details or alert history. No additional entity or action is needed.
 
 ### Behaviour
 
