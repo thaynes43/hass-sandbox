@@ -1,0 +1,32 @@
+/* Home keeps its original component tree while a room covers it. */
+.home-layer, .home-layer > .home {
+  height: 100%;
+  min-height: 0;
+}
+main {
+  --inset: clamp(24px, 8vw, 150px);
+  --sheet-edge: clamp(20px, 3.5vh, 40px);
+}
+.room, .home > .detail {
+  inset-block: var(--sheet-edge);
+}
+/* Override the tall-display room exception so both outer margins agree. */
+.frame main .room:has(.curated) { bottom: var(--sheet-edge); }
+main > .close {
+  top: calc(var(--sheet-edge) + var(--gap) + 1px);
+}
+.room > .detail {
+  inset: var(--sheet-edge) clamp(24px, 4vw, 80px);
+}
+.room > .detail:has(> .sheets.single),
+.room > .detail:has(> .device-sheet) {
+  max-height: calc(100% - 2 * var(--sheet-edge));
+}
+/* Device rows keep their place as a finger lifts, including section headings. */
+.room .section-name:active:enabled { transform: none; }
+@media (max-width: 900px) {
+  main { --inset: 16px; --sheet-edge: 16px; }
+  .room, .home > .detail, .room > .detail { padding: 12px; }
+  .roomhead, .detail > .line { flex-wrap: wrap; }
+  .roomhead h1, .detail h1 { min-width: 0; }
+}

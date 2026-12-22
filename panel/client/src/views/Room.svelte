@@ -86,7 +86,7 @@
   </svelte:boundary>
 {/snippet}
 
-<section class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} aria-label={$route.label}>
+<div class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}>
   {#if !shown}
     <StatePane label={$route.label} />
   {:else if $editingRoom}
@@ -155,7 +155,7 @@
       </div>
     </div>
   {/if}
-</section>
+</div>
 
 <style>
   /* Keep the bottom row inside the sheet on the wall display. */

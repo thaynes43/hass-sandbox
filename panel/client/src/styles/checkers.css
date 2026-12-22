@@ -1,6 +1,5 @@
-/* One line of dependencies above seven rows of checks in Health's usual
- * place. After a swap the card itself scrolls, so a tap still opens it. */
-.home .group:has(> .checkers) {
+/* Home keeps a glance; the Health detail always contains every check. */
+.home .place > .group:has(> .checkers) {
   --badge: 26px;
   padding: 8px 14px;
   container-type: scroll-state;
@@ -25,12 +24,12 @@
   flex-wrap: wrap;
   justify-content: space-between;
   column-gap: 6px;
-  font-weight: 500;
+  font-weight: 450;
 }
 .checkers .dependency:not(:empty) + .checker:not(:empty) {
   margin-top: 4px;
   padding-top: 4px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
 }
 .checkers .checker {
   display: grid;
@@ -77,3 +76,11 @@
 .checkers [data-state='critical'] { font-weight: 600; }
 .checkers [data-state='critical'] span { background: light-dark(#a52953, #ff97a5); }
 .checkers [data-state='critical'] span::before { content: '×'; }
+
+@media (max-height: 850px) {
+  .home .place:not([data-fit='portrait']) .checker > :nth-child(n+5):is([data-state='ok'], [data-state='unknown']) { display: none; }
+  :where(.home .place:not([data-fit='portrait'])) .head:where(:has(+ .checkers .checker > :nth-child(5)))::after {
+    content: '›';
+    color: var(--primary);
+  }
+}

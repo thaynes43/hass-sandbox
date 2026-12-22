@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { EVERYDAY_LAYOUT } from './core/layout.ts'
   import { ROOMS, hrefFor } from './core/router.ts'
-  import { paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
+  import { bannerText, paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
   import { clockFace } from './core/view-model.ts'
   import Icon from './shell/Icon.svelte'
   import ModuleSlot from './shell/ModuleSlot.svelte'
@@ -13,12 +14,12 @@
     dismissLayers,
     editingRoom,
     goHome,
+    homeView,
     now,
     openTheme,
     resetLayout,
     route,
     session,
-    slotOrder,
     themeOpen,
     toggleArrange,
     undoArrange,
@@ -37,6 +38,9 @@
   const banner = $derived.by(() => {
     if ($themeOpen && ($live.denied || ($route.viewId !== null && !showsReadings($live, $route.viewId)))) {
       return paneText(paneKind($live), $route.label)[0]
+    }
+    if ($route.kind === 'home' && $homeView.viewId === 'home' && $view.viewId !== 'home') {
+      return bannerText($live)
     }
     return $view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null
   })
@@ -60,6 +64,7 @@
     preventDefault: () => void
   }
   interface Press {
+    preventDefault: () => void
     key: string
     repeat: boolean
     defaultPrevented: boolean
@@ -87,8 +92,27 @@
   // A held key repeats, and a repeat closes nothing more.
   function onkeydown(event: Press): void {
     if (event.key !== 'Escape' || event.repeat || event.defaultPrevented) return
+    event.preventDefault()
     dismiss()
   }
+
+  // Keep the dock reachable for switching rooms. Only the covered Home is inert.
+  let previousRoom: string | null = null
+  $effect(() => {
+    const current = $route
+    const previous = previousRoom
+    previousRoom = current.slug
+    if (current.kind === 'room') {
+      void tick().then(() => document.getElementById('room-close')?.focus({ preventScroll: true }))
+    } else if (previous && current.kind === 'home') {
+      void tick().then(() => {
+        // Preserve focus when Home itself was selected in the header.
+        if (document.activeElement === document.body) {
+          document.querySelector<globalThis.HTMLElement>(`[data-testid="nav-${previous}"]`)?.focus({ preventScroll: true })
+        }
+      })
+    }
+  })
 
   function dismiss(): void {
     if ($themeOpen) shutTheme()
@@ -178,29 +202,22 @@
   </header>
 
   <main class:theming={$themeOpen}>
-    <!-- Keep the shape of the arranged Home without retaining a second view or its readings. -->
-    {#if $route.kind === 'room' && $live.available && !$live.stale && !$live.denied}
-      <div class="home" data-backdrop inert aria-hidden="true">
-        {#each $slotOrder as id, place (id)}
-          <div class="card place" data-place={place}>
-            <Icon name={id} />
-            <span>{EVERYDAY_LAYOUT.slots.find((slot) => slot.id === id)?.label}</span>
-          </div>
-        {/each}
-        {#each EVERYDAY_LAYOUT.fixed as slot (slot.id)}
-          <div class="card place" data-keep={slot.id}></div>
-        {/each}
+    {#if $route.kind !== 'diagnostics'}
+      <div class="home-layer" inert={$route.kind === 'room'} aria-hidden={$route.kind === 'room' ? 'true' : undefined}>
+        <ModuleSlot slotId="home" label="Home" load={ROUTE_MODULES.home} />
       </div>
     {/if}
     {#if $route.kind === 'room' || $detail}
       <button type="button" class="scrim" tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
       {#if !$detail}
-        <button type="button" class="chip icon close" aria-label="Close" onclick={dismiss}>×</button>
+        <button type="button" class="chip icon close" id="room-close" aria-label="Close room" onclick={dismiss}>×</button>
       {/if}
     {/if}
-    {#key $route.id}
-      <ModuleSlot slotId={$route.id} label={$route.label} load={ROUTE_MODULES[$route.kind]} />
-    {/key}
+    {#if $route.kind !== 'home'}
+      {#key $route.id}
+        <ModuleSlot slotId={$route.id} label={$route.label} load={ROUTE_MODULES[$route.kind]} />
+      {/key}
+    {/if}
     {#if $themeOpen}
       <Theme onclose={shutTheme} />
     {/if}
@@ -216,7 +233,7 @@
         onclick={(event) => tapRoom(event, slug)}
       >
         <span><Icon name={slug} /></span>
-        {label}
+        <span class="room-label">{label}</span>
       </a>
     {/each}
   </nav>

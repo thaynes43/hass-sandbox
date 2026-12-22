@@ -235,10 +235,11 @@ header .row {
   gap: 8px;
 }
 
-header .chip:hover,
-.rail a:hover {
-  color: var(--on-selected);
-  background: var(--selected);
+@media (hover: hover) and (pointer: fine) {
+  header .chip:hover {
+    color: var(--on-selected);
+    background: var(--selected);
+  }
 }
 
 main {
@@ -959,7 +960,7 @@ main.theming > :not(.theme) {
 
 .rail a {
   display: grid;
-  grid-template-rows: auto 2.3em;
+  grid-template-rows: auto auto;
   justify-items: center;
   align-content: center;
   min-height: 54px;
@@ -967,12 +968,14 @@ main.theming > :not(.theme) {
   gap: 4px;
   padding: 4px 3px;
   border-radius: var(--control);
-  font: 500 clamp(14px, 1.5vh, 16px)/1.15 var(--font);
+  font: 450 clamp(13px, min(1.03vw, 1.5vh), 16px)/1.23 var(--font);
   text-wrap: balance;
   text-align: center;
 }
 
-.rail span {
+.rail .room-label { min-width: 0; }
+
+.rail span:first-child {
   display: grid;
   place-items: center;
   flex: none;
@@ -988,7 +991,7 @@ main.theming > :not(.theme) {
 
 .rail a[aria-current] { border-color: var(--primary); }
 
-.rail a[aria-current] span {
+.rail a[aria-current] span:first-child {
   background: var(--primary);
   color: var(--on-primary);
 }

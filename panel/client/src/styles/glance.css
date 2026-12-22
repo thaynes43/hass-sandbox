@@ -1,0 +1,139 @@
+/* Home's glance layer: quiet labels, clear readings and space around both.
+ * Keep sizing tied to the place, including after Arrange swaps a card.
+ * No filters or animation: the wall display only paints static surfaces. */
+.home {
+  column-gap: clamp(10px, 0.95vw, 18px);
+}
+
+.home .place > .group {
+  --text: clamp(13px, min(1.02vw, 1.7vh), 18px);
+  --row: max(1.4em, 2.25vh);
+  --badge: clamp(22px, 2.65vh, 29px);
+  --pad: clamp(11px, 1.65vh, 19px);
+  padding-inline: clamp(13px, 1.1vw, 21px);
+  border-radius: calc(var(--card) + 4px);
+  font-weight: 400;
+  letter-spacing: 0.005em;
+  gap: 3px;
+}
+
+.home .place > .group > .head {
+  gap: 8px;
+  margin-bottom: clamp(5px, 0.8vh, 9px);
+}
+
+.home .place > .group .title {
+  color: var(--muted);
+  font-size: clamp(14px, 0.94em, 17px);
+  font-weight: 550;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+
+.home .place > .group .badge {
+  border-radius: 32%;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.home .place > .group :is(.reading, .reading.tall, .sub, .note) {
+  line-height: 1.35;
+}
+
+/* Tint identifies the subject; the existing status colours retain their meaning.
+ * The Glass and Christmas palettes keep their own material treatments. */
+.home .group { --glance-tint: var(--primary); }
+.home .group[data-slot='home.music'] { --glance-tint: light-dark(#77609c, #c5b1e8); }
+.home .group[data-slot='home.lunch'] { --glance-tint: var(--attention); }
+
+:root:not([data-palette='glass']):not([data-palette='christmas']) .home .place > .group[data-slot]:not(:has(.vb, .event .art)) {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--glance-tint) 6%, var(--surface)), var(--surface) 78%);
+}
+
+/* Weather has one hero value; the forecast stays a quiet, aligned list. */
+.home .place > .group[data-slot='home.weather'].hero .lead .big {
+  font-size: clamp(36px, 5.2vh, 57px);
+  font-weight: 350;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+
+.home .place > .group[data-slot='home.weather'].hero .lead .ell:nth-child(2) {
+  font-size: 1em;
+}
+
+.home .place > .group.hero:has(.forecast) {
+  padding-block: clamp(11px, 1.5vh, 17px);
+  column-gap: 0.85em;
+}
+
+.home .group.hero:has(.forecast) .badge {
+  width: clamp(28px, 3.6vh, 39px);
+  height: clamp(26px, 3.4vh, 37px);
+  background: none;
+}
+
+.home .group.hero:has(.forecast) .title { font-size: max(12px, 0.82em); }
+.home .group .forecast .range { height: 0.4em; align-self: center; }
+
+/* Calendar rows read as an agenda, with air between events instead of heavy blocks. */
+.home .place > .group .reading.cal-row {
+  background: color-mix(in srgb, var(--glance-tint) 4%, transparent);
+  border-left-width: 2px;
+  border-radius: 0 7px 7px 0;
+  padding: 0.4em 0.65em;
+  font-size: 0.96em;
+  font-weight: 450;
+  line-height: 1.35;
+  gap: 0.15em;
+}
+
+.home .place > .group .cal-scroll { gap: clamp(4px, 0.65vh, 7px); }
+.home .place > .group .cal-row .val { font-size: max(12px, 0.85em); font-weight: 400; }
+.home .place > .group .cal-foot { font-weight: 400; padding-top: 4px; }
+
+/* The menus keep their existing four-line scroll rhythm and sticky date. */
+.home .place > .group .lunch-day { font-size: max(12px, 0.83em); font-weight: 500; }
+.home .place > .group .lunch-school { font-size: max(12px, 0.8em); font-weight: 550; }
+.home .place > .group .event .remaining {
+  font-size: clamp(23px, min(2vw, 3.6vh), 38px);
+  font-weight: 450;
+}
+
+/* Image edges and captions share the same restrained rhythm as the text cards. */
+.home .place > .group > .art + .note {
+  margin-top: 0.55em;
+  font-size: 0.93em;
+  line-height: 1.4;
+}
+.home .place > .group[data-slot='home.notifications'] > .note:not(.art + .note) {
+  font-size: 1.08em;
+  line-height: 1.5;
+}
+.home .place > .group .photo + .reading {
+  margin-top: 0.55em;
+  font-size: 0.87em;
+  gap: 12px;
+}
+.home .place > .group [data-testid='movie-glance']:has(.art) > .reading:first-child {
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.home .place > .group [data-testid='movie-glance']:has(.art) > .reading:not(:first-child) {
+  font-size: max(12px, 0.76em);
+}
+
+.home .group [data-tone='na'] .val {
+  font-weight: 400;
+  font-style: normal;
+}
+.home .place > .group.hero .lead[data-tone='na'] .big {
+  font-size: 1.4em;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+@media (max-height: 850px) {
+  .home .place[data-keep] > .group { --pad: 6px; padding-inline: 10px; }
+  .home .place > .group .reading.cal-row { padding-block: 0.26em; }
+  .home .place > .group .cal-scroll { gap: 4px; }
+}

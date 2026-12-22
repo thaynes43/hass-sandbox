@@ -2,7 +2,7 @@
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
-import { ReadOnlyPanelSession } from '../core/session.ts'
+import { ReadOnlyPanelSession, type ReadOnlySessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
@@ -72,6 +72,24 @@ export const session = new ReadOnlyPanelSession({
 
 /** The entries of the last authoritative model, read once per model change. */
 export const view = writable<ViewData>(EMPTY_VIEW)
+/** The real Home readings behind a room, held only within a healthy admitted connection. */
+export const homeView = writable<ViewData>(EMPTY_VIEW)
+let retainedHome = EMPTY_VIEW
+let latestSession: ReadOnlySessionState
+function updateHomeView(): void {
+  if (!latestSession) return
+  const state = latestSession
+  const next = view.get()
+  if (route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null) {
+    retainedHome = EMPTY_VIEW
+  } else if (state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home') {
+    retainedHome = next
+  }
+  // Home keeps its existing, warned outage behavior. A covered Home loses
+  // retained readings on any loss of freshness and cannot revive on a room recovery.
+  const shown = route.get().kind === 'home' && next.viewId === 'home' && !state.denied ? next : retainedHome
+  if (shown !== homeView.get()) homeView.set(shown)
+}
 /** The local clock. Use the fastest visible cadence for timers, movie categories and minute readings. */
 export const now = writable(Date.now())
 
@@ -97,7 +115,11 @@ function tick(): void {
 }
 
 session.state.subscribe((state) => {
-  if (state.model === seenModel && state.viewId === seenViewId) return
+  latestSession = state
+  if (state.model === seenModel && state.viewId === seenViewId) {
+    updateHomeView()
+    return
+  }
   seenModel = state.model
   seenViewId = state.viewId
   const next = readView(state.viewId, state.model, entryCache)
@@ -108,10 +130,13 @@ session.state.subscribe((state) => {
     now.set(Date.now())
   }
   view.set(next)
+  updateHomeView()
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
 })
+
+route.subscribe(updateHomeView)
 
 export const version = new VersionWatcher({
   current: __PANEL_VERSION__,
