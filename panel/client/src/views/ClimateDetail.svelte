@@ -100,7 +100,7 @@
       <div class="zones">
         {#each comfort.zones as zone (zone.entry.key)}
           <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone}>
-            <div class="head">
+            <div class="climate-head">
               <h2>{zone.entry.label}</h2>
               <button type="button" class="chip" data-testid="open-{zone.entry.key}" aria-label="Details for {zone.entry.label}" onclick={() => open(zone.entry.key)}>Details</button>
             </div>
@@ -117,7 +117,7 @@
             {@const reading = sensorReading(entry, now)}
             <button type="button" class="card tile" data-testid="open-{entry.key}" data-tone={reading.tone} onclick={() => open(entry.key)}>
               <span class="muted">{entry.label}</span>
-              <span class="reading">{reading.value}</span>
+              <span class="tile-value">{reading.value}</span>
             </button>
           {/each}
         </div>
@@ -149,16 +149,16 @@
     gap: var(--gap);
   }
 
-  .head {
+  .climate-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--gap);
   }
 
-  .head > h2 { min-width: 0; }
+  .climate-head > h2 { min-width: 0; }
 
-  .head > button {
+  .climate-head > button {
     flex: none;
     background: var(--high);
   }
@@ -181,14 +181,14 @@
     touch-action: pan-y;
   }
 
-  .reading {
+  .tile-value {
     font: var(--value);
     letter-spacing: -1px;
   }
 
-  [data-tone='on'] > .reading { color: var(--primary); }
+  [data-tone='on'] > .tile-value { color: var(--primary); }
 
-  [data-tone='na'] > .reading {
+  [data-tone='na'] > .tile-value {
     color: var(--muted);
     font-style: italic;
   }

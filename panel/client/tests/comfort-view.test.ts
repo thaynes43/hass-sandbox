@@ -331,7 +331,7 @@ test('comfort readings stay independent of optional device controls, timers and 
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
   assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions entry={zone.entry} />{/if}"))
   // Once in the list and once on its own. The two are never mounted together.
-  assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*(?:<div class="head">\s*)?<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 2)
+  assert.equal(source.match(/<article class="card fact" data-testid="detail-\{zone\.entry\.key\}"[^>]*>\s*(?:<div class="climate-head">\s*)?<h2>\{zone\.entry\.label\}<\/h2>/g)?.length, 2)
   assertFactCard(source, /<FactCard entry=\{sensor\} \{now\} reading=\{sensorReading\(sensor, now\)\} \/>/)
   assert.match(source, /import Facts from '\.\/Facts\.svelte'/)
   assert.ok(source.includes("<Facts rows={zone.gap ? [['Compared with target', zone.gap], ...zone.rows] : zone.rows} />"))
