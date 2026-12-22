@@ -26,13 +26,13 @@ export function pickOf({ category, title, year }: MovieRow): MoviePick {
 
 /**
  * The chosen title in the current rows. A category lists a title once per year, so
- * the three fields name one row without an ID. A year that is filled in or corrected
- * later keeps the choice when only one row has that title.
+ * the three fields name one row without an ID. Only a missing year can be filled
+ * in later. A different known year could be a remake.
  */
 export function chosenTitle(entries: readonly MovieEntry[], pick: MoviePick): ChosenTitle {
   const shelf = movieShelves(entries).find(({ id }) => id === pick.category)
   const same = shelf?.rows?.filter((row) => row.title === pick.title) ?? []
-  const row = same.find((each) => each.year === pick.year) ?? (same.length === 1 ? same[0] : null)
+  const row = same.find((each) => each.year === pick.year) ?? (!pick.year && same.length === 1 ? same[0] : null)
   return { shelf: shelf?.label ?? '', row, reported: !!shelf?.rows }
 }
 

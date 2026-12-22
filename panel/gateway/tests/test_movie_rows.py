@@ -400,6 +400,7 @@ def test_a_row_without_facts_keeps_its_exact_shape() -> None:
         dict.fromkeys(FACTS, "https://example.test/x"),
         dict.fromkeys(FACTS, "x" * 1025),
         {"tmdb_score": float("nan"), "imdb_rating": float("inf")},
+        {"tmdb_score": 10**400, "imdb_rating": -(10**400)},
         {"tmdb_score": 10.1, "imdb_rating": "8.1", "rt_critics": 101, "rt_audience": 55.5},
         {"tmdb_score": True, "imdb_rating": 0.01, "rt_critics": True, "revenue": 10**11},
         {"release_date": "2031-02-30"},

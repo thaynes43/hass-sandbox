@@ -17,7 +17,6 @@ a movie service for more.
 
 from __future__ import annotations
 
-import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -83,7 +82,8 @@ def _score(value: object) -> str:
     """A rating out of ten, to one place. The publisher writes zero for no rating."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return ""
-    if not math.isfinite(value) or not 0 < value <= 10:
+    # The range check also excludes NaN and infinities without coercing a huge integer to float.
+    if not 0 < value <= 10:
         return ""
     text = f"{value:.1f}"
     return "" if text == "0.0" else text

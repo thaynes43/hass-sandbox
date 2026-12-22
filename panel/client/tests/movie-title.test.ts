@@ -38,6 +38,16 @@ test('a choice names one row in its own category, across remakes and shared titl
   assert.equal(isPicked(rows[0], null), false)
 })
 
+test('a remake left alone on its shelf never replaces a removed selection', () => {
+  const original = row('Harbor', { year: '1990' })
+  const remake = row('Harbor')
+  const pick = pickOf(original)
+  assert.deepEqual(chosenTitle([sensor([original, remake])], pick).row, original)
+  const chosen = chosenTitle([sensor([remake])], pick)
+  assert.deepEqual(chosen, { shelf: 'In theaters', row: null, reported: true })
+  assert.equal(isPicked(remake, chosen), false)
+})
+
 test('a refresh that reorders or updates the list keeps the choice and reads its new facts', () => {
   const pick = pickOf(row('Harbor'))
   const next = [row('Tide'), row('Harbor', { runtime: '121', details: { director: 'C. Sample' } })]
