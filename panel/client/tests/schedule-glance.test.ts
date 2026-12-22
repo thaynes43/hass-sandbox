@@ -29,7 +29,7 @@ function glance(rows: unknown, changes: Record<string, unknown> = {}, now = NOW)
 test('today and the next rotation are read in the publisher order with their day, icons and note', () => {
   const read = glance([{ ...TODAY, debug: 'internal' }, NEXT])
   assert.deepEqual(read, {
-    rows: [{ ...TODAY, when: 'Today' }, { ...NEXT, when: 'Wed' }],
+    rows: [{ ...TODAY, when: 'Today', dateLabel: 'Dec 15' }, { ...NEXT, when: 'Wed', dateLabel: 'Dec 16' }],
     partial: false,
   })
   // One row is enough: today alone, or the next rotation alone on a day without school.
@@ -59,7 +59,7 @@ test('partial shows from the summary or from a row of the week, and not otherwis
 
 test('a day without classes or with only a note is kept beside a day that has classes', () => {
   const none = { date: '2026-12-15', day: null, note: 'No school', icons: [] }
-  assert.deepEqual(glance([none, NEXT])?.rows[0], { ...none, when: 'Today' })
+  assert.deepEqual(glance([none, NEXT])?.rows[0], { ...none, when: 'Today', dateLabel: 'Dec 15' })
   assert.deepEqual(glance([{ ...TODAY, icons: [] }, NEXT])?.rows[0].icons, [])
   // No day with icons anywhere: the text says more than two bare rows would.
   assert.equal(glance([none]), null)
@@ -69,7 +69,7 @@ test('a day without classes or with only a note is kept beside a day that has cl
   assert.equal(glance([TODAY, { date: '2026-12-16', day: null, note: '  ', icons: [] }]), null)
 })
 
-test('a note is shown as sent up to 80 units, and an unknown icon token is kept for the neutral shape', () => {
+test('a note is retained up to 80 units, and an unknown icon token is kept for the neutral shape', () => {
   const note = `${'n'.repeat(78)}😀`
   assert.equal(glance([{ ...TODAY, note }])?.rows[0].note, note)
   assert.equal(glance([{ ...TODAY, note: `${note}!` }]), null)
@@ -152,35 +152,35 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const card = read('../src/views/GroupCard.svelte')
 const rowsView = read('../src/views/ScheduleGlance.svelte')
 const icon = read('../src/shell/Icon.svelte')
-const app = read('../src/styles/app.css')
 
-test('the card draws the rows in the agreed hooks, inside its one button and its two fixed lines', () => {
+test('the card gives two rotation rows the full card and keeps notes in detail', () => {
   for (const [name, source] of [['GroupCard.svelte', card], ['ScheduleGlance.svelte', rowsView], ['Icon.svelte', icon]] as const) {
     assert.deepEqual(compile(source, { filename: name, generate: 'client' }).warnings.map((warning) => warning.code), [], name)
   }
   assert.ok(card.includes("group === 'schedule' ? scheduleGlance(entries, $now) : null"))
-  assert.match(card, /\{:else if schedule\}\s*<ScheduleGlance rows=\{schedule\.rows\} \/>/)
-  assert.match(card, /\{:else if schedule\?\.partial\}\s*<span class="school-flag" data-testid="schedule-partial">Partial<\/span>/)
-  // Two rows of the card's 30 px line, as the fixed place allows.
+  assert.match(card, /\{:else if schedule\}\s*<ScheduleGlance rows=\{schedule\.rows\} partial=\{schedule\.partial\} \/>/)
+  assert.ok(card.includes('class:schedule-ready={!!schedule}'))
+  assert.ok(card.includes('.schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }'))
+  // The summary fallback keeps its existing line budget.
   assert.match(card, /FIXED_LINES: Record<string, number> = \{[^}]*schedule: 2[^}]*\}/)
   assert.equal(card.match(/<button\b/g)?.length, 1)
 
-  const markup = rowsView.replace(/<script[\s\S]*?<\/script>/, '')
-  assert.match(markup, /^\s*<span data-testid="schedule-glance">\s*\{#each rows as row \(row\.date\)\}\s*<span class="reading schedule-row" data-testid="schedule-row" data-date=\{row\.date\}>/)
+  const markup = rowsView.replace(/<(script|style)[\s\S]*?<\/\1>/g, '')
+  assert.match(markup, /^\s*<span class="rotation" data-testid="schedule-glance">\s*\{#each rows as row, at \(row\.date\)\}\s*<span class="rotation-row" data-testid="schedule-row" data-date=\{row\.date\}>/)
   assert.ok(markup.includes('<Icon name={icon} set="subject" />'))
-  for (const part of ['{row.when}', "{row.day ? `Day ${row.day}` : ''}", '{row.note}']) assert.ok(markup.includes(part), part)
+  for (const part of ['{row.when}', '{row.dateLabel}', "{row.day ?? '–'}", 'No classes listed', 'No school', 'schedule-partial']) assert.ok(markup.includes(part), part)
+  assert.doesNotMatch(markup, /row\.note|note-chip/)
+  assert.match(markup, /\{#if partial && at === 0\}/)
   // Text and local outlines only: nothing to press, load or inject.
   assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))].sort(), ['Icon', 'span'])
   for (const source of [rowsView, icon]) {
     assert.doesNotMatch(source, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:/)
   }
   assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><\/svg>/)
-  // The row keeps the card's line height: the stylesheet gives the new parts a width and never a height of their own.
-  const rules = [...app.matchAll(/^(\.sched-[^{]*)\{([^}]*)\}/gm)]
-  assert.deepEqual(rules.map((rule) => rule[1].trim()), ['.sched-when', '.sched-day', '.sched-icons', '.sched-icons svg'])
-  for (const rule of rules.slice(0, 3)) assert.doesNotMatch(rule[2], /height|margin|padding|position|font/, rule[1])
-  assert.match(rules[2][2], /overflow: hidden/)
-  assert.match(rules[3][2], /^\s*flex: 0 1 22px;\s*min-width: 0;\s*width: 22px;\s*height: 22px;\s*$/)
+  // Notes do not enter the icon grid or change its equal column allocation.
+  assert.match(rowsView, /grid-auto-rows: minmax\(0, 1fr\)/)
+  assert.match(rowsView, /grid-auto-columns: minmax\(0, 1fr\)/)
+  assert.match(rowsView, /width: min\(30px, 100%\)/)
 })
 
 test('every icon the publisher can name has a local outline, and any other token gets the neutral one', () => {

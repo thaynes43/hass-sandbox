@@ -968,7 +968,7 @@ main.theming > :not(.theme) {
   gap: 4px;
   padding: 4px 3px;
   border-radius: var(--control);
-  font: 450 clamp(13px, min(1.03vw, 1.5vh), 16px)/1.23 var(--font);
+  font: 400 clamp(11px, .71vw, 14px)/1.2 var(--font);
   text-wrap: balance;
   text-align: center;
 }
@@ -1051,96 +1051,6 @@ main.theming > :not(.theme) {
 .hero .cal-cue,
 .hero .cal-later {
   color: inherit;
-}
-
-/* Lunch on Home: the whole menu for the published date, scrolled inside the fixed card (OP1259). */
-.lunch-scroll {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: thin;
-  scrollbar-color: var(--primary) transparent;
-  background: inherit;
-  overflow-wrap: anywhere;
-}
-
-.lunch-scroll[data-overflow] {
-  scroll-snap-type: y proximity;
-}
-
-/* The date and the stale mark stay in view while the menu moves under them. */
-.lunch-day {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-  min-height: 30px;
-  background: inherit;
-  font: var(--label);
-  font-size: 0.92em;
-}
-
-.lunch-stale {
-  flex: none;
-  padding: 2px 12px;
-  border-radius: var(--pill);
-  background: var(--error);
-  color: var(--on-error);
-}
-
-.lunch-school {
-  flex: none;
-  margin-top: 6px;
-  color: var(--muted);
-  font: var(--label);
-  font-size: 0.92em;
-}
-
-.lunch-menu {
-  flex: none;
-  line-height: 1.36;
-  white-space: pre-line;
-}
-
-/* Schedule on Home: today and the next rotation, one fixed row each. Let dense rows shrink their icons together. Reserve space for the start of a note, with the full text in detail. */
-.sched-when {
-  flex: none;
-  min-width: 6ch;
-}
-
-.sched-day {
-  min-width: 5ch;
-}
-
-.schedule-row {
-  gap: 6px;
-}
-
-.sched-icons {
-  display: flex;
-  gap: 2px;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.sched-icons svg {
-  flex: 0 1 22px;
-  min-width: 0;
-  width: 22px;
-  height: 22px;
-}
-
-.schedule-row .muted:not(:empty) {
-  min-width: 108px;
-  font-size: 17px;
-  color: var(--primary);
 }
 
 /* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
@@ -1578,8 +1488,6 @@ main.theming > :not(.theme) {
 .group .reading .muted { font-size: 0.87em; }
 .group[data-slot='home.board'] .head { margin-bottom: 4px; }
 .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: 1.8em; }
-.group .reading.schedule-row { gap: 5px; }
-.group .reading.schedule-row .muted:not(:empty) { font-size: 0.8em; min-width: 6.5em; }
 
 @media (max-height: 960px), (max-width: 1500px) {
   header .chip { font-size: 16px; padding-inline: 10px; }
@@ -1593,8 +1501,6 @@ main.theming > :not(.theme) {
   .free .place:first-child .group[data-slot='home.climate'] .reading:not(.more),
   .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: var(--row); min-height: 0; }
   .group .event { gap: 2px; }
-  .group .school-flag { font-size: 13px; line-height: 16px; }
-  .group .reading.schedule-row { height: 23px; }
 }
 
 /* A small color cue distinguishes each family without recoloring its readings. */

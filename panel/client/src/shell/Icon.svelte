@@ -23,6 +23,7 @@
 
   /* Home groups */
   path[data-icon="weather"] { d: path("M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"); }
+  path[data-icon="speaker"] { d: path("M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2ZM12 6h.01M16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0"); }
   path[data-icon="music"] { d: path("M9 17V6l12-3v12M9 10l12-3M3 17a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0M15 15a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0"); }
   path[data-icon="notifications"] { d: path("M3 18c5-4 0-13 9-14 9 1 4 10 9 14ZM10 21h4M12 2v2"); }
   path[data-icon="garage"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 14h12M6 18h12"); }

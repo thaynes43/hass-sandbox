@@ -195,7 +195,9 @@ def _visible(entry: Mapping[str, object]) -> bool:
     )
 
 
-def _menu(school: Mapping[str, object], target: date) -> str:
+def _menu(
+    school: Mapping[str, object], target: date, *, menu_lines: list[str] | None = None
+) -> str:
     notice = ""
     items: Sequence[object] | None = None
     for raw_day in _array(school.get("days"), 128):
@@ -227,6 +229,12 @@ def _menu(school: Mapping[str, object], target: date) -> str:
             raise _InvalidField
     if not options:
         return notice
+    if menu_lines is not None and len(options) > 1:
+        if notice:
+            menu_lines.append(notice)
+        menu_lines.extend(f"{index}. {name}" for index, name in enumerate(options, 1))
+        if included:
+            menu_lines.append(f"Includes: {' & '.join(included)}")
     menu = ", ".join(options)
     if included:
         menu += f" with {', '.join(included)}"

@@ -273,7 +273,7 @@ test('the card pages from a swipe and the arrow keys on its one button, on the s
   // The handlers sit on the card's button, so the arrow keys reach it only while it has the focus.
   assert.ok(button.includes('onkeydown={(event) => turn(keyStep(event), event)}'))
   assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
-  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), ['onclick=', 'onkeydown=', 'onscroll=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart='])
+  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), ['onclick=', 'onkeydown=', 'onscroll=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart='])
   // One place turns the page: only a card with something to turn, never while arranging, and with the clock
   // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
   assert.ok(script.includes('const mark = $derived(movies?.label ?? noticeMark(notice))'))
