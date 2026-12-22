@@ -19,6 +19,7 @@ const CAMERA_DRIVER = 'src/views/camera-video.ts'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
+const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
   ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
   ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
@@ -27,9 +28,10 @@ const lazyDetails = new Map([
   ['AccessDetail', { file: ACCESS, condition: "homeGroup==='garage'||homeGroup==='locks'" }],
   ['CameraDetail', { file: CAMERA, condition: "homeGroup==='cameras'" }],
   ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
+  ['PhotoSettings', { file: 'src/views/PhotoSettings.svelte', condition: "homeGroup==='photos'&&import.meta.env.VITE_PANEL_CONTROLS==='1'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
-const homeTemplates = [HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
+const homeTemplates = [...photoEditors, HOME, ACCESS, PHOTO, CAMERA, CAMERA_VIDEO, SCHOOL, MOVIE, GROUP, SLOT, ICON, DETAIL, 'src/views/StatePane.svelte']
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
@@ -38,6 +40,7 @@ const VERSION = 'src/core/version.ts'
 const TELEMETRY = 'src/core/telemetry.ts'
 
 const plainElements = new Set('a article button dd div dl dt h1 h2 header main nav p path section span svg'.split(' '))
+const editorElements = new Set([...plainElements, 'input', 'select', 'datalist', 'option', 'label', 'small', 'strong', 'fieldset', 'legend'])
 const entryElements = new Set('!doctype html head meta title body script'.split(' '))
 const uncheckedMarkup = new Set(['HtmlTag', 'SvelteElement', 'SvelteComponent', 'SpreadAttribute', 'AttachTag', 'UseDirective'])
 const motionDirectives = new Set(['AnimateDirective', 'TransitionDirective'])
@@ -275,7 +278,7 @@ function inspectHome(files, components, scripts, report) {
       if (node.type === 'RegularElement') {
         elements += 1
         const name = node.name.toLowerCase()
-        const allowed = file === ENTRY ? entryElements : plainElements
+        const allowed = file === ENTRY ? entryElements : photoEditors.has(file) ? editorElements : plainElements
         const frame = (file === PHOTO || file === CAMERA) &&
           name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
@@ -397,7 +400,7 @@ function inspectStyles(file, root, home, report) {
   let declarations = 0
   // Only the bundled Latin face can load on Home. No remote fonts or CSS images.
   const localFont = (rule) => file === KITCHEN_CSS && rule.name === 'font-face' &&
-    compact(rule.toString()) === "@font-face{font-family:Roboto;src:url('./Roboto.woff2')format('woff2');font-weight:100900;font-display:swap;}"
+    compact(rule.toString()) === "@font-face{font-family:Roboto;src:url('./Roboto.woff2')format('woff2');font-weight:350800;font-display:swap;}"
   root.walkAtRules((rule) => {
     if (localFont(rule)) return
     if (home && /^(?:import|font-face)$/i.test(rule.name)) report('R11', file, `unsupported @${rule.name}`)

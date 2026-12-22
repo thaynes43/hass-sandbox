@@ -137,11 +137,12 @@ export default defineConfig(({ mode }) => {
       rolldownOptions: {
         output: {
           minify: true,
-          // Share the room action code across its four lazy entry points. Keep
+          // Group smaller Home details to share compression and the room actions across their entry points. Keep
           // Home dependencies in the initial graph and the read-only build unchanged.
           codeSplitting: env.VITE_PANEL_CONTROLS === '1' ? {
             groups: [
               { name: 'panel-initial', tags: ['$initial'], priority: 100 },
+              { name: 'home-details', test: /[/]src[/]views[/](?:SchoolDetail|HealthDetail|MovieDetail|WeatherDetail)\.svelte$/ },
               {
                 name: 'room-controls',
                 test: /[/]src[/]views[/](?:ConnectedRoom|ClimateDetail|AccessDetail|NowPlaying)\.svelte$/,

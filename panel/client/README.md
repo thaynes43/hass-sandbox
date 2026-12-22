@@ -172,8 +172,14 @@ shortcuts sit below all four columns.
 | 3 | Board, Calendar, Movies |
 | 4 | Photos, then Health with the AppDaemon checks at bottom right |
 
-Photos follows the published Immich frame. Tap it to see the active filter,
-fetcher status, previous and next fetch times and count when reported.
+Photos follows the published Immich frame. With photo settings enabled, tapping
+the card opens the frame and Immich Fetcher together on a control display.
+The current filter stays at the top of the list with its saved position.
+Tap a filter to edit its source, people, dates, or place. Use Preferences for
+batch size, timing, favorite people, and location aliases. Playback changes
+and explicit fetches apply immediately. Filter and preference edits wait for
+Save changes. The editor loads on demand and stores no settings on the device.
+Other browsers can view the frame without access to the private settings.
 During a brief retry, the previous image can stay visible within the same
 album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
@@ -518,4 +524,23 @@ The bundled Roboto retains the original character map, variable weight,
 kerning, standard ligatures and tabular figures. It was repacked with
 FontTools 4.69.1 from the original font at revision 7502090 using
 `--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
+For the settings release the face retains weights 400 through 800 for all
+characters. The weather value also uses 350 for digits, the minus sign,
+decimal punctuation and degree symbol. To rebuild from the previous subset,
+use the following FontTools step on the file from revision 2104af1.
 Its license is included in the image.
+
+```python
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+
+font = TTFont("original.woff2")
+instantiateVariableFont(font, {"wght": (350, 800)}, inplace=True)
+weather = {font.getBestCmap()[ord(c)] for c in "0123456789.-°,"}
+for glyph, deltas in font["gvar"].variations.items():
+    if glyph not in weather:
+        font["gvar"].variations[glyph] = [d for d in deltas if d.axes["wght"][1] >= 0]
+font["fvar"].instances = []
+font["name"].removeUnusedNames(font)
+font.save("Roboto.woff2")
+```
