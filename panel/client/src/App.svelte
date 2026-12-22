@@ -234,7 +234,7 @@
         onclick={(event) => tapRoom(event, slug)}
       >
         <span><Icon name={slug} /></span>
-        <span class="room-label">{label}</span>
+        <span class="room-label">{slug === 'bed-bath-beyond' ? 'Bed & Bath' : slug === 'driveway-garage' ? 'Drive & Garage' : label}</span>
       </a>
     {/each}
   </nav>

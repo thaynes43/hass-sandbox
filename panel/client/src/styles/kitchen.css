@@ -27,16 +27,18 @@
   grid-row: 1 / -1;
 }
 
-.home .place[data-place='0'] { grid-area: 1 / 1 / span 16 / span 2; }
-.home .place[data-place='1'] { grid-area: 17 / 1 / span 12 / span 2; }
-.home .place[data-place='2'] { grid-area: 29 / 1 / span 20 / span 2; }
+/* The compact speaker leaves more height for the forecast and illustrated notice.
+ * In column two the school menus keep a third of the stack, below the countdown. */
+.home .place[data-place='0'] { grid-area: 1 / 1 / span 18 / span 2; }
+.home .place[data-place='1'] { grid-area: 19 / 1 / span 8 / span 2; }
+.home .place[data-place='2'] { grid-area: 27 / 1 / span 22 / span 2; }
 
-.home .place[data-place='3'] { grid-area: 1 / 3 / span 5 / span 2; }
-.home .place[data-place='4'] { grid-area: 6 / 3 / span 5 / span 1; }
-.home .place[data-place='5'] { grid-area: 6 / 4 / span 5 / span 1; }
-.home .place[data-place='6'] { grid-area: 11 / 3 / span 7 / span 2; }
-.home .place[data-keep='timers'] { grid-area: 18 / 3 / span 13 / span 2; }
-.home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 11 / span 2; }
+.home .place[data-place='3'] { grid-area: 1 / 3 / span 4 / span 2; }
+.home .place[data-place='4'] { grid-area: 5 / 3 / span 4 / span 1; }
+.home .place[data-place='5'] { grid-area: 5 / 4 / span 4 / span 1; }
+.home .place[data-place='6'] { grid-area: 9 / 3 / span 6 / span 2; }
+.home .place[data-keep='timers'] { grid-area: 15 / 3 / span 11 / span 2; }
+.home .place[data-keep='lunch'] { grid-area: 26 / 3 / span 16 / span 2; }
 .home .place[data-keep='schedule'] { grid-area: 42 / 3 / span 7 / span 2; }
 
 .home .place[data-place='7'] { grid-area: 1 / 5 / span 13 / span 2; }
@@ -106,16 +108,8 @@
 .frame header .chip { min-height: clamp(48px, 5vh, 58px); }
 .frame .clock { font-size: clamp(38px, 4.9vh, 56px); font-weight: 500; }
 .frame .date { font-size: clamp(16px, 1.82vh, 20px); }
-/* Give long names their actual space. Icon and label form one centered unit. */
-.rail {
-  background: transparent;
-  gap: clamp(5px, .55vw, 10px);
-}
-@media (min-width: 1100px) {
-  .rail {
-    grid-template-columns: .74fr .94fr .9fr 1.44fr .87fr 1.32fr 1.08fr 1.1fr .8fr .79fr 1.24fr 1.51fr;
-  }
-}
+/* All twelve rooms use the same icon and caption tracks. */
+.rail { gap: clamp(5px, .55vw, 10px); }
 .rail a {
   --tint: #77c7a7;
   background: linear-gradient(165deg, color-mix(in srgb, var(--tint) 18%, var(--surface)), color-mix(in srgb, var(--tint) 8%, var(--surface)));
@@ -136,8 +130,8 @@
 .rail a:nth-child(11) { --tint: #81b3eb; }
 .rail a:nth-child(12) { --tint: #8bccc1; }
 .rail a:not([aria-current]) span:first-child { color: color-mix(in srgb, var(--tint) 60%, var(--ink)); }
-.rail span:first-child { height: clamp(26px, 2.85vh, 32px); }
-.rail svg { width: clamp(22px, 2.4vh, 26px); height: auto; }
+.rail span:first-child { height: clamp(32px, 3.7vh, 42px); }
+.rail svg { width: clamp(30px, 3.4vh, 38px); height: auto; }
 @media (hover: hover) and (pointer: fine) {
   .rail a:not([aria-current]):hover { border-color: var(--tint); }
 }
@@ -221,18 +215,6 @@
 .home .group .timer .who { flex-direction: row; gap: 6px; align-items: baseline; }
 .home .group .timer .time { line-height: 1.1; }
 .home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
-/* Lunch shows four whole lines. The window is a size container and every line
- * inside it is a quarter of its height: the date, a school, then menu text. The
- * top and the end of the menu both rest on a line, so nothing is cut or faded. */
-@supports (line-height: 25cqh) and (container-type: size) {
-  .home .group .lunch-scroll { container-type: size; gap: 0; --snap-step: menu; }
-  .home .group .lunch-day,
-  .home .group .lunch-school,
-  .home .group .lunch-menu { line-height: 25cqh; }
-  .home .group .lunch-day { min-height: 25cqh; gap: 8px; }
-}
-.home .group .lunch-school { margin-top: 0; font-weight: 500; color: var(--primary); }
-.home .group .lunch-stale { padding: 0 7px; line-height: 1.15; }
 .home .group > .vb { width: 100%; }
 .home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
 .home .group[data-slot='home.board']:has(.vb) { background: #171717; }
@@ -294,8 +276,6 @@
   font-size: 1.4em;
   color: var(--primary);
 }
-.home .place[data-keep='schedule'] .group { justify-content: center; }
-.home .place[data-keep='schedule'] .group .reading { min-height: 1.25em; gap: 0.3em; }
 
 /* The shade catches taps to the screen edges, including the frame padding.
  * Keep the header and room switcher usable above it. A nested sheet leaves
@@ -398,7 +378,6 @@ main > .close {
   .home .group[data-slot='home.timers']:not([data-arr]) .head { display: none; }
   .home .group .cal-scroll { gap: 3px; }
   .home .group .reading.cal-row { padding-block: 0.19em; gap: 1px; }
-  .home .group .schedule-row .val { max-width: none; }
 }
 
 /* The single running timer stays readable from across the kitchen. */
@@ -410,7 +389,6 @@ main > .close {
 .home .group .reading.cal-row .val,
 .home .group .reading.cal-foot,
 .home .group .reading.more,
-.home .group .reading.schedule-row .muted:not(:empty),
 .home .group .timer .hint,
 .home .group .sub, .home .group .reading .muted {
   font-size: max(12px, 0.88em);
@@ -556,8 +534,13 @@ main > .close {
   /* Leave two lines for each full garage label plus one for its state. */
   .home .place[data-fit='compact'] .group:has(.doors) { padding: 3px; }
   .home .place[data-fit='compact'] .doors { gap: 2px; letter-spacing: -0.01em; }
-  .home .place[data-place='6'] { grid-area: 11 / 3 / span 8 / span 2; }
-  .home .place[data-keep='timers'] { grid-area: 19 / 3 / span 12 / span 2; }
-  .home .place[data-keep='lunch'] { grid-area: 31 / 3 / span 10 / span 2; }
-  .home .place[data-keep='schedule'] { grid-area: 41 / 3 / span 8 / span 2; }
+}
+
+/* Shorter displays still need space for each status row and tap target. */
+@media (max-height: 980px) {
+  .home .place[data-place='3'] { grid-row: 1 / span 5; }
+  .home .place:is([data-place='4'], [data-place='5']) { grid-row: 6 / span 5; }
+  .home .place[data-place='6'] { grid-row: 11 / span 7; }
+  .home .place[data-keep='timers'] { grid-row: 18 / span 10; }
+  .home .place[data-keep='lunch'] { grid-row: 28 / span 14; }
 }

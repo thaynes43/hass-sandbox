@@ -13,8 +13,10 @@
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
+  import LunchGlance from './LunchGlance.svelte'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
+  import MusicGlance from './MusicGlance.svelte'
   import Icon from '../shell/Icon.svelte'
   import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
@@ -54,10 +56,12 @@
   const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
     ? planGlance(entries, place, $now) : null)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
-  // Lunch: the whole menu for the date of the published summary, scrolled inside the card.
+  // Lunch: both schools keep their own space on the published date.
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
   // Schedule: today and the next rotation as two fixed rows. Without them the summary text shows as before.
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
+  const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
+    ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
   // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
@@ -105,7 +109,7 @@
 
   $effect(() => {
     // Measured again whenever the rows, the place or the mode change.
-    void [agenda, lunch, place, mode]
+    void [agenda, place, mode]
     measure()
     if (!scroller) return
     const observer = new globalThis.ResizeObserver(measure)
@@ -164,6 +168,8 @@
 
   /** Opens the detail of the group the card shows: the countdown's while it stands in, its own otherwise. */
   function open(target: unknown, group: string): void {
+    // An overflowing lunch menu keeps its touch and keyboard scroll area.
+    if (group === 'lunch' && target instanceof globalThis.Element && target.closest('[data-meal-overflow]')) return
     // A touch on rows that scroll is for scrolling. The heading and the footer still open the detail.
     if (overflow && scroller?.contains(target)) return
     else if (entries.length > 0) detail.set({ title: label, group })
@@ -174,11 +180,12 @@
   type="button"
   class="card group"
   class:hero={place === 0 && group === 'weather'}
+  class:schedule-ready={!!schedule}
   data-slot={slotId}
   data-testid="group-{group}"
   data-arr={mode}
   data-count={entries.length}
-  aria-label={board ? label : undefined}
+  aria-label={board || schedule ? label : undefined}
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
@@ -187,6 +194,7 @@
   ontouchcancel={() => (from = undefined)}
   ontouchend={release}
 >
+  {#if !music || $arrange.on}
   <span class="head">
     <span class="badge tint"><Icon name={face} /></span>
     <span class="title grow ell">{label}</span>
@@ -201,12 +209,13 @@
       <span class="muted">{weather.hidden} more</span>
     {:else if group === 'climate' && plan.hidden && plan.rows.length === room}
       <span class="muted">{plan.hidden} more</span>
-    {:else if schedule?.partial}
-      <span class="school-flag" data-testid="schedule-partial">Partial</span>
     {/if}
   </span>
+  {/if}
   {#if timers}
     <TimerGlance card={timers} now={$now} />
+  {:else if music}
+    <MusicGlance entry={music} others={Math.max(0, entries.length - 1)} />
   {:else if checks}
     <span class="checkers" data-testid="health-glance">
       {#each checkKinds as kind (kind)}
@@ -278,23 +287,9 @@
       </span>
     {/if}
   {:else if lunch}
-    <!-- A new date or selection starts again from the top. A refresh of the same menu keeps the place. -->
-    {#key lunch.mark}
-      <span class="lunch-scroll" bind:this={scroller} data-testid="lunch-scroll" data-date={lunch.date} onscroll={measure} data-end={atEnd || undefined} data-overflow={overflow || undefined}>
-        <span class="lunch-day">
-          <span class="grow" data-testid="lunch-date">{lunch.heading}</span>
-          {#if lunch.stale}
-            <span class="lunch-stale" data-testid="lunch-stale">Stale</span>
-          {/if}
-        </span>
-        {#each lunch.rows as row, at (at)}
-          <span class="lunch-school">{row.title}</span>
-          <span class="lunch-menu">{row.text}</span>
-        {/each}
-      </span>
-    {/key}
+    <LunchGlance card={lunch} />
   {:else if schedule}
-    <ScheduleGlance rows={schedule.rows} />
+    <ScheduleGlance rows={schedule.rows} partial={schedule.partial} />
   {:else if notice?.shown && fit}
     {#if notice.shown.art && room > 2}
       <Photo art revision={notice.shown.art} />
@@ -356,3 +351,7 @@
   {/if}
   {/if}
 </button>
+
+<style>
+  .schedule-ready:not([data-arr]) > .head { display: none; }
+</style>

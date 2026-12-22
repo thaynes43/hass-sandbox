@@ -197,6 +197,7 @@ export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null
 export interface ScheduleRow extends GlanceDay {
   /** "Today", the weekday of a date in the next six days, or the month and day of a later one. */
   when: string
+  dateLabel: string
 }
 
 export interface ScheduleGlance {
@@ -220,6 +221,7 @@ export function scheduleGlance(entries: readonly SchoolEntry[], now: number): Sc
     rows: days.map((day) => ({
       ...day,
       when: day.date === today ? RELATION_TAG.today : (day.date < week ? shortWeekday : monthDay).format(civilTime(day.date) ?? 0),
+      dateLabel: monthDay.format(civilTime(day.date) ?? 0),
     })),
     partial: !!entries[0].state?.startsWith('Partial · ') || !!entries[0].schoolDays?.some((row) => row.status === 'partial'),
   }

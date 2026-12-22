@@ -294,13 +294,13 @@ export function startRuntime(): void {
 
   window.addEventListener('pointerdown', () => version.noteActivity(), { capture: true, passive: true })
 
-  // Let the browser finish the gesture, then settle the four-line lunch menu
+  // Let the browser finish the gesture, then settle each lunch menu
   // or the room grid on a whole line. Other scrollports keep native behavior.
   document.addEventListener('scrollend', ({ target }) => {
     if (!(target instanceof Element) || target.scrollTop + target.clientHeight >= target.scrollHeight - 1) return
     const style = getComputedStyle(target)
     const step = style.getPropertyValue('--snap-step')
-    const line = step === 'menu' ? parseFloat(style.height) / 4 : parseFloat(step)
+    const line = step === 'menu' ? parseFloat(style.lineHeight) : parseFloat(step)
     if (line) target.scrollTop = Math.round(target.scrollTop / line) * line
   }, true)
 

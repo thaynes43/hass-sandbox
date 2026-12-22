@@ -113,7 +113,3 @@
   background: #171717;
   border: 1px solid var(--line);
 }
-
-/* Keep scrolling type out of the sticky date. */
-[data-palette='glass'] .lunch-scroll { background: none; }
-[data-palette='glass'] .lunch-day { background: var(--high); }

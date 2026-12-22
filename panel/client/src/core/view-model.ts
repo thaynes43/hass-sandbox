@@ -9,6 +9,7 @@ import { isModel, type Model } from './protocol.ts'
 export type AttributeValue = string | number | boolean
 
 export interface SchoolDay {
+  menuLines?: string
   date: string
   title: string
   text: string
@@ -158,7 +159,10 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || calendarInstant(date) === null) return
     if (!isText(title, 80) || !title.trim() || !isText(text)) return
     if (status !== 'normal' && !(group === 'schedule' && status === 'partial') && !(group === 'lunch' && status === 'stale')) return
-    rows.push({ date, title, text, status })
+    const lines = row.menuLines
+    const menuLines = group === 'lunch' && isText(lines) && lines.trim() && !NOT_PLAIN.test(lines.replaceAll('\n', ''))
+      ? lines : undefined
+    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}) })
   }
   return rows
 }

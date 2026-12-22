@@ -96,57 +96,48 @@ test('the wire rows reach the glance through the view, and a refused week falls 
 })
 
 const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
-const markup = card.slice(card.indexOf('</script>'))
+const component = readFileSync(new URL('../src/views/LunchGlance.svelte', import.meta.url), 'utf8')
+const markup = component.slice(component.indexOf('</script>'), component.indexOf('<style>'))
 
-test('the Lunch card scrolls its own rows under a heading that still opens the detail', () => {
-  const scroll = /<span class="lunch-scroll"[^>]*>/.exec(markup)
-  assert.ok(scroll)
-  for (const part of ['bind:this={scroller}', 'data-testid="lunch-scroll"', 'data-overflow={overflow || undefined}']) {
-    assert.ok(scroll[0].includes(part), part)
-  }
-  // The bottom fade must clear when the last line is in view.
-  assert.ok(scroll[0].includes('onscroll={measure}'))
-  assert.ok(scroll[0].includes('data-end={atEnd || undefined}'))
-  // The heading is before the rows and outside them, so a tap on it is never taken for a scroll.
-  assert.ok(markup.indexOf('<span class="head">') < scroll.index)
-  assert.ok(markup.indexOf('</span>', markup.indexOf('<span class="head">')) < scroll.index)
-  // Only this group, only with rows for the published date, and re-made when the date or selection changes.
+test('both school sections stay on Home and preserve the published date and complete text', () => {
   assert.match(card, /const lunch = \$derived\(group === 'lunch' \? lunchGlance\(entries\) : null\)/)
-  assert.match(markup, /\{:else if lunch\}\s*(?:<!--[^>]*-->\s*)?\{#key lunch\.mark\}/)
-  assert.match(card, /void \[agenda, lunch, place, mode\]/)
-  // A touch on rows that scroll is for scrolling. Rows that fit, the heading and the keyboard still open the detail.
+  assert.match(card, /\{:else if lunch\}\s*<LunchGlance card=\{lunch\} \/>/)
+  assert.match(markup, /\{#key card\.mark\}/)
+  assert.match(markup, /\{#each card\.rows as row, at \(at\)\}/)
+  assert.match(markup, /data-testid="lunch-school-section"/)
+  assert.match(markup, /data-testid="lunch-menu-scroll"/)
   assert.match(card, /else open\(event\.target, face\)/)
-  assert.match(card, /if \(overflow && scroller\?\.contains\(target\)\) return\n\s*else if \(entries\.length > 0\) detail\.set\(\{ title: label, group \}\)/)
-  // Text only, from the entries the card already holds.
-  for (const text of ['{lunch.heading}', '{row.title}', '{row.text}', 'data-testid="lunch-stale"']) assert.ok(markup.includes(text), text)
-  assert.doesNotMatch(card, /@html|innerHTML|fetch\(|XMLHttpRequest|WebSocket|localStorage/)
+  assert.match(card, /target\.closest\('\[data-meal-overflow\]'\)/)
+  for (const text of ['{card.heading}', '{row.title}', '{row.menuLines ?? row.text}', 'data-testid="lunch-stale"']) assert.ok(markup.includes(text), text)
+  assert.doesNotMatch(component, /@html|innerHTML|fetch\(|XMLHttpRequest|WebSocket|localStorage|slice\(|substring\(/)
 })
 
-test('the lunch rows scroll by touch inside the fixed card, in role colours every palette defines', () => {
-  const sheet = postcss.parse(readFileSync(new URL('../src/styles/app.css', import.meta.url), 'utf8'))
+test('each long menu scrolls independently in whole lines, using theme roles and no clipping of text', () => {
+  const sheet = postcss.parse(component.slice(component.indexOf('<style>') + 7, component.indexOf('</style>')))
   const rules = new Map<string, Record<string, string>>()
   sheet.walkRules((rule) => {
-    if (!/\.lunch-/.test(rule.selector)) return
-    // Lunch rules stand alone: no other card's selector shares them.
-    assert.ok(rule.selectors.every((selector) => selector.startsWith('.lunch-')), rule.selector)
     const found = rules.get(rule.selector) ?? {}
     rule.walkDecls((declaration) => {
       found[declaration.prop] = declaration.value
       assert.doesNotMatch(declaration.value, /#|rgb|hsl|light-dark|\b(?:white|black|red|green|blue|gray|grey)\b/i, declaration.prop)
       for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) {
-        assert.ok(hasThemeRole(token), token)
+        assert.ok(token === '--meal-line' || hasThemeRole(token), token)
       }
     })
     rules.set(rule.selector, found)
   })
-  const scroll = rules.get('.lunch-scroll')
+  const scroll = rules.get('.meal-scroll')
   assert.deepEqual(
-    [scroll?.['overflow-y'], scroll?.['min-height'], scroll?.['touch-action'], scroll?.['overscroll-behavior'], scroll?.flex],
-    ['auto', '0', 'pan-y', 'contain', '1 1 auto'],
+    [scroll?.['overflow-y'], scroll?.['touch-action'], scroll?.['overscroll-behavior']],
+    ['auto', 'pan-y', 'contain'],
   )
-  // The menu wraps at its natural length: no line clamp and no fixed height.
-  const menu = rules.get('.lunch-menu')
-  assert.deepEqual([menu?.flex, menu?.['white-space'], menu?.height, menu?.['-webkit-line-clamp']], ['none', 'pre-line', undefined, undefined])
-  assert.equal(rules.get('.lunch-day')?.position, 'sticky')
-  assert.deepEqual([rules.get('.lunch-stale')?.background, rules.get('.lunch-stale')?.color], ['var(--error)', 'var(--on-error)'])
+  const menu = rules.get('.meal-board .meal-school .lunch-menu')
+  assert.deepEqual([menu?.['white-space'], menu?.height, menu?.['-webkit-line-clamp']], ['pre-line', undefined, undefined])
+  assert.equal(rules.get('.meal-school')?.['grid-template-rows'], 'auto minmax(0, 1fr)')
+  assert.deepEqual([rules.get('.meal-stale')?.background, rules.get('.meal-stale')?.color], ['var(--error)', 'var(--on-error)'])
+  assert.equal(scroll?.['--snap-step'], 'menu')
+  assert.ok(scroll?.height.includes('round(down, 100cqh, var(--meal-line))'))
+  const runtime = readFileSync(new URL('../src/shell/runtime.ts', import.meta.url), 'utf8')
+  assert.ok(runtime.includes("step === 'menu' ? parseFloat(style.lineHeight)"))
+  assert.match(component, /observer\.disconnect\(\)/)
 })

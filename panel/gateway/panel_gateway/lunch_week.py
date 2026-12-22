@@ -55,8 +55,8 @@ def _reported_date(day: Mapping[str, object]) -> date:
     return date(year, month, number)
 
 
-def _school_menus(raw_days: object, today: date) -> dict[date, str]:
-    menus: dict[date, str] = {}
+def _school_menus(raw_days: object, today: date) -> dict[date, dict[str, str]]:
+    menus: dict[date, dict[str, str]] = {}
     seen: set[date] = set()
     for raw_day in _array(raw_days, 128):
         try:
@@ -79,12 +79,17 @@ def _school_menus(raw_days: object, today: date) -> dict[date, str]:
                 "notice": day.get("notice"),
                 "items": visible_items,
             }
-            text = _menu({"days": [menu_day]}, stamp)
+            menu_lines: list[str] = []
+            text = _menu({"days": [menu_day]}, stamp, menu_lines=menu_lines)
             if text and not _ID_IN_TEXT.search(text):
                 encoded = text.encode("utf-16-le")
                 if len(encoded) > 1024:
                     text = encoded[:1022].decode("utf-16-le", errors="ignore").rstrip() + "…"
-                menus[stamp] = text
+                menu = {"text": text}
+                lines = "\n".join(menu_lines)
+                if _fits(lines, 512):
+                    menu["menuLines"] = lines
+                menus[stamp] = menu
         except ValueError:
             continue
     return menus
@@ -130,8 +135,8 @@ def lunch_week(
         except ValueError:
             continue
         rows.extend(
-            {"date": stamp.isoformat(), "title": name, "text": text, "status": status}
-            for stamp, text in menus.items()
+            {"date": stamp.isoformat(), "title": name, **menu, "status": status}
+            for stamp, menu in menus.items()
         )
 
     # Reserve the cutoff date's rows, then restore the chronological display order.

@@ -730,9 +730,12 @@ async function checkRoomArrange({ page, id, home, slugs }) {
         return { hit: link.getBoundingClientRect().toJSON(), icon: icon?.getBoundingClientRect().toJSON(), labels }
       }))
       assert.equal(links.length, 12)
+      assert.equal(await id('rail').locator('a').last().innerText(), 'Bed & Bath')
       const first = links[0].icon
       assert.ok(first && first.width > 0 && first.height > 0)
       for (const { hit, icon, labels } of links) {
+        assert.ok(Math.abs(hit.width - links[0].hit.width) <= 1, 'room buttons must have equal widths')
+        assert.equal(labels.length, 1, 'each caption fits a single line at ' + viewport.width)
         assert.ok(icon && ['width', 'height'].every(edge => Math.abs(icon[edge] - first[edge]) <= 1),
           'all twelve rail icon boxes must have consistent dimensions at ' + viewport.height)
         assert.ok(Math.abs((icon.left + icon.right) - (hit.left + hit.right)) <= 2,
@@ -1137,8 +1140,9 @@ async function checkNativeStops(port, room) {
 // native scroll ends. An aligned start and a reachable last row are not enough.
 async function checkRestingLines(port, width, label, end = false) {
   const result = await port.evaluate(async (el, end) => {
-    const frame = el.getBoundingClientRect()
-    const lineHeight = parseFloat(getComputedStyle(el.querySelector('.lunch-menu, .unit')).lineHeight)
+    const content = el.querySelector('.lunch-menu, .unit') ?? el
+    const lineHeight = parseFloat(getComputedStyle(content).lineHeight)
+    if (!Number.isFinite(lineHeight) || lineHeight <= 0) return 'no line height'
     const target = end ? el.scrollHeight : lineHeight * 2.4
     if (!end && el.scrollHeight - el.clientHeight < target + lineHeight) return 'too short'
     const stopped = new Promise(resolve => {
@@ -1151,6 +1155,7 @@ async function checkRestingLines(port, width, label, end = false) {
     el.scrollTop = target
     if (!await stopped) return 'no scrollend'
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    const frame = el.getBoundingClientRect()
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     const range = document.createRange()
     let visible = 0
@@ -1822,6 +1827,10 @@ async function checkWeek(display) {
   const status = async (key, value) => {
     await page.locator(`[data-testid="detail-${key}"][data-status="${value}"]`).waitFor()
   }
+  const homeMusic = id('music-glance')
+  await homeMusic.getByText('Paper Sails').waitFor()
+  await homeMusic.getByText('Test Artist').waitFor()
+  assert.equal(await homeMusic.getByTestId('music-volume').innerText(), 'Vol. 25%')
   await id('group-music').tap()
   await id('now-playing').waitFor()
   await text('Paper Sails')
@@ -2135,82 +2144,135 @@ async function checkWeek(display) {
   const current = lunchReport.schoolDays.filter(row => row.date === date)
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
+  assert.equal(await menu.getAttribute('data-date'), date)
+  assert.equal(await menu.getByTestId('lunch-date').innerText(), new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
+  }).format(new Date(date + 'T12:00:00Z')))
   assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
-  assert.deepEqual(await menu.locator('.lunch-menu').allTextContents(), current.map(row => row.text))
+  const sections = menu.getByTestId('lunch-school-section')
+  const ports = menu.getByTestId('lunch-menu-scroll')
+  assert.equal(await sections.count(), 2)
+  assert.equal(await ports.count(), 2)
+  for (let school = 0; school < current.length; school++) {
+    // These synthetic fixture names contain no commas. Preserve each complete
+    // choice in source order, allowing separately rendered option numbers.
+    const rendered = await sections.nth(school).locator('.lunch-menu').innerText()
+    let after = 0
+    for (const choice of current[school].text.split(', ')) {
+      const found = rendered.indexOf(choice, after)
+      assert.ok(found >= after, 'complete published choice for ' + current[school].title + ': ' + choice)
+      after = found + choice.length
+    }
+  }
   const items = /\b(?:Soup|Salad|Fruit bowl|Yogurt cup) \d\b/g
   const shown = (await menu.innerText()).match(items) ?? []
   assert.equal(shown.length, 4)
   assert.deepEqual([...shown].sort(), current.flatMap(row => row.text.match(items) ?? []).sort())
-  const lastItem = shown.at(-1)
-  assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
-
-  await checkNativeStops(menu, false)
-  // A long menu should start with whole lines, including when a stale badge
-  // takes room. The first school must show some food before the first swipe.
+  // Both school names and some food remain in view together. The containing
+  // board stays fixed; only the two independent menu regions can scroll.
   for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
-    const preview = await menu.evaluate(el => {
+    const preview = await menu.evaluate(async el => {
+      await document.fonts.ready
+      for (const port of el.querySelectorAll('[data-testid="lunch-menu-scroll"]')) port.scrollTop = 0
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
       const clip = el.getBoundingClientRect()
-      const lines = []
-      for (const row of el.querySelectorAll('.lunch-school, .lunch-menu')) {
-        const range = document.createRange()
-        range.selectNodeContents(row)
-        for (const rect of range.getClientRects()) {
-          if (rect.height && rect.width && rect.bottom > clip.top + 1 && rect.top < clip.bottom - 1) {
-            lines.push({ meal: row.classList.contains('lunch-menu'), bottom: rect.bottom - clip.bottom })
-          }
-        }
-      }
+      const card = el.closest('button').getBoundingClientRect()
+      const inside = (rect, bounds) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+        rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1
       return {
-        mask: getComputedStyle(el).maskImage,
-        food: lines.some(line => line.meal && line.bottom <= 1),
-        clipped: lines.some(line => line.bottom > 1),
+        fixed: el.scrollHeight <= el.clientHeight + 1 && inside(clip, card),
+        schools: Array.from(el.querySelectorAll('[data-testid="lunch-school-section"]'), section => {
+          const school = section.querySelector('.lunch-school')
+          const port = section.querySelector('[data-testid="lunch-menu-scroll"]')
+          const view = port.getBoundingClientRect()
+          const walker = document.createTreeWalker(port, NodeFilter.SHOW_TEXT)
+          const range = document.createRange()
+          let food = 0, partial = 0
+          while (walker.nextNode()) {
+            if (!walker.currentNode.textContent.trim()) continue
+            range.selectNodeContents(walker.currentNode)
+            for (const line of range.getClientRects()) {
+              if (!line.width || line.bottom <= view.top + 1 || line.top >= view.bottom - 1) continue
+              if (!inside(line, view)) partial++
+              else food++
+            }
+          }
+          return {
+            heading: inside(school.getBoundingClientRect(), clip),
+            viewport: view.height > 0 && inside(view, clip),
+            food: food > 0,
+            partial,
+            mask: getComputedStyle(port).maskImage,
+            horizontal: port.scrollWidth - port.clientWidth,
+          }
+        }),
       }
     })
-    assert.deepEqual(preview, { mask: 'none', food: true, clipped: false }, 'lunch preview at ' + width)
-    await checkRestingLines(menu, width, 'lunch')
+    assert.ok(preview.fixed, 'lunch board fits its fixed card at ' + width)
+    assert.equal(preview.schools.length, 2)
+    for (const school of preview.schools) {
+      assert.ok(school.heading && school.viewport && school.food, 'both school meals are simultaneously visible at ' + width)
+      assert.equal(school.partial, 0, 'no partial menu line at ' + width)
+      assert.equal(school.mask, 'none')
+      assert.ok(school.horizontal <= 1, 'menu wraps within its school section at ' + width)
+    }
+    for (let school = 0; school < current.length; school++) {
+      await checkRestingLines(ports.nth(school), width, current[school].title + ' lunch')
+      await checkRestingLines(ports.nth(school), width, current[school].title + ' lunch', true)
+    }
   }
 
-  const bounds = await menu.boundingBox()
-  const overflow = await menu.evaluate(el => el.scrollHeight - el.clientHeight)
-  assert.ok(bounds && overflow > 1, 'the long menu must overflow the fixed lunch slot')
-  assert.equal(await menu.getAttribute('data-end'), null)
-  const point = fraction => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height * fraction })
-  const drag = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
-    type, touchPoints: fraction === undefined ? [] : [point(fraction)],
-  })
-  const maxSwipes = Math.ceil(overflow / (bounds.height * 0.4)) + 1
-  for (let i = 0; i < maxSwipes; i++) {
-    const top = await menu.evaluate(el => el.scrollTop)
-    if (top >= overflow - 1) break
-    await drag('touchStart', 0.84)
-    await drag('touchMove', 0.62)
-    await drag('touchMove', 0.21)
-    // Let the drag settle so the next tap never has to stop a fling.
-    await delay(160)
-    await drag('touchMove', 0.2)
-    await drag('touchEnd')
-    assert.equal(await detail.count(), 0)
-    await page.waitForFunction(previous =>
-      document.querySelector('[data-testid="lunch-scroll"]')?.scrollTop > previous, top)
+  for (let school = 0; school < current.length; school++) {
+    const port = ports.nth(school)
+    const sibling = ports.nth(1 - school)
+    await port.evaluate(el => { el.scrollTop = 0 })
+    await page.waitForFunction(index => document.querySelectorAll('[data-testid="lunch-menu-scroll"]')[index]?.scrollTop === 0, school)
+    const siblingTop = await sibling.evaluate(el => el.scrollTop)
+    const bounds = await port.boundingBox()
+    const overflow = await port.evaluate(el => el.scrollHeight - el.clientHeight)
+    assert.ok(bounds && overflow > 1, 'each long school menu must overflow its own section')
+    const point = fraction => ({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height * fraction })
+    const drag = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: fraction === undefined ? [] : [point(fraction)],
+    })
+    const maxSwipes = Math.ceil(overflow / (bounds.height * 0.4)) + 2
+    for (let i = 0; i < maxSwipes; i++) {
+      const top = await port.evaluate(el => el.scrollTop)
+      if (top >= overflow - 1) break
+      await drag('touchStart', 0.84)
+      await drag('touchMove', 0.62)
+      await drag('touchMove', 0.21)
+      // Stop any fling before the next gesture or heading tap.
+      await delay(160)
+      await drag('touchMove', 0.2)
+      await drag('touchEnd')
+      assert.equal(await detail.count(), 0)
+      await page.waitForFunction(({ index, previous }) =>
+        document.querySelectorAll('[data-testid="lunch-menu-scroll"]')[index]?.scrollTop > previous, { index: school, previous: top })
+    }
+    assert.ok(await port.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1), 'finger scroll reaches the end of ' + current[school].title)
+    assert.equal(await sibling.evaluate(el => el.scrollTop), siblingTop, 'scrolling one school preserves the other menu')
+    const lastItem = current[school].text.match(items).at(-1)
+    assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
+    assert.ok(await port.evaluate((el, item) => {
+      const clip = el.getBoundingClientRect()
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const start = node.textContent.indexOf(item)
+        if (start < 0) continue
+        const range = document.createRange()
+        range.setStart(node, start)
+        range.setEnd(node, start + item.length)
+        const lines = Array.from(range.getClientRects())
+        return lines.length > 0 && lines.every(line => line.top >= clip.top - 1 && line.bottom <= clip.bottom + 1)
+      }
+      return false
+    }, lastItem), 'the finger scroll reveals the complete last item for ' + current[school].title)
+    assert.equal(await sections.nth(school).getAttribute('data-more'), null, 'the more-menu hint clears at the end')
+    assert.equal(await menu.evaluate(el => el.scrollTop), 0, 'the board itself never scrolls between schools')
   }
   await home()
-  assert.ok(await menu.evaluate((el, item) => {
-    const clip = el.getBoundingClientRect()
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const start = node.textContent.indexOf(item)
-      if (start < 0) continue
-      const range = document.createRange()
-      range.setStart(node, start)
-      range.setEnd(node, start + item.length)
-      const lines = Array.from(range.getClientRects())
-      return lines.length > 0 && lines.every(line => line.top >= clip.top - 1 && line.bottom <= clip.bottom + 1)
-    }
-    return false
-  }, lastItem), 'the finger scroll must reveal the last item')
-  await menu.evaluate(el => { el.scrollTop = el.scrollHeight })
-  await page.locator('.lunch-scroll[data-end]').waitFor({ timeout: 2000 })
   await lunch.locator('.head').tap()
   await id('school-detail').waitFor()
   const later = lunchReport.schoolDays.find(row => row.text.startsWith('Soup 6,'))
@@ -2254,16 +2316,21 @@ async function checkWeek(display) {
   assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
   for (const { date, day, icons } of expectedSchedule) {
     const row = scheduleRow(date)
-    await row.getByText(`Day ${day}`, { exact: true }).waitFor()
+    assert.deepEqual(await row.locator('.rotation-day > span').allTextContents(), ['Day', String(day)])
     await row.locator(`[data-icon="${icons[0]}"]`).waitFor()
     assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)), icons)
   }
   const dense = scheduleRow(today)
-  assert.ok(await dense.getByText('Early release', { exact: true }).evaluate(el => el.scrollWidth <= el.clientWidth + 1),
-    'a short note fits beside all nine icons')
-  assert.ok(await dense.locator('.sched-icons').evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
-    [...el.querySelectorAll('svg')].every(icon => icon.getBoundingClientRect().width >= 12)),
-    'all nine icons remain visible')
+  assert.doesNotMatch(await scheduleGlance.innerText(), /Early release/,
+    'descriptive notes stay in the detail instead of taking space from Home icons')
+  assert.ok(await dense.locator('.rotation-icons').evaluate(el => {
+    const clip = el.getBoundingClientRect()
+    const icons = [...el.querySelectorAll('svg')].map(icon => icon.getBoundingClientRect())
+    return icons.length === 9 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
+      icon.width >= 16 && icon.height >= 16 && icon.left >= clip.left - 1 && icon.right <= clip.right + 1 &&
+      icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1) &&
+      Math.max(...icons.map(icon => icon.width)) - Math.min(...icons.map(icon => icon.width)) <= 1
+  }), 'all nine icons remain fully visible with equal sizes')
   await schedule.getByText(/^Partial$/i).waitFor()
   assert.ok(await within(schedule), 'the two schedule rows fit the fixed slot')
   assert.doesNotMatch(await schedule.innerText(), /NeverShow/)
@@ -2272,6 +2339,7 @@ async function checkWeek(display) {
   const schoolRows = id('school-rows-rotation')
   await id(`school-day-rotation-${today}`).tap()
   await schoolRows.getByText(/Science.*Period 9.*Early release/).waitFor()
+  assert.match(await schoolRows.innerText(), /Early release/, 'the detail retains the published note')
   await id(`school-day-rotation-${next}`).tap()
   await schoolRows.getByText('Art', { exact: true }).waitFor()
   await id(`school-day-rotation-${scheduleDates.at(-1)}`).tap()

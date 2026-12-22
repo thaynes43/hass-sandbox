@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { compile, parse } from 'svelte/compiler'
+import postcss from 'postcss'
+import { hasThemeRole } from './theme-source.ts'
+
+const client = join(import.meta.dirname, '..')
+const source = readFileSync(join(client, 'src/views/MusicGlance.svelte'), 'utf8')
+const group = readFileSync(join(client, 'src/views/GroupCard.svelte'), 'utf8')
+const ast = parse(source, { modern: true })
+
+test('the compact music glance uses the validated reading and opens the existing detail', () => {
+  assert.doesNotThrow(() => compile(source, { filename: 'MusicGlance.svelte', generate: 'server' }))
+  assert.match(source, /const playing = \$derived\(nowPlaying\(entry\)\)/)
+  assert.match(group, /\{#if !music \|\| \$arrange\.on\}/)
+  assert.match(group, /<MusicGlance entry=\{music\} others=\{Math\.max\(0, entries\.length - 1\)\} \/>/)
+  assert.match(source, /\{entry\.label\}/)
+  assert.match(source, /\{playing\.title \|\| playing\.state\}/)
+  assert.match(source, /\{#if playing\.artist\}<span class="artist ell">\{playing\.artist\}<\/span>\{\/if\}/)
+  assert.match(source, /\{#if playing\.title\}<span class="status">\{playing\.state\}<\/span>\{\/if\}/)
+  assert.match(source, /\{#if playing\.volume\}/)
+  assert.ok(source.includes('data-width={parseInt(playing.volume)}'))
+  assert.match(source, /Vol\. \{playing\.volume\}/)
+  assert.match(source, /Details <span>›<\/span>/)
+})
+
+test('the card contains passive text and a static speaker, with no apparent playback or volume controls', () => {
+  assert.doesNotMatch(source, /<button|<input|<audio|<video|<img|role="(?:button|slider)"|onclick|onkeydown|href=|fetch\(|WebSocket|setInterval|setTimeout|animation:|transition:/)
+  assert.doesNotMatch(source, /DeviceActions|shell\/runtime|\.command\(|callService|entity_picture|media_(?:title|artist)|volume_level/)
+  assert.match(source, /class="speaker" aria-hidden="true"/)
+  assert.match(source, /class="level" aria-hidden="true"/)
+  assert.match(source, /\{#if others\}<span class="others">\+\{others\}<\/span>\{\/if\}/)
+})
+
+test('scoped styles contain the content and use existing theme roles', () => {
+  const style = postcss.parse(ast.css?.content.styles ?? '')
+  const rules = new Map<string, Record<string, string>>()
+  style.walkRules((rule) => {
+    const declarations: Record<string, string> = {}
+    rule.walkDecls((declaration) => {
+      declarations[declaration.prop] = declaration.value
+      assert.doesNotMatch(declaration.value, /#[\da-f]{3,8}\b|rgb\(|hsl\(/i)
+      for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(hasThemeRole(token), token)
+    })
+    rules.set(rule.selector, { ...rules.get(rule.selector), ...declarations })
+  })
+  assert.equal(rules.get('.music')?.overflow, 'hidden')
+  assert.equal(rules.get('.music')?.['min-height'], '0')
+  assert.equal(rules.get('.words')?.['min-width'], '0')
+  const sheet = readFileSync(join(client, 'src/styles/glance.css'), 'utf8')
+  assert.ok(sheet.includes('width: attr(data-width %)'))
+})

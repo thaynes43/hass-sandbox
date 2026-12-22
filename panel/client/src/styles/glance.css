@@ -49,6 +49,27 @@
   background: linear-gradient(145deg, color-mix(in srgb, var(--glance-tint) 6%, var(--surface)), var(--surface) 78%);
 }
 
+/* A fine rim and shallow shadow keep tappable surfaces separate. No filters. */
+.home .place > .group:not([aria-disabled], [data-arr]) {
+  box-shadow: inset 0 1px 0 light-dark(#fff, #ffffff1f),
+              0 0 0 1px light-dark(#182d4924, #ffffff21),
+              0 3px 7px light-dark(#17294117, #0004);
+}
+.home .place > .group:not([aria-disabled], [data-arr]):active {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+.home .place[data-place='6'] > .group,
+.home .place[data-keep='schedule'] > .group {
+  padding-block: 5px;
+  gap: 1px;
+}
+.home .place[data-fit='half'] > .group:has(.counts) {
+  justify-content: safe center;
+  padding-block: 2px;
+  gap: 0;
+}
+.home .place[data-fit='half'] > .group:has(.counts) > .head { margin: 0; }
+
 /* Weather has one hero value; the forecast stays a quiet, aligned list. */
 .home .place > .group[data-slot='home.weather'].hero .lead .big {
   font-size: clamp(36px, 5.2vh, 57px);
@@ -91,9 +112,6 @@
 .home .place > .group .cal-row .val { font-size: max(12px, 0.85em); font-weight: 400; }
 .home .place > .group .cal-foot { font-weight: 400; padding-top: 4px; }
 
-/* The menus keep their existing four-line scroll rhythm and sticky date. */
-.home .place > .group .lunch-day { font-size: max(12px, 0.83em); font-weight: 500; }
-.home .place > .group .lunch-school { font-size: max(12px, 0.8em); font-weight: 550; }
 .home .place > .group .event .remaining {
   font-size: clamp(23px, min(2vw, 3.6vh), 38px);
   font-weight: 450;
@@ -135,4 +153,9 @@
 @media (max-height: 850px) {
   .home .place[data-keep] > .group { --pad: 6px; padding-inline: 10px; }
   .home .place > .group .reading.cal-row { padding-block: 0.19em; }
+}
+
+@supports (width: attr(data-width %)) {
+  .home .music .level { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 8px; background: var(--line); }
+  .home .music .level::before { content: ''; display: block; width: attr(data-width %); height: 100%; background: var(--primary); }
 }

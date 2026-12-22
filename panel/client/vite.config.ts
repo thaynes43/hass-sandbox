@@ -134,7 +134,22 @@ export default defineConfig(({ mode }) => {
       // Use Terser's compression alongside Rolldown's Oxc minifier.
       minify: 'terser',
       terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
-      rolldownOptions: { output: { minify: true } },
+      rolldownOptions: {
+        output: {
+          minify: true,
+          // Share the room action code across its four lazy entry points. Keep
+          // Home dependencies in the initial graph and the read-only build unchanged.
+          codeSplitting: env.VITE_PANEL_CONTROLS === '1' ? {
+            groups: [
+              { name: 'panel-initial', tags: ['$initial'], priority: 100 },
+              {
+                name: 'room-controls',
+                test: /[/]src[/]views[/](?:ConnectedRoom|ClimateDetail|AccessDetail|NowPlaying)\.svelte$/,
+              },
+            ],
+          } : undefined,
+        },
+      },
       // Every chrome134 browser supports modulepreload natively, so the polyfill
       // is dead code there. The preload helper, and its `vite:preloadError`
       // event for lazy views, stay.

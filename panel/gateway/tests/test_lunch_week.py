@@ -72,6 +72,7 @@ def test_week_starts_on_local_today_and_only_includes_reported_dates() -> None:
             "date": "2025-06-27",
             "title": "Sample West",
             "text": "Special — Pasta, Salad with Fruit",
+            "menuLines": "Special\n1. Pasta\n2. Salad\nIncludes: Fruit",
             "status": "normal",
         },
         {
@@ -278,3 +279,97 @@ def test_out_of_range_component_preserves_other_days(key: str) -> None:
 def test_preview_does_not_split_an_emoji() -> None:
     rows = week(school("Sample West", menu_day(FRIDAY, "🍎" * 257)))
     assert rows[0]["text"] == "🍎" * 255 + "…"
+
+
+def test_menu_lines_keep_published_option_boundaries_for_both_schools() -> None:
+    rows = week(
+        school(
+            "Sample West",
+            menu_day(
+                MONDAY,
+                notice="Special menu",
+                items=[
+                    {"role": "option", "name": "Main, sides", "id": "internal"},
+                    {"role": "option", "name": "Sandwich"},
+                    {"role": "option", "name": "Hidden option", "hidden": True},
+                    {"role": "includes", "name": "Fruit"},
+                    {"role": "includes", "name": "Milk"},
+                    {"role": "includes", "name": "Hidden side", "hide_on_calendars": "1"},
+                ],
+            ),
+        ),
+        school(
+            "Sample East",
+            menu_day(MONDAY, items=[
+                {"role": "option", "name": "Soup"},
+                {"role": "option", "name": "Salad"},
+            ]),
+        ),
+        selection='["Sample West", "Sample East"]',
+    )
+    assert rows == [
+        {
+            "date": MONDAY.isoformat(),
+            "title": "Sample West",
+            "text": "Special menu — Main, sides, Sandwich with Fruit, Milk",
+            "menuLines": "Special menu\n1. Main, sides\n2. Sandwich\nIncludes: Fruit & Milk",
+            "status": "normal",
+        },
+        {
+            "date": MONDAY.isoformat(),
+            "title": "Sample East",
+            "text": "Soup, Salad",
+            "menuLines": "1. Soup\n2. Salad",
+            "status": "normal",
+        },
+    ]
+
+
+def test_single_visible_option_and_notice_only_keep_the_original_row_shape() -> None:
+    rows = week(school(
+        "Sample West",
+        menu_day(FRIDAY, notice="Bring lunch", items=[]),
+        menu_day(MONDAY, items=[
+            {"role": "option", "name": "Pasta"},
+            {"role": "option", "name": "Hidden", "hidden": True},
+            {"role": "includes", "name": "Fruit"},
+        ]),
+    ))
+    assert [row["text"] for row in rows] == ["Bring lunch", "Pasta with Fruit"]
+    assert all(set(row) == {"date", "title", "text", "status"} for row in rows)
+
+
+@pytest.mark.parametrize("suffix", ["", "A"])
+def test_menu_lines_use_utf16_limit_and_overflow_only_drops_optional_field(suffix: str) -> None:
+    first = "🍎" * 251 + suffix
+    rows = week(school("Sample West", menu_day(MONDAY, items=[
+        {"role": "option", "name": first},
+        {"role": "option", "name": "Pie"},
+    ])))
+    assert rows[0]["text"] == f"{first}, Pie"
+    if suffix:
+        assert "menuLines" not in rows[0]
+    else:
+        assert rows[0]["menuLines"] == f"1. {first}\n2. Pie"
+        assert len(rows[0]["menuLines"].encode("utf-16-le")) == 1024
+
+
+@pytest.mark.parametrize("bad_item", [
+    {"role": "option", "name": "sensor.private_menu"},
+    {"role": "includes", "name": "https://example.test"},
+    {"role": "option", "name": "Unvalidated\nline"},
+    {"role": "other", "name": "Unexpected role"},
+])
+def test_menu_lines_never_bypass_visible_item_validation(bad_item: dict[str, object]) -> None:
+    rows = week(school(
+        "Sample West",
+        menu_day(FRIDAY, items=[
+            {"role": "option", "name": "Pasta"},
+            {"role": "option", "name": "Soup"},
+            bad_item,
+        ]),
+        menu_day(MONDAY),
+    ))
+    assert rows == [{
+        "date": MONDAY.isoformat(), "title": "Sample West", "text": "Pasta", "status": "normal",
+    }]
