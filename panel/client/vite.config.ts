@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { VERSION as svelteVersion } from 'svelte/compiler'
+import { type CompileOptions, VERSION as svelteVersion } from 'svelte/compiler'
 import ts from 'typescript'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { iconSprite } from './icon-sprite.ts'
@@ -75,12 +75,31 @@ export function usesDeepState(code: string): boolean {
 }
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
-function browserRuntime(): Plugin {
+function browserRuntime(controls: boolean): Plugin {
   return {
     name: 'panel-browser-runtime',
     apply: 'build',
     enforce: 'post',
     applyToEnvironment: (environment) => environment.config.consumer === 'client',
+    config(config) {
+      // Keep Vite's single-file IIFE output for the browser test drivers.
+      if (config.build?.lib) return
+      // Share Svelte imports and styles across the on-demand sheets. The
+      // controls build groups device sheets with room actions separately.
+      const groups = [
+        { name: 'panel-initial', tags: ['$initial' as const], priority: 100 },
+        ...(controls ? [{
+          name: 'room-controls',
+          priority: 50,
+          test: /[/]src[/]views[/](?:ConnectedRoom|ClimateDetail|AccessDetail|NowPlaying)\.svelte$/,
+        }] : []),
+        {
+          name: 'sheets',
+          test: /[/]src[/]views[/](?:WeatherDetail|SchoolDetail|MovieDetail|CameraDetail|HealthDetail|ClimateDetail|AccessDetail|NowPlaying)\.svelte$/,
+        },
+      ]
+      return { build: { rolldownOptions: { output: { codeSplitting: { groups } } } } }
+    },
     transform(code, id) {
       if (id.endsWith(`${clientRuntime}dom/hydration.js`)) {
         // main.ts uses mount. Svelte's mutable flag otherwise retains hydration branches.
@@ -119,15 +138,33 @@ function browserRuntime(): Plugin {
   }
 }
 
-export default defineConfig(({ mode }) => {
+// Short, deterministic scope classes for the client. Assign in filename
+// order so parallel compilation cannot change output or create collisions.
+export function componentScope(): NonNullable<CompileOptions['cssHash']> {
+  const components = readdirSync(join(root, 'src'), { recursive: true, encoding: 'utf8' })
+    .filter(file => file.endsWith('.svelte'))
+    .map(file => 'src/' + file.replaceAll('\\', '/')).sort()
+  return ({ filename, hash, css }) => {
+    const index = filename ? components.indexOf(filename) : -1
+    return index < 0 ? `svelte-${hash(filename ?? css)}` : `_s${index.toString(36)}`
+  }
+}
+
+export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, root, 'VITE_')
   const version = buildVersion(env)
+  const controls = env.VITE_PANEL_CONTROLS === '1'
   return {
     // Relative asset URLs: the build carries no origin or mount path.
     base: './',
     define: { __PANEL_VERSION__: JSON.stringify(version) },
     // The icon sprite goes first: the Svelte compiler takes the icon component it builds.
-    plugins: [iconSprite(), svelte(), browserRuntime(), versionFile(version, env.VITE_PANEL_CONTROLS === '1')],
+    plugins: [
+      iconSprite(),
+      svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
+      browserRuntime(controls),
+      versionFile(version, controls),
+    ],
     build: {
       target: 'chrome134',
       manifest: true,
@@ -135,20 +172,7 @@ export default defineConfig(({ mode }) => {
       minify: 'terser',
       terserOptions: { ecma: 2022, compress: { passes: 3 }, mangle: false, maxWorkers: 1 },
       rolldownOptions: {
-        output: {
-          minify: true,
-          // Share the room action code across its four lazy entry points. Keep
-          // Home dependencies in the initial graph and the read-only build unchanged.
-          codeSplitting: env.VITE_PANEL_CONTROLS === '1' ? {
-            groups: [
-              { name: 'panel-initial', tags: ['$initial'], priority: 100 },
-              {
-                name: 'room-controls',
-                test: /[/]src[/]views[/](?:ConnectedRoom|ClimateDetail|AccessDetail|NowPlaying)\.svelte$/,
-              },
-            ],
-          } : undefined,
-        },
+        output: { minify: true },
       },
       // Every chrome134 browser supports modulepreload natively, so the polyfill
       // is dead code there. The preload helper, and its `vite:preloadError`
