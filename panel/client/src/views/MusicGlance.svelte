@@ -79,4 +79,7 @@
     .edge { gap: 8px; }
     .speaker { padding: 3px; }
   }
+  /* A half tile has room for a label and play control. The rest stays in detail. */
+  :global([data-fit='half']) .music { display: flex; }
+  :global([data-fit='half']) :is(.speaker, .edge, .status) { display: none; }
 </style>

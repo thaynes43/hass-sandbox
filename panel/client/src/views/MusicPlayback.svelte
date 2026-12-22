@@ -18,6 +18,7 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
 
+{#key entry.key}
 {#if action}
   <button type="button" class="playback" data-testid="music-toggle" data-operation={action.operation}
     aria-label="{action.operation === 'pause' ? 'Pause' : 'Play'} {entry.label}"
@@ -27,6 +28,7 @@
   </button>
   <span class="told" role="status">{action.pending ? 'Updating…' : action.note}</span>
 {/if}
+{/key}
 
 <style>
   .playback {

@@ -8,7 +8,7 @@ import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import {
   MAX_COUNTDOWNS, countdownFace, countdownGlance, countdownMark, countdownPin, countdownSheets, countdownStep, countdownTurn, countdownTurns,
-  targetText, type Countdown, type CountdownEntry, type CountdownHold,
+  targetText, type Countdown, type CountdownEntry, type CountdownFace, type CountdownHold, type CountdownPin,
 } from '../src/core/countdown-view.ts'
 import { describe, parseEntry } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
@@ -354,8 +354,8 @@ test('the Home card turns countdowns only while they stand in for quiet timers, 
   assert.doesNotMatch(read('TimerGlance'), /<button|\bon[a-z]+=/)
 })
 
-/** One view as markup. Its child components are named, not drawn: they need a browser. */
-async function drawn(name: string, props: Record<string, unknown>): Promise<string> {
+/** Compile the view with stubs for child components that need a browser. */
+async function compiledView(name: string): Promise<unknown> {
   const file = new URL(`../src/views/${name}.svelte`, import.meta.url)
   const inline = (code: string) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
   const stub = (child: string) => inline(
@@ -365,9 +365,35 @@ async function drawn(name: string, props: Record<string, unknown>): Promise<stri
       const child = /(\w+)\.svelte$/.exec(path)?.[1]
       return `from ${quote}${child ? stub(child) : path.startsWith('.') ? new URL(path, file).href : import.meta.resolve(path)}${quote}`
     })
-  const view = (await import(inline(code))) as { default: Component<Record<string, unknown>> }
+  return import(inline(code))
+}
+
+async function drawn(name: string, props: Record<string, unknown>): Promise<string> {
+  const view = await compiledView(name) as { default: Component<Record<string, unknown>> }
   return render(view.default, { props }).body.replace(/<!--.*?-->/g, '')
 }
+
+test('detail forgets a removed choice even when it returns with the same title and date', async () => {
+  type Pins = Readonly<Record<string, CountdownPin | null>>
+  const { reconcilePins } = await compiledView('CountdownDetail') as {
+    reconcilePins(pins: Pins, faces: readonly CountdownFace[]): Pins
+  }
+  const initial = sheet(LIST)
+  const key = initial.entry.key
+  const pin = countdownPin(initial.rows[1])
+  const pins = { [key]: pin }
+  const chosen = countdownFace(initial, pin)
+  assert.equal(chosen.shown?.title, 'Party')
+  assert.equal(reconcilePins(pins, [chosen]), pins)
+  for (const missing of [sheet([LIST[0], LIST[2]]), sheet([]), sheet(LIST, 'unavailable'), null]) {
+    const next = reconcilePins(pins, missing ? [countdownFace(missing, pin)] : [])
+    assert.deepEqual(next, { [key]: null })
+    const restored = countdownFace(initial, next[key])
+    assert.deepEqual([restored.live, restored.shown?.title], [true, 'Trip'])
+    assert.equal(reconcilePins(next, [restored]), next)
+  }
+})
+
 const pips = (html: string) => [...html.matchAll(/class="pip( [^"]*)?"/g)].map((match) => match[1]?.includes('here') === true)
 
 test('the card draws the choice with its own subtitle, art and dot', async () => {
@@ -423,9 +449,12 @@ test('the view keeps its hooks, its fallback and no clock of its own', () => {
   assert.match(factCard, /const shown = \$derived\(reading \?\? describe\(entry, now\)\)/)
   assert.match(factCard, /\{shown\.value\}<\/p>/)
   assert.match(source, /entries: readonly Entry\[\]\s+now: number/)
-  for (const text of [source, factCard, facts]) {
+  // The sole effect forgets missing selections without scheduling a clock.
+  const reconcile = /\$effect\(\(\) => \{\s*const next = reconcilePins\(pins, faces\)\s*if \(next !== pins\) pins = next\s*\}\)/
+  assert.match(source, reconcile)
+  for (const text of [source.replace(reconcile, ''), factCard, facts]) {
     assert.doesNotMatch(text, /setTimeout|setInterval|requestAnimationFrame|Date\.now|\$effect|fetch\(|<img|url\(/)
-    // Choosing a countdown is the view's only action. The shared cards have none.
-    if (text !== source) assert.doesNotMatch(text, /<button|onclick/)
   }
+  // Choosing a countdown is the view's only action. The shared cards have none.
+  for (const text of [factCard, facts]) assert.doesNotMatch(text, /<button|onclick/)
 })

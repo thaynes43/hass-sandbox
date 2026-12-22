@@ -55,7 +55,7 @@ test('Play or Pause lies beside the Home card, only from the gated binding on Ho
   assert.match(slider, /class="volume-fill" data-width=\{shown\}/)
   assert.doesNotMatch(slider, /style[:=]|attr\(data-width/)
   assert.match(readFileSync(join(client, 'src/styles/glance.css'), 'utf8'), /\.detail \.volume-fill \{ width: attr\(data-width %\)/)
-  assert.match(toggle, /\{#if action\}\s*<button/)
+  assert.match(toggle, /\{#key entry\.key\}\s*\{#if action\}\s*<button/)
   assert.match(toggle, /disabled=\{!action\.enabled\} aria-busy=\{action\.pending\}/)
   assert.match(toggle, /onclick=\{event => invoke\(event, action\?\.invoke\)\}/)
 })

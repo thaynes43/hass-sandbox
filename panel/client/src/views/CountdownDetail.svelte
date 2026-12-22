@@ -1,8 +1,27 @@
+<script module lang="ts">
+  import type { CountdownFace, CountdownPin } from '../core/countdown-view.ts'
+
+  type Pins = Readonly<Record<string, CountdownPin | null>>
+
+  // A missing selection leaves only a notice. Even if the event returns,
+  // this sheet follows the publisher until the reader chooses again.
+  export function reconcilePins(pins: Pins, faces: readonly CountdownFace[]): Pins {
+    let next: Record<string, CountdownPin | null> | undefined
+    for (const key of Object.keys(pins)) {
+      if (pins[key] && !faces.some(face => face.sheet.entry.key === key && !face.live)) {
+        next ??= { ...pins }
+        next[key] = null
+      }
+    }
+    return next ?? pins
+  }
+</script>
+
 <script lang="ts">
   import FactCard from './FactCard.svelte'
   import Photo from './Photo.svelte'
   import {
-    countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, type CountdownFace, type CountdownPin,
+    countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns,
   } from '../core/countdown-view.ts'
   import { keyStep, swipeStep, type KeyPress } from '../core/notice-view.ts'
   import { type Entry } from '../core/view-model.ts'
@@ -17,14 +36,21 @@
   // when the live view or clock does. A tap, a swipe or an arrow key chooses which
   // countdown is featured on this display, and nothing is sent.
   const { entries, now }: Props = $props()
-  let pins: Readonly<Record<string, CountdownPin | null>> = $state.raw({})
+  let pins: Pins = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
   let touch: globalThis.PointerEvent | null = null
   const faces = $derived(countdownSheets(entries, now).map((sheet) =>
     countdownFace(sheet, Object.hasOwn(pins, sheet.entry.key) ? pins[sheet.entry.key] : null)))
 
+  $effect(() => {
+    const next = reconcilePins(pins, faces)
+    if (next !== pins) pins = next
+  })
+
   function place(key: string, pin: CountdownPin | null): void {
-    pins = { ...pins, [key]: pin }
+    const next = { ...pins, [key]: pin }
+    if (!pin) delete next[key]
+    pins = next
   }
 
   function turn(face: CountdownFace, step: number): void {
@@ -108,8 +134,8 @@
             <h2 class="grow ell">{entry.label}</h2>
             <span class="muted">{count}</span>
           </div>
-          {#if live && pins[entry.key]}
-            <p class="muted all" role="status" data-testid="countdown-lost">The countdown you selected is no longer listed.</p>
+          {#if pins[entry.key] === null}
+            <p class="muted all" role="status" data-testid="countdown-lost">Your selection ended when the countdown left the list.</p>
           {/if}
           {#each rows as row, at (row.index)}
             <button
