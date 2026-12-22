@@ -362,7 +362,7 @@ test('off-grid thermostat targets offer only adjacent supported positions with e
         const { buttons, calls, binding } = device('climate', 'climate', mode, { temperature }, ['temperature'], viewId)
         assert.deepEqual(buttons.map(button => button.enabled), [true, true])
         assert.deepEqual(buttons.map(button => button.label), [`${60 + lower / 2}°`, `${60 + higher / 2}°`])
-        assert.deepEqual(calls, [])
+        assert.equal(calls.length, 0)
         for (const button of buttons) button.invoke()
         assert.deepEqual(calls.map(call => call.args), [{ step: lower }, { step: higher }])
         binding.clear()
