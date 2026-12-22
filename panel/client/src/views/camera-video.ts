@@ -1,15 +1,19 @@
-type State = 'idle' | 'starting' | 'playing' | 'failed'
+export type CameraPhase = 'idle' | 'starting' | 'playing' | 'failed'
+const validKey = (key: string) => /^[\w-]{1,64}$/.test(key)
 
-// One tap owns one request, one SourceBuffer and one object URL. The parent
+// One view owns one request, one SourceBuffer and one object URL. The parent
 // keeps the still underneath until play() confirms playback.
-export function playCamera(video: HTMLVideoElement, key: string, epoch: number, show: (state: State) => void) {
+export function playCamera(
+  video: HTMLVideoElement, target: string | readonly string[], epoch: number,
+  show: (state: CameraPhase) => void, switching = false,
+) {
   const controller = new AbortController()
   const { signal } = controller
   let url = ''
   let pending = 0
   let timer: ReturnType<typeof setTimeout>
 
-  function close(state: State) {
+  function close(state: CameraPhase) {
     if (signal.aborted) return
     clearTimeout(timer)
     controller.abort()
@@ -34,11 +38,29 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
   }
 
   async function stream() {
-    if (!globalThis.MediaSource || !/^[\w-]{1,64}$/.test(key) || !Number.isSafeInteger(epoch) || epoch < 1) return fail()
-    const response = await fetch(`./media/cameras/${key}/live`, {
+    if (!globalThis.MediaSource || !Number.isSafeInteger(epoch) || epoch < 1) return fail()
+    const headers: Record<string, string> = { 'X-Panel-Epoch': String(epoch) }
+    let path = './media/cameras/wall/mosaic'
+    if (typeof target === 'string') {
+      if (!validKey(target)) return fail()
+      path = `./media/cameras/${target}/live`
+    } else {
+      if (target.length !== 9 || new Set(target).size !== 9 || !target.every(validKey)) return fail()
+      headers['X-Panel-Keys'] = target.join()
+    }
+    const open = () => fetch(path, {
       method: 'GET', mode: 'same-origin', cache: 'no-store', redirect: 'error',
-      headers: { 'X-Panel-Epoch': String(epoch) }, signal,
+      headers, signal,
     })
+    let response = await open()
+    // A just-aborted player may still be releasing the gateway's one slot.
+    if (switching && !signal.aborted && !response.redirected && response.status === 503) {
+      await response.body?.cancel()
+      if (signal.aborted) return
+      await new Promise<void>(resolve => setTimeout(resolve, 1000))
+      if (signal.aborted) return
+      response = await open()
+    }
     if (response.redirected || response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || !response.body) return fail()
     if (signal.aborted) return
     const reader = response.body.getReader()
@@ -63,7 +85,6 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
         const source = new MediaSource()
         source.addEventListener('sourceclose', fail, { signal })
         video.addEventListener('error', fail, { signal })
-        video.addEventListener('timeupdate', watchdog, { signal })
         video.muted = true
         url = URL.createObjectURL(source)
         video.src = url
@@ -92,6 +113,7 @@ export function playCamera(video: HTMLVideoElement, key: string, epoch: number, 
           video.currentTime = ranges.start(0)
           void video.play().then(() => {
             if (!signal.aborted) {
+              video.addEventListener('timeupdate', watchdog, { signal })
               watchdog()
               show('playing')
             }

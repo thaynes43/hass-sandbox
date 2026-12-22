@@ -30,6 +30,7 @@
 
   const live = session.state
   const versionState = version.state
+  const cctv = $derived($route.kind === 'home' && $detail?.group === 'cameras' && !$detail.key)
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
@@ -129,7 +130,7 @@
 <svelte:window {onkeydown} />
 
 <div class="frame">
-  <header class="line">
+  <header class="line" inert={cctv}>
     <div class="row">
       <span class="clock" data-testid="clock">{clockFace($now)}</span>
       <span class="date muted" data-testid="date">{dateFormat.format($now)}</span>
@@ -208,7 +209,7 @@
       </div>
     {/if}
     {#if $route.kind === 'room' || $detail}
-      <button type="button" class="scrim" tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
+      <button type="button" class="scrim" inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
       {#if !$detail}
         <button type="button" class="chip icon close" id="room-close" aria-label="Close room" onclick={dismiss}>×</button>
       {/if}
@@ -223,7 +224,7 @@
     {/if}
   </main>
 
-  <nav class="rail" aria-label="Rooms" data-testid="rail">
+  <nav inert={cctv} class="rail" aria-label="Rooms" data-testid="rail">
     {#each ROOMS as [slug, label] (slug)}
       <a
         href={hrefFor(`rooms/${slug}`)}

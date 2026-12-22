@@ -28,3 +28,39 @@ main > .close {
   .roomhead, .detail > .line { flex-wrap: wrap; }
   .roomhead h1, .detail h1 { min-width: 0; }
 }
+
+/* CCTV owns the full viewport, including the areas used by Home and the room dock. */
+.frame main .home > .detail.cctv {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  width: auto;
+  z-index: 8;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  gap: 0;
+  background: #000;
+  color: #fff;
+  box-shadow: none;
+  overflow: hidden;
+}
+.cctv > p { margin: auto; font: 400 16px/1.3 var(--font); }
+.cctv > .exit-cctv {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  right: 8px;
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #fff;
+  background: #000a;
+  border-radius: 4px;
+}
+.exit-cctv svg { width: 23px; height: 23px; }

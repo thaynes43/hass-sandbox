@@ -136,6 +136,8 @@ async function checkEnabled(display) {
   assert.equal(browserResponse.status(), 200)
 
   const grid = page.locator('[data-testid="cameras"][data-selected=""]')
+  await grid.waitFor()
+  await checkWall(page, grid)
   const images = grid.locator('img')
   await images.nth(8).waitFor()
   const shown = await until(async () => {
@@ -381,8 +383,9 @@ async function checkVideo(display) {
 
   await selected.getByTestId('camera-back').tap()
   await grid.waitFor()
-  const restored = grid.getByTestId('camera-' + keys[0]).filter({ hasText: /\bIdle\b/ })
+  const restored = grid.getByTestId('camera-' + keys[0])
   await restored.waitFor()
+  assert.doesNotMatch(await grid.innerText(), /\b(Idle|Recording)\b|resolution channel/i)
   assert.ok(await restored.isEnabled(), 'the grid must show Camera 1 as available again')
   const restoredStill = grid.locator('article').filter({ has: id('camera-' + keys[0]) }).locator('img')
   await restoredStill.waitFor()
@@ -448,3 +451,24 @@ async function checkConnectedCameras(browser, withDisplay) {
 }
 
 module.exports = { checkConnectedCameras }
+
+
+async function checkWall(page, grid) {
+  const saved = page.viewportSize()
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    assert.deepEqual(await grid.boundingBox(), { x: 0, y: 0, width, height })
+    const cells = await grid.locator('article > button').evaluateAll(nodes => nodes.map(button => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      return { x, y, width, height, hit: document.elementFromPoint(x + width / 2, y + height / 2) === button }
+    }))
+    assert.equal(cells.length, 9)
+    for (const [i, cell] of cells.entries()) {
+      assert.ok(cell.hit && Math.abs(cell.x - i % 3 * width / 3) < 1 && Math.abs(cell.y - Math.floor(i / 3) * height / 3) < 1)
+      assert.ok(Math.abs(cell.width - width / 3) < 1 && Math.abs(cell.height - height / 3) < 1)
+    }
+    assert.equal(await page.locator('header[inert], nav[inert]').count(), 2)
+    assert.ok(await page.getByTestId('back').isVisible())
+  }
+  if (saved) await page.setViewportSize(saved)
+}

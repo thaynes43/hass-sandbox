@@ -69,7 +69,7 @@ const due = new Map<string, number>()
 export function watchCameras(
   epoch: number, keys: string[], selected: () => string,
   publish: (frames: ReadonlyMap<string, string> | null) => void,
-  setVideoEnabled: (enabled: boolean) => void,
+  setVideoEnabled: (enabled: boolean, wall: boolean) => void,
 ) {
   const controller = new AbortController()
   const { signal } = controller
@@ -77,6 +77,7 @@ export function watchCameras(
   const pictures = new Map<string, string>()
   const expiry = new Map<string, ReturnType<typeof setTimeout>>()
   let timer: ReturnType<typeof setTimeout>
+  let poller: AbortController | undefined
   let sent = false
 
   function replace(key: string, blob?: Blob) {
@@ -90,22 +91,35 @@ export function watchCameras(
   }
 
   // One transfer at a time. Selection narrows refresh, never the binding.
-  async function next() {
+  async function next(round: AbortSignal) {
     for (const key of keys) {
       const focus = selected()
       const now = performance.now()
       if ((focus && key !== focus) || (due.get(key) ?? 0) > now) continue
       due.set(key, now + 5000)
       try {
-        const blob = await still(epoch, key, request())
-        if (signal.aborted) return
+        const blob = await still(epoch, key, AbortSignal.any([round, timeout()]))
+        if (round.aborted) return
         replace(key, blob)
       } catch {
-        if (signal.aborted) return
+        if (round.aborted) return
         replace(key)
       }
     }
-    timer = setTimeout(next, 5000)
+    timer = setTimeout(() => next(round), 5000)
+  }
+
+  // Pause even an in-flight JPEG while video is visible. A resumed poll
+  // gets a fresh signal and still observes the per-key rate limit.
+  function setPlaying(playing: boolean) {
+    if (playing) {
+      clearTimeout(timer)
+      poller?.abort()
+      poller = undefined
+    } else if (sent && !signal.aborted && !poller) {
+      poller = new AbortController()
+      void next(poller.signal)
+    }
   }
 
   async function release() {
@@ -121,23 +135,27 @@ export function watchCameras(
     try {
       const response = await demand(epoch, keys, request())
       sent = response.status === 204
-      if (!signal.aborted) setVideoEnabled(sent && response.headers.get('x-panel-camera-video') === '1')
+      const video = sent && response.headers.get('x-panel-camera-video') === '1'
+      if (!signal.aborted) setVideoEnabled(video, video && response.headers.get('x-panel-camera-wall') === '1')
     } catch {
       // A lost reply may hide acceptance.
       await release()
     }
     if (signal.aborted) return
     publish(sent ? new Map() : null)
-    if (sent) void next()
+    setPlaying(false)
   })
 
   return {
-    failed: replace,
+    setPlaying,
+    failed(key: string, url = pictures.get(key)) {
+      if (!signal.aborted && url === pictures.get(key)) replace(key)
+    },
     stop() {
       if (signal.aborted) return
       controller.abort()
-      setVideoEnabled(false)
-      clearTimeout(timer)
+      setVideoEnabled(false, false)
+      setPlaying(true)
       for (const key of keys) replace(key)
       pending = pending.then(release)
     },

@@ -1,19 +1,38 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { bannerText } from '../core/status.ts'
   import { session } from '../shell/runtime.ts'
-  import { playCamera } from './camera-video.ts'
+  import { playCamera, type CameraPhase } from './camera-video.ts'
 
-  let { cameraKey, epoch }: { cameraKey: string; epoch: number } = $props()
+  let { cameraKey, wallKeys, wallEnabled, epoch, onphase }: {
+    cameraKey: string
+    wallKeys: string
+    wallEnabled: boolean
+    epoch: number
+    onphase: (phase: CameraPhase) => void
+  } = $props()
   const live = session.state
   const current = $derived($live.viewId === 'home' && $live.epoch === epoch && !bannerText($live))
   let video: globalThis.HTMLVideoElement
-  let phase = $state('idle')
+  let phase = $state<CameraPhase>('idle')
   const active = $derived(phase === 'starting' || phase === 'playing')
   let cancel: (() => void) | undefined
+  let switching = false
 
-  // Invalidate the old tap even if the parent reuses this component.
-  $effect.pre(() => {
-    if (current && cameraKey && epoch) return () => {
+  function start(retryBusy: boolean) {
+    cancel = playCamera(video, cameraKey || wallKeys.split(','), epoch, next => {
+      phase = next
+      onphase(next)
+    }, retryBusy)
+  }
+
+  // Only a new target or grant can start automatic playback. Stop and
+  // playback failures must leave the player idle until another tap.
+  $effect(() => {
+    if (!current || !epoch || !(cameraKey || wallKeys)) return
+    if (wallEnabled) untrack(() => start(switching))
+    return () => {
+      switching = active
       cancel?.()
       cancel = undefined
       phase = 'idle'
@@ -22,42 +41,48 @@
 
   function toggle() {
     if (active) cancel?.()
-    else if (current) cancel = playCamera(video, cameraKey, epoch, (next) => { phase = next })
+    else if (current) start(false)
   }
 </script>
 
 <video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>
-<div>
-  {#if phase === 'starting' || phase === 'failed'}
-    <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
-  {/if}
-  <button type="button" class="chip primary" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
-    {active ? 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
-  </button>
-</div>
+{#if cameraKey}
+  <div>
+    {#if phase === 'starting' || phase === 'failed'}
+      <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
+    {/if}
+    <button type="button" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
+      {active ? 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
+    </button>
+  </div>
+{/if}
 
 <style>
   video {
     position: absolute;
+    z-index: 1;
     inset: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    background: var(--canvas);
+    background: #000;
     visibility: hidden;
     pointer-events: none;
   }
+  :global(.camera-wall[data-selected=""]) > video { object-fit: fill; }
   video.playing { visibility: visible; }
   div {
     position: absolute;
-    bottom: 12px;
-    right: 12px;
+    z-index: 3;
+    bottom: 8px;
+    right: 8px;
     display: flex;
-    align-items: center;
-    background: var(--surface);
-    color: var(--ink);
-    border-radius: var(--pill);
+    flex-direction: column;
+    align-items: end;
+    gap: 4px;
+    font: var(--camera-control);
   }
-  span { padding: 0 16px; font: var(--detail); }
-  button { min-width: 44px; min-height: 48px; }
+  span, button { background: #000a; border-radius: 4px; color: #fff; }
+  span { padding: 4px 8px; }
+  button { min-width: 44px; min-height: 48px; padding-inline: 16px; }
 </style>
