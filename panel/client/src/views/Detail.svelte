@@ -76,7 +76,7 @@
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
-  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame) : undefined)
+  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
@@ -123,7 +123,7 @@
     </div>
   {:else if agenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
-  {:else if BoardDetail && board?.boardFrame && !$detail?.boardInfo}
+  {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}

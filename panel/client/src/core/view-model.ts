@@ -63,6 +63,8 @@ export interface Entry {
   scheduleGlance?: readonly GlanceDay[]
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
+  /** The controller can report its schedule even while there is no current frame. */
+  hasBoardStatus?: true
   key: string
   label: string
   group: string
@@ -345,10 +347,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
   }
-  // Exactly 132 cells from the Board's own alphabet. Anything else leaves the reading as it was.
-  const frame = raw.boardFrame
-  if (group === 'board' && kind === 'sensor' && state === 'ok' && typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) {
-    entry.boardFrame = frame
+  if (group === 'board' && kind === 'sensor' && state === 'ok') {
+    // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
+    const frame = raw.boardFrame
+    if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
+    if (isModel(raw.boardStatus)) entry.hasBoardStatus = true
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot

@@ -3,7 +3,7 @@
   import BoardFrame from './BoardFrame.svelte'
 
   let { frame, raw, now, offline, more }: {
-    frame: string; raw: unknown; now: number; offline: boolean; more: () => void
+    frame?: string; raw: unknown; now: number; offline: boolean; more: () => void
   } = $props()
   const report = $derived(boardDetail(raw))
   const scheduled = $derived(report.scheduled?.filter(event => event.at > now))
@@ -16,7 +16,11 @@
       <h2 class="grow">{offline ? 'Last reported frame' : 'Controller preview'}</h2>
       <button type="button" class="chip tint" data-testid="board-info" onclick={more}>More info</button>
     </div>
-    <BoardFrame {frame} />
+    {#if frame}
+      <BoardFrame {frame} />
+    {:else}
+      <p class="grow muted">No frame available</p>
+    {/if}
     <div class="line">
       <div><p class="muted">Source</p><h2>{report.source ?? 'Unavailable'}</h2></div>
       <div data-testid="board-ttl">

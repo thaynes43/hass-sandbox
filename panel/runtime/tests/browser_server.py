@@ -601,11 +601,14 @@ async def main() -> None:
                             else:
                                 attr = {
                                     "update": board_frame(updated=True),
+                                    "idle": None,
                                     "malformed": "[[",
                                 }[args[0]]
                                 fields = {"current_frame": attr}
                                 if args[0] == "update":
                                     fields.update(current_source="user", sleeping=False, queue_sequence=[])
+                                elif args[0] == "idle":
+                                    fields.update(current_source=None, current_ttl_expires=None, queue_sequence=[])
                                 record["a"].update(fields)
                                 change = {"a": fields}
                         elif cmd == "week" and args[0].startswith("door_"):

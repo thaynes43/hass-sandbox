@@ -49,6 +49,15 @@ function board(patch: Record<string, unknown> = {}): Entry {
 
 const PLAIN: Entry = { key: 'board_001', label: 'Made-up board', group: 'board', kind: 'sensor', state: 'ok', attributes: {} }
 
+test('an idle Board can report a schedule independently of its frame', () => {
+  const idle = { boardFrame: undefined, boardStatus: { sleeping: true, scheduled: [] } }
+  assert.deepEqual(board(idle), { ...PLAIN, hasBoardStatus: true })
+  assert.deepEqual(board({ ...idle, boardFrame: 'broken' }), { ...PLAIN, hasBoardStatus: true })
+  for (const patch of [{ state: null }, { kind: 'image' }, { group: 'health' }, { boardStatus: [] }, { boardStatus: null }]) {
+    assert.equal(board({ ...idle, ...patch }).hasBoardStatus, undefined)
+  }
+})
+
 test('Board detail reads only normalized times, zones and fixed labels for this sensor', () => {
   const summary = {
     source: 'Calendar clock', sleeping: true, wake: '7:30 AM', expires: 1735800900,
