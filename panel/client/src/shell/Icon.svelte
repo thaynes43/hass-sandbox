@@ -40,6 +40,20 @@
   path[data-icon="photos"] { d: path("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 16l5-5 5 5 3-3 5 5M15 9h.1"); }
   path[data-icon="health"] { d: path("M2 12h5l3-9 4 18 3-9h5"); }
 
+  /* Weather conditions. Sunny, clear-night and exceptional use weather, moon and alert. */
+  path[data-icon="weather-cloudy"] { d: path("M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z"); }
+  path[data-icon="weather-partlycloudy"] { d: path("M7 21a4 4 0 0 1 0-8 5.5 5.5 0 0 1 11 1 3.5 3.5 0 0 1 0 7ZM5 10a4 4 0 0 1 7-4M8 1v2M2 3l1.5 1.5M1 8h1"); }
+  path[data-icon="weather-fog"] { d: path("M4 11a3 3 0 0 1 3-4 5 5 0 0 1 10 0 3 3 0 0 1 3 4M2 14h12m3 0h5M5 17.5h14M2 21h5m3 0h12"); }
+  path[data-icon="weather-rainy"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM8 18l-1 2m6-2-2 4m6-4-1 2"); }
+  path[data-icon="weather-pouring"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM6 17l-2 4m6-4-2 5m6-5-2 5m6-5-2 5m6-5-2 4"); }
+  path[data-icon="weather-hail"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM7 18a1 1 0 1 0 .01 0M12 20a1 1 0 1 0 .01 0M17 18a1 1 0 1 0 .01 0"); }
+  path[data-icon="weather-lightning"] { d: path("M14 2 4 14h7l-1 8 10-13h-7Z"); }
+  path[data-icon="weather-lightning-rainy"] { d: path("M7 14H6a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7h-1M13 10l-4 6h5l-4 6M6 17l-1 3m13-3-1 3"); }
+  path[data-icon="weather-snowy"] { d: path("M12 2v20M9 4l3 3 3-3M9 20l3-3 3 3M3 7l18 10M3 10l4-1-1-4m12 14-1-4 4-1M3 17 21 7M3 14l4 1-1 4M18 5l-1 4 4 1"); }
+  path[data-icon="weather-snowy-rainy"] { d: path("M6 14a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM8 16v6m-3-4.5 6 3m-6 0 6-3M16 17l-2 4m6-4-1 2"); }
+  path[data-icon="weather-windy"] { d: path("M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-2-5M5 16h9a3 3 0 1 1-3 3"); }
+  path[data-icon="weather-windy-variant"] { d: path("M5 11a3 3 0 0 1 2-5 5 5 0 0 1 10 1 3 3 0 0 1 3 4M2 15h12a2 2 0 1 0-2-2M6 19h13a2 2 0 1 0 0-4"); }
+
   /* Access readings. Closed garage, locked, closed door and jammed reuse garage, locks, doors and alert. */
   path[data-icon="access-unavailable"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM5.6 18.4 18.4 5.6"); }
   path[data-icon="access-unknown"] { d: path("M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM9 9a3 3 0 0 1 6 0c0 2-3 2-3 4m0 3v.1"); }
