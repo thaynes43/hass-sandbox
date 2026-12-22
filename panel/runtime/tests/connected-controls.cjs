@@ -171,6 +171,41 @@ async function roomTileAlignment(display, room, keys) {
   }
 }
 
+async function roomTileLevel(display, key, percent) {
+  const level = display.id('level-' + key)
+  if (percent === null) {
+    assert.equal(await level.count(), 0, 'an off lamp must not show retained brightness as a fill')
+    return
+  }
+  await level.waitFor()
+  const geometry = await level.evaluate(layer => {
+    const tile = layer.parentElement
+    const fill = layer.querySelector(':scope > span')
+    if (!tile?.classList.contains('device-tile') || !fill) return null
+    const frame = tile.getBoundingClientRect()
+    const track = layer.getBoundingClientRect()
+    const amount = fill.getBoundingClientRect()
+    return {
+      hidden: layer.getAttribute('aria-hidden'),
+      pointerEvents: getComputedStyle(layer).pointerEvents,
+      frame: { x: frame.x, y: frame.y, width: frame.width, height: frame.height },
+      track: { x: track.x, y: track.y, width: track.width, height: track.height },
+      fill: { x: amount.x, y: amount.y, width: amount.width, height: amount.height },
+    }
+  })
+  assert.ok(geometry, 'brightness belongs directly to the tile, outside its buttons')
+  assert.equal(geometry.hidden, 'true', 'brightness is decorative')
+  assert.equal(geometry.pointerEvents, 'none', 'brightness leaves the controls touchable')
+  for (const axis of ['x', 'y', 'width', 'height']) {
+    assert.ok(Math.abs(geometry.track[axis] - geometry.frame[axis]) <= 1, 'brightness track covers the tile: ' + axis)
+  }
+  for (const axis of ['x', 'y', 'height']) {
+    assert.ok(Math.abs(geometry.fill[axis] - geometry.track[axis]) <= 1, 'brightness fill spans the tile height: ' + axis)
+  }
+  assert.ok(Math.abs(geometry.fill.width - geometry.track.width * percent / 100) <= 1,
+    'tile background shows the confirmed ' + percent + '% brightness')
+}
+
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
   const wall = await display(browser, origin, wallAgent)
@@ -198,6 +233,7 @@ async function check(browser, fixture, send) {
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key])
+    await roomTileLevel(wall, key, null)
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
@@ -231,16 +267,19 @@ async function check(browser, fixture, send) {
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'accepted', 'power service acknowledgement')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="true"][aria-pressed="false"]:disabled`).waitFor()
     assert.equal(stats.controlState, 'off', 'service ACK must not change the authoritative state')
+    assert.equal(stats.controlBrightness, 128, 'the off lamp retains a 50% reading')
+    await roomTileLevel(wall, key, null)
     assert.equal(stats.controlPending, 1)
     assert.equal(wall.observed.messages('received', 'result').some(message => message.requestId === power.requestId && message.status === 'confirmed'), false)
     await send('controls confirm')
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'confirmed', 'power HA event confirmation')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="false"][aria-pressed="true"]:enabled`).waitFor()
     await spectator.id('entry-' + key).getByText(/On/).waitFor()
-    // A level bar should not move the label away from the icon's center.
-    await wall.id('level-' + key).waitFor()
+    // Background brightness must preserve the same icon and caption tracks.
+    await roomTileLevel(wall, key, 50)
     await roomTileAlignment(wall, room, [key, shade.key])
     await wall.page.setViewportSize({ width: 1280, height: 720 })
+    await roomTileLevel(wall, key, 50)
     await roomTileAlignment(wall, room, [key, shade.key])
     await wall.page.setViewportSize({ width: 1920, height: 1080 })
 
@@ -274,6 +313,7 @@ async function check(browser, fixture, send) {
     await wall.page.locator('[data-testid="device-level"][aria-valuetext="100%"]:enabled').waitFor()
 
     await wall.id('detail').getByTestId('back').tap()
+    await roomTileLevel(wall, key, 100)
     await wall.visit(otherRoom)
     await wall.id('entry-' + otherKey).waitFor()
     assert.equal(wall.observed.current().grants, undefined)

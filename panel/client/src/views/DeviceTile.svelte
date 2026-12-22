@@ -53,14 +53,15 @@
     {/if}
     {#if !activation && action?.note}
       <span class="action-note" role="status">{action.note}</span>
-    {:else if level !== null}
-      <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
     {/if}
   </span>
 {/snippet}
 
 <div class="device-tile" class:active class:warm class:fault class:unavailable class:controllable={!!action}
-  data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
+  class:metered={level !== null} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
+  {#if level !== null}
+    <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
+  {/if}
   {#if action}
     <button type="button" class="power" data-testid="entry-{entry.key}-{activation ? 'activate' : 'power'}"
       aria-label="{activation ? 'Run scene' : entry.state === 'on' ? 'Turn off' : 'Turn on'} {entry.label}"
@@ -84,6 +85,7 @@
   .device-tile {
     /* The power button and the leading cell of a single button use the same track. */
     --icon-track: 56px;
+    position: relative;
     --device-accent: var(--primary);
     display: flex;
     align-items: stretch;
@@ -102,7 +104,7 @@
   }
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
   .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
-  button { min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
+  button { position: relative; min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
   .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 0; color: inherit; }
   .whole { display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr); }
   .power { display: grid; place-items: center; flex: 0 0 var(--icon-track); }
@@ -115,7 +117,7 @@
   .symbol .filled { fill: currentColor; fill-rule: evenodd; stroke: none; }
   .active .symbol { color: var(--device-accent); background: color-mix(in srgb, var(--device-accent) 14%, transparent); }
   .controllable .power:not(:disabled) .symbol { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 23%, transparent); }
-  .caption { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 0; }
+  .caption { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 0; }
   .name { color: var(--ink); font: 500 clamp(15px, 1vw, 19px)/1.15 var(--font); overflow-wrap: anywhere; }
   .value { color: var(--muted); font: 400 clamp(14px, .9vw, 17px)/1.15 var(--font); overflow-wrap: anywhere; }
   .active .value { color: var(--device-accent); }
@@ -123,9 +125,12 @@
   .action-note { color: var(--on-error); font: 400 12px/1.15 var(--font); overflow-wrap: anywhere; }
   .unavailable .symbol { background: transparent; color: var(--muted); opacity: .7; }
   .unavailable .value { font-style: italic; }
-  .level { position: absolute; top: 100%; left: 0; height: 2px; width: 100%; max-width: 100px; margin-top: 2px; border-radius: 3px;
-    background: color-mix(in srgb, var(--device-accent) 17%, transparent); overflow: hidden; }
-  .level > span { display: block; height: 100%; border-radius: inherit; background: var(--device-accent); }
+  /* Only the confirmed portion gets the active tint. Keep both buttons above it. */
+  .metered { background-color: var(--surface); }
+  .metered .value { color: color-mix(in srgb, var(--device-accent) 72%, var(--ink)); }
+  .level { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
+  .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
+  .warm .level > span { background: light-dark(#ffbd43, #ffab40); opacity: .26; }
   .issue { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 15px; height: 15px;
     border-radius: 50%; background: var(--on-error); color: var(--error); font: 700 11px/1 var(--font); }
   .unavailable-mark { position: absolute; right: 0; bottom: 1px; width: 10px; height: 10px; border-radius: 50%;
@@ -143,7 +148,6 @@
     .symbol svg { width: 25px; height: 25px; }
     .name { font-size: clamp(14px, 1vw, 17px); }
     .value { font-size: clamp(13px, .9vw, 15px); }
-    .level { margin-top: 1px; }
   }
   @media (min-height: 960px) {
     :global(.room:is([data-room='kitchen-dining'], [data-room='entrance'])) .device-tile { --icon-track: 76px; }
