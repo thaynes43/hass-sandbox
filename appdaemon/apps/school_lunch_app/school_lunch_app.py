@@ -716,6 +716,9 @@ class SchoolLunchApp(hass.Hass):
             (s for s in self._school_data if s["name"] == school_name), None,
         )
         if existing is None:
+            # Browsing one month can't establish freshness for this school,
+            # even when another school made the aggregate sensor report ok.
+            school_dict["fetch_status"] = "stale"
             self._school_data = self._school_data + [school_dict]
             kept = 0
             window_source = "none"

@@ -836,6 +836,34 @@ class TestPerSchoolFreshness:
         assert app._merge_school_data([old], []) == [dict(old, fetch_status="stale")]
         assert old == {"name": "Elementary", "days": []}
 
+    def test_browse_after_partial_startup_stays_stale_until_first_refresh(self):
+        app = _make_app()
+        client = _make_mock_client()
+        successful_fetch = client.fetch_menu.side_effect
+
+        async def _middle_down(menu_id):
+            if menu_id == "mongo-middle":
+                raise ValueError("Network error")
+            return await successful_fetch(menu_id)
+
+        client.fetch_menu.side_effect = _middle_down
+        _startup(app, _make_mock_provisioner(), client)
+        assert app.set_state.call_args.kwargs["state"] == "ok"
+        assert all(s["name"] != "Middle School" for s in app._school_data)
+
+        client.fetch_menu.side_effect = successful_fetch
+        _run(app._do_fetch_month("Middle School", "mongo-middle"))
+        assert app.set_state.call_args.kwargs["state"] == "ok"
+        assert _published_school(app, "Elementary")["fetch_status"] == "ok"
+        browsed = _published_school(app, "Middle School")
+        assert browsed["fetch_status"] == "stale"
+        assert "last_successful_fetch" not in browsed
+
+        self._refresh(app, _FROZEN_NOW + datetime.timedelta(days=1))
+        recovered = _published_school(app, "Middle School")
+        assert recovered["fetch_status"] == "ok"
+        assert recovered["last_successful_fetch"]
+
     @pytest.mark.parametrize("previously_missing", [False, True])
     def test_month_browsing_does_not_clear_refresh_failure(self, previously_missing):
         app = _make_app()
@@ -853,10 +881,10 @@ class TestPerSchoolFreshness:
         _run(app._do_fetch_month("Elementary", "browsed-month"))
         browsed = next(s for s in app._school_data if s["name"] == "Elementary")
         assert browsed["month"] == 9
+        assert browsed["fetch_status"] == "stale"
         if previously_missing:
             assert "last_successful_fetch" not in browsed
         else:
-            assert browsed["fetch_status"] == "stale"
             assert browsed["last_successful_fetch"] == original["last_successful_fetch"]
         assert app.set_state.call_args.kwargs["state"] == "error"
 
