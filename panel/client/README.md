@@ -84,6 +84,12 @@ unavailable calendar is counted in a notice. All test events are made up.
   categories. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
+  Tap a film to open its details above the shelves: ratings, certification, runtime,
+  genres, director, release date, box office and tagline, each only when the movie list
+  carries it. The details follow every refresh. A film that leaves the list says so.
+  Back to titles, or Escape, returns to the shelves; the next Back closes the pop-up.
+  Opening a film sends no command and asks no movie service for more, so the synopsis
+  and showtimes are not shown.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
   With wall playback enabled, all nine feeds play as a single muted video.
   Tap a tile for that camera’s full frame. Back or Escape restores the wall,

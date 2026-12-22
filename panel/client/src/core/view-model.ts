@@ -47,7 +47,7 @@ export interface Entry {
   roomSection?: string
   expectUnlocked?: true
   movieCategories?: readonly string[]
-  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string }[]
+  movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
   countdowns?: readonly { title: string; text: string; target: string; active: boolean; art?: string }[]
   forecast?: readonly ForecastDay[]
   notices?: readonly Notice[]
@@ -303,7 +303,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
         if (!isText(category) || !['in_theaters', 'plex_movies', 'plex_shows', 'coming_soon'].includes(category)) return []
         if (!isText(title, 80) || !title.trim() || !isText(year, 4) || (year && !/^[1-9][0-9]{3}$/.test(year))) return []
         if (!isText(runtime, 4) || (runtime && (!/^[1-9][0-9]*$/.test(runtime) || Number(runtime) > 1440))) return []
-        return [{ category, title, year, runtime, ...rowArt(row.art) }]
+        const facts = isModel(row.details) ? Object.entries(row.details).filter((fact): fact is [string, string] =>
+          /^[a-z]{4,13}$/.test(fact[0]) && isText(fact[1], 160) && !!fact[1].trim()) : []
+        return [{ category, title, year, runtime, ...rowArt(row.art), ...(facts.length && { details: Object.fromEntries(facts) }) }]
       })
     }
   }
