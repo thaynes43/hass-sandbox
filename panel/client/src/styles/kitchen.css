@@ -93,19 +93,16 @@
   min-height: 0;
   display: grid;
   place-items: center;
-  container-type: size;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
-/* Fit the actual image edge to both axes. The default stage favours 3:4;
- * each decoded image supplies its own ratio, without changing the card.
- * Transparent unused space keeps the card's own surface visible. */
+/* Size portraits by height. Wider photos fit the same transparent frame. */
 .photo-frame > .photo {
-  width: min(100cqw, calc(100cqh * var(--photo-ratio, 0.75)));
-  height: auto;
-  aspect-ratio: var(--photo-ratio, 0.75);
+  height: 100%;
+  width: auto;
+  max-width: 100%;
   object-fit: contain;
   border-radius: 9px;
 }
-.photo-frame > .photo.muted { width: 100%; height: 100%; aspect-ratio: auto; }
 .portrait { display: flex; height: min(62vh, 650px); }
 .group .photo-frame + .reading { margin-top: 0.38em; }
 

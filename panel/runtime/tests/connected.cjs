@@ -1633,11 +1633,14 @@ async function checkWeek(display) {
         background: getComputedStyle(image).backgroundColor,
         stageBackground: getComputedStyle(image.parentElement).backgroundColor,
         objectFit: getComputedStyle(image).objectFit,
+        position: getComputedStyle(image).objectPosition,
       }
     })
     const expectedWidth = Math.min(fit.stage.width, fit.stage.height * fit.ratio)
     assert.ok(Math.abs(fit.box.width - expectedWidth) < 1, 'photo uses the largest proportional fit')
-    assert.ok(Math.abs(fit.box.height - expectedWidth / fit.ratio) < 1, 'photo keeps its original ratio')
+    // Landscape images are letterboxed within the full-height transparent box.
+    assert.ok(Math.abs(fit.box.height - fit.stage.height) < 1, 'photo can use the entire frame height')
+    assert.equal(fit.position, '50% 50%')
     assert.ok(Math.abs((fit.box.left + fit.box.right) - (fit.stage.left + fit.stage.right)) < 1, 'photo centres horizontally')
     assert.ok(Math.abs((fit.box.top + fit.box.bottom) - (fit.stage.top + fit.stage.bottom)) < 1, 'photo centres vertically')
     assert.equal(fit.background, 'rgba(0, 0, 0, 0)')

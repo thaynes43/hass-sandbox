@@ -150,7 +150,7 @@
           <article class="card"><BoardFrame frame={entry.boardFrame} /></article>
         {/if}
         {#if entry.photoRevision}
-          <article class="card portrait"><Photo revision={entry.photoRevision} album={entry.photoFilter} /></article>
+          <article class="card portrait"><span class="photo-frame"><Photo revision={entry.photoRevision} album={entry.photoFilter} /></span></article>
         {/if}
       {:else}
         <p class="card muted">This is no longer reported.</p>
