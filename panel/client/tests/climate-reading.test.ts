@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import type { Component } from 'svelte'
+import { compile, parse } from 'svelte/compiler'
+import { render } from 'svelte/server'
+import ts from 'typescript'
+import { NOT_REPORTED, comfortView, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
+import { attributeRows, readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
+
+// The climate detail's nested readings. The markup is rendered on the server with a reading already open, and the
+// component's own handlers run against a stand-in document. Real touch, focus and scrolling need a browser.
+// Every label and number is made up.
+const VIEW = new URL('../src/views/ClimateDetail.svelte', import.meta.url)
+const OPENED = 'let opened: { key: string; top: number } | null = $state.raw(null)'
+const NOW = Date.parse('2031-01-06T12:00:00Z')
+
+registerHooks({
+  load(url, context, next) {
+    const { pathname, searchParams } = new URL(url)
+    if (!pathname.endsWith('.svelte')) return next(url, context)
+    // The existing controls need the browser runtime. A stand-in shows where they are mounted, as in a controls build.
+    let source = pathname.endsWith('/DeviceActions.svelte')
+      ? '<script>let { entry } = $props()</script><i data-testid="controls-{entry.key}"></i>'
+      : readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
+    const key = searchParams.get('opened')
+    if (key !== null) {
+      assert.ok(source.includes(OPENED))
+      source = source.replace(OPENED, OPENED.replace('(null)', `(${JSON.stringify({ key, top: 0 })})`))
+    }
+    return { format: 'module', shortCircuit: true, source: compile(source, { filename: pathname, generate: 'server' }).js.code }
+  },
+})
+
+const raw = (kind: string, label: string, state: string | null, attributes: Record<string, AttributeValue> = {}) =>
+  ({ label, group: 'climate', kind, state, attributes })
+const read = (model: Record<string, unknown>): readonly Entry[] => readView('home', model).byGroup.climate ?? []
+
+const MODEL = {
+  a1: raw('climate', 'Made-up lower', 'heat', { current_temperature: 67.5, temperature: 70, hvac_action: 'heating', current_humidity: 41 }),
+  a2: raw('climate', 'Made-up upper', 'unavailable'),
+  b1: raw('binary_sensor', 'Den motion', 'on', { device_class: 'occupancy' }),
+  b2: raw('binary_sensor', 'Loft motion', null, { device_class: 'motion' }),
+  c1: raw('sensor', 'Lower humidity', '41', { unit_of_measurement: '%', device_class: 'humidity' }),
+  c2: raw('sensor', 'Lower temperature', '67.5', { unit_of_measurement: '°F', device_class: 'temperature' }),
+  d1: raw('sensor', 'Remote battery', '80', { unit_of_measurement: '%', device_class: 'battery' }),
+}
+
+async function draw(entries: readonly Entry[], opened?: string, stale?: boolean): Promise<string> {
+  const query = opened === undefined ? '' : `?${new URLSearchParams({ opened })}`
+  const module = await import(`${VIEW.href}${query}`) as { default: Component<{ entries: readonly Entry[]; now: number; stale?: boolean }> }
+  return render(module.default, { props: { entries, now: NOW, stale } }).body.replace(/<!--.*?-->/g, '')
+}
+const ids = (html: string, prefix: string) => [...html.matchAll(new RegExp(`data-testid="${prefix}-([^"]+)"`, 'g'))].map(([, id]) => id)
+
+test('sensors are grouped by reported type, each once and in order, and never by name', () => {
+  const { others } = comfortView(read(MODEL), NOW)
+  assert.deepEqual(sensorSections(others).map(({ title, entries }) => [title, entries.map(({ key }) => key)]), [
+    ['Temperature', ['c2']], ['Humidity', ['c1']], ['Occupancy and motion', ['b1', 'b2']], ['Other readings', ['d1']],
+  ])
+  // A unit of degrees is enough. A percentage, a name or a wrong kind is not.
+  const loose = read({
+    e1: raw('sensor', 'Made-up', '20', { unit_of_measurement: '°C' }),
+    e2: raw('sensor', 'Humidity', '40', { unit_of_measurement: '%' }),
+    e3: raw('binary_sensor', 'Temperature', 'on', { device_class: 'temperature' }),
+    e4: raw('sensor', 'Motion', 'on', { device_class: 'motion' }),
+    e5: raw('sensor', 'Bare', '3'),
+  })
+  assert.deepEqual(sensorSections(loose).map(({ title, entries }) => [title, entries.length]), [['Temperature', 1], ['Other readings', 4]])
+  assert.deepEqual(sensorSections([]), [])
+})
+
+test('the comparison with the target uses the numbers shown and is left out when any is missing', () => {
+  const gap = (state: string | null, attributes: Record<string, AttributeValue>) =>
+    comfortView(read({ z: raw('climate', 'Zone', state, attributes) }), NOW).zones[0].gap
+  assert.equal(gap('heat', { current_temperature: 67.5, temperature: 70 }), '2.5° below target')
+  assert.equal(gap('cool', { current_temperature: '70.3', temperature: '70.1' }), '0.2° above target')
+  assert.equal(gap('heat', { current_temperature: 70.04, temperature: 70 }), 'At target')
+  const pair = { target_temp_low: 66, target_temp_high: 72 }
+  assert.equal(gap('heat_cool', { ...pair, current_temperature: 66 }), 'Within target range')
+  assert.equal(gap('auto', { ...pair, current_temperature: 65 }), '1° below heat target')
+  assert.equal(gap('auto', { ...pair, current_temperature: 73.5 }), '1.5° above cool target')
+  for (const [state, attributes] of [
+    ['heat', {}], ['heat', { temperature: 70 }], ['heat', { current_temperature: 70 }], ['heat', { current_temperature: 'error', temperature: 70 }],
+    ['off', { current_temperature: 60, temperature: 70 }], [null, { current_temperature: 60, temperature: 70 }],
+    ['unavailable', { current_temperature: 60, temperature: 70 }], ['auto', { current_temperature: 70, target_temp_low: 66 }],
+    ['auto', { current_temperature: 70, target_temp_low: 72, target_temp_high: 66 }],
+  ] as const) assert.equal(gap(state, attributes), null, `${state} ${JSON.stringify(attributes)}`)
+})
+
+test('a malformed or missing sensor state is said in words and never gains a unit or a number', () => {
+  const say = (state: string | null, kind = 'sensor') => {
+    const { value, tone } = sensorReading(read({ s: raw(kind, 'S', state, { unit_of_measurement: '°F', device_class: 'temperature' }) })[0], NOW)
+    return [value, tone]
+  }
+  assert.deepEqual(say('67.46'), ['67.5°F', 'idle'])
+  assert.deepEqual(say(null), ['Unavailable', 'na'])
+  assert.deepEqual(say('unavailable'), ['Unavailable', 'na'])
+  assert.deepEqual(say('unknown'), ['Unknown', 'na'])
+  for (const blank of ['', '  ', '_', '--']) assert.deepEqual(say(blank), [NOT_REPORTED, 'na'], JSON.stringify(blank))
+  assert.equal(say('error')[0], 'Error')
+  assert.equal(say('made_up', 'binary_sensor')[0], 'Made up')
+})
+
+test('the list opens every reading from a named button and the generic attributes wait for the detail', async () => {
+  const html = await draw(read(MODEL))
+  assert.deepEqual(ids(html, 'open').sort(), Object.keys(MODEL))
+  assert.equal(html.match(/<button type="button"/g)?.length, 7)
+  assert.deepEqual(ids(html, 'controls'), ['a1'], 'only a thermostat that can be read keeps its controls')
+  assert.match(html, /aria-label="Details for Made-up lower"/)
+  assert.deepEqual([...html.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map(([, title]) => title),
+    ['Made-up lower', 'Made-up upper', 'Temperature', 'Humidity', 'Occupancy and motion', 'Other readings'])
+  for (const text of ['67.5°', '70°', 'Heating', '41%', '67.5°F', 'Occupied', '80%']) assert.ok(html.includes(text), text)
+  assert.doesNotMatch(html, /Compared with target|Battery|climate-back/)
+  assert.match(await draw([]), /This is no longer reported\./)
+})
+
+test('an open thermostat or sensor shows its own live values, every attribute and a way back', async () => {
+  const entries = read(MODEL)
+  const zone = await draw(entries, 'a1')
+  assert.deepEqual(ids(zone, 'detail'), ['a1'])
+  assert.deepEqual(ids(zone, 'controls'), ['a1'])
+  for (const text of ['Back to climate', 'Heating', '41%', 'Compared with target', '2.5° below target', 'keeps no history']) assert.ok(zone.includes(text), text)
+  assert.doesNotMatch(zone, /Last known|Den motion|Made-up upper/)
+
+  for (const key of ['c1', 'c2', 'b1', 'd1']) {
+    const html = await draw(entries, key)
+    const entry = entries.find((each) => each.key === key)!
+    assert.deepEqual(ids(html, 'detail'), [key])
+    assert.deepEqual(ids(html, 'controls'), [])
+    assert.ok(html.includes(sensorReading(entry, NOW).value))
+    for (const [name, value] of attributeRows(entry, NOW)) assert.ok(html.includes(`>${name}</dt>`) && html.includes(`>${value}</dd>`), name)
+  }
+  // The next update shows in place, without reopening.
+  const moved = await draw(read({ ...MODEL, c2: raw('sensor', 'Lower temperature', '69', { unit_of_measurement: '°F' }) }), 'c2')
+  assert.ok(moved.includes('69°F') && !moved.includes('67.5°F'))
+})
+
+test('stale, unavailable and removed readings say so and keep the way back', async () => {
+  const entries = read(MODEL)
+  const stale = await draw(entries, 'c2', true)
+  assert.match(stale, /role="status"[^>]*>Last known reading\. It may be out of date\./)
+  assert.ok(stale.includes('67.5°F'))
+
+  const lost = await draw(entries, 'a2')
+  assert.ok(lost.includes('Unavailable') && lost.includes(NOT_REPORTED))
+  assert.doesNotMatch(lost, /\d°|Compared with target/)
+  assert.ok((await draw(entries, 'b2')).includes('Unavailable'))
+
+  const gone = await draw(read({ a1: MODEL.a1 }), 'c2')
+  assert.match(gone, /This reading is no longer reported\./)
+  assert.doesNotMatch(gone, /67\.5|keeps no history/)
+  for (const html of [stale, lost, gone]) assert.match(html, /data-testid="climate-back"/)
+})
+
+// The component's script as shipped, with runes and the document replaced.
+type Escape = { key: string; repeat?: boolean; defaultPrevented?: boolean; target: unknown }
+
+function rig() {
+  const script = parse(readFileSync(VIEW, 'utf8'), { filename: 'ClimateDetail.svelte', modern: true }).instance!.content as unknown as { start: number; end: number }
+  const text = readFileSync(VIEW, 'utf8').slice(script.start, script.end).replace(/^\s*import .*$/gm, '')
+  const code = ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText
+  const focused: string[] = []
+  const inside = {}
+  const body = {}
+  const nodes: Record<string, { scrollTop: number; focus(): void; contains(node: unknown): boolean }> = {}
+  const show = (...names: string[]) => {
+    for (const name of Object.keys(nodes)) delete nodes[name]
+    for (const name of names) nodes[name] = { scrollTop: 0, focus: () => focused.push(name), contains: (node) => node === inside }
+  }
+  const document = {
+    body,
+    querySelector: (selector: string) => nodes[/"(.*)"/.exec(selector)![1]] ?? null,
+    getElementById: (id: string) => nodes[id] ?? null,
+  }
+  const state = Object.assign(() => null, { raw: (value: unknown) => value })
+  const view = new Function('$props', '$derived', '$state', 'tick', 'document', 'comfortView', 'sensorSections',
+    `${code}\nreturn { open, back, onkeydown, at: () => opened }`)(
+    () => ({ entries: [], now: NOW }), (value: unknown) => value, state, () => Promise.resolve(), document, comfortView, sensorSections,
+  ) as { open(key: string): void; back(): void; onkeydown(event: unknown): void; at(): { key: string; top: number } | null }
+  const press = (event: Escape) => {
+    let taken = false
+    view.onkeydown({ repeat: false, defaultPrevented: false, ...event, preventDefault: () => { taken = true } })
+    return taken
+  }
+  return { ...view, press, show, nodes, focused, inside, body, settle: () => new Promise((resolve) => setImmediate(resolve)) }
+}
+
+test('a tap opens with focus on Back, and Back returns to the same place and button', async () => {
+  const { open, back, at, show, nodes, focused, settle } = rig()
+  show('climate-detail', 'open-c2')
+  nodes['climate-detail'].scrollTop = 340
+  open('c2')
+  assert.deepEqual(at(), { key: 'c2', top: 340 })
+  show('climate-reading', 'climate-back')
+  await settle()
+  assert.deepEqual(focused, ['climate-back'])
+
+  back()
+  assert.equal(at(), null)
+  show('climate-detail', 'open-c2')
+  await settle()
+  assert.equal(nodes['climate-detail'].scrollTop, 340)
+  assert.deepEqual(focused, ['climate-back', 'open-c2'])
+
+  // The reading went away while it was open: focus falls to the sheet's own Back.
+  open('c2')
+  show('climate-back')
+  await settle()
+  back()
+  show('climate-detail', 'detail-back')
+  await settle()
+  assert.equal(focused.at(-1), 'detail-back')
+  // A second Back does nothing.
+  back()
+  await settle()
+  assert.equal(focused.length, 4)
+})
+
+test('Escape steps back once and is left to the shell in the list, in another layer or when held', () => {
+  const { open, at, press, show, inside, body } = rig()
+  show('climate-detail', 'climate-reading')
+  assert.equal(press({ key: 'Escape', target: body }), false, 'nothing open')
+  open('a1')
+  for (const [name, event] of Object.entries({
+    'another key': { key: 'Enter', target: inside },
+    held: { key: 'Escape', repeat: true, target: inside },
+    taken: { key: 'Escape', defaultPrevented: true, target: inside },
+    'another layer': { key: 'Escape', target: {} },
+  })) {
+    assert.equal(press(event), false, name)
+    assert.equal(at()?.key, 'a1', name)
+  }
+  assert.equal(press({ key: 'Escape', target: inside }), true)
+  assert.equal(at(), null)
+  assert.equal(press({ key: 'Escape', target: inside }), false, 'the next one closes the sheet')
+  open('a1')
+  assert.equal(press({ key: 'Escape', target: body }), true)
+})

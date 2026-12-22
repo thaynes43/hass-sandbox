@@ -454,3 +454,62 @@ test('a native button click uses its original handle once and a moved, cancelled
   invoke({ ...pointer, isTrusted: false, detail: 0 }, current)
   assert.deepEqual(hits, ['original'])
 })
+
+test('Home playback offers the one action that fits the reported state, and only when granted', () => {
+  const media = (state: string | null, ops: string[]) => device('media_player', 'music', state, {}, ops, 'home')
+  for (const [state, operation] of [['playing', 'pause'], ['paused', 'play'], ['idle', 'play']]) {
+    const player = media(state, ['play', 'pause'])
+    const playback = player.controls.playback(player.entry)
+    assert.equal(playback?.operation, operation)
+    assert.equal(playback?.enabled, true)
+    playback?.invoke()
+    assert.deepEqual(player.calls, [{ id: lightKey + '.' + operation, args: {} }])
+  }
+  for (const state of ['off', 'standby', 'buffering', 'unknown', 'unavailable', '', null]) {
+    const player = media(state, ['play', 'pause'])
+    assert.equal(player.controls.playback(player.entry), undefined, String(state))
+  }
+  // No grant, or only another one: no button at all.
+  for (const player of [media('playing', []), media('playing', ['play', 'volume'])]) {
+    assert.equal(player.controls.playback(player.entry), undefined)
+  }
+  const light = device('light', 'lights', 'on', {}, ['set'])
+  assert.equal(light.controls.playback(light.entry), undefined)
+})
+
+test('Home playback retains the submitted action across player updates and reports its own failure', () => {
+  for (const [op, from, to, reverse, verb] of [
+    ['pause', 'playing', 'paused', 'play', 'Pause'],
+    ['play', 'idle', 'playing', 'pause', 'Play'],
+  ] as const) {
+    for (const both of [true, false]) {
+      const ops = both ? [op, reverse] : [op]
+      const { binding, controls, entry, calls } = device('media_player', 'music', from, {}, ops, 'home')
+      const id = entry.key + '.' + op
+      const allowed = ops.map(name => entry.key + '.' + name)
+      const update = (state: string, patch: Partial<SessionState>, grants = allowed) => {
+        const model = { [entry.key]: { ...entry, state } }
+        const player = get(readView('home', model).entries)
+        const session = live(model, { viewId: 'home', requestedViewId: 'home', ...patch })
+        return binding.update(session, [player], grants).playback(player)
+      }
+      controls.playback(entry)?.invoke()
+      for (const state of ['buffering', to]) {
+        const pending = update(state, { pendingActions: [id] })
+        assert.equal(pending?.operation, op)
+        assert.equal(pending?.pending, true)
+        assert.equal(pending?.enabled, false)
+        pending?.invoke()
+      }
+      const feedback = { id: 1, actionId: id, reason: both ? 'error' : 'timeout' } as const
+      const failed = update(to, { feedback })
+      assert.equal(failed?.note, verb + (both ? ' · Not confirmed' : ' · No confirmation'))
+      assert.equal(failed?.operation, both ? reverse : op)
+      assert.equal(failed?.enabled, both)
+      if (!both) failed?.invoke()
+      assert.deepEqual(calls, [{ id, args: {} }])
+      assert.equal(update(to, { feedback }, []), undefined)
+      assert.equal(update(to, {})?.operation, both ? reverse : undefined)
+    }
+  }
+})

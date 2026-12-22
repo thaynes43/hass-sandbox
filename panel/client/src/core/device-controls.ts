@@ -1,7 +1,6 @@
 import { brightnessPercent, type Entry } from './view-model.ts'
-import { supportsAction, type FeedbackReason, type SessionState } from './session.ts'
-import { ROOMS } from './router.ts'
-import type { Model } from './protocol.ts'
+import type { SessionState } from './session.ts'
+import { bindGrants, playerReady, type Playback, type Send } from './device-grants.ts'
 
 interface Action {
   enabled: boolean
@@ -23,11 +22,8 @@ export interface DeviceControls {
   level(entry: Entry): (Action & { value: number; steps?: number[]; invoke(value: number): void }) | undefined
   action(entry: Entry, operation: Operation): Button | undefined
   adjustments(entry: Entry): Adjustment[]
-}
-
-const messages: Record<FeedbackReason, string> = {
-  rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
-  disconnected: 'Connection lost', unavailable: 'No confirmation',
+  /** The pending action, then the next granted action or a disabled last result. */
+  playback(entry: Entry): Playback | undefined
 }
 
 export const entryVerbs = { lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close' }
@@ -69,8 +65,7 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
     case 'unlock': return state === 'locked'
     case 'open_door': return type === 'garage' && state === 'closed'
     case 'close_door': return type === 'garage' && state === 'open'
-    case 'play': return state === 'paused' || state === 'idle'
-    case 'pause': return state === 'playing'
+    case 'play': case 'pause': return playerReady(state, op)
     // A known, granted shade scene has no timestamp until its first activation.
     case 'activate': return !!state && state !== 'unavailable'
     case 'shade_open': {
@@ -84,62 +79,10 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
   }
 }
 
-type Send = (id: string, args: Model) => string | null
-type Target = { entry: Entry; epoch: number; operations: string[]; busy: boolean }
-
-/**
- * One binding per visible surface. Process every authoritative update, including
- * transitions within a single render. A held handle survives unrelated updates
- * only. The gateway owns authorization and confirmation.
- */
 export function bindRoom(viewId: string, send: Send, steppedFans = false) {
-  const home = viewId === 'home'
-  const known = home || ROOMS.some(([slug]) => viewId === 'rooms/' + slug)
-  let targets = new Map<string, Target>()
-
+  const binding = bindGrants(viewId, send)
   function update(state: SessionState, entries: readonly Entry[], grants: readonly string[]): DeviceControls {
-    const current = new Map<string, Target>()
-    const live = known && state.viewId === viewId && state.requestedViewId === viewId &&
-      state.phase === 'live' && state.controlsEnabled && !state.stale && state.available && !state.denied
-    if (live && state.epoch !== null && state.model && grants.length) {
-      const allowed = new Map<string, string[]>()
-      for (const grant of grants) {
-        const [key, op, extra] = grant.split('.')
-        if (extra !== undefined) continue
-        const list = allowed.get(key) ?? []
-        list.push(op)
-        allowed.set(key, list)
-      }
-      for (const entry of entries) {
-        const { key, group, kind } = entry
-        if (!/^item_[0-9a-f]{24}$/.test(key) || !Object.hasOwn(state.model, key)) continue
-        const operations = allowed.get(key)?.filter(op => supportsAction(viewId, kind, group, op))
-        if (!operations?.length) continue
-        const busy = state.pendingActions.some(id => id.startsWith(key + '.'))
-        const prior = targets.get(key)
-        // readView reuses an Entry until that particular model value changes.
-        const unchanged = prior && prior.epoch === state.epoch && prior.entry === entry &&
-          prior.operations.join() === operations.join() && prior.busy === busy
-        current.set(key, unchanged ? prior : { entry, epoch: state.epoch, operations, busy })
-      }
-    }
-    targets = current
-
-    function handle(entry: Entry, operation: string, valid: boolean) {
-      const target = current.get(entry.key)
-      if (!target || target.entry !== entry || !target.operations.includes(operation)) return
-      const id = entry.key + '.' + operation
-      const pending = state.pendingActions.includes(id)
-      const enabled = !target.busy && valid
-      const note = target.busy ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
-        state.activated === id ? 'Scene activated' : ''
-      return {
-        enabled, pending, note,
-        submit(args: Model) {
-          if (enabled && targets.get(entry.key) === target) send(id, args)
-        },
-      }
-    }
+    const { has, handle, playback } = binding.update(state, entries, grants)
 
     function action(entry: Entry, operation: Operation): Button | undefined {
       if (operation.startsWith('shade_') && ['garage', 'door', 'gate'].includes(String(entry.attributes.device_class))) return
@@ -194,8 +137,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
     }
 
     return {
-      has: entry => current.get(entry.key)?.entry === entry,
-      action, adjustments,
+      has, action, adjustments, playback,
       power(entry) {
         const a = handle(entry, 'set', entry.state === 'on' || entry.state === 'off')
         if (!a) return
@@ -217,5 +159,5 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
       },
     }
   }
-  return { update, clear: () => targets.clear() }
+  return { update, clear: binding.clear }
 }

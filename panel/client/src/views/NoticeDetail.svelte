@@ -1,43 +1,42 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
   import Photo from './Photo.svelte'
-  import { keyStep, noticeSheet, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
+  import { holdPin, keyStep, lifetimeText, noticeSheet, priorityText, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
   import { attributeRows, type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
 
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
-  interface Point {
-    pointerId: number
-    pointerType: string
-    isPrimary: boolean
-    clientX: number
-    clientY: number
-  }
-
   // The reader's place per sensor. A sensor with no place follows the display.
   let pins: Readonly<Record<string, Pin | null>> = $state.raw({})
   // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
-  let current: string | null = $state.raw(null)
+  let current: string | null = null
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
-  let touch: { id: number; x: number; y: number } | null = null
+  let touch: globalThis.PointerEvent | null = null
 
   const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
 
   // Null is a dismissed selection awaiting acknowledgement. Forget the
   // selected text as soon as it leaves the feed, even if it returns later.
   $effect(() => {
-    const missing = Object.keys(pins).filter((key) => pins[key] !== null &&
-      !sheets.some((sheet) => sheet.entry.key === key && !sheet.live))
-    if (missing.length) pins = { ...pins, ...Object.fromEntries(missing.map((key) => [key, null])) }
+    let next: Record<string, Pin | null> | undefined
+    for (const key of Object.keys(pins)) {
+      if (pins[key] && !sheets.some((sheet) => sheet.entry.key === key && !sheet.live)) {
+        next ??= { ...pins }
+        next[key] = null
+      }
+    }
+    if (next) pins = next
   })
 
   function place(key: string, pin: Pin | null): void {
-    pins = Object.fromEntries([...Object.entries(pins).filter(([held]) => held !== key), ...(pin ? [[key, pin] as const] : [])])
+    const next = { ...pins, [key]: pin }
+    if (!pin) delete next[key]
+    pins = next
     current = key
   }
 
-  // A step past either end does nothing: the list has a first and a last text.
+  // A step past either end goes round, as on the deployed card. Turning never pauses the publisher.
   function turn(sheet: NoticeSheet, delta: number): void {
     const pin = stepPin(sheet, delta)
     if (pin) place(sheet.entry.key, pin)
@@ -56,16 +55,16 @@
 
   // A mouse keeps its drag for selecting text. The stage pans up and down natively, so a
   // vertical move scrolls the text and ends here as a cancel.
-  function down(key: string, event: Point): void {
+  function down(key: string, event: globalThis.PointerEvent): void {
     current = key
-    touch = event.isPrimary && event.pointerType !== 'mouse' ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null
+    touch = event.isPrimary && event.pointerType !== 'mouse' ? event : null
   }
 
-  function up(sheet: NoticeSheet, event: Point): void {
+  function up(sheet: NoticeSheet, event: globalThis.PointerEvent): void {
     const start = touch
     touch = null
-    if (!start || start.id !== event.pointerId) return
-    const delta = swipeStep(event.clientX - start.x, event.clientY - start.y)
+    if (!start || start.pointerId !== event.pointerId) return
+    const delta = swipeStep(event.clientX - start.clientX, event.clientY - start.clientY)
     if (delta) turn(sheet, delta)
   }
 </script>
@@ -79,6 +78,8 @@
     {#if sheet.mode === 'list' && sheet.shown}
       {@const shown = sheet.shown}
       {@const count = sheet.notices.length}
+      {@const priority = priorityText(shown.priority)}
+      {@const lifetime = lifetimeText(shown, now)}
       <article
         class="card notice"
         data-testid="detail-{entry.key}"
@@ -93,8 +94,14 @@
           {#if sheet.summary}
             <span class="summary muted ell" data-testid="notice-summary">{sheet.summary}</span>
           {/if}
+          {#if sheet.paused}
+            <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
+          {/if}
           {#if sheet.live}
             <span class="chip tint" data-testid="notice-following"><Icon name="notifications" />Live</span>
+            {#if count > 1}
+              <button type="button" class="chip" data-testid="notice-hold" onclick={() => place(entry.key, holdPin(sheet))}>Hold here</button>
+            {/if}
           {:else}
             <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
               <Icon name="undo" />Back to live
@@ -124,6 +131,12 @@
             {:else}
               <span class="mark muted" data-testid="notice-inactive">Not on display now</span>
             {/if}
+            {#if priority}
+              <span class="mark" class:tag={shown.priority === 100} class:muted={shown.priority !== 100} data-testid="notice-priority">{priority}</span>
+            {/if}
+            {#if lifetime}
+              <span class="mark muted" data-testid="notice-lifetime">{lifetime}</span>
+            {/if}
             <span class="count" data-testid="notice-position">{sheet.index + 1} of {count}</span>
           </p>
           <div class="caption">
@@ -147,7 +160,6 @@
               type="button"
               class="chip step"
               data-testid="notice-previous"
-              aria-disabled={sheet.index === 0}
               onclick={() => turn(sheet, -1)}
             >
               <Icon name="back" />Previous
@@ -161,7 +173,6 @@
               type="button"
               class="chip step"
               data-testid="notice-next"
-              aria-disabled={sheet.index === count - 1}
               onclick={() => turn(sheet, 1)}
             >
               Next<Icon name="next" />
@@ -180,7 +191,7 @@
           <p class="muted">{reading.detail}</p>
         {/if}
         {#if sheet.mode === 'empty'}
-          <p class="muted" data-testid="notice-none">No notices are listed right now.</p>
+          <p class="muted" data-testid="notice-none">No new notifications.</p>
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>
@@ -219,10 +230,14 @@
     max-width: 920px;
   }
 
-  .notice {
+  .notice,
+  .stage {
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .notice {
     overflow-wrap: anywhere;
   }
 
@@ -239,10 +254,7 @@
 
   /* The text sits on a raised stage. Its edge is the second sign, after the words, of what is on display. */
   .stage {
-    display: flex;
     flex: 1;
-    flex-direction: column;
-    gap: 12px;
     min-height: 0;
     padding: 16px 24px 20px;
     background: var(--high);
@@ -268,11 +280,9 @@
   }
 
   .caption {
-    flex: 1;
     display: grid;
     flex: 1;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     min-height: 0;
   }
 
@@ -282,7 +292,6 @@
   }
 
   .caption :global(img.art) {
-    width: 100%;
     height: 100%;
     align-self: center;
     object-fit: contain;
@@ -317,11 +326,6 @@
     background: var(--high);
   }
 
-  .step[aria-disabled='true'] {
-    color: var(--muted);
-    transform: none;
-  }
-
   /* One mark per text: the wide one is the text shown, the filled one is on display. */
   .pips {
     display: flex;
@@ -339,18 +343,13 @@
     border-radius: var(--pill);
   }
 
-  .pip.now {
-    border-color: var(--primary);
-    background: var(--primary);
-  }
-
   .pip.here {
     width: 36px;
     border-color: var(--ink);
     background: var(--ink);
   }
 
-  .pip.here.now {
+  .pip.now {
     border-color: var(--primary);
     background: var(--primary);
   }

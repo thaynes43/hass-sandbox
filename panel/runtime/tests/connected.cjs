@@ -859,11 +859,21 @@ async function checkLan(display) {
     const card = id('group-' + (group === 'countdown' ? 'timers' : group))
     await card.tap()
     if (group === 'countdown') await id('switch-time').tap()
+    // Climate now leads with a sensor list. Open the reading before checking its heading.
+    if (group === 'climate') {
+      await id('open-row_0_' + i).tap()
+      await id('climate-reading').getByText('20°C', { exact: true }).waitFor()
+    }
     await detail
       .getByTestId(`detail-row_0_${i}`)
       .getByRole('heading', { name: `Reading 0 group ${i}`, exact: true })
       .waitFor()
     assert.equal(await detailRows.count(), 1)
+    if (group === 'climate') {
+      await id('climate-back').tap()
+      await id('open-row_0_' + i).waitFor()
+      assert.equal(await id('climate-reading').count(), 0)
+    }
     await back.tap()
     await card.waitFor()
   }
@@ -2218,6 +2228,12 @@ async function checkWeek(display) {
   await id('switch-time').tap()
   assert.equal(await id('countdown-row').count(), 2)
   assert.match(await id('countdown-active').innerText(), /Day trip/)
+  await id('countdown-next').tap()
+  await id('countdown-active').getByText('Birthday').waitFor()
+  assert.equal(await id('countdown-active').getAttribute('data-view'), 'browse')
+  await id('countdown-live').tap()
+  await id('countdown-active').getByText('Day trip').waitFor()
+  assert.equal(await id('countdown-active').getAttribute('data-view'), 'live')
   await send('week birthday')
   await id('countdown-active').getByText('Birthday').waitFor()
   assert.match(await id('countdown-active').innerText(), /NOW/)

@@ -65,7 +65,6 @@
 
 [data-palette='glass'] .rail a {
   --wash: color-mix(in srgb, var(--tint) 15%, light-dark(#fffc, #1d242de6));
-  font-weight: 400;
 }
 
 [data-palette='glass'] .home .group.hero {
@@ -80,13 +79,8 @@
   --card: 32px;
 }
 
-[data-palette='glass'] .clock,
-[data-palette='glass'] .home .group.hero .lead .big {
+[data-palette='glass'] .clock {
   font-weight: 400;
-}
-
-[data-palette='glass'] .home .group .title {
-  font-size: 1em;
 }
 
 [data-palette='glass'] .home .place:not([data-fit='half']) :is(
@@ -99,14 +93,8 @@
   letter-spacing: 0.13em;
 }
 
-[data-palette='glass'] .home .group .badge {
-  border-radius: 36%;
-  background: linear-gradient(#fff1, transparent), color-mix(in srgb, currentColor 12%, transparent);
-}
-
 [data-palette='glass'] .home .group .cal-row {
   border-color: var(--primary);
-  background: light-dark(#b1e1f977, #007c9c47);
 }
 
 [data-palette='glass'] .home .group:has(.vb):not([data-arr]) {
