@@ -69,7 +69,7 @@
   svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   path { fill: none; }
   .line { stroke: var(--primary); stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-  .area { fill: color-mix(in srgb, var(--primary) 16%, transparent); }
+  .area { stroke: none; fill: color-mix(in srgb, var(--primary) 16%, transparent); }
   i { position: absolute; inset: 0 auto 0 0; width: 2px; margin-left: -1px; background: var(--muted); pointer-events: none; }
   figcaption { display: flex; justify-content: space-between; gap: 12px; min-height: 24px; color: var(--muted); font: 400 17px/24px var(--font); }
   figcaption b { color: var(--ink); font-weight: 500; }
