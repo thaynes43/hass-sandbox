@@ -10,12 +10,14 @@ these shapes, and never sends it to a browser:
   ``/local/countdown/images/<uuid4>.png`` then ``?v=<mtime>`` when the version is not 0
 * DashboardNotifyApp ``notifications[*].image_url``:
   ``/local/dashboard-notify/<name>.png`` then an optional ``?v=<mtime>``
+* DashboardNotifyApp ``placeholder_url``, its picture for a time without notices:
+  ``/local/dashboard-notify/no_notifications_<time>.png`` then an optional ``?v=<mtime>``
 
 Anything else is rejected whole (never trimmed or repaired): another directory, a hidden
 or nested file, a path segment over 128 characters, an encoded or non-ASCII character,
-or an unknown query. Placeholder names beginning with ``no_notifications_`` are also
-rejected. Browsers see only
-``art``, :func:`panel_gateway.photo_reference.photo_revision` of the path: 24 lowercase
+or an unknown query. A placeholder is never the picture of a notice, and is named only
+while no notice is shown, as ``idleArt``. Browsers see only
+``art`` (or ``idleArt``), :func:`panel_gateway.photo_reference.photo_revision` of the path: 24 lowercase
 hex characters, keyed per process, which reveal no path, ID or file time.
 
 This module imports only the policy and the photo reference, so every row module may
@@ -35,6 +37,8 @@ ART_KEY: Final = "art"
 POSTER_KEY: Final = "poster"
 IMAGE_URL_KEY: Final = "image_url"
 IMAGE_VERSION_KEY: Final = "image_version"
+IDLE_KEY: Final = "idleArt"
+IDLE_URL_KEY: Final = "placeholder_url"
 HOME_VIEW: Final = "home"
 ROW_LISTS: Final = ("movieRows", "countdowns", "notices")
 MAX_PATH_SEGMENT: Final = 128  # includes the extension, excludes the query
@@ -51,6 +55,7 @@ _NOTICE = re.compile(
     rf"(?:\?v={_NUMBER})?",
     re.ASCII,
 )
+_IDLE = re.compile(rf"/local/dashboard-notify/no_notifications_{_NUMBER}\.png(?:\?v={_NUMBER})?", re.ASCII)
 _MAX_VERSION = 999_999_999_999
 _MAX_LISTED = 1024  # entries read from one published list when collecting current paths
 
@@ -69,6 +74,14 @@ def poster_art(value: object) -> str | None:
 def notice_art(value: object) -> str | None:
     """A published notification image path, exactly as DashboardNotifyApp writes it, else ``None``."""
     return _match(_NOTICE, value)
+
+
+def idle_art(value: object) -> str | None:
+    """The published picture for a time without notices, exactly as DashboardNotifyApp writes it, else ``None``.
+
+    It is kept apart from :func:`art_reference`, which goes on refusing it as any row's picture.
+    """
+    return _match(_IDLE, value)
 
 
 def countdown_art(entry: object) -> str | None:
@@ -120,6 +133,8 @@ def _cached_paths(data: Mapping[str, object]) -> Iterator[str]:
     for item in _listed(data.get("notifications")):
         if isinstance(item, Mapping) and (image := notice_art(item.get(IMAGE_URL_KEY))) is not None:
             yield image
+    if (idle := idle_art(data.get(IDLE_URL_KEY))) is not None:
+        yield idle
 
 
 def _projected(model: Mapping[str, object]) -> set[str]:
@@ -128,11 +143,10 @@ def _projected(model: Mapping[str, object]) -> set[str]:
     for value in model.values():
         if not isinstance(value, Mapping):
             continue
+        arts = [value.get(IDLE_KEY)]
         for name in ROW_LISTS:
-            for row in _listed(value.get(name)):
-                art = row.get(ART_KEY) if isinstance(row, Mapping) else None
-                if isinstance(art, str) and REVISION.fullmatch(art):
-                    found.add(art)
+            arts += [row.get(ART_KEY) for row in _listed(value.get(name)) if isinstance(row, Mapping)]
+        found.update(art for art in arts if isinstance(art, str) and REVISION.fullmatch(art))
     return found
 
 
@@ -145,7 +159,7 @@ def current_art(
 
     ``states`` and ``attributes`` are the upstream cache, exactly what the gateway projects
     from. Home is projected with the same policy, so a path is returned only when its
-    revision is in a movie, countdown or notice row that projection carries: nothing from a
+    revision is in a movie, countdown or notice row (or is the idle picture) that projection carries: nothing from a
     hidden, private, invalid, deduplicated or capped row, another view, an unbound
     publisher or an unavailable source. There is no path input: a caller can only look up
     a revision in this map.

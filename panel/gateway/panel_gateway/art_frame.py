@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Final
 
 from PIL import Image, ImageOps
 
-from panel_gateway.art_reference import MAX_PATH_SEGMENT, poster_art
+from panel_gateway.art_reference import MAX_PATH_SEGMENT, idle_art, poster_art
 from panel_gateway.camera_reader import MAX_CAMERA_BYTES, CameraReader, CameraReadError
 from panel_gateway.clock import Clock, MonotonicClock
 from panel_gateway.connected import PROFILE_ID
@@ -148,7 +148,7 @@ def _approved(path: object) -> str | None:
     try:
         from panel_gateway.art_reference import art_reference
 
-        return path if art_reference(path) == path else None
+        return path if path in (art_reference(path), idle_art(path)) else None
     except Exception:  # noqa: BLE001 - a missing or failing reference policy approves nothing
         return None
 

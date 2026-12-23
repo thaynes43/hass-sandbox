@@ -9,7 +9,15 @@ from datetime import date, datetime, time, timedelta
 from html import unescape
 from zoneinfo import ZoneInfo
 
-from panel_gateway.art_reference import ART_KEY, IMAGE_URL_KEY, art_revision, notice_art
+from panel_gateway.art_reference import (
+    ART_KEY,
+    IDLE_URL_KEY,
+    IMAGE_URL_KEY,
+    art_revision,
+    idle_art,
+    notice_art,
+)
+from panel_gateway.photo_reference import photo_revision
 
 KEYS: dict[str, frozenset[str]] = {
     "countdown": frozenset({"active_countdown"}),
@@ -196,6 +204,12 @@ def compact_notifications(raw: object) -> object:
         else item
         for item in raw
     ]
+
+
+def notification_idle_art(attrs: Mapping[str, object]) -> str | None:
+    """The opaque name of the publisher's picture for a time without notices, or ``None``."""
+    path = idle_art(attrs.get(IDLE_URL_KEY))
+    return None if path is None else photo_revision(path)
 
 
 def notification_paused(attrs: Mapping[str, object]) -> bool | None:

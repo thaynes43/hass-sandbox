@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from panel_gateway.connected import load_policy, project_view
+from panel_gateway.photo_reference import photo_revision
 from panel_gateway.policy import PolicyError
 from panel_gateway.summaries import notification_paused, notification_rows, summary
 from tests.harness import Harness, async_test, of_type
@@ -194,7 +195,7 @@ def test_flag_needs_an_explicit_usable_source_state(state: str | None) -> None:
 
 def test_only_eligible_notice_sensors_retain_the_raw_pause_key() -> None:
     policy = _pause_policy()
-    assert policy.entity_attributes[_PAUSE_SOURCE] == {"notifications", "active_index", "paused"}
+    assert policy.entity_attributes[_PAUSE_SOURCE] == {"notifications", "active_index", "paused", "placeholder_url"}
     assert "paused" not in policy.entity_attributes[_PAUSE_SWITCH]
     assert "paused" not in policy.entity_attributes[_PAUSE_OTHER]
     # A notifications binding outside Home is rejected, so no room view can ask for it.
@@ -330,3 +331,26 @@ def test_every_other_shape_of_source_name_still_withholds_its_notice(identifier:
 def test_an_ordinary_source_word_never_excuses_anything_else(extra: dict[str, object]) -> None:
     item = {"id": "detection_garage", "source_id": "garage", "text": GARAGE, **extra}
     assert notification_rows({"notifications": [item], "active_index": 0}) == []
+
+
+def test_the_idle_picture_is_named_only_while_no_notice_is_shown() -> None:
+    sensor = "sensor.synthetic_notices"
+    path = "/local/dashboard-notify/no_notifications_1765700000.png?v=1765700001"
+    data = binding()
+    data["views"]["home"] += [_item("source", sensor, "notifications", label="Notifications")]
+    policy = load_policy(data)
+
+    def source(items: list[object], state: str = "0 notifications", idle: object = path) -> dict[str, object]:
+        attrs = {sensor: {"notifications": items, "active_index": 0, "paused": False, "placeholder_url": idle}}
+        model = project_view(policy, "home", {sensor: state}, attrs)
+        assert "no_notifications" not in str(model) and "placeholder" not in str(model)
+        return dict(model["source"])
+
+    assert source([])["idleArt"] == photo_revision(path)
+    assert source([{"text": "Withheld", "private": True}], "1 notification")["idleArt"] == photo_revision(path)
+    assert "idleArt" not in source([{"text": "Shown"}], "1 notification")
+    for other in (None, "", "/local/dashboard-notify/other.png", "/local/dashboard-notify/no_notifications_x.png",
+                  "/local/dashboard-notify/../no_notifications_1.png", "https://example.test/no_notifications_1.png"):
+        assert "idleArt" not in source([], idle=other)
+    for state in ("unavailable", "unknown"):
+        assert "idleArt" not in source([], state)
