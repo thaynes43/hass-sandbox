@@ -1729,16 +1729,37 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
     assert.ok(await map.evaluate(img => {
       const box = img.getBoundingClientRect()
       const room = document.querySelector('.bank-window').getBoundingClientRect()
-      return box.width > room.width / 2 && box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
+      // The picture fills its sheet in one direction, as the original map does.
+      return (box.width > room.width * 0.97 || box.height > room.height * 0.97) &&
+        box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
         [...document.querySelectorAll('[data-yard]')].every(button => {
           const b = button.getBoundingClientRect()
           const x = b.left + b.width / 2
           const y = b.top + b.height / 2
-          return b.width >= 36 && b.height >= 36 && document.elementFromPoint(x, y) === button &&
+          return b.width >= 48 && b.height >= 48 && button.contains(document.elementFromPoint(x, y)) &&
             b.left >= box.x - 1 && b.right <= box.right + 1 && b.top >= box.y - 1 && b.bottom <= box.bottom + 1
         })
     }), 'visible map and reachable controls at ' + width)
   }
+  // Every state looks different, and an unlit flower keeps its own tint.
+  const look = n => page.locator(`[data-yard="${n}"] .mark`).evaluate(mark => {
+    const { color, borderStyle, backgroundImage } = getComputedStyle(mark)
+    return [color, borderStyle, backgroundImage === 'none'].join()
+  })
+  assert.equal(await look(6), 'rgb(255, 217, 241),solid,true', 'an unlit calla is pale pink')
+  assert.match(await look(1), /dashed,true$/, 'an unknown light is dashed')
+  assert.match(await look(5), /none,false$/, 'a lit lamp is filled')
+  // The map has the sheet to itself. One press brings the named list beside it.
+  const listed = id('entry-yard_5')
+  const toggle = page.locator('.yard-list')
+  assert.equal(await listed.isVisible(), false)
+  await toggle.tap()
+  await listed.waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  const [beside, picture] = [await listed.boundingBox(), await map.boundingBox()]
+  assert.ok(beside.x >= picture.x + picture.width, 'the list sits beside the map')
+  await toggle.tap()
+  await listed.waitFor({ state: 'hidden' })
   await lamp.tap()
   await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -1770,7 +1791,10 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const refused = page.waitForResponse(r => r.url().endsWith('/assets/yard/day') && r.status() === 404)
   await id('nav-front-yard').tap()
   await refused
-  const row = id('entry-yard_5')
+  // The markers hold their places for a moment, then the full-width list stands in.
+  await lamp.waitFor()
+  assert.equal(await listed.isVisible(), false)
+  const row = listed
   await row.waitFor()
   assert.equal(await map.count(), 0)
   assert.equal(await lamp.isVisible(), false)

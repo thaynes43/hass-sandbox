@@ -365,6 +365,20 @@ test('the yard map toggles only with a grant and reports what it cannot show', (
   assert.match(map(update(MODEL, { pendingActions: [LAMP + '.set'] })), /Made-up lamp · Updating…/)
 })
 
+test('each yard marker shows its own plant, level and state', () => {
+  const { update } = room()
+  const map = (yard: number, state: string, brightness?: number) => {
+    const lamp = { ...(MODEL[LAMP] as Model), group: 'lights', yard, state, attributes: brightness ? { brightness } : {} }
+    return render(YardMap, { props: { entries: [update({ ...MODEL, [LAMP]: lamp }).get(LAMP)], revision: 'dusk' } }).body
+  }
+  const kinds = Array.from({ length: 19 }, (_, i) => map(i + 1, 'off').match(/data-kind="(\w+)"/)?.[1])
+  assert.deepEqual(kinds, ['lily', 'calla', 'porch', 'door', 'post', ...Array<string>(8).fill('calla'), ...Array<string>(6).fill('lily')])
+  assert.deepEqual([1, 2, 3, 4, 5].map(i => map(i, 'off').match(/All lilies|All callas|Porch|Front door/)?.[0]),
+    ['All lilies', 'All callas', 'Porch', 'Front door', undefined], 'only the four shortcuts have a caption')
+  assert.match(map(6, 'on', 51), /--level: 20%/)
+  assert.match(map(6, 'unavailable'), /data-state="unknown"/)
+})
+
 test('the room views compile without warnings', () => {
   for (const name of ['DeviceTile', 'RoomBank', 'Room', 'YardMap']) {
     const source = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
