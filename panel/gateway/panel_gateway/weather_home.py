@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from panel_gateway.forecast import Row, number
 
 SUN = "sun.sun"
-SUN_FIELDS = frozenset({"next_rising", "next_setting"})
+_SUN_FIELDS = ("next_rising", "next_setting")
 # Read for the words below. They never enter the shared policy projection.
 FIELDS = frozenset({"temperature", "wind_speed", "wind_bearing", "wind_speed_unit", "precipitation_unit", "attribution"})
 
@@ -50,6 +50,29 @@ def wind_words(attributes: Mapping[str, object]) -> str | None:
     return f"Wind {round(speed)} {unit}{origin}"
 
 
+def sun_row(seen: Row | None, event: object) -> Row | None:
+    """The sun's ``state`` and next turns after one compact event about ``sun.sun``, or None without a usable state.
+
+    HA leaves an entity the token may not read out of its events, which reads as no sun at all.
+    """
+    if not isinstance(event, dict):
+        return seen
+    if isinstance(event.get("r"), list) and SUN in event["r"]:
+        return None
+    row = dict(seen or {})
+    for part in ("a", "c"):
+        data = event[part].get(SUN) if isinstance(event.get(part), dict) else None
+        if part == "c" and isinstance(data, dict):
+            data = data.get("+")
+        if not isinstance(data, dict):
+            continue
+        if "s" in data:
+            row["state"] = data["s"]
+        if isinstance(data.get("a"), dict):
+            row.update({key: data["a"][key] for key in _SUN_FIELDS if key in data["a"]})
+    return row if row.get("state") in ("above_horizon", "below_horizon") else None
+
+
 def _instant(value: object) -> float | None:
     if not isinstance(value, str) or len(value) > 40:
         return None
@@ -60,17 +83,17 @@ def _instant(value: object) -> float | None:
     return when.timestamp() if when.tzinfo else None
 
 
-def hour_rows(rows: list[Row], unit: object, sun: str | None, sun_attributes: Mapping[str, object]) -> list[Row]:
+def hour_rows(rows: list[Row], unit: object, sun: Mapping[str, object]) -> list[Row]:
     """The hours ahead, each named in house time and with the night sky after dark."""
-    rising, setting = (_instant(sun_attributes.get(key)) for key in ("next_rising", "next_setting"))
+    rising, setting = (_instant(sun.get(key)) for key in _SUN_FIELDS)
     hours: list[Row] = []
     for row in rows:
         at, condition = row["at"], row["condition"]
         assert isinstance(at, int)
-        if sun and rising and setting and isinstance(condition, str):
+        if rising and setting and isinstance(condition, str):
             # Each of the two events ahead turns night into day or day into night.
             turns = (at / 1000 >= rising) + (at / 1000 >= setting)
-            if (sun == "below_horizon") != (turns == 1):
+            if (sun.get("state") == "below_horizon") != (turns == 1):
                 condition = _NIGHT.get(condition, condition)
         chance = row["precipitation"]
         words = (f"{round(chance)}%" if chance else None) if isinstance(chance, (int, float)) else amount_words(
@@ -109,8 +132,7 @@ class HomeWeather:
         daily: list[Row] | None,
         hourly: list[Row] | None,
         attributes: Mapping[str, object],
-        sun: str | None,
-        sun_attributes: Mapping[str, object],
+        sun: Mapping[str, object],
         now: datetime,
     ) -> None:
         today = now.astimezone(_ZONE).date().isoformat()
@@ -131,7 +153,7 @@ class HomeWeather:
             item["forecast"] = days
         more: Row = {}
         if hourly:
-            more["hours"] = hour_rows(hourly, unit, sun, sun_attributes)
+            more["hours"] = hour_rows(hourly, unit, sun)
         wind = wind_words(attributes)
         if wind:
             more["wind"] = wind
@@ -140,7 +162,7 @@ class HomeWeather:
             more["source"] = "Forecast: MET Norway"  # its licence asks for a credit
         if more:
             item["more"] = more
-        if sun == "below_horizon":
+        if sun.get("state") == "below_horizon":
             item["night"] = True
 
 

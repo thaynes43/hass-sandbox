@@ -467,6 +467,10 @@ supplies an entity ID, upstream URL or service name.
   about night. `more` holds up to 24 hours ahead, the wind and the forecast's
   credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.
+- The sun and the hours are extras with a subscription each. HA may refuse,
+  omit or never answer either one: Home still goes live at once, and the
+  gateway neither reconnects nor asks again. An extra never joins the entity
+  subscription of a view, which names exactly that view's entities.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.

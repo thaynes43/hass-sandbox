@@ -36,7 +36,7 @@ from panel_gateway.policy import (
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
-from panel_gateway.weather_home import SUN, SUN_FIELDS, HomeWeather, utc_now
+from panel_gateway.weather_home import HomeWeather, utc_now
 
 log = logging.getLogger("panel_gateway")
 
@@ -125,11 +125,8 @@ class Gateway:
         # Read for Home's weather only. The projection still carries just the approved fields.
         self._wall = wall
         self._weather = HomeWeather()
-        self._sky = frozenset({SUN}) if self._forecast_entities else frozenset()
         for entity in self._forecast_entities:
             attribute_keys[entity] = attribute_keys.get(entity, frozenset()) | WEATHER_FIELDS
-        for entity in self._sky:
-            attribute_keys[entity] = attribute_keys.get(entity, frozenset()) | SUN_FIELDS
         if config.photo_settings:
             from panel_gateway.config import ConfigError
             from panel_gateway.photo_config import FETCH_FIELDS
@@ -168,7 +165,7 @@ class Gateway:
             transport=transport,
             url=config.ha_url,
             token=config.ha_token,
-            entity_ids=config.policy.entity_ids | self._sky,  # allowlist; the live scope follows active views
+            entity_ids=config.policy.entity_ids,  # allowlist; the live scope follows active views
             allowed_calls=config.policy.allowed_calls,
             attribute_keys=attribute_keys,
             photo_settings=config.photo_settings,
@@ -176,7 +173,7 @@ class Gateway:
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
             forecast_entities=self._forecast_entities,
-            hourly_forecasts=True,
+            weather_extras=True,
             observed_attributes=config.policy.confirm_attributes,
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
@@ -231,8 +228,7 @@ class Gateway:
                         daily=self.upstream.forecasts.get(feature.entity),
                         hourly=self.upstream.hourly.get(feature.entity),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
-                        sun=self.upstream.states.get(SUN),
-                        sun_attributes=self.upstream.attributes.get(SUN, {}),
+                        sun=self.upstream.sun.get(feature.entity, {}),
                         now=self._wall(),
                     )
             if self._checker_prefix is not None:
@@ -249,8 +245,6 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
-        if self.home_active:
-            scope |= self._sky
         if self._home_players and self.config.lan_controls is not None and any(
             s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
