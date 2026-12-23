@@ -140,7 +140,9 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes('aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}'))
   // The space around the posters still opens the library.
   assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button, .ask')) open()"))
-  assert.doesNotMatch(carousel, /setTimeout|setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
+  // One wait, for the posters of the next shelf.
+  assert.equal(carousel.match(/setTimeout/g)?.length, 1)
+  assert.doesNotMatch(carousel, /setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
 })
 
 test('no shelf is passed over: the card starts at the first and goes on to the next, whatever covered it', () => {
@@ -237,7 +239,9 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
 })
 
 test('the next posters are here before a turn, and a turn waits for them', () => {
-  assert.ok(carousel.includes('first(next).every(art => $held.has(art))'))
+  assert.ok(carousel.includes('movies.held || late === due || first(next).every(art => $held.has(art))'))
+  // The wait is short, starts once for each shelf that is due, and ends with it.
+  assert.match(carousel, /\$effect\(\(\) => \{\s*late = ''\s*if \(id === due\) return\s*const timer = setTimeout\(\(\) => late = due, 3000\)\s*return \(\) => clearTimeout\(timer\)\s*\}\)/)
   assert.ok(carousel.includes('[...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)]'))
   // Nothing is asked for behind a locked screen or the theme picker, or without a live session, and a refused display keeps nothing.
   assert.ok(carousel.includes("$foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale"))

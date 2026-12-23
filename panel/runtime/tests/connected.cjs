@@ -1761,11 +1761,52 @@ async function checkArtwork(display) {
   await id('back').tap()
   await id('group-timers').locator('[aria-hidden=false]').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
+  await checkLatePosters(display)
   await checkYard(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
   assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
+}
+
+// One poster of the next shelf does not exist and one is never sent. The shelf turns all the same,
+// after a short wait, with the two titles in place of their posters.
+async function checkLatePosters({ page, id, home, origin }) {
+  const art = new Map()
+  const note = value => {
+    if (!value || typeof value !== 'object') return
+    if (value.title && value.art) art.set(value.art, value.title)
+    Object.values(value).forEach(note)
+  }
+  page.once('websocket', ws => ws.on('framereceived', ({ payload }) => note(JSON.parse(String(payload)))))
+  const met = new Set()
+  const answer = route => {
+    const title = art.get(route.request().url().split('/').at(-1))
+    met.add(title)
+    if (title === 'Art feature number 1') return route.fulfill({ status: 404 })
+    if (title !== 'Art feature number 2') return route.continue()
+  }
+  await page.route('**/assets/art/*', answer)
+  await page.goto(origin + '/')
+  await home()
+  const start = Math.floor(Date.now() / 15_000) * 15_000
+  await setPanelTime(page, start)
+  const drawn = expected => page.waitForFunction(expected => {
+    const tiles = [...document.querySelectorAll('[data-testid="movie-glance"] .tile')].slice(0, expected.length)
+    return tiles.length === expected.length &&
+      tiles.every((tile, at) => !!tile.querySelector('img.art')?.naturalWidth === expected[at] && tile.textContent.includes('Art feature number ' + (at + 1)))
+  }, expected)
+  await drawn([false, false, true, true])
+  await id('movie-glance').getByRole('button', { name: 'Coming soon', exact: true }).tap()
+  await glanceShows(page, 'Coming soon', 'The Jetty', ['Art feature'])
+  const turned = now()
+  await setPanelTime(page, start + 45_000)
+  await glanceShows(page, 'In theaters', 'Art feature number 1', ['The Jetty'])
+  assert.ok(now() - turned > 2500, 'the shelf waits for a poster that may still come')
+  assert.ok(met.has('Art feature number 1') && met.has('Art feature number 2'))
+  await drawn([false, false, true, true])
+  await page.unroute('**/assets/art/*', answer)
+  await setPanelTime(page, null)
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
