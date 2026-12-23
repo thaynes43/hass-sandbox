@@ -273,9 +273,10 @@ the current default. Other saved orders keep the relative positions of
 eligible cards and drop the former separate Countdown slot. A new arrangement
 that recreates an earlier default stays as chosen.
 
-**Rooms** show their groups as banks in four columns that scroll when a room is
-dense. A tap on a line opens that entry's detail, a tap on a bank heading the
-group's. Device tiles show reported levels as a percentage and a background
+**Rooms** place their areas side by side as the original does. `core/room-plan.ts`
+measures the sheet and picks the tallest row, from 56 to 132 px, with which the
+whole room shows at once. A room that cannot fit scrolls by whole rows and says
+"More" at its foot. A tap on a heading opens the group's detail. Device tiles show reported levels as a percentage and a background
 fill. As on the original dashboard, tap a light, fan or switch by its name to
 switch it, and tap its icon to open details. The original wires one tile the
 other way round, and the gateway marks it with `iconSwitch`. Slide across a
@@ -284,7 +285,12 @@ shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
 whole tile opens details. Garage doors and locks open details first and ask for
-confirmation there. A tap activates a granted scene. On the Front Yard map a tap
+confirmation there. A grouped shade carries its scenes as buttons: Tilt Open,
+Open, Privacy, Close. The gateway links a scene to its shade with `shade`,
+`shadeOrder` and `shadeAction`. A single shade has open, stop and close. A
+speaker has play or pause and a volume button, which turns the tile into a volume
+slider until it is tapped again or left alone for 8 s. A display sees only the
+buttons it was granted. A tap activates any other granted scene. On the Front Yard map a tap
 toggles a granted light. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
@@ -292,7 +298,7 @@ Rooms without matching facts keep their summary of available readings.
 Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
-detail preserves room scroll and focus. The header and room dock stay inactive
+detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
@@ -318,6 +324,7 @@ shows the pane and none of the earlier readings.
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
 | `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
+| `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
