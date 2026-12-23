@@ -38,7 +38,7 @@ function pixels(text: string, [width, height]: Size, em = NaN): number {
   return Number(length[1]) * { px: 1, em, vw: width / 100, vh: height / 100 }[length[2] as 'px' | 'em' | 'vw' | 'vh']
 }
 
-const timers = readFileSync(new URL('../src/views/TimerAlarm.svelte', import.meta.url), 'utf8')
+const timers = readFileSync(new URL('../src/styles/timers.css', import.meta.url), 'utf8')
 const calendarCard = readFileSync(new URL('../src/views/CalendarGlance.svelte', import.meta.url), 'utf8')
 const calendarSize = (selector: string): string => new RegExp(`\\n  \\${selector} \\{[^}]*font-size: ([^;]+);`).exec(calendarCard)?.[1] ?? assert.fail(selector)
 

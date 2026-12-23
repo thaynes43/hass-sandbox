@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { Buffer } from 'node:buffer'
 import { env } from 'node:process'
 import test, { after, before } from 'node:test'
+import postcss from 'postcss'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
@@ -440,9 +441,18 @@ test('the card sets each title and time where the household put them, at their s
 
 test('neither card names an element as a shared stylesheet does, so no shared rule restyles it', () => {
   // `.title` and `.bar` did: the countdown's title lost its size, and a ringing timer's heading was squashed to a line.
-  const shared = new Set([...stylesheet.toString().matchAll(/\.([a-z][\w-]*)/g)].map((match) => match[1]))
+  const read = (file: string) => readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
+  // The timers' rules load with the shared ones. Each starts with their card, so none reaches another.
+  const timers = read('styles/timers.css')
+  postcss.parse(timers).walkRules(({ parent, selectors }) => {
+    if (parent?.type !== 'atrule' || !(parent as postcss.AtRule).name.includes('keyframes')) {
+      for (const selector of selectors) assert.match(selector, /^\.kt(?: |$)/)
+    }
+  })
+  assert.ok(stylesheet.toString().includes(timers), 'main.ts loads them')
+  const shared = new Set([...stylesheet.toString().replace(timers, '').matchAll(/\.([a-z][\w-]*)/g)].map((match) => match[1]))
   for (const name of ['CountdownGlance', 'CountdownWords', 'TimerAlarm']) {
-    const [markup, style] = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8').split('<style>')
+    const [markup, style = timers] = read(`views/${name}.svelte`).split('<style>')
     const own = new Set([...style.replace(/:global\([^)]*\)/g, '').matchAll(/\.([a-z][\w-]*)/g)].map((match) => match[1]))
     assert.deepEqual([...own].filter((word) => shared.has(word)), [], name)
     const used = [...markup.matchAll(/class="([^"{]+)"/g)].flatMap((match) => match[1].split(' '))
