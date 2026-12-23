@@ -422,6 +422,11 @@ async function calendar(wall) {
     await browser.getByText(/Calendar changed or event already exists/).waitFor()
     assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
     assert.equal(await id('calendar-submit').count(), 0)
+    // The refusal hides the open day, so the arrows must load dates again instead of moving that day.
+    await button(browser, 'Next').tap()
+    await id('calendar-day-2028-02-29').waitFor()
+    assert.deepEqual(calls().slice(4), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.equal(await browser.getByText(/Calendar changed or event already exists/).count(), 0)
   })
 }
 
