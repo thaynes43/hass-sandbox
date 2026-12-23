@@ -9,7 +9,10 @@ const view = (name: string) => readFileSync(new URL(`../src/views/${name}.svelte
 const styleOf = (source: string) => postcss.parse(source.slice(source.indexOf('<style>') + 7, source.indexOf('</style>')))
 /** The element a selector styles, without the places and states it is found in. */
 const subject = (selector: string) => selector.split(/[\s>+~]+(?![^(]*\))/).at(-1) ?? ''
-const isCard = (selector: string) => /\.(group|brief)\b|\[data-slot/.test(subject(selector)) && !/::/.test(subject(selector))
+const isCard = (selector: string) => {
+  const own = subject(selector).replace(/:not\([^)]*\)/g, '')
+  return /\.(group|brief)\b|\[data-slot/.test(own) && !own.includes('::')
+}
 
 function declarations(root: postcss.Root, property: string, match: (selector: string) => boolean) {
   const found: [selector: string, value: string][] = []
