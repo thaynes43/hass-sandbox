@@ -4,18 +4,19 @@
   import { controls } from '../shell/controls.ts'
 
   // `held` keeps the buttons in place, grey, while what they would change is being read.
-  // `quiet` leaves the words to the sheet, which says the same of its other keys.
-  let { entry, held, quiet }: { entry: Entry; held?: boolean; quiet?: boolean } = $props()
+  let { entry, held }: { entry: Entry; held?: boolean } = $props()
   const buttons = $derived($controls?.adjustments(entry) ?? [])
   const pending = $derived(buttons.some(button => button.pending))
-  const note = $derived(buttons.find(button => button.note)?.note)
+  // The sheet of a thermostat says itself that a change waits or is not confirmed, as it does for its other keys.
+  const climate = $derived(entry.kind === 'climate')
+  const note = $derived(buttons.find(({ note }) => note && !(climate && /confirm/.test(note)))?.note)
   const { press, move, cancel, keyPress, invoke } = devicePress()
 </script>
 
 {#if buttons.length}
   <div class="actions" aria-busy={pending}>
     {#each buttons as button (button.id)}
-      {@const what = button.id.startsWith('volume') ? 'Volume ' : entry.kind === 'climate' ? 'Target ' : ''}
+      {@const what = button.id.startsWith('volume') ? 'Volume ' : climate ? 'Target ' : ''}
       <button type="button" class="chip" data-testid={button.id} aria-label={what + button.label + ' ' + entry.label}
         disabled={held || !button.enabled} aria-busy={button.pending}
         onpointerdown={event => press(event, button.invoke)} onpointermove={move} onpointercancel={cancel}
@@ -23,7 +24,7 @@
         onclick={event => invoke(event, button.invoke)}>{button.label}</button>
     {/each}
   </div>
-  {#if !quiet && (pending || note)}<p class="muted" role="status">{pending ? entry.kind === 'scene' ? 'Activating…' : 'Updating…' : note}</p>{/if}
+  {#if pending && !climate || note}<p class="muted" role="status">{pending ? entry.kind === 'scene' ? 'Activating…' : 'Updating…' : note}</p>{/if}
 {/if}
 
 <style>

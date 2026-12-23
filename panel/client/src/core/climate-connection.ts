@@ -14,9 +14,7 @@ export function connectClimate(show: (state: ClimateState) => void) {
     session.observe(granted, entry => current!.adjustments(entry))
   })
   return {
-    allowed: session.allowed,
-    step: session.step,
-    setMode: session.setMode,
+    ...session,
     close() {
       stop()
       session.close()

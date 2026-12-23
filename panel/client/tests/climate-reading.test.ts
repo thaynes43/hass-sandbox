@@ -9,7 +9,6 @@ import { render } from 'svelte/server'
 import ts from 'typescript'
 import { NOT_REPORTED, comfortView, groupReadings, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { report } from '../src/core/climate-range.ts'
 import { readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 
 // The climate detail's nested readings. The markup is rendered on the server with a reading already open, and the
@@ -22,10 +21,13 @@ const NOW = Date.parse('2031-01-06T12:00:00Z')
 registerHooks({
   load(url, context, next) {
     const { pathname, searchParams } = new URL(url)
+    if (pathname.endsWith('/shell/controls.ts')) {
+      return { format: 'module', shortCircuit: true, source: "import { writable } from 'svelte/store'; export const controls = writable()" }
+    }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     // The existing controls need the browser runtime. A stand-in shows where they are mounted, as in a controls build.
-    let source = pathname.endsWith('/DeviceActions.svelte')
-      ? '<script>let { entry, held, quiet } = $props()</script><i data-testid="controls-{entry.key}" data-held={!!held} data-quiet={!!quiet}></i>'
+    let source = pathname.endsWith('/DeviceActions.svelte') && !searchParams.has('real')
+      ? '<script>let { entry, held } = $props()</script><i data-testid="controls-{entry.key}" data-held={!!held}></i>'
       : readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
     // SSR never runs onMount. Omit its browser-only import and choose the initial read state.
     if (pathname.endsWith('/ClimateDetail.svelte')) {
@@ -36,13 +38,14 @@ registerHooks({
           { key: 'a2', members: [], range: null, modes: { mode: 'off', choices: ['off', 'heat_cool'], targets: [null, null, null] } },
         ]
         source = source.replace('zones: [], ready: false', `zones: ${JSON.stringify(zones)}, ready: true`)
-          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: () => true, setMode() {} })')
+          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: () => true, press() {} })')
       } else if (searchParams.has('opening')) {
         source = source.replace('zones: [], ready: false', `zones: ${searchParams.get('opening')}, ready: false, placing: ${searchParams.get('opening') === '[]'}`)
-          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: entry => entry.key === "a1", setMode() {} })')
-      } else if (searchParams.has('waiting')) {
-        source = source.replace('zones: [], ready: false', `zones: [], ready: true, ${searchParams.get('waiting')}`)
-      } else if (!searchParams.has('readonly')) source = source.replace('zones: [], ready: false', 'zones: [], ready: true')
+          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: entry => entry.key === "a1", press() {} })')
+      } else if (!searchParams.has('readonly')) {
+        source = source.replace('zones: [], ready: false', `zones: [], ready: true, ${searchParams.get('waiting') ?? ''}`)
+          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: () => true })')
+      }
     }
     const key = searchParams.get('opened')
     if (key !== null) {
@@ -181,23 +184,45 @@ test('a display with grants opens on its keys, grey, and nothing is drawn that w
   }
 })
 
-test('a thermostat that has not reported its change yet says so in one place until it does', async () => {
-  const lines = async (state: string, a1 = MODEL.a1) => {
+test('a thermostat that has not reported its change yet says so in one place', async () => {
+  const lines = async (state: string) => {
     const module = await import(`${VIEW.href}?waiting=${encodeURIComponent(state)}`) as { default: Component<{ entries: readonly Entry[]; now: number; stale?: boolean }> }
-    const draw = (stale: boolean) => render(module.default, { props: { entries: read({ a1, a2: raw('climate', 'Made-up upper', 'cool', { temperature: 72 }) }), now: NOW, stale } }).body
-    assert.doesNotMatch(draw(true), /Waiting for thermostat|not reported yet/, 'held readings of a lost link say only that')
-    const html = draw(false)
-    return [...html.matchAll(/<p[^>]*role="status"[^>]*>([^<]*)|data-quiet="?(\w+)/g)].map(([, line, quiet]) => line ?? quiet)
+    const entries = read({ ...MODEL, a2: raw('climate', 'Made-up upper', 'cool', { temperature: 72 }) })
+    const draw = (stale: boolean) => render(module.default, { props: { entries, now: NOW, stale } }).body
+    assert.doesNotMatch(draw(true), /Waiting for thermostat|confirmed yet/, 'held readings of a lost link say only that')
+    return [...draw(false).matchAll(/<p[^>]*role="status"[^>]*>([^<]*)/g)].map(([, line]) => line)
   }
-  const late = `late: ${JSON.stringify([report(read({ a1: MODEL.a1 })[0])])}`
-  const LATE = 'Change sent, not reported yet. It can take a few minutes.'
-  assert.deepEqual(await lines('pending: "a1"'), ['true', 'Waiting for thermostat…', 'false'])
-  assert.deepEqual(await lines('adjusting: ["a1"]'), ['true', 'Waiting for thermostat…', 'false'])
-  assert.deepEqual(await lines(late), ['true', LATE, 'false'])
+  // The same words for an answer that never came and for a change that Home Assistant would not take.
+  const LATE = 'Not confirmed yet. The thermostat can take a few minutes to report.'
+  assert.deepEqual(await lines('pending: "a1"'), ['Waiting for thermostat…'])
+  assert.deepEqual(await lines('adjusting: { a1: "asked" }'), ['Waiting for thermostat…'])
+  assert.deepEqual(await lines('late: { a1: "asked" }'), [LATE])
+  assert.deepEqual(await lines('late: { a1: "asked", a2: "asked" }'), [LATE, LATE])
   // A new press says that it waits. What the last one did not bring is then old news.
-  assert.deepEqual(await lines(`adjusting: ["a1"], ${late}`), ['true', 'Waiting for thermostat…', 'false'])
-  assert.deepEqual(await lines(late, raw('climate', 'Made-up lower', 'heat', { ...MODEL.a1.attributes, current_temperature: 68 })), ['true', LATE, 'false'])
-  assert.deepEqual(await lines(late, raw('climate', 'Made-up lower', 'heat', { ...MODEL.a1.attributes, temperature: 70.5 })), ['false', 'false'])
+  assert.deepEqual(await lines('adjusting: { a1: "again" }, late: { a1: "asked" }'), ['Waiting for thermostat…'])
+  assert.deepEqual(await lines('adjusting: {}, late: {}'), [])
+})
+
+test('the half-degree keys leave a missing answer to the line of the sheet, and always show a refusal', async () => {
+  const { controls } = await import('../src/shell/controls.ts')
+  const { default: DeviceActions } = await import(`${new URL('DeviceActions.svelte', VIEW).href}?real`) as { default: Component<{ entry: Entry; held?: boolean }> }
+  const [thermostat] = read(MODEL)
+  const speaker: Entry = { ...thermostat, key: 'm1', kind: 'media_player', group: 'music', state: 'playing' }
+  const said = (entry: Entry, note: string, pending = false) => {
+    const buttons = ['Lower', 'Raise'].map((label, i) => ({ id: `key-${i}`, label, enabled: !pending, pending: pending && i === 1, note: i ? note : '', invoke() {} }))
+    ;(controls as unknown as { set(value: unknown): void }).set({ adjustments: () => buttons })
+    const html = render(DeviceActions, { props: { entry, held: false } }).body
+    assert.equal(html.match(/<button/g)?.length, 2)
+    return /role="status"[^>]*>([^<]*)/.exec(html)?.[1]
+  }
+  // The desk keeps its note for five seconds. The value may have come by then, and the line of the sheet has gone.
+  for (const note of ['Not confirmed', 'No confirmation']) {
+    assert.equal(said(thermostat, note), undefined)
+    assert.equal(said(speaker, note), note)
+  }
+  for (const note of ['Change refused', 'Connection lost']) for (const entry of [thermostat, speaker]) assert.equal(said(entry, note), note)
+  assert.equal(said(thermostat, '', true), undefined, 'the sheet says that it waits')
+  assert.equal(said(speaker, '', true), 'Updating…')
 })
 
 test('an open thermostat or sensor shows its own live values, every attribute and a way back', async () => {

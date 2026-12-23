@@ -74,8 +74,9 @@ function setup(epoch: number | undefined) {
     return reply.promise
   }, next => state = next)
   const live = entry(1)
-  session.observe([live])
-  return { ...session, requests, replies, state: () => state, live, change: () => epoch = 5 }
+  const observe = (entries: readonly Entry[], buttons: Parameters<typeof session.observe>[1] = () => []) => session.observe(entries, buttons)
+  observe([live])
+  return { ...session, step: session.press, setMode: session.press, observe, requests, replies, state: () => state, live, change: () => epoch = 5 }
 }
 
 test('viewers, initial failure and stale reads remain read only for this sheet', async () => {
@@ -175,7 +176,7 @@ test('no replay on a refusal, a conflict, a malformed ACK or a lost link, which 
 })
 
 /** Whether the sheet says of this thermostat that it has not reported a change yet. */
-const isLate = (state: ClimateState, live: Entry) => !!state.late?.includes(report(live))
+const isLate = (state: ClimateState, live: Entry) => state.late?.[live.key] === report(live)
 const MINUTE = 60_000
 
 test('a range or a mode that is reported late gives the keys back, says so until then, and sends nothing by itself', async (t) => {
@@ -242,6 +243,23 @@ test('a range or a mode that is reported late gives the keys back, says so until
   }
 })
 
+test('a report that comes while the answer is still out is no late one, however the answer ends', async () => {
+  for (const kind of ['range', 'mode']) for (const answer of ['sent', 'unconfirmed']) {
+    const s = setup(4)
+    const data = { zones: [{ ...floor(), modes: options() }] }
+    s.replies[0].resolve(data)
+    await settle()
+    const sent = kind === 'range' ? s.step(s.live, data.zones[0].range!, 'lowUp') : s.setMode(s.live, data.zones[0].modes, 'heat')
+    const next = kind === 'range' ? entry(1, 67.5) : { ...entry(1), state: 'heat', attributes: { temperature: 67 } }
+    s.observe([next])
+    if (answer === 'sent') s.replies[1].resolve({ status: 'sent' })
+    else s.replies[1].reject(new Error('unconfirmed'))
+    await sent
+    assert.deepEqual([isLate(s.state(), next), s.state().pending, s.requests.length], [false, undefined, 3], `${kind}, ${answer}`)
+    s.close()
+  }
+})
+
 test('a person can press again after a late report, against a fresh revision, and may then be refused', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const s = setup(4)
@@ -269,7 +287,7 @@ test('a person can press again after a late report, against a fresh revision, an
 /** The keys of Heat and Cool with the real command desk behind them, as `connectClimate` joins the two. */
 function half() {
   const net = new MockNet()
-  const panel = new ConnectedPanelSession({ connect: net.connect, viewId: 'home', random: () => 0.5, now: Date.now })
+  const panel = new ConnectedPanelSession({ connect: net.connect, initialViewId: 'home' })
   const id = key(1) + '.temperature'
   const item = (temperature: number, current = 68) => ({
     label: 'Sample', kind: 'climate', group: 'climate', state: 'heat', attributes: { temperature, current_temperature: current },
@@ -285,6 +303,7 @@ function half() {
   let state: ClimateState = { ready: false, zones: [] }
   let live!: Entry
   let press!: (direction: number) => void
+  let note = ''
   const session = climateSession(() => 4, async (_name, _epoch, body) => { requests.push(body); return { zones: [] } }, next => state = next)
   const cache: EntryCache = new WeakMap()
   const stop = panel.state.subscribe(now => {
@@ -292,12 +311,13 @@ function half() {
     const controls = binding.update(now, entries, now.grants ?? [])
     live = entries[0]
     press = direction => controls.adjustments(live)[direction].invoke()
+    note = controls.adjustments(live)[1].note
     session.observe(entries, entry => controls.adjustments(entry))
   })
   let seq = 0
   return {
     requests, state: () => state, late: () => isLate(state, live), target: () => live.attributes.temperature,
-    lower: () => press(0), raise: () => press(1),
+    lower: () => press(0), raise: () => press(1), note: () => note,
     commands: () => net.last.sent.filter(({ type }) => type === 'command').map(({ args }) => args),
     answer: (status: string) => net.last.push({ type: 'result', requestId: net.last.sent.findLast(({ type }) => type === 'command')!.requestId, status }),
     report: (temperature: number, current?: number) => net.last.push({
@@ -315,7 +335,7 @@ test('the half-degree keys of Heat say the same of a target that is reported lat
     await settle()
     s.raise()
     assert.deepEqual(s.commands(), [{ step: 21 }])
-    assert.deepEqual(s.state().adjusting, [key(1)])
+    assert.deepEqual(Object.keys(s.state().adjusting!), [key(1)])
     s.answer('accepted')
     // The gateway waits three seconds for the report, and then says that it saw none.
     t.mock.timers.tick(3000)
@@ -323,7 +343,7 @@ test('the half-degree keys of Heat say the same of a target that is reported lat
     s.answer('error')
     const wait = (ms: number) => { for (let left = ms; left > 0; left -= 1000) { t.mock.timers.tick(1000); s.beat() } }
     for (const elapsed of [3000, 4000]) {
-      assert.deepEqual([s.late(), s.state().adjusting, s.state().ready, s.target()], [true, [], true, 70], `after ${elapsed}`)
+      assert.deepEqual([s.late(), s.state().adjusting, s.state().ready, s.target()], [true, {}, true, 70], `after ${elapsed}`)
       wait(1000)
     }
     // The desk drops its own note after five seconds. This stays.
@@ -375,6 +395,27 @@ test('a second press before the late report asks for the same target, and only a
   assert.equal(s.late(), false)
   t.mock.timers.tick(1)
   assert.equal(s.late(), true)
+  s.end()
+})
+
+test('a value that comes after the gateway gave up ends the line, and a refusal does not', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const s = half()
+  await settle()
+  // Home Assistant takes six seconds. The gateway waits five for its answer, so nothing was accepted before.
+  s.raise()
+  t.mock.timers.tick(5000)
+  s.answer('error')
+  assert.deepEqual([s.late(), s.note()], [true, 'Not confirmed'])
+  t.mock.timers.tick(1000)
+  s.report(70.5)
+  // The desk still holds its note, which the sheet leaves out for a thermostat.
+  assert.deepEqual([s.late(), s.target(), s.note()], [false, 70.5, 'Not confirmed'])
+  s.raise()
+  s.answer('error')
+  s.raise()
+  s.answer('rejected')
+  assert.deepEqual([s.late(), s.note()], [true, 'Change refused'], 'the first change is still not reported')
   s.end()
 })
 

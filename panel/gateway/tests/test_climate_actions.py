@@ -17,12 +17,18 @@ ATTRS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def nothing_sent() -> None:
+    climate._sent.clear()
+
+
 class Context:
     def __init__(self) -> None:
         self.entities = climate.TARGETS
         self.states = {FIRST: "auto", SECOND: "heat_cool"}
         self.attributes: dict[str, dict[str, Any]] = {entity: dict(ATTRS) for entity in self.entities}
         self.connected = True
+        self.now = 1000.0
         self.calls: list[tuple[str, str, str | None, dict[str, Any]]] = []
         self.fail = False
 
@@ -252,3 +258,86 @@ def test_recheck_mode_capabilities_targets_floor_grant_and_epoch_at_dispatch() -
     with pytest.raises(ValueError, match="^unavailable$"):
         ctx.send(**request)
     assert not ctx.calls
+
+
+def pair(ctx: Context) -> tuple[float, float]:
+    data = ctx.calls[-1][-1]
+    return data["target_temp_low"], data["target_temp_high"]
+
+
+@pytest.mark.parametrize("answer", ["sent", "unconfirmed"])
+def test_a_change_to_one_end_keeps_the_other_end_that_is_not_reported_yet(answer: str) -> None:
+    ctx = Context()
+    ctx.fail = answer == "unconfirmed"
+
+    def press(action: str) -> None:
+        if ctx.fail:
+            with pytest.raises(ValueError, match="^unconfirmed$"):
+                ctx.send(**ctx.step(action))
+        else:
+            assert ctx.send(**ctx.step(action)) == {"status": "sent"}
+
+    press("lowUp")
+    assert pair(ctx) == (67.5, 73)
+    # The reading, its choices and its revision stay what the thermostat reports.
+    assert (ctx.reading()["range"]["low"], ctx.reading()["range"]["choices"]["lowUp"]) == (67, 67.5)
+    press("highDown")
+    assert pair(ctx) == (67.5, 72.5)
+    # The same key again asks for the same, and another key of that end replaces it.
+    press("highDown")
+    assert pair(ctx) == (67.5, 72.5)
+    press("lowDown")
+    assert pair(ctx) == (66.5, 72.5)
+    # The other thermostat has its own.
+    ctx.fail = False
+    ctx.send(**ctx.step("highUp", item_key("home", SECOND)))
+    assert pair(ctx) == (67, 73.5)
+
+
+def test_a_sent_end_is_forgotten_once_the_thermostat_reports_or_has_had_time_to() -> None:
+    ctx = Context()
+    ctx.send(**ctx.step("lowUp"))
+    # It reported the change, and somebody set it back since.
+    ctx.attributes[FIRST]["target_temp_low"] = 67.5
+    ctx.reading()
+    ctx.attributes[FIRST]["target_temp_low"] = 67
+    ctx.send(**ctx.step("highDown"))
+    assert pair(ctx) == (67, 72.5)
+    # It never reported it: two polls later the change was not taken.
+    ctx.now += 299
+    ctx.send(**ctx.step("lowUp"))
+    assert pair(ctx) == (67.5, 72.5)
+    ctx.now += 300
+    ctx.send(**ctx.step("lowDown"))
+    assert pair(ctx) == (66.5, 73)
+
+
+def test_what_never_left_is_not_remembered_and_the_ends_never_meet() -> None:
+    ctx = Context()
+
+    async def refuse(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise ValueError("unavailable")
+
+    call, ctx.call = ctx.call, refuse  # type: ignore[method-assign]
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**ctx.step("lowUp"))
+    ctx.call = call  # type: ignore[method-assign]
+    ctx.send(**ctx.step("highDown"))
+    assert pair(ctx) == (67, 72.5)
+
+    climate._sent.clear()
+    ctx.attributes[FIRST].update(target_temp_low=70, target_temp_high=72.5)
+    ctx.send(**ctx.step("lowUp"))
+    assert pair(ctx) == (70.5, 72.5)
+    # By the reading 72 would do. With the end that was sent it is too close, so that key has nothing to offer.
+    assert set(ctx.reading()["range"]["choices"]) == {"lowDown", "lowUp", "highUp"}
+
+    # The other way round, the display checks each offer against the reading alone.
+    climate._sent.clear()
+    ctx.send(**ctx.step("highUp"))
+    assert pair(ctx) == (70, 73)
+    assert set(ctx.reading()["range"]["choices"]) == {"lowDown", "lowUp", "highDown", "highUp"}
+    ctx.attributes[FIRST]["target_temp_high"] = 72
+    climate._sent.clear()
+    ctx.send(**ctx.step("highUp"))
+    assert "lowUp" not in ctx.reading()["range"]["choices"]

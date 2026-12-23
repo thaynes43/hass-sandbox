@@ -35,20 +35,22 @@ export interface ClimateState {
   /** The first answer, which says below which thermostat a sensor stands, is still on its way. */
   placing?: boolean
   pending?: string
-  adjusting?: string[]
-  /** The `report` of each thermostat that took a change and has said nothing new since. */
-  late?: string[]
+  /** By key, what a thermostat reported at the press of the half-degree key that it still has to answer. */
+  adjusting?: Record<string, string>
+  /** By key, what a thermostat reported when it was sent a change that it has not reported yet. */
+  late?: Record<string, string>
   note?: string
 }
 
 const keyPattern = /^item_[a-f0-9]{24}$/
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+const isRevision = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{32}$/.test(value)
 const target = (value: unknown): value is number => typeof value === 'number' && value >= 60 && value <= 80
 
 function modes(value: unknown): value is Modes {
   if (!isObject(value)) return false
   const { mode, choices, targets, revision } = value
-  return typeof revision === 'string' && /^[0-9a-f]{32}$/.test(revision) &&
+  return isRevision(revision) &&
     Array.isArray(choices) && choices.length >= 2 && choices.length <= 5 &&
     choices.every(name => typeof name === 'string' && Object.hasOwn(modeNames, name)) &&
     new Set(choices).size === choices.length && choices.includes(mode) &&
@@ -60,7 +62,7 @@ function targets(value: unknown): value is Targets {
   if (!isObject(value) || 'targets' in value) return false
   const { mode, low, high, revision, choices } = value
   if ((mode !== 'auto' && mode !== 'heat_cool') || !target(low) || !target(high) || high - low < 2 ||
-    typeof revision !== 'string' || !/^[0-9a-f]{32}$/.test(revision) || !isObject(choices)) return false
+    !isRevision(revision) || !isObject(choices)) return false
   return Object.entries(choices).every(([name, next]) => {
     if (!target(next) || !Number.isInteger(next * 2)) return false
     const heat = name === 'lowDown' || name === 'lowUp'
@@ -70,6 +72,10 @@ function targets(value: unknown): value is Targets {
   })
 }
 
+/** The same as `report`, of what the gateway read. */
+const said = (reading: Targets | Modes) =>
+  JSON.stringify([reading.mode, ...('targets' in reading ? reading.targets : [null, reading.low, reading.high])])
+
 /** A malformed or ambiguous map never enables a control or moves a tile. */
 export function readFloors(value: unknown): Floor[] | undefined {
   if (!isObject(value) || !Array.isArray(value.zones) || value.zones.length > 2) return
@@ -77,8 +83,7 @@ export function readFloors(value: unknown): Floor[] | undefined {
   for (const zone of value.zones) {
     if (!isObject(zone) || !Array.isArray(zone.members) || zone.members.length > 6 ||
       (zone.range !== null && !targets(zone.range)) || (zone.modes != null && !modes(zone.modes))) return
-    if (zone.modes && zone.range && (zone.modes.mode !== zone.range.mode || zone.modes.targets[0] !== null ||
-      zone.modes.targets[1] !== zone.range.low || zone.modes.targets[2] !== zone.range.high)) return
+    if (zone.modes && zone.range && said(zone.modes) !== said(zone.range)) return
     for (const key of [zone.key, ...zone.members]) {
       if (typeof key !== 'string' || !keyPattern.test(key) || keys.has(key)) return
       keys.add(key)
@@ -87,23 +92,19 @@ export function readFloors(value: unknown): Floor[] | undefined {
   return value.zones
 }
 
-export function matches(entry: Entry, reading: Targets | Modes): boolean {
-  const a = entry.attributes
-  const [single, low, high] = 'targets' in reading ? reading.targets : [null, reading.low, reading.high]
-  return entry.kind === 'climate' && entry.group === 'climate' && entry.state === reading.mode &&
-    (a.temperature ?? null) === single && (a.target_temp_low ?? null) === low && (a.target_temp_high ?? null) === high
-}
+/** What a thermostat reports of its mode and targets. A command shows when this changes. */
+export const report = ({ state, attributes: a }: Entry) =>
+  JSON.stringify([state, a.temperature, a.target_temp_low, a.target_temp_high])
 
-/** What a thermostat says of its mode and targets. A command shows when this changes. */
-export const report = ({ key, state, attributes: a }: Entry) =>
-  JSON.stringify([key, state, a.temperature, a.target_temp_low, a.target_temp_high])
+export const matches = (entry: Entry, reading: Targets | Modes) =>
+  entry.kind === 'climate' && entry.group === 'climate' && report(entry) === said(reading)
 
 /**
  * The keys of one thermostat. Before the answer they stand in their places already, with what the last one said or
  * the usual modes. None of those can be pressed: the sheet draws them disabled, and a reading made up here is never
- * one of the session's own, which is all that `step` and `setMode` take.
+ * one of the session's own, which is all that `press` takes.
  */
-export function thermostatKeys(entry: Entry, { zones, ready }: ClimateState, allowed: boolean): { range?: Targets; modes?: Modes } {
+export function thermostatKeys(entry: Entry, { zones, ready }: ClimateState, allowed?: boolean): { range?: Targets; modes?: Modes } {
   if (!allowed) return {}
   const floor = zones.find(({ key }) => key === entry.key)
   const range = floor?.range && matches(entry, floor.range) ? floor.range : undefined
@@ -130,10 +131,8 @@ export function climateSession(epoch: () => number | undefined, request: Request
   let closed = opened === undefined
   let state: ClimateState = { ready: false, zones: closed ? [] : last }
   let entries: readonly Entry[] = []
-  let adjusting: string[] = []
-  let late: string[] = []
-  /** What each thermostat said when its half-degree key was pressed. */
-  const asked: Record<string, string> = {}
+  let adjusting: Record<string, string> = {}
+  const late: Record<string, string> = {}
   let signature: string | undefined
   let reading = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -141,8 +140,9 @@ export function climateSession(epoch: () => number | undefined, request: Request
   let placed = state.zones.length > 0
   let placer: ReturnType<typeof setTimeout> | undefined
 
-  function publish(next: ClimateState) {
-    state = { ...next, adjusting, late }
+  /** The keys are grey unless `next` says that they are ready. */
+  function publish(next: Partial<ClimateState>) {
+    state = { zones: state.zones, ready: false, ...next, adjusting, late }
     show(state)
   }
 
@@ -151,7 +151,7 @@ export function climateSession(epoch: () => number | undefined, request: Request
     closed = true
     clearTimeout(timer)
     clearTimeout(placer)
-    publish({ ready: false, zones: state.zones, note })
+    publish({ note })
   }
 
   function active() {
@@ -160,16 +160,16 @@ export function climateSession(epoch: () => number | undefined, request: Request
   }
 
   async function read() {
-    if (opened === undefined || !active() || reading || state.pending) return
+    if (!active() || reading || state.pending) return
     const before = signature
     reading = true
     const placing = !placed && entries.length > 0
     if (placing) placer ??= setTimeout(() => { placed = true; publish({ ...state, placing: false }) }, 3000)
     publish({ ...state, ready: false, placing })
     try {
-      const zones = readFloors(await request('climate', opened, { op: 'read' }))
+      const zones = readFloors(await request('climate', opened!, { op: 'read' }))
       if (!active()) return
-      if (!zones) return close('Climate controls unavailable.')
+      if (!zones) throw new Error()
       reading = false
       if (before !== signature) return void read()
       clearTimeout(placer)
@@ -181,54 +181,33 @@ export function climateSession(epoch: () => number | undefined, request: Request
     }
   }
 
-  let pending: Targets | Mode | undefined
-  function reported() {
-    const current = entries.find(entry => entry.key === state.pending)
-    // A mode change must report that exact mode. A range change still reads
-    // back both endpoints whenever the original pair stops matching.
-    return typeof pending === 'string' ? current?.state === pending : pending && (!current || !matches(current, pending))
-  }
+  /** Whether the thermostat says what the last press asked for. */
+  let reported = () => false
 
   function refresh() {
     clearTimeout(timer)
     timer = undefined
-    pending = undefined
-    publish({ zones: state.zones, ready: false })
+    publish({})
     void read()
   }
 
-  /**
-   * Home Assistant asks an ecobee once, before it answers the command, and then at the next poll, three minutes on.
-   * What did not come with the answer is therefore not worth waiting for with grey keys.
-   */
-  function overdue(entry: Entry) {
-    late = [...late, report(entry)]
-    refresh()
-  }
-
-  function observe(next: readonly Entry[], buttons: (entry: Entry) => readonly { pending: boolean; note: string }[] = () => []) {
+  function observe(next: readonly Entry[], buttons: (entry: Entry) => readonly { pending: boolean; note: string }[]) {
     if (!active()) return
     entries = next.filter(entry => entry.kind === 'climate' && entry.group === 'climate')
-    const busy: string[] = []
+    const busy: typeof adjusting = {}
     for (const entry of entries) {
       const { key } = entry
-      const keys = buttons(entry)
-      if (keys.some(button => button.pending)) {
-        busy.push(key)
-        asked[key] ??= report(entry)
-      } else if (asked[key]) {
+      const asked = adjusting[key]
+      for (const { pending, note } of buttons(entry)) {
+        if (pending) busy[key] = asked ?? report(entry)
         // "Not confirmed" or "No confirmation". A refusal has its own words, and a success has none.
-        if (keys.some(button => /confirm/.test(button.note))) late = [...late, asked[key]]
-        delete asked[key]
+        else if (asked && /confirm/.test(note)) late[key] = asked
       }
+      if (late[key] !== report(entry)) delete late[key]
     }
-    const reports = entries.map(report)
-    late = late.filter(said => reports.includes(said))
-    if (busy.join() !== adjusting.join()) {
-      adjusting = busy
-      publish(state)
-    }
-    const key = reports.join()
+    adjusting = busy
+    publish(state)
+    const key = entries.map(entry => entry.key + report(entry)).join()
     if (signature === key) return
     signature = key
     // Wait for both the ACK and a change in the submitted zone. An unrelated
@@ -238,38 +217,37 @@ export function climateSession(epoch: () => number | undefined, request: Request
     } else void read()
   }
 
-  function step(entry: Entry, range: Targets, action: Step) {
-    if (state.zones.find(zone => zone.key === entry.key)?.range !== range ||
-      !Object.hasOwn(range.choices, action)) return
-    return submit(entry, range, action, range)
-  }
-
-  function setMode(entry: Entry, modes: Modes, action: Mode) {
-    if (state.zones.find(zone => zone.key === entry.key)?.modes !== modes ||
-      action === modes.mode || !modes.choices.includes(action)) return
-    return submit(entry, modes, action, action)
-  }
-
-  async function submit(entry: Entry, reading: Targets | Modes, action: Step | Mode, expected: Targets | Mode) {
-    if (opened === undefined || !active() || !state.ready || !entries.includes(entry) ||
-      adjusting.includes(entry.key) || !matches(entry, reading)) return
-    pending = expected
-    const op = typeof pending === 'string' ? 'mode' : 'range'
-    publish({ zones: state.zones, ready: false, pending: entry.key })
+  async function press(entry: Entry, reading: Targets | Modes, action: Step | Mode) {
+    const mode = 'targets' in reading
+    // Only a key of the last answer acts, for the thermostat that it was read from.
+    if (!active() || !state.ready || !entries.includes(entry) || adjusting[entry.key] || !matches(entry, reading) ||
+      !state.zones.some(({ key, range, modes }) => key === entry.key && (range === reading || modes === reading)) ||
+      !(mode ? action !== reading.mode && reading.choices.includes(action as Mode) : Object.hasOwn(reading.choices, action))) return
+    const now = () => entries.find(({ key }) => key === entry.key) ?? entry
+    // A mode change must report that exact mode. A range change still reads
+    // back both endpoints whenever the original pair stops matching.
+    reported = () => mode ? now().state === action : report(now()) !== report(entry)
+    // Home Assistant asks an ecobee once, before it answers the command, and then at the next poll, three minutes on.
+    // What did not come with the answer is therefore not worth waiting for with grey keys.
+    const overdue = () => {
+      if (!reported()) late[entry.key] = report(now())
+      refresh()
+    }
+    publish({ pending: entry.key })
     try {
-      const ack = await request('climate', opened, { op, key: entry.key, revision: reading.revision, action })
+      const ack = await request('climate', opened!, { op: mode ? 'mode' : 'range', key: entry.key, revision: reading.revision, action })
       if (!active()) return
-      if (!isObject(ack) || ack.status !== 'sent') return close('Change not confirmed.')
+      if (!isObject(ack) || ack.status !== 'sent') throw new Error()
       if (reported()) return refresh()
-      timer = setTimeout(overdue, 3000, entry)
+      timer = setTimeout(overdue, 3000)
     } catch (error) {
       const why = error instanceof Error && error.message
       // Sent, but the answer took too long. With the link lost there is nothing to go on with.
-      if (why === 'unconfirmed' && !closed && epoch() === opened) return overdue(entry)
+      if (why === 'unconfirmed' && !closed && epoch() === opened) return overdue()
       close(why === 'conflict'
         ? 'The mode or target changed. Reopen Climate to adjust it.' : 'Change not confirmed. Check the thermostat.')
     }
   }
 
-  return { observe, step, setMode, close, allowed: (entry: Entry) => !closed && entries.includes(entry) }
+  return { observe, press, close, allowed: (entry: Entry) => !closed && entries.includes(entry) }
 }

@@ -198,6 +198,11 @@ automatic repairs. No additional entity or command is needed.
   without these declarations keeps no attribute history. No production or
   connected policy declares them; the synthetic two-speaker policy lives in
   `tests/volume_controls.py`.
+- **Climate from two walls.** A range or mode change waits for the one before it, up
+  to 12 seconds in all, and is then checked against what the thermostat reports.
+  A read never waits. Home Assistant takes both ends of a heat and cool range
+  together, so a change to one end also carries a change to the other end that
+  was sent in the last five minutes and is not reported yet.
 - **Command errors versus protocol errors.** A malformed command with a valid
   `requestId` is answered with `rejected`, and the session stays open. Any
   other malformed message, a binary frame, a second `hello` or an unknown type

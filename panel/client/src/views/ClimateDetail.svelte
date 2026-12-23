@@ -3,7 +3,7 @@
   import { NOT_REPORTED, comfortView, groupReadings, sensorReading, type Zone } from '../core/comfort-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import { connectClimate } from '../core/climate-connection.ts'
-  import { report, thermostatKeys, type ClimateState } from '../core/climate-range.ts'
+  import { thermostatKeys, type ClimateState } from '../core/climate-range.ts'
   import ClimateModes from './ClimateModes.svelte'
   import ClimateRange from './ClimateRange.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -62,11 +62,13 @@
 <svelte:document {onkeydown} />
 
 {#snippet readings(zone: Zone)}
-  {@const { range, modes } = thermostatKeys(zone.entry, climate, !!link?.allowed(zone.entry))}
-  {@const adjusting = climate.adjusting?.includes(zone.entry.key)}
+  {@const { entry } = zone}
+  {@const allowed = link?.allowed(entry)}
+  {@const { range, modes } = thermostatKeys(entry, climate, allowed)}
+  {@const adjusting = climate.adjusting?.[entry.key]}
   {@const enabled = climate.ready && !adjusting}
-  {@const told = adjusting || climate.pending === zone.entry.key ? 'Waiting for thermostat…' :
-    climate.late?.includes(report(zone.entry)) && 'Change sent, not reported yet. It can take a few minutes.'}
+  {@const told = adjusting || climate.pending === entry.key ? 'Waiting for thermostat…' :
+    climate.late?.[entry.key] && 'Not confirmed yet. The thermostat can take a few minutes to report.'}
   {#if zone.live}
     <div class="temps">
       {#each zone.temps as [name, value] (name)}
@@ -76,16 +78,17 @@
         </p>
       {/each}
       {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-        {#if link && range}
-          <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
-        {:else if (climate.ready || link?.allowed(zone.entry)) && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
-          <DeviceActions entry={zone.entry} held={!climate.ready} quiet={!!told} />
+        {#if range}
+          <ClimateRange {entry} {range} {enabled} step={link!.press} />
+        {:else if allowed}
+          <!-- It has keys only in Heat and Cool. -->
+          <DeviceActions {entry} held={!climate.ready} />
         {/if}
       {/if}
     </div>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-      {#if link && modes}
-        <ClimateModes entry={zone.entry} {modes} {enabled} setMode={link.setMode} />
+      {#if modes}
+        <ClimateModes {entry} {modes} {enabled} setMode={link!.press} />
       {/if}
       {#if told}<p class="muted" role="status">{told}</p>{/if}
     {/if}

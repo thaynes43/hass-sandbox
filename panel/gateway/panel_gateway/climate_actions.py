@@ -24,6 +24,8 @@ class CardContext(Protocol):
     def states(self) -> Mapping[str, str]: ...
     @property
     def attributes(self) -> Mapping[str, Mapping[str, Any]]: ...
+    @property
+    def now(self) -> float: ...
     def valid(self) -> bool: ...
     async def call(
         self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
@@ -61,6 +63,22 @@ _MODES = ("off", "heat", "cool", "auto", "heat_cool")
 _RANGE_FEATURE = 2  # HA ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
 _GAP = 2  # Same minimum separation as the two-zone relay contract.
 _STEPS = {"lowDown": -1, "lowUp": 1, "highDown": -1, "highUp": 1}
+
+# HA polls an ecobee every three minutes. What it has not reported well after that was not taken.
+_REPORTS_WITHIN = 300
+# By thermostat, the last pair sent: the revision it was sent for, when, and both ends.
+_sent: dict[str, tuple[str, float, dict[str, float]]] = {}
+
+
+def _pair(ctx: CardContext, entity: str, revision: str, low: float, high: float) -> dict[str, float]:
+    """Both ends as last asked for. HA takes only a whole pair, so a change to one end must carry a change
+    to the other end that is not reported yet, or it would take that back."""
+    if entity in _sent:
+        asked, at, pair = _sent[entity]
+        if asked == revision and ctx.now - at < _REPORTS_WITHIN:
+            return pair
+        del _sent[entity]
+    return {"target_temp_low": low, "target_temp_high": high}
 
 
 def _number(value: object) -> float | None:
@@ -115,6 +133,9 @@ def _range(ctx: CardContext, entity: str) -> dict[str, Any] | None:
     lower, upper = max(60, minimum), min(80, maximum)
     if not lower <= low < high <= upper or high - low < _GAP:
         return None
+    basis = json.dumps([entity, mode, low, high, minimum, maximum, step])
+    revision = hashlib.sha256(basis.encode()).hexdigest()[:32]
+    pair = _pair(ctx, entity, revision, low, high)
     choices = {}
     for name, direction in _STEPS.items():
         heat = name.startswith("low")
@@ -123,11 +144,10 @@ def _range(ctx: CardContext, entity: str) -> dict[str, Any] | None:
         # untouched endpoint exactly as reported, never round both.
         index = math.floor(source / step) if direction > 0 else math.ceil(source / step)
         target = (index + direction) * step
-        gap = high - target if heat else target - low
+        # Clear of the other end, both as reported and as last asked for.
+        gap = min(high, pair["target_temp_high"]) - target if heat else target - max(low, pair["target_temp_low"])
         if lower <= target <= upper and gap >= _GAP:
             choices[name] = target
-    basis = json.dumps([entity, mode, low, high, minimum, maximum, step])
-    revision = hashlib.sha256(basis.encode()).hexdigest()[:32]
     return {"mode": mode, "low": low, "high": high, "revision": revision, "choices": choices}
 
 
@@ -169,8 +189,16 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     if mode:
         await ctx.call("climate", "set_hvac_mode", entity, {"hvac_mode": action})
     else:
-        data = {"target_temp_low": current["low"], "target_temp_high": current["high"]}
-        data["target_temp_low" if action.startswith("low") else "target_temp_high"] = current["choices"][action]
-        await ctx.call("climate", "set_temperature", entity, data)
+        end = "target_temp_low" if action.startswith("low") else "target_temp_high"
+        data = {**_pair(ctx, entity, revision, current["low"], current["high"]), end: current["choices"][action]}
+        outcome = "sent"
+        try:
+            await ctx.call("climate", "set_temperature", entity, data)
+        except ValueError as exc:
+            outcome = str(exc)
+            raise
+        finally:
+            if outcome in ("sent", "unconfirmed"):
+                _sent[entity] = (revision, ctx.now, data)
     # The service ACK alone says nothing about a subsequent thermostat report.
     return {"status": "sent"}
