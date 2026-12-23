@@ -68,7 +68,7 @@ test('one command at a time: the asked key says so, and the others wait', () => 
   const busy = at([MUTE, SOURCE], { pendingActions: [`${key}.key_next`] })
   assert.deepEqual([busy.asked, ready(busy)], [{ key_next: 'key_next' }, []])
   assert.deepEqual(at([SOURCE], { pendingActions: [`${key}.key_source`] }, { key_source: 'Disc' }).asked, { key_source: 'Disc' })
-  assert.equal(at([MUTE], { feedback: { actionId: `${key}.key_next`, reason: 'rejected' } }).note, 'Change refused')
+  assert.equal(at([MUTE], { feedback: { actionId: `${key}.key_next`, reason: 'rejected' } }).note, 'Changed meanwhile · Try again')
 })
 
 test('a device that does not answer keeps its keys, grey, and they send nothing', () => {

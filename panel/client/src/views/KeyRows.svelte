@@ -16,6 +16,8 @@
     press(row: Row, value: string, more: Key[2]): void
   } = $props()
   const { press, move, cancel, keyPress, invoke } = devicePress()
+  /** Arguments, so that it keeps what it was made with. A closure in the markup reads the row as it is when the finger lifts. */
+  const hold = (row: Row, value: string, more: Key[2]) => () => send(row, value, more)
 </script>
 
 {#snippet keys(row: Row)}
@@ -25,7 +27,7 @@
         {@const wanted = asked?.[row.op ?? value]}
         {@const on = row.op ? (wanted ?? row.now) === value : more?.on}
         <!-- The row that was under the finger, also when a newer reading replaces it before the click. -->
-        {@const act = () => send(row, value, more)}
+        {@const act = hold(row, value, more)}
         <button type="button" class="chip" class:tint={on} data-testid={(row.op ? row.op + '-' : '') + value}
           aria-pressed={on} aria-busy={wanted === value} disabled={more?.off}
           onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}

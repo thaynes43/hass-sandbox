@@ -1,16 +1,30 @@
 // The original's other settings: a fan's direction and breeze, effects, sources, shuffle, repeat, and a speaker's own tile.
 const assert = require('node:assert/strict')
+const zlib = require('node:zlib')
 const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 const { stage } = require('./stage.cjs')
 
-async function check({ page, id, detail, keys, exchange, quiet, places, tap, open, back }) {
+async function check({ page, id, detail, keys, exchange, quiet, touch, places, tap, open, back }) {
   const says = (device, a, s) => ({ device, ...(a && { a }), ...(s && { s }) })
   const pressed = async testid => [await id(testid).getAttribute('aria-pressed'), await id(testid).isEnabled()]
   const inside = async locator => {
     await locator.scrollIntoViewIfNeeded()
     const box = await locator.boundingBox(), { width, height } = page.viewportSize()
     assert.ok(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, 'the key can be reached')
+  }
+
+  const mark = name => zlib.crc32(name) % 101
+  /** The device reports `news` while a finger is on the key. The key it landed on goes out, and the room refuses it aloud. */
+  async function changed(testid, news, command) {
+    await id(testid).scrollIntoViewIfNeeded()
+    const box = await id(testid).boundingBox()
+    await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    await quiet([news], 'nothing is sent before the release')
+    await touch('touchEnd')
+    const { commands, calls, results } = await exchange()
+    assert.deepEqual({ commands, calls, results }, { commands: [command], calls: [], results: ['rejected'] }, 'the key under the finger, and nothing else')
+    assert.match(await detail.getByRole('status').innerText(), /Changed meanwhile · Try again$/)
   }
 
   // The speaker's own tile says what plays, and skips and mutes without the sheet.
@@ -54,6 +68,10 @@ async function check({ page, id, detail, keys, exchange, quiet, places, tap, ope
   assert.deepEqual([await id('key_source-Line-in').getAttribute('aria-busy'), await id('key_source-TV').getAttribute('aria-pressed')], ['true', 'false'])
   assert.deepEqual((await exchange([{ ...says('speaker', { source: 'Line-in' }), ours: true }])).results, ['confirmed'])
   assert.equal(await id('key_source-Line-in').getAttribute('aria-pressed'), 'true')
+  // Another display presses first, under this finger: what was read when it landed goes out, never the opposite.
+  await changed('key_shuffle', says('speaker', { shuffle: false }), ['key_shuffle', { on: false }])
+  await changed('pause', says('speaker', undefined, 'paused'), ['pause', {}])
+  await quiet([says('speaker', { shuffle: true }, 'playing')])
   await back()
 
   await open('fan')
@@ -82,6 +100,10 @@ async function check({ page, id, detail, keys, exchange, quiet, places, tap, ope
   assert.deepEqual((await exchange()).calls, [['select_source', { source: 'Input 2' }]])
   assert.deepEqual((await exchange([{ ...says('tv', { source: 'Input 2' }), ours: true }])).results, ['confirmed'])
   assert.match(await list.locator('summary').innerText(), /Input 2/)
+  // A new name in front moves every other one on by a place. The finger is still on the one it chose.
+  const inputs = (await list.getByRole('button').allInnerTexts()).map(name => name.trim())
+  await changed('key_source-Input 3', says('tv', { source_list: ['Synthetic New One', ...inputs] }), ['key_source', { at: 2, mark: mark('Input 3') }])
+  assert.equal(await list.getByRole('button').first().innerText(), 'Synthetic New One')
   await back()
 
   // Home Assistant took it: more is not known of a light that never says what it shows.
@@ -91,6 +113,8 @@ async function check({ page, id, detail, keys, exchange, quiet, places, tap, ope
   await id('key_effect-candle').tap()
   const effect = await exchange()
   assert.deepEqual([effect.calls, effect.results], [[['turn_on', { effect: 'candle' }]], ['accepted', 'confirmed']])
+  const effects = ['blink', 'breathe', 'candle', 'channel_change', 'fireplace', 'none', 'sparkle', 'sunset']
+  await changed('key_effect-breathe', says('lamp', { effect_list: effects.toReversed() }), ['key_effect', { at: 1, mark: mark('breathe') }])
   await back()
 }
 

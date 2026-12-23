@@ -29,6 +29,8 @@ const free = ({ busy }: Target, operation: string) => !busy.length || (busy.leng
 // A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
 // stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
 const STEADY = /^(shade_(open|stop|close)|position)$/
+// The gateway refuses these only when the device no longer offers just that: it changed under the finger.
+const OFFERED = /^(key_|play$|pause$)/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
@@ -78,7 +80,8 @@ export function bindGrants(viewId: string, send: Send) {
       const pending = state.pendingActions.includes(id)
       const open = free(target, operation)
       const enabled = open && valid
-      const note = !open ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
+      const note = !open ? '' : state.feedback?.actionId === id ? state.feedback.reason === 'rejected' && OFFERED.test(operation) ?
+        'Changed meanwhile · Try again' : messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''
       return {
         enabled, pending, note,
