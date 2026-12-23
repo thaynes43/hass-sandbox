@@ -284,15 +284,15 @@
   .kt-lone .kt-ring > :global(svg) { width: 5vh; height: 5vh; }
   .kt-lone .kt-ring > .kt-name { max-width: 100%; font-size: 3.7vh; }
   .kt-lone .kt-hint { font-size: max(13px, 1.67vh); }
-  .kt-lone .kt-sound { top: 4px; right: 0; }
+  .kt-lone .kt-sound { top: -8px; right: -8px; }
   .kt-say { font-size: max(12px, 1.4vh); opacity: 0.8; }
 
   @media (max-height: 850px) {
     /* The end time stays whole beside the buttons. */
-    [data-rows='2'] { --digits: 3.75vh; }
+    [data-rows='2'] { --digits: 3.5vh; }
     [data-rows] > .kt-long { --digits: 2.72vh; }
     .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 78px; }
-    .kt-sound { right: 6px; width: 68px; font-size: 12px; }
+    .kt-sound { width: 68px; font-size: 12px; }
     .kt-lone > .kt-row { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto auto; gap: 6px; }
     .kt-lone { --digits: min(3.9vw, 6.9vh); }
     .kt-lone > .kt-long { --digits: min(2.8vw, 5vh); }
