@@ -279,7 +279,7 @@ function nestedView(file, node, parents, component) {
   // Dismissing loads on a touch of the cross, which only a display with grants has.
   if (file === MOVIE_GLANCE && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&may&&Dismiss&&asking") {
     const value = name => compact(variable(component.scripts[0], name)?.getText() ?? '')
-    if (value('may') === "$derived(room>2&&'grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0)" &&
+    if (value('may') === '$derived(room>2&&$homeActs)' &&
         value('asking') === '$derived(rows.find(row=>name(row)===asked))' && method('ask').some(step => compact(step.getText()).startsWith(
       "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
   }
@@ -815,6 +815,7 @@ function inspectTimers(scripts, components, report) {
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
+          if (knownTimeout && file === SESSION && delayText === 'GRACE_MS') ms = numeric(variable(scripts.get(SESSION), 'GRACE_MS'))
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
             ms = numeric(property(defaults, delayText.slice('this.timings.'.length)))
           }
@@ -865,6 +866,9 @@ export function inspectPanel(files) {
   const scripts = new Map([...files].filter(([file]) => /\.[cm]?[jt]sx?$/.test(file))
     .map(([file, source]) => [file, script(source, file)]))
   const home = inspectHome(files, components, scripts, report)
+  // Controls that stay on a held Home follow one flag. Only the grants of Home's own answer set it.
+  const acts = [...files].flatMap(([file, source]) => [...source.matchAll(/\bhomeActs\.(?:set|update)\(.*/g)].map(([call]) => `${file} ${call}`))
+  if (files.has(RUNTIME) && acts.join() !== RUNTIME + ' homeActs.set(!!grants(state)?.length)') report('R11', RUNTIME, 'homeActs must follow the grants alone')
 
   const styles = [...files].filter(([file]) => file.endsWith('.css'))
   for (const [file, { ast, source }] of components) {
