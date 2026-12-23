@@ -1,4 +1,4 @@
-"""Home Health checker rows and read-only results (OP1329, OP1393).
+"""Home Health checker rows, read-only results and history (OP1329, OP1393, OP1432).
 
 Only the existing HealthCheckController publisher under Home health authorizes
 these rows. Replace the checkers attribute upstream with a bounded CheckerReport.
@@ -145,6 +145,48 @@ class _Details:
     total: int | None
     results: tuple[_Result, ...]
     clipped: bool
+    muted: bool | None
+    until: str | None
+
+
+@dataclass(frozen=True)
+class _Transition:
+    time: str
+    name: str
+    before: str
+    after: str
+    seconds: int | None
+
+
+_HISTORY_LIMIT = 20  # Across all checkers, as in the detail card.
+_CHECK_STATES = PUBLISHED
+_REPAIR_STATES = frozenset({"idle", "pending", "in_progress", "success", "failed"})
+_MUTE_STATES = frozenset({"muted", "unmuted"})
+
+
+def _transition(raw: object) -> _Transition | None:
+    """Discard free-form notes, event sources, repair details and diagnostic text."""
+    if not isinstance(raw, Mapping) or raw.get("is_note_event"):
+        return None
+    stamp = _stamp(raw.get("timestamp"))
+    before, after = raw.get("from_status"), raw.get("to_status")
+    if stamp is None or type(before) is not str or type(after) is not str:
+        return None
+    if len(before) > 12 or len(after) > 12 or before == after:
+        return None
+    if raw.get("is_mute_event") is True:
+        name, states = "Alerts", _MUTE_STATES
+    elif raw.get("is_repair_event") is True:
+        name, states = "Auto-repair", _REPAIR_STATES
+    else:
+        check = raw.get("check")
+        name = check if type(check) is str and len(check) <= 40 and check in _NAMES else "Check"
+        states = _CHECK_STATES
+    if before not in states or after not in states:
+        return None
+    elapsed = raw.get("previous_state_duration_s")
+    seconds = int(elapsed) if type(elapsed) in (int, float) and 1 <= elapsed <= 31_536_000 else None
+    return _Transition(stamp, name, before, after, seconds)
 
 
 @dataclass(frozen=True)
@@ -153,6 +195,7 @@ class CheckerReport:
 
     statuses: tuple[tuple[int, str | None], ...]
     details: tuple[tuple[int, _Details], ...] = ()
+    history: tuple[tuple[int, _Transition], ...] = ()
 
 
 def _details(entry: Mapping[str, Any]) -> _Details | None:
@@ -185,14 +228,18 @@ def _details(entry: Mapping[str, Any]) -> _Details | None:
             if type(state) is not str or state not in _STATUSES:
                 state = None
             results.append(_Result(name, state, _value(row.get("detail")), _stamp(row.get("last_changed"))))
-    if not results and checked is None and total is None:
+    muted = entry.get("muted")
+    if type(muted) is not bool:
+        muted = None
+    until = _stamp(entry.get("muted_until")) if muted else None
+    if not results and checked is None and total is None and muted is None:
         return None
     if total is not None and passing is not None:
         # Don't let inconsistent summary counts turn a reported fault into a pass.
         hits = sum(r.state == "ok" for r in results)
         if hits > passing or len(results) - hits > total - passing:
             total = passing = None
-    return _Details(checked, passing, total, tuple(results), clipped)
+    return _Details(checked, passing, total, tuple(results), clipped, muted, until)
 
 
 def compact_checkers(raw: object) -> CheckerReport | None:
@@ -206,6 +253,7 @@ def compact_checkers(raw: object) -> CheckerReport | None:
         return None
     found: list[tuple[int, str | None]] = []
     details: list[tuple[int, _Details]] = []
+    history: list[tuple[int, _Transition]] = []
     for index, (checker_id, _, _) in enumerate(_CHECKERS):
         entry = raw.get(checker_id)
         if not isinstance(entry, Mapping):
@@ -220,7 +268,15 @@ def compact_checkers(raw: object) -> CheckerReport | None:
         found.append((index, status))
         if data := _details(entry):
             details.append((index, data))
-    return CheckerReport(tuple(found), tuple(details)) if found else None
+        alerts = entry.get("alert_history")
+        if isinstance(alerts, list):
+            # Controller retention is normally 50 per checker. Bound work even
+            # when an upstream list is oversized, then cap the entire snapshot.
+            for alert in alerts[:50]:
+                if event := _transition(alert):
+                    history.append((index, event))
+    history.sort(key=lambda pair: pair[1].time, reverse=True)
+    return CheckerReport(tuple(found), tuple(details), tuple(history[:_HISTORY_LIMIT])) if found else None
 
 
 def row_prefix(reserved: Collection[str]) -> str | None:
@@ -252,6 +308,12 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
         return {}
     rows: dict[str, dict[str, Any]] = {}
     details = dict(report.details)
+    history: dict[int, list[dict[str, Any]]] = {}
+    for index, event in report.history:
+        history.setdefault(index, []).append({
+            "time": event.time, "name": event.name, "before": event.before,
+            "after": event.after, "seconds": event.seconds,
+        })
     for index, status in report.statuses:
         _, label, dependency = _CHECKERS[index]
         key = f"{prefix}{0 if dependency else 1}{_SEVERITY[status]}{_LABEL_RANK[index]:02d}"
@@ -262,8 +324,10 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
             "state": status,
             "attributes": {},
         }
-        if data := details.get(index):
-            rows[key]["healthReport"] = {
+        data = details.get(index)
+        if data or index in history:
+            data = data or _Details(None, None, None, (), False, None, None)
+            result: dict[str, Any] = {
                 "checked": data.checked, "passing": data.passing, "total": data.total,
                 "clipped": data.clipped,
                 "results": [
@@ -271,4 +335,9 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
                     for r in data.results
                 ],
             }
+            if data.muted is not None:
+                result.update(muted=data.muted, until=data.until)
+            if index in history:
+                result["history"] = history[index]
+            rows[key]["healthReport"] = result
     return dict(sorted(rows.items()))
