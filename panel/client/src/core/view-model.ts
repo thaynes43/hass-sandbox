@@ -114,7 +114,8 @@ export interface Entry {
   lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
-  scheduleCycle?: ScheduleCycle
+  /** The rotation's classes. Validated by the on-demand Schedule view. */
+  scheduleCycle?: unknown
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
   /** The controller can report its schedule even while there is no current frame. */
@@ -214,7 +215,7 @@ function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
 
 const isDate = (value: unknown): value is string =>
   typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarInstant(value) !== null
-const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
+export const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
 
 // Any fault drops the whole optional value. The detail then offers the seven-day rows as before.
 function lunchMenus(raw: unknown): LunchMenus | undefined {
@@ -249,27 +250,6 @@ function lunchMenus(raw: unknown): LunchMenus | undefined {
 
 // Not plain text: control and layout characters and lone surrogates.
 const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
-
-function scheduleCycle(value: unknown): ScheduleCycle | undefined {
-  if (!isModel(value)) return
-  const { days, status } = value
-  if ((status !== 'normal' && status !== 'partial') || !Array.isArray(days) || days.length !== 6) return
-  const columns: RotationClass[][] = []
-  for (const day of days) {
-    if (!Array.isArray(day) || day.length > 32) return
-    const column: RotationClass[] = []
-    for (const block of day) {
-      if (!isModel(block)) return
-      const { name, period, icon } = block
-      if (!isText(name, 64) || !name.trim() || NOT_PLAIN.test(name) ||
-          !isText(period, 16) || !/^[A-Za-z0-9]+$/.test(period) ||
-          !isText(icon, 24) || !/^[a-z]+(-[a-z]+)*$/.test(icon)) return
-      column.push({ name, period, icon })
-    }
-    columns.push(column)
-  }
-  if (columns.some(day => day.length)) return { status, days: columns }
-}
 
 // One or two rows in date order, none of them empty and at least one with a day
 // and its icons. Any fault drops the whole list, and the summary text shows as before.
@@ -439,8 +419,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (menus) entry.lunchMenus = menus
   }
   if (group === 'schedule' && kind === 'sensor' && !/^un(available|known)$/.test(state ?? '')) {
-    const cycle = scheduleCycle(raw.scheduleCycle)
-    if (cycle) entry.scheduleCycle = cycle
+    if (isModel(raw.scheduleCycle)) entry.scheduleCycle = raw.scheduleCycle
     const glance = state === null ? undefined : scheduleGlance(raw.scheduleGlance)
     if (glance) entry.scheduleGlance = glance
   }
