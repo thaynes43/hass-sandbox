@@ -332,7 +332,7 @@ test('comfort readings stay independent of optional device controls, timers and 
   assert.match(source, /<div class="comfort" data-testid="climate-detail">/)
   assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}"))
   // Every key needs the grant: the range and the modes come from `thermostatKeys`, and the half degrees ask for it here.
-  assert.ok(source.includes('{@const allowed = link?.allowed(entry)}'))
+  assert.ok(source.includes('{@const allowed = climate && link?.allowed(entry)}'))
   assert.ok(source.includes('thermostatKeys(entry, climate, allowed)'))
   assert.ok(source.includes('{:else if allowed}'))
   assert.ok(source.includes('<DeviceActions {entry} held={!climate.ready} />'))

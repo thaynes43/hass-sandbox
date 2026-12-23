@@ -176,7 +176,8 @@ test('no replay on a refusal, a conflict, a malformed ACK or a lost link, which 
 })
 
 /** Whether the sheet says of this thermostat that it has not reported a change yet. */
-const isLate = (state: ClimateState, live: Entry) => state.late?.[live.key] === report(live)
+const isLate = ({ late, pending, adjusting }: ClimateState, live: Entry) =>
+  pending !== live.key && !adjusting?.[live.key] && late?.[live.key] === report(live)
 const MINUTE = 60_000
 
 test('a range or a mode that is reported late gives the keys back, says so until then, and sends nothing by itself', async (t) => {

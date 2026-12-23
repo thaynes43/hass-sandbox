@@ -63,12 +63,13 @@
 
 {#snippet readings(zone: Zone)}
   {@const { entry } = zone}
-  {@const allowed = link?.allowed(entry)}
+  <!-- The session says what it allows. That changes with its state, not with the link. -->
+  {@const allowed = climate && link?.allowed(entry)}
   {@const { range, modes } = thermostatKeys(entry, climate, allowed)}
   {@const adjusting = climate.adjusting?.[entry.key]}
   {@const enabled = climate.ready && !adjusting}
-  {@const told = adjusting || climate.pending === entry.key ? 'Waiting for thermostat…' :
-    climate.late?.[entry.key] && 'Not confirmed yet. The thermostat can take a few minutes to report.'}
+  {@const told = allowed && (adjusting || climate.pending === entry.key ? 'Waiting for thermostat…' :
+    climate.late?.[entry.key] && 'Not confirmed yet. That can take a few minutes.')}
   {#if zone.live}
     <div class="temps">
       {#each zone.temps as [name, value] (name)}

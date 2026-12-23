@@ -13,6 +13,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, Protocol
 
+from panel_gateway.card_context import Refused
 from panel_gateway.room_power import item_key
 
 
@@ -186,19 +187,22 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("conflict")
     if action not in current["choices"] or action == current["mode"]:
         raise ValueError("rejected")
-    if mode:
-        await ctx.call("climate", "set_hvac_mode", entity, {"hvac_mode": action})
-    else:
+    data: dict[str, Any] = {"hvac_mode": action}
+    if not mode:
         end = "target_temp_low" if action.startswith("low") else "target_temp_high"
         data = {**_pair(ctx, entity, revision, current["low"], current["high"]), end: current["choices"][action]}
-        outcome = "sent"
-        try:
-            await ctx.call("climate", "set_temperature", entity, data)
-        except ValueError as exc:
-            outcome = str(exc)
-            raise
-        finally:
-            if outcome in ("sent", "unconfirmed"):
-                _sent[entity] = (revision, ctx.now, data)
+    left = True
+    try:
+        await ctx.call("climate", "set_hvac_mode" if mode else "set_temperature", entity, data)
+    except Refused:
+        # An answer, unlike silence: the ecobee integration fails a call only before the thermostat takes it.
+        left = False
+        raise ValueError("rejected") from None
+    except ValueError as exc:
+        left = str(exc) == "unconfirmed"
+        raise
+    finally:
+        if left and not mode:
+            _sent[entity] = (revision, ctx.now, data)
     # The service ACK alone says nothing about a subsequent thermostat report.
     return {"status": "sent"}
