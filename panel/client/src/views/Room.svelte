@@ -8,7 +8,7 @@
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
   import { followed, graphed } from '../core/room-history.ts'
   import { planRoom, type Bank } from '../core/room-plan.ts'
-  import { roomLayout, shadePresets } from '../core/room-sections.ts'
+  import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
@@ -107,10 +107,8 @@
     }
     return filled
   })
-  // A summary-only reading can appear above the cards without a duplicate tile.
   const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
-  const facts = $derived(curated && named ? $view.entries.filter(e =>
-    e.glanceOrder && e.glanceLabel && (e.roomOrder ? rows.includes(e) : !preference.muted?.includes(e.key))) : rows)
+  const facts = $derived(curated && named ? roomFacts($view.entries, preference.muted) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
   // "Vacant" means nothing without its place, so the readings of one place stay together.
   const places = $derived(glance.reduce<(typeof glance)[]>((all, item) => {

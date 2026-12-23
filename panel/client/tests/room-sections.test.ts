@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readView } from '../src/core/view-model.ts'
-import { roomLayout } from '../src/core/room-sections.ts'
-import { resolveRoomPreference, roomSections } from '../src/core/room-order.ts'
+import { roomFacts, roomLayout } from '../src/core/room-sections.ts'
+import { resolveRoomPreference, roomSections, toggleRoomEntry, toggleRoomSummary } from '../src/core/room-order.ts'
 
 const room = 'rooms/kitchen-dining'
 const light = { group: 'lights', label: 'Pendant', kind: 'light', state: 'on', attributes: {} }
@@ -21,6 +21,22 @@ test('source order and headings take precedence over key and domain, leaving hel
     ['Overview', ['c']], ['Kitchen', ['b', 'd']], ['Dining', ['a']],
   ])
   assert.deepEqual(sections.slice(3).map(s => s.hiddenByDefault), [['e'], ['f']])
+})
+
+test('the header keeps the words of a hidden tile, and each can be left out by itself', () => {
+  const view = readView(room, {
+    a: { ...light, roomOrder: 1, roomSection: 'Kitchen', glanceLabel: 'Pendant', glanceOrder: 2 },
+    b: { ...light, roomOrder: 2, roomSection: 'Kitchen' },
+    c: { ...light, group: 'sensors', kind: 'sensor', glanceLabel: 'Meter', glanceOrder: 1 },
+  })
+  const sections = roomLayout(view)
+  assert.deepEqual(sections.map(s => s.summaryKeys), [['a'], ['c']])
+  const hidden = toggleRoomEntry(room, sections, resolveRoomPreference(room, sections, null), 'a')
+  assert.deepEqual(hidden.hidden, ['a', 'c'])
+  assert.deepEqual(roomFacts(view.entries, hidden.muted).map(e => e.key), ['a', 'c'])
+  const muted = toggleRoomSummary(room, sections, hidden, 'a')
+  assert.deepEqual([muted.hidden, muted.muted], [['a', 'c'], ['a']])
+  assert.deepEqual(roomFacts(view.entries, muted.muted).map(e => e.key), ['c'])
 })
 
 test('only granted scenes gain default visibility, preserving saved order and hidden choices', () => {

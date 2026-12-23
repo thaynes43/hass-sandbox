@@ -20,6 +20,14 @@ export function shadePresets(view: ViewData): Map<string, Preset[]> {
   return found
 }
 
+const headed = (entries: readonly Entry[]) => entries.filter(e => e.glanceOrder && e.glanceLabel).map(e => e.key)
+
+/** The readings above the cards. Like the original's, they stay when a tile of the same device is hidden. */
+export function roomFacts(entries: readonly Entry[], muted: readonly string[] = []): Entry[] {
+  const keys = new Set(headed(entries).filter(key => !muted.includes(key)))
+  return entries.filter(e => keys.has(e.key))
+}
+
 /** A room with no matched cards keeps its ordinary groups, including the yard map. */
 export function roomLayout(view: ViewData, grants?: readonly string[], presets?: ReadonlyMap<string, readonly Preset[]>): RoomSection<Entry>[] {
   const cards = view.entries.filter(e => e.roomOrder).sort((a, b) => a.roomOrder! - b.roomOrder!)
@@ -39,7 +47,7 @@ export function roomLayout(view: ViewData, grants?: readonly string[], presets?:
     groups.set(section, entries)
   }
   const result: RoomSection<Entry>[] = Array.from(groups, ([label, entries], i) => ({
-    id: label ? 'area' + i : 'overview', label: label || 'Overview', entries,
+    id: label ? 'area' + i : 'overview', label: label || 'Overview', entries, summaryKeys: headed(entries),
   }))
   // A scene that sits on its shade's tile is not an item of its own. Bring any
   // other granted one out of Arrange. Saved visibility still wins.
@@ -50,7 +58,7 @@ export function roomLayout(view: ViewData, grants?: readonly string[], presets?:
       id, label, entries,
       hiddenByDefault: entries.filter(e =>
         id !== 'scenes' || e.kind !== 'scene' || !grants?.includes(e.key + '.activate')).map(e => e.key),
-      summaryKeys: entries.filter(e => e.glanceOrder && e.glanceLabel).map(e => e.key),
+      summaryKeys: headed(entries),
     })
   }
   return result
