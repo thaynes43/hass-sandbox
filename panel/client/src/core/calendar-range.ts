@@ -64,6 +64,13 @@ export function moveRange(range: Range, direction: -1 | 1, monthly: boolean): Ra
   return { start: shift(range.start, days), end: shift(range.end, days) }
 }
 
+/** The day a new event starts on: the open day, else today, else the first day on view. */
+export function newDate(page: Page, picked: string, today: string, monthly: boolean): string {
+  if (picked) return picked
+  if (today >= page.start && today < page.end) return today
+  return monthly ? inMonth(page).slice(0, 8) + '01' : page.start
+}
+
 export function dateLabel(date: string): string {
   return fullDay.format(Date.parse(date))
 }
@@ -86,32 +93,38 @@ export function cellTime(event: Range, date: string): string {
 /** Match CalendarBrowser's row gap, date header and event line heights. */
 export function cellFit(height: number, weeks: number) {
   const row = Math.floor((height + 4) / weeks) - 4
-  const compact = row < 105
+  // Smaller text until the larger one can hold four events.
+  const compact = row < 130
   const lines = Math.floor(compact ? (row - 22) / 18 : (row - 30) / 25)
   return { compact, limit: Math.max(1, Math.min(5, lines)) }
 }
 
 /**
- * A day's events for its cell with the lines each may use. A long title takes a
- * line the day leaves empty. The lines never add up to more than the cell holds.
+ * A day's events for its cell with the lines each may use. The longest titles,
+ * chores last, take the lines a day leaves empty. The lines never add up to
+ * more than the cell holds.
  */
 export function cellRows(events: readonly Choice[], limit: number): [Choice, number][] {
-  let spare = limit - events.length
-  return events.slice(0, limit).map(choice => [choice, spare > 0 && choice.event.title.length > 14 && spare-- ? 2 : 1])
+  const long = events.filter(({ event }) => event.title.length > 11)
+    .sort((a, b) => Number(rank(a) > 1) - Number(rank(b) > 1) || b.event.title.length - a.event.title.length)
+    .slice(0, Math.max(0, limit - events.length))
+  return events.slice(0, limit).map(choice => [choice, long.includes(choice) ? 2 : 1])
 }
 
 /** The day view already names the day. The zone is named only when the clock changes during the event. */
 export function when(event: EventFields, date = ''): string {
+  // The day view also names the year.
+  const label = (day: string) => date ? dateLabel(day).slice(0, -6) : dateLabel(day)
   if (event.start.length === 10) {
     const last = shift(event.end, -1)
-    if (last !== event.start) return `All day · ${dateLabel(event.start)} – ${dateLabel(last)}`
-    return last === date ? 'All day' : dateLabel(last) + ' · All day'
+    if (last !== event.start) return `All day · ${label(event.start)} – ${label(last)}`
+    return last === date ? 'All day' : label(last) + ' · All day'
   }
   const from = event.start.slice(0, 10)
   const to = event.end.slice(0, 10)
-  const until = from === to ? '' : `${dateLabel(to)} · `
+  const until = from === to ? '' : `${label(to)} · `
   const time = event.start.slice(-6) === event.end.slice(-6) ? clock : zoned
-  return `${from === date ? '' : dateLabel(from) + ' · '}${time.format(Date.parse(event.start))} – ${until}${time.format(Date.parse(event.end))}`
+  return `${from === date ? '' : label(from) + ' · '}${time.format(Date.parse(event.start))} – ${until}${time.format(Date.parse(event.end))}`
 }
 
 /** All-day events first and household chores last, as on Home. */

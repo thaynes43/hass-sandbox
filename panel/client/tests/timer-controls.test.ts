@@ -44,7 +44,10 @@ function rig({ epoch }: { epoch: number | undefined } = { epoch: 7 }) {
   return {
     controls, sent, link, quieted,
     show: (...entries: SlottedEntry[]) => controls.observe(timerBoard(entries, 0).slots),
-    slot: (slot: TimerSlot) => read(controls.view).slots[slot],
+    slot: (slot: TimerSlot) => {
+      const view = read(controls.view).slots[slot]
+      return { ...view, ops: Object.keys(view.act), stop: view.act.stop }
+    },
     mode: () => read(controls.view).mode,
     writes: () => sent.map(({ body }) => body).filter(({ op }) => op !== 'read'),
   }
@@ -66,16 +69,23 @@ test('a display that cannot act asks nothing and stays view only', async () => {
   assert.equal(r.sent.length, 0)
 })
 
-test('nothing takes a press before the first answer, and a failed one leaves the sheet view only', async () => {
-  for (const end of [(r: ReturnType<typeof rig>) => r.sent[0].fail('unavailable'), (r: ReturnType<typeof rig>) => r.sent[0].reply({ slots: [] })]) {
+test('nothing takes a press before the first answer, and a gateway that gives none is asked again at the next change', async () => {
+  for (const end of [(r: ReturnType<typeof rig>) => r.sent.at(-1)!.fail('unavailable'), (r: ReturnType<typeof rig>) => r.sent.at(-1)!.reply({ slots: [] })]) {
     const r = rig()
     r.show(...pair(1, 'active', 'off', running()))
     assert.deepEqual([r.mode(), r.slot(1).ops, r.sent[0].body], ['loading', [], { op: 'read' }])
-    await end(r)
-    assert.equal(r.mode(), 'view')
+    // Home Assistant away for a moment must not cost the card its buttons.
+    for (let tries = 1; tries <= 7; tries += 1) {
+      assert.deepEqual([r.sent.length, r.mode()], [tries, 'loading'])
+      await end(r)
+      mock.timers.tick(2000)
+      await settle()
+    }
+    assert.deepEqual([r.sent.length, r.mode()], [7, 'view'])
     r.show(...pair(1, 'active', 'off', running('b')))
     assert.equal(await r.controls.press(1, 'add'), false)
-    assert.equal(r.sent.length, 1)
+    await r.sent[7].reply(answer({ 1: ['active', 'b'] }))
+    assert.deepEqual([r.mode(), r.slot(1).ops], ['ready', ['add', 'cancel']])
   }
 })
 
@@ -98,9 +108,8 @@ test('each press sends its exact slot and run once, on the epoch the sheet opene
   await settle()
   assert.deepEqual([r.sent[1].epoch, r.sent[1].body], [7, { op: 'stop', slot: 3, episode: token('c') }])
   assert.equal(r.slot(3).sending, 'stop')
-  // One at a time, for every slot.
+  // One Stop for one ring.
   assert.equal(await r.controls.press(3, 'stop'), false)
-  assert.equal(await r.controls.press(1, 'add'), false)
   await r.sent[1].reply(answer({ 1: ['active', 'a'], 2: ['paused', 'b'] }, { confirmed: true }))
   assert.equal(await stop, true)
   // Confirmed, but the reported state still rings: no button, and nothing claimed.
@@ -140,19 +149,124 @@ test('an armed cancel holds for one run of one slot only', async () => {
   assert.deepEqual([r.slot(1).armed, r.writes().length], [true, 0])
 })
 
-test('a changed timer takes no press until the gateway has spoken of it again', async () => {
+test('+1 min on a timer that just changed waits for its new reading, and goes out once', async () => {
   const r = await ready()
   r.show(...pair(1, 'active', 'off', running('later')), ...pair(2, 'paused', 'off', { remaining: '0:01:00' }), ...pair(3, 'idle', 'on'))
-  assert.deepEqual([r.slot(1).ops, r.slot(3).ops], [[], ['stop']])
-  assert.equal(await r.controls.press(1, 'add'), false)
+  assert.deepEqual([r.slot(1).ops, r.slot(3).ops], [['add', 'cancel'], ['stop']])
+  void r.controls.press(1, 'add')
   // It changes once more before the answer: that answer is not about it either.
   r.show(...pair(1, 'active', 'off', running('latest')))
   await r.sent[1].reply(answer({ 1: ['active', 'd'] }))
-  assert.deepEqual([r.slot(1).ops, r.sent.length], [[], 3])
+  assert.deepEqual([r.writes(), r.sent.length], [[], 3])
   await r.sent[2].reply(answer({ 1: ['active', 'e'] }))
-  void r.controls.press(1, 'add')
-  await settle()
   assert.deepEqual(r.writes(), [{ op: 'add', slot: 1, episode: token('e') }])
+})
+
+test('another timer in the same slot takes no press until the gateway has spoken of it', async () => {
+  for (const next of [pair(1, 'idle', 'on'), pair(1, 'active', 'off', running('b')).map((entry) => ({ ...entry, label: 'Rice' }))]) {
+    const r = await ready()
+    const { add } = r.slot(1).act
+    r.show(...next)
+    assert.deepEqual(r.slot(1).ops, [])
+    add?.()
+    assert.equal(await r.controls.press(1, 'add'), false)
+    await r.sent[1].reply(answer({ 1: [next[1].state === 'on' ? 'ringing' : 'active', 'd'] }))
+    assert.deepEqual([r.writes(), r.slot(1).ops], [[], next[1].state === 'on' ? ['stop'] : ['add', 'cancel']])
+    add?.()
+    await settle()
+    assert.deepEqual(r.writes(), [])
+  }
+})
+
+/** What HA shows of slot 1 after so many added minutes, and the answer that confirms the last one. */
+const extended = (count: number) => pair(1, 'active', 'off', { duration: `0:0${5 + count}:00`, finishes_at: `a+${count}` })
+const confirmed = (episode: string) => answer({ 1: ['active', episode], 2: ['paused', 'b'], 3: ['ringing', 'c'] }, { confirmed: true })
+const others = [...pair(2, 'paused', 'off', { remaining: '0:01:00' }), ...pair(3, 'idle', 'on')]
+
+test('every +1 min tap is sent once, in order, each for the reading the one before it made', async () => {
+  const r = await ready()
+  const taps = [1, 2, 3].map(() => r.controls.press(1, 'add'))
+  await settle()
+  assert.deepEqual([r.writes().length, r.slot(1).adding, r.slot(1).ops], [1, 3, ['add', 'cancel']])
+  // HA may report the new end before or after the gateway answers.
+  r.show(...extended(1), ...others)
+  await r.sent[1].reply(confirmed('d'))
+  assert.equal(r.slot(1).adding, 2)
+  await r.sent[2].reply(confirmed('e'))
+  r.show(...extended(2), ...others)
+  await r.sent[3].reply(confirmed('f'))
+  r.show(...extended(3), ...others)
+  assert.deepEqual(await Promise.all(taps), [true, true, true])
+  assert.deepEqual(r.sent.slice(1).map(({ body }) => body), ['a', 'd', 'e'].map((from) => ({ op: 'add', slot: 1, episode: token(from) })))
+  assert.deepEqual([r.slot(1).adding, r.slot(1).sending, r.slot(1).note], [0, null, ''])
+})
+
+test('presses on several timers all go out, one at a time', async () => {
+  const r = await ready()
+  const presses = [r.controls.press(2, 'add'), r.controls.press(3, 'stop'), r.controls.press(1, 'add')]
+  await settle()
+  for (const [at, op] of (['add', 'stop', 'add'] as const).entries()) {
+    assert.deepEqual([r.writes().length, r.writes()[at].op], [at + 1, op])
+    await r.sent.at(-1)!.reply(answer({ 1: ['active', 'a'], 2: ['paused', 'b'], 3: at ? ['idle', '0'] : ['ringing', 'c'] }, { confirmed: true }))
+  }
+  assert.deepEqual(await Promise.all(presses), [true, true, true])
+})
+
+test('our own +1 min leaves Cancel armed, and the cancel is for the timer as it is then', async () => {
+  const r = await ready()
+  void r.controls.press(1, 'add')
+  await r.controls.press(1, 'cancel')
+  assert.equal(r.slot(1).armed, true)
+  r.show(...extended(1), ...others)
+  assert.equal(r.slot(1).armed, true)
+  void r.controls.press(1, 'cancel')
+  assert.deepEqual(r.slot(1).ops, [])
+  await r.sent[1].reply(confirmed('d'))
+  assert.deepEqual(r.writes().at(-1), { op: 'cancel', slot: 1, episode: token('d') })
+  // A second thought ends it: +1 min after the first Cancel tap.
+  const again = await ready()
+  await again.controls.press(1, 'cancel')
+  void again.controls.press(1, 'add')
+  assert.equal(again.slot(1).armed, false)
+})
+
+test('a busy gateway sent nothing, so the press goes out again, for twelve seconds at most', async () => {
+  const r = await ready()
+  const add = r.controls.press(1, 'add')
+  await settle()
+  await r.sent.at(-1)!.fail('busy')
+  assert.deepEqual([r.writes().length, r.slot(1).sending], [1, 'add'])
+  mock.timers.tick(2000)
+  await settle()
+  await r.sent.at(-1)!.reply(answer({ 1: ['active', 'a'] }))
+  await r.sent.at(-1)!.reply(confirmed('d'))
+  assert.equal(await add, true)
+  assert.equal(r.writes().length, 2)
+
+  const full = await ready()
+  const lost = full.controls.press(1, 'add')
+  await settle()
+  for (let tries = 1; tries <= 7; tries += 1) {
+    assert.equal(full.writes().length, tries)
+    await full.sent.at(-1)!.fail('busy')
+    mock.timers.tick(2000)
+    await settle()
+    await full.sent.at(-1)!.reply(answer({ 1: ['active', 'a'] }))
+  }
+  assert.equal(await lost, false)
+  assert.deepEqual([full.writes().length, full.slot(1).note], [7, 'Busy. Try again.'])
+})
+
+test('an answer that never came drops what waited behind it on that timer, and says so', async () => {
+  const r = await ready()
+  const [first, second, other] = [r.controls.press(1, 'add'), r.controls.press(1, 'add'), r.controls.press(2, 'add')]
+  await settle()
+  await r.sent[1].fail('unconfirmed')
+  assert.deepEqual([await first, await second, r.slot(1).note, r.slot(1).adding], [false, false, 'Not confirmed. Check the timer.', 0])
+  await r.sent[2].reply(answer({ 1: ['active', 'd'], 2: ['paused', 'b'] }))
+  assert.deepEqual(r.writes().map(({ slot }) => slot), [1, 2])
+  await r.sent[3].reply(answer({ 1: ['active', 'd'], 2: ['paused', 'e'] }, { confirmed: true }))
+  assert.equal(await other, true)
 })
 
 test('a press during a reading waits for it, and is dropped if the run changed', async () => {
@@ -174,20 +288,41 @@ test('a press during a reading waits for it, and is dropped if the run changed',
 test('a failure says so, is never sent again, and only the reading is refreshed', async () => {
   for (const [code, note] of [
     ['rejected', 'Not accepted'], ['unavailable', 'Not available'], ['conflict', 'Timer changed. Check it and try again.'],
-    ['busy', 'Busy. Try again.'], ['unconfirmed', 'Not confirmed. Check the timer.'], ['<b>raw</b>', 'Not confirmed. Check the timer.'],
+    ['unconfirmed', 'Not confirmed. Check the timer.'], ['<b>raw</b>', 'Not confirmed. Check the timer.'],
     ['constructor', 'Not confirmed. Check the timer.'],
   ]) {
     const r = await ready()
-    const add = r.controls.press(1, 'add')
+    await r.controls.press(1, 'cancel')
+    const cancel = r.controls.press(1, 'cancel')
     await settle()
     await r.sent[1].fail(code)
-    assert.equal(await add, false)
+    assert.equal(await cancel, false)
     assert.equal(r.slot(1).note, note)
     mock.timers.tick(60_000)
     await settle()
     assert.equal(r.writes().length, 1)
     assert.deepEqual(r.sent[2].body, { op: 'read' })
   }
+})
+
+test('+1 min refused for an old reading was not sent, so it goes out for the new one', async () => {
+  const r = await ready()
+  const add = r.controls.press(1, 'add')
+  await settle()
+  await r.sent[1].fail('conflict')
+  await r.sent[2].reply(answer({ 1: ['active', 'd'] }))
+  assert.deepEqual(r.writes().map(({ episode }) => episode), [token('a'), token('d')])
+  await r.sent[3].reply(confirmed('e'))
+  assert.equal(await add, true)
+  // The timer ended meanwhile: the minute is not added to anything else.
+  const late = await ready()
+  const lost = late.controls.press(1, 'add')
+  await settle()
+  await late.sent[1].fail('conflict')
+  late.show(...pair(1, 'idle', 'on'))
+  await late.sent[2].reply(answer({ 1: ['ringing', 'd'] }))
+  await late.sent.at(-1)!.reply(answer({ 1: ['ringing', 'd'] }))
+  assert.deepEqual([await lost, late.writes().length, late.slot(1).note], [false, 1, 'Timer changed. Check it and try again.'])
 })
 
 test('an answer without a confirmation is not a success', async () => {
@@ -214,14 +349,21 @@ test('a sheet from an earlier connection sends nothing and turns view only', asy
   }
 })
 
-test('a closed sheet sends nothing, even for a press that was waiting', async () => {
+test('a closed sheet takes no more presses, and still sends those made before', async () => {
   const r = await ready()
   r.show(...pair(1, 'idle', 'off'), ...pair(2, 'paused', 'off', { remaining: '0:01:00' }), ...pair(3, 'idle', 'on'))
   const stop = r.controls.press(3, 'stop')
+  const add = [r.controls.press(2, 'add'), r.controls.press(2, 'add')]
   r.controls.destroy()
-  await r.sent[1].reply(answer({ 3: ['ringing', 'c'] }))
-  assert.equal(await stop, false)
-  assert.equal(r.sent.length, 2)
+  assert.equal(await r.controls.press(2, 'add'), false)
+  await r.sent[1].reply(answer({ 2: ['paused', 'b'], 3: ['ringing', 'c'] }))
+  await r.sent[2].reply(answer({ 2: ['paused', 'b'] }, { confirmed: true }))
+  await r.sent[3].reply(answer({ 2: ['paused', 'd'] }, { confirmed: true }))
+  await r.sent[4].reply(answer({ 2: ['paused', 'e'] }, { confirmed: true }))
+  assert.deepEqual(await Promise.all([stop, ...add]), [true, true, true])
+  assert.deepEqual(r.writes(), [{ op: 'stop', slot: 3, episode: token('c') }, ...['b', 'd'].map((from) => ({ op: 'add', slot: 2, episode: token(from) }))])
+  // Nothing is read for a sheet that is gone.
+  assert.equal(r.sent.length, 5)
 })
 
 test('an answer is taken whole or not at all', () => {

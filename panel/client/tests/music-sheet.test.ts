@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { idlePlayer, musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
 import { nowPlaying } from '../src/core/now-playing.ts'
 
 const first: Player = {
@@ -18,26 +18,51 @@ function view(sheet: ReturnType<typeof musicSheet>) {
   return value
 }
 
-function setup(key = first.home, viewer = false) {
-  const calls: Record<string, unknown>[] = []
-  const input = { launcher: undefined as unknown, epoch: 7, time: 1000, players: [first, second], readError: false, busy: false, writeError: '', result: { sent: true } }
-  const sheet = musicSheet(key, viewer ? undefined : 7, epoch => input.epoch === epoch, async (name, epoch, body) => {
-    assert.equal(name, 'music')
-    assert.equal(epoch, 7)
-    calls.push(body)
-    if (body.op === 'read') {
-      if (input.busy) throw new Error('busy')
-      if (input.readError) throw new Error('unavailable')
-      return { players: structuredClone(input.players), launcher: input.launcher }
-    }
-    if (input.writeError) throw new Error(input.writeError)
-    return input.result
-  }, 'https://panel.test', () => input.time)
-  return { input, calls, sheet, writes: () => calls.filter(call => call.op !== 'read') }
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+afterEach(() => mock.timers.reset())
+
+async function settled() {
+  for (let i = 0; i < 40; i++) await Promise.resolve()
 }
 
-test('the viewer never calls the gateway, even when a live epoch appears later', async () => {
-  const { sheet, calls } = setup(first.id, true)
+function setup(key = first.home) {
+  const calls: Record<string, unknown>[] = []
+  const input = {
+    launcher: undefined as unknown, epoch: 7 as number | undefined, time: 1000, players: [first, second],
+    readError: '', writeErrors: [] as string[], result: { sent: true } as unknown,
+    /** What the speaker does with an accepted request. */
+    obey: () => {},
+  }
+  const sheet = musicSheet(key, () => input.epoch, async (name, epoch, body) => {
+    assert.equal(name, 'music')
+    assert.equal(epoch, input.epoch)
+    calls.push(body)
+    if (body.op === 'read') {
+      if (input.readError) throw new Error(input.readError)
+      return { players: structuredClone(input.players), launcher: input.launcher }
+    }
+    const error = input.writeErrors.shift()
+    if (error !== undefined) throw new Error(error)
+    input.obey()
+    return input.result
+  }, 'https://panel.test', () => input.time)
+  async function pass(ms: number) {
+    for (let left = ms; left > 0; left -= 1000) {
+      input.time += Math.min(left, 1000)
+      mock.timers.tick(Math.min(left, 1000))
+      await settled()
+    }
+  }
+  const change = (patch: Partial<Player>) => {
+    input.players[0] = { ...input.players[0], ...patch, revision: Math.random().toString(16).slice(2).padEnd(32, '0') }
+  }
+  return { input, calls, sheet, pass, change, writes: () => calls.filter(call => call.op !== 'read') }
+}
+
+test('without an admission nothing is read or sent', async () => {
+  const { sheet, input, calls } = setup(first.id)
+  input.epoch = undefined
+  sheet.sync()
   await sheet.read()
   sheet.select(first.id)
   await sheet.act(first, 'next')
@@ -45,21 +70,38 @@ test('the viewer never calls the gateway, even when a live epoch appears later',
   assert.equal(view(sheet).current, undefined)
 })
 
-test('a failed initial read or unrecognized opener stays read-only, never defaults to the first player', async () => {
-  for (const scenario of ['failed', 'missing', 'duplicate', 'bad action', 'bad percent', 'bad revision']) {
+test('a malformed reading or unrecognized opener ends the controls, never defaults to the first player', async () => {
+  for (const scenario of ['missing', 'duplicate', 'bad action', 'bad percent', 'bad revision']) {
     const { sheet, input, calls } = setup(scenario === 'missing' ? 'unknown' : first.id)
-    if (scenario === 'failed') input.readError = true
     if (scenario === 'duplicate') input.players.push(first)
     if (scenario === 'bad action') input.players[0] = { ...first, actions: ['constructor' as 'on'] }
     if (scenario === 'bad percent') input.players[0] = { ...first, percent: 101 }
     if (scenario === 'bad revision') input.players[0] = { ...first, revision: 'old' }
     await sheet.read()
-    input.readError = false
     input.players = [first, second]
     await sheet.read()
     assert.equal(view(sheet).current, undefined, scenario)
     assert.deepEqual(calls, [{ op: 'read' }])
   }
+})
+
+test('a failed read keeps the last speaker and is asked again on its own', async () => {
+  const { sheet, input, pass, calls } = setup()
+  input.readError = 'unavailable'
+  await sheet.read()
+  assert.equal(view(sheet).note, 'Controls unavailable')
+  input.readError = ''
+  await pass(5000)
+  assert.equal(view(sheet).current?.id, first.id)
+  assert.equal(view(sheet).note, '')
+  const { current } = view(sheet)
+  for (const error of ['busy', 'unavailable', 'unconfirmed']) {
+    input.readError = error
+    await sheet.read()
+    assert.equal(view(sheet).current, current, error)
+    assert.equal(view(sheet).note, '')
+  }
+  assert.equal(calls.length, 5)
 })
 
 test('both Home and room keys match exactly, and change of selection sends nothing', async () => {
@@ -103,7 +145,7 @@ test('a stale handle cannot act across a revised reading, selection cycle or rec
   await sheet.read()
   const start = view(sheet).current!
   await sheet.read()
-  assert.equal(view(sheet).current, start, 'an unchanged poll does not interrupt a drag')
+  assert.equal(view(sheet).current, start, 'an unchanged poll does not interrupt a press')
   sheet.select(second.id)
   sheet.select(first.id)
   await sheet.act(start, 'next')
@@ -112,37 +154,102 @@ test('a stale handle cannot act across a revised reading, selection cycle or rec
   await sheet.read()
   await sheet.act(again, 'pause')
   await sheet.act(view(sheet).current!, 'next')
-  const current = view(sheet).current!
+  const before = view(sheet).current!
   input.epoch = 8
-  await sheet.act(current, 'pause')
-  input.epoch = 7
-  await sheet.read()
-  await sheet.act(current, 'pause')
-  assert.equal(view(sheet).current, undefined)
+  await sheet.act(before, 'pause')
   assert.deepEqual(writes(), [])
+  await settled()
+  assert.notEqual(view(sheet).current, before, 'a new session needs a new press')
 })
 
-test('ACK never sets the level, duplicate taps are ignored and a timeout only reads', async () => {
-  const { sheet, input, writes } = setup()
+test('a press shows at once, and only the speaker itself confirms it', async () => {
+  const { sheet, input, pass, change, writes } = setup()
   await sheet.read()
-  const player = view(sheet).current!
-  for (const percent of [undefined, 25, NaN, Infinity, 0.1, -1, 101]) await sheet.act(player, 'volume', percent)
+  for (const percent of [undefined, 25, NaN, Infinity, 0.1, -1, 101]) await sheet.act(view(sheet).current!, 'volume', percent)
   assert.deepEqual(writes(), [])
-  const sending = sheet.act(player, 'volume', 29)
-  assert.equal(view(sheet).pending, true)
-  await sheet.act(player, 'previous')
-  await sending
+  const sending = sheet.act(view(sheet).current!, 'volume', 29)
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted, view(sheet).sending], ['volume', 29, true])
+  assert.equal(view(sheet).current?.percent, 25, 'the reading itself is never changed')
+  await sheet.act(view(sheet).current!, 'previous')
   sheet.select(second.id)
-  assert.equal(view(sheet).current?.percent, 25)
-  assert.equal(view(sheet).pending, true)
-  input.time += 3000
-  await sheet.read()
-  assert.equal(view(sheet).pending, false)
-  assert.equal(view(sheet).note, 'No confirmation')
+  await sending
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted, view(sheet).sending], ['volume', 29, false])
+  assert.equal(view(sheet).current?.id, first.id)
+  change({ percent: 29 })
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).wanted, view(sheet).current?.percent, view(sheet).note], [undefined, undefined, 29, ''])
   assert.deepEqual(writes(), [{ op: 'volume', player: first.id, revision: first.revision, percent: 29 }])
-  input.players[0] = { ...first, percent: 29, revision: '9'.repeat(32) }
+  void input
+})
+
+test('an accepted request that changes nothing says so, then lets the artist back', async () => {
+  for (const [op, note] of [['mute', 'No confirmation'], ['next', 'Sent · no change yet'], ['previous', 'Sent · no change yet']] as const) {
+    const { sheet, pass, writes } = setup()
+    await sheet.read()
+    await sheet.act(view(sheet).current!, op)
+    await pass(5000)
+    assert.equal(view(sheet).pending, op)
+    await pass(2000)
+    assert.deepEqual([view(sheet).pending, view(sheet).note, view(sheet).current?.muted], [undefined, note, false])
+    await pass(8000)
+    assert.equal(view(sheet).note, '')
+    assert.equal(writes().length, 1, 'waiting only reads')
+  }
+})
+
+test('each operation is confirmed by its own reading', async () => {
+  const cases: [Player['actions'][number], Partial<Player>, Partial<Player>][] = [
+    ['pause', { title: 'Another track' }, { state: 'paused', actions: ['play', 'volume'] }],
+    ['mute', { percent: 80 }, { muted: true, actions: ['pause', 'unmute'] }],
+    ['next', {}, { title: 'Another track' }],
+    ['volume', { percent: 26 }, { percent: 60 }],
+  ]
+  for (const [op, other, done] of cases) {
+    const { sheet, pass, change } = setup()
+    await sheet.read()
+    await sheet.act(view(sheet).current!, op, op === 'volume' ? 60 : undefined)
+    if (Object.keys(other).length) change(other)
+    await pass(1000)
+    assert.equal(view(sheet).pending, op, op + ' is not confirmed by an unrelated change')
+    change(done)
+    await pass(1000)
+    assert.equal(view(sheet).pending, undefined, op)
+    assert.equal(view(sheet).note, '')
+  }
+})
+
+test('a second press can follow as soon as the gateway has the first', async () => {
+  const { sheet, writes } = setup()
   await sheet.read()
-  assert.equal(view(sheet).current?.percent, 29)
+  await sheet.act(view(sheet).current!, 'next')
+  await sheet.act(view(sheet).current!, 'next')
+  await sheet.act(view(sheet).current!, 'volume', 40)
+  assert.deepEqual(writes().map(call => call.op), ['next', 'next', 'volume'])
+})
+
+test('a busy endpoint or a moved reading is tried once more, a skip only when it never arrived', async () => {
+  for (const [op, error, sent] of [['volume', 'busy', 2], ['volume', 'conflict', 2], ['mute', 'conflict', 2], ['next', 'busy', 2], ['next', 'conflict', 1]] as const) {
+    const { sheet, input, pass, change, writes } = setup()
+    await sheet.read()
+    input.writeErrors = [error]
+    if (error === 'conflict') change({ title: 'Another track' })
+    void sheet.act(view(sheet).current!, op, op === 'volume' ? 40 : undefined)
+    await settled()
+    await pass(1000)
+    assert.equal(writes().length, sent, `${op} after ${error}`)
+    if (sent === 2 && op !== 'next') assert.equal(writes()[1].revision, input.players[0].revision)
+    if (sent === 1) assert.equal(view(sheet).note, 'Player changed · try again')
+  }
+})
+
+test('a level set by someone else while waiting is not sent again', async () => {
+  const { sheet, input, change, writes } = setup()
+  await sheet.read()
+  input.writeErrors = ['conflict']
+  change({ percent: 40 })
+  await sheet.act(view(sheet).current!, 'volume', 40)
+  assert.equal(writes().length, 1)
+  assert.deepEqual([view(sheet).pending, view(sheet).note], [undefined, ''])
 })
 
 test('confirmation is limited to the same player and revision within ten seconds', async () => {
@@ -169,21 +276,21 @@ test('confirmation is limited to the same player and revision within ten seconds
   assert.deepEqual(writes(), [{ op: 'off', player: first.id, revision: next.revision, confirm: true }])
 })
 
-test('failure codes never cause a retry, forward an error, or optimistically mute', async () => {
-  for (const failure of ['conflict', 'busy', 'rejected', 'internal data', '']) {
+test('a refusal says what happened without forwarding an error or changing the reading', async () => {
+  for (const [failure, note] of [['rejected', 'Change refused'], ['internal data', 'No confirmation'], ['', 'No confirmation']]) {
     const { sheet, input, writes } = setup()
-    input.writeError = failure
-    input.result.sent = false
+    if (failure) input.writeErrors = [failure]
+    else input.result = { sent: false }
     await sheet.read()
     await sheet.act(view(sheet).current!, 'mute')
     assert.equal(view(sheet).current?.muted, false)
-    assert.equal(view(sheet).pending, false)
-    assert.doesNotMatch(view(sheet).note, /internal data/)
+    assert.equal(view(sheet).pending, undefined)
+    assert.equal(view(sheet).note, note)
     assert.deepEqual(writes(), [{ op: 'mute', player: first.id, revision: first.revision }])
   }
 })
 
-test('late reads and writes cannot repopulate a dismissed sheet', async () => {
+test('late reads and writes cannot repopulate a dismissed sheet or cross into the next session', async () => {
   const opening = setup()
   const pending = opening.sheet.read()
   opening.sheet.close()
@@ -192,10 +299,49 @@ test('late reads and writes cannot repopulate a dismissed sheet', async () => {
   const { sheet, calls } = setup()
   await sheet.read()
   const sending = sheet.act(view(sheet).current!, 'next')
+  await Promise.resolve()
+  assert.equal(calls.length, 2, 'the request is on its way')
   sheet.close()
   await sending
   assert.equal(view(sheet).current, undefined)
   assert.equal(calls.length, 2)
+  const next = setup()
+  await next.sheet.read()
+  const late = next.sheet.act(view(next.sheet).current!, 'volume', 40)
+  await Promise.resolve()
+  next.input.epoch = 8
+  next.sheet.sync()
+  await late
+  await settled()
+  assert.deepEqual([view(next.sheet).pending, view(next.sheet).wanted, view(next.sheet).note], [undefined, undefined, ''])
+})
+
+test('a covered card keeps its readings, drops its press, and reads again when uncovered', async () => {
+  const { sheet, input, change, calls } = setup()
+  await sheet.read()
+  await sheet.act(view(sheet).current!, 'off')
+  input.epoch = undefined
+  sheet.sync()
+  assert.deepEqual([view(sheet).confirming, view(sheet).current?.id], [false, first.id])
+  const sent = calls.length
+  await sheet.read()
+  assert.equal(calls.length, sent)
+  change({ percent: 70 })
+  input.epoch = 7
+  sheet.sync()
+  await settled()
+  assert.equal(view(sheet).current?.percent, 70)
+})
+
+test('a change during a read is read again', async () => {
+  const { sheet, change, calls } = setup()
+  const reading = sheet.read()
+  change({ percent: 70 })
+  void sheet.read()
+  await reading
+  await settled()
+  assert.equal(calls.length, 2)
+  assert.equal(view(sheet).current?.percent, 70)
 })
 
 test('a grant change cancels confirmation even if the reading revision is reused', async () => {
@@ -211,7 +357,7 @@ test('a grant change cancels confirmation even if the reading revision is reused
   assert.deepEqual(writes(), [])
 })
 
-test('only a separate canonical HTTPS root on a live music read offers a launcher', async () => {
+test('only a separate canonical HTTPS root on a live music read offers Music Assistant', async () => {
   const { sheet, input } = setup()
   input.players[0] = { ...first, title: 'https://track.test/' }
   for (const raw of [undefined, null, {}, ['https://music.test/'], 'javascript:alert(1)', 'http://music.test/',
@@ -226,79 +372,30 @@ test('only a separate canonical HTTPS root on a live music read offers a launche
   }
   input.launcher = 'https://music.test/'
   await sheet.read()
-  assert.equal(view(sheet).launcher?.url, input.launcher)
-  assert.equal(view(sheet).launched, false)
+  assert.equal(view(sheet).launcher, input.launcher)
 })
 
-test('only a fresh press opens the launcher and reads keep the frame only while the grant persists', async () => {
-  const { sheet, input, writes } = setup()
+test('the launch stays offered while idle, unavailable or briefly unreadable, and goes when it is withdrawn', async () => {
+  const { sheet, input, change } = setup()
   input.launcher = 'https://music.test/'
+  for (const state of ['idle', 'unavailable']) {
+    change({ state, actions: [], percent: null })
+    await sheet.read()
+    assert.equal(view(sheet).launcher, input.launcher, state)
+  }
+  input.readError = 'busy'
   await sheet.read()
-  const initial = view(sheet).launcher!
-  sheet.launch({ ...initial })
-  assert.equal(view(sheet).launched, false)
-  sheet.launch(initial)
-  const current = view(sheet).current!
-  await sheet.act(current, 'next')
-  sheet.select(second.id)
-  await sheet.read()
-  assert.equal(view(sheet).current, current)
-  assert.equal(view(sheet).launched, true)
-  sheet.back()
-  await sheet.read()
-  assert.equal(view(sheet).launched, false)
-  sheet.launch(initial)
-  input.launcher = 'https://other.test/'
-  await sheet.read()
-  assert.equal(view(sheet).launched, false)
-  input.launcher = initial.url
-  await sheet.read()
-  sheet.launch(initial)
-  assert.equal(view(sheet).launched, false)
-  sheet.launch(view(sheet).launcher!)
-  assert.equal(view(sheet).launched, true)
+  assert.equal(view(sheet).launcher, input.launcher)
+  input.readError = ''
   input.launcher = undefined
   await sheet.read()
-  assert.equal(view(sheet).launched, false)
   assert.equal(view(sheet).launcher, undefined)
-  assert.deepEqual(writes(), [])
 })
 
-test('confirmation, session loss and failed reads prevent opening or retaining a frame', async () => {
-  for (const failure of ['epoch', 'error', 'opening player removed']) {
-    const { sheet, input, writes } = setup()
-    input.launcher = 'https://music.test/'
-    await sheet.read()
-    const target = view(sheet).launcher!
-    await sheet.act(view(sheet).current!, 'off')
-    sheet.launch(target)
-    assert.equal(view(sheet).launched, false)
-    sheet.select(first.id)
-    sheet.launch(target)
-    assert.equal(view(sheet).launched, true)
-    if (failure === 'epoch') input.epoch++
-    if (failure === 'error') input.readError = true
-    if (failure === 'opening player removed') input.players = [second]
-    await sheet.read()
-    sheet.launch(target)
-    assert.equal(view(sheet).launcher, undefined)
-    assert.ok(!view(sheet).launched)
-    assert.deepEqual(writes(), [])
-  }
-})
-
-
-test('a busy read keeps the open player while permission loss closes it', async () => {
-  const { input, sheet, writes } = setup()
-  input.launcher = 'https://music.test/'
-  await sheet.read()
-  sheet.launch(view(sheet).launcher!)
-  input.busy = true
-  await sheet.read()
-  assert.equal(view(sheet).launched, true)
-  input.busy = false
-  input.readError = true
-  await sheet.read()
-  assert.equal(view(sheet).launched, false)
-  assert.deepEqual(writes(), [])
+test('until the first read the card shows what Home knows and offers no operation', () => {
+  const player = idlePlayer({
+    key: first.home, label: 'Speaker A', group: 'music', kind: 'media_player', state: 'idle', muted: true,
+    attributes: { volume_level: 0.58 },
+  })
+  assert.deepEqual([player.percent, player.muted, player.actions, player.state], [58, true, [], 'idle'])
 })

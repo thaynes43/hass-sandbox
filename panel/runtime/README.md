@@ -21,7 +21,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
-| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel. Omit to disable. |
+| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel, or after half an hour if nobody answers its question. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
@@ -281,8 +281,13 @@ uv sync --directory panel/gateway --locked
 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
-NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs measured
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
 ```
+
+CI runs the two parts at the same time on separate runners. `measured` holds the
+timed LAN checks, so nothing competes with them. `views` holds all other checks.
+Without a part, the script runs both in turn.
 
 ## R8 first usable tap
 

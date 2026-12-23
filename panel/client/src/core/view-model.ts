@@ -82,12 +82,24 @@ export interface Notice extends NoticeMeta {
   art?: string
 }
 
+/** How the household set a countdown's words on its picture: sizes in pixels of the wall card, positions in percent. */
+export interface CountdownStyle {
+  size: number
+  titleSize: number
+  position: number
+  /** Without one the title stays at the top. */
+  titlePosition?: number
+  color: string
+  shadow: boolean
+}
+
 export interface Countdown {
   title: string
   text: string
   target: string
   active: boolean
   subtitle?: string
+  style?: CountdownStyle
   art?: string
 }
 
@@ -110,6 +122,8 @@ export interface Entry {
   forecast?: readonly ForecastDay[]
   /** The sun is down at the house, so a clear sky has a moon. */
   night?: boolean
+  /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
+  old?: string
   /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
   more?: unknown
   notices?: readonly Notice[]
@@ -121,6 +135,9 @@ export interface Entry {
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
   photoRevision?: string
+  /** The cover of the track on a Home speaker. */
+  art?: string
+  muted?: true
   /** The photos around the current one, in order, and its place in the album. Only beside a revision. */
   photoRail?: { readonly photos: readonly string[]; readonly place: number; readonly of: number }
   yard?: number
@@ -356,12 +373,22 @@ function readNotice(row: Model): Notice | undefined {
   }
 }
 
-/** Copy only approved countdown fields. The optional subtitle and art may fail independently. */
+/** The whole style or none of it. */
+function countdownStyle(raw: unknown): { style: CountdownStyle } | undefined {
+  if (!isModel(raw)) return
+  const { size, titleSize, position, titlePosition, color, shadow } = raw
+  if (!whole(size, 20, 80) || !whole(titleSize, 10, 40) || !whole(position, 0, 100) || typeof shadow !== 'boolean' ||
+    !isText(color, 7) || !/^#[0-9a-f]{6}$/.test(color)) return
+  if (titlePosition === undefined) return { style: { size, titleSize, position, color, shadow } }
+  if (whole(titlePosition, 0, 100)) return { style: { size, titleSize, position, titlePosition, color, shadow } }
+}
+
+/** Copy only approved countdown fields. The optional subtitle, style and art may fail independently. */
 export function readCountdown(row: Model): Countdown | undefined {
   const { title, text, target, active, subtitle } = row
   if (!isText(title, 80) || !title.trim() || !isText(text, 40) || !text.trim() || typeof active !== 'boolean') return
   if (!isText(target, 16) || (target && (target.length !== 16 || calendarInstant(target) === null))) return
-  return { title, text, target, active, ...(isText(subtitle, 120) && subtitle.trim() && { subtitle }), ...rowArt(row.art) }
+  return { title, text, target, active, ...(isText(subtitle, 120) && subtitle.trim() && { subtitle }), ...countdownStyle(row.style), ...rowArt(row.art) }
 }
 
 // Not a name to read: control and layout characters, slashes, markup, and dotted words such as hosts and entity IDs.
@@ -422,8 +449,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.glanceOrder = glanceOrder
   }
   if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (group === 'locks' && kind === 'lock') {
-    if (raw.expectUnlocked === true) entry.expectUnlocked = true
+  if (kind === 'lock') {
+    if (group === 'locks' && raw.expectUnlocked === true) entry.expectUnlocked = true
     const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
     if (pending && state !== null) entry.pending = pending
   }
@@ -450,6 +477,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (forecast) entry.forecast = forecast
     entry.night = raw.night === true
     entry.more = raw.more
+    if (isText(raw.old, 24)) entry.old = raw.old
   }
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows
@@ -505,6 +533,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     }
     const name = raw.photoFilter
     if (isText(name, 80) && /[\p{L}\p{N}\p{P}\p{S}]/u.test(name) && !NOT_A_NAME.test(name)) entry.photoFilter = name
+  }
+  if (group === 'music' && kind === 'media_player' && state !== null) {
+    Object.assign(entry, rowArt(raw.art), raw.muted === true && { muted: true })
   }
   if (group === 'board' && kind === 'sensor' && state === 'ok') {
     // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
@@ -692,7 +723,7 @@ export function percent(value: AttributeValue | undefined, scale = 1): string | 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
 
-function instant(value: AttributeValue | undefined): number | null {
+export function instant(value: AttributeValue | undefined): number | null {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value)) return null
   const parsed = Date.parse(value.replace(' ', 'T'))
   return Number.isNaN(parsed) ? null : parsed

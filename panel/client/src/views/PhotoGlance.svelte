@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cardEpoch, tileEpoch } from '../core/card-actions.ts'
+  import { cardEpoch, tileEpoch } from '../core/card-epoch.ts'
   import { photoPlace, photoReel, photoSize, photoStep, type Playback } from '../core/photo-reel.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'

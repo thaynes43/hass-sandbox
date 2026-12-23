@@ -147,7 +147,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks', 'weather'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks', 'weather', 'music'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
   {#if PhotoSettings && photoLive && epoch}
