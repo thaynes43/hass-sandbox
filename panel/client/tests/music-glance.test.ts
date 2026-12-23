@@ -55,7 +55,7 @@ test('the front card has the launch and every control, on 48px keys, for a displ
   assert.equal(rule(view('MusicLaunch'), '.launch')['min-height'], '48px')
   assert.match(source, /\{#if acts && MusicTile\}\{#key entry\.key\}<MusicTile/)
   // The rows are there before the controls load, so nothing moves when they do.
-  assert.match(rule(source, '.acts')['grid-template'], /^minmax\(0, 1fr\) 48px 48px \//)
+  assert.match(rule(source, '.acts')['grid-template'], /^minmax\(0, 1fr\) 48px 54px \//)
 })
 
 test('a press shows at once and stays marked until the speaker reports it', () => {
@@ -70,7 +70,8 @@ test('a covered or offline card sends nothing and looks it', () => {
   assert.match(tile, /'grants' in \$live && \$sheet\.current \|\| idlePlayer\(entry\)/)
   assert.match(tile, /\[live, detail, themeOpen, arrange, foreground, assistant\]\.map\(layer => layer\.subscribe\(sheet\.sync\)\)/)
   const actions = readFileSync(join(client, 'src/core/card-actions.ts'), 'utf8')
-  assert.match(actions, /name !== 'music' \|\| body\.op === 'on' \|\| body\.op === 'off'/, 'power stays in the sheet, with its confirmation')
+  assert.match(actions, /^ {2}music: \['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'\],$/m, 'power stays in the sheet, with its confirmation')
+  assert.match(actions, /if \(!tileOps\[name\]\.includes\(String\(body\.op\)\)\) throw new Error\('rejected'\)/)
 })
 
 test('scoped styles use the shared card shape and existing theme roles', () => {

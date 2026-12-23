@@ -194,7 +194,7 @@ test('the music views compile without warnings and reach nothing but the card ro
   assert.match(view('MusicControls'), /window\.clearInterval\(timer\)/)
   // Each surface may act only while it is in front, and only in the session it was admitted to.
   assert.match(view('MusicControls'), /home && detail\.get\(\) === layer && !assistant\.get\(\) \? cardEpoch\(\) : undefined/)
-  assert.match(view('MusicTile'), /assistant\.get\(\) \? undefined : timerTileEpoch\(\)/)
+  assert.match(view('MusicTile'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
   assert.match(view('VolumeSlider'), /onpointercancel=\{drag\.cancel\} onlostpointercapture=\{drag\.cancel\} onblur=\{drag\.cancel\}/)
   assert.ok(view('VolumeSlider').includes('<span class="volume-fill" style:width="{shown}%"></span>'))
 })

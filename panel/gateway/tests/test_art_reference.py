@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from panel_gateway.art_frame import _approved
 from panel_gateway.art_reference import (
     Cover,
     art_reference,
@@ -16,6 +17,7 @@ from panel_gateway.art_reference import (
     countdown_art,
     countdown_path,
     current_art,
+    idle_art,
     notice_art,
     player_art,
     player_cover,
@@ -27,7 +29,7 @@ from panel_gateway.countdown_rows import compact_countdowns, countdown_rows
 from panel_gateway.movie_rows import listing, movie_rows
 from panel_gateway.photo_reference import photo_revision
 from panel_gateway.policy import Policy
-from panel_gateway.summaries import notification_rows
+from panel_gateway.summaries import notification_idle_art, notification_rows
 from panel_gateway.upstream import upstream_value
 from tests.test_connected import LIGHT, _item, binding
 
@@ -494,3 +496,86 @@ def test_only_the_home_speaker_shows_a_cover_and_only_while_it_has_a_track() -> 
     assert "art" not in project_view(room, "rooms/shed", {SPEAKER: "playing"}, raw)["speaker"]
     held = {SPEAKER: {"entity_picture": Cover(SPEAKER, "0123456789abcdef")}}
     assert current_art(room, {SPEAKER: "playing"}, held) == {}
+
+
+IDLE = "/local/dashboard-notify/no_notifications_1765700000.png?v=1765700001"
+
+
+IDLE_FILE = IDLE.partition("?")[0]
+NOT_IDLE: list[object] = [
+    None, 7, b"/local/x.png", [IDLE], {"url": IDLE}, "", " " + IDLE, IDLE + " ", IDLE + "\n", IDLE + "\x00",
+    # Another folder, a nested one, or no folder.
+    IDLE.replace("dashboard-notify", "media-dashboard"), IDLE.replace("dashboard-notify", "dashboard-notify-old"),
+    IDLE.replace("/no_", "/generated/no_"), IDLE.replace("/dashboard-notify", ""), IDLE.replace("/local", "/media"),
+    IDLE.replace("/local", "/config/www"), IDLE.removeprefix("/"), IDLE.replace("/no_", "//no_"),
+    # A remote address in any spelling.
+    "https://example.test" + IDLE, "http://example.test" + IDLE, "//example.test" + IDLE, "/\\example.test" + IDLE,
+    "file://" + IDLE, "data:image/png;base64,AAAA", IDLE + "#https://example.test", "user@example.test" + IDLE,
+    # Traversal, plain and encoded, and any other encoded or non-ASCII character.
+    IDLE.replace("/no_", "/../dashboard-notify/no_"), IDLE.replace("/no_", "/./no_"), "/local/../local" + IDLE.removeprefix("/local"),
+    IDLE.replace("/no_", "/%2e%2e/no_"), IDLE.replace("/no_", "%2Fno_"), IDLE.replace("no_", "n%6f_"), IDLE.replace("?", "%3F"),
+    IDLE.replace("1765700000", "１７６５７０００００"), IDLE.replace("no_", "nо_"),
+    # Another extension, or a second one.
+    *(IDLE.replace(".png", other) for other in (".jpg", ".svg", ".html", ".PNG", "", ".png.html", ".tar.png")),
+    # Another name or number, or a number no clock gives.
+    IDLE.replace("no_notifications_", "no_notifications"), IDLE.replace("no_notifications_", "x_no_notifications_"),
+    IDLE.replace("1765700000", ""), IDLE.replace("1765700000", "x"), IDLE.replace("1765700000", "-1"), IDLE.replace("1765700000", "1.5"),
+    IDLE.replace("1765700000", "01765700000"), IDLE.replace("1765700000", "1_2"), IDLE.replace("1765700000", "1" * 13),
+    IDLE.replace("1765700000", "1" * 400),
+    # Another query, or more than one.
+    IDLE_FILE + "?", IDLE_FILE + "?v=", IDLE_FILE + "?v=x", IDLE_FILE + "?v=-1", IDLE_FILE + "?v=01", IDLE_FILE + "?v=" + "1" * 13,
+    IDLE_FILE + "?t=1", IDLE_FILE + "?V=1", IDLE + "&v=2", IDLE + "?v=2", IDLE + "&token=x",
+]
+
+
+def test_the_idle_picture_is_its_own_kind_and_never_a_rows_picture() -> None:
+    assert idle_art(IDLE) == IDLE and idle_art(IDLE_FILE) == IDLE_FILE
+    assert art_reference(IDLE) is None and notice_art(IDLE) is None and art_revision(IDLE) is None
+    for value in APPROVED:
+        assert idle_art(value) is None
+
+
+@pytest.mark.parametrize("value", NOT_IDLE)
+def test_any_other_idle_path_is_dropped_before_the_cache_and_never_named(value: object) -> None:
+    assert idle_art(value) is None
+    assert upstream_value("placeholder_url", value) is None
+    assert notification_idle_art({"placeholder_url": value}) is None
+    # Even a value that reached the cache some other way is neither named nor served.
+    policy = _policy()
+    raw = _raw()
+    raw[NOTICES] = {"notifications": [], "active_index": 0, "placeholder_url": value}
+    states = {**STATES, NOTICES: "0 notifications"}
+    cache = {**_cache(policy, raw), NOTICES: raw[NOTICES]}
+    assert "idleArt" not in policy.project("home", states, cache)["notices"]
+    assert set(current_art(policy, states, cache).values()) == {POSTER_A, POSTER_B, COUNTDOWN_A}
+    # Two of these names are legal pictures of a notice, and only as that.
+    assert _approved(value) is None or notice_art(value) == value
+
+
+def test_an_idle_path_is_retained_only_under_its_own_key() -> None:
+    assert upstream_value("placeholder_url", IDLE) == IDLE
+    assert upstream_value("image_url", IDLE) is None
+    kept = upstream_value("notifications", [{"text": "Sample", "image_url": IDLE}])
+    assert kept == [{"text": "Sample"}]
+
+
+def test_the_idle_picture_is_reachable_only_while_home_names_it() -> None:
+    policy = _policy()
+    raw = _raw()
+    assert IDLE not in current_art(policy, STATES, _cache(policy, raw)).values()
+    raw[NOTICES] = {**raw[NOTICES], "notifications": []}
+    states = {**STATES, NOTICES: "0 notifications"}
+    cache = _cache(policy, raw)
+    assert current_art(policy, states, cache)[photo_revision(IDLE)] == IDLE
+    assert policy.project("home", states, cache)["notices"]["idleArt"] == photo_revision(IDLE)
+    assert IDLE not in current_art(policy, {**states, NOTICES: "unavailable"}, cache).values()
+
+
+def test_the_image_route_approves_every_path_home_can_name() -> None:
+    # One path it refuses would empty the whole map, and with it every picture on Home.
+    policy = _policy()
+    raw = _raw()
+    raw[NOTICES] = {**raw[NOTICES], "notifications": []}
+    published = current_art(policy, {**STATES, NOTICES: "0 notifications"}, _cache(policy, raw))
+    assert {POSTER_A, COUNTDOWN_A, IDLE} <= set(published.values())
+    assert [path for path in published.values() if _approved(path) != path] == []

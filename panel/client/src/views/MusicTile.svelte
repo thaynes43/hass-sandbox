@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { musicTileRequest, timerTileEpoch } from '../core/card-actions.ts'
+  import { tileEpoch, tileRequest } from '../core/card-actions.ts'
   import { doing, idlePlayer, musicSheet } from '../core/music-sheet.ts'
   import type { Entry } from '../core/view-model.ts'
   import { arrange, assistant, detail, foreground, session, themeOpen } from '../shell/runtime.ts'
@@ -10,8 +10,8 @@
   // The controls of the Home card. They load after Home has painted, into space the card keeps.
   let { entry, report }: { entry: Entry; report: (text: string) => void } = $props()
   const live = session.state
-  const sheet = musicSheet(untrack(() => entry.key), () => assistant.get() ? undefined : timerTileEpoch(),
-    musicTileRequest, window.location.origin)
+  const sheet = musicSheet(untrack(() => entry.key), () => assistant.get() ? undefined : tileEpoch(),
+    (_, epoch, body) => tileRequest('music', epoch, body), window.location.origin)
   onMount(() => {
     const stops = [live, detail, themeOpen, arrange, foreground, assistant].map(layer => layer.subscribe(sheet.sync))
     return () => {

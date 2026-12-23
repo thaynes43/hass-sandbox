@@ -53,7 +53,7 @@
 <style>
   .group.speaker { container: speaker / size; }
   /* Three rows: the track, the launch and the keys. The cover stands beside the first two.
-     A 48px key paints 3px smaller all round, so the last row can reach into the card's inset. */
+     A key paints 3px smaller than it is, so the last row can reach into the card's inset. */
   .board {
     --cover: min(100cqh, 40cqw);
     display: grid;
@@ -63,9 +63,10 @@
   }
   .acts {
     --cover: calc(100cqh - 48px);
-    height: calc(100% + 3px);
-    grid-template: minmax(0, 1fr) 48px 48px / var(--cover) minmax(0, 1fr);
+    height: calc(100% + 9px);
+    grid-template: minmax(0, 1fr) 48px 54px / var(--cover) minmax(0, 1fr);
   }
+  .acts :global(.deck) { --key: 54px; }
   .now {
     grid-area: 1 / 1 / 2 / 3;
     display: grid;
@@ -101,7 +102,7 @@
     -webkit-box-orient: vertical;
     overflow-wrap: anywhere;
   }
-  .line { display: flex; gap: 10px; color: var(--muted); font-size: clamp(12px, 1.25vh, 14px); }
+  .line { display: flex; gap: 16px; color: var(--muted); font-size: clamp(12px, 1.25vh, 14px); }
   .line > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .artist { flex: 1 1 auto; min-width: 4em; }
   .source { flex: none; max-width: 50%; }
@@ -111,14 +112,14 @@
   /* A shorter place puts the launch beside the track, and the smallest one keeps a single row. */
   @container speaker (height < 130px) {
     .board { column-gap: 8px; }
-    .acts { --cover: calc(100cqh - 45px); grid-template: minmax(0, 1fr) 48px / var(--cover) minmax(0, 1fr) auto; }
+    .acts { --cover: calc(100cqh - 45px); height: calc(100% + 3px); grid-template: minmax(0, 1fr) 48px / var(--cover) minmax(0, 1fr) auto; }
     .acts .now { grid-row: 1; grid-template-rows: minmax(0, 1fr); }
     /* Words are scarce here: no empty cover, and the artist goes before the speaker's name. */
     .acts:not(:has(.cover :global(img))) .cover, .acts .artist:not(:empty) + .source { display: none; }
     .acts:not(:has(.cover :global(img))) .words { grid-column: 1 / -1; }
     .acts:not(:has(.cover :global(img))) { --cover: 0px; }
     .acts :global(.launch) { grid-area: 1 / 3; }
-    .acts :global(.deck) { grid-area: 2 / 1 / 3 / 4; }
+    .acts :global(.deck) { --key: 48px; grid-area: 2 / 1 / 3 / 4; }
   }
   @container speaker (height < 80px) or (width < 240px) {
     .acts {
