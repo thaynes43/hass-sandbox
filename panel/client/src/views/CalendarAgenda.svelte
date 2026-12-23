@@ -4,6 +4,7 @@
   import CalendarEvent from './CalendarEvent.svelte'
   import Icon from '../shell/Icon.svelte'
   import { calendarEpoch, calendarRequest } from '../core/card-actions.ts'
+  import { detail } from '../shell/runtime.ts'
   import { calendarSession } from '../core/calendar-session.ts'
   import { isEmptySource } from '../core/agenda.ts'
   import { weekAgenda, type AgendaItem } from '../core/agenda-week.ts'
@@ -16,12 +17,15 @@
 
   const session = calendarSession(calendarEpoch, calendarRequest)
   onMount(() => session.close)
+  // The day of the row that was tapped on Home.
+  let day = $state.raw((detail.get()?.from as globalThis.Element | undefined)?.closest?.<globalThis.HTMLElement>('[data-day]')?.dataset.day ?? '')
   let week = $state(false)
   let failed = $state.raw(false)
 
   /** The month reads its dates as it opens. When that fails, the week says so. */
   function showWeek(unread = false): void {
     failed = unread
+    day = ''
     week = true
   }
 
@@ -81,7 +85,7 @@
 {/snippet}
 
 {#if !week}
-  <CalendarBrowser {session} {now} exit={showWeek} />
+  <CalendarBrowser {session} {now} start={day} exit={showWeek} />
 {:else if opened}
   <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
 {:else}

@@ -9,19 +9,23 @@
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
   import { swipeStep } from '../core/swipe.ts'
+  import { storage } from '../shell/runtime.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
-  let { session, now, exit }: { session: CalendarSession; now: number; exit: (unread?: boolean) => void } = $props()
+  let { session, now, start, exit }: {
+    session: CalendarSession; now: number; start: string; exit: (unread?: boolean) => void
+  } = $props()
+  const HIDDEN = 'panel.calendar-hidden.v1'
 
-  // The month stands in its place from the start, and its first answer fills it.
+  // The month, or the day tapped on Home, stands in its place from the start. Its first answer fills it.
   let page = $state.raw<Page>(untrack(() => {
     const today = civilToday(now) ?? '1970-01-01'
-    return { ...monthOf(today), today, calendars: [] }
+    return { ...monthOf(start || today), today, calendars: [] }
   }))
   const empty = $derived(!page.calendars.length)
-  let picked = $state.raw('')
+  let picked = $state.raw(untrack(() => start))
   let monthly = $state.raw(true)
-  let hidden = $state.raw<string[]>([])
+  let hidden = $state.raw((storage()?.getItem(HIDDEN) ?? '').split(','))
   let pending = $state.raw(false)
   let failed = $state.raw(false)
   let notice = $state.raw('')
@@ -32,7 +36,19 @@
   const today = $derived(civilToday(now) ?? page.today)
   const live = $derived(Number.isFinite(now) && session.live())
   const ready = $derived(live && !empty)
-  onMount(() => void load())
+  onMount(() => void load(start ? page : undefined, true, start))
+
+  // Dates older than a minute are read again, unless someone is changing an event. Only a change is drawn.
+  let read = 0
+  let behind: Promise<void> | undefined
+  $effect(() => {
+    if (now - read < 60_000 || !ready || pending || failed || opened) return
+    read = now
+    behind = ask(page).then(next => {
+      if (!pending && JSON.stringify(next) !== JSON.stringify(page)) page = next
+    }, () => {})
+  })
+  const ask = (bounds?: Range) => session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
   const range = $derived(customRange(first, last))
   const days = $derived(daysOf(page, hidden))
   const day = $derived(days.find(item => item.date === picked))
@@ -41,6 +57,13 @@
 
   let height = $state.raw(0)
   const fit = $derived(cellFit(height, Math.ceil((blank + days.length) / 7)))
+
+  function show(source: string, visible: boolean): void {
+    hidden = visible ? hidden.filter(name => name !== source) : [...hidden, source]
+    try {
+      storage()?.setItem(HIDDEN, hidden.join())
+    } catch { /* This display only forgets it. */ }
+  }
 
   function select(date: string): void {
     const id = date ? 'calendar-return' : 'date-' + picked
@@ -85,7 +108,9 @@
     choosing = false
     opened = undefined
     try {
-      page = await session.request<Page>({ op: 'read', ...(bounds && { start: bounds.start, end: bounds.end }) })
+      await behind
+      page = await ask(bounds)
+      read = now
       monthly = month
       picked = focus
       failed = false
@@ -103,11 +128,16 @@
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
+    await behind
     const reply = await session.request<{ confirmed: boolean; text: string }>(body)
       .catch(() => ({ confirmed: false, text: 'Not confirmed. Check the calendar, then try again.' }))
     pending = false
     // A successful write is followed by a view refresh, never another write.
-    if (reply.confirmed) return load(page, monthly, picked, reply.text)
+    if (reply.confirmed) {
+      // What was just saved must not stay out of sight.
+      for (const source of body.into as string[] ?? []) show(source, true)
+      return load(page, monthly, picked, reply.text)
+    }
     // Otherwise the form stays open as it was typed, and leaving it reads the dates again.
     failed = true
     notice = reply.text
@@ -160,7 +190,7 @@
           {#if event.notes}<p class="muted">{event.notes}</p>{/if}
         </article>
       {:else}
-        <p class="muted">{shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
+        <p class="muted">{empty ? 'Loading calendar…' : shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
       {/each}
     </section>
   {:else}
@@ -178,8 +208,7 @@
           {#each page.calendars as calendar (calendar.source)}
             {@const off = hidden.includes(calendar.source)}
             <button type="button" class="chip source" data-calendar-color={calendarColor(calendar.label)}
-              disabled={!calendar.available} aria-pressed={!off && calendar.available} onclick={() => hidden = off
-                ? hidden.filter(name => name !== calendar.source) : [...hidden, calendar.source]}>
+              disabled={!calendar.available} aria-pressed={!off && calendar.available} onclick={() => show(calendar.source, off)}>
               {calendar.label}{!calendar.available ? ' unavailable' : ''}
             </button>
           {/each}
