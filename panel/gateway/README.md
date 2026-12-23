@@ -310,7 +310,8 @@ A lock in any view may carry `pending`: `locking`, `unlocking` or `error`
 (`entry_locks.py`, OP1449). It says what was asked of the lock and is not done.
 There are two sources. One is the request helper that Home binds beside an entry
 lock (`input_select.*_lock_pending`, set by the wall dashboard). The other is a
-lock command made on a panel, from the moment the gateway accepts it. Every
+lock command made on a panel, from the moment it is sent to Home Assistant. A
+command that is still queued, or is refused first, is never shown to others. Every
 admitted display and viewer gets the same value. If the two sources differ, the
 failure is sent.
 

@@ -351,7 +351,10 @@ class Upstream:
         # which converges on whatever scope is desired by the time it runs.
         await asyncio.shield(fut)
 
-    async def call_service(self, call: ServiceCall, generation: int) -> Dispatch:
+    async def call_service(
+        self, call: ServiceCall, generation: int, sending: Callable[[], None] | None = None,
+    ) -> Dispatch:
+        """``sending`` is told only once every check has passed and the call is on its way."""
         if call not in self._allowed_calls or call.entity_id not in self.entity_ids or not call.well_formed:
             raise PolicyError("service_not_allowed")
         conn = self._conn
@@ -373,6 +376,8 @@ class Upstream:
         if data is not None:
             msg["service_data"] = data
         mark = self._obs_seq
+        if sending is not None:
+            sending()
         reply = await self._request(conn, msg, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
