@@ -5,11 +5,14 @@
   import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
   import { devicePress } from './device-press.ts'
+  import { levelSlide, tileHold } from './room-gestures.ts'
 
   let { entry, controls }: { entry: Entry; controls?: DeviceControls } = $props()
+  // A scene that cannot run keeps an ordinary tile that opens its details.
+  const offered = <T extends { enabled: boolean; pending: boolean }>(action?: T) => action?.enabled || action?.pending ? action : undefined
   const reading = $derived(describe(entry, $now))
   const icon = $derived(deviceIcon(entry))
-  const activation = $derived(entry.kind === 'scene' ? controls?.action(entry, 'activate') : undefined)
+  const activation = $derived(entry.kind === 'scene' ? offered(controls?.action(entry, 'activate')) : undefined)
   const action = $derived(activation ?? controls?.power(entry))
   const unavailable = $derived(reading.tone === 'na' && !(activation && entry.state === 'unknown'))
   const fault = $derived(!unavailable && (['jammed', 'error', 'fault', 'problem'].includes(entry.state ?? '') ||
@@ -19,16 +22,46 @@
   const warm = $derived(entry.kind === 'light' || entry.group === 'lights')
 
   const shade = $derived(isShade(entry))
-  const level = $derived(unavailable || fault ? null : tileLevel(entry))
+  let draft = $state.raw<number | null>(null)
+  const level = $derived(draft ?? (unavailable || fault ? null : tileLevel(entry)))
   const detailText = $derived(shade || level !== null ? (level === null ? '' : `${level}%`) :
     ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
-  const status = $derived((reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
+  const status = $derived(draft !== null ? (draft ? `Release for ${draft}%` : 'Release to turn off') :
+    (reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
   const open = () => detail.set({ title: entry.label, key: entry.key })
   const { press, move, cancel, keyPress, invoke } = devicePress()
+
+  // The original tile: tap the icon to switch, slide to set, tap or hold for details.
+  let tile: globalThis.HTMLElement
+  const adjusting = $derived(controls?.level(entry))
+  const pending = $derived(!!action?.pending || !!adjusting?.pending)
+  const note = $derived(action?.note || adjusting?.note)
+  const hold = tileHold()
+  const slide = levelSlide(percent => draft = percent)
+  $effect(() => slide.check(entry, controls))
+  $effect(() => () => { hold.stop(); slide.cancel() })
+
+  function pressAction(event: globalThis.PointerEvent) {
+    const { currentTarget } = event
+    press(event, action?.invoke)
+    hold.down(event, open, () => cancel({ currentTarget } as unknown as globalThis.Event))
+  }
+  function drop(event: globalThis.Event) {
+    cancel(event)
+    hold.stop()
+  }
+  function pressCaption(event: globalThis.PointerEvent) {
+    slide.down(event, entry, controls, tile.getBoundingClientRect())
+    hold.down(event, open, slide.cancel)
+  }
+  function release() {
+    slide.cancel()
+    hold.stop()
+  }
 </script>
 
 {#snippet symbol()}
-  <span class="symbol" class:pending={action?.pending}>
+  <span class="symbol" class:pending>
     {#if activation}
       Run
     {:else}
@@ -46,32 +79,35 @@
     {:else}
       <span class="value">{status}</span>
     {/if}
-    {#if !activation && action?.note}
-      <span class="action-note" role="status">{action.note}</span>
+    {#if !activation && note}
+      <span class="action-note" role="status">{note}</span>
     {/if}
   </span>
 {/snippet}
 
-<div class="device-tile" class:active class:warm class:fault class:unavailable class:controllable={!!action}
+<div bind:this={tile} class="device-tile" class:sliding={draft !== null} class:active class:warm class:fault class:unavailable class:controllable={!!action}
   class:metered={level !== null || (shade && active)} data-tone={reading.tone} data-state={entry.state ?? 'unavailable'}>
   {#if level !== null && level > 0}
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
   {/if}
   {#if action}
-    <button type="button" class="power" data-testid="entry-{entry.key}-{activation ? 'activate' : 'power'}"
+    <button type="button" class={activation ? 'tile-detail whole' : 'power'} data-testid="entry-{entry.key}-{activation ? 'activate' : 'power'}"
       aria-label="{activation ? 'Run scene' : entry.state === 'on' ? 'Turn off' : 'Turn on'} {entry.label}"
       aria-pressed={activation ? undefined : entry.state === 'on'} aria-busy={action.pending}
       disabled={!action.enabled || action.pending}
-      onpointerdown={event => press(event, action?.invoke)} onpointermove={move} onpointercancel={cancel}
-      onkeydown={event => keyPress(event, action?.invoke)} onblur={cancel} onclick={event => invoke(event, action?.invoke)}>
-      {@render symbol()}
+      onpointerdown={pressAction} onpointermove={event => { move(event); hold.move(event) }} onpointerup={hold.stop}
+      onpointercancel={drop} onblur={drop} oncontextmenu={event => hold.menu(event, open)}
+      onkeydown={event => keyPress(event, action?.invoke)} onclick={event => invoke(event, action?.invoke)}>
+      {@render symbol()}{#if activation}{@render caption()}{/if}
     </button>
-    <button type="button" class="tile-detail" data-testid="entry-{entry.key}" data-tone={reading.tone} onclick={open}>
-      {@render caption()}
-    </button>
-  {:else}
-    <button type="button" class="tile-detail whole" data-testid="entry-{entry.key}" data-tone={reading.tone} onclick={open}>
-      {@render symbol()}{@render caption()}
+  {/if}
+  {#if !activation}
+    <button type="button" class="tile-detail" class:whole={!action} data-testid="entry-{entry.key}" data-tone={reading.tone}
+      onpointerdown={pressCaption} onpointermove={event => { hold.move(event); slide.move(event) }}
+      onpointerup={event => { hold.stop(); slide.up(event) }} onpointercancel={release} onlostpointercapture={slide.cancel}
+      onblur={release} oncontextmenu={event => hold.menu(event, open)}
+      onclick={event => { if (!event.detail || !slide.slid()) open() }}>
+      {#if !action}{@render symbol()}{/if}{@render caption()}
     </button>
   {/if}
 </div>
@@ -99,7 +135,8 @@
   }
   .active[data-state='unlocked'] { --device-accent: var(--on-attention); }
   .fault { --device-accent: var(--on-error); background: color-mix(in srgb, var(--error) 48%, var(--surface)); }
-  button { position: relative; min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y; }
+  button { position: relative; min-width: 0; min-height: 48px; text-align: left; border-radius: inherit; touch-action: pan-y;
+    user-select: none; -webkit-touch-callout: none; }
   .tile-detail { flex: 1; display: flex; align-items: center; padding: 4px 10px 4px 0; color: inherit; }
   .whole { display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr); }
   .power { display: grid; place-items: center; flex: 0 0 var(--icon-track); }
@@ -122,6 +159,7 @@
   .unavailable .value { font-style: italic; }
   /* Only the confirmed portion gets the active tint. Keep both buttons above it. */
   .metered { background-color: var(--surface); }
+  .sliding { box-shadow: inset 0 0 0 2px var(--device-accent); }
   .metered .value { color: color-mix(in srgb, var(--device-accent) 72%, var(--ink)); }
   .level { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
   .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }

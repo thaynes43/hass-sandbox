@@ -3,6 +3,7 @@
   import Icon from '../shell/Icon.svelte'
   import { detail, now } from '../shell/runtime.ts'
   import DeviceTile from './DeviceTile.svelte'
+  import { tileHold } from './room-gestures.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
 
   import type { RoomSection } from '../core/room-order.ts'
@@ -10,6 +11,8 @@
   let { section, curated, controls }: { section: RoomSection<Entry>; curated: boolean; controls?: DeviceControls } = $props()
   const { id: group, label, entries } = $derived(section)
   const open = () => detail.set({ title: label, keys: entries.map(entry => entry.key) })
+  const hold = tileHold()
+  $effect(() => hold.stop)
 </script>
 
 <section class:bank={!curated} class:cluster={curated} data-slot="room.{group}" data-testid="group-{group}"
@@ -33,12 +36,18 @@
         <DeviceTile {entry} {controls} />
       {:else}
         {@const reading = describe(entry, $now)}
+        {@const show = () => detail.set({ title: entry.label, key: entry.key })}
         <button
           type="button"
           class="unit"
           data-testid="entry-{entry.key}"
           data-tone={reading.tone}
-          onclick={() => detail.set({ title: entry.label, key: entry.key })}
+          onpointerdown={event => hold.down(event, show)}
+          onpointermove={hold.move}
+          onpointerup={hold.stop}
+          onpointercancel={hold.stop}
+          oncontextmenu={event => hold.menu(event, show)}
+          onclick={show}
         >
           <span class="grow two">
             <span class="ell">{reading.title}</span>
