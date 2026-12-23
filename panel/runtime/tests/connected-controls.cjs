@@ -8,6 +8,7 @@ const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
+const { garageStop } = require('./garage-stop.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -432,7 +433,7 @@ async function check(browser, fixture, send) {
   let spectator
   try {
     spectator = await display(browser, origin, spectatorAgent)
-    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door']).map(action => entry.key + '.' + action)).sort()
+    const homeGrants = entries.flatMap(entry => (entry.group === 'locks' ? ['lock', 'unlock'] : ['open_door', 'close_door', 'stop_door']).map(action => entry.key + '.' + action)).sort()
     assert.deepEqual([...wall.observed.current().grants].sort(), homeGrants)
     assert.equal(spectator.observed.current().grants, undefined)
     // The controls profile keeps the existing read-only Home media paths.
@@ -829,11 +830,12 @@ async function check(browser, fixture, send) {
 }
 
 async function run() {
+  const whole = process.argv[2] !== 'door'
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1',
-      PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
+      PANEL_GARAGE_STOP: '1', PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
       ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
     },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -851,7 +853,14 @@ async function run() {
     const fixture = await read()
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
-    await check(browser, fixture, send)
+    const { origin, controls: { wallAgent, garage } } = fixture
+    // `door` runs the garage Stop alone, for a lab run.
+    if (whole) await check(browser, fixture, send)
+    const wall = await display(browser, origin, wallAgent)
+    try {
+      await garageStop(wall, garage, send)
+      assert.deepEqual(wall.observed.diagnostics().errors, [])
+    } finally { await wall.context.close() }
     completed = true
   } finally {
     await browser?.close()
@@ -864,6 +873,7 @@ async function run() {
       if (completed) throw error
     }
   }
+  if (!whole) return
   console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }

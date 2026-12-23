@@ -158,7 +158,11 @@ additional events. All test events are made up.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
-  **Stop** is available with a separate grant once the door reports motion.
+  A new reading takes the question back. **Stop** is available with a separate
+  grant once the door reports motion. Its question stays open while that door
+  keeps moving, for the same ten seconds, and **Confirm** stops the door
+  wherever it is by then. It closes when the door comes to rest or the
+  connection changes.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
