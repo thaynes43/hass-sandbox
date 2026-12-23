@@ -18,7 +18,12 @@ export interface Player {
   artist: string | null
   actions: Operation[]
 }
+export interface Launcher {
+  readonly url: string
+}
 export interface Sheet {
+  launcher?: Launcher
+  launched: boolean
   players: Player[]
   current?: Player
   pending: boolean
@@ -26,8 +31,17 @@ export interface Sheet {
   note: string
 }
 
-const empty: Sheet = { players: [], pending: false, confirming: false, note: '' }
+const empty: Sheet = { launched: false, players: [], pending: false, confirming: false, note: '' }
 const key = /^item_[a-f0-9]{24}$/
+
+// The gateway and its frame-src policy pin the destination. Accept only a
+// canonical cross-origin HTTPS DNS root, never player metadata or a deep link.
+function launcherFor(raw: unknown, origin: string, previous?: Launcher): Launcher | undefined {
+  if (typeof raw !== 'string' || raw.length > 262 || raw === origin + '/' ||
+      !/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/$/.test(raw)) return
+  // Revocation or a replacement invalidates any press on the previous target.
+  return previous?.url === raw ? previous : { url: raw }
+}
 
 function valid(player: Player) {
   return player && typeof player.id === 'string' && key.test(player.id) &&
@@ -58,7 +72,7 @@ type Request = (name: string, epoch: number, body: Record<string, unknown>) => P
 /** One detail lifetime. Neither reconnects nor later reads can revive a closed sheet. */
 export function musicSheet(
   openingKey: string, epoch: number | undefined, active: (captured: number) => boolean,
-  request: Request, now = Date.now,
+  request: Request, origin: string, now = Date.now,
 ) {
   const model = writable<Sheet>(empty)
   let closed = epoch === undefined
@@ -79,7 +93,9 @@ export function musicSheet(
     if (!live() || epoch === undefined || inFlight) return
     inFlight = true
     try {
-      const { players } = await request('music', epoch, { op: 'read' }) as { players: Player[] }
+      const { players, launcher: raw } = await request('music', epoch, { op: 'read' }) as {
+        players: Player[]; launcher?: unknown
+      }
       if (!live()) return
       if (!Array.isArray(players) || players.length > 10 || !players.every(valid) ||
           new Set(players.flatMap(p => [p.id, p.home])).size !== 2 * players.length) {
@@ -100,7 +116,9 @@ export function musicSheet(
       // A changed reading can come from another controller. Show the reading
       // itself without attributing it to our request.
       const note = before.pending && !pending ? (unchanged ? 'No confirmation' : '') : before.note
-      model.set({ players, current, pending, confirming, note })
+      const launcher = launcherFor(raw, origin, before.launcher)
+      const launched = !!launcher && launcher === before.launcher && before.launched
+      model.set({ players, current, pending, confirming, note, launcher, launched })
     } catch {
       if (live()) close('Controls unavailable')
     } finally {
@@ -108,10 +126,21 @@ export function musicSheet(
     }
   }
 
+  function launch(target: Launcher) {
+    const view = model.get()
+    if (!live() || !view.launcher || target !== view.launcher || view.pending || view.confirming) return
+    model.set({ ...view, launched: true })
+  }
+
+  function back() {
+    const view = model.get()
+    if (view.launched) model.set({ ...view, launched: false })
+  }
+
   function select(id: string) {
     const view = model.get()
     const player = view.players.find(p => p.id === id)
-    if (!live() || view.pending || !player) return
+    if (!live() || view.launched || view.pending || !player) return
     confirmUntil = 0
     // Even selecting the same player releases any older gesture.
     model.set({ ...view, current: { ...player }, confirming: false, note: '' })
@@ -119,7 +148,7 @@ export function musicSheet(
 
   async function act(player: Player, op: Operation, percent?: number) {
     const view = model.get()
-    if (!live() || epoch === undefined || view.current !== player || view.pending || !player.actions.includes(op)) return
+    if (!live() || epoch === undefined || view.launched || view.current !== player || view.pending || !player.actions.includes(op)) return
     if (view.confirming && op !== 'off') return
     if (inFlight) {
       model.set({ ...view, note: 'Refreshing · try again' })
@@ -160,5 +189,5 @@ export function musicSheet(
     await read()
   }
 
-  return { subscribe: model.subscribe, read, select, act, live, close }
+  return { subscribe: model.subscribe, read, select, act, launch, back, live, close }
 }
