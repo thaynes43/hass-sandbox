@@ -247,7 +247,7 @@ async def test_displays_learn_of_the_failure_without_a_new_event(house: dict[str
         for client in clients.values():
             client.drain()
         sent: dict[str, list[object]] = {view: [] for view in views}
-        for _ in range(int(REQUEST_LIMIT) + 61):
+        for _ in range(int(REQUEST_LIMIT) + 1):
             for view, client in clients.items():
                 for message in await home.h.tick(client, 0.5, step=0.5):
                     if message["type"] == "diff" and views[view] in message["changes"]:

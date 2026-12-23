@@ -420,8 +420,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.glanceOrder = glanceOrder
   }
   if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (group === 'locks' && kind === 'lock') {
-    if (raw.expectUnlocked === true) entry.expectUnlocked = true
+  if (kind === 'lock') {
+    if (group === 'locks' && raw.expectUnlocked === true) entry.expectUnlocked = true
     const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
     if (pending && state !== null) entry.pending = pending
   }

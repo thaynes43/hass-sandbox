@@ -76,6 +76,7 @@ class _Queued:
     interrupted: bool = False
     answer: str | None = None  # the last result sent to the display
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
+    silent: bool = False  # nobody answered it: neither HA with a failure nor the target
 
     @property
     def door_stop(self) -> bool:
@@ -213,6 +214,7 @@ class Gateway:
             await self.calendar.start()
 
     async def stop(self) -> None:
+        self.locks.stop()
         if self.calendar is not None:
             await self.calendar.stop()
         await self.upstream.stop()
@@ -707,9 +709,8 @@ class Session:
                 self.deny("heartbeat_timeout")
                 return await self.close(p.CLOSE_TIMEOUT)
             await self._probe()
-            # A menu can roll over even if its source posts no event at the daily cutoff,
-            # and a lock's request fails or is dropped by time alone.
-            if (self.view_id == "home" or self.view_id in self.gw.locks.views) and self._clock_refresh_due():
+            # A menu can roll over even if its source posts no event at the daily cutoff.
+            if self.view_id == "home" and self._clock_refresh_due():
                 self._wake.set()
 
     def _clock_refresh_due(self) -> bool:
@@ -818,7 +819,7 @@ class Session:
             if not held:
                 del self._reserved_targets[target]
             if item.asked is not None:
-                self.gw.locks.answer(target, item.asked, item.answer)
+                self.gw.locks.answer(target, item.asked, None if item.silent else item.answer)
 
     async def _answer(self, item: _Queued, status: str) -> None:
         item.answer = status
@@ -890,6 +891,7 @@ class Session:
             self.deny(str(exc))
             return await self._answer(item, "rejected")
         except UpstreamError as exc:
+            item.silent = str(exc) in ("timeout", "disconnected")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
             return await self._answer(item, "error")
         await self._answer(item, "accepted")
@@ -933,6 +935,7 @@ class Session:
             changed = self._state_changed
             with contextlib.suppress(TimeoutError):
                 await wait_for(clock, changed.wait(), remaining)
+        item.silent = True
         log.info(
             "command error kind=confirmation_timeout display=%s",
             self.identity.display_id,

@@ -8,6 +8,7 @@ reading only. Nothing here calls a service, retries, or writes a helper.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,9 +22,12 @@ from panel_gateway.upstream import Upstream
 
 log = logging.getLogger("panel_gateway")
 
-# wall_display_entry_locks_pending.yaml waits 60 s for the lock and then writes "error". A
-# failed call or a restart ends it before that, and the helper then keeps the request forever.
-REQUEST_LIMIT = 60.0 + 30.0
+# wall_display_entry_locks_pending.yaml waits this long for the lock and then writes "error".
+# A panel's command that nobody answers waits as long.
+HOUSE_WAIT = 60.0
+# A failed call or a restart ends that automation early, and the helper then keeps the
+# request forever. This is late enough never to run ahead of the automation's own answer.
+REQUEST_LIMIT = HOUSE_WAIT + 30.0
 # Only the wall dashboard resets a helper, so a failure nobody acts on is dropped after this.
 FAILURE_LIMIT = 30 * 60.0
 # A helper that HA does not report for this long is gone, not restarting.
@@ -80,6 +84,32 @@ class EntryLocks:
         self._panel_asks: dict[str, Ask] = {}
         self._lost: dict[str, float] = {}
         self._lost_noted = 0
+        self._due: float | None = None
+        self._timer: asyncio.Task[None] | None = None
+
+    def stop(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = self._due = None
+
+    def _plan(self) -> None:
+        """Wake every display at the next moment that time alone changes what a request reads."""
+        now = self._clock.now()
+        due = min((
+            at for ask in (*self._helper_asks.values(), *self._panel_asks.values()) if not ask.done
+            for at in (ask.late, ask.late + FAILURE_LIMIT) if at > now
+        ), default=None)
+        if due != self._due:
+            self.stop()
+            if due is not None:
+                self._due = due
+                self._timer = asyncio.ensure_future(self._wake(due - now))
+
+    async def _wake(self, delay: float) -> None:
+        await self._clock.sleep(delay)
+        self._timer = self._due = None
+        self._changed()
+        self._plan()
 
     def helpers(self, view_id: str) -> frozenset[str]:
         """The request helpers a view's locks need, already bound and read on Home."""
@@ -99,6 +129,7 @@ class EntryLocks:
                 self._hear(lock, upstream.states.get(helper), self._time(helper), now)
             if upstream.scope_ready(frozenset({lock})):
                 self._stand(lock, upstream.states.get(lock), self._time(lock), now)
+        self._plan()
 
     def _time(self, entity: str) -> int | None:
         return last_changed_seconds(self._upstream.attributes.get(entity, {}).get(LAST_CHANGED_MARKER))
@@ -148,15 +179,16 @@ class EntryLocks:
         if (word := SERVICES.get(service)) is None:
             return None
         now = self._clock.now()
-        ask = self._panel_asks[lock] = Ask(word, now + REQUEST_LIMIT)
+        ask = self._panel_asks[lock] = Ask(word, now + HOUSE_WAIT)
         helper = self._helper_asks.get(lock)
         if helper is not None and helper.failed(now):
             helper.done = True
         self._changed()
+        self._plan()
         return ask
 
     def answer(self, lock: str, ask: Ask, status: str | None) -> None:
-        """The command let go of the lock. Without an answer the request keeps its own limit."""
+        """The command let go of the lock. ``None`` is silence: the request then keeps its own limit."""
         if self._panel_asks.get(lock) is not ask:
             return  # The lock arrived, or a newer request took its place.
         if status == "error":
@@ -164,6 +196,7 @@ class EntryLocks:
         elif status in ("confirmed", "rejected", "interrupted"):
             del self._panel_asks[lock]
         self._changed()
+        self._plan()
 
     # -- what displays are sent ------------------------------------------------------
 

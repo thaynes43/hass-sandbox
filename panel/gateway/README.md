@@ -318,7 +318,9 @@ failure is sent.
 - It is sent only beside a `locked` or `unlocked` reading.
 - A request ends when the lock arrives. After 90 s it is an `error`: the house's
   automation waits 60 s, and a failed call or a restart can end it before it
-  writes one. A panel's command is an `error` as soon as its result is.
+  writes one. A panel's command is an `error` at once when HA answers that it
+  failed. When nobody answers, it waits 60 s like the house does. The command's own
+  limit and result do not change.
 - A failure ends when the lock really changes, somebody asks again, the helper is
   reset, or after 30 minutes. A return from an outage or a restart is not a change.
 - A restarted gateway does not know a panel's command. It then sends only what
