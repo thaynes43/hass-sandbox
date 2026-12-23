@@ -40,14 +40,15 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
   const available = entry.state !== null && entry.state !== 'unavailable'
   const handle = (op: string, reported: unknown, valid = true): Handle | undefined =>
     reported === undefined ? undefined : controls?.handle(entry, op, available && valid)
-  // -1 stands for a reading the device does not give, so any choice is a change.
-  const level = (a: Handle | undefined, value: number, args: (value: number) => Record<string, number>): Level | undefined =>
-    a && { enabled: a.enabled, pending: a.pending, note: a.note, value, invoke: next => { if (next !== value) a.submit(args(next)) } }
+  // -1 stands for a reading the device does not give, so any choice is a change. So is any
+  // place for a shade on its way, even the one it is passing: it is to stay there.
+  const level = (a: Handle | undefined, value: number, args: (value: number) => Record<string, number>, moving = false): Level | undefined =>
+    a && { enabled: a.enabled, pending: a.pending, note: a.note, value, invoke: next => { if (next !== value || moving) a.submit(args(next)) } }
   const press = (a: Handle | undefined, args = {}): Press | undefined =>
     a && { enabled: a.enabled, pending: a.pending, note: a.note, invoke: () => a.submit(args) }
   const percent = (op: 'position' | 'tilt') => {
     const value = whole(found[op], 0, 100)
-    return value === null ? undefined : level(handle(op, value), value, percent => ({ percent }))
+    return value === null ? undefined : level(handle(op, value), value, percent => ({ percent }), op === 'position' && /^(open|clos)ing$/.test(entry.state ?? ''))
   }
 
   const range = isModel(found.warmth) ? found.warmth : {}

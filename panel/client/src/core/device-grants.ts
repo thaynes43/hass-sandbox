@@ -84,6 +84,7 @@ export function bindGrants(viewId: string, send: Send) {
     }
 
     return {
+      live,
       has: (entry: Entry) => current.get(entry.key)?.entry === entry,
       handle,
       playback(entry: Entry): Playback | undefined {

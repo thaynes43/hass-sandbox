@@ -1,0 +1,81 @@
+"""A room whose devices report on their own while a display is used. Synthetic HA over stdio, no network."""
+
+import asyncio
+import json
+import sys
+
+from bindings.compile import VIEWS, compile_views
+from panel_gateway.config import DisplayIdentity
+from panel_gateway.connected import PROFILE_ID
+from panel_gateway.lan_controls import CONTROL_PROFILE_ID, compile_lan_controls
+from panel_gateway.policy import Policy, Profile
+from panel_gateway.room_power import item_key
+from tests.harness import Harness
+
+ROOM, WALL = "rooms/kitchen-dining", "192.168.77.11"
+LAMP, SHADE, SPEAKER = "light.synthetic_lamp", "cover.kitchen_shade", "media_player.synthetic_speaker"
+NAMES = {"lamp": LAMP, "shade": SHADE, "speaker": SPEAKER}
+STATES = {"sensor.synthetic_weather": "16", LAMP: "on", SHADE: "open", SPEAKER: "playing"}
+ATTRIBUTES = {
+    LAMP: {
+        "supported_color_modes": ["color_temp"], "color_mode": "color_temp", "brightness": 128,
+        "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6535, "color_temp_kelvin": 2703,
+    },
+    SHADE: {"device_class": "shade", "supported_features": 255, "current_position": 40, "current_tilt_position": 0},
+    SPEAKER: {"supported_features": 4, "volume_level": 0.3},
+}
+
+
+def policy() -> Policy:
+    """The admitted display's own policy, given to the harness's one display."""
+    source = {view: {"sensor.synthetic_weather": "sensors"} for view in VIEWS}
+    source["home"] = {"sensor.synthetic_weather": "weather"}
+    source[ROOM] = {LAMP: "lights", SHADE: "covers", SPEAKER: "media"}
+    lamp, shade, speaker = ({"view": ROOM, "key": item_key(ROOM, entity), "entity": entity} for entity in NAMES.values())
+    controls = compile_lan_controls(
+        compile_views({"source": source, "labels": {}}), {WALL: DisplayIdentity("synthetic", PROFILE_ID)},
+        {
+            "enabled": True, "display_addresses": [WALL], "power_grants": [lamp], "level_grants": [lamp],
+            "device_grants": [
+                shade | {"actions": ["shade_open", "shade_close", "shade_stop"]}, speaker | {"actions": ["play", "pause", "volume"]},
+            ],
+        }, room_details=True,
+    ).policy
+    wall = controls.profiles[CONTROL_PROFILE_ID]
+    return Policy(controls.features, controls.views, {PROFILE_ID: Profile(PROFILE_ID, wall.views, wall.actions)})
+
+
+async def main() -> None:
+    rules = policy()
+    async with Harness(states=STATES, policy=rules, command_burst=50) as h:
+        h.ha.attributes = {entity: dict(values) for entity, values in ATTRIBUTES.items()}
+        h.ha.apply_service_calls = False
+        client = await h.client(view=None)
+        keys = {name: item_key(ROOM, entity) for name, entity in NAMES.items()}
+        print(json.dumps({"room": ROOM, "keys": keys, "grants": sorted(rules.actions)}), flush=True)
+        context = ""
+        for line in sys.stdin:
+            before = len(h.ha.service_calls)
+            for frame in json.loads(line):
+                if "device" in frame:
+                    # One report of HA's. ``ours`` marks it as the result of the display's last command.
+                    change = {"c": context if frame.get("ours") else "ctx-elsewhere"}
+                    if "s" in frame:
+                        change["s"] = frame["s"]
+                    if "a" in frame:
+                        change["a"] = frame["a"]
+                    h.ha.push_raw_event({"c": {NAMES[frame["device"]]: {"+": change}}})
+                else:
+                    if frame["type"] == "command":
+                        context = h.ha.ack_context = h.ha.new_context()
+                    await client.send(frame)
+                await h.clock.advance(0)
+            await h.clock.advance(0.3)
+            calls = [[c["service"], c.get("service_data")] for c in h.ha.service_calls[before:]]
+            wire = json.dumps({"frames": client.drain(), "calls": calls})
+            assert not any(entity in wire for entity in NAMES.values())
+            print(wire, flush=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

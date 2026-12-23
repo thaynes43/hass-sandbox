@@ -46,6 +46,7 @@ Reported = Mapping[str, object]
 
 _COLOR_MODES = frozenset({"hs", "xy", "rgb", "rgbw", "rgbww"})
 _ENTRY_CLASSES = frozenset({"garage", "door", "gate"})
+_MOVING = frozenset({"opening", "closing"})
 _KELVIN = range(2000, 7001, 50)
 _HUES = range(72)
 _SATURATIONS = range(20, 101, 20)
@@ -241,12 +242,14 @@ def _shade_actions(feature: ConnectedFeature) -> list[ActionSpec]:
     def make(name: str, service: str, data: str, attribute: str) -> ActionSpec:
         def admit(args: Mapping[str, Any], value: Any) -> bool:
             now = _reads(value, name)
-            return type(now) is int and abs(now - args["percent"]) > 1
+            # A shade on its way is only passing the place it reports, so any place is a change.
+            passing = name == "position" and _state(value) in _MOVING
+            return type(now) is int and (passing or abs(now - args["percent"]) > 1)
 
         def confirm(args: Mapping[str, Any], state: str | None, reported: Reported) -> bool:
             # Movement frees Stop and the next choice; the shade then reports its own way there.
             now = _whole(reported.get(attribute), 0, 100)
-            return state in ("opening", "closing") or (now is not None and abs(now - args["percent"]) <= 2)
+            return state in _MOVING or (now is not None and abs(now - args["percent"]) <= 2)
 
         return _action(
             feature, name, {"percent": "percent"},
