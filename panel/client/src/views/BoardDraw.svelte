@@ -3,31 +3,41 @@
   import { cellAt, COLUMNS, paint, SWATCHES } from '../core/board-text.ts'
   import BoardFrame from './BoardFrame.svelte'
 
-  let { frame, color, change }: { frame: string; color: string; change: (frame: string) => void } = $props()
+  let { frame, color, change }: { frame: string; color: string; change: (frame: string, first: boolean) => void } = $props()
   let area = $state.raw<HTMLElement>()
   let pointer: number | undefined
+  let drawn = false
   let cursor = $state.raw(-1)
   const names = new Map<string, string>(SWATCHES)
 
+  // `first` marks where a stroke begins, so one Undo takes back the whole stroke.
+  function put(at: number) {
+    const next = paint(frame, at, color)
+    if (next === frame) return
+    change(next, !drawn)
+    drawn = true
+  }
   function draw(event: PointerEvent) {
     if (event.pointerId !== pointer || !area) return
     for (const { clientX, clientY } of event.getCoalescedEvents?.() ?? [event]) {
-      const next = paint(frame, cellAt(clientX, clientY, area.getBoundingClientRect()), color)
-      if (next !== frame) change(next)
+      put(cellAt(clientX, clientY, area.getBoundingClientRect()))
     }
   }
   function start(event: PointerEvent) {
     if (event.button !== 0 || !event.isPrimary) return
     pointer = event.pointerId
     cursor = -1
+    drawn = false
     area?.setPointerCapture(pointer)
     draw(event)
   }
   function key(event: KeyboardEvent) {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -COLUMNS, ArrowDown: COLUMNS }[event.key]
     if (step) cursor = Math.min(131, Math.max(0, cursor < 0 ? 0 : cursor + step))
-    else if ((event.key === ' ' || event.key === 'Enter') && cursor >= 0) change(paint(frame, cursor, color))
-    else return
+    else if ((event.key === ' ' || event.key === 'Enter') && cursor >= 0) {
+      drawn = false
+      put(cursor)
+    } else return
     event.preventDefault()
   }
 </script>
