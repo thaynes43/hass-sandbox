@@ -69,14 +69,14 @@
   async function request(body?: Command, event?: globalThis.Event) {
     if (pending || abort.signal.aborted || (body && (!event?.isTrusted || document.hidden || $themeOpen))) return
     pending = true
-    failed = false
-    notice = ''
     prompt = null
     try {
       const result = await photoSettings(epoch, abort.signal, body)
       if (abort.signal.aborted) return
       // Keep the live FactCards and their single frame mounted through admission.
       show(!!result)
+      failed = false
+      notice = ''
       unfinished = false
       model = result
       draft = result?.config ?? null
@@ -88,7 +88,6 @@
       if (!body) open('filters')
     } catch (error) {
       if (abort.signal.aborted) return
-      show(true)
       failed = true
       notice = error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         ? error.message : 'Could not reach photo settings. Reload to check the frame.'
@@ -141,22 +140,22 @@
   }
 </script>
 
-{#if visible}
-<div class="photo-settings" data-testid="photo-settings" class:viewer-only={!model}>
-  <section class="viewer" aria-label="Photo frame">
-    <header>
-      <div class="grow">
-        <small>Photo frame</small>
-        <h2>{displayed || 'Current photo'}</h2>
-      </div>
-      {#if model}<span class="pill">{playing ? 'Playing' : 'Paused'}</span>{/if}
-    </header>
-    <span class="photo-frame">
-      {#if frame?.photoRevision}<Photo revision={frame.photoRevision} album={frame.photoFilter} />
-      {:else}<span class="muted">No photo available</span>{/if}
-    </span>
-    {#if model}
-      {@const viewer = model.viewer}
+{#if visible && model && draft}
+  {@const viewer = model.viewer}
+  {@const saved = model}
+  <div class="photo-settings" data-testid="photo-settings">
+    <section class="viewer" aria-label="Photo frame">
+      <header>
+        <div class="grow">
+          <small>Photo frame</small>
+          <h2>{displayed || 'Current photo'}</h2>
+        </div>
+        <span class="pill">{playing ? 'Playing' : 'Paused'}</span>
+      </header>
+      <span class="photo-frame">
+        {#if frame?.photoRevision}<Photo revision={frame.photoRevision} album={frame.photoFilter} />
+        {:else}<span class="muted">No photo available</span>{/if}
+      </span>
       <div inert={pending || !!dirty} class="playback">
         <div class="row">
           <button type="button" aria-label="Previous photo" onclick={e => request({ op: 'previous' }, e)}><Icon name="back" /></button>
@@ -177,13 +176,8 @@
           </div>
         {/each}
       </div>
-    {:else if pending}
-      <p class="muted" role="status">Loading photo settings…</p>
-    {/if}
-  </section>
+    </section>
 
-  {#if model && draft}
-    {@const saved = model}
     <section class="fetcher" aria-label="Immich Fetcher" aria-busy={pending}>
       <header>
         <div class="grow">
@@ -254,10 +248,12 @@
         </div>
       {/if}
     </section>
-  {:else if failed}
-    <div class="row"><p role="status">{notice}</p><button type="button" onclick={() => request()}>Reload</button></div>
-  {/if}
-</div>
+  </div>
+{:else if failed}
+  <div class="line">
+    <p class="grow" role="status">{notice}</p>
+    <button type="button" class="chip" disabled={pending} onclick={() => request()}>Reload</button>
+  </div>
 {/if}
 
 <style>
@@ -270,7 +266,6 @@
     flex: 1; min-height: 0; gap: var(--space);
     font: 400 clamp(16px, 1.74vh, 20px)/1.3 var(--font); overflow-wrap: anywhere;
   }
-  .viewer-only { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   section {
     display: flex; flex-direction: column; gap: var(--space); min-width: 0;
     padding: var(--space); background: var(--surface); border-radius: var(--card);
