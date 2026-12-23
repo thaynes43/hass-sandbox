@@ -68,7 +68,7 @@
 
   function reference() {
     reset = true
-    announcement = 'Reference order and visibility restored. Save to keep these changes.'
+    announcement = 'Original order and visibility restored. Save to keep these changes.'
   }
 
   function toggleSummary(key: string, name: string) {
@@ -159,7 +159,7 @@
   </div>
 
   <footer class="edit-footer">
-    <button type="button" class="reset" data-testid="room-edit-reset" onclick={reference}>Reset to UniFi layout</button>
+    <button type="button" class="reset" data-testid="room-edit-reset" onclick={reference}>Reset to original layout</button>
     <div class="commit-actions">
       <button type="button" class="cancel" data-testid="room-edit-cancel" onclick={oncancel}>Cancel</button>
       <button type="button" class="save" data-testid="room-edit-save" onclick={() => onsave(current, reset)}>Save</button>
@@ -180,15 +180,16 @@
     color: var(--ink);
     --tap: 48px;
   }
-  .edit-head { display: flex; gap: 24px; align-items: center; padding: 10px 70px 20px 2px; }
+  .edit-head { display: flex; gap: 24px; align-items: center; padding: 10px 2px 20px; }
   .edit-intro { flex: 1; min-width: 0; }
   .eyebrow { color: var(--primary); font-size: 12px; font-weight: 500; letter-spacing: 1.6px; text-transform: uppercase; }
   h2 { margin: 5px 0 7px; font-size: clamp(23px, 2vw, 32px); line-height: 1.15; }
   h2:focus { outline: none; }
   .edit-intro p { max-width: 650px; color: var(--muted); font-size: 15px; line-height: 1.45; }
   .shown-count { flex: none; padding: 10px 14px; border: 1px solid var(--line); border-radius: 30px; color: var(--muted); font-size: 14px; white-space: nowrap; }
-  .edit-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 6px 12px 2px; scrollbar-color: var(--line) transparent; }
-  .edit-section { margin-bottom: 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+  /* Two columns on the wall, so a name and its buttons stay close. */
+  .edit-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 2px 12px; columns: 2 600px; column-gap: 16px; scrollbar-color: var(--line) transparent; }
+  .edit-section { margin-bottom: 16px; break-inside: avoid; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 10px 8px 18px; background: var(--high); }
   .section-title { display: flex; flex: 1; align-items: baseline; gap: 12px; min-width: 0; }
   h3 { margin: 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }

@@ -355,6 +355,8 @@
 
     ::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
 
+    ::view-transition-old(scrim) { animation-duration: .16s; }
+
     @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
 
     @keyframes sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
