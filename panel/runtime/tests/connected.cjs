@@ -698,6 +698,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
       assert.equal(await sheet.evaluate(el => el.getAnimations().length), 0)
       await swipe(sheet, true, 186)
       await sheet.waitFor({ state: 'detached' })
+      assert.equal(await page.locator('.sheet-exit').count(), 0, 'no outgoing copy in reduced motion')
       await bareHome()
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       const selected = viewport.height === 1080 ? slugs : [slugs[0], 'kitchen-dining']
