@@ -327,9 +327,12 @@ failure is sent.
   the lock reports.
 
 The gateway writes no helper, makes no new call and never retries. A helper that
-is not bound is never read. A room page that shows an entry lock also reads that
-lock's helper. If HA stops reporting a helper for a minute, the gateway logs one
-WARNING with counts only. Only `expectUnlocked` needs the complete set of four.
+is not bound is never read. A bound helper belongs to its lock: it is no item of
+Home and no view waits for it. While any open view shows a lock, the helpers are
+read in one optional subscription of their own. If HA refuses it, does not know a
+helper or never answers, Home and the rooms open as usual without the wall's
+requests. If a helper is not reported for a minute, the gateway logs one WARNING
+with counts only. Only `expectUnlocked` needs the complete set of four.
 HA's change time of a lock is never sent: it also moves when the lock returns
 from an outage, so it would be wrong for every lock after each one.
 

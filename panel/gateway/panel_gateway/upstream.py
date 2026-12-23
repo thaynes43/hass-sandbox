@@ -49,7 +49,6 @@ _NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
 _TIMED_STATES: Mapping[str, frozenset[str]] = {
     "cover": frozenset({"open", "opening", "closed", "closing"}),
     "lock": frozenset({"locked", "locking", "unlocked", "unlocking", "jammed", "open", "opening"}),
-    "input_select": frozenset({"idle", "locking", "unlocking", "error"}),
 }
 _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
@@ -149,6 +148,7 @@ class UpstreamError(Exception):
 _Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object], bool]
 _EMPTY: Mapping[str, object] = {}
 _Forecast = tuple[str, str]  # weather entity, and sun, daily or hourly
+Reading = tuple[str, int | None]  # a state, and when HA last changed it
 
 
 class UpstreamListener(Protocol):
@@ -199,6 +199,7 @@ class Upstream:
         observed_states: frozenset[str] = frozenset(),
         unknown_calls: frozenset[ServiceCall] = frozenset(),
         photo_settings: bool = False,
+        optional_entities: frozenset[str] = frozenset(),
     ) -> None:
         self._transport = transport
         self._url = url
@@ -276,6 +277,13 @@ class Upstream:
         self._fc_subs: dict[_Forecast, int] = {}  # subscriptions on the current connection, including pending removals
         self._fc_ids: dict[int, _Forecast] = {}  # subscription id -> forecast for messages we still accept
         self._fc_unsupported: set[_Forecast] = set()  # HA refused it during its current period of eligibility
+        # Entities read beside the views in one subscription of their own. No view waits for it,
+        # and a refusal is not asked again on this connection.
+        self._optional_entities = optional_entities - entity_ids
+        self._optional_desired: frozenset[str] = frozenset()
+        self._optional_sub: tuple[int, frozenset[str]] | None = None
+        self._optional_refused: frozenset[str] = frozenset()
+        self.optional: dict[str, Reading] = {}
 
     def configure_card_fields(self, fields: Mapping[str, frozenset[str]]) -> None:
         """Opt in only already mapped entities. This never changes subscription scope."""
@@ -319,12 +327,14 @@ class Upstream:
             self._task = None
 
     async def set_scope(
-        self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None
+        self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None,
+        optional: frozenset[str] = frozenset(),
     ) -> None:
-        """Set both scopes before yielding to the worker.
+        """Set every scope before yielding to the worker.
 
         Forecast demand may further restrict the configured forecast entities in scope.
         """
+        self._optional_desired = optional & self._optional_entities
         self.desired = entities & self.entity_ids
         forecasts = self._forecast_entities & self.desired
         if forecast_demand is not None:
@@ -591,6 +601,7 @@ class Upstream:
                 if conn is self._conn:
                     try:
                         await self._sync_forecasts(conn)
+                        await self._sync_optional(conn)
                     except OSError as exc:  # the socket is gone; the reader ends this connection
                         log.info("upstream forecast sync failed kind=%s", type(exc).__name__)
                         return
@@ -678,6 +689,7 @@ class Upstream:
                 self._conn = None
                 self._sub_id = None
                 self.subscribed = frozenset()
+                self._reset_optional()
                 if self._reset_forecasts():
                     self._notify()
                 for fut in self._pending.values():
@@ -717,6 +729,9 @@ class Upstream:
             nxt = self._next_sub
             if isinstance(mid, int) and mid in self._fc_ids:
                 self._forecast_message(mid, msg)
+                continue
+            if self._optional_sub is not None and mid == self._optional_sub[0]:
+                self._optional_message(msg)
                 continue
             if kind == "event" and isinstance(msg.get("event"), dict) and mid is not None:
                 before = self._forecast_wanted()
@@ -922,6 +937,58 @@ class Upstream:
                 )
             )
 
+    def optional_wanted(self, entity: str) -> bool:
+        """An open view wants this optional entity now, and HA is there to ask."""
+        return self.available and entity in self._optional_desired
+
+    def _reset_optional(self) -> None:
+        self._optional_sub = None
+        self._optional_refused = frozenset()
+        self.optional.clear()
+
+    async def _sync_optional(self, conn: Connection) -> None:
+        """Hold one subscription for the optional entities. Scope worker only, and never waited for."""
+        wanted, held = self._optional_desired, self._optional_sub
+        if held is not None and held[1] != wanted:
+            old = held[0]
+            self._optional_sub = held = None
+            self.optional.clear()
+            await conn.send(json.dumps({"id": self._id(), "type": "unsubscribe_events", "subscription": old}))
+        if held is None and wanted and wanted != self._optional_refused and conn is self._conn:
+            self._optional_sub = (self._id(), wanted)
+            await conn.send(json.dumps(
+                {"id": self._optional_sub[0], "type": "subscribe_entities", "entity_ids": sorted(wanted)}
+            ))
+
+    def _optional_message(self, msg: dict[str, Any]) -> None:
+        """Keep the state and change time of each optional entity from HA's compact events."""
+        assert self._optional_sub is not None
+        entities = self._optional_sub[1]
+        if msg.get("type") == "result" and msg.get("success") is not True:
+            self._reset_optional()
+            self._optional_refused = entities
+            log.info("upstream optional entities refused count=%d", len(entities))
+        event = msg.get("event")
+        if msg.get("type") != "event" or not isinstance(event, dict):
+            return
+        for part in ("a", "c"):
+            rows = event.get(part)
+            for eid, data in rows.items() if isinstance(rows, dict) else ():
+                if part == "c" and isinstance(data, dict):
+                    data = data.get("+")
+                if eid not in entities or not isinstance(data, dict) or "s" not in data:
+                    continue
+                state, prior = data["s"], self.optional.get(eid)
+                if not isinstance(state, str):
+                    self.optional.pop(eid, None)
+                elif "lc" in data or part == "a" or prior is None or prior[0] != state:
+                    self.optional[eid] = state, last_changed_seconds(data.get("lc"))
+        removed = event.get("r")
+        for eid in removed if isinstance(removed, list) else ():
+            if isinstance(eid, str):
+                self.optional.pop(eid, None)
+        self._notify()
+
     def _forecast_message(self, sub_id: int, msg: dict[str, Any]) -> None:
         """Apply a forecast subscription's result or event; never touches entity state."""
         held = self._fc_ids[sub_id]
@@ -974,9 +1041,9 @@ class Upstream:
     def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
         """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
 
-        Only for opted-in garage covers, entry locks, their request helpers and kitchen alarm
-        indicators. A missing or unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
-        HA attributes, ``lu`` and receipt time are never read.
+        Only for opted-in garage covers, entry locks and kitchen alarm indicators. A missing or
+        unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries
+        no ``lc``. Nested HA attributes, ``lu`` and receipt time are never read.
         """
         if eid not in self._last_changed:
             return

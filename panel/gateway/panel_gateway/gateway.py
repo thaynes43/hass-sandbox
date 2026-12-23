@@ -24,6 +24,7 @@ from panel_gateway.connected import (
     ConnectedFeature,
     checker_prefix,
     kitchen_alarm_pairs,
+    lock_helpers,
     overlay_checker_rows,
 )
 from panel_gateway.entry_locks import Ask, EntryLocks
@@ -182,6 +183,7 @@ class Gateway:
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
             last_changed_entities=changed,
+            optional_entities=frozenset(lock_helpers(policy).values()),
         )
         self.locks = EntryLocks(policy, self.upstream, self.clock, wall, self._model_changed)
         self.upstream.add_listener(self.locks)
@@ -281,7 +283,10 @@ class Gateway:
         home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
-        await self.upstream.set_scope(scope, forecast_demand=self._forecast_entities if home else frozenset())
+        await self.upstream.set_scope(
+            scope, forecast_demand=self._forecast_entities if home else frozenset(),
+            optional=self.locks.helpers(s.view_id for s in self._sessions),
+        )
 
     def next_epoch(self) -> int:
         return next(self._epochs)
@@ -548,7 +553,7 @@ class Session:
 
     def _view_scope(self) -> frozenset[str]:
         assert self.view_id is not None
-        scope = self.gw.config.policy.view_entities(self.view_id) | self.gw.locks.helpers(self.view_id)
+        scope = self.gw.config.policy.view_entities(self.view_id)
         return scope | self.gw._alarm_entities if self._room_alarms() else scope
 
     def _scope_ready(self) -> bool:
