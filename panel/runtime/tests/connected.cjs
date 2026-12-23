@@ -11,7 +11,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
 /** Cards have changed places in this Arrange. What moves them loads with its first tap, and Done does not wait for it. */
-const moved = (page) => page.locator('[data-testid="arrange-undo"]:enabled').waitFor()
+const arrangeMoved = (page) => page.locator('[data-testid="arrange-undo"]:enabled').waitFor()
 
 async function withDisplay(browser, admission, check, week = false, cameras = null, hasTouch = true) {
   const proc = spawn(
@@ -322,7 +322,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('arrange').tap()
   await id('group-weather').tap()
   await id('group-music').tap()
-  await moved(page)
+  await arrangeMoved(page)
   await id('arrange').tap()
   await page.reload()
   await home()
@@ -330,7 +330,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await page.locator('[data-place="0"] [data-testid="group-music"]').waitFor()
   await id('arrange').tap()
   await id('arrange-reset').tap()
-  await moved(page)
+  await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await canvas(), graphite)
   await id('group-weather').tap()
@@ -2262,7 +2262,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await id('group-notifications').tap()
   await weather.tap()
-  await moved(page)
+  await arrangeMoved(page)
   await id('arrange').tap()
   await id('forecast-days').waitFor()
   await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
@@ -2576,7 +2576,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await id('group-movies').tap()
   await id('group-cameras').tap()
-  await moved(page)
+  await arrangeMoved(page)
   await id('arrange').tap()
   await page.locator('[data-fit="half"] [data-testid="movie-glance"] .reading:not(.muted)').first().waitFor()
   await id('arrange').tap()
@@ -2836,7 +2836,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await climate.tap()
   await id('group-garage').tap()
-  await moved(page)
+  await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
