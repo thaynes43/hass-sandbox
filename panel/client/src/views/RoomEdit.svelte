@@ -160,7 +160,7 @@
   li + li { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
   .entry-label { flex: 1; min-width: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
   .hidden .entry-label { color: var(--muted); }
-  button { display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; min-width: 48px; min-height: 48px; }
+  button { display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; }
   button:active:enabled { transform: none; background: var(--selected); color: var(--on-selected); }
   button:disabled { opacity: 0.28; }
   .visibility { flex: none; gap: 8px; min-width: 98px; padding: 0 12px; border: 1px solid var(--line); color: var(--muted); font-size: 14px; }
