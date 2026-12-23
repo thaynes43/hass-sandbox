@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  cellFit, cellRows, cellTime, customRange, daysOf, draft, formFor, monthOf, moveRange, rangeLabel, when, writeBody,
+  cellFit, cellRows, cellTime, customRange, daysOf, draft, formFor, monthOf, moveRange, newDate, rangeLabel, when, writeBody,
   type CalendarEvent, type Page,
 } from '../src/core/calendar-range.ts'
 import { calendarSession } from '../src/core/calendar-session.ts'
@@ -20,8 +20,9 @@ test('month previews fit complete rows and keep household times and source color
   assert.deepEqual(cellFit(350, 6), { compact: true, limit: 1 })
   assert.deepEqual(cellFit(380, 6), { compact: true, limit: 2 })
   assert.deepEqual(cellFit(380, 5), { compact: true, limit: 2 })
-  assert.deepEqual(cellFit(656, 6), { compact: false, limit: 3 })
+  assert.deepEqual(cellFit(656, 6), { compact: true, limit: 4 })
   assert.deepEqual(cellFit(680, 5), { compact: false, limit: 4 })
+  assert.deepEqual(cellFit(541, 5), { compact: true, limit: 4 })
   assert.equal(cellTime(trip, '2026-03-07'), '')
   assert.equal(cellTime(timed, '2026-03-08'), '1:30am')
   // A night away names its end on the last day and nothing on a day it covers.
@@ -35,9 +36,14 @@ test('month previews fit complete rows and keep household times and source color
 test('a long title takes only a line that its day leaves empty', () => {
   const choice = (title: string) => ({ calendar: source, event: { ...trip, title } })
   const long = choice('A made-up title that needs room'), brief = choice('Brief')
-  const lines = (events: typeof long[], limit: number) => cellRows(events, limit).map(([, count]) => count)
+  const lines = (events: typeof long[], limit: number) => cellRows(events.map(event => ({ ...event })), limit).map(([, count]) => count)
   assert.deepEqual(lines([long], 3), [2])
   assert.deepEqual(lines([long, long], 3), [2, 1])
+  // One free line goes to the title that needs it most, and to a chore only when nobody else can use it.
+  assert.deepEqual(lines([choice('A made-up class'), long], 3), [1, 2])
+  const chore = { ...long, calendar: { ...source, label: 'Hot tub' } }
+  assert.deepEqual(lines([choice('A made-up class'), chore], 3), [2, 1])
+  assert.deepEqual(lines([brief, chore], 3), [1, 2])
   assert.deepEqual(lines([brief, long], 3), [1, 2])
   assert.deepEqual(lines([long, long, long], 3), [1, 1, 1])
   assert.deepEqual(lines([long, long, long, long], 3), [1, 1, 1])
@@ -84,9 +90,24 @@ test('day membership includes earlier events, omits the exclusive end, and prese
   assert.equal(when(trip), 'All day · Sat, Mar 7, 2026 – Sun, Mar 8, 2026')
   const day = { ...trip, end: '2026-03-08' }
   assert.deepEqual([when(day), when(day, '2026-03-07')], ['Sat, Mar 7, 2026 · All day', 'All day'])
+  assert.equal(when(trip, '2026-03-07'), 'All day · Sat, Mar 7 – Sun, Mar 8')
   const show = { ...timed, start: '2026-03-10T18:30:00-04:00', end: '2026-03-10T21:30:00-04:00' }
   assert.equal(when(show, '2026-03-10').replaceAll('\u202f', ' '), '6:30 PM – 9:30 PM')
   assert.match(when(timed), /1:30 AM EST – 3:30 AM EDT/)
+})
+
+test('a new event starts on the open day, else today, else the first day on view', () => {
+  assert.equal(newDate(page, '2026-03-09', '2026-03-31', true), '2026-03-09')
+  assert.equal(newDate(page, '', '2026-03-31', true), '2026-03-31')
+  const may = { ...page, ...monthOf('2026-05-20') }
+  assert.equal(newDate(may, '', '2026-03-31', true), '2026-05-01')
+  assert.equal(newDate({ ...page, ...customRange('2026-06-09', '2026-06-12')! }, '', '2026-03-31', false), '2026-06-09')
+  // The form it opens can be saved once it has a title.
+  for (const [view, date] of [[page, '2026-03-31'], [may, '2026-05-01']] as const) {
+    const fields = draft({ ...formFor(newDate(view, '', '2026-03-31', true)), title: 'Made-up class' })
+    assert.equal(fields?.start, date)
+    assert.equal(writeBody({ ...view, calendars: [source] }, source, undefined, fields)?.op, 'create')
+  }
 })
 
 test('form converts inclusive all-day dates and keeps Eastern wall times independent of device zone', () => {

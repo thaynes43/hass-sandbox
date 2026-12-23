@@ -25,7 +25,12 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
 }
 
 /** The only card actions a Home tile may use outside an open sheet. */
-const tileOps = { timer: ['read', 'stop'], notice: ['show', 'clear', 'pause'] }
+const tileOps = {
+  timer: ['read', 'stop'],
+  notice: ['show', 'clear', 'pause'],
+  // Power stays in the Music sheet, which asks first.
+  music: ['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'],
+}
 
 export async function tileRequest(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<unknown> {
   if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')

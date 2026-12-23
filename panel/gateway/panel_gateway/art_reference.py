@@ -14,7 +14,10 @@ these shapes, and never sends it to a browser:
   ``/local/dashboard-notify/no_notifications_<time>.png`` then an optional ``?v=<mtime>``
 
 A fourth shape is HA's own cover proxy for one media player, without its access token:
-``/api/media_player_proxy/media_player.<name>?cache=<hash of the cover>``.
+``/api/media_player_proxy/media_player.<name>?cache=<hash of the cover>``. HA serves it only
+to a caller with a credential, so no publisher may choose what is read there: the path is
+built from the player the policy binds to Home's speaker card. Of the player's attribute
+only a :class:`Cover` is kept, and one that names another player is refused.
 
 Anything else is rejected whole (never trimmed or repaired): another directory, a hidden
 or nested file, a path segment over 128 characters, an encoded or non-ASCII character,
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from typing import Final
 
 from panel_gateway.photo_reference import REVISION, photo_revision
@@ -40,6 +44,8 @@ ART_KEY: Final = "art"
 POSTER_KEY: Final = "poster"
 IMAGE_URL_KEY: Final = "image_url"
 IMAGE_VERSION_KEY: Final = "image_version"
+# The picture HA serves itself comes first: with it, ``entity_picture`` is on another host.
+COVER_KEYS: Final = ("entity_picture_local", "entity_picture")
 IDLE_KEY: Final = "idleArt"
 IDLE_URL_KEY: Final = "placeholder_url"
 HOME_VIEW: Final = "home"
@@ -60,6 +66,10 @@ _NOTICE = re.compile(
 )
 _IDLE = re.compile(rf"/local/dashboard-notify/no_notifications_{_NUMBER}\.png(?:\?v={_NUMBER})?", re.ASCII)
 _PLAYER = re.compile(r"/api/media_player_proxy/media_player\.[a-z0-9_]{1,64}\?cache=[0-9a-f]{8,64}", re.ASCII)
+# HA's own ``entity_picture`` for a player: an access token, then the hash of the cover.
+_ENTITY_PICTURE = re.compile(
+    r"/api/media_player_proxy/(media_player\.[a-z0-9_]{1,64})\?token=[A-Za-z0-9_-]{1,128}&cache=([0-9a-f]{8,64})", re.ASCII
+)
 _MAX_VERSION = 999_999_999_999
 _MAX_LISTED = 1024  # entries read from one published list when collecting current paths
 
@@ -91,6 +101,35 @@ def idle_art(value: object) -> str | None:
 def player_art(value: object) -> str | None:
     """A media player's cover on HA's proxy, with the cover's hash and no token, else ``None``."""
     return _match(_PLAYER, value)
+
+
+@dataclass(frozen=True, slots=True)
+class Cover:
+    """What is kept of a player's ``entity_picture``: who it says it belongs to, and its hash.
+
+    Not a tuple: code that writes out every cached attribute as JSON then fails, and tells nobody the entity.
+    """
+
+    player: str
+    digest: str
+
+
+def player_cover(value: object) -> Cover | None:
+    """Read HA's ``entity_picture`` for a player, or ``None`` for a picture anywhere else.
+
+    The token is dropped here, before anything is cached: it opens the picture to whoever
+    reads it, and it changes when nothing about the cover did.
+    """
+    match = _ENTITY_PICTURE.fullmatch(value) if isinstance(value, str) and len(value) <= _MAX_PATH else None
+    return Cover(*match.groups()) if match else None
+
+
+def shown_cover(entity: str, attributes: Mapping[str, object]) -> str | None:
+    """The path of ``entity``'s own cover, built from ``entity``; ``None`` when either attribute names another player."""
+    covers = [cover for key in COVER_KEYS if isinstance(cover := attributes.get(key), Cover)]
+    if not covers or any(cover.player != entity for cover in covers):
+        return None
+    return player_art(f"/api/media_player_proxy/{entity}?cache={covers[0].digest}")
 
 
 def countdown_art(entry: object) -> str | None:
@@ -135,8 +174,10 @@ def _listed(value: object) -> Iterator[object]:
         yield from value
 
 
-def _cached_paths(data: Mapping[str, object]) -> Iterator[str]:
-    """Every approved path one entity's cached attributes hold, in any of the three shapes."""
+def _cached_paths(entity: str, data: Mapping[str, object]) -> Iterator[str]:
+    """Every approved path one entity's cached attributes stand for, in any of the four shapes."""
+    if (cover := shown_cover(entity, data)) is not None:
+        yield cover
     listing = data.get("categories")
     for path in _listed(getattr(listing, ART_KEY, None)):  # movie_rows.MovieListing.art
         if (poster := poster_art(path)) is not None:
@@ -152,12 +193,12 @@ def _cached_paths(data: Mapping[str, object]) -> Iterator[str]:
 
 
 def _projected(model: Mapping[str, object]) -> set[str]:
-    """Every ``art`` value in the rows a projected view actually carries."""
+    """Every ``art`` value on the speaker and in the rows a projected view actually carries."""
     found: set[str] = set()
     for value in model.values():
         if not isinstance(value, Mapping):
             continue
-        arts = [value.get(IDLE_KEY)]
+        arts = [value.get(IDLE_KEY), value.get(ART_KEY)]
         for name in ROW_LISTS:
             arts += [row.get(ART_KEY) for row in _listed(value.get(name)) if isinstance(row, Mapping)]
         found.update(art for art in arts if isinstance(art, str) and REVISION.fullmatch(art))
@@ -173,7 +214,7 @@ def current_art(
 
     ``states`` and ``attributes`` are the upstream cache, exactly what the gateway projects
     from. Home is projected with the same policy, so a path is returned only when its
-    revision is in a movie, countdown or notice row (or is the idle picture) that projection carries: nothing from a
+    revision is on the speaker, is the idle picture, or is in a movie, countdown or notice row that projection carries: nothing from a
     hidden, private, invalid, deduplicated or capped row, another view, an unbound
     publisher or an unavailable source. There is no path input: a caller can only look up
     a revision in this map.
@@ -190,7 +231,7 @@ def current_art(
             data = attributes.get(entity)
             if not isinstance(data, Mapping):
                 continue
-            for path in _cached_paths(data):
+            for path in _cached_paths(entity, data):
                 revision = photo_revision(path)
                 if revision in projected:
                     current[revision] = path

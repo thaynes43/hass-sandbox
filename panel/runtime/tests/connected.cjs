@@ -2229,22 +2229,20 @@ async function checkWeek(display) {
   const homeMusic = id('music-glance')
   await homeMusic.getByText('Paper Sails').waitFor()
   await homeMusic.getByText('Test Artist').waitFor()
-  assert.equal(await homeMusic.getByTestId('music-volume').innerText(), 'Vol. 25%')
   const beforeMusic = page.viewportSize()
   await page.setViewportSize({ width: 1280, height: 720 })
   assert.ok(await homeMusic.locator('.words').evaluate(words => {
     const title = words.querySelector('.track')
     const original = title.textContent
+    const line = title.getBoundingClientRect().height
     title.textContent = original.repeat(20)
-    words.scrollTop = words.scrollHeight
-    const reached = words.scrollTop > 0 && words.scrollWidth <= words.clientWidth + 1 &&
-      words.lastElementChild.getBoundingClientRect().bottom <= words.getBoundingClientRect().bottom + 1
+    const whole = title.getBoundingClientRect().height >= 1.9 * line && words.scrollWidth <= words.clientWidth + 1 &&
+      words.lastElementChild.getBoundingClientRect().bottom <= words.closest('.card').getBoundingClientRect().bottom
     title.textContent = original
-    words.scrollTop = 0
-    return reached
-  }), 'long tracks still allow reaching the artist')
+    return whole
+  }), 'a long track takes a second line and keeps its artist on the card')
   await page.setViewportSize(beforeMusic)
-  await id('group-music').tap()
+  await homeMusic.locator('.words').tap()
   await id('now-playing').waitFor()
   await text('Paper Sails')
   await text('Test Artist')
@@ -2922,23 +2920,35 @@ async function checkWeek(display) {
 
 module.exports = { withDisplay, checkBoard, checkDoorTime }
 
-if (require.main === module) (async () => {
-  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
-  try {
-    assert.match(browser.version(), /^134[.]/)
+// CI runs the two parts on separate runners: `connected.cjs measured` holds the
+// timed LAN checks, `connected.cjs views` everything else. Without a name both run.
+const parts = {
+  views: async (browser) => {
     await withDisplay(browser, 'token', checkToken)
     console.log(
       'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
       browser.version(),
     )
-    await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
+  },
+  measured: async (browser) => {
+    await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
+  },
+}
+
+if (require.main === module) (async () => {
+  const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)
+  assert.ok(names.every(name => Object.hasOwn(parts, name)), 'name a part: ' + Object.keys(parts).join(', '))
+  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
+  try {
+    assert.match(browser.version(), /^134[.]/)
+    for (const name of names) await parts[name](browser)
   } finally {
     await browser.close()
   }
