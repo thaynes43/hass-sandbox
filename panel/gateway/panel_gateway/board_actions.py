@@ -88,9 +88,9 @@ RELAY = ("script", "vestaboard_configuration_relay")
 SERVICES: frozenset[tuple[str, str]] = frozenset({RELAY})
 TARGETS: frozenset[str] = frozenset()
 # The configuration app mirrors the controller, so its one sensor, already mapped for the
-# Board's display, is enough. The controller's frame IDs are not mirrored.
+# Board's display, is enough.
 FIELDS: dict[str, frozenset[str]] = {
-    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_source", "sleeping", "automations", "ai_art_preview"}),
+    CONFIGURATION: frozenset({"library", "creators", "current_frame", "current_frame_id", "current_source", "sleeping", "automations", "ai_art_preview"}),
 }
 # The largest raw value this module will read, in characters of JSON.
 FIELD_LIMITS: dict[str, int] = {"library": 524_288, "creators": 4096, "automations": 131_072, "ai_art_preview": 4096}
@@ -291,9 +291,12 @@ def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
 
     manual = source == "user"
     # A clock tick must not refuse a message being written, so an automation counts only
-    # by its source. Replacing someone's own message counts by what it says, readable or not.
+    # by its source. Someone's own message counts by the controller's ID for it, which it keeps
+    # while its live values change. AppDaemon before 1.32.0 tells none: then by what it says.
+    known = published.get("current_frame_id")
+    message = known if isinstance(known, str) and known else str(raw)
     return published, _Board(
-        rev=_token("board", source, sleeping, str(raw) if manual else ""), frame=frame,
+        rev=_token("board", source, sleeping, message if manual else ""), frame=frame,
         source=source, sleeping=sleeping, manual=manual,
     )
 

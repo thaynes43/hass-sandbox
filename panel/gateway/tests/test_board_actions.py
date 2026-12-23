@@ -48,7 +48,7 @@ class Context:
         self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
         self.published: dict[str, Any] = {
             "creators": ["Ada", "Someone", "Anonymous"],
-            "current_frame": json.dumps(grid(OTHER)), "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
+            "current_frame": json.dumps(grid(OTHER)), "current_frame_id": None, "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
             "automations": [
                 automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
                 automation("art_from_library", frequency_min_minutes=60, frequency_max_minutes=240, min_stars=2),
@@ -336,6 +336,29 @@ def test_a_saved_item_is_sent_by_its_own_record() -> None:
     ctx.library[0]["characters"] = grid("CHANGED".ljust(132))
     refused(ctx, "conflict", op="send_saved", rev=rev(ctx), item=chosen["item"], minutes=15)
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item="id-one", minutes=15)
+
+
+def test_new_values_in_a_message_keep_the_revision_and_another_message_does_not() -> None:
+    ctx = Context()
+    ctx.published.update(current_source="user", current_frame_id="made-up-one")
+    writing = rev(ctx)
+    ctx.published["current_frame"] = json.dumps(grid("SHED 71".ljust(132)))
+    assert sent(ctx, op="send", rev=writing, frame=HELLO, minutes=5, stay=False)[0] == "push_frame"
+    # Somebody else's message is another one, also when it shows the same.
+    ctx.published["current_frame_id"] = "made-up-two"
+    refused(ctx, "conflict", op="send", rev=writing, frame=HELLO, minutes=5, stay=False)
+    # Without an ID it still counts by what it says.
+    for nothing in (None, "", 7):
+        ctx.published["current_frame_id"] = nothing
+        before = rev(ctx)
+        ctx.published["current_frame"] = json.dumps(grid(f"SHED {nothing}".upper().ljust(132)))
+        assert rev(ctx) != before
+    # An automation counts by its source alone, as before.
+    ctx.published.update(current_source="calendar_clock", current_frame_id="three")
+    before = rev(ctx)
+    ctx.published["current_frame_id"] = "four"
+    assert rev(ctx) == before
+    assert "made-up" not in json.dumps(ask(ctx, op="read"))
 
 
 def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:

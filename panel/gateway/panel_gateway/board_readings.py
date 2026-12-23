@@ -68,7 +68,7 @@ _MORE: dict[str, tuple[tuple[str, str, str], ...]] = {
 _NUMBER_FORM = re.compile(r"([0-9])(.*)")
 _UNIT = re.compile(r"<(\w+)>")
 # Letters of a unit that the Board has no tile for.
-_TILES = str.maketrans({"µ": "u", "μ": "u", "²": "2", "³": "3", "{": None, "}": None, "|": None})
+_TILES = str.maketrans({"\u00b5": "u", "\u03bc": "u", "\u00b2": "2", "\u00b3": "3", "{": None, "}": None, "|": None})
 _BRACKETS = str.maketrans("[]", "()")
 _MARK = re.compile(r"\[([^\[\]\n]+)\]")
 _PLACEHOLDER = re.compile(r"\{([a-z_]+\.[a-z0-9_]+)(?:\.([a-z0-9_]+))?(?:\|([^{}|]+))?\}")  # as in template_resolver.py
