@@ -27,7 +27,8 @@ before(async () => {
     }
     return code
   } }
-  vite = await createServer({ appType: 'custom', cacheDir: 'node_modules/.vite/board-studio', logLevel: 'error', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  // A plugin makes another configuration, and two of those side by side rebuild one cache under each other.
+  vite = await createServer({ appType: 'custom', logLevel: 'error', cacheDir: 'node_modules/.vite-taps', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   // The page and the renderer must share one copy of Svelte.
   render = (await vite.ssrLoadModule('svelte/server')).render
   Studio = (await vite.ssrLoadModule('/src/views/BoardStudio.svelte')).default

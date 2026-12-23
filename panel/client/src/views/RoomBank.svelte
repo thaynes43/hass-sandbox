@@ -88,6 +88,8 @@
   .power-graph { display: grid; min-width: 0; }
   .power-graph > :global(*) { grid-area: 1 / 1; }
   .power-graph :global(.whole) { padding-bottom: var(--snap-step); }
+  .power-graph > :global(.plain) { align-self: end; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; font: var(--detail); text-indent: 16px; pointer-events: none; }
+  .power-graph > :global(.plain svg) { height: 100%; }
   .headed { grid-template-rows: var(--head); }
   /* A plain list has no planned rows: two of its 32px lines, and words that follow the screen. */
   .bank :global(.device-tile) { --snap-step: 64px; --name: clamp(15px, 1vw, 19px); --value: clamp(14px, .9vw, 17px); }

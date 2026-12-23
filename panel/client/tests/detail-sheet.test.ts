@@ -31,7 +31,8 @@ before(async () => {
     transform: (code: string, id: string) => id.endsWith('/Detail.svelte')
       ? code.replace(START, 'let coming = $state.raw(globalThis.sheetComing)').replace(PAST, 'let past = $state.raw(!!globalThis.sheetPast)')
       : id.endsWith('/History.svelte') ? '<script>let { entry, title } = $props()</script><p data-past={entry.key}>{title}</p>' : undefined }
-  vite = await createServer({ appType: 'custom', cacheDir: 'node_modules/.vite/detail-sheet', logLevel: 'error', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  // A plugin makes another configuration, and two of those side by side rebuild one cache under each other.
+  vite = await createServer({ appType: 'custom', logLevel: 'error', cacheDir: 'node_modules/.vite-shell', plugins: [shell], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
   Detail = (await vite.ssrLoadModule('/src/views/Detail.svelte')).default
   stores = await vite.ssrLoadModule('/src/shell/runtime.ts') as typeof stores

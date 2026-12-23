@@ -5,7 +5,7 @@
 
   // What one device did in the last 24 hours. The gateway sends it drawn and worded, so this only shows it.
   // It has none of a door or a lock for a display that only looks, and then nothing shows here.
-  // `plain` is the line of the last three, for a tile that says the rest. `title` heads one of several.
+  // `plain` is the line of the last three, for a tile that says the rest and gives it its place. `title` heads one of several.
   // `few` is for a sheet that stands in the middle: it has its height before the answer, so nothing moves.
   let { entry, few, plain, title }: { entry: Entry; few?: boolean; plain?: boolean; title?: string } = $props()
 
@@ -107,7 +107,4 @@
   .row { min-height: 44px; border-bottom: 1px solid var(--line); }
   .dot { width: 14px; height: 14px; border-radius: 50%; }
   .log :global(.vb) { flex: 1; max-width: 210px; margin-block: 10px; }
-  /* The lower row of a tile, which takes the touch. */
-  .plain { align-self: end; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; font: var(--detail); text-indent: 16px; pointer-events: none; }
-  .plain svg { height: 100%; }
 </style>

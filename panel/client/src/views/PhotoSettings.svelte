@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
-  import { askPhoto } from '../core/photo-play.ts'
   import { photoSettings, type Settings, type Command, type Filter, type Config } from '../core/photo-settings.ts'
   import type { Entry } from '../core/view-model.ts'
   import { detail, themeOpen } from '../shell/runtime.ts'
@@ -75,12 +74,14 @@
     if (!event.isTrusted || !photo) return
     goal = event.currentTarget.selectedIndex + 1
     missed = false
-    void askPhoto({ op: 'jump', photo, place: goal }, () => epoch, done => {
+    const place = goal
+    const answer = (done: boolean) => {
       missed = !done
       // The answer can come just before the published state.
       if (done) setTimeout(() => { goal = 0 }, 1000)
       else goal = 0
-    })
+    }
+    import('../core/photo-play.ts').then(play => play.askPhoto({ op: 'jump', photo, place }, () => epoch, answer), () => answer(false))
   }
 
   function open(next: typeof page, at = 0) {
