@@ -477,7 +477,21 @@ returning data and sends responses with `Cache-Control: no-store`.
   and delete depend on the source's supported operations. Updates and
   deletions require an unambiguous event identity. The gateway checks
   the revision against a fresh read before writing, requires explicit
-  confirmation for deletion and reads back the result after one attempt.
+  confirmation for deletion and makes one attempt.
+- **Confirming a write.** Home Assistant syncs its copy of a Google calendar before
+  it answers a write. If that sync fails or misses the change, the copy is next
+  polled within 15 minutes. After the write the gateway reads the calendar until
+  the change shows, for up to 10 seconds from the request, also when Home
+  Assistant did not answer in time. A read of the calendar never waits for that. A
+  second change does not wait either: it gets `429`.
+- **An event that was not seen** is answered with `{"confirmed": false}` and
+  remembered for 16 minutes. The same event from any display is then not sent
+  again: the gateway only reads. Changed text is a new event. The gateway forgets an
+  event once it shows up, and all of them when it restarts. An edit or a deletion
+  that was not seen gets `504` and can be sent again at once, which does no harm.
+- **An error from Home Assistant** is answered with `503` and nothing is
+  remembered. Only `unknown_error`, or an error without a code, counts as no answer,
+  because it can follow a finished write.
 
 ## Room sensor history
 

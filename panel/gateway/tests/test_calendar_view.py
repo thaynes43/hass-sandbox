@@ -13,8 +13,9 @@ from panel_gateway.card_context import CardContext
 from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.room_power import item_key
 from tests.fakes import settle
-from tests.harness import async_test
+from tests.harness import async_test, of_type
 from tests.test_calendar_actions import (
+    DRAFT,
     MONTH,
     SAVED,
     SLOT,
@@ -193,6 +194,53 @@ async def test_live_same_origin_home_required_even_for_viewers(monkeypatch: pyte
         assert (await pending).status_code == 403
         assert (await r.request(epoch, address=READER, path=PATH, raw=request())).status_code == 403
         assert len(fetcher.calls) == 1 and not r.ha.service_calls
+
+
+@async_test
+async def test_a_change_that_waits_on_one_wall_leaves_the_calendar_open_on_the_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(calendar_actions, "_PAUSES", (0,))
+    fetcher = FakeFetcher()
+    async with calendars(monkeypatch, fetcher) as r:
+        first, epoch = await r.display_epoch(FIRST)
+        _, other = await r.display_epoch(SECOND)
+        page = (await r.request(epoch, raw=request())).json()
+        source = next(row for row in page["calendars"] if row["create"])
+        add = json.dumps({"name": "calendar", "body": {
+            "op": "create", "source": source["source"], "revision": source["revision"],
+            "start": page["start"], "end": page["end"], "event": DRAFT,
+        }}).encode()
+        r.ha.hold_acks = True
+        waiting = asyncio.create_task(r.request(epoch, raw=add))
+        await settle()
+        assert len(r.ha.service_calls) == 1
+        # Both walls read, at the same time too. Only another change has to wait its turn.
+        fetcher.gate = asyncio.Event()
+        reads = [asyncio.create_task(r.request(at, address=address, raw=request()))
+                 for at, address in ((other, SECOND), (other, SECOND), (epoch, FIRST))]
+        await settle()
+        fetcher.gate.set()
+        assert [(await read).status_code for read in reads] == [200] * 3
+        assert (await r.request(other, address=SECOND, raw=add)).status_code == 429
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await waiting).json() == {"confirmed": False}
+        # The other wall asks for the same event. It is looked for, not sent.
+        assert (await r.request(other, address=SECOND, raw=add)).json() == {"confirmed": False}
+        assert len(r.ha.service_calls) == 1
+
+        # A wall that closes the calendar and opens it again reads while its old request still ends.
+        r.ha.hold_acks = True
+        late = asyncio.create_task(r.request(epoch, raw=add.replace(b"Lunch", b"Dinner")))
+        await settle()
+        assert len(r.ha.service_calls) == 2
+        await first.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
+        await first.send({"type": "view", "viewId": "home", "requestId": "return"})
+        await settle()
+        again = of_type(first.drain(), "snapshot")[-1]["epoch"]
+        assert (await r.request(again, raw=request())).status_code == 200
+        r.ha.hold_acks = False
+        r.ha.release_acks()
+        assert (await late).status_code == 504
 
 
 @async_test
