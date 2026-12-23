@@ -415,6 +415,7 @@ test('the complete entry group compares each lock to its own expected state and 
   assert.equal(planCard(unexpected, 1, 20).hiddenAttention, 1)
   assert.equal(planCard(unexpected, 2, 20).rows[0].entry.key, 'door4')
   assert.equal(ok.counts[0].text, 'All OK')
+  assert.equal(ok.counts[0].entry, undefined)
   const last = ok.tiles.find(tile => tile.entry.key === 'door4')
   assert.equal(last?.value, 'Unlocked')
   assert.equal(last?.flag, '')
@@ -423,6 +424,7 @@ test('the complete entry group compares each lock to its own expected state and 
   for (const state of ['locked', 'unknown', null, 'unavailable', 'locking', 'unexpected', 'open', 'jammed']) {
     const issue = summary({ door4: { ...model.door4, state } })
     assert.equal(issue.counts[0].count, 1)
+    assert.equal(issue.counts[0].entry?.label, 'Studio', 'one exception names itself on Home')
     assert.equal(issue.counts[0].text, state === 'jammed' ? 'Jammed' : 'Check Studio')
     assert.equal(issue.tiles[0].entry.key, 'door4')
     assert.ok(issue.counts[0].flag)
@@ -431,6 +433,7 @@ test('the complete entry group compares each lock to its own expected state and 
   assert.equal(multiple.tiles[0].status, 'jammed')
   assert.equal(multiple.counts[0].flag, 'fail')
   assert.equal(multiple.counts[0].count, 2)
+  assert.equal(multiple.counts[0].entry, undefined)
   for (const state of ['on', null]) {
     assert.notEqual(summary({ contact: raw('binary_sensor', state, { device_class: 'door' }) }).counts[0].text, 'All OK')
   }
