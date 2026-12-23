@@ -141,7 +141,8 @@ order comes from the options of the frame's own picker,
 `input_select.wall_display_photo_frame_image`, when Home binds it. Otherwise the
 gateway follows the file numbers up to the count of the latest fetch. Each JPEG
 has exactly the requested size, at most 800,000 pixels, and a byte limit of
-0.184 per pixel: 44,000 for the picture on a 1920 by 1080 display.
+0.184 per pixel: 44,000 for the picture on a 1920 by 1080 display, and never more than
+96,000. A larger or denser display asks for the largest size of the same shape and enlarges it.
 
 Saves require the current revision, a complete valid configuration and a
 matching AppDaemon save acknowledgment and readback. An independent writer

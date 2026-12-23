@@ -54,8 +54,11 @@ _FAILURE_COOLDOWN: Final = 5.0
 _REQUEST: Final = re.compile(r"([0-9a-f]{24})-([1-9][0-9]{1,3})x([1-9][0-9]{1,3})", re.ASCII)
 _MAX_PIXELS: Final = 800_000
 # Home may load 150,000 bytes in all. At the wall display's size this leaves the photo about
-# 44,000, near quality 80. A larger view keeps the same bytes per pixel.
+# 44,000: quality 77 to 84 for most, 60 or 50 for a very detailed one (8 of 20 in a real
+# album). A larger view keeps the same bytes per pixel, up to what a display accepts for one
+# picture (Carousel.svelte).
 _BYTES_PER_PIXEL: Final = 0.184
+_MAX_BYTES: Final = 96_000
 _CACHE_ENTRIES: Final = 24
 _CACHE_BYTES: Final = 3_000_000
 REASONS: Final = frozenset({"not_found", "unavailable", "throttled"})
@@ -128,7 +131,7 @@ class Reader(Protocol):
 def frame_limits(width: int, height: int) -> StillLimits:
     return StillLimits(
         max_input_bytes=MAX_CAMERA_BYTES, max_width=width, max_height=height,
-        max_output_bytes=max(8_000, round(width * height * _BYTES_PER_PIXEL)),
+        max_output_bytes=min(_MAX_BYTES, max(8_000, round(width * height * _BYTES_PER_PIXEL))),
         quality=84, fallback_quality=77, floor_quality=70,
     )
 

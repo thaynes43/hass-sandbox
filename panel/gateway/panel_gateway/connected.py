@@ -51,7 +51,9 @@ Direct room cards whose view and complete entity match the public room tables, a
 whose entity is bound exactly once there, use the curated label and carry roomSection
 (including an empty top-grid heading) and one-based roomOrder. These annotations add
 no entries or subscriptions (OP1341). The one tile the original wires the other way
-round also carries ``iconSwitch: true``.
+round also carries ``iconSwitch: true``. A shade scene carries the key of the shade it
+belongs to in ``shade``, with ``shadeOrder`` and ``shadeAction`` (see room_shades), when
+the room binds that shade once.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -112,6 +114,7 @@ from panel_gateway.room_icons import ICON_KEY as _ICON_KEY
 from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
 from panel_gateway.room_names import NAMES as ROOM_NAMES
+from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
@@ -327,6 +330,7 @@ class ConnectedFeature(FeatureSpec):
     unbound: frozenset[str] = frozenset()  # read for ``details`` only, so never shown as an attribute
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
+    shade_preset: tuple[str, int, str] | None = None
     speaker_card: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
@@ -348,6 +352,8 @@ class ConnectedFeature(FeatureSpec):
                 scene["unknown"] = True
             if self.room_card is not None:
                 _, scene["roomSection"], scene["roomOrder"] = self.room_card
+            if self.shade_preset is not None:
+                scene["shade"], scene["shadeOrder"], scene["shadeAction"] = self.shade_preset
             return scene
         label = self.label
         days: list[dict[str, str]] = []
@@ -848,6 +854,11 @@ def load_policy(data: object) -> Policy:
                 continue
             features[feature.key] = feature
             keys.append(feature.key)
+        shades = {features[key].entity: key for key in keys if bound[features[key].entity] == 1}
+        for key in keys:
+            preset = SHADE_PRESETS.get((view_id, features[key].entity))
+            if preset is not None and preset[0] in shades:
+                features[key] = replace(features[key], shade_preset=(shades[preset[0]], *preset[1:]))
         views[view_id] = ViewSpec(view_id, tuple(keys))
     private_inputs = {
         f.entity for f in features.values()

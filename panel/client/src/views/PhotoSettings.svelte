@@ -87,6 +87,7 @@
       if (!body) open('filters')
     } catch (error) {
       if (abort.signal.aborted) return
+      if (!model) show(false)
       failed = true
       notice = error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         ? error.message : 'Could not reach photo settings. Reload to check the frame.'

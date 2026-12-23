@@ -775,8 +775,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     await touch('touchMove', distance)
+    // What is behind the sheet comes back as it goes down.
+    const shade = await layer.evaluate(node => {
+      const scrim = document.querySelector('.scrim:not(.under-sheet)')
+      return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
+    })
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
     if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
     else await touch('touchEnd')
+    if (shade && !trace && distance < 50) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
@@ -2073,7 +2080,16 @@ async function checkWeek(display) {
     assert.ok(photoRequests().some((url) => url.endsWith(`/assets/frame/${revision}-${fit.view.join('x')}`)))
     return fit.source
   }
-  await send('week portrait')
+  // The browser hears of a new photo a moment after the fixture publishes it.
+  const publishPhoto = async (command) => {
+    const before = photoReading?.photoRevision
+    await send(command)
+    for (const end = Date.now() + 5000; !photoReading?.photoRevision || photoReading.photoRevision === before;) {
+      assert.ok(Date.now() < end, `${command} did not reach the browser`)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  await publishPhoto('week portrait')
   const portraitOnCard = await currentFrame('group-photos')
   assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a photo preserves the Home card geometry')
   for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
@@ -2109,7 +2125,7 @@ async function checkWeek(display) {
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
   // A late name for the photo on display needs no new request.
-  await send('week portrait')
+  await publishPhoto('week portrait')
   const samePhoto = await currentFrame('group-photos')
   await send('week photo_rename')
   await photos.getByText(renamedFilter, { exact: true }).waitFor()
@@ -2128,7 +2144,7 @@ async function checkWeek(display) {
   }
   assert.notEqual(await currentFrame('group-photos'), samePhoto)
   assert.equal(photoRequests().length, 7)
-  await send('week new_album')
+  await publishPhoto('week new_album')
   await currentFrame('group-photos')
   await photos.getByText(initialFilter, { exact: true }).waitFor()
   await send('week no_photo')

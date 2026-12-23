@@ -256,4 +256,13 @@
   .left.warn {
     padding: 4px 16px;
   }
+
+  /* The name and the date keep one line each beside the time. */
+  @media (max-height: 850px) {
+    .split .row { gap: 12px; min-height: 84px; padding: 10px 14px 10px 10px; font-size: 18px; }
+    .split .thumb { width: 92px; height: 54px; }
+    .split .left { font-size: 26px; }
+    .stage .title { font-size: 20px; }
+    .stage .muted { font-size: 18px; }
+  }
 </style>

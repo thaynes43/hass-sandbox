@@ -94,6 +94,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/room_details.py \
      panel/gateway/panel_gateway/room_history.py \
      panel/gateway/panel_gateway/room_names.py \
+     panel/gateway/panel_gateway/room_shades.py \
      panel/gateway/panel_gateway/room_icons.py \
      panel/gateway/panel_gateway/room_levels.py \
      panel/gateway/panel_gateway/room_power.py \
