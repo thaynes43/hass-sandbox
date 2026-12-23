@@ -106,6 +106,7 @@
   $effect(() => {
     // It stays as long as the word on a refused command does.
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !lost) return
+    if (pending) return void (lost = '') // a newer command was sent
     const timer = setTimeout(() => lost = '', 5000)
     return () => clearTimeout(timer)
   })

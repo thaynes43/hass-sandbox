@@ -58,14 +58,16 @@
   })
   // Every slide passes its value through here. One that sent nothing says why, as long as a
   // refused command does, and the next slide clears it.
+  const RAISED = 'Close the shade to tilt'
   let lost = $state.raw('')
-  function held(value: number | null, why?: Lost) {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1') lost = why && entry ? notSent(why, entry, controls) : ''
+  function held(value: number | null, why?: Lost, tilt?: boolean) {
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1') lost = why && entry ? tilt && !more.tilts ? 'Not sent · ' + RAISED : notSent(why, entry, controls) : ''
     return value
   }
   if (import.meta.env.VITE_PANEL_CONTROLS === '1') {
     $effect(() => {
       if (!lost) return
+      if (pending) return void (lost = '') // a newer command was sent
       const timer = setTimeout(() => lost = '', 5000)
       return () => clearTimeout(timer)
     })
@@ -184,8 +186,8 @@
       </div>
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}
-      <div class="tune"><p>Tilt <span>{tilted ?? more.tilt.value}%</span></p>
-        <Slider level={more.tilt} {of} shown={more.tilt.value} ondraft={(value, why) => tilted = held(value, why)} min={0} testid="device-tilt" text={percent(tilted ?? more.tilt.value)} name={`${label} tilt`} /></div>
+      <div class="tune"><p>Tilt <span>{more.tilts ? `${tilted ?? more.tilt.value}%` : RAISED}</span></p>
+        <Slider level={more.tilt} {of} shown={more.tilt.value} ondraft={(value, why) => tilted = held(value, why, true)} min={0} testid="device-tilt" text={more.tilts ? percent(tilted ?? more.tilt.value) : RAISED} name={`${label} tilt`} /></div>
     {/if}
 
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.warmth}

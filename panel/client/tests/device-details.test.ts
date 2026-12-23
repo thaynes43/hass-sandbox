@@ -79,6 +79,18 @@ test('shades and speakers send whole bounded values, and nothing while unavailab
     assert.deepEqual(calls, [['position', { percent: 40 }]].slice(0, sent), state)
     assert.deepEqual([more.position?.passing, more.tilt?.passing], [!!sent, false], state)
   }
+  // The rule for a tilt, the same as the gateway's: cloth down, or a tilt above 0 while it stands still.
+  for (const [state, position, tilt, ready] of [
+    ['closed', 0, 0, true], ['closed', 0, 98, true], ['closing', 0, 0, true], ['open', 50, 100, true], ['open', undefined, 30, true],
+    ['open', 40, 0, false], ['open', 100, 0, false], ['open', undefined, 0, false], ['opening', 100, 98, false], ['closing', 20, 98, false],
+  ] as const) {
+    const name = `${state} ${position}/${tilt}`
+    const { more, calls } = open('cover', state, { position, tilt }, ['position', 'tilt'])
+    assert.deepEqual([more.tilt?.enabled, more.tilts, more.tilt?.value], [ready, ready, tilt], name)
+    more.tilt?.invoke(60)
+    assert.deepEqual(calls, ready ? [['tilt', { percent: 60 }]] : [], name)
+    if (position !== undefined) assert.equal(more.position?.enabled, true, name + ' keeps its position')
+  }
   for (const position of [-1, 101, 4.5, '40', null, true]) assert.equal(open('cover', 'open', { position }, ['position']).more.position, undefined)
   const speaker = open('media_player', 'playing', { next: true, previous: true, muted: true }, ['next', 'previous', 'mute'])
   for (const press of [speaker.more.next, speaker.more.previous, speaker.more.mute]) press?.invoke()

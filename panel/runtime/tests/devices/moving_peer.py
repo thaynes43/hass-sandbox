@@ -54,17 +54,22 @@ async def main() -> None:
         keys = {name: item_key(ROOM, entity) for name, entity in NAMES.items()}
         print(json.dumps({"room": ROOM, "keys": keys, "grants": sorted(rules.actions)}), flush=True)
         context = ""
+        last = {entity: {"s": STATES[entity], **values} for entity, values in ATTRIBUTES.items()}
         for line in sys.stdin:
             before = len(h.ha.service_calls)
             for frame in json.loads(line):
                 if "device" in frame:
-                    # One report of HA's. ``ours`` marks it as the result of the display's last command.
-                    change = {"c": context if frame.get("ours") else "ctx-elsewhere"}
-                    if "s" in frame:
-                        change["s"] = frame["s"]
-                    if "a" in frame:
-                        change["a"] = frame["a"]
-                    h.ha.push_raw_event({"c": {NAMES[frame["device"]]: {"+": change}}})
+                    # One report of HA's, which holds only what changed: a shade told to go where it
+                    # already says it goes reports a state and no position. Nothing new is no report.
+                    # ``ours`` marks it as the result of the display's last command.
+                    entity = NAMES[frame["device"]]
+                    known = last[entity]
+                    news = {"s": frame["s"]} if frame.get("s", known["s"]) != known["s"] else {}
+                    moved = {name: value for name, value in frame.get("a", {}).items() if known.get(name) != value}
+                    known |= news | moved
+                    if news or moved:
+                        change = {"c": context if frame.get("ours") else "ctx-elsewhere", **news, **({"a": moved} if moved else {})}
+                        h.ha.push_raw_event({"c": {entity: {"+": change}}})
                 else:
                     if frame["type"] == "command":
                         context = h.ha.ack_context = h.ha.new_context()

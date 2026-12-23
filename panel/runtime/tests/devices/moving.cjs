@@ -107,7 +107,7 @@ async function run(width, height, bundle, browser) {
       await quiet([at(first, way)])
       const held = await slide(position, [first, 50, 75, 82], then.map(p => at(p)), number(position))
       assert.match(await detail.innerText(), new RegExp(`${held}%\\s+Release to move`))
-      await lands('position', { percent: held }, ['set_cover_position', { position: held }], { device: 'shade', s: 'opening' })
+      await lands('position', { percent: held }, ['set_cover_position', { position: held }], at(held, 'opening'))
       await quiet([at(held - 9)])
       assert.equal(await position.inputValue(), String(held - 9), 'the shade shows its own way there')
       await quiet([at(held, 'open')])
@@ -128,9 +128,52 @@ async function run(width, height, bundle, browser) {
     await touch('touchEnd')
     await quiet([], 'no change sends nothing')
 
+    // As PowerView shades report: the goal at once, and the old tilt until they are read again.
+    const stands = (state, current_position, current_tilt_position) => ({ device: 'shade', s: state, a: { current_position, current_tilt_position } })
     const tilt = id('device-tilt')
-    held = await slide(tilt, [10, 40, 70], [[at(48, 'closing'), { device: 'shade', a: { current_tilt_position: 5 } }], at(41), at(36)], number(tilt))
-    await lands('tilt', { percent: held }, ['set_cover_tilt_position', { tilt_position: held }], { device: 'shade', a: { current_tilt_position: held } })
+    const raised = detail.getByText('Close the shade to tilt', { exact: true })
+    async function tilts(ready, state, height, angle) {
+      await quiet([stands(state, height, angle)])
+      const name = `${state} ${height}/${angle}`
+      assert.equal(await tilt.isEnabled(), ready, name)
+      assert.equal(await raised.count(), ready ? 0 : 1, name)
+      assert.equal(await position.isEnabled(), true, name + ' keeps its position')
+      if (ready) return
+      await touch('touchStart', await point(tilt, 20))
+      await touch('touchMove', await point(tilt, 70))
+      await touch('touchEnd')
+      await quiet([], name + ' sends no tilt')
+    }
+    await tilts(false, 'open', 40, 0)
+    await tilts(false, 'open', 100, 0)
+    await tilts(false, 'opening', 100, 98)
+    await tilts(true, 'open', 50, 100)
+    await tilts(true, 'closing', 0, 0)
+    await tilts(true, 'closed', 0, 98)
+    await tilts(true, 'closed', 0, 0)
+    held = await slide(tilt, [10, 40, 70], [stands('closed', 0, 5), stands('closed', 0, 12)], number(tilt))
+    await lands('tilt', { percent: held }, ['set_cover_tilt_position', { tilt_position: held }], stands('closed', 0, held))
+    // Somebody opens it under the finger: that tilt would run it down again.
+    await slide(tilt, [20, 60], [stands('closed', 0, 98)], number(tilt))
+    await quiet([stands('opening', 100, 98)])
+    await dropped('Not sent · Close the shade to tilt')
+    // The same place again while it goes there, then Stop at rest.
+    const middle = page.getByRole('button', { name: / to 50 percent open$/ })
+    const tap = async locator => {
+      const box = await locator.boundingBox()
+      await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+    }
+    await quiet([stands('open', 80, 0)])
+    await tap(middle)
+    await lands('position', { percent: 50 }, ['set_cover_position', { position: 50 }], stands('opening', 50, 0))
+    await tap(middle)
+    await lands('position', { percent: 50 }, ['set_cover_position', { position: 50 }], stands('open', 50, 0))
+    assert.equal(await middle.isEnabled(), false, 'a shade at rest at 50 is there')
+    await tap(id('device-stop'))
+    await touch('touchEnd')
+    const { commands, calls, results } = await exchange()
+    assert.deepEqual({ commands, calls, results }, { commands: [['shade_stop', {}]], calls: [['stop_cover', null]], results: ['accepted', 'confirmed'] }, 'at rest a Stop is done at once')
+    sent++
 
     // A report that lands while the finger is on a button does not take the press back.
     async function pressed(testid, op, call, proof) {
@@ -143,15 +186,12 @@ async function run(width, height, bundle, browser) {
     await pressed('device-stop', 'shade_stop', ['stop_cover', null], at(35, 'open'))
     await pressed('device-close', 'shade_close', ['close_cover', null], { device: 'shade', s: 'closing' })
 
-    // The key of the very place it is passing keeps the shade there. At rest there it has nothing to do.
-    const half = page.getByRole('button', { name: / to 50 percent open$/ })
+    // The key of the very place it is passing keeps the shade there.
     await quiet([at(50, 'opening')])
-    assert.equal(await half.isEnabled(), true, 'a passing shade can be kept at 50')
-    const middle = await half.boundingBox()
-    await touch('touchStart', { x: middle.x + middle.width / 2, y: middle.y + middle.height / 2 })
+    assert.equal(await middle.isEnabled(), true, 'a passing shade can be kept at 50')
+    await tap(middle)
     await quiet([], 'nothing is sent before the release')
     await lands('position', { percent: 50 }, ['set_cover_position', { position: 50 }], at(50, 'open'))
-    assert.equal(await half.isEnabled(), false, 'a shade at rest at 50 is there')
 
     // Only a real reason drops a slide, and the sheet says which.
     await quiet([at(40, 'opening')])
