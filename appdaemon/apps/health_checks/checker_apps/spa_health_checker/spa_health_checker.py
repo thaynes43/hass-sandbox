@@ -507,6 +507,11 @@ class SpaHealthChecker(AutoRepairConfigMixin, hass.Hass):
 
         # If all checks pass, cancel any pending repair and reset
         if all_ok:
+            # The outage is over whatever the ladder says. With auto-repair off,
+            # or after a Cancel, the status is `idle`: a start left standing
+            # here would make the next single bad cycle look like an old outage
+            # and repair at once, with no countdown.
+            self._unhealthy_since = None
             if self._repair_status == REPAIR_PENDING:
                 self.log("All checks ok — cancelling pending auto-repair", level="INFO")
             if self._repair_status == REPAIR_FAILED:
@@ -515,7 +520,6 @@ class SpaHealthChecker(AutoRepairConfigMixin, hass.Hass):
                 self._repair_status = REPAIR_IDLE
                 self._repair_detail = ""
                 self._auto_repair_deadline = None
-                self._unhealthy_since = None
                 self._repair_attempts = 0
                 self._next_retry_at = None
             return
@@ -549,6 +553,18 @@ class SpaHealthChecker(AutoRepairConfigMixin, hass.Hass):
                 )
                 if self._next_retry_at < floor:
                     self._next_retry_at = floor
+            # The same rule for a first attempt: only a sustained critical may
+            # power-cycle, so its countdown stands down and the next critical
+            # waits a full delay of its own.
+            self._unhealthy_since = None
+            if self._repair_status == REPAIR_PENDING:
+                self.log(
+                    "No longer critical — cancelling pending auto-repair",
+                    level="INFO",
+                )
+                self._repair_status = REPAIR_IDLE
+                self._repair_detail = ""
+                self._auto_repair_deadline = None
             return
 
         if not enabled:

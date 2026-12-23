@@ -78,13 +78,15 @@ Auto-heal reloads the Protect config entry via the HA REST API:
 ```
 idle → pending         (critical, auto-repair enabled; deadline = unhealthy_since + delay,
                         pushed out past the reload cooldown if needed)
-pending → idle         (checks recover, OR cancel_repair command received)
+pending → idle         (nothing critical any more, OR cancel_repair command received)
 pending → in_progress  (deadline reached, executing reload)
 in_progress → success  (genuine event within repair_recovery_wait_s)
 in_progress → failed   (no genuine event — alert keeps firing)
 failed → in_progress   (still critical: retries once the reload cooldown allows)
 failed → idle          (checks recover naturally)
 ```
+
+`unhealthy_since` is kept while auto-repair is off, so turning it on during a long outage reloads at the next check. A cycle with nothing critical clears it in every repair state, and the next critical one waits a full delay of its own.
 
 ### Reload Cooldown
 
