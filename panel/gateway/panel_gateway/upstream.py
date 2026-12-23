@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from panel_gateway.art_reference import IDLE_URL_KEY, idle_art
+from panel_gateway.art_reference import COVER_KEYS, IDLE_URL_KEY, idle_art, player_cover
 from panel_gateway.board_frame import board_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -96,6 +96,9 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
     if key == PHOTO_OPTIONS_KEY:
         # The names beside it on the photo frame's picker, kept whole or not at all.
         return photo_names(raw)
+    if key in COVER_KEYS:
+        # Only which player it names and the cover's hash: never HA's access token, and no path.
+        return player_cover(raw)
     if key == _CHECKER_KEY:
         # Keep only fixed checker rows and sanitized, bounded results.
         # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).

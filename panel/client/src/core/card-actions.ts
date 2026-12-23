@@ -1,26 +1,7 @@
-// Admission is checked again by the gateway for each request. Do not give an
-// old sheet the epoch of a replacement session, even on the same display.
-import { session, route, detail, themeOpen, arrange } from '../shell/runtime.ts'
+import { detail } from '../shell/runtime.ts'
+import { cardEpoch, openEpoch, tileEpoch, timerEpoch } from './card-epoch.ts'
 
-function homeEpoch(viewer = false): number | undefined {
-  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home' || document.hidden) return
-  let epoch: number | undefined
-  const unsubscribe = session.state.subscribe(state => {
-    if ((viewer || ('grants' in state && Array.isArray(state.grants) && state.grants.length))
-      && state.viewId === 'home' && state.requestedViewId === 'home' && state.phase === 'live'
-      && state.available && !state.denied && !state.stale && state.epoch !== null) epoch = state.epoch
-  })
-  unsubscribe()
-  return epoch
-}
-
-/** A sheet's epoch, or that of Home with nothing over it. */
-const openEpoch = (sheet: boolean, viewer = false) =>
-  !!detail.get() === sheet && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer) : undefined
-export const cardEpoch = () => openEpoch(true)
-export const tileEpoch = () => openEpoch(false)
-/** The timers act from Home as well as from their sheet, and a press made there is sent whatever covers Home next. */
-export const timerEpoch = () => homeEpoch()
+export { cardEpoch, tileEpoch, timerEpoch }
 
 /** Viewers can browse dates, without access to the card action route. */
 export const calendarEpoch = () => detail.get()?.group === 'calendar' ? openEpoch(true, true) : undefined
@@ -43,14 +24,18 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-export async function timerRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
-  return post('timer', epoch, body, timerEpoch)
+/** The only card actions a Home tile may use outside an open sheet. */
+const tileOps = {
+  timer: ['read', 'add', 'cancel', 'stop'],
+  notice: ['show', 'clear', 'pause'],
+  // Power stays in the Music sheet, which asks first.
+  music: ['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'],
 }
 
-/** The notice actions Home's own card may use outside an open sheet. */
-export async function tileRequest(name: 'notice', epoch: number, body: Record<string, unknown>): Promise<unknown> {
-  if (!['show', 'clear', 'pause'].includes(String(body.op))) throw new Error('rejected')
-  return post(name, epoch, body, tileEpoch)
+export async function tileRequest(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
+  // A press on a timer is sent whatever covers Home next.
+  return post(name, epoch, body, name === 'timer' ? timerEpoch : tileEpoch)
 }
 
 async function post<T>(

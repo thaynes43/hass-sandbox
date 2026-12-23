@@ -19,9 +19,15 @@ async function checkCard(wall, name, group, reply, exercise) {
   const { id, page, observed } = wall
   const epoch = String(observed.current().epoch)
   const calls = []
+  const beside = []
   const intercept = async route => {
     const request = route.request()
     const payload = request.postDataJSON()
+    // The speaker card on Home reads its controls again each time it is uncovered.
+    if (payload.name !== name) {
+      beside.push(payload)
+      return route.fulfill({ json: { players: [] } })
+    }
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
@@ -29,11 +35,14 @@ async function checkCard(wall, name, group, reply, exercise) {
   await page.route(endpoint, intercept)
   try {
     if (group === 'movies') await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
+    // The middle of the speaker card is its launch. Its words open the sheet.
+    else if (group === 'music') await id('music-glance').locator('.words').tap()
     else await id('group-' + group).tap()
     const bodies = () => calls.map(call => call.payload.body)
     await exercise(bodies)
     await back(wall)
     assert.deepEqual(bodies()[0], read, name + ' starts with a read')
+    assert.deepEqual(beside, beside.map(() => ({ name: 'music', body: read })), 'no other card acts')
     assert.deepEqual(calls, bodies().map(body => ({ method: 'POST', epoch, payload: { name, body } })))
   } catch (error) {
     console.error('Home card check failed:', name, calls.map(call => call.payload.body.op).slice(-12))
@@ -389,10 +398,11 @@ async function volumeFill(scope, percent) {
   assert.ok(Math.abs(width - track * percent / 100) < 0.5, `volume fill ${width}px should be ${percent}% of ${track}px`)
 }
 
-async function musicLauncher({ id, page }) {
+async function musicLauncher({ id, page }, scope, name) {
   const start = page.url()
+  const launch = scope.getByTestId('music-launch')
   const frame = page.locator('iframe[title="Music Assistant"]')
-  await id('music-launch').waitFor()
+  await launch.waitFor()
   assert.equal(await page.locator('iframe').count(), 0, 'reading music must leave the app closed')
   const intercepted = []
   await page.route(musicRoot, route => {
@@ -400,25 +410,99 @@ async function musicLauncher({ id, page }) {
     intercepted.push([request.method(), request.resourceType(), request.headers().referer])
     return route.fulfill({ contentType: 'text/html', body: '<p>Mock music library</p>' })
   }, { times: 1 })
-  await id('music-launch').tap()
+  await launch.tap()
   await page.frameLocator('iframe[title="Music Assistant"]').getByText('Mock music library').waitFor()
   assert.deepEqual(intercepted, [['GET', 'document', undefined]])
-  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-same-origin')
-  assert.equal(await id('volume-slider').count(), 0)
+  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-same-origin allow-forms')
+  const layer = await page.locator('.assistant').boundingBox()
+  assert.deepEqual([layer.x, layer.y, layer.width, layer.height], [0, 0, 1920, 1080], 'Music Assistant has the whole display')
+  assert.equal(await scope.isVisible(), false, 'nothing behind it can be seen or focused')
+  // The advice about signing in stays out of the way until someone asks for it.
+  assert.equal(await id('music-why').count(), 0)
+  await id('music-help').tap()
+  await id('music-why').getByText('Music Assistant name and password').waitFor()
   const back = id('music-return')
+  assert.equal((await back.innerText()).trim(), name)
   assert.ok((await back.boundingBox()).height >= 48, 'return remains a large touch target')
   const app = page.frame({ url: musicRoot })
   assert.ok(app && app.parentFrame() === page.mainFrame())
   await Promise.all([page.waitForEvent('framedetached', detached => detached === app), back.tap()])
   await frame.waitFor({ state: 'detached' })
-  await id('music-launch').waitFor()
+  await launch.waitFor()
   assert.equal(page.url(), start, 'the kiosk stays on the panel')
   assert.equal(page.frames().length, 1)
 }
 
+// Every control on the front card, with a speaker that answers when the test lets it.
+async function speaker(wall) {
+  const { id, page, observed } = wall
+  const card = id('group-music')
+  const model = observed.current().model
+  const home = Object.keys(model).find(key => model[key].group === 'music')
+  const player = {
+    home, id: 'item_' + 'a'.repeat(24), revision: '1'.repeat(32), label: 'Kitchen', state: 'playing',
+    title: 'Paper Sails', artist: 'Test Artist', percent: 40, muted: false, actions: ['previous', 'pause', 'next', 'volume', 'mute'],
+  }
+  const change = patch => Object.assign(player, patch, { revision: String(Number(player.revision[0]) + 1).repeat(32) })
+  const writes = []
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    assert.equal(name, 'music')
+    if (body.op === 'read') return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
+    writes.push(body)
+    await route.fulfill({ json: { sent: true } })
+  }
+  await page.route(endpoint, intercept)
+  try {
+    // Opening and closing the sheet makes the covered card read again.
+    await id('music-glance').locator('.words').tap()
+    await id('detail').waitFor()
+    await back(wall)
+    const slider = card.getByTestId('volume-slider')
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="40"]').waitFor()
+    for (const key of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'music-launch', 'volume-slider']) {
+      const box = await card.getByTestId(key).boundingBox()
+      assert.ok(box.width >= 48 && box.height >= 48, key + ' is a full touch target')
+    }
+    await volumeFill(slider, 40)
+    // The level asked for shows at once, marked, and becomes plain only when the speaker reports it.
+    await slider.focus()
+    await page.keyboard.press('End')
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="true"]').waitFor()
+    await card.getByText('Setting volume…').waitFor()
+    await volumeFill(slider, 100)
+    change({ percent: 100 })
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="false"]').waitFor()
+    await card.getByTestId('music-mute').tap()
+    await card.getByText('Muting…').waitFor()
+    change({ muted: true, actions: ['previous', 'pause', 'next', 'volume', 'unmute'] })
+    await card.locator('[data-testid="music-mute"][data-operation="unmute"][aria-busy="false"]').waitFor()
+    await card.getByTestId('music-next').tap()
+    change({ title: 'Silver Clouds' })
+    await card.locator('[data-testid="music-next"][aria-busy="false"]').waitFor()
+    // A speaker that never reports the change is not claimed to have made it.
+    await card.getByTestId('music-toggle').tap()
+    await card.getByText('Pausing…').waitFor()
+    await card.getByText('No confirmation').waitFor({ timeout: 9000 })
+    assert.equal(await card.getByTestId('music-toggle').getAttribute('data-operation'), 'pause')
+    assert.deepEqual(writes.map(({ op, percent }) => [op, percent]), [['volume', 100], ['mute', undefined], ['next', undefined], ['pause', undefined]])
+    assert.equal(await id('detail').count(), 0, 'no key opens the sheet')
+    await musicLauncher(wall, card, 'Back to Home')
+    assert.equal(await id('detail').count(), 0, 'Music Assistant returns to where it was opened')
+    // Nothing playing is when it is needed most.
+    change({ state: 'idle', title: null, artist: null, actions: ['play', 'volume', 'unmute'] })
+    await id('music-glance').locator('.words').tap()
+    await id('detail').waitFor()
+    await back(wall)
+    await card.locator('[data-testid="music-previous"]:disabled').waitFor()
+    assert.ok(await card.getByTestId('music-launch').isEnabled())
+  } finally {
+    await page.unroute(endpoint, intercept)
+  }
+}
+
 async function music(wall) {
   const { id, page } = wall
-  await volumeFill(id('music-volume'), 25)
   const model = wall.observed.current().model
   const home = Object.keys(model).find(key => model[key].group === 'music')
   const first = {
@@ -438,7 +522,8 @@ async function music(wall) {
     return { launcher: musicRoot, players: [first, updated ? { ...other, revision: '3'.repeat(32), percent: 41 } : other] }
   }, async calls => {
     const writes = () => calls().filter(body => body.op !== 'read')
-    const slider = id('volume-slider')
+    const slider = id('detail').getByTestId('volume-slider')
+    await id('detail').locator('[data-testid="volume-slider"][aria-valuenow="1"]').waitFor()
     await volumeFill(slider, 1)
     await slider.focus()
     await page.keyboard.down('Home')
@@ -446,11 +531,10 @@ async function music(wall) {
     await page.keyboard.press('Escape')
     await page.keyboard.up('Home')
     await volumeFill(slider, 1)
-    await musicLauncher(wall)
+    await musicLauncher(wall, id('detail'), 'Back to Music')
     await volumeFill(slider, 1)
     assert.deepEqual(writes(), [], 'preview, launch and return must stay local')
-    await id('music-choose').tap()
-    await button(id('detail'), other.label).tap()
+    await id('music-player').filter({ hasText: other.label }).tap()
     await id('media-off').tap()
     await button(id('detail'), 'Turn off Dining room?').waitFor()
     await id('music-cancel').tap()
@@ -461,8 +545,8 @@ async function music(wall) {
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [], 'choosing, cancelling and previewing must all stay local')
     await page.keyboard.up('ArrowRight')
-    await page.locator('[data-testid="volume-slider"][aria-busy="false"][aria-valuenow="41"]').waitFor()
-    assert.equal(await id('volume-preview').innerText(), '', 'a refreshed reading does not attribute a change to our command')
+    await id('detail').locator('[data-testid="volume-slider"][aria-busy="false"][aria-valuenow="41"]').waitFor()
+    assert.equal(await id('music-note').innerText(), '', 'a refreshed reading does not attribute a change to our command')
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [{ op: 'volume', player: other.id, revision: other.revision, percent: 41 }])
     assert.deepEqual(calls().at(-1), read)
@@ -477,6 +561,7 @@ async function homeCards(wall, spectator, send) {
   await notices(wall)
   await movies(wall)
   await calendar(wall)
+  await speaker(wall)
   await music(wall)
 }
 

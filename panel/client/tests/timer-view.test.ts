@@ -416,7 +416,7 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /const face = \$derived\(timers\?\.stand \|\| onlyCountdown \? 'countdown' : group\)/)
   assert.match(card, /face === 'countdown' \? 'Countdown'/)
   assert.match(card, /find\(\(slot\) => slot\.id === face\)\?\.label \?\? face/)
-  assert.match(card, /<span class="title grow ell">\{title\}<\/span>/)
+  assert.match(card, /<span class="title grow ell"[^>]*>\{old \?\? title\}<\/span>/)
   // A tap opens the detail of what it shows. Only Board also offers a hold for more information.
   assert.match(card, /if \(\$arrange\.on\) pickGroup\(group\)\n\s+else open\(event\.target, face\)\n/)
   assert.match(card, /function open\(target: unknown, group: string\): void \{\n[^\n]*\n\s+if \(group === .lunch. [^\n]+ return\n\s+if \(entries\.length > 0\) detail\.set\(\{ title: label, group \}\)\n\s+\}/)
