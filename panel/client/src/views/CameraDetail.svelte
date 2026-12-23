@@ -7,12 +7,12 @@
   import CameraVideo from './CameraVideo.svelte'
   import type { CameraPhase } from './camera-video.ts'
 
-  let { entries, epoch, demand, inline = false }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
+  let { entries, epoch, demand, inline }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
   const labels = $derived(cameraLabels(entries))
   let visible = $state.raw(!document.hidden)
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
-  let paused = $state(false)
+  let paused = $state.raw(false)
   // The garage sheet has no grid. Only its one marked Home key can play.
   const keys = $derived((!inline || (entries.length === 1 && entries[0].garageCamera && entries[0].key === demand))
     && !paused && visible ? demand : '')

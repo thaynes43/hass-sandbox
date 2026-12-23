@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from 'svelte'
   import {
     changed, cleanDraft, failure, newDraft, PROMPT_LIMIT, sliders, validDraft,
-    type Change, type Draft, type EditorChannel, type EditorRow, type Settings,
+    type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Photo from './Photo.svelte'
 
@@ -13,15 +13,15 @@
   } = $props()
 
   let model = $state.raw(untrack(() => initial))
-  let seconds = $state(untrack(() => initial.seconds))
-  let draft = $state<Draft>(newDraft())
-  let editing = $state(false)
-  let selected = $state<string>()
-  let confirming = $state(false)
-  let busy = $state(false)
-  let blocked = $state(false)
-  let notice = $state('')
-  let checks = $state(0)
+  let seconds = $state.raw(untrack(() => initial.seconds))
+  let draft = $state.raw<Draft>(newDraft())
+  let editing = $state.raw(false)
+  let selected = $state.raw<string>()
+  let confirming = $state.raw(false)
+  let busy = $state.raw(false)
+  let blocked = $state.raw(false)
+  let notice = $state.raw('')
+  let checks = $state.raw(0)
   let mounted = true
   onDestroy(() => { mounted = false })
 
@@ -30,6 +30,9 @@
   const disabled = $derived(busy || blocked || !!current?.generating)
   const saveable = $derived(validDraft(draft) && (!current || changed(current, draft)))
   const canGenerate = $derived(!!draft.prompt.trim() && validDraft(draft))
+
+  const change = (part: Partial<Draft>) => { draft = { ...draft, ...part } }
+  const restyle = (part: Partial<CountdownStyle>) => change({ style: { ...draft.style, ...part } })
 
   function edit(row?: EditorRow) {
     if (row?.promptTooLong) return
@@ -194,10 +197,10 @@
   {:else}
     <div class="fields scroll">
       <div class="card stack">
-        <label>Title<input type="text" maxlength="80" autocomplete="off" bind:value={draft.title} disabled={disabled} /></label>
-        <label>Subtitle<input type="text" maxlength="120" autocomplete="off" bind:value={draft.subtitle} disabled={disabled} /></label>
-        <label>Date and time · New York<input type="datetime-local" step="60" bind:value={draft.target} disabled={disabled} /></label>
-        <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={draft.prompt} disabled={disabled}></textarea></label>
+        <label>Title<input type="text" maxlength="80" autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={disabled} /></label>
+        <label>Subtitle<input type="text" maxlength="120" autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={disabled} /></label>
+        <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={disabled} /></label>
+        <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={disabled}></textarea></label>
         <div class="row">
           <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}
             onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt }) : save(true)}>
@@ -229,12 +232,12 @@
         <div class="controls">
           {#each sliders as [key, title, min, max, unit] (key)}
             <label>{title} · {draft.style[key]}{unit}
-              <input type="range" {min} {max} bind:value={draft.style[key]} disabled={disabled} />
+              <input type="range" {min} {max} bind:value={() => draft.style[key], value => restyle({ [key]: value })} disabled={disabled} />
             </label>
           {/each}
-          <label>Countdown color<input type="color" bind:value={draft.style.color} disabled={disabled} /></label>
+          <label>Countdown color<input type="color" bind:value={() => draft.style.color, color => restyle({ color })} disabled={disabled} /></label>
           <button type="button" class="chip" aria-pressed={draft.style.shadow} disabled={disabled}
-            onclick={() => draft.style.shadow = !draft.style.shadow}>Shadow {draft.style.shadow ? 'on' : 'off'}</button>
+            onclick={() => restyle({ shadow: !draft.style.shadow })}>Shadow {draft.style.shadow ? 'on' : 'off'}</button>
         </div>
       </div>
     </div>

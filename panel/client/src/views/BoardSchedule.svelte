@@ -11,7 +11,7 @@
   // The one automation whose settings are open, as it was when they were opened. A change made
   // elsewhere since then is refused by the gateway and reported here.
   let opened = $state.raw<BoardAuto | undefined>()
-  let draft = $state<Record<string, Setting>>({})
+  let draft = $state.raw<Record<string, Setting>>({})
   const changes = $derived(opened ? settingsChanges(opened, draft) : {})
   // Turning it on or off gives it a new rev. Only other settings make the open ones out of date.
   const current = $derived(read.autos.find(row => row.auto === opened?.auto))
@@ -21,10 +21,12 @@
 
   function open(auto: BoardAuto | undefined) {
     opened = auto
-    draft = auto ? Object.fromEntries(Object.entries(auto.settings).map(([key, value]) => [key, Array.isArray(value) ? [...value] : value])) : {}
+    draft = auto ? { ...auto.settings } : {}
   }
+  // Each change replaces the draft and the list in it, so the opened settings stay as they were.
+  const change = (key: string, value: Setting) => { draft = { ...draft, [key]: value } }
   async function save(auto: BoardAuto) {
-    const set = $state.snapshot(changes) as Record<string, Setting>
+    const set = changes
     if (await run('Saving…', { op: 'settings', auto: auto.auto, rev: auto.rev, set }, isSet(auto.auto, set), auto.name + ' settings saved.')) open(undefined)
   }
   const toggle = (auto: BoardAuto) => void run(auto.on ? 'Turning off…' : 'Turning on…', { op: 'toggle', auto: auto.auto, rev: auto.rev, on: !auto.on },
@@ -53,17 +55,17 @@
                 <p>{label}</p>
                 {#each value as time, at (at)}
                   <span class="time">
-                    <input type="time" value={time} aria-label="Time {at + 1}" onchange={event => value[at] = event.currentTarget.value} />
-                    <button type="button" class="chip" aria-label="Remove time {at + 1}" disabled={value.length < 2} onclick={() => value.splice(at, 1)}>×</button>
+                    <input type="time" value={time} aria-label="Time {at + 1}" onchange={event => change(key, value.with(at, event.currentTarget.value))} />
+                    <button type="button" class="chip" aria-label="Remove time {at + 1}" disabled={value.length < 2} onclick={() => change(key, value.toSpliced(at, 1))}>×</button>
                   </span>
                 {/each}
-                <button type="button" class="chip" disabled={value.length > 11} onclick={() => value.push('')}>Add a time</button>
+                <button type="button" class="chip" disabled={value.length > 11} onclick={() => change(key, [...value, ''])}>Add a time</button>
               </div>
             {:else if typeof value === 'boolean'}
-              <button type="button" class="chip all" role="switch" aria-checked={value} onclick={() => draft[key] = !value}>{label}: {value ? 'Yes' : 'No'}</button>
+              <button type="button" class="chip all" role="switch" aria-checked={value} onclick={() => change(key, !value)}>{label}: {value ? 'Yes' : 'No'}</button>
             {:else if value !== undefined}
               <label>{label}
-                <span><input type="number" inputmode="numeric" {min} {max} step="1" value={value} oninput={event => draft[key] = event.currentTarget.valueAsNumber} /> {unit}</span>
+                <span><input type="number" inputmode="numeric" {min} {max} step="1" value={value} oninput={event => change(key, event.currentTarget.valueAsNumber)} /> {unit}</span>
               </label>
             {/if}
           {/each}

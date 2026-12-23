@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
@@ -31,6 +32,17 @@ test('only replacement state can use the smaller Svelte setter', () => {
   assert.equal(usesDeepState(component('$state(null)')), true)
   assert.equal(usesDeepState(component('$state({ label: "Initial" })')), true)
   assert.equal(usesDeepState("import { set } from 'svelte/internal/client'; export { set };"), true)
+})
+
+// One such component anywhere puts Svelte's proxy, bindable property and snapshot code in the Home
+// chunk, about 1.3 kB gzip. Use $state.raw with a replacement value, a callback in place of
+// $bindable, and no default for an optional property.
+test('no component needs deep state, so Home carries no proxy code', () => {
+  const root = join(import.meta.dirname, '..', 'src')
+  const components = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.svelte'))
+  assert.ok(components.length > 50)
+  assert.deepEqual(components.filter(file =>
+    usesDeepState(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code)), [])
 })
 
 test('scoped styles match the compiled component and cannot collide across lazy views', () => {

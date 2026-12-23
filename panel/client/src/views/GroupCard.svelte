@@ -117,7 +117,7 @@
   // Measure full, naturally wrapped rows, including after a font change or a swap.
   // Keeping the overflow rows in layout means they can return when the card grows.
   let preview = $state.raw<globalThis.HTMLSpanElement>()
-  let visible = $state(0)
+  let visible = $state.raw(0)
   const rowCount = $derived(agenda?.rows.length)
   $effect(() => {
     const box = preview

@@ -37,7 +37,7 @@
   // when the live view or clock does. A tap, a swipe or an arrow key chooses which
   // countdown is featured on this display, and nothing is sent.
   const { entries, now }: Props = $props()
-  let managing = $state(false)
+  let managing = $state.raw(false)
   let pins: Pins = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
   let touch: globalThis.PointerEvent | null = null
@@ -84,7 +84,7 @@
 <svelte:window {onkeydown} />
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
-  <CountdownSettings available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} bind:managing />
+  <CountdownSettings available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} {managing} manage={open => managing = open} />
 {/if}
 {#if !managing}
 <div class="page scroll" data-testid="countdown-detail" bind:this={root}>

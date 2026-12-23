@@ -16,7 +16,7 @@
   let page = $state.raw(0)
   let list = $state.raw<BoardPage | undefined>()
   let problem = $state.raw('')
-  let name = $state('')
+  let name = $state.raw('')
   let rating = $state.raw(0)
   let turn = 0
 
