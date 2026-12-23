@@ -149,7 +149,9 @@ async def main() -> None:
             key = f"qa_cam_{index}"
             # Exercise the exact garage projection with synthetic upstream bytes.
             entity = "camera.garage_g5_dome_medium_resolution_channel" if index == 9 else f"camera.browser_fixture_{index}"
-            home.append({"entity": entity, "id": key, "label": f"Camera {index}", "group": "cameras", "attributes": []})
+            # The wall shows the first one by its short name only.
+            label = f"Camera {index}" + (" G5 Dome Medium resolution channel" if index == 1 else "")
+            home.append({"entity": entity, "id": key, "label": label, "group": "cameras", "attributes": []})
             records[entity] = {"s": "idle", "a": {"entity_picture": "/local/NeverShowCamera.png"}}
             buffer = io.BytesIO()
             Image.new("RGB", (64 + index, 48), color=(20 * index, 100, 150)).save(buffer, format="PNG")
