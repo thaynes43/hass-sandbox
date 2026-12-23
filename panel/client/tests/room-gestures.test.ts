@@ -11,7 +11,7 @@ import type { SessionState } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
-import { BOUNCE_MS, HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
+import { BOUNCE_MS, HOLD_MS, levelAt, levelSlide, notSent, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
 // Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
@@ -70,9 +70,10 @@ function sliding(id: string, setup = room()) {
   const now = setup.update()
   const shown: (number | null)[] = []
   const sent: number[] = []
-  const slide = levelSlide(percent => shown.push(percent), percent => sent.push(percent))
+  const lost: string[] = []
+  const slide = levelSlide((percent, why) => { shown.push(percent); if (why) lost.push(why) }, percent => sent.push(percent))
   slide.down(at(300), now.get(id), now.controls, BOX)
-  return { ...setup, slide, shown, sent, now }
+  return { ...setup, slide, shown, sent, lost, now }
 }
 
 test('a slide previews under the finger and sends one level on release', () => {
@@ -233,22 +234,84 @@ test('an absent grant, a pending change or a lost link never starts a slide', ()
   }
 })
 
-test('a new reading, grant, epoch or surface during a slide sends nothing', () => {
-  const changed = { ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), attributes: { brightness: 200 } } }
-  for (const [name, act] of [
-    ['reading', s => s.update(changed)], ['grant', s => s.update(MODEL, {}, [LAMP + '.set'])],
-    ['epoch', s => s.update(MODEL, { epoch: 8 })], ['surface', s => { s.clear() }],
-  ] as [string, (s: ReturnType<typeof sliding>) => ReturnType<ReturnType<typeof room>['update']> | void][]) {
-    // The captured handle refuses even when the preview check has not run yet.
-    for (const checked of [false, true]) {
-      const setup = sliding(LAMP)
-      setup.slide.move(at(400))
-      const next = act(setup)
-      if (checked && next) setup.slide.check(next.get(LAMP), next.controls)
-      setup.slide.up(at(400))
-      assert.deepEqual(setup.calls, [], name)
+const lamp = (patch: Model): Model => ({ ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), ...patch } })
+
+test('new readings do not touch a slide, and its release sends the chosen level once', () => {
+  for (const [name, readings] of [
+    ['fading', [100, 60, 20].map(brightness => [lamp({ attributes: { brightness } }), {}])],
+    ['turned off', [[lamp({ state: 'off', attributes: {} }), {}]]],
+    ['a new snapshot', [[MODEL, { epoch: 8 }]]],
+  ] as [string, [Model, Partial<SessionState>][]][]) {
+    const setup = sliding(LAMP)
+    setup.slide.move(at(400))
+    for (const [model, patch] of readings) {
+      const next = setup.update(model, patch)
+      setup.slide.check(next.get(LAMP), next.controls)
     }
+    assert.deepEqual(setup.shown, [75], name)
+    assert.ok(setup.slide.up(at(400)), name)
+    assert.deepEqual(setup.calls, [[LAMP + '.level', { percent: 75 }]], name)
+    assert.equal(setup.slide.up(at(400)), false)
+    assert.deepEqual(setup.shown, [75, 75, null], name)
+    assert.deepEqual(setup.lost, [], name)
   }
+})
+
+test('the release is judged by the reading of that moment', () => {
+  // Back to where the slide began. The lamp has gone elsewhere, so that is a change.
+  const back = sliding(LAMP)
+  back.slide.move(at(400))
+  const dimmed = back.update(lamp({ attributes: { brightness: 26 } }))
+  back.slide.check(dimmed.get(LAMP), dimmed.controls)
+  back.slide.up(at(300))
+  assert.deepEqual(back.calls, [[LAMP + '.level', { percent: 50 }]])
+  // Off under the finger, and let go at zero: the power grant must not turn it on again.
+  const off = sliding(LAMP)
+  off.slide.move(at(400))
+  const dark = off.update(lamp({ state: 'off', attributes: {} }))
+  off.slide.check(dark.get(LAMP), dark.controls)
+  assert.equal(off.slide.up(at(100)), false)
+  assert.deepEqual(off.calls, [])
+})
+
+test('only a device that can no longer be set, or a cut-off slide, sends nothing, and it says why', () => {
+  for (const [words, act] of [
+    ['Not sent · Unavailable', s => s.update(lamp({ state: 'unavailable', attributes: {} }))],
+    ['Not sent · Unavailable', s => s.update(MODEL, {}, [LAMP + '.set'])], // on, but its level is no longer granted
+    ['Not sent · Not allowed here', s => s.update(MODEL, {}, [FAN + '.level'])],
+    ['Not sent · Connection lost', s => s.update(MODEL, { stale: true })],
+    ['Not sent · Connection lost', s => s.update(MODEL, { controlsEnabled: false })],
+  ] as [string, (s: ReturnType<typeof sliding>) => ReturnType<ReturnType<typeof room>['update']>][]) {
+    const setup = sliding(LAMP)
+    setup.slide.move(at(400))
+    const next = act(setup)
+    setup.slide.check(next.get(LAMP), next.controls)
+    assert.deepEqual(setup.lost, ['blocked'], words)
+    assert.equal(notSent('blocked', next.get(LAMP), next.controls), words)
+    // It comes back before the finger lifts. That slide is over.
+    const again = setup.update()
+    setup.slide.check(again.get(LAMP), again.controls)
+    setup.slide.up(at(400))
+    assert.deepEqual(setup.calls, [], words)
+  }
+  const cut = sliding(LAMP)
+  cut.slide.move(at(400))
+  cut.slide.cancel('broken')
+  assert.deepEqual(cut.lost, ['broken'])
+  assert.equal(notSent('broken', cut.now.get(LAMP), cut.now.controls), 'Not sent · Try again')
+  // A finger that leaves the tile, and a tap that never became a slide, are nobody's loss.
+  const away = sliding(LAMP)
+  away.slide.move(at(400))
+  away.slide.move(at(400, 400))
+  const tap = sliding(LAMP)
+  tap.slide.cancel('broken')
+  assert.deepEqual([...away.lost, ...tap.lost], [])
+  // The room has gone, and with it every handle.
+  const left = sliding(LAMP)
+  left.slide.move(at(400))
+  left.clear()
+  left.slide.up(at(400))
+  assert.deepEqual(left.calls, [])
   const steady = sliding(LAMP)
   steady.slide.move(at(400))
   const fan = { ...MODEL, [FAN]: { ...(MODEL[FAN] as Model), state: 'off' } }

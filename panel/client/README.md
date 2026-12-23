@@ -331,7 +331,11 @@ whole room shows at once. A room that cannot fit scrolls by whole rows and says
 fill. As on the original dashboard, tap a light, fan or switch by its name to
 switch it, and tap its icon to open details. The original wires one tile the
 other way round, and the gateway marks it with `iconSwitch`. Slide across a
-dimmable light or fan and release to set the level. Hold for details. The tile
+dimmable light or fan and release to set the level. New readings leave a slide
+alone, on a tile and in the details: a shade moves and a light fades under the
+finger, and the release still sends the chosen value once. If the link, the
+grant or the device goes meanwhile, nothing is sent and the tile or sheet says
+"Not sent" and why, for 5 s. Hold for details. The tile
 shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
@@ -395,7 +399,7 @@ shows the pane and none of the earlier readings.
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
-| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. A shade on its way takes any position, also the one it is passing. Tilt is grey with "Close the shade to tilt" unless the shade reports position 0, or a tilt above 0 while it stands still. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
