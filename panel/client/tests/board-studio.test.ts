@@ -25,7 +25,7 @@ before(async () => {
     }
     return code
   } }
-  vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  vite = await createServer({ appType: 'custom', cacheDir: 'node_modules/.vite/board-studio', logLevel: 'error', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   // The page and the renderer must share one copy of Svelte.
   render = (await vite.ssrLoadModule('svelte/server')).render
   Studio = (await vite.ssrLoadModule('/src/views/BoardStudio.svelte')).default

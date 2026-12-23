@@ -21,9 +21,10 @@ from panel_gateway.connected import BOARD_PUBLISHER, ConnectedFeature
 from panel_gateway.policy import Policy
 
 SHOWN = "sensor.vestaboard_message"
-# A full flap in the board's own colour is drawn white. The heart takes the degree sign's place on a Note.
+# The squares red, orange, yellow, green, blue, violet, white and black, and a full flap, which is drawn white on the
+# board's own colour. The heart takes the degree sign's place on a Note. They are read here and never drawn as text.
 _CELLS = str.maketrans({
-    **dict(zip("🟥🟧🟨🟩🟦🟪⬜⬛■", "abcdefghg", strict=True)), "❤": "°", "\ufe0f": None,
+    **dict(zip("\U0001f7e5\U0001f7e7\U0001f7e8\U0001f7e9\U0001f7e6\U0001f7ea\u2b1c\u2b1b\u25a0", "abcdefghg", strict=True)), "\u2764": "°", "\ufe0f": None,
     **{letter: "\0" for letter in "abcdefgh"},  # no lower case on the flaps, so none may pass for a colour
 })
 # The alphabet of ``board_frame`` and the degree sign, which has a flap but no key on the card.

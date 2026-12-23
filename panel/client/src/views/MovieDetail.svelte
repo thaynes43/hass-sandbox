@@ -366,7 +366,7 @@
   .body, .films {
     overflow: auto;
     scrollbar-width: thin;
-    scrollbar-color: #fff3 transparent;
+    scrollbar-color: var(--line) transparent;
   }
   .body { flex: 1; padding: 4px; }
   button, h2, .actions, .ratings, .about, .quick { display: flex; align-items: center; gap: 6px; }
