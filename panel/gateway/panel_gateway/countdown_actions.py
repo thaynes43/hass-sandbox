@@ -12,13 +12,13 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from html import unescape
 from typing import Any, Protocol
 
 from panel_gateway.art_reference import art_revision, countdown_art
+from panel_gateway.countdown_rows import published_target
 from panel_gateway.countdown_style import SLIDERS, countdown_style, integer
 from panel_gateway.photo_reference import REVISION, photo_revision
-from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _UNSAFE_TEXT
+from panel_gateway.summaries import family_text
 
 _SENSOR = "sensor.countdown_status"
 _RELAY = ("script", "countdown_relay")
@@ -29,13 +29,11 @@ SERVICES: frozenset[tuple[str, str]] = frozenset({_RELAY})
 TARGETS: frozenset[str] = frozenset()
 
 _MAX_ROWS = 100
-_PROMPT_LIMIT = 4096  # UTF-16 units, matching the editor textarea.
+# UTF-16 units, matching the editor's fields. The wall's own editor has no limit, so these only bound a request.
+_LINE_LIMIT = 255
+_PROMPT_LIMIT = 16_384
 _ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 _MINUTE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
-_SENSITIVE = re.compile(
-    r"\b(?:bearer\s+|(?:token|password|api[_ -]?key|secret)\s*[:=]|[a-z0-9_-]{40,})",
-    re.IGNORECASE | re.ASCII,
-)
 _WRITE_KEYS = {
     "add": {"draft", "generate"},
     "edit": {"key", "draft"},
@@ -62,27 +60,16 @@ class CardContext(Protocol):
 
 
 def _too_long(value: str, limit: int) -> bool:
-    return len(value) > limit or len(value.encode("utf-16-le")) > 2 * limit
+    return len(value) > limit or len(value.encode("utf-16-le", "surrogatepass")) > 2 * limit
 
 
-def _text(value: object, limit: int, *, required: bool = False, multiline: bool = False) -> str:
-    if not isinstance(value, str) or len(value) > limit:
+def _text(value: object, limit: int, *, required: bool = False, lines: bool = False) -> str:
+    if not isinstance(value, str) or _too_long(value, limit) or (required and not value.strip()):
         raise ValueError("rejected")
-    # Use Home's plain-text checks without its shorter summary line limit.
-    # Scan whole lines so links or encoded markup cannot straddle a chunk.
-    plain = value.replace("\n", " ") if multiline else value
-    if (
-        (required and not value.strip())
-        or not plain.isprintable()
-        or _too_long(value, limit)
-        or _UNSAFE_TEXT.search(plain)
-        or unescape(plain) != plain
-        or _INTERNAL_NAME.search(value)
-        or _NOTICE_ID.search(value)
-        or _SENSITIVE.search(value)
-    ):
-        raise ValueError("rejected")
-    return value if multiline else value.strip()
+    try:
+        return family_text(value, lines=lines)
+    except ValueError:
+        raise ValueError("rejected") from None
 
 
 def _minute(value: object) -> str:
@@ -95,21 +82,46 @@ def _minute(value: object) -> str:
     return value
 
 
-def _draft(value: object, *, published: bool) -> dict[str, Any]:
-    if not isinstance(value, Mapping) or "title" not in value:
+def _draft(value: object) -> dict[str, Any]:
+    if not isinstance(value, Mapping) or value.keys() != {"title", "subtitle", "target", "prompt", "style"}:
         raise ValueError("rejected")
-    if not published and value.keys() != {"title", "subtitle", "target", "prompt", "style"}:
-        raise ValueError("rejected")
-    target = value.get("target_datetime" if published else "target")
-    if published and isinstance(target, str) and target.endswith(":00") and len(target) == 19:
-        target = target[:16]
     return {
-        "title": _text(value.get("title"), 80, required=True),
-        "subtitle": _text(value.get("subtitle", ""), 120),
-        "target": _minute(target),
-        "prompt": _text(value.get("image_prompt" if published else "prompt"), _PROMPT_LIMIT, multiline=True),
-        "style": countdown_style(value.get("text_style" if published else "style"), published=published),
+        "title": _text(value["title"], _LINE_LIMIT, required=True),
+        "subtitle": _text(value["subtitle"], _LINE_LIMIT),
+        "target": _minute(value["target"]),
+        "prompt": _text(value["prompt"], _PROMPT_LIMIT, lines=True),
+        "style": countdown_style(value["style"], published=False),
     }
+
+
+def _saved(item: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    """One saved row for the editor, and why it cannot be changed here, or "".
+
+    A row that no editor here would have saved never costs the others theirs. Without a usable date
+    or style it starts empty or as a new one does, and saving repairs it. Text that is withheld
+    or too long cannot be sent back whole, so its row can only be looked at.
+    """
+    draft: dict[str, Any] = {}
+    locked = ""
+    for name, field, limit in (
+        ("title", "title", _LINE_LIMIT), ("subtitle", "subtitle", _LINE_LIMIT), ("prompt", "image_prompt", _PROMPT_LIMIT),
+    ):
+        value = item.get(field)
+        try:
+            draft[name] = _text("" if value is None else value, limit, lines=name == "prompt")
+        except ValueError:
+            draft[name] = ""
+            long = isinstance(value, str) and _too_long(value, limit)
+            locked = "Too long to edit here" if long else "Cannot be shown here"
+    try:
+        draft["target"] = published_target(item.get("target_datetime"))
+    except ValueError:
+        draft["target"] = ""
+    try:
+        draft["style"] = countdown_style(item["text_style"], published=True)
+    except ValueError:
+        draft["style"] = countdown_style({}, published=True)
+    return draft, locked
 
 
 @dataclass
@@ -160,17 +172,14 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
         if not isinstance(text, str) or not re.fullmatch(r"(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?", text):
             raise ValueError("unavailable")
         remaining.append(text)
-        # The publisher does not cap its textarea. Keep an oversized row
-        # visible, but withhold its text and omit the key from all write targets.
-        prompt = item["image_prompt"]
-        oversized = isinstance(prompt, str) and _too_long(prompt, _PROMPT_LIMIT)
-        draft = _draft({**item, "image_prompt": ""} if oversized else item, published=True)
+        # A locked row stays visible, and its key is no target for any write.
+        draft, locked = _saved(item)
         art = art_revision(countdown_art(item)) if item.get("image_url") == f"/local/countdown/images/{uid}.png" else None
         key = photo_revision("countdown-row:" + uid)
-        if not oversized:
+        if not locked:
             ids[key] = uid
         rows.append({
-            **({"promptTooLong": True} if oversized else {}),
+            **({"locked": locked} if locked else {}),
             "key": key, "draft": draft, "generating": generating, "art": art,
             "expired": item.get("countdown_text") == "",
         })
@@ -212,10 +221,10 @@ def _command(snapshot: _Snapshot, body: dict[str, Any]) -> tuple[str, dict[str, 
                 raise ValueError("rejected")
             return "delete_countdown", payload
         if op == "generate":
-            payload["prompt"] = _text(body["prompt"], _PROMPT_LIMIT, required=True, multiline=True)
+            payload["prompt"] = _text(body["prompt"], _PROMPT_LIMIT, required=True, lines=True)
             return "generate_image", payload
 
-    draft = _draft(body["draft"], published=False)
+    draft = _draft(body["draft"])
     if op == "add":
         if not model["canAdd"] or type(body["generate"]) is not bool:
             raise ValueError("rejected")

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
+    changed, cleanDraft, failure, LINE_LIMIT, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Icon from '../shell/Icon.svelte'
@@ -40,7 +40,7 @@
   const restyle = (part: Partial<CountdownStyle>) => change({ style: { ...draft.style, ...part } })
 
   function edit(row?: EditorRow) {
-    if (row?.promptTooLong) return
+    if (row?.locked) return
     selected = row?.key
     draft = row ? cleanDraft(row.draft) : newDraft()
     editing = true
@@ -92,7 +92,7 @@
       if (current) {
         const row = next.rows.find(item => item.key === key)
         // Never silently rebase the user's retained draft onto someone else's edit.
-        if (!row || row.promptTooLong || changed(current, row.draft)) {
+        if (!row || row.locked || changed(current, row.draft)) {
           blocked = true
           notice = failure(new Error('conflict'))
           return
@@ -178,17 +178,17 @@
       </div>
       {#each model.rows as row (row.key)}
         <div class="card row item">
-          <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || row.promptTooLong} onclick={() => edit(row)}>
+          <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || !!row.locked} onclick={() => edit(row)}>
             <span class="thumb">{#if row.art && !row.expired}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
             <span class="grow">
-              <span class="title">{row.draft.title}</span>
+              <span class="title">{row.draft.title || 'Countdown'}</span>
               <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
             </span>
             <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
-            <span class="action">{row.promptTooLong ? 'Prompt too long to edit here' : 'Edit'}</span>
+            <span class="action">{row.locked ?? 'Edit'}</span>
           </button>
           <button type="button" class="chip" aria-label="Delete {row.draft.title}" data-testid="countdown-remove"
-            disabled={busy || blocked || row.promptTooLong || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
+            disabled={busy || blocked || row.locked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
         </div>
       {:else}
         <p class="card muted">No countdowns configured.</p>
@@ -207,8 +207,8 @@
   {:else}
     <div class="fields scroll">
       <div class="card stack">
-        <label>Title<input type="text" maxlength="80" autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={disabled} /></label>
-        <label>Subtitle<input type="text" maxlength="120" autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={disabled} /></label>
+        <label>Title<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.title, title => change({ title })} disabled={disabled} /></label>
+        <label>Subtitle<input type="text" maxlength={LINE_LIMIT} autocomplete="off" bind:value={() => draft.subtitle, subtitle => change({ subtitle })} disabled={disabled} /></label>
         <label>Date and time · New York<input type="datetime-local" step="60" bind:value={() => draft.target, target => change({ target })} disabled={disabled} /></label>
         <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={() => draft.prompt, prompt => change({ prompt })} disabled={disabled}></textarea></label>
         <div class="row">
@@ -224,7 +224,7 @@
           <p class="muted">Generation uses the saved title and position. Save to keep prompt changes.</p>
         {/if}
         {#if draft.title.trim() && draft.target && !validDraft(draft)}
-          <p class="muted">Check the date and use plain text without links.</p>
+          <p class="muted">Check the date and the length of the text.</p>
         {/if}
       </div>
       <div class="card stack">
