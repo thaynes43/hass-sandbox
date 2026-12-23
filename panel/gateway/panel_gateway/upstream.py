@@ -11,6 +11,7 @@ import random
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from panel_gateway.board_frame import board_frame
@@ -386,6 +387,23 @@ class Upstream:
         }, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
+
+    async def five_minute_means(self, entity_id: str, start: int, generation: int) -> object:
+        """HA's own means of one subscribed sensor since ``start`` (epoch seconds). Reads only."""
+        conn = self._conn
+        if (
+            conn is None or generation != self.generation or not entity_id.startswith("sensor.")
+            or not self.scope_ready(frozenset({entity_id}))
+        ):
+            raise UpstreamError("unavailable")
+        reply = await self._request(conn, {
+            "type": "recorder/statistics_during_period", "statistic_ids": [entity_id], "period": "5minute", "types": ["mean"],
+            "start_time": datetime.fromtimestamp(start, UTC).isoformat(),
+        }, self._limits.service_timeout)
+        found = reply.get("result")
+        if reply.get("type") != "result" or reply.get("success") is not True or not isinstance(found, dict):
+            raise UpstreamError("history_failed")
+        return found.get(entity_id, [])
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.

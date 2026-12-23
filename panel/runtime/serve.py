@@ -556,6 +556,10 @@ def create_app() -> FastAPI:
         from panel_gateway.photo_http import mount_photo_settings
 
         mount_photo_settings(app, gateway)
+    if config.lan_displays:
+        from panel_gateway.room_history import mount_room_history
+
+        mount_room_history(app, gateway)
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:
