@@ -3,10 +3,12 @@
   import Icon from '../shell/Icon.svelte'
   import { detail, now } from '../shell/runtime.ts'
   import DeviceTile from './DeviceTile.svelte'
+  import GraphTile from './GraphTile.svelte'
   import { tileHold } from './room-gestures.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
 
   import type { RoomSection } from '../core/room-order.ts'
+  import { graphed } from '../core/room-history.ts'
   import type { Bank } from '../core/room-plan.ts'
   import type { Preset } from '../core/room-sections.ts'
 
@@ -30,7 +32,11 @@
       </button>
     {/if}
     {#each entries as entry, index (entry.key)}
-      <DeviceTile {entry} {controls} iconSwitch={entry.raw?.iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
+      {#if graphed(entry)}
+        <div class="power-graph" style:grid-row="span {plan.spans[index]}"><GraphTile {entry} /></div>
+      {:else}
+        <DeviceTile {entry} {controls} iconSwitch={entry.raw?.iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
+      {/if}
     {/each}
   {:else}
     <button type="button" class="unit bankhead" data-testid="group-{group}-detail" onclick={open}>
@@ -78,6 +84,7 @@
     column-gap: 10px;
     min-width: 0;
   }
+  .power-graph { display: grid; min-width: 0; }
   .headed { grid-template-rows: var(--head); }
   /* A plain list has no planned rows: two of its 32px lines, and words that follow the screen. */
   .bank :global(.device-tile) { --snap-step: 64px; --name: clamp(15px, 1vw, 19px); --value: clamp(14px, .9vw, 17px); }

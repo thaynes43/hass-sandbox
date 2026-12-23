@@ -6,7 +6,7 @@
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
-  import { followed } from '../core/room-history.ts'
+  import { followed, graphed } from '../core/room-history.ts'
   import { planRoom, type Bank } from '../core/room-plan.ts'
   import { roomLayout, shadePresets } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
@@ -54,9 +54,9 @@
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
   let windowHeight = $state.raw(0)
-  // A grouped shade with buttons this display may press needs a second row for them.
+  // A graph needs two rows, and so does a grouped shade with buttons this display may press.
   const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
-    entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
+    entry => graphed(entry) || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }
