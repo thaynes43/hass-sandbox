@@ -139,7 +139,10 @@ test('on the way back Home the buttons are in their places before they take a pr
   const entries = [...running, ...waiting, ...rung]
   const held = await drawn(entries, { held: true })
   const ids = (html: string) => buttons(html).map(([id]) => id)
-  assert.deepEqual(ids(held), ids(await drawn(entries)))
+  // A timer that rang when the room opened may have been stopped since: it neither rings nor offers to stop.
+  assert.deepEqual(ids(held), ids(await drawn(entries)).filter((id) => id !== 'timer3-tile-stop'))
+  assert.match(words(held), /Was ringing/)
+  assert.doesNotMatch(held, /kt-ring|done<|Tap to stop/)
   for (const [button] of held.matchAll(/<button[^>]*-tile-[^>]*>/g)) assert.match(button, /\sdisabled/)
   assert.deepEqual(ids(await drawn(entries, { may: false, held: true })), ['timer-details'], 'a display that cannot act gets none')
 })

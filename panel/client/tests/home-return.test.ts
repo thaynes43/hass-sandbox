@@ -4,7 +4,7 @@ import { registerHooks } from 'node:module'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { cameraDemand } from '../src/core/camera-demand.ts'
 import { PanelSession } from '../src/core/commands.ts'
-import { GRACE_MS, type SessionState } from '../src/core/session.ts'
+import { GRACE_MS, HELD_MS, type SessionState } from '../src/core/session.ts'
 import { bannerText } from '../src/core/status.ts'
 import type { Writable } from '../src/core/store.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
@@ -73,6 +73,35 @@ test('a change of view says nothing for a second, and an answer that is late is 
   session.stop()
 })
 
+test('readings older than ten minutes are announced at once on the way back', () => {
+  const { net, session, answer, notice } = display()
+  let beats = 0
+  const stay = (ms: number) => {
+    for (let gone = 0; gone < ms; gone += 5000) {
+      net.last.push({ type: 'heartbeat', id: `h${++beats}`, available: true })
+      mock.timers.tick(5000)
+    }
+  }
+  session.setView(ROOM)
+  answer()
+  stay(HELD_MS)
+  session.setView('home')
+  assert.equal(notice(), null)
+  // Home did not answer, so another room in between does not make its readings any younger.
+  session.setView('rooms/shed')
+  answer()
+  stay(5000)
+  session.setView('home')
+  assert.match(notice() ?? '', /^Updating/)
+  answer()
+  assert.equal(notice(), null)
+  session.setView(ROOM)
+  answer()
+  session.setView('home')
+  assert.equal(notice(), null)
+  session.stop()
+})
+
 test('a view answered in time leaves no timer that could announce it later', () => {
   const { session, state, answer } = display()
   session.setView(ROOM)
@@ -122,6 +151,13 @@ test('a camera is never asked for under an epoch that is on its way out', () => 
   answer()
   assert.equal(cameraDemand(cameras, state(), epoch, true), '')
   session.stop()
+})
+
+test('a held health card keeps the ages it was left with', () => {
+  const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
+  assert.match(card, /healthTime = \$derived\.by\(\(\) => \{\s+if \(!\$homeHeld\) sent = \$now\s+return sent/)
+  assert.ok(card.includes('healthReadings(source, healthTime,') && card.includes('describe(beat, healthTime)'))
+  assert.ok(card.includes('<HealthGlance {entries} now={healthTime} />'))
 })
 
 test('Home and its controls are held through a room visit, and given up with the grant or the link', async () => {

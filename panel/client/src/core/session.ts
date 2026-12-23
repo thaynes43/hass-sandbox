@@ -52,10 +52,12 @@ export interface Timings {
 
 /**
  * How long a view asked for on a healthy link may take before the display says that it waits.
- * The gateway answers from memory within a frame or two. This is far past that, and far short
- * of a dropped link.
+ * The gateway asks Home Assistant for the view first, which takes a fraction of this when all is
+ * well. It is far short of a dropped link.
  */
 export const GRACE_MS = 1000
+/** Home comes back with the readings it was left with. Older than this they are announced at once, without that second. */
+export const HELD_MS = 600_000
 
 export const DEFAULT_TIMINGS: Timings = {
   backoffBaseMs: 250,
@@ -219,6 +221,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   #syncTimer: Timer = null
   /** Runs for GRACE_MS after a view was asked for, or until its answer. */
   #graceTimer: Timer = null
+  /** When Home was last left live. */
+  #homeAt = -Infinity
   #recoveryTimer: Timer = null
   #livenessTimer: Timer = null
 
@@ -256,11 +260,12 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
   /** Requests a view. Navigating to the view that is already current sends nothing. */
   setView(viewId: string): void {
     if (viewId === this.#requestedViewId) return
+    if (this.#viewId === 'home' && this.currentPhase() === 'live') this.#homeAt = this.#now()
     this.onAuthorityInvalidated?.()
     this.#requestedViewId = viewId
     if (!this.#open) return this.publish()
-    cancel(this.#graceTimer)
-    this.#graceTimer = setTimeout(() => {
+    this.#graceTimer = cancel(this.#graceTimer)
+    if (viewId !== 'home' || this.#now() - this.#homeAt <= HELD_MS) this.#graceTimer = setTimeout(() => {
       this.#graceTimer = null
       this.publish()
     }, GRACE_MS)
