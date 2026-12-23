@@ -1,0 +1,138 @@
+"""Only an admitted wall gets live alarm slot numbers in a room (OP1431)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any
+
+from httpx2 import ASGITransport, AsyncClient
+
+from panel_gateway import timer_actions
+from panel_gateway.card_http import PATH, mount_card_actions
+from panel_gateway.connected import kitchen_alarm_pairs, load_policy
+from panel_gateway.gateway import Gateway
+from panel_gateway.lan_controls import compile_lan_controls
+from panel_gateway.policy import LAST_CHANGED_MARKER
+from panel_gateway.server import create_app
+from tests.harness import ORIGIN, async_test, of_type
+from tests.test_lan_controls import FIRST, READER, SECOND, LanHarness, approval, identities
+from tests.test_room_device_policy import OTHER, ROOM, binding
+
+TIMERS = {n: f"timer.kitchen_timer_{n}" for n in (1, 2, 3)}
+RINGS = {n: f"input_boolean.kitchen_timer_{n}_ringing" for n in TIMERS}
+NAMES = {n: f"input_text.kitchen_timer_{n}_name" for n in TIMERS}
+SOURCES = set(TIMERS.values()) | set(RINGS.values())
+START = 1_890_000_000.375
+
+
+def timer_binding() -> dict[str, Any]:
+    data = binding()
+    for i, entity in enumerate([*TIMERS.values(), *RINGS.values(), *NAMES.values()]):
+        data["views"]["home"].append({
+            "id": f"clock_{i}", "entity": entity, "label": "Kitchen", "group": "timers", "attributes": [],
+        })
+    return data
+
+
+class Alarms(LanHarness):
+    def __init__(self, *, enabled: bool = True) -> None:
+        super().__init__(compile_lan_controls(timer_binding(), identities(), approval()))
+        self.config = replace(self.config, card_actions=enabled)
+        self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock)
+        self.app = create_app(self.gateway)
+        if enabled:
+            mount_card_actions(self.app, self.gateway, {"timer": timer_actions})
+        for n in TIMERS:
+            self.ha.states.update({TIMERS[n]: "idle", RINGS[n]: "on" if n == 2 else "off", NAMES[n]: "Private label"})
+        self.ha.last_changed[RINGS[2]] = START
+
+
+def test_pairs_require_both_marked_features_from_an_unambiguous_home_binding() -> None:
+    data = timer_binding()
+    home = data["views"]["home"]
+    home.remove(next(item for item in home if item["entity"] == NAMES[1]))
+    home.append(next(item for item in home if item["entity"] == RINGS[3]) | {"id": "duplicate"})
+    assert kitchen_alarm_pairs(load_policy(data)) == ((2, TIMERS[2], RINGS[2]),)
+    next(item for item in home if item["entity"] == TIMERS[2])["group"] = "health"
+    assert kitchen_alarm_pairs(load_policy(data)) == ()
+
+
+@async_test
+async def test_room_alarm_scope_and_projection_are_per_display_on_one_socket() -> None:
+    async with Alarms() as h:
+        room = h.config.policy.view_entities(ROOM)
+        viewer = await h.display(READER, ROOM)
+        basic = of_type(viewer.drain(), "snapshot")[-1]["model"]
+        assert "ringingSlots" not in basic
+        assert h.ha.active_scopes() == [sorted(room)]
+        wall = await h.display(FIRST, ROOM)
+        snap = of_type(wall.drain(), "snapshot")[-1]
+        assert snap["available"] and snap["model"] == basic | {"ringingSlots": [2]}
+        assert h.gateway.project(ROOM) == basic
+        assert h.ha.active_scopes() == [sorted(room | SOURCES)]
+        assert h.gateway.upstream.attributes[RINGS[2]][LAST_CHANGED_MARKER] == START
+        assert "Private label" not in str(snap) and "kitchen_timer_" not in str(snap)
+
+        h.ha.set_state(RINGS[1], "on")
+        await h.clock.advance(0)
+        (change,) = of_type(wall.drain(), "diff")
+        assert change["changes"] == {"ringingSlots": [1, 2]} and change["epoch"] == snap["epoch"]
+        assert not of_type(viewer.drain(), "diff")
+        h.ha.set_state(TIMERS[2], "active")
+        await h.clock.advance(0)
+        assert of_type(wall.drain(), "diff")[-1]["changes"] == {"ringingSlots": [1]}
+        h.ha.set_state(RINGS[1], "off")
+        await h.clock.advance(0)
+        (removed,) = of_type(wall.drain(), "diff")
+        assert removed["changes"] == {} and removed["removed"] == ["ringingSlots"]
+        for state in ("paused", "unknown", "unavailable"):
+            h.ha.set_state(TIMERS[2], state)
+            await h.clock.advance(0)
+            assert not of_type(wall.drain(), "diff")
+        assert not of_type(viewer.drain(), "diff")
+        await wall.disconnect()
+        await h.clock.advance(0)
+        assert h.ha.active_scopes() == [sorted(room)]
+        assert h.ha.connect_attempts == 1 and not h.ha.service_calls
+
+
+@async_test
+async def test_no_alarm_scope_without_card_actions_or_for_a_viewer_sharing_home_sources() -> None:
+    async with Alarms(enabled=False) as h:
+        wall = await h.display(FIRST, ROOM)
+        assert "ringingSlots" not in of_type(wall.drain(), "snapshot")[-1]["model"]
+        assert h.gateway.scope() == h.config.policy.view_entities(ROOM)
+    async with Alarms() as h:
+        home = await h.display(FIRST, "home")
+        assert "ringingSlots" not in of_type(home.drain(), "snapshot")[-1]["model"]
+        viewer = await h.display(READER, OTHER)
+        assert "ringingSlots" not in of_type(viewer.drain(), "snapshot")[-1]["model"]
+        h.ha.set_state(RINGS[3], "on")
+        await h.clock.advance(0)
+        assert not of_type(viewer.drain(), "diff")
+        assert of_type(home.drain(), "diff")
+
+
+@async_test
+async def test_alarm_waits_for_fresh_scope_and_does_not_grant_room_actions() -> None:
+    async with Alarms() as h:
+        # A viewer has already initialized all ordinary room entries.
+        await h.display(READER, OTHER)
+        h.ha.hold_sub_events = True
+        wall = await h.display(SECOND, OTHER)
+        for pending in of_type(wall.drain(), "snapshot"):
+            assert not pending["available"] and "ringingSlots" not in pending["model"]
+        h.ha.hold_sub_events = False
+        h.ha.release_sub_events()
+        await h.clock.advance(0)
+        snap = of_type(wall.drain(), "snapshot")[-1]
+        assert snap["available"] and snap["model"]["ringingSlots"] == [2] and "grants" not in snap
+        headers = {
+            "origin": ORIGIN, "sec-fetch-site": "same-origin",
+            "x-panel-epoch": str(snap["epoch"]), "x-forwarded-for": SECOND,
+        }
+        async with AsyncClient(transport=ASGITransport(app=h.app), base_url=ORIGIN) as client:
+            for body in ({"op": "read"}, {"op": "stop", "slot": 2, "episode": "a" * 32}):
+                response = await client.post(PATH, json={"name": "timer", "body": body}, headers=headers)
+                assert response.status_code == 403
+        assert not h.ha.service_calls
