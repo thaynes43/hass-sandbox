@@ -29,8 +29,6 @@
   const mute = $derived(current && muteStatus(current, now))
   const paging = $derived((current?.healthReport as { muted?: unknown } | undefined)?.muted)
   const repair = $derived(current && repairOf(current))
-  /** What Repair would do here. Empty where it is not offered. */
-  const cure = $derived(current && repair ? $panel?.repairs[current.label] ?? '' : '')
   /** The controller counts from the start of an outage, so on a failing check these can start a repair at once. */
   function auto(on: boolean, delay: number) {
     if (current && repair) void actions?.press({
@@ -54,6 +52,8 @@
   const panel = actions?.view
   const busy = $derived(!!$panel?.sending)
   const round = $derived($panel?.asked ? roundProgress(entries, $panel.asked) : null)
+  /** What Repair would do here. Empty where it is not offered. */
+  const cure = $derived(current && repair ? $panel?.repairs[current.label] ?? '' : '')
   if (actions) onDestroy(actions.destroy)
 
   const KINDS = [['dependency', 'Dependencies'], ['checker', 'Checkers'], ['', 'Other readings']]
