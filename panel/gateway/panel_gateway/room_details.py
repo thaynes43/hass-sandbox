@@ -5,7 +5,7 @@ each command needs the matching grant on the same exact room item. The grants fi
 schema and the admitted displays do not change:
 
 - a light's ``level`` grant adds ``warmth`` (color temperature) and ``color``
-- a known shade's open, close or stop grant adds ``position`` and ``tilt``
+- a known shade's open and close grants together add ``position`` and ``tilt``
 - a speaker's ``volume`` grant adds ``next``, ``previous`` and ``mute``
 
 Locks, garage doors, thermostats, scenes, switches, scripts and Home gain nothing. A cover
@@ -31,7 +31,7 @@ from panel_gateway.connected import (
     PROFILE_ID,
     ConnectedFeature,
 )
-from panel_gateway.device_controls import _SHADE_ACTIONS, KNOWN_SHADES
+from panel_gateway.device_controls import KNOWN_SHADES
 from panel_gateway.policy import (
     ActionSpec,
     ArgKind,
@@ -301,7 +301,7 @@ def add_room_details(policy: Policy) -> Policy:
             kind = (feature.kind, feature.group)
             if kind == ("light", "lights") and "level" in granted:
                 actions, details = _light_actions(feature), light_details
-            elif kind == ("cover", "covers") and granted & _SHADE_ACTIONS and (view_id, feature.entity) in KNOWN_SHADES:
+            elif kind == ("cover", "covers") and {"shade_open", "shade_close"} <= granted and (view_id, feature.entity) in KNOWN_SHADES:
                 actions, details = _shade_actions(feature), shade_details
             elif kind == ("media_player", "media") and "volume" in granted:
                 actions, details = _speaker_actions(feature), speaker_details

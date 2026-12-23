@@ -597,8 +597,13 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
   }
 }
 
-export function doorMotion(id: string): boolean {
-  return id.endsWith('.open_door') || id.endsWith('.close_door')
+const MOTIONS: Record<string, RegExp | undefined> = {
+  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|tilt)$/,
+}
+
+/** Whether this operation is the Stop for that action: a garage's or a shade's own. */
+export function stops(operation: string, id: string): boolean {
+  return !!MOTIONS[operation]?.test(id)
 }
 
 const SWITCHED = /^{"on":(true|false)}$/
@@ -655,7 +660,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     for (const entry of this.#pending.values()) {
       if (entry.actionId === actionId) return null
       if (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0] &&
-          !(grantedOperation === 'stop_door' && doorMotion(entry.actionId))) return null
+          !stops(grantedOperation ?? '', entry.actionId)) return null
     }
     if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
     const requestId = this.newRequestId()
@@ -663,8 +668,8 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
     const expire = () => this.#onCommandDeadline(requestId)
     const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
-      grantedOperation === 'open_door' || grantedOperation === 'close_door' || grantedOperation === 'stop_door' ? setTimeout(expire, 37_000) :
-      /^(shade_(open|close)|position|tilt)$/.test(grantedOperation) ? setTimeout(expire, 32_000) :
+      grantedOperation === 'stop_door' || stops('stop_door', actionId) ? setTimeout(expire, 37_000) :
+      stops('shade_stop', actionId) ? setTimeout(expire, 32_000) :
       grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
@@ -741,12 +746,16 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
         break
       case 'interrupted':
       case 'rejected':
-      case 'error':
-        if (message.status === 'interrupted' && !doorMotion(entry.actionId)) return false
+      case 'error': {
+        const ended = message.status === 'interrupted'
+        const shade = stops('shade_stop', entry.actionId)
+        if (ended && !shade && !stops('stop_door', entry.actionId)) return false
         clearTimeout(entry.timer)
         this.#pending.delete(entry.requestId)
-        this.#showFeedback(entry.actionId, message.status)
+        // Home Assistant took the shade's Stop. That is no proof that the shade stands still, so say nothing.
+        if (!ended || !shade) this.#showFeedback(entry.actionId, message.status)
         break
+      }
     }
     this.publish()
     return true

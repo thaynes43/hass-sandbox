@@ -312,26 +312,45 @@ async def test_scene_timestamp_and_other_entity_cannot_confirm_shade_motion() ->
 
 
 @async_test
-async def test_shade_stop_waits_for_correlated_movement_then_uses_its_own_observation() -> None:
+async def test_stop_on_a_shade_that_reports_its_movement_ends_the_move_only_with_its_own_observation() -> None:
     async with harness() as h:
         client = await h.display()
         snap = of_type(client.drain(), "snapshot")[-1]
         h.ha.ack_context = "ctx-opening"
         await client.send(intent(snap["epoch"], SHADE, "shade_open", {}, request="open"))
         assert statuses(client) == ["accepted"]
+        # Its remote moves it too: HA says opening, but nothing shows that this Open did it.
         h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "opening", "c": "ctx-unrelated"}}}})
         await h.clock.advance(0)
         assert statuses(client) == []
-        await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}, request="early-stop"))
-        assert statuses(client) == ["rejected"]
-        assert len(h.ha.service_calls) == 1
-        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "opening", "c": "ctx-opening"}}}})
-        await h.clock.advance(0)
-        assert statuses(client) == ["confirmed"]
         h.ha.ack_context = "ctx-stopping"
         await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}, request="stop"))
         assert statuses(client) == ["accepted"]
-        assert h.ha.service_calls[-1]["service"] == "stop_cover"
+        await client.send(intent(snap["epoch"], SHADE, "shade_close", {}, request="reverse"))
+        await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}, request="again"))
+        assert statuses(client) == ["rejected", "rejected"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-unrelated"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == []
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-stopping"}}}})
+        await h.clock.advance(0)
+        assert sorted(statuses(client)) == ["confirmed", "interrupted"]
+        assert [call["service"] for call in h.ha.service_calls] == ["open_cover", "stop_cover"]
+
+
+@async_test
+async def test_observed_movement_frees_the_shade_before_stop() -> None:
+    async with harness() as h:
+        client = await h.display()
+        snap = of_type(client.drain(), "snapshot")[-1]
+        h.ha.ack_context = "ctx-opening"
+        await client.send(intent(snap["epoch"], SHADE, "shade_open", {}, request="open"))
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "opening", "c": "ctx-opening"}}}})
+        await h.clock.advance(0)
+        assert statuses(client) == ["accepted", "confirmed"]
+        h.ha.ack_context = "ctx-stopping"
+        await client.send(intent(snap["epoch"], SHADE, "shade_stop", {}, request="stop"))
+        assert statuses(client) == ["accepted"]
         h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-stopping"}}}})
         await h.clock.advance(0)
         assert statuses(client) == ["confirmed"]

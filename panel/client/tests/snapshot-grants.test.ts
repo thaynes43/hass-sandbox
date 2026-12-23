@@ -51,6 +51,29 @@ test('snapshot parser preserves only bounded distinct device action lists', () =
   }
 })
 
+test('an action this client does not know is left out, and the device keeps the rest', () => {
+  const { net, session, state } = boot()
+  const later = `${KEY}.some_later_action`
+  net.last.push(frame(1, { grants: [later, ...GRANTS, `${OTHER}.another`] }))
+  assert.deepEqual(state().grants, GRANTS)
+  assert.equal(session.sendGranted(later, {}), null)
+  assert.notEqual(session.sendGranted(GRANTS[0], { on: false }), null)
+
+  const refused = [
+    [later], // nothing this client can do
+    [...GRANTS, later, later], // repeated
+    [...GRANTS, `${KEY}.Later`], [...GRANTS, `${KEY}.later-1`], [...GRANTS, `${KEY}.`], [...GRANTS, `${KEY}._later`],
+    [...GRANTS, `${KEY}.${'a'.repeat(33)}`], [...GRANTS, `${later}\n`], [...GRANTS, `x${later}`], [...GRANTS, 1],
+    [...GRANTS, ...Array.from({ length: 767 }, (_, i) => `item_${i.toString(16).padStart(24, '0')}.later`)], // too many
+  ]
+  for (const [index, grants] of refused.entries()) {
+    net.last.push(frame(index * 2 + 2, { grants }))
+    assert.equal(state().grants, undefined, JSON.stringify(grants).slice(-60))
+    net.last.push(frame(index * 2 + 3))
+    assert.deepEqual(state().grants, GRANTS)
+  }
+})
+
 test('only the connected control session retains immutable accepted grants', () => {
   const { net, state } = boot()
   assert.equal(state().grants, undefined)
@@ -270,12 +293,15 @@ test('the extra room commands are accepted beside the others and take only their
   const ops = ['set', 'level', 'warmth', 'color', 'shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'play', 'pause', 'volume', 'next', 'previous', 'mute']
   const grants = ops.map(op => `${KEY}.${op}`)
   assert.ok(parseServerMessage(JSON.stringify(frame(1, { grants }))))
-  // One unknown name still refuses the whole list.
-  for (const op of ['flash', 'open', 'shade_open_door', 'shade_tilt', 'position_door', 'warmth.x', 'unlock_door']) {
+  // A name that only looks like one of them is left out; a malformed one refuses the whole list.
+  for (const op of ['flash', 'open', 'shade_open_door', 'shade_tilt', 'position_door', 'unlock_door']) {
     const { net, state } = boot()
-    net.last.push(frame(1, { grants: [...grants, `${KEY}.${op}`] }))
-    assert.ok(!state().grants?.length, op)
+    net.last.push(frame(1, { grants: [...GRANTS, `${KEY}.${op}`] }))
+    assert.deepEqual(state().grants, GRANTS, op)
   }
+  const { net, state } = boot()
+  net.last.push(frame(1, { grants: [...GRANTS, `${KEY}.warmth.x`] }))
+  assert.equal(state().grants, undefined)
   const send = (op: string, args: Model) => {
     const { net, session } = boot()
     const [kind, group] = ['position', 'tilt'].includes(op) ? ['cover', 'covers'] : ['next', 'previous', 'mute'].includes(op) ? ['media_player', 'media'] : ['light', 'lights']
@@ -327,5 +353,31 @@ test('connected command deadlines include service acknowledgement and the device
     assert.equal(state().feedback?.reason, 'timeout')
     assert.equal(net.last.sent.filter(message => message.type === 'command').length, 1)
     session.stop()
+  }
+})
+
+test('a shade stops during any move of its own, and nothing says that it stands still', () => {
+  const ops = ['shade_open', 'shade_close', 'position', 'tilt', 'shade_stop']
+  for (const move of ops.slice(0, 4)) {
+    const { net, session, state } = boot()
+    const shade = { label: 'Test shade', kind: 'cover', group: 'covers', state: 'open', attributes: { current_position: 40 } }
+    net.last.push(frame(1, { model: { [KEY]: shade }, grants: ops.map(op => `${KEY}.${op}`) }))
+    const send = (op: string) => session.sendGranted(`${KEY}.${op}`, ['position', 'tilt'].includes(op) ? { percent: 70 } : {})
+    const moving = send(move)
+    assert.ok(moving, move)
+    for (const op of ops.slice(0, 4)) assert.equal(send(op), null, `${op} during ${move}`)
+    const stop = send('shade_stop')
+    assert.ok(stop, move)
+    for (const op of ops) assert.equal(send(op), null, `${op} during ${move} and its Stop`)
+    assert.deepEqual(state().pendingActions, [`${KEY}.${move}`, `${KEY}.shade_stop`])
+    net.last.push({ type: 'result', requestId: stop, status: 'accepted' })
+    net.last.push({ type: 'result', requestId: moving, status: 'interrupted' })
+    net.last.push({ type: 'result', requestId: stop, status: 'confirmed' })
+    assert.deepEqual(state().pendingActions, [])
+    assert.equal(state().feedback, null)
+    // A move that fails still says so.
+    const failed = send(move)
+    net.last.push({ type: 'result', requestId: failed, status: 'error' })
+    assert.equal(state().feedback?.reason, 'error')
   }
 })
