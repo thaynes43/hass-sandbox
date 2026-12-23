@@ -304,6 +304,14 @@ current state keep the time. A replacement state without `lc`, a malformed
 until HA reports a new one. The time is never kept for other entities or shown
 in other groups, including the same cover in a room view.
 
+When Home binds exactly the four entry locks, each of them carries the same
+`attributes.last_changed`. If Home also binds a lock's request helper
+(`input_select.*_lock_pending`, the one the wall dashboard sets), that lock may
+carry `pending`: `locking`, `unlocking` or `error`. It is sent only beside a
+`locked` or `unlocked` reading. A request ends when the lock arrives. An error
+ends when the helper is reset or the lock reports a change after it. A helper
+that is not bound is never read, and no action uses this field.
+
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
 The display receives no publisher record IDs, file paths, prompts or raw source objects.

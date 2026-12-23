@@ -50,7 +50,7 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   if (!controls?.has(entry) || (entry.kind !== 'lock' && !garage)) return
   const layout = entry.kind === 'lock' ? lockButtons : doorButtons
   const buttons = layout.map(([op, verb, icon, endpoint, motion]) => ({
-    op, verb, icon, current: entry.state === endpoint, moving: entry.state === motion, action: controls.action(entry, op),
+    op, verb, icon, current: entry.state === endpoint, moving: (entry.pending ?? entry.state) === motion, action: controls.action(entry, op),
   }))
   const moving = buttons.find(b => b.moving)
   const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
