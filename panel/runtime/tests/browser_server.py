@@ -774,6 +774,7 @@ async def main() -> None:
                                 "pause": ("timer.kitchen_timer_1", "paused"),
                                 "run": ("timer.kitchen_timer_2", "active"),
                                 "ring": ("input_boolean.kitchen_timer_3_ringing", "on"),
+                                "silence": ("input_boolean.kitchen_timer_3_ringing", "off"),
                                 "clear": ("sensor.test_notices", "unavailable"),
                                 "lost": ("input_datetime.test_beat", "unavailable"),
                             }[args[0]]
