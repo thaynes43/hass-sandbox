@@ -278,7 +278,7 @@ def test_bound_rows_gain_exact_fact_and_direct_card_fields_in_any_binding_order_
             assert _facts(row) == glance_fact(view_id, domain, entity)
             assert row[ORDER_KEY] == index + 1 and type(row[ORDER_KEY]) is int
             expected: dict[str, Any] = {
-                "label": _SYNTHETIC_LABEL,
+                "label": row[LABEL_KEY],  # The fixed name also replaces the binding's own.
                 "group": _GROUPS[domain],
                 "kind": domain,
                 "state": "on" if states.get(entity) == "on" else None,
@@ -309,7 +309,7 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
         "label": "Synthetic lux", "group": "sensors", "kind": "sensor", "state": "12",
         "attributes": {"unit_of_measurement": "lx", "device_class": "illuminance"},
     }
-    assert after["row_a"] == before["row_a"] | {LABEL_KEY: "Kitchen light level", ORDER_KEY: 1, TEXT_KEY: "Kitchen: {}"}
+    assert after["row_a"] == before["row_a"] | {"label": "Kitchen light level", LABEL_KEY: "Kitchen light level", ORDER_KEY: 1, TEXT_KEY: "Kitchen: {}"}
     assert list(after["row_a"])[:5] == list(before["row_a"])
 
 
