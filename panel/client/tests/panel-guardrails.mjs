@@ -253,10 +253,12 @@ function nestedView(file, node, parents, component) {
       "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&alarm&&!TimerAlarm){voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
   }
-  if (file === ACCESS) {
-    const block = parents.findLast(parent => parent.type === 'AwaitBlock')
-    if (branches.at(-1) === 'camera&&epoch' && block?.then?.nodes.includes(node) &&
-        text(block.expression) === "import('./CameraDetail.svelte')" && text(block.value) === '{default:CameraDetail}' &&
+  if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
+    const source = component.scripts[0].statements
+    if (compact(variable(component.scripts[0], 'watching')?.getText() ?? '') === '$derived(!!camera&&!!epoch)' &&
+        source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
+          "$effect(()=>{if(!watching)returnletactive=truevoidimport('./CameraDetail.svelte').then(module=>{if(active)CameraDetail=module.default}",
+        )) &&
         text(node) === '<CameraDetailinlineentries={[camera]}{epoch}demand={cameraDemand([camera],$live,epoch,!$themeOpen)}/>') return CAMERA
   }
   if (file === BOARD && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&ask&&first&&Studio") {

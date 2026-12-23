@@ -15,6 +15,21 @@
   const live = session.state
   const camera = $derived(group === 'garage' && epoch && $view.viewId === 'home'
     ? garageCamera($view.byGroup.cameras ?? []) : undefined)
+  // Load the preview once for as long as it stays on screen, not again for each reading.
+  const watching = $derived(!!camera && !!epoch)
+  let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
+  let cameraFailed = $state.raw(false)
+  $effect(() => {
+    if (!watching) return
+    let active = true
+    void import('./CameraDetail.svelte').then(module => { if (active) CameraDetail = module.default },
+      () => { if (active) cameraFailed = true })
+    return () => {
+      active = false
+      CameraDetail = undefined
+      cameraFailed = false
+    }
+  })
   const access = $derived(accessSheet(entries, now))
   const doors = $derived(group === 'garage' && !adjustments && entries.length > 0 && entries.length <= 2 && entries.every(e => e.kind === 'cover'))
 
@@ -97,13 +112,11 @@
   {/each}
   {#if camera && epoch}
     <div class="garage-camera" data-testid="garage-camera">
-      {#await import('./CameraDetail.svelte')}
-        <p role="status">Opening camera…</p>
-      {:then { default: CameraDetail }}
+      {#if CameraDetail}
         <CameraDetail inline entries={[camera]} {epoch} demand={cameraDemand([camera], $live, epoch, !$themeOpen)} />
-      {:catch}
-        <p role="status">Preview unavailable</p>
-      {/await}
+      {:else}
+        <p role="status">{cameraFailed ? 'Preview unavailable' : 'Opening camera…'}</p>
+      {/if}
     </div>
   {/if}
 </div>
