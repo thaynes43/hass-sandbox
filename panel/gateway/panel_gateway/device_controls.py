@@ -101,7 +101,9 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
     service, eligible, confirmed = {
         "shade_open": ("open_cover", {"closed", "closing"}, {"opening", "open"}),
         "shade_close": ("close_cover", {"open", "opening"}, {"closing", "closed"}),
-        "shade_stop": ("stop_cover", {"opening", "closing"}, {"open", "closed"}),
+        # A shade moved by a scene or its remote may report only where it ends, so HA can
+        # say open or closed while it still moves. Stop is offered then too, as on the original.
+        "shade_stop": ("stop_cover", {"opening", "closing", "open", "closed"}, {"open", "closed"}),
     }[name]
     call = ServiceCall("cover", service, entity)
     if name == "shade_open":
@@ -146,6 +148,7 @@ def _shade_action(key: str, entity: str, name: str) -> ActionSpec:
         confirm_state=name == "shade_open",
         confirm_observation=confirm_observation if name == "shade_open" else None,
         confirm_timeout=25.0 if name in {"shade_open", "shade_close"} else None,
+        settled=(lambda value: _state(value) in confirmed) if name == "shade_stop" else None,
     )
 
 

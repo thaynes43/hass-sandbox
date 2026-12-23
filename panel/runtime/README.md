@@ -24,6 +24,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel, or after half an hour if nobody answers its question. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
+| `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt and track commands to room devices that already have the matching grant. Off by default. See below. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
@@ -72,13 +73,38 @@ The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is
 never retried. Check actual state before trying again.
 
+A shade's Stop is the one exception. Many shades report `open` or `closed`
+while they still move, so nothing shows that they stopped. There the answer
+means only that Home Assistant accepted the Stop. Stop also works while a move
+from the panel is still waiting, and it ends that move's command.
+
 The optional `refresh_room_sources: true` setting requires the three exact
 Study shade scene rows and Back Yard spa transport row. It selects the current
 Office scenes and spa source before validating grants. Missing, ambiguous or
 unexpected source rows prevent startup. Scene activation confirms a reported
 activation time. It does not prove physical travel.
 
-To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+`PANEL_ROOM_DETAILS=1` adds commands to room devices that the controls file
+already grants. It needs no new grant, and only the control displays get them:
+
+| Existing room grant | Added commands |
+| --- | --- |
+| Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
+| Known shade open and close, both | `position` and `tilt`, whole percents |
+| Speaker `volume` | `next`, `previous` and `mute` |
+
+A command exists only while the device reports that it supports it, and only
+inside the range it reports. Locks, garage doors, thermostats, scenes, switches
+and Home get nothing. A cover that reports itself as a garage, door or gate is
+refused. Room items also carry a `details` field with these readings for every
+display. To turn it off, unset it or set `0` and restart: the policy is then the
+same as without the feature, and the room sheets hide these controls.
+
+Set it only after every control display runs a client from the same release or a
+later one. An older client refuses a room's whole list of grants when it finds a
+command it does not know, so that room would show no controls at all.
+
+To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
 

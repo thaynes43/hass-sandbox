@@ -53,13 +53,16 @@ test('only replacement state can use the smaller Svelte setter', () => {
 
 // One such component anywhere puts Svelte's proxy, bindable property and snapshot code in the Home
 // chunk, 900 or more gzip bytes. Use $state.raw with a replacement value, a callback in place of
-// $bindable, and no default for an optional property.
+// $bindable, no default for an optional property, and name each property taken from $props().
 test('no component needs deep state, so Home carries no proxy code', () => {
   const root = join(import.meta.dirname, '..', 'src')
   const components = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.svelte'))
   assert.ok(components.length > 50)
+  // Taking the properties as one object, or its rest, compiles to a proxy of its own.
+  const proxied = (code: string) => usesDeepState(code) || /\$\.rest_props\(/.test(code)
+  assert.ok(proxied(compile('<script lang="ts">const props: { a?: string } = $props()</script>{props.a}', { filename: 'One.svelte', generate: 'client' }).js.code))
   assert.deepEqual(components.filter(file =>
-    usesDeepState(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code)), [])
+    proxied(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code)), [])
 })
 
 test('scoped styles match the compiled component and cannot collide across lazy views', () => {

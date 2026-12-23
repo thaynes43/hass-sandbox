@@ -8,10 +8,12 @@ from typing import Any
 import pytest
 
 from panel_gateway.connected import _ROOM_CARDS, VIEW_IDS, load_policy, project_view
+from panel_gateway.device_controls import KNOWN_SHADE_SCENES, KNOWN_SHADES
 from panel_gateway.room_exterior import ROOMS as EXTERIOR_ROOMS
 from panel_gateway.room_facts import glance_fact, glance_words
 from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
+from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
 from tests.fakes import settle
 from tests.harness import Harness, async_test, of_type
@@ -101,6 +103,35 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
         json.dumps(entity) in emitted or json.dumps(entity.partition(".")[2]) in emitted
         for entity, _, _ in ROOMS[view_id]
     )
+
+
+def test_a_shade_scene_names_the_shade_it_belongs_to_in_the_order_of_the_original() -> None:
+    data = binding()
+    view = "rooms/cloffice"
+    scenes = [f"scene.upstairs_gateway_cloffice_{name}" for name in ("close", "privacy", "tilt_open", "open")]
+    data["views"][view] = [
+        *(_item(f"scene_{n}", entity, "scenes", label="Synthetic scene") for n, entity in enumerate(scenes)),
+        _item("other", "scene.synthetic_movie_night", "scenes", label="Other scene"),
+        _item("shade", "cover.cloffice_shade_combined", "covers", label="Synthetic shade"),
+    ]
+    model = project_view(load_policy(data), view, {}, {})
+    assert {key: (row["shade"], row["shadeOrder"], row["shadeAction"]) for key, row in model.items() if "shade" in row} == {
+        "scene_2": ("shade", 1, "tilt_open"), "scene_3": ("shade", 2, "open"),
+        "scene_1": ("shade", 3, "privacy"), "scene_0": ("shade", 4, "close"),
+    }
+    # Without its own shade in the room, or with the shade bound twice, a scene stays an item of its own.
+    for rows in (data["views"][view][:-1], [*data["views"][view], _item("again", "cover.cloffice_shade_combined", "covers")]):
+        data["views"][view] = rows
+        assert not any("shade" in row for row in project_view(load_policy(data), view, {}, {}).values())
+
+
+def test_the_preset_table_covers_exactly_the_scenes_and_shades_that_can_be_granted() -> None:
+    assert set(SHADE_PRESETS) == KNOWN_SHADE_SCENES
+    assert {(view, shade) for (view, _), (shade, _, _) in SHADE_PRESETS.items()} <= KNOWN_SHADES
+    places: dict[tuple[str, str], list[int]] = {}
+    for (view, _), (shade, place, _) in SHADE_PRESETS.items():
+        places.setdefault((view, shade), []).append(place)
+    assert all(sorted(seen) == list(range(1, len(seen) + 1)) for seen in places.values())
 
 
 def test_no_metadata_or_label_override_from_another_view_an_alias_or_a_repeat() -> None:
