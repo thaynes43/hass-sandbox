@@ -229,7 +229,24 @@ def calendar_events(path):
          "end": {"dateTime": (late + timedelta(hours=2)).isoformat()}},
     ]
 
-def forecast_event():
+def sun_record():
+    """Always day, so the browser checks see the same icons at any hour."""
+    now = datetime.now(ZONE)
+    return {"s": "above_horizon", "a": {
+        "next_setting": (now + timedelta(days=2)).isoformat(), "next_rising": (now + timedelta(days=3)).isoformat(),
+        "azimuth": "NeverShow",
+    }}
+
+
+def forecast_event(kind="daily"):
+    if kind == "hourly":
+        # Like met.no: the first hour is the one after the answer.
+        hour = datetime.now(ZONE).replace(minute=0, second=0, microsecond=0)
+        return {"type": "hourly", "forecast": [
+            {"datetime": (hour + timedelta(hours=n)).isoformat(), "condition": "snowy", "temperature": 50 + n % 9,
+             "precipitation": 0.1, "wind": "NeverShow"}
+            for n in range(1, 49)
+        ]}
     first = datetime.now(ZONE).date()
     return {"type": "daily", "forecast": [
         {"datetime": first.isoformat(), "condition": "fog"} if n == 0 else

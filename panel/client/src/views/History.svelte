@@ -5,7 +5,7 @@
 
   // Recent readings of one room sensor. It reads when it is shown and then every five minutes.
   // `plain` draws the line only, for a tile that says the rest.
-  let { entry, hours, plain = false }: { entry: Entry; hours: Hours; plain?: boolean } = $props()
+  let { entry, hours, plain }: { entry: Entry; hours: Hours; plain?: boolean } = $props()
 
   const live = session.state
   const epoch = $derived($live.phase === 'live' && $live.available && !$live.stale && !$live.denied && $live.requestedViewId === $live.viewId ? $live.epoch : null)
@@ -23,7 +23,7 @@
       if (stop.signal.aborted) return
       // A failed read keeps the last line for a while, and never passes an old one off as recent.
       if (found || !history || Date.now() - end(history) > 1_200_000) history = found
-      timer = setTimeout(load, found ? 300_000 : 60_000)
+      timer = found ? setTimeout(load, 300_000) : setTimeout(load, 60_000)
     }
     void load()
     return () => { stop.abort(); clearTimeout(timer) }
@@ -69,7 +69,7 @@
   svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   path { fill: none; }
   .line { stroke: var(--primary); stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-  .area { fill: color-mix(in srgb, var(--primary) 16%, transparent); }
+  .area { stroke: none; fill: color-mix(in srgb, var(--primary) 16%, transparent); }
   i { position: absolute; inset: 0 auto 0 0; width: 2px; margin-left: -1px; background: var(--muted); pointer-events: none; }
   figcaption { display: flex; justify-content: space-between; gap: 12px; min-height: 24px; color: var(--muted); font: 400 17px/24px var(--font); }
   figcaption b { color: var(--ink); font-weight: 500; }

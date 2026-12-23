@@ -188,7 +188,7 @@
   .edit-intro p { max-width: 650px; color: var(--muted); font-size: 15px; line-height: 1.45; }
   .shown-count { flex: none; padding: 10px 14px; border: 1px solid var(--line); border-radius: 30px; color: var(--muted); font-size: 14px; white-space: nowrap; }
   /* Two columns on the wall, so a name and its buttons stay close. */
-  .edit-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 2px 12px; columns: 2 600px; column-gap: 16px; scrollbar-color: var(--line) transparent; }
+  .edit-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 2px 12px; columns: 2 500px; column-gap: 16px; scrollbar-color: var(--line) transparent; }
   .edit-section { margin-bottom: 16px; break-inside: avoid; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 10px 8px 18px; background: var(--high); }
   .section-title { display: flex; flex: 1; align-items: baseline; gap: 12px; min-width: 0; }

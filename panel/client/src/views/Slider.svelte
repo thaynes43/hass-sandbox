@@ -18,10 +18,21 @@
     max?: number
     upright?: boolean
     testid?: string
-    draft?: number | null
+    /** The value under the finger, then null once it is sent or dropped. */
+    ondraft?: (value: number | null) => void
   }
-  let { level, of, shown, name, text, look = 'fill', min = 1, max = 100, upright = false, testid, draft = $bindable(null) }: Props = $props()
+  // No default values and no bindable: either one would bring Svelte's proxy code into Home.
+  const props: Props = $props()
+  const { level, of, shown, name, text, upright, testid } = $derived(props)
+  const look = $derived(props.look ?? 'fill')
+  const min = $derived(props.min ?? 1)
+  const max = $derived(props.max ?? 100)
 
+  let draft = $state.raw<number | null>(null)
+  function preview(value: number | null) {
+    draft = value
+    props.ondraft?.(value)
+  }
   let edit = $state.raw<{ of: string; source: number; pointer: number | null; invoke(value: number): void } | null>(null)
   const steps = $derived(level?.steps)
   const ready = $derived(!!level?.enabled && !level.pending)
@@ -29,13 +40,16 @@
   const low = $derived(look === 'mark' ? min : 0)
   const at = $derived(value === null ? 0 : steps ? (steps.indexOf(value) + 1) / steps.length : (value - low) / (max - low))
 
-  function drop() { edit = draft = null }
+  function drop() {
+    edit = null
+    if (draft !== null) preview(null)
+  }
   $effect(() => { if (edit && (!ready || edit.of !== of || edit.source !== level?.value)) drop() })
   $effect(() => drop) // a closed sheet leaves nothing behind
 
   function read(input: globalThis.HTMLInputElement) {
     const next = Math.round(Number(input.value))
-    draft = steps ? steps[next - 1] ?? steps[0] : Math.max(min, Math.min(max, next))
+    preview(steps ? steps[next - 1] ?? steps[0] : Math.max(min, Math.min(max, next)))
   }
   function start(input: globalThis.HTMLInputElement, pointer: number | null) {
     if (!ready || !level) return

@@ -631,16 +631,13 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   sendGranted(actionId: string, args: Model): string | null {
     if (!this.#grants?.includes(actionId)) return null
     const op = actionId.split('.')[1]
-    const fields = Object.keys(args)
-    const { percent, step } = args
-    if (op === 'set') {
-      if (fields.length !== 1 || typeof args.on !== 'boolean') return null
-    } else if (op === 'level' || op === 'volume') {
-      if (fields.length !== 1 || typeof percent !== 'number' || !Number.isInteger(percent) ||
-          percent < (op === 'level' ? 1 : 0) || percent > 100) return null
-    } else if (op === 'temperature') {
-      if (fields.length !== 1 || typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > 40) return null
-    } else if (fields.length) return null
+    const { on, percent, step, hue, saturation } = args
+    const whole = (value: unknown, low: number, high: number) => Number.isInteger(value) && Number(value) >= low && Number(value) <= high
+    const fields = Object.keys(args).join()
+    if (!(op === 'set' || op === 'mute' ? fields === 'on' && typeof on === 'boolean' :
+      /^(level|volume|position|tilt)$/.test(op) ? fields === 'percent' && whole(percent, op === 'level' ? 1 : 0, 100) :
+      op === 'temperature' || op === 'warmth' ? fields === 'step' && whole(step, 0, op === 'warmth' ? 100 : 40) :
+      op === 'color' ? fields === 'hue,saturation' && whole(hue, 0, 71) && whole(saturation, 20, 100) : !fields)) return null
     return this.submit(actionId, args, {}, op)
   }
 
@@ -664,7 +661,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     const expire = () => this.#onCommandDeadline(requestId)
     const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
       grantedOperation === 'open_door' || grantedOperation === 'close_door' || grantedOperation === 'stop_door' ? setTimeout(expire, 37_000) :
-      grantedOperation === 'shade_open' || grantedOperation === 'shade_close' ? setTimeout(expire, 32_000) :
+      /^(shade_(open|close)|position|tilt)$/.test(grantedOperation) ? setTimeout(expire, 32_000) :
       grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })

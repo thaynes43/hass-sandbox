@@ -84,11 +84,11 @@ export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | Hear
 
 const MAX_ID_LENGTH = 128
 const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error', 'interrupted']
-const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|shade_open|shade_close|shade_stop|activate|temperature|play|pause|volume|lock|unlock|open_door|close_door|stop_door)$/
+const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|warmth|color|shade_(open|close|stop)|(open|close|stop)_door|position|tilt|activate|temperature|play|pause|volume|next|previous|mute|(un)?lock)$/
 
 function snapshotGrants(value: unknown): readonly string[] | undefined {
-  // The gateway accepts up to 128 items per view, with at most three intents each.
-  if (!Array.isArray(value) || !value.length || value.length > 384) return
+  // The gateway accepts up to 128 items per view, with at most six intents each.
+  if (!Array.isArray(value) || !value.length || value.length > 768) return
   const grants: string[] = []
   for (const id of value) {
     if (typeof id !== 'string' || !DEVICE_ACTION.test(id) || grants.includes(id)) return

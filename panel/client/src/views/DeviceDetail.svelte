@@ -97,11 +97,11 @@
 <article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if kind === 'light' || kind === 'fan'}
     <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'light-dark(#f0a63a, #e9b25c)' : null}>
-      <Slider {level} {of} {shown} bind:draft upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
+      <Slider {level} {of} {shown} ondraft={value => draft = value} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
   {:else if kind === 'cover'}
     <div class="meter window" class:entrance>
-      <Slider level={more.position} {of} shown={amount} bind:draft={place} upright look="shade" min={0} testid="device-position" text={percent(place ?? amount)} name={`${label} position`} />
+      <Slider level={more.position} {of} shown={amount} ondraft={value => place = value} upright look="shade" min={0} testid="device-position" text={percent(place ?? amount)} name={`${label} position`} />
     </div>
   {:else if kind === 'climate'}
     <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
@@ -168,13 +168,13 @@
     {/if}
     {#if more.tilt}
       <div class="tune"><p>Tilt <span>{tilted ?? more.tilt.value}%</span></p>
-        <Slider level={more.tilt} {of} shown={more.tilt.value} bind:draft={tilted} min={0} testid="device-tilt" text={percent(tilted ?? more.tilt.value)} name={`${label} tilt`} /></div>
+        <Slider level={more.tilt} {of} shown={more.tilt.value} ondraft={value => tilted = value} min={0} testid="device-tilt" text={percent(tilted ?? more.tilt.value)} name={`${label} tilt`} /></div>
     {/if}
 
     {#if more.warmth}
       {@const value = warm ?? more.warmth.value}
       <div class="tune warmth"><p>Color temperature <span>{value < 0 ? '' : `${kelvin(value)} K`}</span></p>
-        <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} bind:draft={warm} look="mark" min={more.warmth.min} max={more.warmth.max}
+        <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} ondraft={value => warm = value} look="mark" min={more.warmth.min} max={more.warmth.max}
           testid="device-warmth" text={value < 0 ? 'Not reported' : `${kelvin(value)} K`} name={`${label} color temperature`} /></div>
     {/if}
     {#if more.hue}
@@ -202,7 +202,7 @@
           <div class="row">
             {#if more.mute}{@render key(more.mute, `${more.muted ? 'Unmute' : 'Mute'} ${label}`, '', more.muted ? 'silent' : 'sound', 'media-mute', more.muted ? 'here' : '')}{/if}
             {#each buttons.filter(button => button.id === 'volume-down') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'minus', button.id)}{/each}
-            <Slider level={volume} {of} shown={volume?.value ?? sounding} bind:draft={loud} min={0} testid="device-volume" text={`${sounding}%`} name={`${label} volume`} />
+            <Slider level={volume} {of} shown={volume?.value ?? sounding} ondraft={value => loud = value} min={0} testid="device-volume" text={`${sounding}%`} name={`${label} volume`} />
             {#each buttons.filter(button => button.id === 'volume-up') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'plus', button.id)}{/each}
           </div></div>
       {/if}
