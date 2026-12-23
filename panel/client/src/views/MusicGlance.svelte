@@ -109,6 +109,12 @@
   [data-state='playing'] .source { color: var(--primary); }
   .board:not(.acts) .track { font-size: 1.2em; -webkit-line-clamp: 3; line-clamp: 3; }
 
+  /* A tall place gives the launch the whole width, below the cover. */
+  @container speaker (aspect-ratio < 2) {
+    .acts { --cover: min(100cqh - 102px, 50cqw); }
+    .acts .now { grid-row: 1; grid-template-rows: minmax(0, 1fr); }
+    .acts :global(.launch) { grid-column: 1 / 3; }
+  }
   /* A shorter place puts the launch beside the track, and the smallest one keeps a single row. */
   @container speaker (height < 130px) {
     .board { column-gap: 8px; }
