@@ -111,6 +111,7 @@ interface Memory<Target> {
 const IDLE = { inFlight: false, target: null, fault: null, feedbackId: null } as const
 
 const FAULT_NOTES: Readonly<Record<FeedbackReason, string>> = {
+  interrupted: 'Interrupted by Stop',
   rejected: 'Not accepted',
   error: 'Failed',
   timeout: 'No confirmation',
