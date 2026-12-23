@@ -327,10 +327,10 @@ def test_a_connection_lost_after_sending_is_unconfirmed_even_if_the_state_matche
 
 
 @pytest.mark.parametrize("raised, code", [
-    ("unavailable", "unavailable"), ("busy", "busy"), ("rejected", "rejected"), ("timeout", "unconfirmed"),
+    ("rejected", "rejected"), ("unavailable", "unconfirmed"), ("busy", "unconfirmed"), ("timeout", "unconfirmed"),
     ("secret detail", "unconfirmed"), ("", "unconfirmed"),
 ])
-def test_a_failed_call_keeps_its_code_and_leaks_nothing(raised: str, code: str) -> None:
+def test_a_failed_call_never_claims_nothing_happened_and_leaks_nothing(raised: str, code: str) -> None:
     house = House()
     house.active(1)
 

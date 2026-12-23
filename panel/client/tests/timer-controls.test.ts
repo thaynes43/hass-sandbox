@@ -77,16 +77,16 @@ test('nothing takes a press before the first answer, and a failed one leaves the
   }
 })
 
-test('a busy gateway is asked for the reading again, three times at most', async () => {
+test('a busy gateway is asked for the reading again, for twelve seconds at most', async () => {
   const r = rig()
   r.show(...pair(1, 'active', 'off', running()))
-  for (const count of [1, 2, 3]) {
+  for (const count of [1, 2, 3, 4, 5, 6, 7]) {
     assert.equal(r.sent.length, count)
     await r.sent[count - 1].fail('busy')
-    mock.timers.tick(1000)
+    mock.timers.tick(2000)
     await settle()
   }
-  assert.deepEqual([r.sent.length, r.mode()], [3, 'view'])
+  assert.deepEqual([r.sent.length, r.mode()], [7, 'view'])
 })
 
 test('each press sends its exact slot and run once, on the epoch the sheet opened with', async () => {
