@@ -54,6 +54,15 @@ test('a row is named for a screen reader with its device, and shows its own name
   assert.doesNotMatch(html, /<span/)
 })
 
+test('a long row is closed behind its name and what it is at, and has the same keys', () => {
+  const { html, buttons } = keys([{ ...PRESET, fold: true }])
+  assert.match(html, /<details[^>]*><summary[^>]*>Preset<span[^>]*>Home<\/span><\/summary>/)
+  assert.doesNotMatch(html, /<details[^>]* open/)
+  assert.deepEqual(buttons, keys([PRESET]).buttons)
+  assert.doesNotMatch(keys([{ ...PRESET, fold: true, now: null }]).html, /undefined|null/, 'a light that names no effect says nothing')
+  assert.doesNotMatch(keys([PRESET]).html, /<details/)
+})
+
 test('without a way to draw, a key has its word alone', () => {
   assert.deepEqual(keys([{ all: [['louder', 'Louder', { draw: 'M5 12h14' }]] }], {}, {}).buttons, ['louder | Louder | - | false | false | '])
 })

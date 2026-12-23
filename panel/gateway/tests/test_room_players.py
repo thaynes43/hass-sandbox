@@ -45,13 +45,23 @@ def test_a_tv_offers_what_it_can_do_and_a_speaker_does_not_gain_it() -> None:
         (None, ["Previous", "Play or pause", "Next"]), ("Volume 28%", ["Quieter", "Mute", "Louder"]), (None, ["Turn off"]),
     ]
     assert rows(reading(PLAYER, "on", OWN)) == [(None, ["Previous", "Play or pause", "Next"]), (None, ["Mute", "Turn off"])]
-    assert rows(reading(PLAYER, "playing", SPEAKER)) == [(None, ["Previous", "Pause", "Next"]), (None, ["Mute"])]
+    assert rows(reading(PLAYER, "playing", SPEAKER)) == [(None, ["Previous", "Pause", "Next", "Mute"])]
     for one in (1, 16384):
         assert "key_toggle" not in keys(reading(PLAYER, "on", BAR | {"supported_features": 24377 & ~one})), "it takes both"
     for name in ("key_off", "key_louder", "key_quieter", "key_toggle"):
         assert not action(PLAYER, name).admits({}, reading(PLAYER, "playing", SPEAKER))
         assert not action(PLAYER, name).admits({}, reading(PLAYER, "playing", BAR | {"supported_features": "24377"}))
     assert [reading(PLAYER, "on", BAR | {"is_volume_muted": muted})["details"].get("muted") for muted in (True, False, None)] == [True, False, None]
+
+
+def test_a_speakers_tile_has_what_the_originals_card_has_and_a_tv_keeps_its_name() -> None:
+    def on_tile(attributes: dict[str, Any]) -> list[list[str]]:
+        return [[key[1] for key in line["all"]] for line in reading(PLAYER, "paused", attributes)["details"]["keys"] if line.get("tile")]
+
+    assert on_tile(SPEAKER) == [["Previous", "Play", "Next", "Mute"]] == on_tile(SPEAKER | {"device_class": "speaker"})
+    assert on_tile(BAR) == on_tile(OWN) == []
+    # One that takes only a level has nothing beside Play, which its tile has already.
+    assert on_tile({"supported_features": 4, "volume_level": 0.3}) == []
 
 
 @pytest.mark.parametrize(("state", "middle", "can"), [

@@ -498,9 +498,9 @@ async function check(browser, fixture, send) {
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
-      ...['level', 'set', 'warmth', 'color'].map(action => key + '.' + action), thermostat.key + '.temperature',
+      ...['level', 'set', 'warmth', 'color', 'key_effect'].map(action => key + '.' + action), thermostat.key + '.temperature',
       ...['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'key_tilt_open', 'key_tilt_close'].map(action => shade.key + '.' + action),
-      ...['play', 'pause', 'volume', 'key_next', 'key_previous', 'key_mute', 'key_off', 'key_louder', 'key_quieter', 'key_toggle'].map(action => media.key + '.' + action),
+      ...['play', 'pause', 'volume', 'key_next', 'key_previous', 'key_mute', 'key_off', 'key_louder', 'key_quieter', 'key_toggle', 'key_shuffle', 'key_repeat', 'key_source'].map(action => media.key + '.' + action),
     ].sort())
     assert.equal(spectator.observed.current().grants, undefined)
     assert.equal(await spectator.id('entry-' + key + '-power').count(), 0)

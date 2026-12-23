@@ -29,6 +29,12 @@ from panel_gateway.room_details import (
     _reads,
 )
 from panel_gateway.room_keys import key, row
+from panel_gateway.room_picks import (
+    order_actions,
+    order_keys,
+    source_action,
+    source_row,
+)
 
 # HA feature bits.
 _VOLUME_SET, _MUTE, _PREVIOUS, _NEXT, _TURN_OFF, _VOLUME_STEP, _PLAY_PAUSE = 4, 8, 16, 32, 256, 1024, 1 | 16384
@@ -49,20 +55,23 @@ def player_details(reported: Reported) -> Details:
     else:
         middle = key("play", "Play", draw="play", ready=state in ("paused", "idle"))
     track = state in ("playing", "paused")
-    rows = row([
-        *([key("key_previous", "Previous", draw="previous", ready=track)] if bits & _PREVIOUS else []), middle,
-        *([key("key_next", "Next", draw="next", ready=track)] if bits & _NEXT else []),
-    ])
+    before = [key("key_previous", "Previous", draw="previous", ready=track)] if bits & _PREVIOUS else []
+    after = [key("key_next", "Next", draw="next", ready=track)] if bits & _NEXT else []
     mute = [key(
-        "key_mute", "Mute", draw="silent" if muted else "sound", given={"on": not muted}, on=muted, ready=state in _SETTLED_PLAYER,
+        "key_mute", "Mute", draw="silent", given={"on": not muted}, on=muted, ready=state in _SETTLED_PLAYER,
     )] if bits & _MUTE and type(muted) is bool else []
+    shuffle, repeat = order_keys(reported, state in _SETTLED_PLAYER)
+    off = [key("key_off", "Turn off", draw="power", ready=state in _RUNNING)] if bits & _TURN_OFF else []
+    # A speaker's tile has these four as well, as on the original's card. A TV's tile has its name and state.
+    speaker = reported.get("device_class") != "tv" and bool(before or after or mute)
+    rows = row([*before, middle, *after, *(mute if speaker else [])], tile=speaker)
     if steps:
         rows += row([
-            key("key_quieter", "Quieter", draw="minus", ready=state in _RUNNING and level != 0), *mute,
+            key("key_quieter", "Quieter", draw="minus", ready=state in _RUNNING and level != 0), *([] if speaker else mute),
             key("key_louder", "Louder", draw="plus", ready=state in _RUNNING and level != 1),
         ], name=f"Volume {round(level * 100)}%" if level is not None and 0 <= level <= 1 else "Volume")
-        mute = []
-    rows += row([*mute, *([key("key_off", "Turn off", draw="power", ready=state in _RUNNING)] if bits & _TURN_OFF else [])])
+    rows += row([*([] if speaker or steps else mute), *shuffle, *repeat, *off])
+    rows += source_row(reported, state in _RUNNING)
     return {"keys": rows, **({"muted": muted} if type(muted) is bool else {}), **({"steps": True} if steps else {})}
 
 
@@ -110,6 +119,7 @@ def with_player(feature: ConnectedFeature, granted: Collection[str]) -> tuple[Co
             lambda _args, _before, state, _reported: state in ("off", "standby", "unavailable"), timeout=5.0,
         ),
         _taken(feature, "key_louder", "volume_up"), _taken(feature, "key_quieter", "volume_down"),
+        *order_actions(feature), source_action(feature),
     ]
     if "play" in granted and "pause" in granted:
         added.append(_taken(feature, "key_toggle", "media_play_pause"))

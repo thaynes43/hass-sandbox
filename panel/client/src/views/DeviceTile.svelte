@@ -43,12 +43,12 @@
 
   // The original's own buttons: presets on a grouped shade, up, stop and down on
   // a single one, play or pause and the volume on a speaker.
-  const button = (id: string, run?: Action, look = id) => run ? [{ id, run, look: LOOK[look] }] : []
+  const button = (id: string, run?: Action, look = id, on?: boolean) => run ? [{ id, run, on, look: LOOK[look] }] : []
   const scenes = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? (presets ?? []).flatMap(preset => button(preset.button, controls?.action(preset.entry, 'activate'))) : [])
   // Or the keys that the gateway describes for the tile, such as the tilt of a single shade.
   const described = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceKeys(controls, entry) : undefined)
-  const lower = $derived(scenes.length || !described ? scenes : described.rows.filter(row => row.tile).flatMap(row => row.all.map(([id, verb, more]) => ({
-    id, look: [more!.draw!, verb], run: { enabled: !more!.off, pending: id in described.asked, note: '', invoke() {
+  const lower = $derived(scenes.length || !described || span! < 2 ? scenes : described.rows.filter(row => row.tile).flatMap(row => row.all.map(([id, verb, more]) => ({
+    id, on: more!.on, look: [more!.draw!, verb], run: { enabled: !more!.off, pending: id in described.asked, note: '', invoke() {
       told = more!.tell && { say: more!.tell, at: place }
       described.press(row, id, more)
     } },
@@ -64,8 +64,8 @@
     const playback = controls?.playback(entry)
     return [
       ...(shade && !scenes.length ? (['shade_open', 'shade_stop', 'shade_close'] as const).flatMap(op => button(op, controls?.action(entry, op))) : []),
-      ...button('volume', volume && { ...volume, enabled: volume.enabled || loud, invoke: () => tuning = !loud }),
-      ...button('playback', playback, playback?.operation),
+      ...button('volume', volume && { ...volume, enabled: volume.enabled || loud, invoke: () => tuning = !loud }, 'volume', loud),
+      ...lower.length ? [] : button('playback', playback, playback?.operation),
     ]
   })
   const dial = $derived<Dial | undefined>(loud && controls ? { level: controls.volume, power: () => undefined, zero: true } : controls)
@@ -91,7 +91,10 @@
   const status = $derived(draft !== null ? (draft || loud ? `Release for ${draft}%` : 'Release to turn off') :
     waiting ? (waiting.level !== undefined ? `Setting ${waiting.level}%…` : waiting.on ? 'Turning on…' : 'Turning off…') :
     loud ? `Volume ${reported}%` : told && told.at === place && !note ? told.say :
+    playing ? [entry.state !== 'playing' && reading.value, reading.title, entry.attributes.media_artist].filter(Boolean).join(' · ') :
     (reading.glance || reading.value) + (detailText ? ` · ${detailText}` : ''))
+  // A speaker with a track says which, as the original's card does.
+  const playing = $derived(entry.kind === 'media_player' && reading.title !== entry.label && /^(playing|paused|buffering)$/.test(entry.state ?? ''))
   const humidity = $derived(entry.kind === 'climate' && !unavailable ? Number(entry.attributes.current_humidity ?? entry.attributes.humidity) : NaN)
 
   // The original tile: tap the name to switch, slide to set, tap the icon for
@@ -176,7 +179,7 @@
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
       <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
     {:else}
-      <span class="value">{status}</span>
+      <span class="value" class:clamp2={playing}>{status}</span>
     {/if}
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note}
       <span class="action-note" role="status">{note}</span>
@@ -200,10 +203,10 @@
   </button>
 {/snippet}
 
-{#snippet control({ id, run, look: [symbol, verb] }: ReturnType<typeof button>[number], words?: string)}
+{#snippet control({ id, run, on, look: [symbol, verb] }: ReturnType<typeof button>[number], words?: string)}
   <button type="button" class="control" class:pressed={pressed === id} data-testid="entry-{entry.key}-{id}"
-    aria-label="{verb} {entry.label}" aria-busy={run.pending} aria-pressed={id === 'volume' ? loud : undefined} disabled={!run.enabled}
-    onpointerdown={event => { press(event, run.invoke, id === 'playback'); pressed = id }}
+    aria-label="{verb} {entry.label}" aria-busy={run.pending} aria-pressed={on} disabled={!run.enabled}
+    onpointerdown={event => { press(event, run.invoke, /^p/.test(id) || id === 'key_mute'); pressed = id }}
     onpointermove={event => { if (move(event)) pressed = undefined }} onpointerup={() => pressed = undefined}
     onpointercancel={drop} onblur={drop} oncontextmenu={event => event.preventDefault()}
     onkeydown={event => keyPress(event, run.invoke)} onclick={event => invoke(event, run.invoke)}>
@@ -223,7 +226,7 @@
   </div>
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && lower.length}
     <div class="presets">
-      {#each lower as item (item.id)}{@render control(item, item.look[1])}{/each}
+      {#each lower as item, at (at)}{@render control(item, scenes.length || lower.length < 3 ? item.look[1] : '')}{/each}
     </div>
   {/if}
 </div>

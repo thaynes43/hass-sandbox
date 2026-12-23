@@ -4,8 +4,8 @@ import type { Entry } from './view-model.ts'
 
 /** `more` is what few keys need: their arguments, a drawing, whether it is on, that it cannot be pressed, and what the tile says meanwhile. */
 export type Key = [value: string, label: string, more?: { with?: Record<string, number | boolean>; draw?: string; on?: boolean; off?: boolean; tell?: string }]
-/** With `op` the row is one choice, and `now` is where the device is. Without it each key is a command of its own. */
-export interface KeyRow { op?: string; name?: string; now?: string | null; tile?: boolean; all: Key[] }
+/** With `op` the row is one choice, and `now` is where the device is. Without it each key is a command of its own. `fold` keeps a long row behind its name. */
+export interface KeyRow { op?: string; name?: string; now?: string | null; tile?: boolean; fold?: boolean; all: Key[] }
 
 const last = new Map<string, KeyRow[]>()
 /** The rows of keys as the gateway words them. A device that does not answer keeps its last ones, so no key moves. */

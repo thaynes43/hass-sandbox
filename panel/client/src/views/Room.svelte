@@ -6,7 +6,7 @@
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
-  import { planRoom, type Bank } from '../core/room-plan.ts'
+  import { fitRoom, type Bank } from '../core/room-plan.ts'
   import { roomLayout, shadePresets } from '../core/room-sections.ts'
   import { tall } from '../core/device-keys.ts'
   import Icon from '../shell/Icon.svelte'
@@ -54,9 +54,11 @@
   const rows = $derived(visible.flatMap(section => section.entries))
   let windowHeight = $state.raw(0)
   // A device with presets or a row of keys that this display may press needs a second row for them.
-  const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
+  // A speaker gives its row up before the room has to scroll: play and volume stay on it, the rest is in the sheet.
+  const plan = $derived(fitRoom($route.slug ?? '', visible, windowHeight,
     entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate')) ||
-      (tall(entry) && !!grants?.some(id => id.startsWith(entry.key + '.key_')))))
+      (tall(entry) && !!grants?.some(id => id.startsWith(entry.key + '.key_'))),
+    entry => entry.kind === 'media_player'))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }

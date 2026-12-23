@@ -17,6 +17,7 @@ from panel_gateway.lan_controls import (
 )
 from panel_gateway.policy import ActionSpec, PolicyError
 from panel_gateway.room_details import DetailCall
+from panel_gateway.room_picks import PickCall
 from panel_gateway.room_power import item_key
 from panel_gateway.upstream import upstream_value
 from tests.harness import async_test, of_type
@@ -36,8 +37,8 @@ from tests.test_lan_controls import READER, SECOND, LanHarness, identities, stat
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
 
 NEW = {
-    LAMP: ("warmth", "color"), SHADE: ("position", "tilt", "key_tilt_open", "key_tilt_close"),
-    PLAYER: ("key_next", "key_previous", "key_mute", "key_off", "key_louder", "key_quieter", "key_toggle"),
+    LAMP: ("warmth", "color", "key_effect"), SHADE: ("position", "tilt", "key_tilt_open", "key_tilt_close"),
+    PLAYER: ("key_next", "key_previous", "key_mute", "key_off", "key_louder", "key_quieter", "key_toggle", "key_shuffle", "key_repeat", "key_source"),
 }
 LIGHT = {
     "supported_color_modes": ["color_temp", "xy"], "color_mode": "color_temp", "brightness": 128,
@@ -122,14 +123,18 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
     for name in ("warmth", "color", *NEW[SHADE], *NEW[PLAYER]):
         for spec in (a for a in policy.actions.values() if a.action_id.endswith("." + name)):
             for call in spec.allowed_calls:
-                assert isinstance(call, DetailCall) and call.well_formed
+                assert call.well_formed
+                if isinstance(call, PickCall):  # a place in the device's own list, see test_room_picks
+                    continue
+                assert isinstance(call, DetailCall)
                 data.setdefault(f"{call.domain}.{call.service}", set()).add(str(call.service_data()))
     assert set(data) == {
         "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position", "cover.open_cover_tilt", "cover.close_cover_tilt",
         "media_player.media_next_track", "media_player.media_previous_track", "media_player.volume_mute",
         "media_player.turn_off", "media_player.volume_up", "media_player.volume_down",
-        "media_player.media_play_pause",
+        "media_player.media_play_pause", "media_player.shuffle_set", "media_player.repeat_set",
     }
+    assert data["media_player.repeat_set"] == {f"{{'repeat': '{mode}'}}" for mode in ("off", "all", "one")}
     assert len(data["light.turn_on"]) == 101 + 72 * 5
     assert len(data["cover.set_cover_position"]) == 101
     assert data["media_player.volume_mute"] == {"{'is_volume_muted': True}", "{'is_volume_muted': False}"}
@@ -186,7 +191,7 @@ def test_details_say_only_what_the_device_reports() -> None:
     assert [line.get("op") for line in shade.pop("keys")] == [None, "position"] and shade == {"position": 40, "tilt": 0}
     assert "details" not in reading(SHADE, "open", COVER | {"supported_features": 11})
     speaker = reading(PLAYER, "playing", SPEAKER)["details"]
-    assert len(speaker.pop("keys")) == 2 and speaker == {"muted": False}
+    assert len(speaker.pop("keys")) == 1 and speaker == {"muted": False}
     # Read for the commands only: the item's own attribute list does not grow.
     assert "current_tilt_position" not in reading(SHADE, "open", COVER)["attributes"]
     assert set(reading(LAMP, "on", LIGHT)["attributes"]) <= {"brightness"}
@@ -434,13 +439,13 @@ async def test_a_move_still_queued_when_another_display_stops_the_shade_never_st
         assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover"]
 
 
-def test_only_a_shade_stop_and_three_tv_keys_are_answered_before_an_observation() -> None:
+def test_only_these_are_answered_before_an_observation() -> None:
     """That answer means that HA accepted the call. It is for those whose effect HA may never report."""
     package = Path(__file__).resolve().parents[1] / "panel_gateway"
-    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py", "room_players.py"]
+    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py", "room_picks.py", "room_players.py"]
     controls = compiled(), compile_lan_controls(entries(), identities(), entry_approval(), garage_stop=True)
     actions = [action for control in controls for action in control.policy.actions.values()]
     assert any(action.action_id.endswith(".stop_door") for action in actions)
     assert {action.action_id for action in actions if action.settled is not None} == {
-        f"{item_key(ROOM, SHADE)}.shade_stop", *(f"{item_key(ROOM, PLAYER)}.{name}" for name in ("key_louder", "key_quieter", "key_toggle")),
+        f"{item_key(ROOM, SHADE)}.shade_stop", f"{item_key(ROOM, LAMP)}.key_effect", *(f"{item_key(ROOM, PLAYER)}.{name}" for name in ("key_louder", "key_quieter", "key_toggle")),
     }

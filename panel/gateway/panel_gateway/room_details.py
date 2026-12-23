@@ -59,10 +59,13 @@ _POSITION, _TILT = 4, 128
 _READS = MappingProxyType({
     "light": frozenset({
         "supported_color_modes", "color_mode", "min_color_temp_kelvin", "max_color_temp_kelvin", "color_temp_kelvin", "hs_color",
+        "supported_features", "effect", "effect_list",
     }),
+    "fan": frozenset({"supported_features", "preset_mode", "preset_modes", "direction"}),
     "cover": frozenset({"supported_features", "current_position", "current_tilt_position", "device_class"}),
     "media_player": frozenset({
         "supported_features", "is_volume_muted", "media_title", "media_content_id", "media_position",
+        "source", "source_list", "shuffle", "repeat", "device_class",
     }),
 })
 _DATA: Mapping[tuple[str, str, str | None], Callable[[Any], bool]] = MappingProxyType({
@@ -75,6 +78,9 @@ _DATA: Mapping[tuple[str, str, str | None], Callable[[Any], bool]] = MappingProx
     ("cover", "open_cover_tilt", None): lambda v: v is None,
     ("cover", "close_cover_tilt", None): lambda v: v is None,
     ("media_player", "volume_mute", "is_volume_muted"): lambda v: type(v) is bool,
+    ("media_player", "shuffle_set", "shuffle"): lambda v: type(v) is bool,
+    ("media_player", "repeat_set", "repeat"): lambda v: v in ("off", "all", "one"),
+    ("fan", "set_direction", "direction"): lambda v: v in ("forward", "reverse"),
     ("media_player", "media_next_track", None): lambda v: v is None,
     ("media_player", "media_previous_track", None): lambda v: v is None,
     ("media_player", "media_play_pause", None): lambda v: v is None,
@@ -89,7 +95,7 @@ class DetailCall(ServiceCall):
     """One exact call with at most one bounded value."""
 
     name: str | None = None
-    amount: int | bool | tuple[int, int] | None = None
+    amount: int | bool | str | tuple[int, int] | None = None
 
     @property
     def well_formed(self) -> bool:
@@ -299,6 +305,12 @@ def _shade_actions(feature: ConnectedFeature) -> list[ActionSpec]:
 
 def add_room_details(policy: Policy) -> Policy:
     """``policy`` with the extra commands of each room item that already has the matching grant."""
+    from panel_gateway.room_picks import (
+        effect_details,
+        effect_keys,
+        fan_details,
+        fan_keys,
+    )
     from panel_gateway.room_players import player_details, with_player
     from panel_gateway.room_tilt import tilt_details, tilt_keys
 
@@ -314,7 +326,9 @@ def add_room_details(policy: Policy) -> Policy:
             granted = {action.action_id.removeprefix(key + ".") for action in feature.actions}
             kind = (feature.kind, feature.group)
             if kind == ("light", "lights") and "level" in granted:
-                actions, details = _light_actions(feature), light_details
+                actions, details = [*_light_actions(feature), *effect_keys(feature)], effect_details
+            elif kind == ("fan", "fans") and "level" in granted:
+                actions, details = fan_keys(feature), fan_details
             elif kind == ("cover", "covers") and {"shade_open", "shade_close"} <= granted and (view_id, feature.entity) in KNOWN_SHADES:
                 actions, details = [*_shade_actions(feature), *tilt_keys(feature)], tilt_details
             elif kind == ("media_player", "media") and "volume" in granted:

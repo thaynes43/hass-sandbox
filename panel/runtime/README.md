@@ -96,9 +96,10 @@ already grants. It needs no new grant, and only the control displays get them:
 
 | Existing room grant | Added commands |
 | --- | --- |
-| Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
+| Light `level` | `warmth` (color temperature in 50 K steps), `color` and `key_effect` |
+| Fan `level` | `key_mode` (such as Breeze) and `key_direction` |
 | Known shade open and close, both | `position` and `tilt`, whole percents; `key_tilt_open` and `key_tilt_close` where the shade reports both |
-| Speaker or TV `volume` | `key_next`, `key_previous` and `key_mute`; for a TV also `key_off`, and `key_louder` and `key_quieter` where it takes no level |
+| Speaker or TV `volume` | `key_next`, `key_previous`, `key_mute`, `key_shuffle`, `key_repeat` and `key_source`; for a TV also `key_off`, and `key_louder` and `key_quieter` where it takes no level |
 | TV `volume`, `play` and `pause`, all three | `key_toggle`, Play or Pause in one key while it only says that it is on |
 
 Most shades tilt only with the cloth down, and a tilt sent to an open one could
@@ -112,6 +113,11 @@ The gateway describes these keys itself, in `details.keys`: their words, order,
 drawings, arguments and what can be pressed now. A display draws the list and
 sends a pressed key back. A `key_` command is admitted only while the list offers
 exactly that key with those arguments, so a new key needs no new client code.
+A source, an effect and a fan's mode are names from the device's own list. The
+key sends the place in that list and a mark of the name, and the gateway puts the
+name in as the call goes out. A list that changed in between is refused. Most
+lights never report their effect, so there "confirmed" means that Home Assistant
+accepted the call.
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches
