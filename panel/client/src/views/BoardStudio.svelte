@@ -12,7 +12,7 @@
 
   // Everything that writes to the board. It is mounted only with a live session and a first reading,
   // and each change is one request followed by readings.
-  let { ask, first, tab, offline, now, source }: { ask: Ask; first: BoardRead; tab: string; offline: boolean; now: number; source?: string } = $props()
+  let { ask, first, tab, offline, now, source, go }: { ask: Ask; first: BoardRead; tab: string; offline: boolean; now: number; source?: string; go?: (tab: string) => void } = $props()
   // svelte-ignore state_referenced_locally
   let read = $state.raw(first)
   let busy = $state.raw('')
@@ -95,7 +95,7 @@
 </script>
 
 {#snippet swatches(value: string, pick: (code: string) => void, blank: string)}
-  <div class="swatches">
+  <div class="choices">
     <button type="button" class="chip" aria-pressed={!value.trim()} onclick={() => pick(blank)}>{blank ? 'Erase' : 'None'}</button>
     {#each SWATCHES as [code, title] (code)}
       <button type="button" class="swatch vb" aria-label={title} aria-pressed={value === code} onclick={() => pick(code)}><span data-color={code}></span></button>
@@ -194,23 +194,24 @@
 </div>
 
 <style>
-  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.45fr) minmax(370px, 1fr); gap: var(--gap); min-height: 0; }
+  /* Shared by every Board editor below: compact text, 48px touch targets, one look for each control. */
+  .studio { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.45fr) minmax(340px, 1fr); gap: var(--gap); min-height: 0; }
   .studio.wide { grid-template-columns: minmax(0, 1fr); }
-  .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
-  .compose > :global(*), .side > :global(*) { flex: none; }
-  .choices, .swatches, .told-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .told-row { min-height: 56px; }
-  .chip { min-height: 56px; padding: 0 18px; background: var(--high); }
-  .chip[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
-  .chip:disabled { opacity: 0.55; }
-  .swatch { display: grid; grid-template: 1fr / 1fr; place-content: stretch; width: 56px; min-width: 56px; min-height: 56px; padding: 6px; border-radius: var(--control); }
+  .studio > :global(.card) { padding: 14px; gap: 10px; overflow-y: auto; touch-action: pan-y; }
+  .studio > :global(.card > *) { flex: none; }
+  .studio :global(h2) { font: 600 17px/22px var(--font); }
+  .studio :global(p), .studio :global(label), .studio :global(.muted) { font: 400 15px/20px var(--font); }
+  .studio :global(.choices), .told-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .studio :global(.chip), .told-row .chip { min-width: 48px; min-height: 48px; padding: 0 14px; font: 500 16px/20px var(--font); }
+  .studio :global(.chip:not(.primary, .tint, .fail)) { background: var(--high); }
+  .studio :global([aria-pressed='true']), .studio :global([aria-checked='true']), .studio :global([aria-expanded='true']) { background: var(--selected); color: var(--on-selected); }
+  .studio :global(:disabled) { opacity: 0.55; }
+  .studio :global(input), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
+  .studio :global(.warn), .studio :global(.fail:not(.chip)), .told-row p { padding: 6px 12px; border-radius: var(--control); }
+  .swatch { display: grid; grid-template: 1fr / 1fr; place-content: stretch; width: 48px; min-width: 48px; min-height: 48px; padding: 5px; border-radius: var(--control); }
   .swatch > span { width: 100%; height: 100%; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }
-  textarea, input { width: 100%; min-height: 56px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: var(--body); }
-  .choices input { width: auto; min-width: 220px; }
   textarea { resize: none; }
-  .warn, .fail, p.tint { padding: 8px 14px; border-radius: var(--control); }
-  .muted { font: var(--detail); }
-  @media (max-height: 800px) { .studio > .card { padding: 12px; gap: 8px; } }
+  .told-row { min-height: 48px; font: 400 15px/20px var(--font); }
   @media (max-width: 860px) { .studio { grid-template: auto / 1fr; overflow-y: auto; } .studio > :global(.card) { overflow: visible; } }
 </style>

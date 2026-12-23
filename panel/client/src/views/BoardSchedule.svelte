@@ -48,7 +48,7 @@
         {#each Object.entries(SETTINGS) as [key, { label, min, max, unit }] (key)}
           {@const value = draft[key]}
           {#if Array.isArray(value)}
-            <div class="times" role="group" aria-label={label}>
+            <div class="choices" role="group" aria-label={label}>
               <p>{label}</p>
               {#each value as time, at (at)}
                 <span class="time">
@@ -75,18 +75,10 @@
 </section>
 
 <style>
-  .stack > * { flex: none; }
-  .unit { flex-wrap: wrap; }
-  .chip { min-height: 56px; padding: 0 18px; background: var(--high); }
-  .chip[aria-checked='true'], .chip[aria-expanded='true'] { background: var(--selected); color: var(--on-selected); }
-  .chip:disabled { opacity: 0.55; }
-  .settings { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; padding: 14px; border-radius: var(--control); background: var(--canvas); }
-  .times { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .times > p, label { font: var(--detail); color: var(--muted); }
-  label { display: grid; gap: 6px; }
+  .unit { flex-wrap: wrap; gap: 8px; min-height: 60px; }
+  .settings { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 10px; border-radius: var(--control); background: var(--canvas); }
+  label { display: grid; gap: 4px; color: var(--muted); }
   .time { display: flex; }
-  input { width: 120px; min-height: 56px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--surface); color: var(--ink); font: var(--body); }
-  input[type='time'] { width: 150px; }
-  .muted { font: var(--detail); }
-  .warn, .fail { padding: 8px 14px; border-radius: var(--control); }
+  input[type='number'] { width: 96px; }
+  input[type='time'] { width: 136px; }
 </style>

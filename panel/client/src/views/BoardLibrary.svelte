@@ -111,14 +111,7 @@
 {/if}
 
 <style>
-  .choices { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .chip { min-height: 56px; padding: 0 18px; background: var(--high); }
-  .chip[aria-pressed='true'], .item[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
-  .chip:disabled { opacity: 0.55; }
-  .items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 10px; border-radius: var(--control); background: var(--high); font: var(--label); }
+  .items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px; border-radius: var(--control); background: var(--high); font: 500 16px/20px var(--font); }
   .item > :global(.vb) { width: 100%; }
-  .muted { font: var(--detail); }
-  .warn { padding: 8px 14px; border-radius: var(--control); }
-  input { width: 100%; min-height: 56px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: var(--body); }
 </style>
