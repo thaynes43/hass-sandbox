@@ -73,8 +73,8 @@ test('each timer is one row with its name, when it is done, the time left, +1 mi
   assert.match(words(html), /Pasta timer done Tap to stop/)
   // The words Tom saw wrapped over two lines, with a duration as a computer writes it.
   assert.doesNotMatch(html, /0:12:00|Ends /)
-  const source = readFileSync(new URL('../src/views/TimerAlarm.svelte', import.meta.url), 'utf8')
-  assert.match(source, /\.kt-name, \.kt-meta > span \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/)
+  const styles = readFileSync(new URL('../src/styles/timers.css', import.meta.url), 'utf8')
+  assert.match(styles, /\.kt-name, \.kt \.kt-meta > span \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/)
   assert.deepEqual(buttons(html), [
     ['timer-details', ''], ['timer1-tile-add', '+1 min'], ['timer1-tile-cancel', ''], ['timer2-tile-add', '+1 min'], ['timer2-tile-cancel', ''],
     ['timer3-tile-stop', 'Pasta timer done Tap to stop'],
