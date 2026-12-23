@@ -49,11 +49,16 @@ test('missing, sleeping and offline readings are said plainly', () => {
   const offline = draw({}, { offline: true })
   assert.match(offline, /Last reported frame/)
   assert.doesNotMatch(offline, /On the board now|\bleft\b/)
-  const empty = draw({ source: undefined, expires: undefined, sequence: undefined, scheduled: [] }, { frame: undefined })
+  // The flaps say why they are blank, and the line beneath does not say it again.
+  const asleep = draw({ sleeping: true, wake: '7:30 AM' }, { frame: undefined, note: 'Sleeping until 7:30 AM' })
+  assert.equal(asleep.match(/Sleeping until 7:30 AM/g)?.length, 2, 'one line, and the name of the picture')
+  assert.match(asleep, /<strong[^>]*>Sleeping until 7:30 AM<\/strong>/)
+  const empty = draw({ source: undefined, expires: undefined, sequence: undefined, scheduled: [] }, { frame: undefined, note: 'No frame available' })
   assert.match(empty, /No frame available/)
   assert.match(empty, /No expiry reported/)
   assert.match(empty, /Up next<\/h2> ?<p class="muted[^"]*">Unavailable/)
   assert.match(empty, /Nothing scheduled/)
+  assert.doesNotMatch(empty, /Show less|Show all/, 'an empty queue has nothing to fold')
 })
 
 test('each tab follows its own grant and a display without one gets only Now', () => {

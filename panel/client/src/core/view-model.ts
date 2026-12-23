@@ -120,6 +120,8 @@ export interface Entry {
   boardFrame?: string
   /** The controller can report its schedule even while there is no current frame. */
   hasBoardStatus?: true
+  /** Set while the Board sleeps: when it wakes, in words. */
+  boardSleep?: string
   key: string
   label: string
   group: string
@@ -479,7 +481,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     // Exactly 132 cells from the Board's own alphabet. The detail validates status separately.
     const frame = raw.boardFrame
     if (typeof frame === 'string' && /^[ A-Z0-9!@#$()+&=;:'"%,./?a-h-]{132}$/.test(frame)) entry.boardFrame = frame
-    if (isModel(raw.boardStatus)) entry.hasBoardStatus = true
+    if (isModel(raw.boardStatus)) {
+      entry.hasBoardStatus = true
+      const sleep = boardSleep(raw.boardStatus)
+      if (sleep) entry.boardSleep = sleep
+    }
   }
   if (group === 'timers' && (kind === 'timer' || kind === 'input_boolean')) {
     const slot = raw.timerSlot
@@ -813,6 +819,17 @@ export function isCountingDown(entry: Entry): boolean {
  * Turns one entry into the words shown for it. Only the entry's own state and
  * attributes are used, plus the local clock for times.
  */
+export function boardSleep({ sleeping, wake }: Record<string, unknown>): string {
+  return sleeping !== true ? '' : 'Sleeping' +
+    (typeof wake === 'string' && /^(?:1[0-2]|[1-9]):[0-5]\d [AP]M$/.test(wake) ? ' until ' + wake : '')
+}
+
+/** Why the Board's flaps are blank, or nothing while they show a frame. */
+export function boardNote(entry?: Entry): string {
+  if (entry?.boardFrame?.trim()) return ''
+  return entry?.boardSleep ?? (entry?.boardFrame ? '' : entry?.hasBoardStatus ? 'No frame available' : 'Vestaboard is not reporting')
+}
+
 export function describe(entry: Entry, now: number): Reading {
   const { label, kind, state, attributes: a } = entry
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
@@ -932,9 +949,11 @@ export function describe(entry: Entry, now: number): Reading {
       }
     }
     default: {
-      const parsed = a.device_class === 'timestamp' ? null : numeric(state)
+      // An image or a button reports the moment it changed, without saying that it is one.
+      const moment = a.device_class === 'timestamp' || /^\d{4}-\d\d-\d\dT\d/.test(state)
+      const parsed = moment ? null : numeric(state)
       const value =
-        a.device_class === 'timestamp'
+        moment
           ? (clockText(state, now) ?? plain)
           : parsed !== null
             ? withUnit(trim(parsed), a.unit_of_measurement)

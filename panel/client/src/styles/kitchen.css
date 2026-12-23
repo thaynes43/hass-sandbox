@@ -138,9 +138,6 @@
 }
 .home .group .timer .time { line-height: 1.1; }
 .home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
-.home .group > .vb { width: 100%; }
-.home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
-.home .group[data-slot='home.board']:has(.vb) { background: #171717; }
 .home .group[data-slot='home.weather'].hero {
   background: linear-gradient(145deg, color-mix(in srgb, var(--selected), var(--surface) 34%), var(--surface));
   color: var(--ink);
