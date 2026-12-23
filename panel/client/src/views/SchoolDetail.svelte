@@ -432,6 +432,8 @@
   .schedule-dates button span:first-child { font-size: 0.9em; }
   .schedule-dates button span:last-child { font-weight: 650; }
   .schedule-dates [data-when='today'] { box-shadow: inset 0 0 0 2px var(--primary); }
+  /* Today keeps its ring over the light of a press. */
+  .schedule-dates [data-when='today']:active { box-shadow: inset 0 0 0 2px var(--primary), inset 0 0 0 50vmax color-mix(in srgb, currentColor 18%, transparent); }
   .schedule-dates [aria-pressed='true'] { background: var(--primary); color: var(--on-primary); }
   .cycle { display: grid; gap: 0.26em; }
   .cycle [role='row'] {

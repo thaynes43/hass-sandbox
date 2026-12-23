@@ -722,7 +722,7 @@ async def main() -> None:
                         elif cmd == "week" and args[0] in ("no_current", "no_high", "restore_targets"):
                             key = "climate.test_range"
                             if args[0] == "restore_targets":
-                                update = {"current_temperature": 68, "target_temp_high": 74}
+                                update = {"current_temperature": 68.5, "target_temp_high": 78.5}
                                 records[key]["a"].update(update)
                                 change = {"a": update}
                             else:

@@ -639,6 +639,16 @@ async function music(wall) {
   })
 }
 
+// The same build on a display without grants, as on a phone: the readings, and nothing to press.
+async function musicViewer(display) {
+  await display.id('music-glance').locator('.words').tap()
+  const sheet = display.id('detail').locator('article')
+  // The sheet's own line. The plain row, there until the sheet has loaded, says it in other words.
+  await sheet.locator('p.volume').filter({ hasText: 'Volume 25%' }).waitFor()
+  assert.equal(await sheet.locator('button, [role=slider]').count(), 0)
+  await back(display)
+}
+
 async function homeCards(wall, spectator, send) {
   await board(wall)
   await countdown(wall)
@@ -649,6 +659,7 @@ async function homeCards(wall, spectator, send) {
   await movies(wall)
   await calendar(wall)
   await music(wall)
+  await musicViewer(spectator)
 }
 
 module.exports = { homeCards, musicRoot, speaker }

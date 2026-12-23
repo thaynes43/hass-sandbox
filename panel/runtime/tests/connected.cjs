@@ -2722,7 +2722,7 @@ async function checkWeek(display) {
     await id('climate-current-' + key).getByText(current, { exact: true }).waitFor()
     await id('climate-target-' + key).filter({hasText: target}).waitFor()
   }
-  const compact = () => reading('dual', '68', '64–74°')
+  const compact = () => reading('dual', '68.5', '62.5–78.5°')
   await compact()
   assert.equal(await climate.locator('[data-testid^="entry-"]').first().getAttribute('data-testid'), 'entry-dual')
   await reading('zone_1', '66', '70°')
@@ -2738,13 +2738,18 @@ async function checkWeek(display) {
     for (const part of ['entry-dual', 'climate-current-dual', 'climate-target-dual', 'entry-zone_1', 'climate-current-zone_1', 'climate-target-zone_1']) {
       assert.ok(await id(part).evaluate(el => el.scrollWidth <= el.clientWidth + 1), part + ' is whole at ' + width)
     }
+    // A range takes two lines here. A cell grows with its text, so the row that holds the cells is the measure.
+    assert.ok(await range.evaluate(cell => {
+      const [name, now, set, row] = [...cell.children, cell.querySelector('.set'), cell.parentElement].map(el => el.getBoundingClientRect())
+      return set.top >= name.bottom - 1 && set.bottom <= Math.min(now.bottom, row.bottom) + 1
+    }), 'both lines of the range fit at ' + width)
   }
   await send('week no_current')
-  await reading('dual', '—', '64–74°')
+  await reading('dual', '—', '62.5–78.5°')
   await send('week restore_targets')
   await compact()
   await send('week no_high')
-  await reading('dual', '68', '—')
+  await reading('dual', '68.5', '—')
   await send('week restore_targets')
   await compact()
   await id('arrange').tap()
@@ -2756,7 +2761,7 @@ async function checkWeek(display) {
   await send('week range_lost')
   await id('climate-mode-dual').filter({hasText: 'Unavailable'}).waitFor()
   await reading('dual', '—', 'Offline')
-  for (const stale of ['64°', '74°', '68°']) assert.equal(await range.getByText(stale).count(), 0)
+  for (const stale of ['62.5', '78.5', '68.5']) assert.equal(await range.getByText(stale).count(), 0)
   await reading('zone_1', '66', '70°')
   await send('week range_back')
   await compact()
@@ -2764,9 +2769,9 @@ async function checkWeek(display) {
 
   await climate.tap()
   await id('climate-detail').waitFor()
-  for (const word of ['66°', '67°', '68°', '70°', 'Heating', '38%']) await text(word)
-  await text('64°')
-  await text('74°')
+  for (const word of ['66°', '67°', '68.5°', '70°', 'Heating', '38%']) await text(word)
+  await text('62.5°')
+  await text('78.5°')
   await send('week zone_lost')
   await text('66°', false)
   await text('Unavailable')

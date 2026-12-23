@@ -113,6 +113,11 @@ test('the Home floor is read-only, named, and keeps current, target and mode acc
   }
   assert.match(words(entry('heat', { current_temperature: 68.5, temperature: 70, unit_of_measurement: '°F' })), /Current: 68\.5°F Target: set70°F/)
   assert.match(html, /<span class="word[^>]*>set<\/span>/, 'a target reads as a setting, never as a second temperature')
+  // A range keeps its half degrees. It is marked, so that a short place can break it after the dash.
+  const range = draw(entry('heat_cool', { current_temperature: 69.3, target_temp_low: 62.5, target_temp_high: 78.5 }))
+  assert.match(range, /class="set[^"]* pair"/)
+  assert.match(range.replace(/<[^>]*>/g, ''), /Current: 69\.3° Target: 62\.5–78\.5°/)
+  assert.doesNotMatch(html, /class="[^"]*\bpair\b/)
   // It stays so in the narrowest cell, where only a degree sign may go.
   assert.doesNotMatch(readFileSync(new URL('../src/views/ClimateGlance.svelte', import.meta.url), 'utf8'), /\.word \{ display: none/)
   assert.doesNotMatch(html, /<button|<input|<select|Heating|Idle/)

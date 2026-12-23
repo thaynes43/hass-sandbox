@@ -277,6 +277,8 @@
   }
   .dates button:nth-child(7n+1), .dates button:nth-child(7n) { background: color-mix(in srgb, var(--surface) 80%, var(--high)); }
   .dates button[aria-current] { background: color-mix(in srgb, var(--primary) 12%, var(--surface)); box-shadow: inset 0 0 0 2px var(--primary); }
+  /* Today keeps its ring over the light of a press. */
+  .dates button[aria-current]:active { box-shadow: inset 0 0 0 2px var(--primary), inset 0 0 0 50vmax color-mix(in srgb, currentColor 18%, transparent); }
   .day { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
   .number { padding-inline: .38em; }
   [aria-current] .number { border-radius: var(--pill); background: var(--primary); color: var(--on-primary); }
@@ -298,6 +300,6 @@
   button.agenda-title { margin-block: -10px; }
   .listed .muted { white-space: pre-line; }
   @media (hover: hover) and (pointer: fine) {
-    .dates button:hover { box-shadow: inset 0 0 0 2px var(--primary); }
+    .dates button:hover:not(:active) { box-shadow: inset 0 0 0 2px var(--primary); }
   }
 </style>
