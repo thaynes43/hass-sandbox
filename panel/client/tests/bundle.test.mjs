@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { checkBundle } from '../scripts/check-bundle.mjs'
+import { checkBundle, checkIndependent } from '../scripts/check-bundle.mjs'
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'panel-bundle-'))
@@ -76,6 +76,35 @@ function splitFixture(t) {
   saveManifest()
   return { directory, input, manifest, write, gzip, saveManifest }
 }
+
+test('Theme, Diagnostics, the chime and the Stop button may not need a sheet file', (t) => {
+  const { directory, manifest, saveManifest } = splitFixture(t)
+  const views = ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte']
+  const ring = ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts']
+  const check = (controls) => {
+    saveManifest()
+    return checkIndependent(directory, { controls })
+  }
+  Object.assign(manifest, {
+    home: { file: 'assets/main.js', name: 'index' },
+    common: { file: 'assets/shared.js', name: 'common', imports: ['home'] },
+    sheet: { file: 'assets/child.js', name: 'sheet', imports: ['home', 'common'] },
+  })
+  for (const source of views) manifest[source] = { file: 'assets/view.js', name: 'View', imports: ['home', 'common'] }
+  assert.deepEqual(check(false), views)
+  assert.throws(() => check(true), /TimerAlarm\.svelte has no file of its own/)
+  for (const source of ring) manifest[source] = { file: 'assets/view.js', name: 'View', imports: ['common'] }
+  assert.deepEqual(check(true), [...views, ...ring])
+  for (const source of [...views, ...ring]) {
+    const { imports } = manifest[source]
+    manifest[source].imports = [...imports, 'sheet']
+    assert.throws(() => check(true), new RegExp(source.replace('.', '\\.') + ' needs the file "sheet"'))
+    manifest[source].imports = imports
+  }
+  // A sheet reached through a shared file stops them all the same.
+  manifest.common.imports.push('sheet')
+  assert.throws(() => check(false), /needs the file "sheet"/)
+})
 
 test('exempts only output reached exclusively through a real dynamic import', (t) => {
   const { directory, input, write, gzip } = splitFixture(t)

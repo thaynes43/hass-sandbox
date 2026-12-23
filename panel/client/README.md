@@ -555,9 +555,11 @@ cannot load it, so `runtime.ts` watches for a failed script of any view and
 hands it to the same watcher. The watcher reads `version.json` at once, and
 every 5 seconds while the server does not answer. When it answers, the page
 reloads by the rules above, with one difference: it waits for 2 seconds without
-a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
-then opens the card. The same limit of four spaced reloads applies, and a page
-that ran for half an hour starts again at one. A file that is cut off halfway
+a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
+next tap then opens the card. If the file fails again after each reload, the
+reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
+half an hour and starts the same series again, for as long as the file is
+missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
 
 ## Checks
