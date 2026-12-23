@@ -128,5 +128,8 @@
   @media (max-height: 850px) {
     .board { padding: 10px 16px; gap: 8px; }
     .now { gap: 16px; }
+    /* A long title leaves room for the artist and the state. */
+    .track { font: var(--value); font-weight: 600; }
+    .artist, .state { font: var(--title); }
   }
 </style>
