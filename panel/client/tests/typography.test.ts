@@ -39,6 +39,9 @@ function pixels(text: string, [width, height]: Size, em = NaN): number {
 }
 
 const timers = readFileSync(new URL('../src/views/TimerAlarm.svelte', import.meta.url), 'utf8')
+const calendarCard = readFileSync(new URL('../src/views/CalendarGlance.svelte', import.meta.url), 'utf8')
+const calendarSize = (selector: string): string => new RegExp(`\\n  \\${selector} \\{[^}]*font-size: ([^;]+);`).exec(calendarCard)?.[1] ?? assert.fail(selector)
+
 const TITLE = '.home .place > .group .title'
 const HERO = ".home .place > .group[data-slot='home.weather'].hero .lead .big"
 
@@ -47,7 +50,7 @@ for (const [name, size] of Object.entries(DISPLAYS)) {
     const text = pixels(value('.group', '--text'), size)
     const label = pixels(value(TITLE, 'font-size'), size, text)
     const reading = pixels(value('.group .reading:not(.tall) > .val', 'font-size'), size, text)
-    const event = pixels(value('.cal-row', 'font-size'), size, text)
+    const event = pixels(calendarSize('.cal-row'), size, text)
     assert.ok(text >= 13 && event >= 13 && label >= 13, `${text} ${event} ${label}`)
     assert.ok(label <= text, 'a label is never larger than its reading')
     assert.ok(reading >= text, 'a value is never smaller than its name')
@@ -55,9 +58,8 @@ for (const [name, size] of Object.entries(DISPLAYS)) {
     // The time left is the largest thing on a timer's row, with one timer or with three.
     const digits = [...timers.matchAll(/--digits: ([^;]+);/g)].map((match) => pixels(match[1], size, text))
     assert.ok(digits.length > 4 && Math.min(...digits) >= text * 1.5, `${digits} over ${text}`)
-    for (const selector of ['.cal-open', '.cal-time']) {
-      assert.ok(pixels(value(selector, 'font-size'), size, event) >= 12, selector)
-    }
+    assert.ok(pixels(value('.cal-open', 'font-size'), size, text) >= 12)
+    for (const selector of ['.cal-time', '.cal-date']) assert.ok(pixels(calendarSize(selector), size, event) >= 12, selector)
     assert.ok(pixels(value('.home .group.hero .lead .muted', 'font-size'), size, text) >= 12)
     // A smaller caption never takes the touch target with it.
     assert.ok(pixels(value('.frame header .chip', 'min-height'), size) >= 48)

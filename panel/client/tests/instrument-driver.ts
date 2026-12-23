@@ -1,4 +1,5 @@
 // In-memory only. The test supplies the simulated upstream, including all observations.
+import './app-styles.ts'
 import { mount, unmount } from 'svelte'
 import { PanelSession } from '../src/core/session.ts'
 import { writable } from '../src/core/store.ts'
@@ -6,8 +7,6 @@ import { MockNet, read } from './helpers.ts'
 import { CLIMATE_VIEW_ID, type Zone } from './climate-actions/climate-actions.ts'
 import { SHADES_VIEW_ID, type Unit } from './shades/shades.ts'
 import Sheet from './instruments/Sheet.svelte'
-import '../src/styles/app.css'
-import '../src/styles/kitchen.css'
 
 let session: PanelSession
 let net: MockNet

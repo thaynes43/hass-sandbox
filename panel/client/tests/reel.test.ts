@@ -318,16 +318,15 @@ test('the carousel shares the other paging cards’ swipe, arrow key and tap pat
   const button = /<button\b[\s\S]*?\n>/.exec(markup)?.[0] ?? ''
   assert.ok(carousel.includes('ontouchstart={press} ontouchend={release} ontouchcancel={cancel}'))
   assert.ok(carousel.includes('onkeydown={event => turn(keyStep(event), event)}'))
-  assert.ok(button.includes('onkeydown={(event) => turn(keyStep(event), event)}'))
-  assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
+  // Every other paging card has its own carousel, so the plain card is only tapped or held.
+  assert.doesNotMatch(button, /\{press\}|\{release\}|turn\(/)
   assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), [
-    'onclick=', 'oncontextmenu=', 'onkeydown=', 'onpointercancel=', 'onpointerdown=', 'onpointerleave=',
-    'onpointerup=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart=',
+    'onclick=', 'oncontextmenu=', 'onpointercancel=', 'onpointerdown=', 'onpointerleave=', 'onpointerup=',
   ])
   assert.match(script, /function boardInfo[^{]*\{[^}]*\}\): void \{\s*if \(group !== 'board' \|\| \$arrange.on \|\| !entries.length\) return/)
   // One place turns the page: only a card with something to turn, never while arranging, and with the clock
   // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
-  assert.ok(script.includes('const mark = $derived(movies?.label ?? noticeMark(notice))'))
+  assert.ok(script.includes('const mark = $derived(movies?.label)'))
   assert.ok(script.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.equal(script.match(/movieTurn\(/g)?.length, 1)
   assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, movieDeadline())'))

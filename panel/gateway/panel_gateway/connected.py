@@ -13,7 +13,8 @@ a scheduleGlance of one or two rows (OP1043 H11, see schedule_glance). Notificat
 sources may carry notices (with the publisher's boolean notificationPaused when it
 reports one), and matched kitchen timers and alarms carry timerSlot. The Home photos
 binding of the wall photo frame publisher may carry photoFilter, its displayed filter name,
-and photoRevision, an opaque name for its current frame (OP1310; see photo_reference).
+and photoRevision, an opaque name for its current frame (OP1310; see photo_reference),
+with photoRail, the same kind of names for the few photos on either side of it.
 A movieRows, countdowns or notices row may carry art, the same kind of opaque name for
 that row's published image, only when its path is exactly an approved publisher shape;
 a row without one keeps its earlier shape and the path never leaves the server (OP1327;
@@ -28,6 +29,10 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 The Home locks group may mark the lock expected to be unlocked with
 ``expectUnlocked: true`` when it binds the complete wall-display entry lock set.
+Any lock may also carry ``pending`` (locking, unlocking or error), which the gateway adds
+for the wall's request helper that Home binds beside it, or for a panel's own command
+(see entry_locks). A lock's change time is never sent: HA counts a return from an outage
+as a change, so the time would be wrong for every lock after each one.
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
@@ -45,7 +50,8 @@ The Back Yard spa fact uses the exact current sensor when that room binds it.
 Direct room cards whose view and complete entity match the public room tables, and
 whose entity is bound exactly once there, use the curated label and carry roomSection
 (including an empty top-grid heading) and one-based roomOrder. These annotations add
-no entries or subscriptions (OP1341).
+no entries or subscriptions (OP1341). The one tile the original wires the other way
+round also carries ``iconSwitch: true``.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -61,6 +67,7 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from panel_gateway.art_reference import IDLE_KEY, IDLE_URL_KEY
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -71,7 +78,14 @@ from panel_gateway.checker_rows import checker_rows, row_prefix
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
-from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference, photo_revision
+from panel_gateway.photo_reference import (
+    PHOTO_OPTIONS_KEY,
+    PHOTO_PICKER,
+    PHOTO_URL_KEY,
+    photo_rail,
+    photo_reference,
+    photo_revision,
+)
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     Attributes,
@@ -86,7 +100,10 @@ from panel_gateway.policy import (
 from panel_gateway.room_exterior import ROOMS as _EXTERIOR_ROOMS
 from panel_gateway.room_facts import LABEL_KEY as _GLANCE_LABEL_KEY
 from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
-from panel_gateway.room_facts import GlanceFact, glance_fact
+from panel_gateway.room_facts import TEXT_KEY as _GLANCE_TEXT_KEY
+from panel_gateway.room_facts import GlanceFact, GlanceWords, glance_fact, glance_words
+from panel_gateway.room_icons import ICON_KEY as _ICON_KEY
+from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
@@ -95,6 +112,7 @@ from panel_gateway.schedule_week import schedule_week
 from panel_gateway.summaries import (
     _UNSAFE_TEXT,
     KEYS,
+    notification_idle_art,
     notification_paused,
     notification_rows,
     summary,
@@ -129,6 +147,10 @@ _ROOM_CARDS: dict[tuple[str, str], tuple[str, str, int]] = {
     for view_id, cards in rooms.items()
     for order, (entity, section, label) in enumerate(cards, start=1)
 }
+
+# On the original, a tap on a tile's name switches it and a tap on its icon opens
+# details. Only this fan is configured the other way round.
+_ICON_SWITCHES = frozenset({("rooms/primary", "fan.primary_bedroom_fan_fan")})
 
 HOME_GROUPS = frozenset(
     {
@@ -241,6 +263,14 @@ _ENTRY_LOCK_EXPECTATIONS = {
     "lock.bulkhead_lock": "locked",
     "lock.mudroom_door_lock": "unlocked",
 }
+# The request helper of each lock in wall_display_entry_locks_pending.yaml: it reads
+# "locking" or "unlocking" until the lock arrives, and "error" after a minute without it.
+_ENTRY_LOCK_PENDING = {
+    "lock.front_door_lock": "input_select.front_door_lock_pending",
+    "lock.side_door_lock": "input_select.side_door_lock_pending",
+    "lock.bulkhead_lock": "input_select.bulkhead_lock_pending",
+    "lock.mudroom_door_lock": "input_select.mudroom_lock_pending",
+}
 # ImmichFetcherApp publishes this sensor with state "idle", "fetching" or "error" and
 # timezone-aware ISO last_fetch / next_fetch beside an int last_fetch_count, people,
 # album, filter and path details. Only these three keys are retained (OP1311).
@@ -281,8 +311,12 @@ class ConnectedFeature(FeatureSpec):
     timer_name: str | None = None
     yard_position: int | None = None
     expect_unlocked: bool = False
+    pending_helper: str | None = None
     glance: GlanceFact | None = None
+    glance_words: GlanceWords | None = None
+    icon: str | None = None
     room_card: tuple[str, str, int] | None = None
+    icon_switch: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -311,8 +345,12 @@ class ConnectedFeature(FeatureSpec):
         cycle: Rotation | None = None
         countdowns: list[dict[str, str | bool]] = []
         notices: list[dict[str, str | bool | int]] = []
+        idle: str | None = None
         paused: bool | None = None
         attrs: dict[str, AttributeValue] = {}
+        # The deployed dashboard hides both school cards while this input is off. An input
+        # that is missing or unknown is a fault, and is never read as a day off.
+        season = states.get(self.season) if self.season and self.group in ("lunch", "schedule") else None
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
         elif self.group == "timers" and self.entity in _KITCHEN_TIMER_NAME_ENTITIES and _ENTITY_ID_IN_TEXT.search(state):
@@ -332,7 +370,7 @@ class ConnectedFeature(FeatureSpec):
                         value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
-            if self.last_changed and self.group == "garage" and self.kind == "cover":
+            if self.last_changed and self.kind == "cover":
                 changed = last_changed_text(reported.get(LAST_CHANGED_MARKER))
                 if changed is not None:
                     attrs["last_changed"] = changed
@@ -354,12 +392,13 @@ class ConnectedFeature(FeatureSpec):
                 rejected = self.group == "schedule" and any(
                     value is REJECTED_SCHEDULE_FIELD for value in reported.values()
                 )
-                if rejected or (school_summary and (not self.season or states.get(self.season) != "on")):
+                if rejected or (school_summary and season not in ("on", "off")):
                     state = None
                     attrs.clear()
                 elif lunch_error or state not in ("error", "failed", "stale"):
                     now = datetime.now(UTC)
-                    # Apply the same positive season and selection gates to detail.
+                    # Apply the same season and selection gates to detail. A day out of
+                    # season keeps the next listed menu and rotation, marked schoolOut.
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
@@ -374,6 +413,7 @@ class ConnectedFeature(FeatureSpec):
                         notices = notification_rows(reported)
                         # The pause flag only describes a published list the panel can show.
                         paused = notification_paused(reported) if notices else None
+                        idle = None if notices else notification_idle_art(reported)
                     text = summary(
                         self.group, reported, selection=selected, now=now, source_state=state
                     )
@@ -384,6 +424,9 @@ class ConnectedFeature(FeatureSpec):
                         if school_summary and not lunch_error:
                             state = None
                             attrs.clear()
+        if season == "off":
+            state = None  # The listings stay; a day off has no summary or fault of its own.
+            attrs.clear()
         # The declared contact type is needed even with no reading. Never keep
         # a previous measurement or message alongside unknown/unavailable.
         if (state is None and self.group in ("garage", "locks") and self.kind == "binary_sensor"
@@ -407,8 +450,17 @@ class ConnectedFeature(FeatureSpec):
             result["expectUnlocked"] = True
         if self.glance is not None:
             result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
+        if self.glance_words is not None:
+            result[_GLANCE_TEXT_KEY] = self.glance_words.text(state)
+            if state is not None and self.kind == "sensor":
+                # A machine's own word for "finished" is not a reading. The tile says what the summary says.
+                result["state"] = self.glance_words.states.get(state, state)
+        if self.icon is not None:
+            result[_ICON_KEY] = self.icon
         if self.room_card is not None:
             _, result["roomSection"], result["roomOrder"] = self.room_card
+            if self.icon_switch:
+                result["iconSwitch"] = True
         if states.get(self.entity) == "unknown" and (
             self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
         ):
@@ -419,6 +471,8 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if season == "off":
+            result["schoolOut"] = True
         if days:
             result["schoolDays"] = days
         if menus:
@@ -433,6 +487,8 @@ class ConnectedFeature(FeatureSpec):
             result["notices"] = notices
             if paused is not None:
                 result["notificationPaused"] = paused
+        if idle is not None:
+            result[IDLE_KEY] = idle
         if self.entity == _PHOTO_PUBLISHER and self.group == "photos" and state in _PHOTO_STATES:
             name = photo_filter((attributes or {}).get(self.entity, {}).get(_PHOTO_FILTER_KEY))
             if name is not None:
@@ -441,6 +497,8 @@ class ConnectedFeature(FeatureSpec):
             path = photo_reference((attributes or {}).get(self.entity, {}).get(PHOTO_URL_KEY))
             if path is not None:
                 result["photoRevision"] = photo_revision(path)
+                if rail := photo_rail(attributes or {}):
+                    result["photoRail"] = rail
         if self.entity == _FETCH_PUBLISHER and self.group == "photos" and state in _FETCH_STATES:
             reported = (attributes or {}).get(self.entity, {})
             last = fetch_time(reported.get("last_fetch"))
@@ -519,6 +577,29 @@ def calendar_display_title(value: object) -> str | None:
     return calendar_title(value)
 
 
+def calendar_display_text(value: object, limit: int) -> str:
+    """An event's place or notes for reading, with its own line breaks.
+
+    Every line meets the title policy except for its length. A line that does not
+    is replaced, so that a reader knows something is missing. Never use the result
+    to decide on a write or to confirm one.
+    """
+    if not isinstance(value, str):
+        return ""
+    lines: list[str] = []
+    for raw in value.splitlines():
+        line = " ".join(raw.split(" ")).strip().replace(" > ", " › ")
+        if line and (
+            not _valid_label_text(line) or _ENTITY_ID_IN_TEXT.search(line) or _UNSAFE_TEXT.search(line)
+            or any(unicodedata.category(ch) == "Cf" for ch in line)
+        ):
+            line = "[not shown]"
+        if line or (lines and lines[-1]):
+            lines.append(line)
+    text = "\n".join(lines).strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def photo_filter(value: object) -> str | None:
     """The photo frame's displayed filter name as a plain label, or ``None`` (fail closed).
 
@@ -594,6 +675,17 @@ def kitchen_alarm_pairs(policy: Policy) -> tuple[tuple[int, str, str], ...]:
     )
 
 
+def home_lock_counts(policy: Policy) -> tuple[int, int, int]:
+    """How many entry locks Home binds, how many of them have their request helper, and how many exist."""
+    home = policy.views.get("home")
+    helped = {
+        feature.entity: feature.pending_helper is not None for key in (home.features if home else ())
+        if isinstance(feature := policy.features[key], ConnectedFeature)
+        and feature.group == "locks" and feature.entity in _ENTRY_LOCK_PENDING
+    }
+    return len(helped), sum(helped.values()), len(_ENTRY_LOCK_PENDING)
+
+
 def _feature(view_id: str, item: object) -> ConnectedFeature:
     if not isinstance(item, dict) or set(item) != _ITEM_KEYS:
         raise PolicyError("item_shape")
@@ -655,6 +747,7 @@ def load_policy(data: object) -> Policy:
             and len(lock_entities) == len(_ENTRY_LOCK_EXPECTATIONS)
             and set(lock_entities) == _ENTRY_LOCK_EXPECTATIONS.keys()
         )
+        lock_helpers = {f.entity for f in declared if f.group == "locks" and f.kind == "input_select"}
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
         bound = Counter(f.entity for f in declared)
@@ -664,11 +757,15 @@ def load_policy(data: object) -> Policy:
         for feature in declared:
             entity = feature.entity
             if bound[entity] == 1 and (room_card := _ROOM_CARDS.get((view_id, entity))) is not None:
-                feature = replace(feature, label=room_card[0], room_card=room_card)
+                feature = replace(
+                    feature, label=room_card[0], room_card=room_card, icon_switch=(view_id, entity) in _ICON_SWITCHES,
+                )
+            if bound[entity] == 1 and (icon := room_icon(view_id, entity)) is not None:
+                feature = replace(feature, icon=icon)
             if view_id != "home" and bound[entity] == 1 and not (use_current_spa and entity == _BACK_YARD_SPA_REFERENCE):
                 reference = _BACK_YARD_SPA_REFERENCE if use_current_spa and entity == _BACK_YARD_SPA_ENTITY else entity
                 if (fact := glance_fact(view_id, feature.kind, reference)) is not None:
-                    feature = replace(feature, glance=fact)
+                    feature = replace(feature, glance=fact, glance_words=glance_words(view_id, reference))
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
@@ -679,20 +776,28 @@ def load_policy(data: object) -> Policy:
                     attributes=feature.attributes | KEYS[feature.group] | (
                         {"days", "cycle"} if feature.group == "schedule" else
                         {"countdowns"} if feature.group == "countdown" else
-                        {"paused"} if feature.group == "notifications" else set()
+                        {"paused", IDLE_URL_KEY} if feature.group == "notifications" else set()
                     ),
                 )
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
-            if (
-                entry_locks_match and feature.group == "locks"
-                and _ENTRY_LOCK_EXPECTATIONS.get(feature.entity) == "unlocked"
-            ):
-                feature = replace(feature, expect_unlocked=True)
+            if view_id == "home" and feature.group == "locks":
+                # A missing lock takes only the "normally unlocked" mark from the others, so that the
+                # card cannot say all is well for three doors. Each keeps its own request and error.
+                if (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
+                    feature = replace(
+                        feature, last_changed=True,
+                        expect_unlocked=entry_locks_match and _ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
+                        pending_helper=helper if helper in lock_helpers and bound[helper] == 1 else None,
+                    )
+                elif entity in _ENTRY_LOCK_PENDING.values():
+                    feature = replace(feature, last_changed=True)  # Dates the request, never sent.
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {_PHOTO_FILTER_KEY, PHOTO_URL_KEY})
+            if view_id == "home" and feature.group == "photos" and feature.entity == PHOTO_PICKER:
+                feature = replace(feature, attributes=feature.attributes | {PHOTO_OPTIONS_KEY})
             if view_id == "home" and feature.group == "photos" and feature.entity == _FETCH_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | set(_FETCH_KEYS))
             if view_id == "home" and feature.group == "board" and feature.entity == _BOARD_PUBLISHER:

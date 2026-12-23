@@ -1,27 +1,29 @@
 <script lang="ts">
-  import { accessCounts, accessFlag, garageName } from '../core/access-view.ts'
+  import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownScenes } from '../core/countdown-view.ts'
   import { homeAgenda, previewCue } from '../core/agenda.ts'
-  import { calendarColor } from '../core/calendar-color.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
-  import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
+  import { noticeCard, swipeStep } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { accessState, describe, healthReadings } from '../core/view-model.ts'
+  import { accessState, boardNote, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
+  import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
   import CountdownGlance from './CountdownGlance.svelte'
-  import Photo from './Photo.svelte'
+  import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
+  import HealthGlance from './HealthGlance.svelte'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import MovieGlance from './MovieGlance.svelte'
+  import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -34,15 +36,16 @@
   // All four columns now have similar widths.
   const perLine = 32
 
+  const LOCK_ICONS: Partial<Record<AccessStatus, string>> = { unlocked: 'lock-open', moving: 'lock-moving', jammed: 'alert', failed: 'alert' }
+
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
   const place = $derived($slotOrder.indexOf(group))
   const source = $derived($view.byGroup[group] ?? [])
   const onlyCountdown = $derived(group === 'timers' && !source.length && !!$view.byGroup.countdown?.length)
   const live = session.state
-  const checkKinds = ['dependency', 'checker']
   const health = $derived(group === 'health' ? healthReadings(source, $now, !!bannerText($live)) : null)
   const checks = $derived(health && health.length > 2 && health.every((row) =>
-    row.healthHeartbeat || row.kind === 'appdaemon' || checkKinds.includes(row.kind)))
+    row.healthHeartbeat || row.kind === 'appdaemon' || row.kind === 'dependency' || row.kind === 'checker'))
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
@@ -63,47 +66,47 @@
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // Keep each garage door in the same place when its state changes.
   const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
-  const counts = $derived(group === 'locks' ? accessCounts(entries) : [])
+  const counts = $derived(accessCounts(group === 'locks' ? entries : doors))
   const more = $derived(counts.slice(1).reduce((sum, { flag, count }) => (flag ? sum + count : sum), 0))
   const lost = $derived(entries.filter((entry) => entry.kind === 'camera' && describe(entry, $now).tone === 'na').length)
   const floors = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate').slice(0, 4))
   /** One line has no room for the longer word. */
-  const reached = (text: string) => (text === 'Unavailable' ? 'Offline' : text)
-  // The reading under the name: what the locks add up to, how the cameras are, what the thermostats do.
+  const reached = (text: string) => text.replace('Unavailable', 'Offline').replace('unavailable', 'offline')
+  // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
   const doing = $derived([...new Set(floors.map((floor) => climateGlance(floor).doing))])
   const fact = $derived(one ? reached(describe(one, $now).value)
-    : counts.length ? counts[0].text + (more ? ` +${more}` : '')
+    : counts.length ? (counts[0].status === 'closed' ? 'Closed' : reached(counts[0].text) + (more ? ` +${more}` : ''))
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
     : reached(doing.length > 1 ? 'Mixed' : doing[0] ?? ''))
   // A short place holds the facts beside the icon. While arranging it holds only the heading.
-  const facts = $derived(!!(fact || doors.length) && (room > 2 || !$arrange.on))
-  const title = $derived(facts && one ? one.label : label)
+  const facts = $derived(!!fact && (room > 2 || !$arrange.on))
+  const title = $derived(!facts ? label : one ? one.label : doors.length && room < 3 ? 'Garage' : label)
   /** The surface behind a lock or a door: blue while it moves, red for a fault, amber for anything else to look at. */
   const surface = (flag?: string, status?: string | null) =>
     status === 'moving' ? 'tint busy' : flag === 'fail' ? flag : flag && 'warn'
   const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
-  const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
-    ? planGlance(entries, place, $now) : null)
+  const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   const badge = $derived(group === 'weather'
-    ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
+    ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
-    : counts[0]?.flag && counts[0].status === 'unlocked' ? 'lock-open' : face)
+    : group === 'locks' && counts[0]?.flag ? LOCK_ICONS[counts[0].status] ?? face : face)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch: both schools keep their own space on the published date.
-  const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
+  const lunch = $derived(group === 'lunch' ? lunchGlance(entries, $now, scheduleGlance($view.byGroup.schedule ?? [], $now)?.off) : null)
   // Schedule: today and the next rotation as two fixed rows. Without them the summary text shows as before.
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
   // An empty note reserves room for a granted button. Undefined means the button is absent.
   let playbackNote = $state.raw<string>()
-  // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
-  const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
+  // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
+  const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
+  const blank = $derived(group === 'board' ? boardNote(board) : '')
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state.raw(null)
@@ -113,40 +116,13 @@
     if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, room, held) : null)
-  // Notifications: the text on the display now. A swipe or an arrow key reads the others in the list, and
-  // the text chosen stays through the publisher's rotation until the reader steps back onto the one on
-  // the display, or it is no longer listed. Nothing is sent: the place is kept here only.
-  let pinned: NoticeHold | null = $state.raw(null)
-  const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
-  const paused = $derived(notice?.entry.notificationPaused === true)
-  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
   // The countdowns take the whole card. In Arrange it stays a single move target.
   const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(timers.stand.rows.map((row) => row.entry), $now) : [])
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label ?? noticeMark(notice))
+  const mark = $derived(movies?.label)
 
-  $effect(() => {
-    // A chosen text that is no longer listed is forgotten, even if it is listed again later.
-    if (pinned && notice?.live !== false) pinned = null
-  })
-
-  // Measure full, naturally wrapped rows, including after a font change or a swap.
-  // Keeping the overflow rows in layout means they can return when the card grows.
-  let preview = $state.raw<globalThis.HTMLSpanElement>()
+  /** Calendar rows that fit, for the count of the others. */
   let visible = $state.raw(0)
-  const rowCount = $derived(agenda?.rows.length)
-  $effect(() => {
-    const box = preview
-    if (!box || !rowCount) return
-    const rows = [...box.children]
-    const observer = new globalThis.ResizeObserver(() => {
-      const bottom = box.getBoundingClientRect().bottom
-      visible = rows.filter(row => row.getBoundingClientRect().bottom <= bottom + 0.5).length
-    })
-    observer.observe(box)
-    for (const row of rows) observer.observe(row)
-    return () => observer.disconnect()
-  })
 
   interface Contact { clientX: number; clientY: number; identifier: number }
   interface Gesture {
@@ -161,7 +137,6 @@
   function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
     if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
-    if (notice) pinned = noticeTurn(notice, pinned, step)
     else held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
@@ -230,10 +205,14 @@
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     {press} {release} {turn} cancel={() => from = undefined}
     select={label => held = { label, page: 0, until: movieDeadline() }} />
+{:else if group === 'notifications' && entries.length && !$arrange.on}
+  <NoticeGlance data-testid="group-notifications" {entries} now={$now} open={() => tap({ target: null })} />
+{:else if frame && !$arrange.on}
+  <PhotoGlance entry={frame} count={entries.length} open={() => tap({ target: null })} />
 {:else}
 <button
   type="button"
-  class="card group {surface(counts[0]?.flag, counts[0]?.status)}"
+  class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
   class:hero={place === 0 && group === 'weather'}
   class:schedule-ready={!!schedule}
   class:shared={playbackNote !== undefined}
@@ -242,7 +221,7 @@
   data-testid="group-{group}"
   data-arr={mode}
   data-count={entries.length}
-  aria-label={board ? label : undefined}
+  aria-label={group === 'board' ? blank || label : undefined}
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
@@ -255,10 +234,6 @@
         Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 9) boardInfo(event)
     start = undefined
   }}
-  onkeydown={(event) => turn(keyStep(event), event)}
-  ontouchstart={press}
-  ontouchcancel={() => (from = undefined)}
-  ontouchend={release}
 >
   {#if !music || $arrange.on}
   <span class="head">
@@ -275,12 +250,15 @@
     {:else if checks}
       {@const beat = plan.rows[0]?.entry}
       <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, $now).value : 'Unknown'}</span>
+    {:else if lunch}
+      {#if lunch.stale}<span class="tag" data-testid="lunch-stale">Stale</span>{/if}
+      <span class="meal-date" data-testid="lunch-date">{lunch.heading}</span>
     {:else if weather?.hidden}
       <span class="muted">{weather.hidden} more</span>
     {/if}
   </span>
   {/if}
-  {#if facts && fact}<span class="fact" data-active={doing.length > 1 ? undefined : fact}>{fact}</span>{/if}
+  {#if facts}<span class="fact" data-active={doing.length > 1 ? undefined : fact}>{fact}</span>{/if}
   {#if facts && (doors.length || floors.length)}
     <span class="cells">
       {#each doors as door (door.key)}
@@ -297,58 +275,20 @@
   {:else if music}
     <MusicGlance entry={music} others={entries.length - 1} note={playbackNote} />
   {:else if checks}
-    <span class="checkers" data-testid="health-glance">
-      {#each checkKinds as kind (kind)}
-        <span class={kind}>
-          {#each entries.filter((entry) => entry.kind === kind) as entry (entry.key)}
-            {@const state = entry.state ?? 'unknown'}
-            <span data-testid="entry-{entry.key}" data-state={state}>
-              <span role="img" aria-label={state}></span>{entry.label}
-            </span>
-          {/each}
-        </span>
-      {/each}
-    </span>
-  {:else if frame?.photoRevision && $detail?.group !== group}
-    {@const reading = describe(frame, $now)}
-    <span class="photo-frame"><Photo revision={frame.photoRevision} album={frame.photoFilter} /></span>
-    <span class="reading" data-testid="entry-{frame.key}">
-      <span class="grow ell">{reading.title}</span>
-      <span class="val">{reading.value}</span>
-    </span>
-  {:else if board}
-    <BoardFrame frame={board} />
+    <HealthGlance {entries} now={$now} />
+  {:else if group === 'board'}
+    <BoardFrame frame={board?.boardFrame} note={blank} />
   {:else if weather}
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
-    <span class="stack cal-preview" bind:this={preview} data-testid="calendar-preview">
-      {#each agenda.rows as row, index (index)}
-        <span class="cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}
-          data-calendar-color={calendarColor(row.entry.label)} aria-hidden={index >= visible}>
-          <span class="cal-time"><span>{row.date}</span><span>{row.when}</span></span>
-          <span>{row.title}</span>
-        </span>
-      {/each}
-    </span>
+    <CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}
-    <ScheduleGlance rows={schedule.rows} partial={schedule.partial} />
-  {:else if notice?.shown && fit}
-    {#if notice.shown.art && room > 2}
-      <Photo art revision={notice.shown.art} />
-    {/if}
-    <span class="note l{fit.lines}" class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
-    {#if paused || !notice.live}
-      <span class="reading muted">
-        {#if paused}
-          <span class="grow ell" data-testid="notice-paused">Paused</span>
-        {/if}
-        {#if !notice.live}
-          <span data-testid="notice-browsing">{paused ? '' : 'Browsing '}{notice.index + 1}/{notice.notices.length}</span>
-        {/if}
-      </span>
-    {/if}
+    <ScheduleGlance rows={schedule.rows} partial={schedule.partial} off={schedule.off} />
+  {:else if group === 'notifications'}
+    {@const card = noticeCard(entries, $now)}
+    <span class="note" data-testid="notice-glance">{card?.slides[card.at].text}</span>
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{movies.label}</span>

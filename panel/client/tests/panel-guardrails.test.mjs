@@ -27,6 +27,9 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
+  ['a changed notice controls import', 'src/views/NoticeGlance.svelte', "void import('./NoticeControls.svelte')", "void import('./Other.svelte')", /R11.*untraced component NoticeControls/],
+  ['notice controls on a viewer', 'src/views/NoticeGlance.svelte', '{#if acts && NoticeControls}', '{#if NoticeControls}', /R11.*untraced component NoticeControls/],
+  ['notice controls without a grant', 'src/views/NoticeGlance.svelte', "&& 'grants' in $live &&", '&&', /R11.*untraced component NoticeControls/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
   ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({row.share})"', 'style:width="{row.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
@@ -93,6 +96,11 @@ const regressions = [
   ['a carousel glide that repeats', 'src/views/Carousel.svelte', 'duration: still ? 0 : 280,', 'duration: still ? 0 : 280, iterations: 9,', /R12.*Carousel.*Web Animation/],
   ['a carousel glide that ignores reduced motion', 'src/views/Carousel.svelte', "globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches", 'false', /R12.*Carousel.*Web Animation/],
   ['a second carousel animation', 'src/views/Carousel.svelte', "  $effect(() => {", "  track?.animate({ transform: ['none'] })\n  $effect(() => {", /R12.*Carousel.*Web Animation/],
+  ['a second carousel image', 'src/views/Carousel.svelte', '<span class="deck-none">', '<img src={url} alt="" /><span class="deck-none">', /R11.*Carousel.*<img>/],
+  ['a direct carousel image', 'src/views/Carousel.svelte', '<img src={url}', '<img src={slide.src}', /R11.*Carousel.*<img>/],
+  ['a carousel image from another source', 'src/views/Carousel.svelte', '{@const url = slide.src && held[slide.src]}', '{@const url = slide.src}', /R11.*Carousel.*<img>/],
+  ['a carousel track that moves the layout', 'src/views/Carousel.svelte', 'style:transform="translateX({x * 100}%)"', 'style:left="{x * 100}%"', /R11.*Carousel.*StyleDirective/],
+  ['a carousel slide with a dynamic background', 'src/views/Carousel.svelte', 'style:translate=', 'style:background=', /R11.*Carousel.*StyleDirective/],
   ['a fast picture retry', 'src/views/Carousel.svelte', 'RETRY_MS = [2000,', 'RETRY_MS = [200,', /R12.*Carousel.*RETRY_MS/],
   ['a picture retry that does not slow down', 'src/views/Carousel.svelte', '18_000, 54_000]', '2000, 2000]', /R12.*Carousel.*RETRY_MS/],
   ['a replaced font', 'src/styles/kitchen.css', './Roboto.woff2', '/external.woff2', /R11.*kitchen.*font-face/],

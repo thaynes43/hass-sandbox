@@ -4,10 +4,11 @@
   import { calendarColor } from '../core/calendar-color.ts'
   import { civilToday } from '../core/civil.ts'
   import {
-    cellFit, cellTime, customRange, dateLabel, daysOf, monthOf, moveRange, rangeLabel, shift, when,
+    cellFit, cellRows, cellTime, customRange, dateLabel, daysOf, inMonth, monthOf, moveRange, rangeLabel, shift, when,
     type CalendarEvent, type CalendarSource, type Page, type Range,
   } from '../core/calendar-range.ts'
   import type { CalendarSession } from '../core/calendar-session.ts'
+  import { swipeStep } from '../core/notice-view.ts'
   import CalendarEditor from './CalendarEditor.svelte'
 
   let { initial, session, now, exit }: {
@@ -39,7 +40,25 @@
   function select(date: string): void {
     const id = date ? 'calendar-return' : 'date-' + picked
     picked = date
+    notice = ''
     void tick().then(() => document.getElementById(id)?.focus({ preventScroll: true }))
+  }
+
+  /** The next or previous day, or the month or range when no day is open. */
+  function step(direction: number): void {
+    if (opened || !direction) return
+    if (!day) void load(moveRange(page, direction as -1 | 1, monthly), monthly)
+    else if (days.some(item => item.date === shift(picked, direction))) select(shift(picked, direction))
+  }
+
+  // A sideways swipe moves like the arrows. The browser takes over a vertical move to scroll.
+  let from: globalThis.PointerEvent | undefined
+  let swiped = false
+  function release(event: globalThis.PointerEvent): void {
+    const direction = from?.pointerId === event.pointerId ? swipeStep(event.clientX - from.clientX, event.clientY - from.clientY) : 0
+    from = undefined
+    swiped = direction !== 0
+    step(direction)
   }
 
   function back(event: globalThis.KeyboardEvent): void {
@@ -98,7 +117,9 @@
   }
 </script>
 
-<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} data-testid="calendar-browser">
+<section class="agenda browser" aria-label="Calendar dates" aria-busy={pending} inert={pending} data-testid="calendar-browser"
+  onpointerdown={event => { from = event.isPrimary ? event : undefined; swiped = false }} onpointerup={release} onpointercancel={() => from = undefined}
+  onclickcapture={event => { if (swiped && event.detail) event.stopPropagation() }}>
   {#if !live}
     <p role="status">Calendar disconnected. Reopen the calendar to refresh.</p>
   {:else if notice}
@@ -107,14 +128,14 @@
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
     <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={picked} {pending} {live}
       {save} back={() => opened = undefined} />
-  {:else if pending}
-    <p role="status">Loading calendar…</p>
   {:else if day && !failed}
     <div class="tools">
       <button type="button" class="chip" id="calendar-return" onclick={() => select('')} onkeydown={back}>
         <Icon name="back" />Back to {monthly ? 'month' : 'dates'}
       </button>
+      <button type="button" class="chip icon" aria-label="Previous day" disabled={picked <= page.start} onclick={() => step(-1)}><Icon name="back" /></button>
       <h2>{dateLabel(picked)}</h2>
+      <button type="button" class="chip icon" aria-label="Next day" disabled={shift(picked, 1) >= page.end} onclick={() => step(1)}><Icon name="next" /></button>
       {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
         {#each shown.filter(source => source.create) as calendar (calendar.source)}
           <button type="button" class="chip primary" disabled={!live} onclick={() => opened = { calendar }} onkeydown={back}>
@@ -128,17 +149,17 @@
         {@const { calendar, event } = choice}
         {@const editable = import.meta.env.VITE_PANEL_CONTROLS === '1' && (event.edit || event.remove)}
         <article class="card" data-calendar-color={calendarColor(calendar.label)}>
-          <p class="source">{calendar.label}{event.recurring ? ' · Repeats' : ''}</p>
+          <p class="source">{calendar.label}{event.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</p>
           {#if editable}
             <button type="button" class="agenda-title" onclick={() => opened = choice} onkeydown={back}>
               <span>{event.title || 'Untitled event'}</span><Icon name="next" />
             </button>
           {:else}
-            <h2>{event.title || 'Untitled event'}</h2>
+            <p class="agenda-title">{event.title || 'Untitled event'}</p>
           {/if}
-          <p>{when(event)}</p>
-          {#if event.location}<p class="muted">Location · {event.location}</p>{/if}
-          {#if event.notes}<p class="muted">Notes · {event.notes}</p>{/if}
+          <p>{when(event, picked)}</p>
+          {#if event.location}<p class="muted">{event.location}</p>{/if}
+          {#if event.notes}<p class="muted">{event.notes}</p>{/if}
         </article>
       {:else}
         <p class="muted">{shown.length ? 'Nothing listed on the visible calendars.' : 'All available calendars are hidden.'}</p>
@@ -147,10 +168,10 @@
   {:else}
     <div class="tools">
       <button class="chip icon" type="button" aria-label="Previous" disabled={!live}
-        onclick={() => load(moveRange(page, -1, monthly), monthly)}><Icon name="back" /></button>
+        onclick={() => step(-1)}><Icon name="back" /></button>
       <h2>{rangeLabel(page, monthly)}</h2>
       <button class="chip icon" type="button" aria-label="Next" disabled={!live}
-        onclick={() => load(moveRange(page, 1, monthly), monthly)}><Icon name="next" /></button>
+        onclick={() => step(1)}><Icon name="next" /></button>
       <button class="chip tint" type="button" disabled={!live} onclick={() => load(monthOf(today), true)}>Today</button>
       {#if !failed}
         <div class="tools filters" role="group" aria-label="Calendars to show">
@@ -192,15 +213,16 @@
         {#each days as item (item.date)}
           {@const extra = item.events.length - fit.limit}
           <button type="button" id="date-{item.date}" data-testid="calendar-day-{item.date}"
+            class:outside={monthly && item.date.slice(0, 7) !== inMonth(page).slice(0, 7)}
             aria-current={today === item.date ? 'date' : undefined} data-count={item.events.length}
             aria-label="{dateLabel(item.date)}, {item.events.length} listed" onclick={() => select(item.date)}>
             <span class="day">
               <span class="number">{monthly ? Number(item.date.slice(-2)) : item.date.slice(5).replace('-', '/')}</span>
               {#if extra > 0}<span class="more">+{extra} more</span>{/if}
             </span>
-            {#each item.events.slice(0, fit.limit) as choice (choice.event)}
+            {#each cellRows(item.events, fit.limit) as [choice, lines] (choice.event)}
               {@const time = cellTime(choice.event, item.date)}
-              <span class="entry" data-calendar-color={calendarColor(choice.calendar.label)}>
+              <span class="entry" class:two={lines > 1} data-calendar-color={calendarColor(choice.calendar.label)}>
                 {#if time}<span class="time">{time}</span>{/if}
                 <span class="name">{choice.event.title || 'Untitled event'}</span>
               </span>
@@ -222,6 +244,11 @@
     touch-action: pan-y;
     font: 450 clamp(15px, 1vw, 19px)/1.3 var(--font);
   }
+  /* Close shares the row of the month or day, which leaves each week another line. */
+  :global(.detail:has(> .browser > .tools) > .line) { width: max-content; height: 48px; margin-bottom: calc(-48px - var(--gap)); }
+  :global(.detail:has(> .browser > .tools) > .line > h1) { display: none; }
+  .browser > .tools:first-of-type { order: -1; padding-left: 116px; }
+  [aria-busy='true'] > .dates { opacity: .5; }
   .tools { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
   .chip:not(.icon), input { padding: 0 12px; font: inherit; }
   input { min-height: var(--tap); border: 1px solid var(--line); border-radius: var(--control); color: inherit; background: var(--surface); }
@@ -246,7 +273,8 @@
   .day { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
   .number { padding-inline: .38em; }
   [aria-current] .number { border-radius: var(--pill); background: var(--primary); color: var(--on-primary); }
-  .more { font-size: .9em; color: var(--primary); margin-right: 4px; }
+  .outside > * { opacity: .55; }
+  .more { font-size: .9em; line-height: 1; color: var(--primary); margin-right: 4px; }
   .entry {
     display: flex; align-items: center; gap: .35em; margin-top: 3px; padding-inline: .32em;
     background: color-mix(in srgb, var(--calendar-color) 21%, var(--surface));
@@ -254,11 +282,14 @@
   }
   .time { font-size: .9em; font-weight: 650; color: color-mix(in srgb, var(--calendar-color) 55%, var(--ink)); }
   .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .two { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+  .two > .name { white-space: normal; }
   .compact button { padding: 2px 3px; font-size: 14px; line-height: 18px; }
   .compact .entry { line-height: 16px; margin-top: 2px; }
   .listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--gap); }
   .listed .card { display: grid; gap: 8px; border-top: 5px solid var(--calendar-color); overflow-wrap: anywhere; }
-  .agenda-title { display: flex; align-items: center; justify-content: space-between; color: var(--primary); }
+  .agenda-title { display: flex; align-items: center; justify-content: space-between; font-size: 1.2em; font-weight: 600; text-align: left; }
+  .listed .muted { white-space: pre-line; }
   @media (hover: hover) and (pointer: fine) {
     .dates button:hover { box-shadow: inset 0 0 0 2px var(--primary); }
   }

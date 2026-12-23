@@ -10,9 +10,14 @@ art_reference); a browser sees it only as the opaque ``art`` value
 The facts the Home Assistant card shows for one chosen title travel in the same
 way as ``details`` (OP1401): only the fields named in :func:`_details`, each one
 bounded text, and only those already in this list. A field that is missing, zero
-or malformed is left out and never costs its row. IDs, links, likes, popularity
-and every other publisher field stay behind. Nothing here asks the publisher or
-a movie service for more.
+or malformed is left out and never costs its row. IDs, links, popularity and
+every other publisher field stay behind. Nothing here asks the publisher or a
+movie service for more.
+
+``liked`` is the one preference sent, so Home can draw the heart the Home
+Assistant card draws (OP1448). It is ``"yes"`` only when the publisher says
+exactly true for a title already in this list. When a title was liked, and which
+titles are hidden, stay behind.
 """
 
 from __future__ import annotations
@@ -121,6 +126,7 @@ def _details(item: Mapping[str, object]) -> dict[str, str]:
     found["revenue"] = _count(item.get("revenue"), _MAX_REVENUE)
     # Whether a configured theater lists the film. This list never holds the times.
     found["showing"] = "yes" if item.get("has_showtimes") is True else ""
+    found["liked"] = "yes" if item.get("liked") is True else ""
     return {key: text for key, text in found.items() if text}
 
 

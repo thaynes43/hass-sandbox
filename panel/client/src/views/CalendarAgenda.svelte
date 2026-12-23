@@ -343,6 +343,9 @@
 
   .agenda-nav > :disabled { opacity: 0.4; }
 
+  /* A row is as tall as its longest day. Without this the shared grid squeezes them until the days overlap. */
+  .agenda-days { grid-auto-rows: max-content; }
+
   .agenda-days.one { grid-template-columns: minmax(0, 1fr); }
 
   button.agenda-event { width: 100%; }

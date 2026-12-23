@@ -81,6 +81,13 @@ activation time. It does not prove physical travel.
 To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
+
+At startup the runtime logs one line of counts, for example
+`Home locks: 4 bound, 4 with a pending helper`. It is a WARNING when either
+number is below four: a lock without its bound `input_select.*_lock_pending`
+helper reads Locked while an unlock is pending or has failed. The line has no
+names or states.
+
 OP1378 adds a separate, default-off Photos editor. It requires the LAN controls
 profile and the two existing Home publishers. Route GET and POST for
 `/assets/photo-settings` to the application without caching. The browser sends
@@ -91,9 +98,25 @@ Keep request and response bodies out of logs. The public Home model is unchanged
 
 AppDaemon remains the only writer. The gateway maps typed operations to the
 two existing relay scripts, with no client-selected service or entity. Explicit
-fetch can use a paused filter once. Navigation observes a frame change, which
-can also happen during rotation. Pause uses the existing toggle and checks
-the reported target state. The UI does not automatically retry commands.
+fetch can use a paused filter once. Pause uses the existing toggle and checks
+the reported target state. The UI does not automatically retry commands, except
+while the frame is busy with another display.
+
+The same flag enables previous, pause and next on Home. These need the photo
+frame alone, not a readable fetcher configuration, and answer with an empty
+object. `show` names one of the few photos the display already has beside the
+current one, pauses the frame if it plays and selects that photo. A repeated
+request changes nothing. `next` and `previous` also pause first. They serve a
+display that has no names for the neighbors.
+
+Home photos come from `/assets/frame/<name>-<width>x<height>`. The name is the
+opaque revision of the current photo or of one up to three places away. The
+order comes from the options of the frame's own picker,
+`input_select.wall_display_photo_frame_image`, when Home binds it. Otherwise the
+gateway follows the file numbers up to the count of the latest fetch. Each JPEG
+has exactly the requested size, at most 800,000 pixels, and a byte limit of
+0.184 per pixel: 44,000 for the picture on a 1920 by 1080 display.
+
 Saves require the current revision, a complete valid configuration and a
 matching AppDaemon save acknowledgment and readback. An independent writer
 can still race after the revision check. Reload after conflicts or uncertain

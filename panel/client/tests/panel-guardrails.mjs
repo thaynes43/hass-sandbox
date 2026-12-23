@@ -13,8 +13,11 @@ const GROUP = 'src/views/GroupCard.svelte'
 const ALARM = 'src/views/TimerAlarm.svelte'
 const TIMER_DETAIL = 'src/views/TimerDetail.svelte'
 const SCENES = 'src/views/CountdownWords.svelte'
+const NOTICES = 'src/views/NoticeGlance.svelte'
+const NOTICE_CONTROLS = 'src/views/NoticeControls.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
+const PHOTO_CARD = 'src/views/PhotoGlance.svelte'
 const CAROUSEL = 'src/views/Carousel.svelte'
 const DETAIL = 'src/views/Detail.svelte'
 const CAMERA = 'src/views/CameraDetail.svelte'
@@ -101,7 +104,7 @@ function previewStyle(file, owner, directive) {
 
 const homeTemplates = new Set([
   ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
-  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
+  ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, NOTICE_CONTROLS, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
 const CSS = 'src/styles/app.css'
@@ -264,6 +267,13 @@ function nestedView(file, node, parents, component) {
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
       "$effect(()=>{if((timed||ticking)&&!TimerAlarm)voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
+  }
+  if (file === NOTICES && branches.at(-1) === 'acts&&NoticeControls') {
+    const source = component.scripts[0].statements
+    if (compact(variable(component.scripts[0], 'acts')?.getText() ?? '').startsWith("$derived(import.meta.env.VITE_PANEL_CONTROLS==='1'&&'grants'in$live&&") &&
+        source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
+          "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&acts&&!NoticeControls){voidimport('./NoticeControls.svelte').then(module=>NoticeControls=module.default,",
+        ))) return NOTICE_CONTROLS
   }
   if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
     const source = component.scripts[0].statements
@@ -494,7 +504,7 @@ function inspectHome(files, components, scripts, report) {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
-            (file === GROUP && node.name === 'TimerAlarm') || (file === ACCESS && node.name === 'CameraDetail')) {
+            (file === GROUP && node.name === 'TimerAlarm') || (file === NOTICES && node.name === 'NoticeControls') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)
           else if (target) visit(target)

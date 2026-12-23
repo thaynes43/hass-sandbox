@@ -14,12 +14,16 @@ function homeEpoch(viewer = false): number | undefined {
   return epoch
 }
 
-export const cardEpoch = (viewer = false) => detail.get() && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer) : undefined
+/** A sheet's epoch, or that of Home with nothing over it. */
+const openEpoch = (sheet: boolean, viewer = false) =>
+  !!detail.get() === sheet && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer) : undefined
+export const cardEpoch = () => openEpoch(true)
+export const tileEpoch = () => openEpoch(false)
 /** The timers act from Home as well as from their sheet, and a press made there is sent whatever covers Home next. */
 export const timerEpoch = () => homeEpoch()
 
 /** Viewers can browse dates, without access to the card action route. */
-export const calendarEpoch = () => detail.get()?.group === 'calendar' ? cardEpoch(true) : undefined
+export const calendarEpoch = () => detail.get()?.group === 'calendar' ? openEpoch(true, true) : undefined
 
 export async function calendarRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (name !== 'calendar' || calendarEpoch() !== epoch) throw new Error('unavailable')
@@ -39,9 +43,14 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-/** The one card allowed to use card-actions outside an open sheet. */
 export async function timerRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
   return post('timer', epoch, body, timerEpoch)
+}
+
+/** The notice actions Home's own card may use outside an open sheet. */
+export async function tileRequest(name: 'notice', epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (!['show', 'clear', 'pause'].includes(String(body.op))) throw new Error('rejected')
+  return post(name, epoch, body, tileEpoch)
 }
 
 async function post<T>(

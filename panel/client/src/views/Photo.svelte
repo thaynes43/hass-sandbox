@@ -3,7 +3,8 @@
   import { staleNotice } from '../core/status.ts'
   import { route, session, themeOpen } from '../shell/runtime.ts'
 
-  let { revision, album, art, yard, queue }: { revision: string; album?: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
+  // An illustration (`art`) or the yard background. The photo frame has its own carousel.
+  let { revision, art, yard, queue }: { revision: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
@@ -12,27 +13,16 @@
     $live.viewId === (yard ? 'rooms/front-yard' : 'home') && $live.requestedViewId === $live.viewId)
   // A timer tick can replace a reading with an equivalent object. Only a
   // new revision should cancel the request.
-  const source = $derived((yard ? './assets/yard/' : art ? './assets/art/' : './assets/frame/') + revision)
+  const source = $derived((yard ? './assets/yard/' : './assets/art/') + revision)
   let visible = $state.raw(!document.hidden)
   let url = $state.raw<string | null>(null)
   let owned = ''
   let shownSource = ''
-  let previousAlbum: string | undefined
-  let expiry: ReturnType<typeof setTimeout> | undefined
   function show(next: string | null) {
-    clearTimeout(expiry)
-    expiry = undefined
     if (owned) URL.revokeObjectURL(owned)
     owned = next ?? ''
     url = next
   }
-
-  // Retain a frame during rotation only within its album. A late name for
-  // the displayed revision needs no new request, even during a retry.
-  $effect.pre(() => {
-    if (album !== previousAlbum && owned && source !== shownSource) show(null)
-    previousAlbum = album
-  })
 
   $effect(() => {
     const change = () => { visible = !document.hidden }
@@ -43,24 +33,21 @@
     }
   })
 
-  // A revision is an opaque reference to the current frame. No file name,
-  // upstream URL, photo library access or independent polling in the browser.
+  // A revision is an opaque reference. No file name, upstream URL, photo
+  // library access or independent polling in the browser.
   $effect(() => {
     if (!visible || !current) return show(null)
     // A room covers Home, without starting or retrying hidden image work.
     // A decoded frame can remain behind it only while this connection is healthy.
     if (!canLoad) return
-    if (owned && source === shownSource) return
+    // Keep the current image across theme changes, but defer new work
+    // until the picker uncovers the panel.
+    const path = source
+    if (owned && path === shownSource) return
     // An illustration belongs to one caption. Never show the previous
     // artwork under the next caption while its request is in flight.
-    const path = source
-    if (art || yard) {
-      // Keep the current image across theme changes, but defer new work
-      // until the picker uncovers the panel.
-      if (owned && path === shownSource) return
-      show(null)
-      if ($themeOpen) return
-    }
+    show(null)
+    if ($themeOpen) return
     const controller = new globalThis.AbortController()
     const signal = controller.signal
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -82,7 +69,7 @@
         if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
         const image = await response.blob()
         if (signal.aborted) return
-        show(image.size && image.size <= (yard ? 275_000 : art ? 64_000 : 24_000) ? URL.createObjectURL(image) : '')
+        show(image.size && image.size <= (yard ? 275_000 : art ? 64_000 : 48_000) ? URL.createObjectURL(image) : '')
         shownSource = path
       } catch {
         if (signal.aborted) return
@@ -94,9 +81,6 @@
       clearTimeout(limit)
       return !!owned
     }
-    // A new revision cancels its predecessor's request, never the original
-    // grace period for the last good image.
-    if (owned) expiry ??= setTimeout(() => show(''), 18_000)
     start()
     return () => {
       clearTimeout(limit)
@@ -107,7 +91,5 @@
 </script>
 
 {#if url}
-  <img class={yard ? 'yard-bg' : art ? 'art' : 'photo'} src={url} alt={art || yard ? '' : 'Current Immich selection'} decoding="async" onerror={() => show('')} />
-{:else if !art && !yard}
-  <span class="photo muted">{url === '' ? 'Photo unavailable' : ''}</span>
+  <img class={yard ? 'yard-bg' : 'art'} src={url} alt="" decoding="async" onerror={() => show('')} />
 {/if}

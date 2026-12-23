@@ -39,8 +39,7 @@ export interface Settings {
 
 export type Command = { op: 'save'; config: Config; revision: string }
   | { op: 'fetch'; index: number; revision: string }
-  | { op: 'next' | 'previous' | 'refresh' }
-  | { op: 'pause'; paused: boolean }
+  | { op: 'refresh' }
   | { op: 'interval' | 'resume'; seconds: number }
 
 const messages: Record<number, string> = {

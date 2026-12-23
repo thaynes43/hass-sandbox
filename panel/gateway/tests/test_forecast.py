@@ -8,7 +8,13 @@ import random
 from typing import Any
 
 from panel_gateway.config import Limits
-from panel_gateway.forecast import MAX_DAYS, forecast_date, sanitize_daily
+from panel_gateway.forecast import (
+    MAX_DAYS,
+    MAX_HOURS,
+    forecast_date,
+    sanitize_daily,
+    sanitize_hourly,
+)
 from panel_gateway.upstream import Upstream
 from tests.fakes import SYNTHETIC_HA_TOKEN, FakeClock, MockHA, MockHAConnection
 from tests.harness import async_test
@@ -19,7 +25,7 @@ LAMP = "light.fixture_lamp"
 
 
 class ForecastHA(MockHA):
-    """MockHA plus HA's ``weather/subscribe_forecast`` command (daily, per entity)."""
+    """MockHA plus HA's ``weather/subscribe_forecast`` command. Hourly is refused until ``hours`` is set."""
 
     def __init__(self, states: dict[str, str] | None = None) -> None:
         super().__init__(states or {LAMP: "off", WEATHER: "sunny", OTHER_WEATHER: "cloudy"})
@@ -27,25 +33,39 @@ class ForecastHA(MockHA):
         self.forecast_requests: list[dict[str, Any]] = []
         self.forecast_unsubscribes: list[int] = []
         self.initial: list[Any] | None = [day(1, "sunny", 20, 10, 5)]
-        self.fc_subs: dict[tuple[int, int], str] = {}  # (connection, subscription id) -> entity
+        self.hours: list[Any] | None = None
+        self.fc_subs: dict[tuple[int, int], str] = {}  # (connection, subscription id) -> entity, daily
+        self.hour_subs: dict[tuple[int, int], str] = {}
+        # What HA does with an extra: "refuse" or "silent". Without either it answers.
+        self.extras: dict[str, str] = {}  # "sun" or "hourly" -> behaviour
 
     def handle(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
         mid = msg.get("id")
+        sun = msg.get("type") == "subscribe_entities" and "sun.sun" in msg["entity_ids"]
+        behaviour = self.extras.get("sun" if sun else str(msg.get("forecast_type")))
+        if behaviour is not None:
+            (self.subscriptions.append(msg["entity_ids"]) if sun else self.forecast_requests.append(msg))
+            if behaviour == "refuse":
+                conn.push({"id": mid, "type": "result", "success": False, "error": {"code": "refused"}})
+            return
         if conn.authed and msg.get("type") == "weather/subscribe_forecast":
             self.forecast_requests.append(msg)
             eid = msg.get("entity_id")
-            if eid not in self.states or eid in self.unsupported or msg.get("forecast_type") != "daily":
+            kind = msg.get("forecast_type")
+            if eid not in self.states or eid in self.unsupported or (kind != "daily" and self.hours is None):
                 conn.push({"id": mid, "type": "result", "success": False, "error": {"code": "forecast_not_supported"}})
                 return
             assert isinstance(mid, int) and isinstance(eid, str)
-            self.fc_subs[(id(conn), mid)] = eid
+            (self.fc_subs if kind == "daily" else self.hour_subs)[(id(conn), mid)] = eid
             conn.push({"id": mid, "type": "result", "success": True, "result": None})
-            conn.push({"id": mid, "type": "event", "event": {"type": "daily", "forecast": self.initial}})
+            rows = self.initial if kind == "daily" else self.hours
+            conn.push({"id": mid, "type": "event", "event": {"type": kind, "forecast": rows}})
             return
         if conn.authed and msg.get("type") == "unsubscribe_events":
             key = (id(conn), msg.get("subscription"))
-            if key in self.fc_subs:
-                del self.fc_subs[key]
+            if key in self.fc_subs or key in self.hour_subs:
+                self.fc_subs.pop(key, None)
+                self.hour_subs.pop(key, None)
                 self.forecast_unsubscribes.append(msg["subscription"])
                 conn.push({"id": mid, "type": "result", "success": True, "result": None})
                 return
@@ -83,7 +103,9 @@ class Counter:
         pass
 
 
-def make(ha: MockHA, clock: FakeClock, forecast: frozenset[str] = frozenset({WEATHER, OTHER_WEATHER})) -> Upstream:
+def make(
+    ha: MockHA, clock: FakeClock, forecast: frozenset[str] = frozenset({WEATHER, OTHER_WEATHER}), hourly: bool = False,
+) -> Upstream:
     return Upstream(
         transport=ha,
         url="ws://ha.invalid/api/websocket",
@@ -94,6 +116,7 @@ def make(ha: MockHA, clock: FakeClock, forecast: frozenset[str] = frozenset({WEA
         rng=random.Random(1),
         limits=Limits(),
         forecast_entities=forecast,
+        weather_extras=hourly,
     )
 
 
@@ -130,6 +153,38 @@ def test_rows_carry_exactly_the_allowlisted_fields() -> None:
         {"type": "daily", "forecast": [day(1, "sunny", 20.5, -3, 0, humidity=90, wind_speed=4, summary="private text")]}
     )
     assert rows == [{"date": "2026-12-01", "condition": "sunny", "high": 20.5, "low": -3, "precipitation": 0}]
+
+
+def test_an_amount_is_kept_only_when_the_source_reports_no_chance() -> None:
+    rows = sanitize_daily({"type": "daily", "forecast": [
+        day(1, rain=None, precipitation=0.61), day(2, rain=30, precipitation=0.61), day(3, rain=None, precipitation=0),
+        day(4, rain=None, precipitation=-1), day(5, rain=None, precipitation="0.6"), day(6, rain=None, precipitation=math.nan),
+    ]})
+    assert rows is not None
+    assert [row.get("amount") for row in rows] == [0.61, None, None, None, None, None]
+    assert [row["precipitation"] for row in rows] == [None, 30, None, None, None, None]
+
+
+def hour(n: int, condition: str = "cloudy", temperature: Any = 40, **extra: Any) -> dict[str, Any]:
+    return {"datetime": f"2026-12-{1 + n // 24:02d}T{n % 24:02d}:00:00+00:00", "condition": condition, "temperature": temperature, **extra}
+
+
+def test_hours_are_bounded_later_each_time_and_need_an_instant_and_a_temperature() -> None:
+    rows = sanitize_hourly({"type": "hourly", "forecast": [
+        hour(3, humidity=90, summary="private"), hour(3), hour(1), hour(4, "<b>", precipitation=0.05),
+        hour(5, temperature=None), hour(6, temperature=math.inf), {**hour(7), "datetime": "2026-12-01T07:00:00"},
+        {**hour(8), "datetime": "nope"}, "not a row", hour(9, precipitation_probability=20, precipitation=1),
+    ]})
+    start = 1_796_094_000_000
+    assert rows == [
+        {"at": start, "condition": "cloudy", "temperature": 40, "precipitation": None},
+        {"at": start + 3_600_000, "condition": None, "temperature": 40, "precipitation": None, "amount": 0.05},
+        {"at": start + 6 * 3_600_000, "condition": "cloudy", "temperature": 40, "precipitation": 20},
+    ]
+    many = sanitize_hourly({"type": "hourly", "forecast": [hour(n) for n in range(48)]})
+    assert many is not None and len(many) == MAX_HOURS
+    for event in (None, {"type": "daily", "forecast": [hour(1)]}, {"type": "hourly", "forecast": None}, {"type": "hourly", "forecast": []}):
+        assert sanitize_hourly(event) is None
 
 
 def test_invalid_fields_become_none_and_bad_rows_are_dropped() -> None:
@@ -367,4 +422,39 @@ async def test_stop_and_restart_leave_nothing_behind() -> None:
     await up.start()
     await clock.advance(0)
     assert len(ha.live_forecast_subs()) == 1 and WEATHER in up.forecasts
+    await up.stop()
+
+
+@async_test
+async def test_hours_have_their_own_subscription_and_leave_with_the_days() -> None:
+    clock, ha = FakeClock(), ForecastHA()
+    ha.hours = [hour(1), hour(2)]
+    up = make(ha, clock, hourly=True)
+    await up.set_scope(frozenset({LAMP, WEATHER}))
+    await up.start()
+    await clock.advance(0)
+    assert [(m["entity_id"], m["forecast_type"]) for m in ha.forecast_requests] == [(WEATHER, "daily"), (WEATHER, "hourly")]
+    assert len(up.hourly[WEATHER]) == 2 and len(up.forecasts[WEATHER]) == 1
+    # Each answers only for itself: hours on the daily subscription clear the days and nothing else.
+    ha.push_forecast(WEATHER, [hour(5)], kind="hourly")
+    await clock.advance(0)
+    assert WEATHER not in up.forecasts and len(up.hourly[WEATHER]) == 2
+    ha.push_forecast(WEATHER, [day(4)])
+    await up.set_scope(frozenset({LAMP}))
+    await clock.advance(0)
+    assert up.hourly == {} and up.forecasts == {} and ha.hour_subs == {} and len(ha.forecast_unsubscribes) == 2
+    await up.stop()
+
+
+@async_test
+async def test_a_source_without_hours_keeps_its_days_and_is_not_asked_again() -> None:
+    clock, ha = FakeClock(), ForecastHA()
+    up = make(ha, clock, hourly=True)
+    await up.set_scope(frozenset({LAMP, WEATHER}))
+    await up.start()
+    await clock.advance(0)
+    assert up.hourly == {} and len(up.forecasts[WEATHER]) == 1 and len(ha.forecast_requests) == 2
+    await up.set_scope(frozenset({LAMP, WEATHER}))
+    await clock.advance(0)
+    assert len(ha.forecast_requests) == 2
     await up.stop()
