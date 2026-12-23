@@ -101,7 +101,7 @@ export interface Entry {
   roomOrder?: number
   roomSection?: string
   expectUnlocked?: true
-  /** What this lock was asked to do and has not done yet, or that it gave up. The gateway joins it. */
+  /** What this lock was asked to do and has not done yet, or that it failed. The gateway joins it. */
   pending?: 'locking' | 'unlocking' | 'error'
   garageCamera?: true
   movieCategories?: readonly string[]
@@ -390,12 +390,14 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
     if (numeric(clean.temperature) === null) delete clean.temperature
   }
-  // Only a garage cover or a lock in a state of its own keeps a last change, and only as one exact UTC second.
+  // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.
   const changed = clean.last_changed
   if (
-    !/^(garage cover (open(ing)?|clos(ed|ing))|locks lock (unlock|lock)(ed|ing))$/.test(`${group} ${kind} ${state}`) ||
+    group !== 'garage' ||
+    kind !== 'cover' ||
+    !/^(open(ing)?|clos(ed|ing))$/.test(state ?? '') ||
     typeof changed !== 'string' ||
     !changed.startsWith('20') ||
     new Date(changed).toJSON() !== changed.replace('Z', '.000Z')
@@ -879,7 +881,7 @@ export function describe(entry: Entry, now: number): Reading {
       title: label,
       value: kind === 'binary_sensor' ? words(status) : words(entry.pending ?? state),
       detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
-        : entry.pending === 'error' ? `Still ${state}` : (message ?? ''),
+        : entry.pending ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
     }
   }
