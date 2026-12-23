@@ -312,10 +312,10 @@ def _note_locks(policy: Policy) -> None:
     """One startup line of counts. A lock without its helper reads Locked while an unlock is pending."""
     from panel_gateway.connected import home_lock_counts
 
-    bound, helped = home_lock_counts(policy)
+    bound, helped, wanted = home_lock_counts(policy)
     # Nothing configures the gateway's own loggers, so only the web server's reaches the pod log.
     logging.getLogger("uvicorn.error").log(
-        logging.INFO if bound == helped else logging.WARNING,
+        logging.INFO if bound == helped == wanted else logging.WARNING,
         "Home locks: %d bound, %d with a pending helper", bound, helped,
     )
 
