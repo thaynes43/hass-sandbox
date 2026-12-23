@@ -79,7 +79,7 @@ test('no picture the gateway may serve is too large for the client', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
   const served = [...read('../../gateway/panel_gateway/art_frame.py').matchAll(/max_output_bytes=([\d_]+)/g)].map(([, bytes]) => bytes)
   const [, photo] = /posters = pictures\(([\d_]+)\)/.exec(read('../src/core/posters.ts')) ?? []
-  assert.match(read('../src/views/Photo.svelte'), /const store = yard \? pictures\(275_000, '\.\/assets\/yard\/', 0\) : posters\n/)
+  assert.match(read('../src/views/Photo.svelte'), /const store = yard \? pictures\(275_000, '\.\/assets\/yard\/', 0, true\) : posters\n/)
   const [, carousel] = /pictures\(([\d_]+), ''/.exec(read('../src/views/Carousel.svelte')) ?? []
   const [, notices] = /pictures\(([\d_]+), ''/.exec(read('../src/core/notice-view.ts')) ?? []
   const bytes = (text: string) => Number(text.replaceAll('_', ''))

@@ -130,7 +130,9 @@ additional events. All test events are made up.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
   appear. A picture that cannot be had leaves its caption over a placeholder and
-  is asked for again. The pictures come from a store in `core/posters.ts`, so the
+  is asked for again, after two seconds and then every ten, without holding up any
+  other. One that is only slow holds its caption back for three seconds at most.
+  The pictures come from a store in `core/posters.ts`, so the
   pop-up shows what Home already has. Notices have their own, with a lower limit.
   The props are described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes

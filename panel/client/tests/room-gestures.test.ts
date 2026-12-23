@@ -23,7 +23,7 @@ registerHooks({
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
-      : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
+      : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
     return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
   },
 })
@@ -459,11 +459,11 @@ test('a lock tile says what Home says while the lock moves and when it did not',
   assert.match(tile(), />Locked</)
   assert.doesNotMatch(tile(), /class="symbol[^"]* pending|class="issue[ "]/)
   const moving = tile('unlocking')
-  assert.match(moving, />Unlocking</)
+  assert.match(moving, />Unlocking · Still locked</)
   assert.match(moving, /class="symbol[^"]* pending/)
   assert.doesNotMatch(moving, /class="issue[ "]/)
   const failed = tile('error')
-  assert.match(failed, />Error</)
+  assert.match(failed, />Error · Still locked</, 'a failed request also says how the door is')
   assert.match(failed, /class="issue[ "]/)
   assert.doesNotMatch(failed, /class="symbol[^"]* pending/)
 })
@@ -521,4 +521,26 @@ test('the room views compile without warnings', () => {
     const source = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
     assert.deepEqual(compile(source, { filename: name + '.svelte', generate: 'client' }).warnings.map(warning => warning.code), [], name)
   }
+})
+
+test('the viewer build shows the same readings and opens details, with nothing to switch, slide or press', async () => {
+  const [Tile, Detail, Slide] = await Promise.all(['DeviceTile', 'DeviceDetail', 'Slider']
+    .map(async name => (await import(`../src/views/${name}.svelte?viewer`)).default))
+  const now = room().update()
+  // Even with controls in hand: the build decides, not the display.
+  for (const id of [LAMP, FAN, SCENE]) {
+    const html: string = render(Tile, { props: { entry: now.get(id), controls: now.controls } }).body
+    assert.deepEqual([...html.matchAll(/data-testid="(entry-[^"]*)"/g)].map(match => match[1]), ['entry-' + id])
+    assert.doesNotMatch(html, /aria-pressed|class="[^"]*\b(control|power)\b|\bdisabled\b/)
+    assert.match(html, /tile-detail/)
+  }
+  const lamp: string = render(Tile, { props: { entry: now.get(LAMP), controls: now.controls } }).body
+  assert.match(lamp, /style="width:\s*50%/)
+  const sheet: string = render(Detail, { props: { entry: now.get(LAMP), controls: now.controls } }).body
+  assert.match(sheet, /<strong[^>]*>50%<\/strong>/)
+  assert.doesNotMatch(sheet, /<button/)
+  const level = { enabled: true, pending: false, note: '', value: 50, invoke() {} }
+  const slider: string = render(Slide, { props: { level, of: 'x', shown: 50, name: 'Made-up lamp', text: '50%' } }).body
+  assert.match(slider, /--at:\s*0?\.5/)
+  assert.doesNotMatch(slider, /<input/)
 })
