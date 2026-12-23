@@ -89,6 +89,8 @@ class CountdownApp(hass.Hass):
         # --- Refresh intervals ---
         self._rotation_interval_s: int = int(cfg.get("rotation_interval_s", 15))
         self._countdown_refresh_s: int = int(cfg.get("countdown_refresh_s", 60))
+        self._rotation_timer: Any = None
+        self._rotation_turn: int = 0
 
         # --- Ensure media directory exists ---
         os.makedirs(self._media_dir, exist_ok=True)
@@ -121,11 +123,8 @@ class CountdownApp(hass.Hass):
         self._publish_sensor()
         self.listen_event(self._on_command, COMMAND_EVENT)
         self.run_every(self._on_countdown_tick, "now", self._countdown_refresh_s)
-        self.run_every(
-            self._on_rotation_tick,
-            f"now+{self._rotation_interval_s}",
-            self._rotation_interval_s,
-        )
+        # From a callback of its own: only there does run_every return the handle to cancel it by.
+        self.run_in(self._start_rotation, 0)
         self.log("CountdownApp started", level="INFO")
 
     # ------------------------------------------------------------------
@@ -307,8 +306,26 @@ class CountdownApp(hass.Hass):
     # Timer callbacks
     # ------------------------------------------------------------------
 
+    def _start_rotation(self, kwargs: Any = None) -> None:
+        """Rotate at the current interval from now on, in place of any earlier pace."""
+        if self._rotation_timer is not None:
+            try:
+                self.cancel_timer(self._rotation_timer)
+            except Exception as exc:
+                self.log(f"Old rotation timer not cancelled: {exc!r}", level="WARNING")
+        # A tick of the earlier pace that is still on its way does nothing.
+        self._rotation_turn += 1
+        self._rotation_timer = self.run_every(
+            self._on_rotation_tick,
+            f"now+{self._rotation_interval_s}",
+            self._rotation_interval_s,
+            turn=self._rotation_turn,
+        )
+
     def _on_rotation_tick(self, kwargs: Any) -> None:
         """Advance the active index to the next visible countdown."""
+        if kwargs.get("turn", self._rotation_turn) != self._rotation_turn:
+            return
         visible = self._visible_countdowns()
         if visible:
             self._active_index = (self._active_index + 1) % len(visible)
@@ -808,7 +825,10 @@ class CountdownApp(hass.Hass):
             self.log("set_rotation_interval: missing 'seconds'", level="WARNING")
             return
         seconds = max(1, min(120, int(seconds)))
+        changed = seconds != self._rotation_interval_s
         self._rotation_interval_s = seconds
+        if changed:
+            self._start_rotation()
         self.log(f"Rotation interval set to {seconds}s", level="INFO")
         self._publish_sensor()
         self._save_state()

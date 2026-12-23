@@ -8,7 +8,7 @@ file.
 
 | | Kitchen | Other display |
 |---|---|---|
-| IP | **192.168.0.105** (DHCP; not checked for a reservation, mcp-unifi was down) | 192.168.0.67 |
+| IP | **192.168.0.105** (DHCP reservation, checked 2026-12-23) | 192.168.0.67 |
 | Switch port | Pro Max 48 port 29 | port 42 |
 | UniFi tracker | `device_tracker.uc_display_se_21` (MAC 28:70:4e:47:bb:f9) | `device_tracker.uc_display_se_21_2` |
 | Dashboard | `unifi-connect`, Home view | `unifi-connect`, Home view (seen 2026-10-18 from the card's load line after Tom restarted both) |

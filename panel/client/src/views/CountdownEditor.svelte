@@ -130,7 +130,7 @@
       if (update.result === 'started') notice = 'Generating image…'
       else if (update.result === 'image') notice = 'New image reported.'
       else if (update.result === 'savedOnly') notice = 'Countdown saved. Image generation not confirmed.'
-      else if (change.op === 'interval') notice = 'Interval saved. Rotation may keep its previous pace.'
+      else if (change.op === 'interval') notice = 'Interval saved.'
       else notice = change.op === 'delete' ? 'Countdown removed.' : 'Countdown saved.'
     } catch (error) {
       notice = failure(error)
