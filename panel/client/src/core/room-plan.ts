@@ -14,7 +14,7 @@ export const MIN_STEP = 56
 export interface Bank<S> {
   section: S
   cols: number
-  /** Rows each tile takes, in order: a shade with its own buttons takes two. */
+  /** Rows each tile takes, in order: a graph, or a shade with its own buttons, takes two. */
   spans: number[]
   rows: number
   headed: boolean
@@ -60,10 +60,10 @@ export function spans(tall: readonly boolean[], cols: number): { spans: number[]
  * between two rows.
  */
 export function planRoom<S extends Pick<RoomSection, 'id' | 'label' | 'entries'>>(
-  slug: string, sections: readonly S[], height: number, tall: (key: string) => boolean,
+  slug: string, sections: readonly S[], height: number, tall: (entry: S['entries'][number]) => boolean,
 ): RoomPlan<S> {
   const bank = (section: S, cols: number): Bank<S> =>
-    ({ section, cols, headed: section.id !== 'overview', ...spans(section.entries.map(e => tall(e.key)), cols) })
+    ({ section, cols, headed: section.id !== 'overview', ...spans(section.entries.map(tall), cols) })
   const areas = sections.filter(s => s.id.startsWith('area'))
   const right = areas.filter(s => RIGHT.has(s.label))
   const left = areas.filter(s => !RIGHT.has(s.label))

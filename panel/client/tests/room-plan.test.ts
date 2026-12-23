@@ -3,12 +3,12 @@ import { test } from 'node:test'
 import { HEAD, MIN_STEP, planRoom, spans, type RoomPlan } from '../src/core/room-plan.ts'
 
 interface Section { id: string; label: string; entries: { key: string; label: string }[] }
-/** Each area is its heading and a tile per character: `x`, or `S` for a shade with its own row of buttons. */
+/** Each area is its heading and a tile per character: `x`, or `S` for one that takes two rows, a shade with buttons or a graph. */
 const room = (...areas: [label: string, tiles: string][]): Section[] => areas.map(([label, tiles], i) => ({
   id: label === '' ? 'overview' : label === 'Scenes' ? 'scenes' : `area${i}`, label: label || 'Overview',
   entries: Array.from(tiles, (tile, n) => ({ key: `${tile}${i}_${n}`, label: `${label} ${n}` })),
 }))
-const tall = (key: string) => key.startsWith('S')
+const tall = (entry: { key: string }) => entry.key.startsWith('S')
 const plan = (slug: string, sections: Section[], height: number) => planRoom(slug, sections, height, tall)
 
 /** The rooms as the original groups them. */
@@ -23,7 +23,7 @@ const ROOMS: Record<string, Section[]> = {
   'driveway-garage': room(['Garage', 'xxxxx'], ['Driveway', 'x']),
   cloffice: room(['', 'xxxS']),
   'back-yard': room(['', 'xxxx']),
-  shed: room(['', 'xxxx'], ['Lights, Door & Fan', 'xxxx']),
+  shed: room(['', 'SxSx'], ['Lights, Door & Fan', 'xxSx']),
 }
 const labels = (result: RoomPlan<Section>) => result.bands.map(band => band.map(side => side.map(bank => bank.section.label)))
 const height = (result: RoomPlan<Section>) => result.bands.reduce((sum, band) => sum + Math.max(...band.map(side =>
