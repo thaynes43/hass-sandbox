@@ -71,7 +71,7 @@ export const EVERYDAY_LAYOUT: LayoutDefinition = {
     { column: 2, fit: 'compact' },
     { column: 2, fit: 'half' },
     { column: 2, fit: 'half' },
-    { column: 2, fit: 'snug' },
+    { column: 2, fit: 'compact' },
     { column: 3, fit: 'regular' },
     { column: 3, fit: 'regular' },
     { column: 3, fit: 'regular' },

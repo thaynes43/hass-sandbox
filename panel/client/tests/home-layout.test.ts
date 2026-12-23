@@ -64,7 +64,7 @@ test('each movable place has a column and a fit, in reading order, and the fixed
   assert.equal(places.length, slots.length)
   assert.deepEqual(places.map((place) => place.column), [1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 4, 4])
   assert.deepEqual(places.map((place) => place.fit), [
-    'lead', 'regular', 'regular', 'compact', 'half', 'half', 'snug', 'regular', 'regular', 'regular', 'portrait', 'regular',
+    'lead', 'regular', 'regular', 'compact', 'half', 'half', 'compact', 'regular', 'regular', 'regular', 'portrait', 'regular',
   ])
   assert.deepEqual(keep, { column: 2, fit: 'snug' })
   assert.equal(leadingPlaces(EVERYDAY_LAYOUT), 7)
