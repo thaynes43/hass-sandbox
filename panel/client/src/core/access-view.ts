@@ -74,9 +74,9 @@ export function accessCounts(entries: readonly Entry[]): AccessCount[] {
     const rank = (row: (typeof states)[number]) => accessRank(row.status, row.entry === matched)
     const first = states.reduce((lead, row) => (rank(row) < rank(lead) ? row : lead))
     const flag = flagOf(first)
-    const text = !count ? 'All OK'
-      : flag === 'fail' ? (first.status === 'failed' ? 'Error' : 'Jammed') + (count > 1 ? ` +${count - 1}` : '')
-      : count === 1 ? `Check ${first.entry.label}`
+    // One exception has no text here: its own name and reading say more.
+    const text = !count ? 'All OK' : count === 1 ? ''
+      : flag === 'fail' ? `${first.status === 'failed' ? 'Error' : 'Jammed'} +${count - 1}`
       : states.every((row) => !flagOf(row) || row.status === first.status) ? `${count} ${first.status}`
       : `${count} to check`
     return [{ status: first.status ?? 'locked', flag, count, text, ...(count === 1 && { entry: first.entry }) }]

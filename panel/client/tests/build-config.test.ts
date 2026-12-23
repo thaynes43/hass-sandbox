@@ -24,12 +24,23 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
   assert.equal(groupOf('core/timer-chime.ts'), 'chime')
   // These load without the sheets, so a sheet that fails to load cannot stop them.
-  for (const view of ['TimerAlarm', 'NoticeControls', 'Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CameraDetail', 'PhotoSettings', 'BoardDetail', 'BoardStudio', 'CountdownEditor']) {
-    assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
-  }
+  for (const view of ['Theme', 'Diagnostics', 'ConnectedRoom', 'Room']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
+  for (const file of ['views/TimerAlarm.svelte', 'core/timer-facts.ts']) assert.equal(groupOf(file), 'timers', file)
   // Nor do they share a file with a sheet through the parts they have in common.
-  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'core/timer-facts.ts', 'views/device-press.ts', 'views/Facts.svelte']) {
+  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'core/notice-tile.ts', 'views/device-press.ts', 'views/Facts.svelte']) {
     assert.equal(groupOf(file), 'common', file)
+  }
+  // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
+  for (const file of ['core/music-rest.ts', 'views/MusicTile.svelte', 'views/MusicDeck.svelte', 'views/VolumeSlider.svelte', 'views/MusicLaunch.svelte']) {
+    assert.equal(groupOf(file), 'music', file)
+  }
+  for (const file of ['core/music-home.ts', 'core/music-sheet.ts', 'core/music-volume.ts']) assert.equal(groupOf(file), 'music-acts', file)
+  assert.equal(groupOf('views/MusicAssistant.svelte'), undefined)
+  for (const name of ['MusicTile', 'MusicDeck', 'VolumeSlider', 'MusicLaunch']) {
+    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name + '.svelte'), 'utf8')
+    for (const [, type, file] of text.matchAll(/import (type )?[^\n]*from '\.\.\/core\/([\w-]+)\.ts'/g)) {
+      assert.ok(type || ['card-epoch', 'music-rest'].includes(file), `${name} loads ${file} with Home`)
+    }
   }
   // Home keeps all it imports, but for the two Svelte modules that only a form field uses.
   const binding = (name: string) => `/panel/client/node_modules/svelte/src/internal/client/dom/elements/bindings/${name}.js`
@@ -40,8 +51,14 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   }
   for (const id of [binding('shared'), binding('size'), '/panel/client/src/main.ts', '/panel/client/src/core/select.js']) assert.ok(takes(id), id)
   const root = join(import.meta.dirname, '..', 'src')
-  const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media'].includes(groupOf('views/' + file) ?? ''))
+  const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media', 'editors'].includes(groupOf('views/' + file) ?? ''))
   assert.ok(sheets.length > 10 && sheets.every(file => file.endsWith('.svelte')))
+  // One file of styles for all of them. Home, the rooms and what loads without the sheets keep their own.
+  const styled = (view: string) => groupOf(`views/${view}.svelte?svelte&type=style&lang.css`)
+  for (const file of sheets) assert.equal(styled(file.slice(0, -7)), 'sheet-styles', file)
+  for (const view of ['Detail', 'FactCard', 'EntryControls', 'ConnectedRoom', 'Room', 'RoomBank', 'RoomEdit', 'DeviceTile', 'DeviceDetail', 'Slider', 'TimerAlarm', 'Theme', 'Diagnostics']) {
+    assert.equal(styled(view), undefined, view)
+  }
   assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
   const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
   assert.ok(glance.replace(/\s+/g, '').includes(

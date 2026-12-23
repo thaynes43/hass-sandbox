@@ -74,14 +74,6 @@ export function playerEntry(player: Player): Entry {
   }
 }
 
-/** What Home itself knows, until the gateway has said what this display may do. */
-export function idlePlayer({ key, label, state, attributes: { volume_level: level }, muted }: Entry): Player {
-  return {
-    id: '', home: key, revision: '', label, state: state ?? 'unavailable', title: null, artist: null, actions: [],
-    percent: typeof level === 'number' ? Math.round(level * 100) : null, muted: muted ?? null,
-  }
-}
-
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
 
 /** Whether the reading now shows what was asked. An acknowledgement alone never does. */
@@ -275,5 +267,33 @@ export function musicSheet(
     }
   }
 
-  return { subscribe: model.subscribe, sync, read, select, act, close }
+  /** The reading under way, or a new one. */
+  const latest = () => reading ?? read()
+
+  /**
+   * A press on a control that was drawn before there was a reading. The reading comes first,
+   * and must agree: the speaker can do this, and a skip still means the track that was shown.
+   */
+  async function first(op: Operation, percent: number | undefined, same: () => boolean) {
+    const at = live()
+    if (!at || model.get().sending) return
+    settle({ pending: op, sending: true, wanted: percent, confirming: false })
+    await latest()
+    if (closed) return settle({ note: 'Controls unavailable' })
+    if (live() !== at) return
+    const { current } = model.get()
+    const note = !current ? 'Controls unavailable' : !current.actions.includes(op) ? 'Not possible now'
+      : (op === 'next' || op === 'previous') && !same() ? 'Player changed · try again' : ''
+    settle({ note })
+    if (current && !note) await act(current, op, percent)
+  }
+
+  /** Where Music Assistant opens for this display now. */
+  async function address() {
+    const at = live()
+    await latest()
+    return !at || live() !== at ? undefined : model.get().launcher
+  }
+
+  return { subscribe: model.subscribe, sync, read, select, act, first, address, close, ended: () => closed }
 }

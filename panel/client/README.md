@@ -87,8 +87,9 @@ additional events. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Each day's bar shows its low to its high on one scale.
   A color always means the same temperature (the scale is in °F), and a ring
-  marks the reading now. Open the card for the wind, the next 24 hours and every
-  forecast day. A source that reports no chance of rain shows the amount instead.
+  marks the reading now. Open the card for the wind, the air pressure, the next
+  24 hours and every forecast day. A source that reports no chance of rain shows
+  the amount instead.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
@@ -330,6 +331,15 @@ tap the margin or × Close, or press Escape to dismiss one layer. Closing a nest
 detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
+
+**Back to Home.** Home stays drawn behind a room with its last readings, and
+the way back shows them at once: no notice, no other layout, every control in
+its place. The gateway keeps Home's readings live meanwhile, so its whole
+answer follows within a frame or two. Until then the controls do nothing and
+the lock and garage cards are dimmed, because their old state may be wrong.
+An answer that takes more than a second (`GRACE_MS`) is announced with the
+usual notice. Reconnecting, a silent Home Assistant and a sign-out are told at
+once, and each of them drops the Home readings held behind a room.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
@@ -613,9 +623,10 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file and that sheet's group. Rooms, Diagnostics, Theme, the ring,
-cameras, Photos, the Board and the editors keep files of their own. The editors
-use the current wall session and fall back to readings on other browsers.
+shared sheet file, that sheet's group and the one file that holds the styles of
+all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
+of their own. The editors use the current wall session and fall back to readings
+on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

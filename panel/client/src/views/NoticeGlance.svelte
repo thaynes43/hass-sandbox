@@ -4,7 +4,7 @@
   import { lifetimeText, noticeCard, noticePictures, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
-  import { session } from '../shell/runtime.ts'
+  import { homeActs } from '../shell/runtime.ts'
   import Carousel from './Carousel.svelte'
 
   // Home's Notifications: the picture, its words and the publisher's own buttons. A control display
@@ -21,14 +21,13 @@
   const HOLD_MS = 600_000
   // A tap this soon after another notice came on screen may have been meant for the one before it.
   const SETTLE_MS = 700
-  const live = session.state
   let hold: NoticeHold | null = $state.raw(null)
   // The slide on screen. The publisher's own can be a picture behind, so words and buttons go by this one.
   let slide: NoticeSlide | undefined = $state.raw()
   let turned = 0
   const last = $derived(slide?.key)
   const card = $derived(noticeCard(entries, now, hold, last))
-  const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
+  const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && $homeActs)
   const stopped = $derived(!!card && (card.held || (acts && card.paused)))
 
   function seen(next: NoticeSlide): void {

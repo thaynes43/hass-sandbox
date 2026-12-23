@@ -3,7 +3,7 @@
   import { photoPlace, photoReel, photoSize, photoStep, type Playback } from '../core/photo-reel.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, session } from '../shell/runtime.ts'
+  import { detail, homeActs } from '../shell/runtime.ts'
   import Carousel from './Carousel.svelte'
 
   // The photo frame: the picture, and the frame's own previous, pause and next. On Home it is the
@@ -11,8 +11,7 @@
   // buttons. While cards are arranged it is a still picture.
   let { entry, count, open, still }: { entry: Entry; count?: number; open?: () => void; still?: boolean } = $props()
 
-  const live = session.state
-  const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !still && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
+  const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !still && $homeActs)
 
   // The gateway draws the picture at exactly this size, so nothing here scales or filters it.
   let box: globalThis.HTMLElement | undefined = $state.raw()

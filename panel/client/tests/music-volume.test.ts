@@ -110,3 +110,21 @@ test('held keys move precisely, Escape cancels, and Home and End reach both endp
   }
   assert.deepEqual(calls, [37, 0, 100])
 })
+
+test('a slide that began before its code was there is done in order, with the pointer it already holds', () => {
+  const { calls, shown, drag, volume, at, track } = slider()
+  track.setPointerCapture = () => { throw new Error('the finger has left') }
+  const steps = [at(160), at(200), at(200)].map(event => Object.assign(event, { currentTarget: null }))
+  // Home knew the speaker by its own key only. Then the gateway's first reading names it.
+  const resting = { ...player, id: '' }
+  drag.down(steps[0], resting, volume, track as unknown as Parameters<typeof drag.down>[3])
+  drag.sync(player, volume)
+  drag.move(steps[1])
+  drag.up(steps[2])
+  drag.cancel()
+  assert.deepEqual([shown, calls], [[30, 50, 50, null], [50]])
+  drag.down(at(160), resting, volume, track as unknown as Parameters<typeof drag.down>[3])
+  drag.sync({ ...player, home: 'other' }, volume)
+  drag.up(at(200))
+  assert.deepEqual(calls, [50], 'another speaker still ends it')
+})

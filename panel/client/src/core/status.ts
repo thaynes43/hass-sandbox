@@ -3,7 +3,7 @@ import type { SessionState } from './session.ts'
 /** Why a view has nothing to show yet. Each is a state of the link, never of the house. */
 export type PaneKind = 'connecting' | 'offline' | 'unauthorized'
 
-type Link = Pick<SessionState, 'denied' | 'stale' | 'phase' | 'available'>
+type Link = Pick<SessionState, 'denied' | 'stale' | 'phase' | 'available' | 'asking'>
 type Held = Link & Pick<SessionState, 'model' | 'viewId'>
 
 /**
@@ -47,6 +47,7 @@ export function bannerText(state: Link): string | null {
   if (state.stale) return 'Reconnecting. Values may be out of date.'
   if (!state.available) return 'Home Assistant is not answering. Values may be out of date.'
   // Anything short of live means the readings are held over until the next full model lands.
-  if (state.phase !== 'live') return 'Updating. Values may be out of date.'
+  // Right after a change of view that is no news yet: see `asking`.
+  if (state.phase !== 'live' && !state.asking) return 'Updating. Values may be out of date.'
   return null
 }

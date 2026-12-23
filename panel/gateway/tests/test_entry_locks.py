@@ -452,8 +452,16 @@ async def test_the_helpers_are_read_only_while_a_lock_is_on_a_screen(house: dict
         upstream, client = home.h.gateway.upstream, home.h.clients[0]
         assert sorted(_HELPERS) in home.h.ha.active_scopes()
         await home.say(ask_b="unlocking")
-        for number, (view, read) in enumerate((("rooms/entrance", True), ("rooms/primary", False), ("rooms/driveway-garage", True))):
-            await client.send({"type": "view", "viewId": view, "requestId": f"view-{number}"})
+        # A display that opened Home can go back to it at once, so its locks stay complete behind any room.
+        await client.send({"type": "view", "viewId": "rooms/primary", "requestId": "behind"})
+        await home.wait(1)
+        assert sorted(_HELPERS) in home.h.ha.active_scopes()
+        await client.disconnect()
+        # One that never opened it reads them only beside a lock.
+        client = await home.h.client(view="rooms/primary", request_id="room-only")
+        for number, (view, read) in enumerate((("rooms/primary", False), ("rooms/entrance", True), ("rooms/primary", False), ("rooms/driveway-garage", True))):
+            if number:
+                await client.send({"type": "view", "viewId": view, "requestId": f"view-{number}"})
             await home.wait(1)
             assert client.close_code is None
             assert (sorted(_HELPERS) in home.h.ha.active_scopes()) is read, view

@@ -48,11 +48,11 @@
 
   button {
     min-height: 52px;
+    background: var(--high);
     padding: 0 8px;
     touch-action: pan-y;
     font: 500 19px/1.2 var(--font);
   }
 
-  button:enabled { background: var(--selected); color: var(--on-selected); }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 </style>
