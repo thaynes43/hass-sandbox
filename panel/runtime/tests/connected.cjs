@@ -1106,6 +1106,9 @@ async function checkLan(display) {
       assert.equal(await detailRows.count(), 0, 'no plain row beside the board')
       await id('board-info').tap()
       await detail.getByTestId(row).getByRole('heading', { name: 'Board connection', exact: true }).waitFor()
+    } else if (group === 'weather') {
+      // The plain row and its heading are only there until the forecast sheet has loaded.
+      await id('weather-detail').getByTestId(row).getByText(label, { exact: true }).waitFor()
     } else {
       await detail.getByTestId(row).getByRole('heading', { name: label, exact: true }).waitFor()
     }
