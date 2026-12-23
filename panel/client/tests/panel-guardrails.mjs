@@ -783,6 +783,26 @@ function inspectTimers(scripts, components, report) {
     return compact(still?.initializer?.getText() ?? '') === "globalThis.matchMedia('(prefers-reduced-motion:reduce)').matches"
   }
 
+  // A sheet leaves once, with what dims the page behind it: one position, one opacity, over in
+  // 300 ms and never repeated. With reduced motion, or unseen, it closes without a motion.
+  function sheetExit(node, owner) {
+    const parts = ['node.animate({transform:[`translateY(${from}px)`,`translateY(${height}px)`]},timing)', 'scrim?.animate({opacity:[1-from/height,0]},timing)']
+    const part = parts.indexOf(compact(node.getText()))
+    const value = (scope, key) => compact(variable(scope, key)?.getText() ?? '')
+    const dismiss = scripts.get(SHEET).statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'sheet')
+      ?.body.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'dismiss')
+    const steps = dismiss?.body.statements.map(step => compact(step.getText())) ?? []
+    const still = steps.indexOf('if(reduced()||document.hidden){options.close();return}')
+    const starts = steps.findIndex(step => step.includes('slideOut('))
+    const whole = variable(scripts.get(SHEET), 'EXIT_MS')
+    if (owner?.name?.getText() !== 'slideOut' || part < 0 || still < 0 || starts < still ||
+        !(numeric(whole) > 0 && numeric(whole) <= 300) || !(whole.parent.parent.flags & ts.NodeFlags.Const) ||
+        value(owner.body, 'least') !== 'height/EXIT_MS' || value(owner.body, 'fast') !== 'Math.max(speed,least)' ||
+        !/^\{duration:Math\.max\(90,\(height-from\)\/fast\),fill:'forwards',easing:`cubic-bezier\([^`]*\)`,?\}$/.test(value(owner.body, 'timing'))) return false
+    exception(SHEET, 'sheet exit ' + part)
+    return true
+  }
+
   // The player has two watchdog arms, one delayed restart and a one-shot
   // stop at the original deadline. Check their actual delays and callbacks.
   function cameraTimer(node, owner) {
@@ -829,7 +849,7 @@ function inspectTimers(scripts, components, report) {
       const delayText = delay ? compact(delay.getText()) : ''
       if (callee === 'animate' && !ts.isIdentifier(node.expression)) {
         if (file === CAROUSEL && carouselGlide(node, owner)) exception(file, 'carousel glide')
-        else complain(file, 'unreviewed Web Animation API call')
+        else if (file !== SHEET || !sheetExit(node, owner)) complain(file, 'unreviewed Web Animation API call')
       }
       if (file === VERSION && node.expression.getText() === 'this.schedule') {
         const knownDelay = new Set(['pollMs', 'Math.min(wait,pollMs)', 'Math.max(remaining,1000)', 'this.options.busyRecheckMs'])

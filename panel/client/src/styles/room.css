@@ -77,5 +77,5 @@
 /* Explicit class also works before :has support on older Android WebViews. */
 .frame main .room.sheet-covered { z-index: 4; }
 
-/* As the scrim over Home, but under the detail. */
-.room > .room-scrim { z-index: 2; }
+/* As the scrim over Home, but only inside the room and under the detail. Home keeps its own. */
+.room > .room-scrim { position: absolute; z-index: 2; }

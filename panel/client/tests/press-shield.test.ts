@@ -5,11 +5,12 @@ import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet } from '../src/views/sheet.ts'
 
 // Only what the shield and the sheet use of a page.
+interface Motion { frames: Record<string, string[]>; timing: KeyframeAnimationOptions; playing: boolean; done: () => void }
+let motions: Motion[] = []
 class Node extends EventTarget {
   className = ''
   inert = false
   isConnected = true
-  clientHeight = 700
   parentElement = null
   style: Record<string, string> = {}
   classes = new Set<string>()
@@ -19,27 +20,41 @@ class Node extends EventTarget {
     contains: (name: string) => this.classes.has(name),
   }
   setAttribute() {}
+  closest() { return this }
+  removeAttribute(name: string) { if (name === 'style') this.style = {} }
+  animate(frames: Record<string, string[]>, timing: KeyframeAnimationOptions) {
+    let done = () => {}
+    let stop = () => {}
+    const finished = new Promise<void>((resolve, reject) => { done = resolve; stop = () => reject(new Error('cancelled')) })
+    finished.catch(() => {}) // As in a browser, a cancelled motion is no error of the page.
+    const motion: Motion = { frames, timing, playing: true, done }
+    motions.push(motion)
+    return { ready: Promise.resolve(), finished, cancel: () => { motion.playing = false; stop() } }
+  }
   remove() { page = page.filter(node => node !== this) }
 }
 let page: Node[] = []
 let reduced = false
+let scrim: Node | null = null
 const shields = () => page.filter(node => node.className === 'sheet-exit').length
 const doc = Object.assign(new EventTarget(), {
   hidden: false,
   createElement: () => new Node(),
-  querySelector: () => null,
+  querySelector: (): Node | null => scrim,
   body: { append: (node: Node) => { page.push(node) } },
 })
 const show = (hidden: boolean) => {
   doc.hidden = hidden
   doc.dispatchEvent(new Event('visibilitychange'))
 }
-const win = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: reduced }), location: { hash: '#/' } })
-const names = { document: doc, window: win }
+const win = Object.assign(new EventTarget(), { matchMedia: () => ({ matches: reduced }), innerHeight: 720 })
+const names = { document: doc, window: win, Element: Node, getComputedStyle: () => ({ transform: 'none' }) }
 
 beforeEach(() => {
   page = []
+  motions = []
   reduced = false
+  scrim = new Node()
   doc.hidden = false
   mock.timers.enable({ apis: ['setTimeout'] })
   for (const [name, value] of Object.entries(names)) Object.defineProperty(globalThis, name, { configurable: true, value })
@@ -102,6 +117,79 @@ test('Escape during the entrance closes the sheet and leaves no shield', () => {
   assert.equal(shields(), 0)
   mock.timers.tick(1000)
   assert.equal(shields(), 0)
+})
+
+const turn = () => new Promise(resolve => setImmediate(resolve))
+/** A finger that goes down the sheet and lifts there. */
+function pull(node: Node, distance: number, ms: number) {
+  const touch = (type: string, y: number, time: number) => {
+    const finger = { identifier: 1, clientX: 600, clientY: 40 + y }
+    const event = Object.assign(new Event(type, { cancelable: true }), { touches: type === 'touchend' ? [] : [finger], changedTouches: [finger] })
+    Object.defineProperty(event, 'timeStamp', { value: 1000 + time })
+    Object.defineProperty(event, 'target', { value: node })
+    node.dispatchEvent(event)
+  }
+  touch('touchstart', 0, 0)
+  for (let step = 1; step <= 5; step++) touch('touchmove', distance * step / 5, ms * step / 5)
+  touch('touchend', distance, ms + 5)
+}
+const px = (frame: string) => Number(/^translateY\(([\d.]+)px\)$/.exec(frame)?.[1])
+
+test('a sheet that is let go moves on from there, and nothing is taken away before it is gone', async () => {
+  for (const [distance, ms, shortest, longest] of [[180, 900, 150, 300], [120, 60, 90, 299]] as const) {
+    motions = []
+    let closed = 0
+    const { node, sheet: opened } = open(() => { closed++; opened.destroy() })
+    mock.timers.tick(350)
+    pull(node, distance, ms)
+    assert.equal(motions.length, 2, 'the sheet and what dims the page, and no other motion')
+    const [slide, fade] = motions
+    const [from, to] = slide.frames.transform.map(px)
+    assert.ok(from > distance && from <= distance + 16 * Math.max(720 / 280, distance / ms), 'it goes on from ' + from)
+    assert.equal(to, 720)
+    assert.deepEqual(fade.timing, slide.timing, 'both keep time')
+    assert.equal(fade.frames.opacity[1] as unknown, 0)
+    const time = Number(slide.timing.duration)
+    assert.ok(time >= shortest && time <= longest, distance + ' px: ' + time)
+    assert.deepEqual([closed, shields()], [0, 1])
+    await turn()
+    assert.equal(node.inert, true)
+    pull(node, 100, 100)
+    node.dispatchEvent(new Event('sheet-dismiss', { cancelable: true }))
+    assert.deepEqual([motions.length, closed], [2, 0], 'nothing starts it again')
+    slide.done()
+    await turn()
+    assert.deepEqual([closed, shields()], [1, 0])
+    assert.ok(motions.every(motion => !motion.playing), 'what dimmed the page is as before for the next sheet')
+  }
+})
+
+test('a faster finger is followed at its own speed and gone sooner', () => {
+  const time = (distance: number, ms: number) => {
+    motions = []
+    const { node, sheet: opened } = open()
+    mock.timers.tick(350)
+    pull(node, distance, ms)
+    const [slide] = motions
+    opened.destroy()
+    return [Number(slide.timing.duration), (720 - px(slide.frames.transform[0])) / Number(slide.timing.duration), slide.timing.easing] as const
+  }
+  const [slow, , gentle] = time(150, 1500)
+  const [quick, speed, even] = time(150, 30)
+  assert.ok(quick < slow)
+  assert.ok(Math.abs(speed - 5) < .5, 'as fast as the finger: ' + speed)
+  assert.equal(even, 'cubic-bezier(.4,0.4,.7,0.7)', 'without a change of speed')
+  assert.notEqual(gentle, even)
+})
+
+test('a sheet that is taken away while it leaves closes nothing else', async () => {
+  let closed = 0
+  const { node, sheet } = open(() => { closed++ })
+  node.dispatchEvent(new Event('sheet-dismiss', { cancelable: true }))
+  assert.equal(shields(), 1)
+  sheet.destroy()
+  await turn()
+  assert.deepEqual([closed, shields(), motions.some(motion => motion.playing)], [0, 0, false])
 })
 
 test('a page in the background never keeps a shield', () => {

@@ -344,7 +344,11 @@ Rooms without matching facts keep their summary of available readings.
 Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
-detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
+detail preserves room scroll and focus. A swipe that has started closes: from the
+release the sheet goes on at the speed of the finger and leaves within 300 ms. It
+returns only when the finger goes back up, or rests near the start before it
+lifts. Every other way out uses the same motion. Nothing is taken away, and no
+address changes, before the sheet is gone. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. For its first 350 ms a sheet or room takes no press, so the
 second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.

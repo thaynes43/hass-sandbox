@@ -142,6 +142,7 @@ main { position: relative; }
   /* Fades with its sheet. A button has no transition with reduced motion. */
   --press: .19s;
   transition-property: opacity;
+  will-change: opacity;
 }
 .scrim:active:enabled { transform: none; box-shadow: none; }
 .room, .home > .detail, .room > .detail {
