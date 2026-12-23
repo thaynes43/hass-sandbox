@@ -124,7 +124,7 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   }
   // A sheet, a room and the picker cover the card. The shelf outlives the card, which leaves the page behind a room.
   assert.match(source, /<script module lang="ts">[^<]*const turn: ShelfTurn = \{ time: 0, next: 0 \}\s*<\/script>/)
-  assert.match(source, /\n {2}turn\.next = 0\n {2}const movieTime = \$derived\.by\(\(\) => \{\s*void held\s*return turnShelf\(turn, \$now, !!\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\)\s*\}\)/)
+  assert.match(source, /\n {2}if \(untrack\(\(\) => group\) === 'movies'\) turn\.next = 0\n {2}const movieTime = \$derived\.by\(\(\) => \{\s*void held\s*return turnShelf\(turn, \$now, !!\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\)\s*\}\)/)
   assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))

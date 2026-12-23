@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
@@ -130,7 +131,8 @@
   // A touch holds the shelf shown for a while, on the same clock, and the shelf after it is next.
   // The row itself scrolls natively.
   let held: ShelfHold | null = $state.raw(null)
-  turn.next = 0
+  // Every card runs this script. Another one that appears must not end a hold on the shelf.
+  if (untrack(() => group) === 'movies') turn.next = 0
   const movieTime = $derived.by(() => {
     void held
     return turnShelf(turn, $now, !!$detail || $themeOpen || $route.kind !== 'home')
