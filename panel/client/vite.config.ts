@@ -77,7 +77,7 @@ export function usesDeepState(code: string): boolean {
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
-// everything not named here apart: rooms, Diagnostics and Theme. A module goes to the
+// everything not named here apart: rooms, Diagnostics, Theme and the countdown editor. A module goes to the
 // first group that claims it, together with whatever it imports that no group before
 // it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
@@ -91,21 +91,22 @@ export const chunkGroups = [
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
   // Small parts that Home's buttons, Theme and Diagnostics share with the sheets. Those
   // must keep working when a sheet cannot load.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|notice-tile)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|timer-facts|notice-tile)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
   // The running timers, which Home loads with nothing tapped. All of it counts as Home.
-  { name: 'timers', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/TimerAlarm\.svelte)$/ },
+  { name: 'timers', priority: 3, test: views('TimerAlarm') },
   // The speaker card loads its controls after Home has painted. The Music sheet uses the same ones.
   // Music Assistant's own page is apart from them: it waits for a tap.
   { name: 'music', priority: 3, test: /\/src\/(core\/music-(sheet|volume)\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
-  // The styles of all sheets, in one file: apart they are many small ones. A room must use
-  // none of these views, or it loads them all and goes over its limit.
-  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|DeviceActions|GraphTile|Health|History|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
+  // The styles of all sheets, in one file: apart they are many small ones. A view that a
+  // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
+  // which a room loads too.
+  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
   { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access|Timer|Countdown)Detail') },
   { name: 'media', priority: 1, test: views('NowPlaying|Movie|Camera|PhotoSettings') },
-  { name: 'editors', priority: 1, test: views('Board(Detail|Studio)|CountdownEditor') },
+  { name: 'board', priority: 1, test: views('Board(Detail|Studio)') },
 ]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
