@@ -7,12 +7,13 @@ its forecasts and ``sun.sun``, so a display only prints it:
 - an amount of rain in words, for a source that reports no chance of it
 - the next hours, the wind and the forecast's credit, for the weather sheet
 - whether it is night, so a clear or partly cloudy sky gets a moon
+- when the source last answered, once that is too long ago to pass for current
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from panel_gateway.forecast import Row, number
@@ -26,6 +27,9 @@ _ZONE = ZoneInfo("America/New_York")
 _WIND_UNITS = frozenset({"mph", "km/h", "m/s", "kn", "ft/s"})
 _COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 _NIGHT = {"sunny": "clear-night", "partlycloudy": "partlycloudy-night"}
+# met.no is read about once an hour: every 57 minutes at the house, 55 to 64 by design. One
+# refresh without an answer is common and harmless. After three hours at least two are missing.
+OLD_AFTER = timedelta(hours=3)
 # Decimals for a day and for an hour. An amount that rounds to nothing is not said.
 _DECIMALS = {"in": (1, 2), "mm": (0, 1)}
 
@@ -83,6 +87,27 @@ def _instant(value: object) -> float | None:
     return when.timestamp() if when.tzinfo else None
 
 
+def old_words(hourly: list[Row] | None, updated: float | None, now: datetime) -> str | None:
+    """``Updated 6 AM`` once the source has been silent for ``OLD_AFTER``, else None.
+
+    met.no's hours start with the one after its last answer, so they date it, also after a
+    restart. HA's own time of the entity does not move when an answer changes nothing. It is
+    used only without hours.
+    """
+    first = hourly[0]["at"] if hourly else None
+    seconds = first / 1000 - 3600 if isinstance(first, int) else updated
+    if seconds is None:
+        return None
+    try:
+        at = datetime.fromtimestamp(seconds, _ZONE)
+    except (OverflowError, OSError, ValueError):
+        return None
+    if now - at < OLD_AFTER:
+        return None
+    days = (now.astimezone(_ZONE).date() - at.date()).days
+    return at.strftime("Updated %-I %p" if not days else "Updated %a %-I %p" if days < 7 else "Updated %b %-d")
+
+
 def hour_rows(rows: list[Row], unit: object, sun: Mapping[str, object]) -> list[Row]:
     """The hours ahead, each named in house time and with the night sky after dark."""
     rising, setting = (_instant(sun.get(key)) for key in _SUN_FIELDS)
@@ -132,11 +157,14 @@ class HomeWeather:
         daily: list[Row] | None,
         hourly: list[Row] | None,
         attributes: Mapping[str, object],
+        updated: float | None,
         sun: Mapping[str, object],
         now: datetime,
     ) -> None:
         today = now.astimezone(_ZONE).date().isoformat()
-        measured = self._measured(entity, attributes.get("temperature"), today)
+        old = old_words(hourly, updated, now)
+        # An old reading was not taken today, or not lately enough to say so.
+        measured = self._measured(entity, None if old else attributes.get("temperature"), today)
         unit = attributes.get("precipitation_unit")
         if daily:
             days: list[Row] = []
@@ -164,6 +192,8 @@ class HomeWeather:
             item["more"] = more
         if sun.get("state") == "below_horizon":
             item["night"] = True
+        if old:
+            item["old"] = old
 
 
 def utc_now() -> datetime:

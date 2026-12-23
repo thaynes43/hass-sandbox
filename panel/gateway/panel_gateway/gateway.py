@@ -238,6 +238,7 @@ class Gateway:
                         daily=self.upstream.forecasts.get(feature.entity),
                         hourly=self.upstream.hourly.get(feature.entity),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
+                        updated=self.upstream.updated.get(feature.entity),
                         sun=self.upstream.sun.get(feature.entity, {}),
                         now=self._wall(),
                     )
