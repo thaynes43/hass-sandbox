@@ -207,7 +207,7 @@
        one size, and the icon keeps one track in every kind of tile. */
     container-type: inline-size;
     --symbol: clamp(34px, var(--snap-step) * .51, max(2.5vw, var(--snap-step) * .3));
-    --icon-track: calc(var(--symbol) + clamp(12px, var(--snap-step) * .3, 28px));
+    --icon-track: calc(var(--symbol) + clamp(14px, min(var(--snap-step) * .3, 2.2vw - 14px), 28px));
     --name: clamp(14px, var(--snap-step) * .205, max(1vw, var(--snap-step) * .125));
     --value: clamp(13px, var(--snap-step) * .18, max(.9vw, var(--snap-step) * .11));
     --row: calc(var(--snap-step) - 8px);
@@ -239,12 +239,8 @@
   button:active:enabled { transform: none; }
   .body { flex: 1; padding: 0 8px 0 0; }
   .whole { flex: 1; display: grid; grid-template-columns: var(--icon-track) minmax(0, 1fr) auto; padding: 0 8px 0 0; }
-  /* Three buttons leave less room for the words. The arrows already say it is a shade. */
+  /* Three buttons leave less room for the words. */
   .sided .whole { padding-right: 0; }
-  @container (max-width: 320px) {
-    .sided .symbol { display: none; }
-    .sided .whole { grid-template-columns: minmax(0, 1fr); padding-left: 14px; }
-  }
   .lead { flex: 0 0 var(--icon-track); justify-content: center; }
   [data-pressed='lead']::after, [data-pressed='body']::after, [data-pressed='whole']::after {
     content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--ink); opacity: .12; pointer-events: none; }
@@ -278,6 +274,8 @@
   /* The button is the full height of the tile. Only its face is inset. */
   .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
     background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 var(--value)/1.1 var(--font); }
+  /* Beside its icon, a narrow tile keeps the words whole with the smallest full target. */
+  @container (max-width: 320px) { .control { flex-basis: 48px; } }
   .control:last-child { margin-right: 3px; }
   .control :global(svg) { width: calc(var(--value) + 9px); height: calc(var(--value) + 9px); stroke-width: 2.2; }
   .control:disabled :global(svg) { opacity: .35; }
