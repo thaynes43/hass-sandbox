@@ -219,6 +219,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   await stale.waitFor({ state: 'hidden' })
   restart.freshAt = now()
 
+  await page.evaluate(() => { window.beforeDrop = true })
   const drop = await send('drop')
   await stale.waitFor({ timeout: 15_000 })
   drop.staleAt = now()
@@ -233,6 +234,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   await reading('62').waitFor({ timeout: 10_000 })
   await stale.waitFor({ state: 'hidden' })
   drop.freshAt = now()
+  assert.equal(await page.evaluate(() => window.beforeDrop), true, 'the page must recover without a reload')
 
   const slug = slugs[1]
   // In Chromium headless shell a lifecycle freeze can be a no-op. Stop JS
@@ -269,7 +271,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
 
   const report = { evidence: recoveryEvidence, clock: recoveryClock, restart, drop, wake }
   const { metrics, failures } = measureRecovery(report)
-  console.log('LAN R10', JSON.stringify({ ...metrics, refusedRetries: drop.refused }))
+  console.log('LAN R10', JSON.stringify({ ...metrics, refusedSockets: drop.refused, refusedAsks: drop.asked }))
   assert.deepEqual(failures, [])
 }
 
@@ -817,12 +819,13 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
       return [style.filter, style.backdropFilter || 'none', style.animationName]
     }))
     assert.ok(effects.every(effect => effect.every(value => value === 'none')), 'room context needs no expensive effects')
-    const dim = await page.locator('.room-scrim, main > .scrim:not(.under-sheet)').evaluate(node => {
+    // Home's own, and the room's when a detail covers that.
+    const dim = await page.locator('main .scrim').evaluateAll(nodes => nodes.length > 0 && nodes.every(node => {
       const style = getComputedStyle(node)
       const channels = style.backgroundColor.match(/[\d.]+/g)?.map(Number) ?? []
       return Number(style.opacity) > 0 && (channels.length === 3 || (channels[3] ?? 0) > 0) &&
         channels.slice(0, 3).every(channel => channel < 128)
-    })
+    }))
     assert.equal(dim, true, 'a translucent dark scrim must dim the Home context')
     const duplicates = await page.locator('a[data-testid], button[data-testid], [role="button"][data-testid]').evaluateAll(nodes => {
       const ids = nodes.map(node => node.getAttribute('data-testid'))
@@ -844,35 +847,37 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     return box
   }
   // Record the real release before the app handles it. Sample in the page so
-  // the driver cannot miss a one-frame reset or a second sheet during routing.
+  // the driver cannot miss a frame in which the sheet stands still or comes back.
   const traceExit = async (layer, event, expectedTop, release) => {
     await layer.evaluate((node, event) => {
-      const root = document.documentElement
       const parent = node.parentElement.closest('[data-sheet]')
       const target = node.classList.contains('room') ? '.room' : '.detail'
-      const y = style => style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform).m42 : 0
-      node.addEventListener(event, () => {
+      const shade = (parent ?? document).querySelector('.scrim')
+      const capture = document.startViewTransition
+      node.addEventListener(event, ({ timeStamp }) => {
+        const release = node.getBoundingClientRect().top
+        const { transform } = getComputedStyle(node)
         const trace = window.sheetMotion = {
-          release: node.getBoundingClientRect().top, parent: parent?.getBoundingClientRect().top, frames: [],
+          release, rest: release - (transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42), parent: parent?.getBoundingClientRect().top, hash: location.hash,
+          screen: innerHeight, captures: 0, frames: [],
         }
+        // A capture of the page holds every frame back until it is done.
+        document.startViewTransition = () => { trace.captures++; throw new Error('no capture on the way out') }
         let after = 0
         function sample() {
           const shield = document.querySelector('.sheet-exit')
           const live = [...document.querySelectorAll(target)].map(el => el.getBoundingClientRect())
             .filter(rect => rect.height > 0).map(rect => rect.top)
-          // The group holds the captured position. Only its old image moves.
-          const frame = { live, parent: parent?.getBoundingClientRect().top, copies: shield?.childElementCount }
-          // Chromium reports the CSS animation name even before this pseudo
-          // exists. Only a live animation contributes a visible snapshot.
-          if (document.getAnimations().some(a => a.animationName === 'sheet-down')) {
-            frame.base = y(getComputedStyle(root, '::view-transition-group(sheet)'))
-            frame.top = frame.base + y(getComputedStyle(root, '::view-transition-old(sheet)'))
-            frame.root = getComputedStyle(root).viewTransitionName
-          }
-          trace.frames.push(frame)
-          if (!shield) after++
+          trace.frames.push({
+            at: Math.round(performance.now() - timeStamp), live, hash: location.hash, parent: parent?.getBoundingClientRect().top,
+            shade: shade.isConnected ? Number(getComputedStyle(shade).opacity) : undefined, shield: !!shield,
+          })
+          if (!live.length) after++
           if (after < 2 && trace.frames.length < 90) requestAnimationFrame(sample)
-          else trace.done = true
+          else {
+            document.startViewTransition = capture
+            trace.done = true
+          }
         }
         requestAnimationFrame(sample)
       }, { capture: true, once: true })
@@ -886,49 +891,64 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     })
     const evidence = JSON.stringify(trace)
     assert.ok(Math.abs(trace.release - expectedTop) < 2, 'sheet did not follow the finger: ' + evidence)
+    assert.equal(trace.captures, 0, 'the page was captured before the sheet moved')
     let last = trace.release
-    let moved = false
+    let still = 0
     let gone = false
-    for (const frame of trace.frames) {
+    for (const [index, frame] of trace.frames.entries()) {
       assert.equal(frame.parent, trace.parent, 'room moved under its detail: ' + evidence)
-      assert.ok(!frame.copies && frame.live.length + Number(frame.top !== undefined) <= 1, 'duplicate sheet: ' + evidence)
-      if (frame.top !== undefined) {
-        assert.equal(frame.root, 'none', 'Home must stay out of the snapshot')
-        assert.ok(Math.abs(frame.base - trace.release) < 2, 'capture jumped from release: ' + evidence)
-        moved ||= frame.top > trace.release + 1
+      assert.ok(frame.live.length <= 1, 'duplicate sheet: ' + evidence)
+      const top = frame.live[0]
+      if (top === undefined) { gone = true; continue }
+      assert.ok(!gone && top >= last - 1, 'sheet reappeared or moved back up: ' + evidence)
+      if (last < trace.screen - 1) {
+        // The finger moved it until the release, so the next frame already shows it further down.
+        still = top > last + 1 ? 0 : still + 1
+        assert.ok(index ? still < 4 : !still, 'sheet stood still after the release: ' + evidence)
       }
-      const top = frame.top ?? frame.live[0]
-      if (top === undefined) {
-        if (moved) gone = true
-      } else {
-        assert.ok(!gone && top >= last - 1, 'sheet reappeared or moved back up: ' + evidence)
-        last = top
+      // While any of it is to be seen. A room is taken away a frame after its address has changed.
+      if (top < trace.screen) {
+        assert.ok(frame.shield && frame.hash === trace.hash && frame.shade !== undefined, 'the way out began before the sheet was gone: ' + evidence)
+        assert.ok(Math.abs(frame.shade - Math.max(0, 1 - (top - trace.rest) / trace.screen)) < 0.05, 'the dark background must fade with the sheet: ' + evidence)
       }
+      last = top
     }
-    assert.ok(moved, 'no downward motion captured: ' + evidence)
-    assert.ok(trace.frames.slice(-2).every(f => !f.live.length && f.top === undefined && f.copies === undefined),
-      'sheet reappeared after close: ' + evidence)
+    assert.ok(gone && last > trace.screen * 0.75, 'the sheet must leave the screen before it goes: ' + evidence)
+    assert.ok(trace.frames[0].at < 250, 'the first moved frame came late: ' + evidence)
   }
-  const swipe = async (layer, handle, distance, trace = false) => {
+  const swipe = async (layer, handle, distance, trace = false, { back = 0, rest = 0, flick = false } = {}) => {
     const box = await settled(layer)
     const from = handle ? await layer.locator(':scope > [data-sheet-handle]').boundingBox() : box
     const x = handle ? from.x + from.width / 2 : from.x + 32
     const y = from.y + (handle ? from.height / 2 : 9)
-    const touch = (type, dy = 0) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }],
+    const touch = (type, dy = 0, at = Date.now()) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }], timestamp: at / 1000,
     })
+    // What is asked of the page below takes a while, and a finger that waits near the start does not
+    // close. So a flick makes the second half of its way only now, at a pace of its own.
+    const lift = async () => {
+      const now = Date.now()
+      if (flick) {
+        await touch('touchMove', distance * 0.75, now - 32)
+        await touch('touchMove', distance, now - 16)
+      }
+      await touch('touchEnd', 0, now)
+    }
+    const shown = flick ? distance / 2 : distance
     await touch('touchStart')
     await touch('touchMove', distance / 2)
-    await touch('touchMove', distance)
+    if (back) await touch('touchMove', distance + back)
+    await touch('touchMove', shown)
     // What is behind the sheet comes back as it goes down.
     const shade = await layer.evaluate(node => {
-      const scrim = document.querySelector('.scrim:not(.under-sheet)')
+      const scrim = document.querySelector('.room-scrim') ?? document.querySelector('.scrim')
       return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
     })
-    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
-    if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
-    else await touch('touchEnd')
-    if (shade && !trace && distance < 50) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - shown / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
+    if (rest) await delay(rest)
+    if (trace) await traceExit(layer, 'touchend', box.y + distance, lift)
+    else await lift()
+    if (shade && (back || rest)) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
@@ -958,14 +978,17 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     }
     for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 720 }]) {
       await page.setViewportSize(viewport)
-      // A small pull settles back. A real swipe dismisses from the grabber
-      // and from unused padding, with no synthetic tap reaching Home.
-      for (const handle of [true, false]) {
+      // A finger that rests near the start or goes back up leaves the sheet. Any other swipe that
+      // has started dismisses, from the grabber and from unused padding, with no synthetic tap
+      // reaching Home.
+      for (const [handle, distance] of [[true, 186], [false, 186], [true, 30]]) {
         await weather.tap()
         await sheet.waitFor()
-        await swipe(sheet, handle, 28)
+        await swipe(sheet, handle, 28, false, { rest: 150 })
+        await settled(sheet)
+        await swipe(sheet, handle, 186, false, { back: 120 })
         assert.ok(await sheet.isVisible())
-        await swipe(sheet, handle, 186, true)
+        await swipe(sheet, handle, distance, true, { flick: distance < 100 })
         await sheet.waitFor({ state: 'detached' })
         await page.locator('.sheet-exit').waitFor({ state: 'detached' })
         await bareHome()
@@ -994,6 +1017,16 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
           await light.tap()
           await sheet.waitFor()
           await staticContext()
+          // So does one on the very border of the room around it, on either side.
+          for (const side of [0, 1]) {
+            await settled(sheet)
+            const edge = await room.boundingBox()
+            await page.touchscreen.tap(edge.x + (side ? edge.width - 0.5 : 0.5), edge.y + edge.height / 2)
+            await sheet.waitFor({ state: 'hidden' })
+            await focused(light)
+            await light.tap()
+            await sheet.waitFor()
+          }
           await tapOutside(sheet, true)
           assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
           assert.ok(await light.isVisible())
@@ -1055,7 +1088,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     }
   } finally {
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.evaluate(() => { window.homeNoticeWatch.disconnect(); delete window.retainedHomeCards })
+    await page.evaluate(() => { window.homeNoticeWatch?.disconnect(); delete window.retainedHomeCards })
     await page.setViewportSize(originalViewport)
   }
 }

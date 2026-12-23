@@ -230,7 +230,7 @@
       </div>
     {/if}
     {#if $route.kind === 'room' || $detail}
-      <button type="button" class="scrim" class:under-sheet={$route.kind === 'room' && !!$detail} inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
+      <button type="button" class="scrim" inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
     {/if}
     {#if $route.kind !== 'home'}
       {#key $route.id}

@@ -13,6 +13,37 @@ async function back(display) {
   await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
 }
 
+// A short, quick swipe down on the open sheet: on the free space at its edge, or from its handle.
+// It says how fast the finger is, so a busy machine cannot make it rest.
+async function flick({ id, page }, handle = false) {
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  const sheet = id('detail')
+  const box = await (handle ? sheet.locator(':scope > [data-sheet-handle]') : sheet).boundingBox()
+  const x = box.x + (handle ? box.width / 2 : 32)
+  const y = box.y + (handle ? box.height / 2 : 9)
+  const start = Date.now() - 48
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const [type, down, ms] of [['touchStart', 0, 0], ['touchMove', 20, 16], ['touchMove', 40, 32], ['touchEnd', 0, 48]]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + down }], timestamp: (start + ms) / 1000,
+      })
+    }
+  } finally {
+    await cdp.detach()
+  }
+}
+async function flickCloses(display, handle) {
+  await flick(display, handle)
+  await display.id('detail').waitFor({ state: 'detached' })
+  await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+}
+async function flickKeeps(display, field, value, why) {
+  await flick(display)
+  await display.page.waitForTimeout(500)
+  assert.equal(await field.inputValue(), value, why)
+}
+
 // Keep the command assertions outside the route callback so failures surface
 // directly in the browser runner, even if the UI handles a failed fetch.
 async function checkCard(wall, name, group, reply, exercise) {
@@ -65,7 +96,9 @@ async function board(wall) {
     return {
       board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send'], autos: [],
+      grants: ['send', 'schedule'],
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 },
+        fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
     await button(id('board-tabs'), 'Artwork').tap()
@@ -85,6 +118,14 @@ async function board(wall) {
     await id('board-note').getByText('The controller is now showing it.').waitFor()
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
+    // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
+    await button(id('board-tabs'), 'Automations').tap()
+    const automations = id('board-automations')
+    await button(automations, 'Synthetic rotation settings').tap()
+    const floor = automations.getByLabel('Least time per event')
+    await floor.fill('9')
+    await flickKeeps(wall, floor, '9', 'a changed automation is kept')
+    await button(automations, 'Discard changes').tap()
   })
 }
 
@@ -586,7 +627,10 @@ async function calendar(wall) {
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
-    await editor.getByLabel('Title', { exact: true }).fill(event.title)
+    const title = editor.getByLabel('Title', { exact: true })
+    await title.fill('Family picnic')
+    await flickKeeps(wall, title, 'Family picnic', 'a swipe beside the fields keeps the event')
+    await title.fill(event.title)
     await editor.getByLabel('Location', { exact: true }).fill(event.location)
     const add = { ...bounds, op: 'create', source: 'family', revision, event }
     for (const [notice, sent, offline] of [
@@ -627,6 +671,15 @@ async function calendar(wall) {
     await id('calendar-day-2028-02-29').waitFor()
     assert.deepEqual(calls().slice(9), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
     assert.equal(await browser.getByText(/Not saved/).count(), 0)
+    // The handle still closes, with a field open too. Without one, free space does as well.
+    await button(browser, '+ Add event').tap()
+    await title.waitFor()
+    for (const handle of [true, false]) {
+      await flickCloses(wall, handle)
+      await id('group-calendar').tap()
+      await browser.waitFor()
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    }
   })
 }
 
@@ -952,4 +1005,4 @@ async function homeCards(wall, spectator, send) {
   await health(wall)
 }
 
-module.exports = { homeCards, musicRoot, speaker }
+module.exports = { flickCloses, flickKeeps, homeCards, musicRoot, speaker }

@@ -29,13 +29,13 @@
   let behavior: ReturnType<typeof sheet> | undefined
   onMount(() => {
     if (!sheetNode) return
-    behavior = sheet(sheetNode, { close: goHome, enabled: !$detail, state: session.state })
+    behavior = sheet(sheetNode, { close: goHome, enabled: !$detail })
     if (!document.querySelector('main.theming')) sheetNode.querySelector<globalThis.HTMLElement>('[data-sheet-handle]')?.focus({ preventScroll: true })
     return () => behavior?.destroy()
   })
   $effect(() => {
     const enabled = !$detail
-    behavior?.update({ close: goHome, enabled, state: session.state })
+    behavior?.update({ close: goHome, enabled })
   })
 
   const retryOf = (_error: unknown, reset: () => void) => reset
