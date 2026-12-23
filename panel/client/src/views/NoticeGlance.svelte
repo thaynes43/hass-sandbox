@@ -56,7 +56,7 @@
       turn={(_, to) => choose(to)} paused={stopped}
       pause={card.slides.length > 1 ? () => stopped ? play() : choose(slide) : undefined}>
       {#snippet children({ text })}
-        <span class="words" data-testid="notice-glance"><span class="text">{text}</span></span>
+        <span class="words" class:many={card.slides.length > 1} data-testid="notice-glance"><span class="text">{text}</span></span>
       {/snippet}
       {#snippet foot()}
         {#if slide.notice}<span class="life">{lifetimeText(slide.notice, now)}</span>{/if}
@@ -73,7 +73,8 @@
   /* The picture reaches the card's edge. */
   .notices > :global(.deck) { flex: 1; height: auto; margin: calc(-1 * var(--pad)); }
   /* The same height for every notice, so the picture never changes size as they turn. */
-  .words { height: 4.35em; padding: .45em var(--pad) 0; }
+  .many { height: 4.35em; }
+  .words { padding: .45em var(--pad) 0; }
   .life { color: var(--muted); font-size: .78em; line-height: 1.25; }
   .text {
     display: -webkit-box;

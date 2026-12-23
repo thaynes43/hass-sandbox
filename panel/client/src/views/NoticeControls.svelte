@@ -71,7 +71,9 @@
     flex: none;
     place-items: center;
     width: 48px;
+    min-width: 0;
     height: 48px;
+    min-height: 0;
     border-radius: 50%;
     opacity: .9;
   }

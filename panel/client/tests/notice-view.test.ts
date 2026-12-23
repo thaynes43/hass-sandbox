@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { holdPin, priorityText } from '../src/core/notice-detail.ts'
+import { holdPin, noticeScale, noticeSheet, priorityText, stepPin } from '../src/core/notice-detail.ts'
 import { noticeTile } from '../src/core/notice-tile.ts'
 import {
   MAX_NOTICES,
@@ -12,11 +12,8 @@ import {
   lifetimeText,
   locate,
   noticeCard,
-  noticeScale,
-  noticeSheet,
   noticesOf,
   pinAt,
-  stepPin,
   swipeStep,
   type Notice,
   type NoticeEntry,

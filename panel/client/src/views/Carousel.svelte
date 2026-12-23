@@ -276,7 +276,7 @@
   .deck-none { display: grid; place-items: center; color: var(--muted); background: linear-gradient(140deg, var(--high), var(--surface)); }
   .deck-none > :global(svg) { width: 56px; height: 56px; opacity: .4; }
   .deck-bar { display: flex; align-items: center; }
-  .deck-foot { display: grid; flex: 1; gap: 5px; min-width: 0; }
+  .deck-foot { display: grid; flex: 1; gap: 5px; min-width: 0; text-wrap: balance; }
   .deck-dots { display: flex; gap: 6px; }
   .deck-dots > span { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .5; }
   .deck-dots > .on { background: var(--primary); opacity: 1; }
