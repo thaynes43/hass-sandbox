@@ -76,7 +76,7 @@
     ['on', 'playing', 'open', 'opening', 'closing', 'heat', 'cool', 'heat_cool', 'auto', 'unlocked'].includes(entry.state ?? '')))
   const level = $derived(draft ?? waiting?.level ?? (unavailable || fault || (!loud && waiting?.on === false) ? null : reported))
   const detailText = $derived(shade || level !== null ? (level === null ? '' : `${level}%`) :
-    ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
+    entry.pending || ['light', 'fan', 'cover'].includes(entry.kind) ? reading.detail : '')
   const status = $derived(draft !== null ? (draft || loud ? `Release for ${draft}%` : 'Release to turn off') :
     waiting ? (waiting.level !== undefined ? `Setting ${waiting.level}%…` : waiting.on ? 'Turning on…' : 'Turning off…') :
     loud ? `Volume ${reported}%` :
