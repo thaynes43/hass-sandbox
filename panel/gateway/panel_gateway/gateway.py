@@ -431,6 +431,7 @@ class Session:
         self.limits = limits
         self.view_id: str | None = None
         self._opened_home = False
+        self._opening: asyncio.Task[None] | None = None
         self.request_id: str | None = None
         self.epoch: int | None = None
         self.generation: int | None = None  # upstream generation the current snapshot came from
@@ -477,10 +478,11 @@ class Session:
 
     # -- lifecycle -------------------------------------------------------------------
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn(self, coro: Any) -> asyncio.Task[None]:
         task: asyncio.Task[None] = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def run(self) -> None:
         reader = asyncio.ensure_future(self._reader())
@@ -542,7 +544,7 @@ class Session:
             if not self._view_allowed(hello.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
-            await self._activate(hello.view_id, hello.request_id)
+            self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())
             self._spawn(self._dispatcher())
@@ -577,7 +579,7 @@ class Session:
             if not self._view_allowed(msg.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
-            await self._activate(msg.view_id, msg.request_id)
+            self._open(msg.view_id, msg.request_id)
         elif isinstance(msg, p.HeartbeatEcho):
             if msg.probe_id in self._probes:
                 self._probes.pop(msg.probe_id)
@@ -637,12 +639,27 @@ class Session:
 
     # -- state stream ----------------------------------------------------------------
 
+    def _open(self, view_id: str, request_id: str) -> None:
+        """Answer the newest request. A room that still waits for HA never holds up the way back Home."""
+        if self._opening is not None:
+            self._opening.cancel()
+        self.epoch = None  # no command is valid from here until the snapshot
+        self._opening = self._spawn(self._activate(view_id, request_id))
+        self._opening.add_done_callback(self._opened)
+
+    def _opened(self, opening: asyncio.Task[None]) -> None:
+        if not opening.cancelled() and opening.exception() is not None:
+            log.info("view failed kind=%s display=%s", type(opening.exception()).__name__, self.identity.display_id)
+            self._done.set()  # the display reconnects rather than wait for an answer that never comes
+
     async def _activate(self, view_id: str, request_id: str) -> None:
+        self.view_id = view_id
+        self._opened_home = self._opened_home or view_id == "home"
+        self.request_id = request_id
+        self.epoch = None  # no command is valid while the scope moves
+        self._news.set()  # a cold Home that still waits for its calendar gives way
+        self._news = asyncio.Event()
         async with self._send_lock:
-            self.view_id = view_id
-            self._opened_home = self._opened_home or view_id == "home"
-            self.request_id = request_id
-            self.epoch = None  # no command is valid while the scope moves
             await self.gw.refresh_scope(self._view_scope())
             await self._settle_home()
             await self._snapshot()
@@ -747,8 +764,10 @@ class Session:
                     return False
             elif self.ready and self.generation == self.gw.upstream.generation:
                 return False
+            asked = self.request_id
             await self._settle_home()
-            await self._snapshot()
+            if self.request_id == asked:  # else a newer request answers for itself
+                await self._snapshot()
             return True
 
     async def _emit_diff(self) -> None:

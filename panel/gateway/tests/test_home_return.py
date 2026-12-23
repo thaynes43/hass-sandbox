@@ -121,6 +121,67 @@ async def test_the_hours_the_night_and_todays_measured_range_survive_a_room_visi
 
 
 @async_test
+async def test_a_room_that_still_waits_never_holds_up_the_way_back() -> None:
+    async with HomeHarness() as h:
+        wall = await h.client()
+        wall.drain()
+        h.ha.hold_sub_events = True  # the room never gets its readings
+        await _go(wall, OTHER_ROOM, "r-room")
+        assert of_type(wall.drain(), "snapshot") == []
+        (session,) = h.gateway._sessions
+        assert session.epoch is None  # nothing can be commanded meanwhile
+        await _go(wall, "home", "r-home")
+        home = _snapshot(wall.drain())
+        assert home["requestId"] == "r-home" and home["available"] and _whole(home["model"])
+        h.ha.hold_sub_events = False
+        h.ha.release_sub_events()
+        await h.clock.advance(1)
+        assert of_type(wall.drain(), "snapshot") == []  # the room that was left is never answered
+        assert h.ha.active_scopes() == [HOME]
+
+
+@async_test
+async def test_a_room_opened_while_home_is_cold_does_not_wait_for_it() -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    fetcher.gate = asyncio.Event()
+    async with HomeHarness(fetcher) as h:
+        wall = await h.client()
+        assert of_type(wall.drain(), "snapshot") == []  # Home waits for its calendar
+        await _go(wall, ROOM, "r-room")
+        room = _snapshot(wall.drain())
+        assert room["requestId"] == "r-room" and room["available"]
+        # The same while Home recovers from a lost connection, which the pump answers.
+        await _go(wall, "home", "r-home")
+        await h.clock.advance(1)
+        assert _snapshot(wall.drain())["requestId"] == "r-home"
+        h.ha.go_down()
+        await h.clock.advance(0)
+        h.ha.up = True
+        while not h.gateway.upstream.available:
+            await h.clock.advance(0.1)
+        await h.clock.advance(0.2)
+        assert of_type(wall.drain(), "snapshot") == []
+        await _go(wall, ROOM, "r-room-2")
+        room = _snapshot(wall.drain())
+        assert room["requestId"] == "r-room-2" and room["available"]
+
+
+@async_test
+async def test_a_view_that_fails_ends_the_session_so_the_display_can_reconnect() -> None:
+    async with HomeHarness() as h:
+        wall = await h.client()
+
+        async def broken(needed: frozenset[str] | None = None) -> None:
+            raise RuntimeError("made up")
+
+        h.gateway.refresh_scope = broken  # type: ignore[method-assign]
+        await _go(wall, ROOM, "r-room")
+        del h.gateway.refresh_scope
+        await h.clock.advance(0)
+        assert wall.task is not None and wall.task.done()
+
+
+@async_test
 async def test_another_displays_slow_room_never_holds_home_back() -> None:
     async with HomeHarness() as h:
         wall = await h.client()
