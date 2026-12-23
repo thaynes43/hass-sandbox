@@ -113,12 +113,14 @@ additional events. All test events are made up.
   On authorized displays the detail offers showtimes when available.
   Opening a film leaves its saved preferences unchanged.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
-  With wall playback enabled, all nine feeds play as a single muted video.
+  With wall playback enabled, all nine feeds play as a single silent video.
   Tap a tile for that camera’s full frame. Back or Escape restores the wall,
   and the Home icon closes it. If the stream cannot start, **Snapshots**
   identifies the fallback grid. On installations with only selected video
   enabled, tap **Play live** in an enlarged view. Hiding the view stops media.
-  The wall closes after two minutes without pointer or focus activity.
+  The wall and an enlarged camera stay on screen until someone closes them. A feed that
+  stops is opened again by itself, first after two seconds and in the end once a minute.
+  A camera that carries sound opens muted and offers **Unmute**. The next one is muted again.
   See [runtime settings](../runtime/README.md#home-cameras).
 - Notifications follows the active message on Home. Swipe, tap Previous or Next,
   or press the arrow keys to read another one, and Pause to stay on it. On a
@@ -154,7 +156,8 @@ additional events. All test events are made up.
 - Garage Doors shows each door's reported state in a fixed position. Tap
   the card to watch the garage and see the doors together. The marked
   garage camera starts automatically when live video is enabled, even
-  with the nine-camera wall disabled. **Pause video** leaves the door
+  with the nine-camera wall disabled. **Enlarge** grows the running picture over the
+  whole screen, and Back or Escape returns to the doors. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
   If the connection drops, the sheet closes. Reopened before the connection is
   back, it stays, and the keys and a fresh viewing session come with the new one.

@@ -173,7 +173,7 @@ def _cells(grid: object) -> str | None:
             grid = json.dumps(grid, allow_nan=False)
         except (TypeError, ValueError, RecursionError):
             return None
-    return board_frame(grid)
+    return board_frame(grid, strict=True)
 
 
 def _grid(frame: str) -> list[list[int]]:
@@ -232,8 +232,7 @@ def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
 
     # Before the first controller sync the configuration app reports "none", and nothing
     # yet says the controller is listening. True idle is an explicit null pair.
-    # A frame that cannot be drawn (another app may use a tile the card does not map) hides
-    # only the picture. The source still says whose it is, so the controls keep working.
+    # A frame that cannot be drawn hides only the picture. The source still says whose it is, so the controls keep working.
     source, raw = published["current_source"], published["current_frame"]
     frame = board_frame(raw)
     if source is None and raw is None:
@@ -245,7 +244,7 @@ def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
     # A clock tick must not refuse a message being written, so an automation counts only
     # by its source. Replacing someone's own message counts by what it says, readable or not.
     return published, _Board(
-        rev=_token("board", source, sleeping, (frame or str(raw)) if manual else ""), frame=frame,
+        rev=_token("board", source, sleeping, str(raw) if manual else ""), frame=frame,
         source=source, sleeping=sleeping, manual=manual,
     )
 

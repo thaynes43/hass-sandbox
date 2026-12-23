@@ -44,6 +44,13 @@ export interface VersionOptions {
   retryCapMs?: number
 }
 
+/** Holds a reload back while something is open, but only so long after it opened. */
+export function heldFor(open: Readable<unknown>, ms: number): () => boolean {
+  let since = -Infinity
+  open.subscribe(value => { since = value ? Date.now() : -Infinity })
+  return () => Date.now() - since < ms
+}
+
 const VERSION_PATTERN = /^[\w.+-]{1,64}$/
 
 export function parseVersion(body: unknown): string | null {

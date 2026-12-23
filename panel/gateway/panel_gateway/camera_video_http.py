@@ -22,11 +22,13 @@ length framing. Nothing is buffered beyond the bytes needed to validate that pre
 
 Bounds, all fail closed:
 
-* one stream per process; any other selection is refused with ``503`` while it runs;
+* ``MAX_STREAMS`` streams per process, so a wall left open on one display takes nothing
+  from another; one more is refused with ``503``. Every open wall shares one composite;
 * every grant is rechecked before the reader is opened, before every chunk is read and
   relayed, and by a watcher every ``REVOKE_POLL`` seconds, which cancels a pump that
   is blocked on the reader or on a slow client;
-* deadlines for the first bytes, each later chunk, each send, and the whole stream;
+* deadlines for the first bytes, each later chunk and each send. A stream has no age
+  limit: it runs while the display takes it, and each delivery renews that display's demand;
 * a per-chunk size cap and a byte-rate cap (``BURST`` plus ``RATE`` per second);
 * the reader's iterator is closed on every path, within ``CLOSE_TIMEOUT``.
 
@@ -65,9 +67,9 @@ _WALL_SIZE: Final = 9
 FIRST_TIMEOUT = 60.0  # codec line plus the start of the init segment
 CHUNK_TIMEOUT = 30.0  # gap between later chunks; covers a long HLS target duration
 SEND_TIMEOUT = 15.0  # one write to the client
-MAX_DURATION = 300.0  # one stream, then the display selects again
 CLOSE_TIMEOUT = 5.0  # cancelling the pump and closing the reader
 REVOKE_POLL = 0.25  # grant recheck interval while blocked
+MAX_STREAMS = 4  # each display plays one; a selected feed is relayed, never decoded here
 MAX_CHUNK = 8 * 1024 * 1024
 RATE = 3_000_000  # bytes per second, sustained (24 Mbit/s)
 BURST = MAX_CHUNK + 512 * 1024  # init segment plus the first media segments
@@ -103,6 +105,8 @@ class _Grant(Protocol):
 
     def valid(self) -> bool: ...
 
+    def keep(self) -> None: ...
+
 
 _Grants = tuple[_Grant, ...]
 
@@ -122,13 +126,13 @@ class _Ended(Exception):
         self.status = status
 
 
-class _Slot:
-    """The single live stream permitted in this process."""
+class _Streams:
+    """The live streams open in this process, over every mount."""
 
-    busy = False
+    open = 0
 
 
-_SLOT = _Slot()
+_STREAMS = _Streams()
 
 
 def _resolve_authorizer() -> tuple[Callable[..., Any], type[Exception]]:
@@ -188,14 +192,14 @@ class _Live:
         except Exception:  # noqa: BLE001 - an unexpected fault still answers no-store, no bytes
             await _respond(send, 500)
             return
-        if _SLOT.busy:  # no await between this check and the claim below
+        if _STREAMS.open >= MAX_STREAMS:  # no await between this check and the claim below
             await _respond(send, 503)
             return
-        _SLOT.busy = True
+        _STREAMS.open += 1
         try:
             finish = await self._serve(grants, receive, send)
         finally:
-            _SLOT.busy = False  # the reader is closed by now; the last write below is bounded
+            _STREAMS.open -= 1  # the reader is closed by now; the last write below is bounded
         if finish is None:
             return
         started, status = finish
@@ -250,7 +254,9 @@ class _Live:
             status = getattr(refused, "status", 403)
             raise _Refused(status if type(status) is int and 400 <= status <= 599 else 403) from None
         entity = getattr(grant, "entity_id", None)
-        if not isinstance(entity, str) or not 0 < len(entity) <= 255 or not callable(getattr(grant, "valid", None)):
+        if not isinstance(entity, str) or not 0 < len(entity) <= 255 or not all(
+            callable(getattr(grant, name, None)) for name in ("valid", "keep")
+        ):
             raise _Refused(500)
         return cast(_Grant, grant)
 
@@ -269,17 +275,15 @@ class _Live:
         pump = asyncio.create_task(self._pump(grants, stream, send, state))
         revoked = asyncio.create_task(self._revocation(grants))
         gone = asyncio.create_task(self._disconnect(receive))
-        reason, status = "deadline", 504
+        reason, status = "fault", 502
         try:
-            done, _ = await asyncio.wait({pump, revoked, gone}, timeout=MAX_DURATION, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait({pump, revoked, gone}, return_when=asyncio.FIRST_COMPLETED)
             if pump in done:
                 err = pump.exception()
                 if err is None:
                     reason, status = "ended", 200
                 elif isinstance(err, _Ended):
                     reason, status = err.reason, err.status
-                else:
-                    reason, status = "fault", 502
             elif revoked in done:
                 reason, status = "revoked", 403
             elif gone in done:
@@ -333,6 +337,7 @@ class _Live:
                     await send({"type": "http.response.body", "body": data, "more_body": True})
             except TimeoutError:
                 raise _Ended("slow client") from None
+            grants[0].keep()  # all of a wall's grants stand on the one demand of its display
 
         # Prefix: the codec line and the first 8 bytes of the init segment, nothing more.
         head = bytearray()

@@ -172,6 +172,44 @@ async def test_admitted_stills_renew_only_the_requesting_session() -> None:
 
 
 @async_test
+async def test_a_stream_the_display_still_takes_keeps_only_its_own_demand() -> None:
+    async with rig() as r:
+        _, a = await r.display(TOKEN_A)
+        _, b = await r.display(TOKEN_B)
+        for session in (a, b):
+            r.views.demand(session, session.epoch, ["cam_front", "cam_back"])
+        grant = r.views.grant(a, a.epoch, "cam_front")
+        sibling = r.views.grant(a, a.epoch, "cam_back")
+        for _ in range(3):
+            r.demand_clock.now += 149
+            grant.keep()
+        assert grant.valid() and sibling.valid()  # one demand carries every key of the display
+        r.views.refresh()
+        assert r.views.displays == 1
+        assert sync_refused(r.views.grant, b, b.epoch, "cam_front") == "not_authorized"
+        r.demand_clock.now += 150
+        grant.keep()  # too late: a delivery that took this long revives nothing
+        assert not grant.valid() and not sibling.valid() and r.views.displays == 0
+
+
+@async_test
+async def test_a_withdrawn_grant_cannot_keep_a_newer_demand() -> None:
+    async with rig() as r:
+        _, session = await r.display(TOKEN_A)
+        r.views.demand(session, session.epoch, ["cam_front"])
+        old = r.views.grant(session, session.epoch, "cam_front")
+        r.views.demand(session, session.epoch, [])
+        old.keep()
+        assert r.views.displays == 0
+        r.views.demand(session, session.epoch, ["cam_front"])
+        current = r.views.grant(session, session.epoch, "cam_front")
+        r.demand_clock.now += 149
+        old.keep()
+        r.demand_clock.now += 1
+        assert not current.valid()
+
+
+@async_test
 async def test_expired_still_is_refused_while_a_renewed_display_receives_it() -> None:
     async with rig() as r:
         _, a = await r.display(TOKEN_A)
