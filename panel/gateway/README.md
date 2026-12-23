@@ -121,7 +121,9 @@ of commands. A check is named by its published label and the gateway turns it
 into the controller's ID, only while that check is published. Mutes last one
 day, seven days or until lifted. Nothing is sent while AppDaemon's heartbeat
 is late. A reply is `confirmed` only once `sensor.health_check_status` shows
-the result, and no command is ever repeated. Viewers get 403.
+the result, and no command is ever repeated. Viewers get 403. The `read` with
+which a sheet opens takes no turn, so one display can open Health while
+another one's tap still waits for the house.
 
 `PANEL_HEALTH_REPAIR=1` adds the repairs of the deployed card. `healthReport`
 of a checker the controller can repair carries `repair`: `status`, `due`

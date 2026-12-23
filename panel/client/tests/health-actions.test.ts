@@ -33,6 +33,36 @@ test('a display that cannot act gets no buttons and sends nothing', async () => 
   assert.deepEqual(viewer.sent, [])
 })
 
+test('a first read that is refused as busy is asked once more, any other is not', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const [answers, asked, ready] of [
+    [['busy', ''], 2, true], [['busy', 'busy', ''], 2, false], [['unavailable', ''], 1, false], [['busy', '', 'left'], 1, false],
+  ] as const) {
+    let reads = 0
+    const actions = createHealthActions({
+      epoch: 7, current: () => 7,
+      request: async () => {
+        const refused = answers[reads++]
+        if (refused) throw new Error(refused)
+        return { actions: ['recheck'] }
+      },
+    })
+    let view!: HealthActionsView
+    actions.view.subscribe((next) => { view = next })
+    await settled()
+    t.mock.timers.tick(1999)
+    await settled()
+    assert.deepEqual([reads, view.ready], [1, false])
+    // A sheet that was closed meanwhile asks nothing.
+    if (answers[2] === 'left') actions.destroy()
+    t.mock.timers.tick(1)
+    await settled()
+    t.mock.timers.tick(60_000)
+    await settled()
+    assert.deepEqual([reads, view.ready], [asked, ready], answers.join())
+  }
+})
+
 test('a tap is sent once, and only its own confirmation counts', async () => {
   const { sent, view, press, actions } = sheet([{ confirmed: true, asked: '2031-12-15T09:30:20' }, { confirmed: false }, 'conflict'])
   await settled()

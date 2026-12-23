@@ -76,11 +76,15 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
   }
 
   // The gateway says whether this display may act. Without an answer the sheet only shows readings.
+  // One that was only busy is asked once more. Without that the sheet would stay without its buttons.
   if (epoch !== undefined) {
-    void request(epoch, { op: 'read' }).then((reply) => {
+    const read = () => request(epoch, { op: 'read' }).then((reply) => {
       const { actions, repairs } = (reply ?? {}) as { actions?: unknown; repairs?: Record<string, string> }
       set({ ready: current() === epoch && Array.isArray(actions), repairs: repairs ?? {} })
-    }, () => {})
+    })
+    void read().catch((error) => {
+      if (error?.message === 'busy') setTimeout(() => done || void read().catch(() => {}), 2000)
+    })
   }
 
   return {

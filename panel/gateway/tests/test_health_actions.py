@@ -12,12 +12,19 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from panel_gateway import health_actions as ha
+from panel_gateway.card_context import CardContext
 from panel_gateway.checker_rows import (
     PUBLISHER,
     checker_rows,
     compact_checkers,
     repair_state,
 )
+from panel_gateway.lan_controls import compile_lan_controls
+from panel_gateway.room_power import item_key
+from tests.harness import async_test
+from tests.test_card_http import Cards
+from tests.test_lan_controls import SECOND, approval, identities
+from tests.test_room_device_policy import binding
 
 NOW = datetime(2031, 12, 15, 9, 30, 20, tzinfo=ZoneInfo("America/New_York"))
 RELAY = ("script", "health_check_relay", None)
@@ -86,6 +93,42 @@ def test_reading_calls_nothing_and_names_no_checker() -> None:
     assert house.calls == []
     assert ha.SERVICES == {("script", "health_check_relay")} and not ha.TARGETS
     assert ha.FIELDS == {"sensor.health_check_status": {"checkers"}}
+
+
+@pytest.mark.parametrize("repair", [False, True])
+@async_test
+async def test_a_wall_opens_health_while_another_ones_recheck_waits(monkeypatch: pytest.MonkeyPatch, repair: bool) -> None:
+    monkeypatch.setattr(ha, "CHECKS", 500)
+    monkeypatch.setattr(ha, "CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(CardContext, "now", NOW.timestamp())
+    data, house = binding(), House()
+    for entity in (PUBLISHER, ha.HEARTBEAT):
+        data["views"]["home"].append({
+            "id": item_key("home", entity), "entity": entity, "label": "Fixture", "group": "health", "attributes": [],
+        })
+
+    def body(op: str) -> bytes:
+        return json.dumps({"name": "health", "body": {"op": op}}).encode()
+
+    async with Cards(result=compile_lan_controls(data, identities(), approval()), health=ha.for_home(repair=repair)) as r:
+        r.ha.states |= house.states
+        r.ha.attributes |= house.attributes
+        _, first = await r.display_epoch()
+        _, second = await r.display_epoch(SECOND)
+        recheck = asyncio.create_task(r.request(first, raw=body("recheck")))
+        async with asyncio.timeout(2):
+            while not r.ha.service_calls:
+                await asyncio.sleep(0)
+        # The house has not reported yet. The other wall gets its keys, but has to wait its turn for a tap.
+        opened = await r.request(second, address=SECOND, raw=body("read"))
+        assert opened.status_code == 200 and "recheck" in opened.json()["actions"]
+        assert ("repairs" in opened.json()) is repair
+        assert (await r.request(second, address=SECOND, raw=body("recheck"))).status_code == 429
+        assert not recheck.done()
+        house.set("cloud", last_check=wall(1))()
+        r.ha.push_raw_event({"c": {PUBLISHER: {"+": {"a": house.attributes[PUBLISHER]}}}})
+        assert (await recheck).json()["confirmed"] is True
+        assert len(r.ha.service_calls) == 1
 
 
 @pytest.mark.parametrize("body", [

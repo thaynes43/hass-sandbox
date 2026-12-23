@@ -62,6 +62,8 @@ SERVICES: frozenset[tuple[str, str]] = frozenset({RELAY})
 # The relay takes a checker ID in its payload, never a target.
 TARGETS: frozenset[str] = frozenset()
 FIELDS: dict[str, frozenset[str]] = {PUBLISHER: frozenset({ATTRIBUTE})}
+# Reading what this display may do sends nothing. A wall opens Health while another one's tap still waits.
+SHARED = frozenset({"read"})
 HEARTBEAT = "input_datetime.appdaemon_heartbeat"
 # The screen calls it late, and empties every row, at the same age.
 HEARTBEAT_LATE = 180.0
@@ -311,5 +313,5 @@ def for_home(*, repair: bool) -> ModuleType:
         return reply
 
     module = ModuleType(__name__)
-    module.__dict__.update(handle=answer, SERVICES=SERVICES, TARGETS=TARGETS, FIELDS=FIELDS)
+    module.__dict__.update(handle=answer, SERVICES=SERVICES, TARGETS=TARGETS, FIELDS=FIELDS, SHARED=SHARED)
     return module
