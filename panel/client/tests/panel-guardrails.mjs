@@ -72,7 +72,7 @@ const editorFields = new Map([
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
-  ['src/views/BoardLibrary.svelte', ['input:text']],
+  ['src/views/BoardLibrary.svelte', ['select', 'option']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
 ])
@@ -543,13 +543,16 @@ function inspectHome(files, components, scripts, report) {
         const poster = file === POSTER && name === 'img' && ++photos === 1 &&
           compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
           compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
+        // The logo of a rating, from the gateway's own build and by the score it already sent. Nothing else picks it.
+        const logo = file === MOVIE && name === 'img' && ++photos === 1 &&
+          compact(component.source.slice(node.start, node.end)) === '<imgsrc={rating.logo}alt={rating.label}/>'
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !poster && !logo && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         // The gateway draws a graph from the readings. It is a path of a class, never an asset.
         const drawn = file === HISTORY && node.attributes.every(({ type, name: of }) => type === 'Attribute' &&
           (name === 'path' ? ['class', 'd'] : ['viewBox', 'preserveAspectRatio', 'aria-hidden']).includes(of))

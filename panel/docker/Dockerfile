@@ -83,6 +83,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/forecast.py \
      panel/gateway/panel_gateway/countdown_rows.py \
      panel/gateway/panel_gateway/movie_rows.py \
+     panel/gateway/panel_gateway/rating_logos.py \
      panel/gateway/panel_gateway/photo_http.py \
      panel/gateway/panel_gateway/photo_config.py \
      panel/gateway/panel_gateway/photo_settings.py \

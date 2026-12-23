@@ -175,7 +175,7 @@ class Gateway:
             # Cache under fixed publishers only. Never add these private fields to
             # the shared policy projection, the public Home snapshot or telemetry.
             attribute_keys[FETCHER] = attribute_keys.get(FETCHER, frozenset()) | (
-                FETCH_FIELDS - {"config_save_error", "paused_filters", "last_fetch_filter", "status"}
+                FETCH_FIELDS - {"config_save_error", "paused_filters", "status"}
             )
             attribute_keys[VIEWER] = attribute_keys.get(VIEWER, frozenset()) | {
                 "paused", "interval_seconds", "pause_auto_resume_s",

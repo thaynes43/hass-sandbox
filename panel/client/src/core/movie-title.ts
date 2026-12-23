@@ -78,12 +78,13 @@ export function titleFacts(row: MovieRow) {
   const released = day(facts.released)
   const revenue = money(facts.revenue)
   const join = (parts: readonly (string | undefined)[]) => parts.filter(Boolean).join(' · ')
+  // The gateway picks the logo, so it knows which score is fresh.
   const ratings = ([
-    ['TMDb', score('tmdb')],
-    ['IMDb', score('imdb')],
-    ['RT critics', percent('critics') && `${percent('critics')}%`],
-    ['RT audience', percent('audience') && `${percent('audience')}%`],
-  ] as const).flatMap(([label, value]) => (value ? [{ label, value }] : []))
+    ['TMDb', 'tmdb', score('tmdb')],
+    ['IMDb', 'imdb', score('imdb')],
+    ['RT critics', 'critics', percent('critics') && `${percent('critics')}%`],
+    ['RT audience', 'audience', percent('audience') && `${percent('audience')}%`],
+  ] as const).flatMap(([label, source, value]) => (value ? [{ label, value, logo: `./assets/rating/${source}/${facts[source]}` }] : []))
   const lines = [
     join([facts.certification, length(row.runtime), facts.genres]),
     join([facts.director && `Dir. ${facts.director}`, released || row.year, revenue && `${revenue} box office`]),
