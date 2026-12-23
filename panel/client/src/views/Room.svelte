@@ -10,7 +10,7 @@
   import '../styles/yard.css'
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
-  import Photo from './Photo.svelte'
+  import YardMap from './YardMap.svelte'
   import DeviceDetail from './DeviceDetail.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
@@ -127,18 +127,7 @@
     {/if}
     <div class="bank-window" inert={!!$detail}>
       {#if yard && yard.length}
-        <div class="yard">
-          <Photo yard revision={($theme.mode === 'auto' ? night : $theme.mode === 'dark') ? 'dusk' : 'day'} />
-          {#each yard as entry (entry.key)}
-            <button
-              type="button"
-              data-yard={entry.yard}
-              data-state={entry.state === 'on' || entry.state === 'off' ? entry.state : 'unknown'}
-              aria-label={entry.label + ', ' + (entry.state || 'unavailable')}
-              onclick={() => detail.set({ title: entry.label, key: entry.key })}
-            ></button>
-          {/each}
-        </div>
+        <YardMap entries={yard} {controls} revision={($theme.mode === 'auto' ? night : $theme.mode === 'dark') ? 'dusk' : 'day'} />
       {/if}
       <div class="banks" class:curated class:three={curated && $route.slug === 'entrance' && visible.length === 3} data-testid="room-scroll">
         {#if !rows.length}
