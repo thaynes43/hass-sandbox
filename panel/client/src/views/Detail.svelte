@@ -260,7 +260,8 @@
       grid-template-columns: minmax(0, 920px);
     }
 
-    /* The day of the Board stands beside its facts. */
+    /* The day of the Board stands beside its facts, which keep their own heights. */
+    .sheets:has(.vb) { grid-template-rows: auto 1fr; }
     .sheets > :has(> .vb) + * { grid-row: span 2; }
 
     .empty {

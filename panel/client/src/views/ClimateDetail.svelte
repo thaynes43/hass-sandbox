@@ -188,6 +188,8 @@
     touch-action: pan-y;
   }
 
+  .comfort > :global(.card) { flex: none; }
+
   /* Thermostats side by side, up to four across, then on another row. */
   .zones {
     display: grid;
