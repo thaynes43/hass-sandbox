@@ -27,7 +27,6 @@ main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
   overflow: hidden;
   overscroll-behavior: contain;
 }
-.frame main .room > .detail:not(.cctv) { left: calc(var(--inset) + 12px); right: calc(var(--inset) + 12px); }
 @media (max-width: 900px) {
   main { --inset: 16px; }
   .roomhead, .detail > .line { flex-wrap: wrap; }
