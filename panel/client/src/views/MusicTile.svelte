@@ -29,6 +29,8 @@
   const touch = firstTouch(async () => {
     const { homeMusic } = await import('../core/music-home.ts')
     if (gone) throw new Error('gone')
+    // What an earlier, failed load said is over.
+    preview = ''
     return music = homeMusic(entry.key, (next, text) => {
       view = next
       told = text
@@ -45,11 +47,11 @@
     const at = tileEpoch()
     return () => at !== undefined && at === tileEpoch()
   }
-  function act(target: Player, op: Operation, percent?: number) {
+  function act(target: Player, op: Operation, percent?: number, since = Date.now()) {
     if (asked) return
     const track = entry.attributes.media_title
     if (!music) asked = { pending: op, sending: true, wanted: percent }
-    void touch.press(code => code.press(target, op, percent, () => entry.attributes.media_title === track), here())
+    void touch.press(code => code.press(target, op, percent, since, () => entry.attributes.media_title === track), here())
   }
   const launcher = () => touch.press(code => code.launcher(), here())
 

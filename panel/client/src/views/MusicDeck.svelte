@@ -9,7 +9,7 @@
   let { player, view, act, preview, wake }: {
     player: Player
     view: Sheet
-    act: (player: Player, op: Operation, percent?: number) => void
+    act: (player: Player, op: Operation, percent?: number, since?: number) => void
     preview: (text: string) => void
     wake?: () => void
   } = $props()
@@ -37,7 +37,7 @@
   {@render key(can('pause') ? 'pause' : 'play', playing ? 'pause' : 'play', can('pause') ? 'Pause' : 'Play', 'toggle')}
   {@render key('next', 'track-next', 'Next track,', 'next')}
   {@render key(can('unmute') ? 'unmute' : 'mute', muted ? 'muted' : 'volume', can('unmute') ? 'Unmute' : 'Mute', 'mute')}
-  <VolumeSlider {player} {view} {preview} send={percent => act(player, 'volume', percent)} />
+  <VolumeSlider {player} {view} {preview} {wake} send={(percent, since) => act(player, 'volume', percent, since)} />
 </div>
 
 <style>

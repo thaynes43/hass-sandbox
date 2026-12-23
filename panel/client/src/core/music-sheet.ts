@@ -42,6 +42,9 @@ const empty: Sheet = { players: [], sending: false, confirming: false, note: '' 
 const key = /^item_[a-f0-9]{24}$/
 /** How long a player has to show a change before the panel says it saw none. */
 const WAIT_MS = 6000
+/** How old a press may be when it is sent. After that nobody expects it any more. */
+const LATE_MS = 5000
+const LATE = 'Not sent · try again'
 
 // The gateway and its frame-src policy pin the destination. Accept only a
 // canonical cross-origin HTTPS DNS root, never player metadata or a deep link.
@@ -206,7 +209,13 @@ export function musicSheet(
     settle({ current: { ...player }, confirming: false })
   }
 
-  async function act(player: Player, op: Operation, percent?: number) {
+  /** Waits for a reading under way, but only while the press is young enough to be sent. */
+  async function inTime(since: number, wait: Promise<void> | undefined) {
+    if (wait) await Promise.race([wait, new Promise(resolve => setTimeout(resolve, 5000))])
+    return now() - since < LATE_MS
+  }
+
+  async function act(player: Player, op: Operation, percent?: number, since = now()) {
     const at = live()
     const view = model.get()
     if (!at || epoch === undefined || view.current !== player || view.sending || !player.actions.includes(op)) return
@@ -232,8 +241,9 @@ export function musicSheet(
     // once more, except for a skip, which is relative to the track then playing.
     const absolute = !['next', 'previous', 'off'].includes(op)
     for (let retry = false; ; retry = true) {
-      await reading
+      const young = await inTime(since, reading)
       if (live() !== at) return
+      if (!young) return settle({ note: LATE })
       // A reading that arrived since the press is newer. It is still this speaker.
       const latest = model.get().current ?? player
       const target = absolute && latest.id === player.id ? latest : player
@@ -274,24 +284,25 @@ export function musicSheet(
    * A press on a control that was drawn before there was a reading. The reading comes first,
    * and must agree: the speaker can do this, and a skip still means the track that was shown.
    */
-  async function first(op: Operation, percent: number | undefined, same: () => boolean) {
+  async function first(op: Operation, percent: number | undefined, since: number, same: () => boolean) {
     const at = live()
     if (!at || model.get().sending) return
     settle({ pending: op, sending: true, wanted: percent, confirming: false })
-    await latest()
+    const young = await inTime(since, latest())
     if (closed) return settle({ note: 'Controls unavailable' })
     if (live() !== at) return
     const { current } = model.get()
-    const note = !current ? 'Controls unavailable' : !current.actions.includes(op) ? 'Not possible now'
+    const note = !young ? LATE : !current ? 'Controls unavailable' : !current.actions.includes(op) ? 'Not possible now'
       : (op === 'next' || op === 'previous') && !same() ? 'Player changed · try again' : ''
     settle({ note })
-    if (current && !note) await act(current, op, percent)
+    if (current && !note) await act(current, op, percent, since)
   }
 
   /** Where Music Assistant opens for this display now. */
   async function address() {
     const at = live()
-    await latest()
+    // Nor may the page open over whatever somebody does here later.
+    if (!await inTime(now(), latest())) return undefined
     return !at || live() !== at ? undefined : model.get().launcher
   }
 

@@ -20,3 +20,9 @@ export function restingPlayer({ key, label, state, attributes: { volume_level: l
     percent: typeof level === 'number' ? Math.round(level * 100) : null, muted: muted ?? null,
   }
 }
+
+/** The whole percentage under a finger on a slider, or NaN when there is no width to measure. */
+export function levelAt(track: { getBoundingClientRect(): { left: number; width: number } }, x: number): number {
+  const { left, width } = track.getBoundingClientRect()
+  return width > 0 ? Math.max(0, Math.min(100, Math.round(100 * (x - left) / width))) : NaN
+}

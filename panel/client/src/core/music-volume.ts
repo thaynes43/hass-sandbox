@@ -1,3 +1,4 @@
+import { levelAt } from './music-rest.ts'
 import type { Player } from './music-sheet.ts'
 
 type Volume = { value: number; enabled: boolean; pending: boolean; invoke(percent: number): void } | undefined
@@ -35,9 +36,9 @@ export function volumeDrag(show: (percent: number | null) => void) {
     if (edit && edit.value !== edit.source) edit.invoke(edit.value)
   }
   function at(event: PointerEvent) {
-    const { left, width } = held!.track!.getBoundingClientRect()
-    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(event.clientX - left)) return cancel()
-    preview(100 * (event.clientX - left) / width)
+    const level = levelAt(held!.track!, event.clientX)
+    if (!Number.isFinite(level)) return cancel()
+    preview(level)
   }
 
   return {

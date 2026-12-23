@@ -37,8 +37,8 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
     assert.equal(groupOf(`core/${name}.ts`), 'acts', name)
   }
   assert.equal(groupOf('views/MusicAssistant.svelte'), undefined)
-  for (const name of ['MusicTile', 'MusicDeck', 'VolumeSlider', 'MusicLaunch']) {
-    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name + '.svelte'), 'utf8')
+  for (const name of ['MusicTile.svelte', 'MusicDeck.svelte', 'VolumeSlider.svelte', 'MusicLaunch.svelte', 'volume-touch.ts']) {
+    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name), 'utf8')
     for (const [, type, file] of text.matchAll(/import (type )?[^\n]*from '\.\.\/core\/([\w-]+)\.ts'/g)) {
       assert.ok(type || ['card-epoch', 'music-rest'].includes(file), `${name} loads ${file} with Home`)
     }

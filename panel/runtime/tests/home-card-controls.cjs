@@ -496,13 +496,34 @@ async function speaker(wall) {
     // Until a finger lands, the card draws Home's own reading and asks nothing.
     await card.locator('[data-testid="volume-slider"][aria-valuenow="25"][aria-disabled="false"]').waitFor()
     assert.equal(reads, 0, 'an untouched speaker card sends no request')
-    // The first touch brings the code and the gateway's reading. A tap is over before either is
-    // here, and is still sent, exactly once.
+    // The first touch asks for the code that sends. Hold it back: the knob follows the finger all
+    // the same, and of two slides made meanwhile the last one is sent, exactly once.
+    let release
+    const held = new Promise(resolve => { release = resolve })
+    const hold = async route => { await held; await route.fallback() }
+    await page.route('**/assets/*.js', hold)
     const box = await slider.boundingBox()
-    await slider.tap({ position: { x: Math.round(box.width * 0.7), y: Math.round(box.height / 2) } })
+    const reach = async (from, to) => {
+      const y = box.y + box.height / 2
+      await page.mouse.move(box.x + box.width * from, y)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width * to, y, { steps: 3 })
+      const level = Number(await slider.getAttribute('aria-valuenow'))
+      assert.ok(Math.abs(level - 100 * to) <= 3, `the knob is under the finger: ${level} at ${100 * to}`)
+      await page.mouse.up()
+      return level
+    }
+    let percent
+    try {
+      await reach(0.6, 0.8)
+      percent = await reach(0.7, 0.55)
+      assert.deepEqual([reads, writes], [0, []], 'the code is not here yet')
+    } finally {
+      release()
+    }
     await card.locator('[data-testid="volume-slider"][aria-busy="true"]').waitFor()
-    const { percent } = writes[0] ?? await new Promise(resolve => setTimeout(() => resolve(writes[0]), 1000))
-    assert.ok(Math.abs(percent - 70) <= 3, 'the level under the finger: ' + percent)
+    await page.unroute('**/assets/*.js', hold)
+    for (let wait = 0; !writes.length && wait < 20; wait++) await new Promise(resolve => setTimeout(resolve, 100))
     assert.deepEqual(writes, [{ op: 'volume', player: player.id, revision: '1'.repeat(32), percent }])
     assert.equal(await slider.getAttribute('aria-valuenow'), String(percent))
     change({ percent })
