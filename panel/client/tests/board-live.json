@@ -6,7 +6,6 @@
   "values": {
    "Shed temperature": "69°F"
   },
-  "live": "SHED [Shed temperature]",
   "rows": [
    "                      ",
    "                      ",
@@ -24,7 +23,6 @@
    "Gate": "open",
    "Shed temperature": "69.4°F"
   },
-  "live": "GOOD MORNING, THE GATE IS [Gate] AND THE SHED HAS [Shed temperature]",
   "rows": [
    "bbbbbbbbbbbbbbbbbbbbbb",
    "b GOOD MORNING, THE  b",
@@ -41,7 +39,6 @@
   "values": {
    "Other reading": null
   },
-  "live": "LOAD [Other reading]%",
   "rows": [
    "                      ",
    "                      ",
@@ -58,7 +55,6 @@
   "values": {
    "Song": "Made_Up Café | 2*2 = 4 more"
   },
-  "live": "[Song]\n\n[Song]",
   "rows": [
    "MADE UP CAF    2 2 = 4",
    "         MORE         ",
@@ -75,7 +71,6 @@
   "values": {
    "Song": "Antidisestablishmentarianism"
   },
-  "live": "[Song] ENDS",
   "rows": [
    "eeeeeeeeeeeeeeeeeeeeee",
    "e                    e",
@@ -92,7 +87,6 @@
   "values": {
    "Song": ""
   },
-  "live": "NOW\n[Song]",
   "rows": [
    "                      ",
    "                      ",
@@ -109,7 +103,6 @@
   "values": {
    "Gate": "closed"
   },
-  "live": "\n IT'S   [Gate] - \"MADE UP\"",
   "rows": [
    "                      ",
    "                      ",

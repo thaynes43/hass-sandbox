@@ -9,11 +9,6 @@ export const SWATCHES = [
 /** Typed length. Names of readings are longer than what they show, so this is well above the board's 132 cells. */
 export const MAX_TEXT = 1000
 
-/** A live value in a message is the name of its reading in brackets, as the gateway lists it. */
-const MARK = /\[([^[\]\n]+)\]/
-/** What each reading shows now, or null when it cannot be read here. */
-export type Values = ReadonlyMap<string, string | null>
-
 /** Every tile with a character, in the order the drawing keys show them. */
 export const CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$()-+&=;:\'"%,./?'
 
@@ -34,8 +29,8 @@ export interface Layout {
   over: number
   /** Characters the board has no tile for, each once. */
   missing: string[]
-  /** The text with its names, as the gateway takes it. Empty without a live value. */
-  live: string
+  /** Whether it has a live value. */
+  live: boolean
 }
 
 /** With `cut` a word longer than the line loses its end, as in the controller, which lays out live values itself. */
@@ -54,30 +49,28 @@ function wrap(line: string, width: number, cut: boolean) {
   return [...rows, row]
 }
 
-/** Text centered on the board, inside a one-tile border when a colour is given, with live values as they are now. */
-export function layoutText(text: string, border = '', values: Values = new Map()): Layout {
+/**
+ * Text centered on the board, inside a one-tile border when a colour is given. A name in brackets that is in
+ * `values` is a live value: it shows what that has now, or ??? when it cannot be read here.
+ */
+export function layoutText(text: string, border = '', values: ReadonlyMap<string, string | null> = new Map()): Layout {
   const missing = new Set<string>()
   let clean = ''
-  let names = ''
   let live = false
-  function type(typed: string) {
-    for (const raw of typed.normalize('NFD').replace(/[\p{M}\u200d]/gu, '')) {
-      for (const char of (SAME[raw] ?? raw).toUpperCase()) {
-        const known = char === '\n' || TILES.includes(char)
-        if (!known) missing.add(raw)
-        clean += known ? char : ' '
-        names += known ? char : ' '
+  for (const [at, part] of text.replace(/\r\n?/g, '\n').trimEnd().split(/(\[[^[\]\n]+\])/).entries()) {
+    const value = at % 2 ? values.get(part.slice(1, -1)) : undefined
+    const known = value !== undefined
+    live ||= known
+    for (const raw of known ? value ?? '???' : part.normalize('NFD').replace(/[\p{M}\u200d]/gu, '')) {
+      for (const char of (known ? raw : SAME[raw] ?? raw).toUpperCase()) {
+        if (char === '\n' || TILES.includes(char)) clean += char
+        // The controller leaves it blank, but does not break the line there.
+        else if (known) clean += '\u00a0'
+        else {
+          missing.add(raw)
+          clean += ' '
+        }
       }
-    }
-  }
-  for (const [at, part] of text.replace(/\r\n?/g, '\n').trimEnd().split(MARK).entries()) {
-    const value = at % 2 ? values.get(part) : undefined
-    if (value === undefined) type(at % 2 ? `[${part}]` : part)
-    else {
-      live = true
-      names += `[${part}]`
-      // The controller leaves a sign without a tile blank, but does not break the line there.
-      for (const char of (value ?? '???').toUpperCase()) clean += TILES.includes(char) ? char : '\u00a0'
     }
   }
   const edge = SWATCHES.some(([code]) => code === border) ? 1 : 0
@@ -96,27 +89,7 @@ export function layoutText(text: string, border = '', values: Values = new Map()
     const side = edge ? border : ''
     frame += side + (' '.repeat(Math.floor((width - row.length) / 2)) + row).padEnd(width) + side
   }
-  return { frame: frame.replaceAll('\u00a0', ' '), over: rows.length - shown.length, missing: [...missing], live: live ? names : '' }
-}
-
-/** The border the controller puts around live values: it goes by the first row of the saved frame. */
-export const borderOf = (frame: string | null) => /^([a-h])\1{21}/.exec(frame ?? '')?.[1] ?? ''
-
-/** `text` with a live value at the cursor, or after the one the cursor is in, and the cursor behind it. */
-export function putMark(text: string, at: number, name: string): [text: string, at: number] {
-  for (const mark of text.matchAll(new RegExp(MARK, 'g'))) {
-    const end = mark.index + mark[0].length
-    if (mark.index < at && at < end) at = end
-  }
-  const head = text.slice(0, at).replace(/[^\s("']$/, '$& ') + `[${name}]`
-  return [head + text.slice(at).replace(/^[\w[]/, ' $&'), head.length]
-}
-
-/** A live value is deleted whole: when `text` is `was` without its last bracket, its name goes too. */
-export function dropMark(was: string, text: string, at: number, values: Values): [text: string, at: number] | undefined {
-  if (was !== text.slice(0, at) + ']' + text.slice(at)) return
-  const start = text.lastIndexOf('[', at - 1)
-  return start >= 0 && values.has(text.slice(start + 1, at)) ? [text.slice(0, start) + text.slice(at), start] : undefined
+  return { frame: frame.replaceAll('\u00a0', ' '), over: rows.length - shown.length, missing: [...missing], live }
 }
 
 /** A saved frame as text to type over, or undefined when colours inside it need the drawing editor. */

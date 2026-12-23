@@ -178,9 +178,9 @@ def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
     page = ask(ctx, op="library", category="message", page=0, **ALL)
     assert (page["category"], page["page"], page["pages"]) == ("message", 0, 1)
     odd = next(row for row in page["items"] if row["name"] == "Untitled")
-    assert (odd["rating"], odd["frame"], odd["live"]) == (0, None, False)
+    assert (odd["rating"], odd["frame"], odd["live"]) == (0, None, None)
     for row in page["items"]:
-        assert board._TOKEN.fullmatch(row["item"]) and row["name"] and type(row["live"]) is bool
+        assert board._TOKEN.fullmatch(row["item"]) and row["name"] and row["live"] is None
         assert type(row["rating"]) is int and (row["frame"] is None or valid_frame(row["frame"]))
 
 
@@ -348,11 +348,16 @@ def test_new_values_in_a_message_keep_the_revision_and_another_message_does_not(
     ctx.published["current_frame_id"] = "made-up-two"
     refused(ctx, "conflict", op="send", rev=writing, frame=HELLO, minutes=5, stay=False)
     # Without an ID it still counts by what it says.
-    for nothing in (None, "", 7):
+    for nothing in (None, "", 7, "external"):
         ctx.published["current_frame_id"] = nothing
         before = rev(ctx)
         ctx.published["current_frame"] = json.dumps(grid(f"SHED {nothing}".upper().ljust(132)))
         assert rev(ctx) != before
+    # What another app put on the board has one ID for all of it, so two after each other count by what they say.
+    ctx.published.update(current_source="external", current_frame_id="external", current_frame=json.dumps(grid(HELLO)))
+    writing = rev(ctx)
+    ctx.published["current_frame"] = json.dumps(grid(OTHER))
+    refused(ctx, "conflict", op="send", rev=writing, frame=HELLO, minutes=5, stay=False)
     # An automation counts by its source alone, as before.
     ctx.published.update(current_source="calendar_clock", current_frame_id="three")
     before = rev(ctx)
@@ -372,7 +377,7 @@ def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
     ctx.library = [saved("id-blank", "Blank", " " * 132)]
     refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
     ctx.library = [saved("id-live", "Live", " " * 132, template="LOAD {sensor.made_up}")]
-    assert item(ctx)["live"] is True
+    assert item(ctx)["live"]["text"].startswith("LOAD [")
     sent(ctx, op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
 
 
@@ -429,14 +434,13 @@ def test_new_cells_never_go_to_an_item_that_is_made_from_live_values() -> None:
 def test_a_write_is_there_when_the_library_has_exactly_that_item() -> None:
     ctx = Context()
     first = {"op": "saved", "name": "First", "creator": "Someone", "category": "message", "rating": 3, "frame": None}
-    here = {"saved": True, "item": item(ctx)["item"]}
-    assert ask(ctx, **first) == here == ask(ctx, **first | {"frame": HELLO})
+    assert ask(ctx, **first) == {"saved": True} == ask(ctx, **first | {"frame": HELLO})
     for other in ({"name": "Fir"}, {"creator": "Ada"}, {"category": "art"}, {"rating": 4}, {"frame": OTHER}):
-        assert ask(ctx, **first | other) == {"saved": False, "item": None}, other
+        assert ask(ctx, **first | other) == {"saved": False}, other
     ctx.library[0]["name"] = None
-    assert ask(ctx, **first | {"name": "Untitled"})["saved"] is True
+    assert ask(ctx, **first | {"name": "Untitled"}) == {"saved": True}
     ctx.library = []
-    assert ask(ctx, **first)["saved"] is False
+    assert ask(ctx, **first) == {"saved": False}
 
 
 def test_the_library_is_ordered_and_narrowed_as_on_the_card() -> None:

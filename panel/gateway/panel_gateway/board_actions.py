@@ -20,13 +20,14 @@ Several facts about the deployed apps shape this:
 * A library send always leaves the board when its time ends.
 
 A message can hold live values (``board_readings``). ``for_home`` adds them for the readings of
-one policy. ``readings`` lists a group of them with their values now, and ``value`` tells what a
-saved message holds. A request names readings, and only this side turns a name into a
-placeholder. The cells the display laid out go with it, for the library's picture.
+one policy. ``readings`` is their picker, a step for each request, and ``library`` tells what saved
+messages hold and draws them with their values now. A request names readings, and only this side
+turns a name into a placeholder. The cells the display laid out go with it, for the library's picture.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -45,14 +46,21 @@ from panel_gateway.board_frame import (
     valid_frame,
 )
 from panel_gateway.board_readings import (
+    AS_SAVED,
     MAX_READINGS,
     MAX_TEXT,
+    OTHER,
+    UNREAD,
     Reading,
     State,
     as_text,
+    drawn,
     has_values,
     named_in,
+    placeholders,
+    put,
     readings,
+    saved_places,
     source_of,
     template,
     told,
@@ -103,7 +111,6 @@ MAX_ABOUT = 200
 MAX_SUBJECT = 120
 MAX_TIMES = 12
 MAX_EVERY = 60
-_TILES = "".join(CODE_TO_CHAR.values())
 BLANK = " " * CELLS
 # The card's own word for a creator who gave no name.
 GUEST = "Guest"
@@ -118,6 +125,7 @@ _COMMANDS = frozenset({
 })
 _CODE = {char: code for code, char in {**CODE_TO_CHAR, **COLOR_TO_CHAR}.items()}
 _TOKEN = re.compile(r"[0-9a-f]{24}", re.ASCII)
+_EXTERNAL = "external"  # the source and the ID of what another app put on the board
 _TIME = re.compile(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::[0-5][0-9])?", re.ASCII)
 
 # The settings each automation publishes for its own card, with that card's bounds.
@@ -293,10 +301,11 @@ def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
     # A clock tick must not refuse a message being written, so an automation counts only
     # by its source. Someone's own message counts by the controller's ID for it, which it keeps
     # while its live values change. AppDaemon before 1.32.0 tells none: then by what it says.
+    # So does one from outside the controller, which has the same ID as the next of its kind.
     known = published.get("current_frame_id")
-    message = known if isinstance(known, str) and known else str(raw)
+    named = manual and isinstance(known, str) and known not in ("", _EXTERNAL)
     return published, _Board(
-        rev=_token("board", source, sleeping, message if manual else ""), frame=frame,
+        rev=_token("board", source, sleeping, known if named else str(raw) if manual or source == _EXTERNAL else ""), frame=frame,
         source=source, sleeping=sleeping, manual=manual,
     )
 
@@ -459,7 +468,7 @@ def _note(item: _Item, now: float) -> str:
     return " · ".join(filter(None, (item.by, made, rated, "live values" if item.live else "")))
 
 
-def _page(ctx: CardContext, body: Mapping[str, Any]) -> dict[str, Any]:
+async def _page(ctx: CardContext, body: Mapping[str, Any], house: tuple[Reading, ...]) -> dict[str, Any]:
     category, page, sort, stars = body["category"], _whole(body["page"], 0, MAX_LIBRARY), body["sort"], body["stars"]
     if category not in ("message", "art") or page is None or not isinstance(sort, str) or sort not in _SORTS:
         raise ValueError("rejected")
@@ -478,6 +487,8 @@ def _page(ctx: CardContext, body: Mapping[str, Any]) -> dict[str, Any]:
         items.sort(key=lambda item: (-item.rating, "") if sort == "best" else (0, item.by.casefold()))
     pages = max(1, -(-len(items) // PAGE))
     page = min(page, pages - 1)
+    items = items[page * PAGE:(page + 1) * PAGE]
+    opened = await _opened(ctx, house, [item for item in items if item.live], found)
     return {
         "category": category, "page": page, "pages": pages,
         "filters": [
@@ -489,9 +500,9 @@ def _page(ctx: CardContext, body: Mapping[str, Any]) -> dict[str, Any]:
         "items": [
             {
                 "item": item.token, "name": item.title, "by": item.by, "rating": item.rating,
-                "note": _note(item, ctx.now), "frame": item.frame, "live": item.live,
+                "note": _note(item, ctx.now), "frame": item.frame, "live": None, **opened.get(item.token, {}),
             }
-            for item in items[page * PAGE:(page + 1) * PAGE]
+            for item in items
         ],
     }
 
@@ -541,72 +552,98 @@ def _maker(value: object, published: Mapping[str, Any]) -> str:
     return value
 
 
-def _saved(ctx: CardContext, body: Mapping[str, Any], live: _Live | None) -> str | None:
+def _saved(ctx: CardContext, body: Mapping[str, Any], live: _Live | None) -> bool:
     """The library's item that is exactly this. A name is there once, so this shows a write took effect."""
     published, _ = _published(ctx)
-    return next((
-        item.token for item in _library(published)
-        if (item.title, item.by, item.category, item.rating) == (body["name"], body["creator"], body["category"], body["rating"])
+    return any(
+        (item.title, item.by, item.category, item.rating) == (body["name"], body["creator"], body["category"], body["rating"])
         and (body["frame"] is None or body["frame"] == item.frame and (live is None or (item.template, item.every) == live))
-    ), None)
+        for item in _library(published)
+    )
 
 
-async def _group(ctx: CardContext, house: tuple[Reading, ...], group: object) -> dict[str, Any]:
-    """The cards and rooms that have readings, and those of one with their values now. No group is only the list."""
-    groups = list(dict.fromkeys(reading.group for reading in house))
-    if group != "" and group not in groups:
+async def _pick(ctx: CardContext, house: tuple[Reading, ...], body: Mapping[str, Any]) -> dict[str, Any]:
+    """One step of the picker. The empty key lists the cards and rooms, the key of one its readings, and the key of a reading puts it in the text."""
+    key, before, after = body["key"], body["before"], body["after"]
+    if not all(isinstance(value, str) and len(value) <= MAX_TEXT for value in (key, before, after)):
         raise ValueError("rejected")
-    rows = [reading for reading in house if reading.group == group]
-    states = await ctx.peek(frozenset(reading.entity for reading in rows)) if rows else {}
-    return {"groups": groups, "rows": [(reading.name, value[1]) for reading in rows if (value := told(reading, states)) is not None]}
+    groups = list(dict.fromkeys(reading.group for reading in house))
+    if not key:
+        return {"rows": [(group, group, "") for group in groups]}
+    rows = [reading for reading in house if key in (reading.group, f"[{reading.name}]")]
+    if not rows:
+        raise ValueError("rejected")
+    states = await ctx.peek(frozenset(reading.entity for reading in rows))
+    values = [(reading.name, value[1]) for reading in rows if (value := told(reading, states)) is not None]
+    if key in groups:
+        return {"rows": [("", "‹ All", key), *((f"[{name}]", name, value) for name, value in values)]}
+    # A device on two cards is one reading.
+    if not values:
+        raise ValueError("unavailable")
+    before, after = put(before, after, values[0][0])
+    return {"before": before, "after": after, "values": values[:1]}
 
 
-def _worded(house: tuple[Reading, ...], saved: str | None) -> tuple[str, dict[str, str]]:
-    # One device can stand on two cards. It has the first name here.
-    return as_text(saved or "", {reading.source: reading.name for reading in reversed(house)})
+async def _opened(ctx: CardContext, house: tuple[Reading, ...], items: list[_Item], library: list[_Item]) -> dict[str, dict[str, Any]]:
+    """What stands in saved messages with live values, by their token: the text in names, its values now and the cells they make.
 
-
-async def _values(ctx: CardContext, house: tuple[Reading, ...], token: object) -> dict[str, Any]:
-    """A saved message in names, with the values these displays may see. The others are None, and it is sent all the same."""
-    published, _ = _published(ctx)
-    item = _find(_library(published), token)
-    text, places = _worded(house, item.template)
-    known = {reading.source for reading in house}
-    shown = {name: place for name, place in places.items() if source_of(place) in known}
-    values: dict[str, str | None] = dict.fromkeys(places)
-    if shown:
-        try:
-            states = await ctx.peek(frozenset(source_of(place)[0] for place in shown.values()))
-        except ValueError:
-            pass
-        else:
-            values.update({name: value_of(place, states) for name, place in shown.items()})
-    return {"text": text, "every": item.every, "values": list(values.items())}
+    A value that no display shows, or that cannot be read now, is None. The message is sent all the same.
+    """
+    places = {place: name for name, place in saved_places((item.template for item in library), house).items()}
+    known = {reading.source: reading for reading in reversed(house)}
+    here = {place for item in items for place in placeholders(item.template or "")}
+    states: Mapping[str, State] = {}
+    if seen := frozenset(source_of(place)[0] for place in here if source_of(place) in known):
+        with contextlib.suppress(ValueError):
+            states = await ctx.peek(seen)
+    values: dict[str, str | None] = {}
+    for place in here:
+        reading = known.get(source_of(place))
+        value = value_of(place, states) if reading and reading.entity in states else None
+        # Written as this gateway writes it, it is the reading of the picker.
+        if reading and states and (now := told(reading, states)) and now[0] == place:
+            places[place] = reading.name
+        values[places[place]] = value
+    opened = {}
+    for item in items:
+        text = as_text(item.template or "", places)
+        found = [(name, values[name]) for name in named_in(text) if name in values]
+        shown = text
+        for name, value in found:
+            shown = shown.replace(f"[{name}]", UNREAD if value is None else value)
+        border = item.frame[0] if item.frame and item.frame[0] in "abcdefgh" and item.frame[:COLUMNS] == item.frame[0] * COLUMNS else ""
+        opened[item.token] = {
+            "frame": drawn(shown, border),
+            "live": {
+                "text": text, "border": border, "every": item.every, "values": found,
+                "note": "Live values are filled in when it is sent" + (f", and again every {item.every} min." if item.every else ".")
+                + (f" The board fills in {UNREAD}, which cannot be read here." if None in dict(found).values() else ""),
+            },
+        }
+    return opened
 
 
 async def _live(ctx: CardContext, house: tuple[Reading, ...], live: object) -> _Live:
     """The template for a text with names in it, and how often it is filled in again (never: only when it is sent)."""
     if live is None:
         return None, None
-    if not isinstance(live, dict) or live.keys() != {"text", "every", "of"} or not isinstance(text := live["text"], str):
+    if not isinstance(live, dict) or live.keys() != {"text", "every"} or not isinstance(text := live["text"], str):
         raise ValueError("rejected")
-    every, of, names = live["every"], live["of"], named_in(text)
+    every, names = live["every"], named_in(text)
     if (every is not None and _whole(every, 1, MAX_EVERY) is None) or len(text) > MAX_TEXT or len(names) > MAX_READINGS:
         raise ValueError("rejected")
-    places: dict[str, str] = {}
-    if of is not None:
-        if not isinstance(of, str) or not _TOKEN.fullmatch(of):
-            raise ValueError("rejected")
-        # A saved message keeps the placeholders it was written with, also those this gateway has no reading for.
-        published, _ = _published(ctx)
-        places = next((_worded(house, item.template)[1] for item in _library(published) if item.token == of), {})
-    fresh = [reading for reading in house if reading.name in names and reading.name not in places]
-    if fresh:
+    published, _ = _published(ctx)
+    # A saved message keeps the placeholders it was written with, also those this gateway has no reading for.
+    saved = saved_places((item.template for item in _library(published)), house)
+    places = {name: saved[name] for name in names if name in saved}
+    if any(name.startswith(OTHER) or AS_SAVED in name for name in names if name not in saved):
+        raise ValueError("conflict")  # the message it was copied from is another one now
+    if fresh := [reading for reading in house if reading.name in names]:
         states = await ctx.peek(frozenset(reading.entity for reading in fresh))
         places.update({reading.name: value[0] for reading in fresh if (value := told(reading, states)) is not None})
-    if of is not None and not places.keys() >= {*names}:
-        raise ValueError("conflict")  # the message it was copied from is another one now
-    return template(text, places, _TILES), every
+    if not places:
+        raise ValueError("rejected")
+    return template(text, places), every
 
 
 def _auto(published: Mapping[str, Any], body: Mapping[str, Any]) -> _Auto:
@@ -653,12 +690,11 @@ _KEYS: dict[str, frozenset[str]] = {
     "show": frozenset({"auto", "rev", "board"}),
     "toggle": frozenset({"auto", "rev", "on"}),
     "settings": frozenset({"auto", "rev", "set"}),
-    "readings": frozenset({"group"}),
-    "value": frozenset({"item"}),
+    "readings": frozenset({"key", "before", "after"}),
 }
 # These can say what live values the cells were made from. A display from before that leaves it out.
 _WITH_LIVE = frozenset({"send", "save", "edit", "saved"})
-_SHARED = frozenset({"readings", "value"})
+_SHARED = frozenset({"readings", "library"})  # these only read, so a second display does not wait
 
 
 def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | None) -> tuple[str, dict[str, Any]]:
@@ -676,7 +712,7 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any], live: _Live | Non
         minutes = _minutes(body["minutes"])
         item = _find(_library(published), body["item"])
         _expect(body["rev"], board.rev)
-        if item.frame is None or (item.frame == BLANK and not item.live):
+        if item.frame in (None, BLANK) and not item.live:
             raise ValueError("rejected")
         return "push_library_frame", {"frame_id": item.id, "ttl_minutes": minutes}
     if op == "save":
@@ -752,15 +788,12 @@ async def handle(ctx: CardContext, body: dict[str, Any], house: tuple[Reading, .
     if op == "read":
         return _read(ctx)
     if op == "library":
-        return _page(ctx, body)
+        return await _page(ctx, body, house)
     if op == "readings":
-        return await _group(ctx, house, body["group"])
-    if op == "value":
-        return await _values(ctx, house, body["item"])
+        return await _pick(ctx, house, body)
     live = await _live(ctx, house, body["live"]) if "live" in body else None
     if op == "saved":
-        token = _saved(ctx, body, live)
-        return {"saved": token is not None, "item": token}
+        return {"saved": _saved(ctx, body, live)}
     # Everything the request names is compared with the readings after the last wait.
     command, payload = _write(ctx, op, body, live)
     if command not in _COMMANDS:

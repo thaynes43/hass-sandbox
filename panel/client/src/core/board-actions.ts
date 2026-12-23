@@ -20,11 +20,12 @@ export interface BoardRead {
 }
 export type BoardKind = 'message' | 'art'
 /** `note` is its creator, age and rating in words. */
-export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; live: boolean }
-/** A saved message with live values: names in place of its placeholders, what each shows now, and its minutes. */
-export interface BoardLive { text: string; every: number | null; values: [name: string, value: string | null][] }
-/** The cards and rooms with readings, and the readings of the one that was asked for. */
-export interface BoardReadings { groups: string[]; rows: [name: string, value: string][] }
+export interface BoardItem { item: string; name: string; by: string; rating: number; note: string; frame: string | null; live: BoardLive | null }
+type Values = [name: string, value: string | null][]
+/** What a saved message with live values is made of. `note` says what the board does with them. Its frame shows them as they are now. */
+export interface BoardLive { text: string; border: string; every: number | null; values: Values; note: string }
+/** A step of the picker: the keys to choose from, or the text on both sides of the cursor with the reading in it. */
+export type BoardPick = { rows: [key: string, name: string, value: string][] } | { rows?: undefined; before: string; after: string; values: Values }
 /** `filters` are the choices for the next page, by the name each has in the request. */
 export interface BoardPage {
   page: number; pages: number; items: BoardItem[]
@@ -44,7 +45,7 @@ export function serial(ask: Ask, tick = second): Ask {
       try {
         return await ask(body)
       } catch (error) {
-        if (!tries || failure(error) !== 'busy' || !/^(?:read|library|value)/.test(body.op as string)) throw error
+        if (!tries || failure(error) !== 'busy' || !/^(?:read|library)/.test(body.op as string)) throw error
         await tick()
       }
     }
@@ -99,17 +100,9 @@ export const isSet = (auto: string, settings: Record<string, Setting>, on?: bool
   return !!now && (on === undefined || now.on === on) && Object.entries(settings).every(([key, value]) => key in now.settings && same(value, now.settings[key]))
 }
 
-/**
- * Whether the library has exactly this item. A write there is done when it has, or no longer has.
- * `more` is what the write said of live values, and `found` takes the item's new token.
- */
-export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true,
-  more: Model = {}, found?: (item: string | null) => void) =>
-  () => ask({ op: 'saved', name, creator: by, rating, category, frame, ...more }).then(answer => {
-    const { saved, item } = answer as { saved: boolean; item: string | null }
-    if (saved === there) found?.(item)
-    return saved === there
-  }, () => false)
+/** Whether the library has exactly this item. A write there is done when it has, or no longer has. `more` is what the write said of live values. */
+export const inLibrary = (ask: Ask, { name, by, rating }: Pick<BoardItem, 'name' | 'by' | 'rating'>, category: BoardKind, frame: string | null = null, there = true, more?: Model) =>
+  () => ask({ op: 'saved', name, creator: by, rating, category, frame, ...more }).then(answer => (answer as { saved: boolean }).saved === there, () => false)
 
 /** Seconds before each reading that follows a write. */
 export const QUICK = [1, 1, 2, 3, 4]

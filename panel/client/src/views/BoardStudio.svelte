@@ -1,16 +1,15 @@
 <script lang="ts">
-  /* global HTMLTextAreaElement */
+  /* global HTMLTextAreaElement, HTMLInputElement, Event */
   import { tick, untrack } from 'svelte'
   import {
-    artCleared, explain, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW,
-    type Ask, type BoardItem, type BoardKind, type BoardLive, type BoardRead,
+    artCleared, explain, failure, hasArt, inLibrary, QUICK, reading, settle, showsAuto, showsSent, SLOW,
+    type Ask, type BoardItem, type BoardKind, type BoardPick, type BoardRead,
   } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
-  import { BLANK, borderOf, CHARACTERS, dropMark, frameText, isFrame, layoutText, MAX_TEXT, minutesOf, putMark, SWATCHES, type Values } from '../core/board-text.ts'
+  import { BLANK, CHARACTERS, frameText, isFrame, layoutText, MAX_TEXT, minutesOf, SWATCHES } from '../core/board-text.ts'
   import BoardDraw from './BoardDraw.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import BoardLibrary from './BoardLibrary.svelte'
-  import BoardReadings from './BoardReadings.svelte'
   import BoardSchedule from './BoardSchedule.svelte'
   import BoardTap from './BoardTap.svelte'
 
@@ -30,17 +29,14 @@
 
   let text = $state.raw('')
   let border = $state.raw('')
-  // The live values of the message: what each name shows, the minutes between new ones, and the saved item the text is from.
-  let values = $state.raw<Values>(new Map())
-  let every = $state.raw('5')
-  let of = $state.raw<string | null>(null)
-  let picking = $state.raw(false)
+  // The live values that were put in the message, by name, and the minutes between new ones. Without minutes they come once.
+  let values = $state.raw<ReadonlyMap<string, string | null>>(new Map())
+  let every = $state.raw<number | null>(5)
+  let rows = $state.raw<BoardPick['rows']>()
   let field = $state.raw<HTMLTextAreaElement>()
   let art = $state.raw(BLANK)
   let color = $state.raw('a')
   let picked = $state.raw<BoardItem | undefined>()
-  // The text of a picked item with live values: undefined until it is read, null when it cannot be.
-  let told = $state.raw<BoardLive | null | undefined>()
   let subject = $state.raw('')
   let time = $state.raw('30')
   let stay = $state.raw(false)
@@ -51,17 +47,15 @@
   // The saved item a tab changes instead of making a new one.
   let editing = $state.raw<{ tab: string; item: BoardItem; category: BoardKind; cells: boolean } | undefined>()
   const mine = $derived(editing?.tab === tab ? editing : undefined)
-  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: string; of: string | null; editing: typeof editing } | undefined>()
+  let undo = $state.raw<{ tab: string; art: string; text: string; border: string; every: number | null; editing: typeof editing } | undefined>()
 
   const minutes = $derived(minutesOf(time))
   const layout = $derived(layoutText(text, border, values))
-  // 0 is no number of minutes that can be used, null is never.
-  const often = $derived(every.trim() ? +every > 60 ? 0 : minutesOf(every) : null)
-  const live = $derived(layout.live ? { text: layout.live, every: often, of } : null)
-  const draft = $derived(tab === 'message' ? layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame
-    : picked && told ? layoutText(told.text, borderOf(picked.frame), new Map(told.values)).frame : picked?.frame)
+  // Sent with the cells of every tab: only a message can have live values.
+  const live = $derived(tab === 'message' && layout.live ? { text, every } : null)
+  const draft = $derived(tab === 'message' ? layout.frame : tab === 'art' ? art : tab === 'ai' ? read.art?.frame : picked?.frame)
   const empty = $derived(tab === 'message' ? !text.trim() : !draft || draft === BLANK && !(tab === 'library' && picked?.live))
-  const ready = $derived(!empty && !!minutes && !(tab === 'message' && (layout.over || live && often === 0)))
+  const ready = $derived(!empty && !!minutes && !(tab === 'message' && layout.over))
   async function refresh() {
     const next = await reading(ask)
     // A change in progress brings its own later reading.
@@ -70,8 +64,6 @@
   const lengths = [5, 10, 30, 60, 240]
   function pick(item: BoardItem | undefined) {
     picked = item
-    told = undefined
-    if (item?.live) void ask({ op: 'value', item: item.item }).then(value => value as BoardLive, () => null).then(value => { if (picked === item) told = value })
     if (untrack(() => naming) === 'library') naming = ''
   }
 
@@ -108,7 +100,7 @@
       void run('Sending…', { op: 'send_saved', rev, item: picked.item, minutes }, showsSent(read), landed)
     } else if (isFrame(draft)) {
       // The board fills in live values itself, so what it shows can differ from the preview.
-      void run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, live: tab === 'message' ? live : null }, showsSent(read, tab === 'message' && live ? undefined : draft), landed)
+      void run('Sending…', { op: 'send', rev, frame: draft, minutes, stay, live }, showsSent(read, live ? undefined : draft), landed)
     }
   }
   async function save() {
@@ -116,16 +108,15 @@
     const category = old?.category ?? (tab === 'message' ? 'message' : 'art')
     const wanted = { name: name.trim(), by, rating }
     const frame = old && !old.cells ? null : draft ?? null
-    const more = frame === null ? {} : { live: tab === 'message' ? live : null }
-    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, ...more },
-      inLibrary(ask, wanted, category, frame, true, more, item => { if (more.live) of = item }), old ? 'Library item changed.' : 'Saved to the library.')) {
+    if (await run('Saving…', { ...old ? { op: 'edit', item: old.item.item } : { op: 'save', category }, frame, name: wanted.name, creator: wanted.by, rating, live },
+      inLibrary(ask, wanted, category, frame, true, { live }), old ? 'Library item changed.' : 'Saved to the library.')) {
       naming = name = ''
       editing = picked = undefined
     }
   }
   /** Remember a draft before it is replaced. Undo swaps, so pressing it twice loses nothing. */
-  function keep(where: string) {
-    undo = { tab: where, art, text, border, every, of, editing }
+  function keep(of: string) {
+    undo = { tab: of, art, text, border, every, editing }
   }
   function restore() {
     const was = undo
@@ -133,37 +124,50 @@
     keep(tab)
     editing = was.editing
     if (tab === 'art') art = was.art
-    else ({ text, border, every, of } = was)
+    else ({ text, border, every } = was)
   }
   function wipe() {
     keep(tab)
     if (tab === 'art') art = BLANK
     else text = ''
   }
-  function write([next, at]: [string, number]) {
-    text = next
-    void tick().then(() => field?.setSelectionRange(at, at))
+  function write(before: string, after: string) {
+    text = before + after
+    void tick().then(() => field?.setSelectionRange(before.length, before.length))
   }
+  /** A live value is deleted whole: without its last bracket its name goes too. */
   function type(next: string) {
-    const rest = dropMark(text, next, field?.selectionStart ?? 0, values)
-    if (rest) write(rest)
+    const at = field!.selectionStart
+    const name = next.length < text.length && /\[([^[\]\n]+)$/.exec(next.slice(0, at))
+    if (name && values.has(name[1])) write(next.slice(0, name.index), next.slice(at))
     else text = next
   }
-  /** Put a live value where the cursor is, and close the list, so the line and its minutes show. */
-  function insert(name: string, value: string) {
-    keep('message')
-    values = new Map(values).set(name, value)
-    write(putMark(text, field?.selectionStart ?? text.length, name))
-    picking = false
+  /** One step of the picker. The gateway makes the lists, and puts a reading in the text where the cursor is. */
+  async function choose(key: string) {
+    const at = field!.selectionStart
+    try {
+      const step = await ask({ op: 'readings', key, before: text.slice(0, at), after: text.slice(at) }) as BoardPick
+      if (step.rows) rows = step.rows
+      else {
+        keep('message')
+        values = new Map([...values, ...step.values])
+        write(step.before, step.after)
+      }
+    } catch (error) {
+      note = { text: explain(failure(error)), bad: true, tab: 'message' }
+    }
+  }
+  function pace({ currentTarget: box }: Event & { currentTarget: HTMLInputElement }) {
+    every = +box.value ? Math.min(60, Math.max(1, Math.round(+box.value))) : null
+    box.value = `${every ?? ''}`
   }
   /**
    * Open a copy for editing: words in Message, anything with colours inside it in Artwork. With `change`
-   * it is no copy: saving changes the item. Of one whose live values could not be read only the name, creator and rating can.
+   * it is no copy: saving changes the item. Of one that cannot be drawn only the name, creator and rating can.
    */
   function reuse({ frame }: { frame: string | null }, category: BoardKind, item?: BoardItem, change?: boolean) {
-    const from = item?.live ? told : undefined
-    const cells = !!from || !!frame && !item?.live
-    const words = from ? { text: from.text, border: borderOf(frame) } : cells && category === 'message' ? frameText(frame!) : undefined
+    const cells = !!frame
+    const words = item?.live ?? (cells && category === 'message' ? frameText(frame) : undefined)
     const next = !cells ? tab : words ? 'message' : 'art'
     if (cells) keep(next)
     if (item) ({ name, by, rating } = item)
@@ -171,15 +175,13 @@
     editing = item && change ? { tab: next, item, category, cells } : undefined
     naming = change ? next : ''
     if (!cells) return
-    if (words) {
-      ({ text, border } = words)
-      of = from ? item!.item : null
-      if (from) {
-        values = new Map([...values, ...from.values])
-        every = `${from.every ?? ''}`
-      }
-    } else art = frame!
-    note = { text: 'Copied. Undo restores the earlier draft.', bad: false, tab: next }
+    if (words) ({ text, border } = words)
+    else art = frame
+    if (item?.live) {
+      every = item.live.every
+      values = new Map([...values, ...item.live.values])
+    }
+    note = { text: item?.live?.note ?? 'Copied. Undo restores the earlier draft.', bad: false, tab: next }
     go?.(next)
   }
   const picture = () => run('Drawing… this can take a minute', { op: 'art', art: read.art?.token ?? null, subject: subject.trim() }, hasArt(read), 'The picture is ready to check.', SLOW)
@@ -208,7 +210,6 @@
 
 {#snippet composer()}
   {@const saved = tab === 'library' && picked?.live}
-  {@const unread = tab === 'message' ? live && [...values].some(([name, value]) => value === null && live.text.includes(`[${name}]`)) : saved && told?.values.some(([, value]) => value === null)}
   <section class="card stack compose" data-testid="board-compose">
     <div class="stack body" data-testid="board-preview">
       {#if tab === 'art'}
@@ -224,8 +225,7 @@
         <p class="muted">{tab === 'ai' && read.art ? 'That picture could not be drawn. Try other words.' : 'Nothing to preview'}</p>
       {/if}
     </div>
-    {#if saved}<p class="muted">Live values are filled in when it is sent{told?.every ? `, and again every ${told.every} min` : ''}.</p>{/if}
-    {#if unread}<p class="muted">??? cannot be read here. The board fills it in.</p>{/if}
+    {#if saved}<p class="muted">{saved.note}</p>{/if}
     <div class="stack timing" data-testid="board-timing">
       <div class="choices durations" role="group" aria-label="Time on the board">
         {#each lengths as value (value)}
@@ -282,22 +282,21 @@
         <div class="choices">
           <button type="button" class="chip" disabled={undo?.tab !== tab} onclick={restore}>Undo</button>
           <button type="button" class="chip" disabled={empty} onclick={wipe}>Clear</button>
-          {#if tab === 'message'}<button type="button" class="chip" aria-expanded={picking} onclick={() => picking = !picking}>Live value</button>{/if}
+          {#if tab === 'message'}<button type="button" class="chip" aria-expanded={!!rows} onclick={() => rows ? rows = undefined : choose('')}>Live value</button>{/if}
         </div>
       {/if}
       {#if tab === 'message'}
-        <textarea rows={picking ? 2 : 5} maxlength={MAX_TEXT} placeholder="Type a message" aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
+        <textarea rows={rows ? 2 : 5} maxlength={MAX_TEXT} placeholder="Type a message" aria-label="Message" data-testid="board-text" bind:this={field} bind:value={() => text, type}></textarea>
         {#if layout.over}<p class="fail" role="status">Lines that do not fit: {layout.over}</p>{/if}
         {#if layout.missing.length}<p class="warn" role="status">Not on the board, left blank: {layout.missing.join(' ')}</p>{/if}
-        {#if picking}<BoardReadings {ask} pick={insert} />
+        {#if live}
+          <span class="custom-time">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" value={every} onchange={pace} /> min <span class="muted">Empty: only when it is sent</span></span>
+        {/if}
+        {#if rows}
+          <div class="keys rows" data-testid="board-readings">
+            {#each rows as [key, name, value] (key)}<button type="button" onclick={() => choose(key)}>{name}<span>{value}</span></button>{/each}
+          </div>
         {:else}
-          {#if live}
-            <div class="choices">
-              <span class="custom-time">New values every <input class="time" type="text" inputmode="numeric" maxlength="2" aria-label="Minutes between new values" bind:value={every} /> min</span>
-              <button type="button" class="chip" aria-pressed={often === null} onclick={() => every = every.trim() ? '' : '5'}>Only when sent</button>
-            </div>
-            {#if often === 0}<p class="fail" role="status">Use 1 to 60 minutes</p>{/if}
-          {/if}
           <p class="muted">Border</p>
           {@render swatches(border, code => border = code, '')}
         {/if}
@@ -321,7 +320,7 @@
           <p class="muted">There is no preview. It goes straight to the board.</p>
         {/if}
       {:else if tab === 'library'}
-        <BoardLibrary {ask} {read} {locked} {picked} {told} {run} {pick} reuse={(item, category, change) => reuse(item, category, item, change)} />
+        <BoardLibrary {ask} {read} {locked} {picked} {run} {pick} reuse={(item, category, change) => reuse(item, category, item, change)} />
       {/if}
     </section>
   {/if}
@@ -343,7 +342,10 @@
   .stay { align-self: flex-start; }
   .empty-preview { max-width: 380px; display: grid; gap: 10px; text-align: center; }
   .choices > .grow { flex-basis: 200px; }
-  .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 4px; }
+  .keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--key, 48px), 1fr)); gap: 4px; }
+  .rows { --key: 136px; }
+  .rows > button { min-height: 52px; padding: 6px 12px; border-radius: var(--control); background: var(--high); font: 400 16px/20px var(--font); text-align: left; }
+  .rows span { display: block; font-weight: 600; }
   .swatch { display: grid; grid-template: 1fr / 1fr; place-content: stretch; width: 48px; min-height: 48px; padding: 5px; border-radius: var(--control); }
   .swatch > span { width: 100%; height: 100%; margin: 0; transform: none; border-radius: 6px; }
   .swatch[aria-pressed='true'] { outline: 3px solid var(--primary); outline-offset: -3px; }

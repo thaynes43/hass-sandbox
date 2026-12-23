@@ -356,12 +356,14 @@ board preview leads back to Now. Artwork supports single taps and strokes.
 Live value, in Message, puts a reading of the house in the text. Choose the card or
 room, then the reading; each shows its value now. The text holds its name, such as
 `Shed [Shed temperature]`, and the preview shows the line as it will hang. The board
-gets new values every 1 to 60 minutes, 5 at first, or only when the message is sent.
-Only names from the list work: other brackets are left blank like any sign the board does not have.
-A saved message with live values opens as its text. A value that the panel cannot read is
-`???` in the preview, and the board fills it in all the same. `tests/board-live.json` holds
-lines that the preview and the controller must draw alike; the gateway's tests run the
-controller's own code on them.
+gets new values every 1 to 60 minutes, 5 at first. With no minutes they are filled in
+only when the message is sent. Only names from the list work: other brackets are left
+blank, like any sign the board does not have. A saved message with live values shows
+them in the library and opens as its text. A value that the panel cannot read is `???`,
+and the board fills it in all the same. The gateway makes the lists, puts a name in the
+text and draws the saved messages; the client draws only the line being typed.
+`tests/board-live.json` holds lines that it and the controller must draw alike, and the
+gateway's tests run the controller's own code on them.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
 gateway draws one of another shape over a blurred copy of itself, at the exact

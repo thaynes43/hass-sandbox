@@ -473,18 +473,21 @@ the Board itself), scenes, dropdowns and moments in time have no reading.
 
 | Request to the `board` card | Answer |
 | --- | --- |
-| `readings {group}` | The cards and rooms that have readings, and the names of one with their values now. An empty group is only the list |
-| `value {item}` | A saved message with names in place of its placeholders, their values, and its minutes |
-| `send`, `save`, `edit`, `saved` with `live: {text, every, of}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
+| `readings {key, before, after}` | One step of the picker. An empty key: the cards and rooms. The key of one: its readings with their values now. The key of a reading: the text on both sides of the cursor with its name in it, and its value |
+| `library` | A saved message with live values has `live`: its text with names in place of the placeholders, its values, border and minutes, and a line about them. Its `frame` shows it as it would hang now |
+| `send`, `save`, `edit`, `saved` with `live: {text, every}` | As without it. `every` is 1 to 60 minutes, or null for a value that is filled in once, when it is sent |
 
-Only the gateway turns a name into the placeholder of an entity. Around the names a text can
-hold tiles and line ends only, so a typed `{` is refused, and no answer has an entity in it.
-The placeholder has the panel's wording (`{sensor.made_up|0°F}`), which needs AppDaemon 1.32.0.
-`tests/test_board_readings.py` runs every wording through the controller's own code.
+Only the gateway turns a name into the placeholder of an entity. All else in the text becomes
+what the Board can show, so a typed `{` is a blank and never reaches Home Assistant, and no
+answer has an entity in it. The placeholder has the panel's wording (`{sensor.made_up|0°F}`),
+which needs AppDaemon 1.32.0. `tests/test_board_readings.py` runs every wording through the
+controller's own code, and `tests/test_board_live.py` every layout.
 
-A saved message can hold a placeholder that no card or room shows. It is `[Other reading]` to a
-display, without a value, and `of` (the saved item) keeps it in a changed copy. It is sent like
-any other. The values are read with `Upstream.peek`: one `subscribe_entities` for bound
+A saved message can hold a placeholder that no card or room shows (`[Other reading 417]`), or one
+that is written in another way (`[Shed temperature as saved]`). Such a name stands for that
+placeholder for as long as a message in the library has it, so a changed copy keeps it. The
+first kind has no value here (`???`). Both are sent like any other.
+The values are read with `Upstream.peek`: one `subscribe_entities` for bound
 entities only, which ends with its first event.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's

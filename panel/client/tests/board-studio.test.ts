@@ -9,8 +9,7 @@ import { readBoard } from '../src/core/board-actions.ts'
 const TAPS = [
   ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'naming', "''"], ['BoardStudio.svelte', 'name', "''"],
   ['BoardStudio.svelte', 'editing', ''], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
-  ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', "'5'"], ['BoardStudio.svelte', 'told', ''],
-  ['BoardStudio.svelte', 'picking', 'false'], ['BoardReadings.svelte', 'group', 'last'], ['BoardReadings.svelte', 'groups', ''], ['BoardReadings.svelte', 'rows', ''],
+  ['BoardStudio.svelte', 'values', 'new Map()'], ['BoardStudio.svelte', 'every', '5'], ['BoardStudio.svelte', 'rows', ''],
 ] as const
 const taps = globalThis as { boardTaps?: Record<string, unknown> }
 let vite: ViteDevServer
@@ -120,7 +119,7 @@ function tapped(tab: string, given: Record<string, unknown>, patch: Record<strin
   taps.boardTaps = given
   try { return draw(tab, {}, patch) } finally { taps.boardTaps = undefined }
 }
-const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, live: false }
+const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, live: null }
 const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 test('a new item is saved with its name, creator and rating', () => {
@@ -141,8 +140,8 @@ test('a saved item that is being changed is named, and can become a new one inst
   // Without anything to draw there is nothing to save, and another tab still makes something new.
   assert.match(button(tapped('message', { naming: 'message', name: 'Kite', editing }), 'Change library item') ?? '', / disabled/)
   assert.ok(button(tapped('art', { naming: 'art', name: 'Kite', editing }), 'Save to library'))
-  // An item whose live values cannot be read keeps its text: only its name, creator and rating change, where it was chosen.
-  const live = { ...saved, live: true, frame: null }
+  // Of an item that cannot be drawn only the name, creator and rating change, where it was chosen.
+  const live = { ...saved, frame: null }
   const kept = tapped('library', { naming: 'library', name: 'Kite', picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
   assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
   assert.doesNotMatch(kept, /Save as new/)
@@ -150,7 +149,7 @@ test('a saved item that is being changed is named, and can become a new one inst
 
 test('the library shows the choices and words the gateway sent, and what can be done with the chosen item', () => {
   const list = {
-    page: 1, pages: 3, items: [saved, { ...saved, item: token('f'), name: 'Load', note: 'Guest · live values', live: true, frame: null }],
+    page: 1, pages: 3, items: [saved, { ...saved, item: token('f'), name: 'Load', note: 'Guest', frame: null }],
     filters: [{ key: 'sort', label: 'Order', value: 'best', options: [['new', 'Newest'], ['best', 'Top rated']] }, { key: 'creator', label: 'Creator', value: '', options: [['', 'All creators'], ['Ada', 'Ada']] }],
   }
   const html = tapped('library', { list })
@@ -172,62 +171,37 @@ function shown(html: string) {
   return [...cells].slice(0, 132).map(([, color, char]) => color ?? char).join('')
 }
 
-test('a live value is chosen by card or room first, then by name with its value now', () => {
-  const groups = ['Weather', 'Kitchen & Dining']
+test('a live value is chosen from the rows the gateway sends', () => {
   assert.match(button(draw('message'), 'Live value') ?? '', /aria-expanded="false"/)
   assert.equal(button(draw('art'), 'Live value'), undefined)
-  const first = tapped('message', { picking: true, groups })
-  assert.match(button(first, 'Live value') ?? '', /aria-expanded="true"/)
-  for (const name of ['Weather', 'Kitchen &amp; Dining']) assert.ok(button(first, name), name)
+  const html = tapped('message', { rows: [['', '‹ All', 'Weather'], ['[Outside]', 'Outside', '41°F']] })
+  assert.match(button(html, 'Live value') ?? '', /aria-expanded="true"/)
+  assert.match(words(button(html, '‹ All') ?? ''), /‹ All Weather/)
+  assert.match(words(button(html, 'Outside') ?? ''), /Outside 41°F/)
   // The border makes room for the list, and the text stays above it.
-  assert.doesNotMatch(first, /Border|aria-label="Red"/)
-  assert.match(first, /data-testid="board-text"/)
-  const second = tapped('message', { picking: true, groups, group: 'Weather', rows: [['Outside', '41°F'], ['Pollen', 'Low']] })
-  assert.ok(button(second, 'aria-label="All cards and rooms"'))
-  assert.match(words(button(second, 'Outside') ?? ''), /Outside\s?41°F/)
-  assert.equal(button(second, 'Kitchen'), undefined)
-  assert.match(words(tapped('message', { picking: true, groups, group: 'Weather' })), /Loading…/)
-  assert.match(words(tapped('message', { picking: true, groups, group: 'Weather', rows: [] })), /Nothing to read here now/)
+  assert.doesNotMatch(html, /Border|aria-label="Red"/)
+  assert.match(html, /data-testid="board-text"/)
 })
 
-test('the preview is the line as it will hang, and new values come every 1 to 60 minutes or never', () => {
+test('the preview is the line as it will hang, with the minutes between new values', () => {
   const values = new Map<string, string | null>([['Shed', '69°F'], ['Load', null]])
   const html = tapped('message', { text: 'Shed [Shed]', values })
   assert.equal(shown(html).trim(), 'SHED 69°F')
   assert.match(html, /<input(?=[^>]*aria-label="Minutes between new values")(?=[^>]*value="5")/)
-  assert.match(button(html, 'Only when sent') ?? '', /aria-pressed="false"/)
   assert.doesNotMatch(button(html, 'Send to board') ?? 'disabled', /disabled/)
-  assert.doesNotMatch(html, /cannot be read here/)
-  const unread = tapped('message', { text: 'Load [Load]%', values })
+  const unread = tapped('message', { text: 'Load [Load]%', values, every: null })
   assert.equal(shown(unread).trim(), 'LOAD ???%')
-  assert.match(unread, /\?\?\? cannot be read here\. The board fills it in\./)
+  assert.doesNotMatch(unread, /<input(?=[^>]*aria-label="Minutes between new values")(?=[^>]*value="\d)/)
   assert.doesNotMatch(button(unread, 'Send to board') ?? 'disabled', /disabled/)
-  for (const [every, able] of [['1', true], ['60', true], ['', true], ['0', false], ['61', false], ['1.5', false]] as const) {
-    const now = tapped('message', { text: '[Shed]', values, every })
-    assert.equal(/ disabled/.test(button(now, 'Send to board') ?? ''), !able, every)
-    assert.equal(/Use 1 to 60 minutes/.test(now), !able, every)
-    assert.match(button(now, 'Only when sent') ?? '', every ? /aria-pressed="false"/ : /aria-pressed="true"/)
-  }
-  // A message without one says nothing of it, and is not held back by its minutes.
-  const plain = tapped('message', { text: 'made up', values, every: '0' })
-  assert.doesNotMatch(plain, /new values|Only when sent|1 to 60/i)
-  assert.doesNotMatch(button(plain, 'Send to board') ?? 'disabled', /disabled/)
+  assert.doesNotMatch(tapped('message', { text: 'made up', values }), /new values/i)
 })
 
-test('a saved message with live values shows them, and opens as its text', () => {
-  const item = { ...saved, name: 'Load', live: true, frame: `${'c'.repeat(22)}${`c${' '.repeat(20)}c`.repeat(4)}${'c'.repeat(22)}` }
-  const list = { page: 0, pages: 1, items: [item], filters: [] }
-  const told = { text: 'LOAD [Other reading]%, [Shed]', every: 5, values: [['Other reading', null], ['Shed', '69°F']] }
-  const html = tapped('library', { list, picked: item, told })
-  assert.match(shown(html), /^c{23} {20}c{2} {2}LOAD \?\?\?%, 69°F {3}c/)
-  assert.match(words(html), /Live values are filled in when it is sent, and again every 5 min\. \?\?\? cannot be read here\./)
-  assert.match(words(tapped('library', { list, picked: item, told: { ...told, every: null } })), /filled in when it is sent\. /)
+test('a saved message with live values shows them, and can be opened', () => {
+  const live = { text: 'SHED [Shed]', border: '', every: 5, values: [['Shed', '69°F']], note: 'Made up of live values.' }
+  const item = { ...saved, name: 'Load', live, frame: 'SHED 69°F'.padEnd(132) }
+  const html = tapped('library', { list: { page: 0, pages: 1, items: [item], filters: [] }, picked: item })
+  assert.equal(shown(html).trim(), 'SHED 69°F')
+  assert.match(words(html), /Made up of live values\./)
+  assert.doesNotMatch(html, /Then stay until replaced/)
   for (const name of ['Send to board', '>Edit<', 'Edit a copy']) assert.doesNotMatch(button(html, name) ?? 'disabled', /disabled/, name)
-  // Until its text is read it cannot be opened, and when it cannot be read its name still can be changed.
-  const waiting = tapped('library', { list, picked: item })
-  assert.match(button(waiting, '>Edit<') ?? '', / disabled/)
-  assert.doesNotMatch(button(waiting, 'Send to board') ?? 'disabled', /disabled/)
-  const failed = tapped('library', { list, picked: item, told: null })
-  assert.doesNotMatch(button(failed, '>Edit<') ?? 'disabled', /disabled/)
-  assert.equal(button(failed, 'Edit a copy'), undefined)
 })

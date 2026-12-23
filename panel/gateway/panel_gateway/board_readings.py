@@ -13,24 +13,30 @@ template_resolver.py``):
 
 ``filled`` does the same here for the preview. A missing value is ``N/A`` in both.
 
-A saved message can hold a placeholder that is no reading of these displays. It stays as it is, has a
-name of its own for the editor, and its value is not told.
+A saved message can hold a placeholder that is no reading of these displays, or one that is written
+otherwise. It stays as it is and has a name of its own for the editor. A value that no display shows is
+not told.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import unicodedata
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
+from panel_gateway.board_frame import CODE_TO_CHAR, COLUMNS, ROWS
 from panel_gateway.connected import ConnectedFeature
 from panel_gateway.policy import Policy
 from panel_gateway.room_glance import _BINARY, _CONTACTS, _rounded
 
 MISSING = "N/A"
 OTHER = "Other reading"
+AS_SAVED = " as saved"
+UNREAD = "???"
 MAX_READINGS = 20
 MAX_TEXT = 2000
 _MAX_VALUE = 132
@@ -76,6 +82,10 @@ _UNIT = re.compile(r"<(\w+)>")
 _TILES = str.maketrans({"\u00b5": "u", "\u03bc": "u", "\u00b2": "2", "\u00b3": "3", "{": None, "}": None, "|": None})
 _BRACKETS = str.maketrans("[]", "()")
 _MARK = re.compile(r"\[([^\[\]\n]+)\]")
+_OPEN, _CLOSE = re.compile(r"\[[^\[\]\n]*\Z"), re.compile(r"[^\[\]\n]*\]")
+# What a keyboard types for signs the Board does have, as in board-text.ts.
+_SAME = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...", "\t": " ", "\u00a0": " "}
+TILES = "".join(CODE_TO_CHAR.values())
 _PLACEHOLDER = re.compile(r"\{([a-z_]+\.[a-z0-9_]+)(?:\.([a-z0-9_]+))?(?:\|([^{}|]+))?\}")  # as in template_resolver.py
 
 Source = tuple[str, str | None]  # the entity, and the attribute when it is not the state
@@ -198,8 +208,12 @@ def source_of(place: str) -> Source:
     return match[1], match[2]
 
 
+def placeholders(template: str) -> list[str]:
+    return [match[0] for match in _PLACEHOLDER.finditer(template)]
+
+
 def has_values(template: object) -> bool:
-    return isinstance(template, str) and _PLACEHOLDER.search(template) is not None
+    return isinstance(template, str) and bool(placeholders(template))
 
 
 def value_of(place: str, states: Mapping[str, State]) -> str:
@@ -223,34 +237,77 @@ def told(reading: Reading, states: Mapping[str, State]) -> tuple[str, str] | Non
 
 
 def named_in(text: str) -> list[str]:
-    """The readings a message names, each once."""
+    """What a text has in brackets, each once."""
     return list(dict.fromkeys(_MARK.findall(text)))
 
 
-def template(text: str, places: Mapping[str, str], tiles: str) -> str:
-    """``text`` with a placeholder for each name. Around them it can hold tiles and line ends only, so never a brace."""
-    parts = _MARK.split(text)
-    if len(parts) < 3 or not all(char in tiles or char == "\n" for part in parts[::2] for char in part) or not places.keys() >= {*parts[1::2]}:
-        raise ValueError("rejected")
-    return "".join(places[part] if at % 2 else part for at, part in enumerate(parts))
+def put(before: str, after: str, name: str) -> tuple[str, str]:
+    """The text on both sides of the cursor with a name put there: between words, and never inside another name."""
+    start, end = _OPEN.search(before), _CLOSE.match(after)
+    if start and end:
+        before, after = before + end[0], after[end.end():]
+    if before and not before[-1].isspace() and before[-1] not in "(\"'":
+        before += " "
+    return f"{before}[{name}]", (" " if after[:1].isalnum() or after[:1] == "[" else "") + after
 
 
-def as_text(saved: str, known: Mapping[Source, str]) -> tuple[str, dict[str, str]]:
-    """A saved template with names in place of its placeholders, and the placeholder each name stands for."""
-    places: dict[str, str] = {}
-    others = set(known.values())
+def template(text: str, places: Mapping[str, str]) -> str:
+    """``text`` with a placeholder for each name. All else is what the Board can show, so never a brace: as the display draws it."""
+    parts = _MARK.split(text.replace("\r\n", "\n").replace("\r", "\n").rstrip())
+    return "".join(
+        places[part] if at % 2 and part in places else _typed(f"[{part}]" if at % 2 else part) for at, part in enumerate(parts)
+    )
 
-    def name(match: re.Match[str]) -> str:
-        base = known.get((match[1], match[2]), OTHER)
-        number, called = 1, base
-        # A number makes a second name, but never the name of another reading.
-        while (called != base and called in others) or places.setdefault(called, match[0]) != match[0]:
+
+def _typed(text: str) -> str:
+    """As ``layoutText`` in the client's board-text.ts: accents go, a sign without a tile is a space."""
+    letters = (raw for raw in unicodedata.normalize("NFD", text) if raw != "\u200d" and not unicodedata.category(raw).startswith("M"))
+    return "".join(char if char in TILES or char == "\n" else " " for raw in letters for char in _SAME.get(raw, raw).upper())
+
+
+def saved_places(templates: Iterable[str | None], house: Iterable[Reading]) -> dict[str, str]:
+    """A name for every placeholder in the library, for one that is not written as this gateway writes it.
+
+    A message that is changed keeps it so, also when no display shows that reading. The name goes by the
+    placeholder alone, so it means the same thing for as long as a message has it.
+    """
+    house = tuple(house)
+    known = {reading.source: reading.name for reading in reversed(house)}
+    names = {reading.name: "" for reading in house}
+    for place in sorted({place for saved in templates for place in placeholders(saved or "")}):
+        reading, number = known.get(source_of(place)), zlib.crc32(place.encode()) % 900 + 100
+        base = f"{reading}{AS_SAVED}" if reading else OTHER
+        name = base if reading else f"{base} {number}"
+        while names.setdefault(name, place) != place:
             number += 1
-            called = f"{base} {number}"
-        return f"[{called}]"
+            name = f"{base} {number}"
+    return {name: place for name, place in names.items() if place}
 
+
+def as_text(saved: str, names: Mapping[str, str]) -> str:
+    """A saved template with the names of its placeholders."""
     text, end = "", 0
     for match in _PLACEHOLDER.finditer(saved):
-        text += saved[end:match.start()].translate(_BRACKETS) + name(match)
+        text += f"{saved[end:match.start()].translate(_BRACKETS)}[{names[match[0]]}]"
         end = match.end()
-    return text + saved[end:].translate(_BRACKETS), places
+    return text + saved[end:].translate(_BRACKETS)
+
+
+def drawn(text: str, border: str) -> str:
+    """The cells of a text with its values filled in, as the Board's controller lays them out (``text_to_grid``)."""
+    edge = 1 if border else 0
+    height, width = ROWS - 2 * edge, COLUMNS - 2 * edge
+    rows: list[str] = []
+    for line in text.split("\n"):
+        row = ""
+        for word in line.split():
+            if row and len(row) + 1 + len(word) > width:
+                rows.append(row)
+                row = ""
+            row = f"{row} {word}" if row else word
+        rows.append(row)
+    rows = ["".join(cell if (cell := char.upper()) in TILES else " " for char in row[:width]) for row in rows[:height]]
+    top = (height - len(rows)) // 2
+    rows = [""] * top + rows + [""] * (height - top - len(rows))
+    cells = "".join(border + (" " * ((width - len(row)) // 2) + row).ljust(width) + border for row in rows)
+    return border * COLUMNS * edge + cells + border * COLUMNS * edge

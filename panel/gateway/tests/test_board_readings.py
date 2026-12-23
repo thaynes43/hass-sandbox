@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 from panel_gateway import board_readings as live
-from panel_gateway.board_actions import _TILES as TILES
 from panel_gateway.card_context import CardContext
 from panel_gateway.connected import load_policy
 from panel_gateway.history_view import said
@@ -207,33 +206,37 @@ PLACES = {"Shed": "{sensor.made_up_shed|0°F}", "Gate": "{cover.made_up_gate}"}
 def test_names_become_placeholders_and_come_back() -> None:
     text = "SHED [Shed]\n\nGATE IS [Gate], [Shed]!"
     assert live.named_in(text) == ["Shed", "Gate"]
-    template = live.template(text, PLACES, TILES)
+    template = live.template(text, PLACES)
     assert template == "SHED {sensor.made_up_shed|0°F}\n\nGATE IS {cover.made_up_gate}, {sensor.made_up_shed|0°F}!"
-    assert live.as_text(template, {("sensor.made_up_shed", None): "Shed", ("cover.made_up_gate", None): "Gate"}) == (text, PLACES)
+    assert live.placeholders(template) == [PLACES["Shed"], PLACES["Gate"], PLACES["Shed"]]
+    assert live.as_text(template, {place: name for name, place in PLACES.items()}) == text
 
 
 @pytest.mark.parametrize("text", [
-    "", "NO READING", "[Unknown]", "[Shed] {sensor.secret}", "[Shed] {", "}[Shed]", "[Shed", "Shed]", "[Shed] [", "[[Shed]]", "[Shed] lower",
-    "[Shed] é", "[Shed]\t", "[sensor.made_up_shed]", "[]", "[She\nd]",
+    "", "NO READING", "[Unknown]", "{sensor.secret}", "{", "}{", "[Shed", "Shed]", "[", "[Shed [", "é{sensor.é}", "\t{", "[sensor.made_up_shed]",
+    "[]", "[She\nd]", "{sensor.secret|0}", "\uff5bsensor.secret\uff5d", "\\{sensor.secret}",
 ])
-def test_anything_but_tiles_around_known_names_is_refused(text: str) -> None:
-    with pytest.raises(ValueError, match="rejected"):
-        live.template(text, PLACES, TILES)
+def test_nothing_typed_is_ever_a_placeholder(text: str) -> None:
+    for typed in (text, f"[Shed]{text}", f"{text}[Shed]", f"{{{text}}}", f"{text}[[Shed]]{text}"):
+        template = live.template(typed, PLACES)
+        assert set(live.placeholders(template)) <= {PLACES["Shed"]}, typed
+        assert set(template.replace(PLACES["Shed"], "")) <= {*live.TILES, "\n"}, typed
 
 
-def test_a_saved_placeholder_that_no_display_shows_keeps_its_place() -> None:
-    saved = "Load {sensor.elsewhere}% [now] {sensor.elsewhere} {sensor.other.level|0%} {cover.made_up_gate} {cover.made_up_gate|open=UP}"
-    text, places = live.as_text(saved, {("cover.made_up_gate", None): "Gate"})
-    assert text == "Load [Other reading]% (now) [Other reading] [Other reading 2] [Gate] [Gate 2]"
-    assert live.template(text.upper().replace("OTHER READING", "Other reading").replace("GATE", "Gate"), places, TILES) == (
-        "LOAD {sensor.elsewhere}% (NOW) {sensor.elsewhere} {sensor.other.level|0%} {cover.made_up_gate} {cover.made_up_gate|open=UP}")
+def test_a_saved_placeholder_keeps_its_place() -> None:
+    saved = "Load {sensor.elsewhere}% [now] {sensor.elsewhere} {sensor.other.level|0%} {cover.made_up_gate|open=UP}"
+    gate = live.Reading("Gate", "Garage", "cover.made_up_gate", None, "cover")
+    names = live.saved_places([saved, None, "PLAIN"], [gate])
+    text = live.as_text(saved, {place: name for name, place in names.items()})
+    assert re.fullmatch(r"Load (\[Other reading \d{3}\])% \(now\) \1 \[Other reading \d{3}\] \[Gate as saved\]", text)
+    assert live.template(text, names) == saved.replace("Load", "LOAD").replace("[now]", "(NOW)")
+    assert len(names) == 3
 
 
-def test_a_second_name_is_never_the_name_of_another_reading() -> None:
-    known: dict[live.Source, str] = {("cover.a", None): "Gate", ("cover.b", None): "Gate 2"}
-    text, places = live.as_text("{cover.a} {cover.a|open=UP} {cover.b}", known)
-    assert text == "[Gate] [Gate 3] [Gate 2]"
-    assert places == {"Gate": "{cover.a}", "Gate 3": "{cover.a|open=UP}", "Gate 2": "{cover.b}"}
+def test_a_name_from_the_library_is_never_the_name_of_a_reading() -> None:
+    shown = [live.Reading(name, "Garage", entity, None, "cover") for name, entity in (("Gate", "cover.a"), ("Gate as saved", "cover.b"))]
+    names = live.saved_places(["{cover.a|open=UP}"], shown)
+    assert list(names.values()) == ["{cover.a|open=UP}"] and re.fullmatch(r"Gate as saved \d{3}", next(iter(names)))
 
 
 # --- reading a room that nobody has open -----------------------------------------------

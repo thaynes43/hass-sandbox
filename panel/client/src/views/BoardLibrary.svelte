@@ -4,13 +4,13 @@
 </script>
 
 <script lang="ts">
-  import { failure, explain, inLibrary, type Ask, type BoardItem, type BoardKind, type BoardLive, type BoardPage, type BoardRead } from '../core/board-actions.ts'
+  import { failure, explain, inLibrary, type Ask, type BoardItem, type BoardKind, type BoardPage, type BoardRead } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
 
-  let { ask, read, locked, picked, told, run, pick, reuse }: {
-    ask: Ask; read: BoardRead; locked: boolean; picked: BoardItem | undefined; told: BoardLive | null | undefined
+  let { ask, read, locked, picked, run, pick, reuse }: {
+    ask: Ask; read: BoardRead; locked: boolean; picked: BoardItem | undefined
     run: (what: string, body: Model, seen: (read: BoardRead) => boolean | Promise<boolean>, done: string) => Promise<boolean>
     pick: (item: BoardItem | undefined) => void
     reuse: (item: BoardItem, category: BoardKind, change?: boolean) => void
@@ -103,8 +103,8 @@
     {@const other = category === 'art' ? 'message' : 'art'}
     <!-- Stays in reach at the bottom of the list, so choosing an item never moves the tiles. -->
     <div class="chosen choices">
-      <button type="button" class="chip" disabled={item.live && told === undefined} onclick={() => reuse(item, category, true)}>Edit</button>
-      {#if item.live ? told : item.frame}<button type="button" class="chip" onclick={() => reuse(item, category)}>Edit a copy</button>{/if}
+      <button type="button" class="chip" onclick={() => reuse(item, category, true)}>Edit</button>
+      {#if item.frame}<button type="button" class="chip" onclick={() => reuse(item, category)}>Edit a copy</button>{/if}
       <BoardTap text="Move to {names[other]}" disabled={locked} act={() => void change('Moving…', 'move', item, inLibrary(ask, item, other), `Moved to ${names[other]}.`)} />
       <BoardTap text="Delete" confirm="Delete for good?" label="Delete {item.name}" disabled={locked}
         act={() => void change('Deleting…', 'delete', item, inLibrary(ask, item, category, null, false), 'Deleted from the library.')} />
