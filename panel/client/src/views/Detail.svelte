@@ -147,7 +147,7 @@
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} />
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
-    <AccessDetail {entries} now={$now} group={homeGroup} />
+    <AccessDetail {entries} now={$now} group={homeGroup} {epoch} />
   {:else if cctv}
     {#if CameraDetail}
       <CameraDetail entries={cameras} {epoch} demand={cameraDemand(cameras, $live, epoch, !$themeOpen)} />

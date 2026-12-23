@@ -399,6 +399,10 @@ class ConnectedFeature(FeatureSpec):
             result["kind"] = "appdaemon"
         if self.yard_position is not None:
             result["yard"] = self.yard_position
+        # Reuse only the Home wall camera named by the Connect garage popup.
+        # A display label is not evidence of location. Send no entity ID or URL.
+        if self.group == "cameras" and self.entity == "camera.garage_g5_dome_medium_resolution_channel":
+            result["garageCamera"] = True
         if self.expect_unlocked:
             result["expectUnlocked"] = True
         if self.glance is not None:

@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { cameraDemand, garageCamera } from '../core/camera-demand.ts'
+  import { session, themeOpen, view } from '../shell/runtime.ts'
   import EntryControls from './EntryControls.svelte'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -7,8 +9,11 @@
   import type { Entry } from '../core/view-model.ts'
 
   // The status of each lock, garage door and door sensor, and every other entry as reported.
-  let { entries, now, group, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; adjustments?: Snippet<[Entry]> } = $props()
+  let { entries, now, group, epoch, adjustments }: { entries: readonly Entry[]; now: number; group: 'garage' | 'locks'; epoch?: number | null; adjustments?: Snippet<[Entry]> } = $props()
 
+  const live = session.state
+  const camera = $derived(group === 'garage' && epoch && $view.viewId === 'home'
+    ? garageCamera($view.byGroup.cameras ?? []) : undefined)
   const access = $derived(accessView(entries, now))
 
   function symbol({ entry, status }: AccessTile): string {
@@ -73,16 +78,38 @@
   {:else}
     <p class="card muted">This is no longer reported.</p>
   {/each}
+  {#if camera && epoch}
+    <div class="garage-camera" data-testid="garage-camera">
+      {#await import('./CameraDetail.svelte')}
+        <p role="status">Opening camera…</p>
+      {:then { default: CameraDetail }}
+        <CameraDetail inline entries={[camera]} {epoch} demand={cameraDemand([camera], $live, epoch, !$themeOpen)} />
+      {:catch}
+        <p role="status">Preview unavailable</p>
+      {/await}
+    </div>
+  {/if}
 </div>
 
 <style>
   .access-sheets { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items: stretch; }
+  .garage-camera {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 140px;
+    border-radius: var(--card);
+    overflow: hidden;
+    background: #000;
+    color: white;
+  }
   .access-sheets.single { grid-template-columns: 1fr; }
-  .access-sheets:has(> article:nth-last-child(2)):not(:has(> article:nth-last-child(3))) {
+  .access-sheets:has(> article:nth-last-of-type(2)):not(:has(> article:nth-last-of-type(3))) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   @media (max-width: 1450px) {
-    .access-sheets:has(> article:nth-last-child(4)):not(:has(> article:nth-last-child(5))) {
+    .access-sheets:has(> article:nth-last-of-type(4)):not(:has(> article:nth-last-of-type(5))) {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .access-sheets:not(.single) .access-card { padding: 15px 18px; gap: 4px; }
