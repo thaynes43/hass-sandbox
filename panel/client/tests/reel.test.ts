@@ -122,8 +122,13 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   for (const [file, code] of [['GroupCard', source], ['MovieGlance', carousel]]) {
     assert.deepEqual(compile(code, { filename: file + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
   }
-  // A covered shelf stays, and stays for one whole turn after the cover closes.
-  assert.match(source, /if \(\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\) resume = 0\s+else if \(\$now >= \(resume \|\|= \$now \+ GLANCE_MS\)\) turned = \$now\s+return turned/)
+  // A covered shelf stays. It turns as soon as a sheet closes, and one whole turn after a room does.
+  const [, begin, rule] = source.match(/let resume = (\d)\s+const movieTime = \$derived\.by\(\(\) => \{([^]+?)\n {2}\}\)/) ?? []
+  const clock = new Function('GLANCE_MS', `let turned = 0, resume = ${begin}; return ($now, $detail = null, kind = 'home', $themeOpen = false) => { const $route = { kind }; ${rule} }`)(15_000) as
+    (now: number, detail?: object | null, kind?: string, theme?: boolean) => number
+  assert.deepEqual([clock(50_000), clock(1000), clock(2000)], [50_000, 1000, 2000], 'a new Home follows the clock at once')
+  assert.deepEqual([clock(16_000, {}), clock(16_000), clock(31_000, null, 'home', true), clock(31_000)], [2000, 16_000, 16_000, 31_000])
+  assert.deepEqual([clock(60_000, null, 'room'), clock(61_000), clock(75_999), clock(76_000), clock(77_000)], [31_000, 31_000, 31_000, 76_000, 77_000])
   assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))
