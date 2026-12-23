@@ -1,0 +1,245 @@
+"""Notice actions for one approved display: shared pause and resume, and dismiss.
+
+The only call is the one the deployed notice card makes,
+``script.dashboard_notify_relay`` with a fixed command. ``DashboardNotifyApp`` takes no
+target for either command, and that decides everything here:
+
+* ``toggle_pause`` flips the shared rotation. A request names the state it wants, and
+  nothing is sent when the publisher already reports it.
+* ``dismiss`` removes whichever notice is at the publisher's shared index. It is sent only
+  while rotation is paused, the notice at that index is the one the screen confirmed, and
+  neither the pause nor any notice up to that index is about to end by itself.
+
+Requests are exactly ``{"op": "read"}``, ``{"op": "pause", "paused": <bool>}`` or
+``{"op": "dismiss", "notice": <token>}``. The token names one notice, never a position.
+It is compared with the publisher's current list immediately before the call, with
+nothing awaited in between.
+
+``conflict`` always means nothing was sent. An acknowledged call proves nothing: a reply
+says ``confirmed`` only once the publisher's own state shows the result, and otherwise the
+answer is ``unconfirmed``. Nothing is ever sent twice.
+
+One gap cannot be closed from here. Between that comparison and the command's arrival, a
+new notice, a schedule ending or another display can still move the shared index, and the
+publisher then removes a different notice. That is reported as ``unconfirmed`` when seen.
+Only a publisher command that names the notice would close it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import math
+import re
+import secrets
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from panel_gateway.summaries import notification_paused, notification_rows
+
+SENSOR = "sensor.dashboard_notify_status"
+RELAY = ("script", "dashboard_notify_relay")
+
+SERVICES: frozenset[tuple[str, str]] = frozenset({RELAY})
+# The relay takes a command name, never a target.
+TARGETS: frozenset[str] = frozenset()
+# Beside ``notifications``, ``active_index`` and ``paused``, which Home already reads. The
+# cache drops a null, so the second says whether a missing resume time is a real "never".
+FIELDS: dict[str, frozenset[str]] = {SENSOR: frozenset({"pause_resume_at", "pause_auto_resume_s"})}
+
+# A dismissal needs this many seconds before the pause, or any notice up to the shared
+# index, ends by itself. It outlasts the call and its confirmation together.
+QUIET = 15.0
+# With this little left, rotation is about to resume by itself. A toggle then could pause it again.
+RESUME_SOON = 4.0
+# How long the publisher's state may trail the relay's acknowledgement: at most 6 s,
+# counted in checks so that it ends whatever the clock does.
+CHECKS = 60
+CHECK_SECONDS = 0.1
+
+_CODES = frozenset({"rejected", "unavailable", "conflict", "unconfirmed", "busy"})
+_TOKEN = re.compile(r"[0-9a-f]{32}", re.ASCII)
+# Tokens are keyed per process, so a browser cannot work back to a publisher's own ID.
+_KEY = secrets.token_bytes(32)
+
+
+class CardContext(Protocol):
+    """What this module uses of ``panel_gateway.card_context.CardContext``."""
+
+    @property
+    def states(self) -> Mapping[str, str]: ...
+    @property
+    def attributes(self) -> Mapping[str, Mapping[str, Any]]: ...
+    @property
+    def entities(self) -> frozenset[str]: ...
+    @property
+    def now(self) -> float: ...
+    def valid(self) -> bool: ...
+    async def call(
+        self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
+    ) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class Reading:
+    paused: bool
+    # Epoch seconds, or None while rotating or when the publisher never resumes by itself.
+    resume_at: float | None
+    # Every notice's own ID and expiry, in the publisher's order, whether shown here or not.
+    expiries: Mapping[str, float]
+    index: int
+    # The notice at the shared index as this panel displays it, or None when it shows none.
+    shown: Mapping[str, Any] | None
+    token: str | None
+
+
+def _seconds(raw: object) -> float | None:
+    if type(raw) not in (int, float) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        value = float(raw)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) and value >= 0 else None
+
+
+def _token(identifier: str, created: float, text: str) -> str:
+    facts = json.dumps([identifier, created, text]).encode()
+    return hmac.new(_KEY, facts, hashlib.sha256).hexdigest()[:32]
+
+
+def read_notices(ctx: CardContext) -> Reading | None:
+    """The publisher's list and rotation, or ``None`` when it is not mapped or any part is unusable."""
+    if SENSOR not in ctx.entities:
+        return None
+    state, attrs = ctx.states.get(SENSOR), ctx.attributes.get(SENSOR, {})
+    items, index, paused = attrs.get("notifications"), attrs.get("active_index"), notification_paused(attrs)
+    if not isinstance(items, list) or type(index) is not int or paused is None:
+        return None
+    count = len(items)
+    # The publisher writes its count into the state. A fault, or a list from another moment, differs.
+    if state != f"{count} notification{'' if count == 1 else 's'}" or not 0 <= index < max(count, 1):
+        return None
+
+    resume_at = None
+    if paused:
+        after, resume_at = _seconds(attrs.get("pause_auto_resume_s")), _seconds(attrs.get("pause_resume_at"))
+        if after is None or (after > 0 and resume_at is None):
+            return None
+
+    expiries: dict[str, float] = {}
+    for item in items:
+        identifier = item.get("id") if isinstance(item, Mapping) else None
+        expires = _seconds(item.get("expires_at")) if isinstance(item, Mapping) else None
+        if not isinstance(identifier, str) or not identifier or identifier in expiries or expires is None:
+            return None
+        expiries[identifier] = expires
+
+    # The row exactly as Home sends it, so a hidden or withheld notice is never offered here.
+    shown = next((row for row in notification_rows(attrs) if row["active"]), None)
+    token = None
+    if shown is not None:
+        item = items[index]
+        created, text = _seconds(item.get("created_at")), item.get("text")
+        if created is None or not isinstance(text, str):
+            return None
+        token = _token(item["id"], created, text)
+    return Reading(paused, resume_at, expiries, index, shown, token)
+
+
+def dismissible(reading: Reading, now: float) -> bool:
+    """Whether the notice at the shared index will still be there when a command arrives."""
+    if reading.token is None or not reading.paused:
+        return False
+    # An earlier notice that expires moves every later one up under the same index.
+    ends = list(reading.expiries.values())[: reading.index + 1]
+    if reading.resume_at is not None:
+        ends.append(reading.resume_at)
+    return min(ends) - now > QUIET
+
+
+def _snapshot(reading: Reading, now: float) -> dict[str, Any]:
+    notice = None
+    if reading.shown is not None:
+        notice = {key: reading.shown[key] for key in ("text", "createdAt", "expiresAt") if key in reading.shown}
+        notice |= {"token": reading.token, "dismissible": dismissible(reading, now)}
+    return {
+        "paused": reading.paused,
+        "resumeAt": None if reading.resume_at is None else int(reading.resume_at),
+        "count": len(reading.expiries),
+        "notice": notice,
+    }
+
+
+def _current(ctx: CardContext) -> Reading:
+    reading = read_notices(ctx) if ctx.valid() else None
+    if reading is None:
+        raise ValueError("unavailable")
+    return reading
+
+
+async def _send(ctx: CardContext, command: str) -> None:
+    try:
+        await ctx.call(*RELAY, None, {"command": command, "payload": "{}"})
+    except ValueError as error:
+        code = str(error)
+        # An unknown failure may have reached HA, so it never reads as refused.
+        raise ValueError(code if code in _CODES else "unconfirmed") from None
+
+
+async def _pause(ctx: CardContext, wanted: bool) -> dict[str, Any]:
+    before = _current(ctx)
+    if before.paused is not wanted:
+        if wanted and not before.expiries:
+            raise ValueError("conflict")  # nothing to hold
+        ending = not wanted and before.resume_at is not None and abs(before.resume_at - ctx.now) <= RESUME_SOON
+        if not ending:
+            await _send(ctx, "toggle_pause")
+    for check in range(CHECKS + 1):
+        if not ctx.valid():
+            break
+        after = read_notices(ctx)
+        if after is not None and after.paused is wanted:
+            return {"confirmed": True, **_snapshot(after, ctx.now)}
+        if check < CHECKS:
+            await asyncio.sleep(CHECK_SECONDS)
+    raise ValueError("unconfirmed")
+
+
+async def _dismiss(ctx: CardContext, token: str) -> dict[str, Any]:
+    before = _current(ctx)
+    now = ctx.now
+    if before.token is None or not hmac.compare_digest(before.token, token) or not dismissible(before, now):
+        raise ValueError("conflict")
+    target = list(before.expiries)[before.index]
+    # What must survive: every other notice that was not about to end by itself.
+    others = {name for name, ends in before.expiries.items() if name != target and ends - now > QUIET}
+    await _send(ctx, "dismiss")
+    for check in range(CHECKS + 1):
+        if not ctx.valid():
+            break
+        after = read_notices(ctx)
+        if after is not None and not others <= after.expiries.keys():
+            break  # another notice went: the shared index moved, or another display dismissed too
+        if after is not None and target not in after.expiries:
+            return {"confirmed": True, **_snapshot(after, ctx.now)}
+        if check < CHECKS:
+            await asyncio.sleep(CHECK_SECONDS)
+    raise ValueError("unconfirmed")
+
+
+async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+    """Answers one request, or raises ``ValueError`` with one of the fixed codes."""
+    if type(body) is not dict or type(body.get("op")) is not str:
+        raise ValueError("rejected")
+    op, keys = body["op"], set(body)
+    if op == "read" and keys == {"op"}:
+        return _snapshot(_current(ctx), ctx.now)
+    if op == "pause" and keys == {"op", "paused"} and type(body["paused"]) is bool:
+        return await _pause(ctx, body["paused"])
+    if op == "dismiss" and keys == {"op", "notice"} and type(body["notice"]) is str and _TOKEN.fullmatch(body["notice"]):
+        return await _dismiss(ctx, body["notice"])
+    raise ValueError("rejected")
