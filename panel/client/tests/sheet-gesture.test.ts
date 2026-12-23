@@ -4,34 +4,68 @@ import { sheetGesture } from '../src/core/sheet-gesture.ts'
 
 const at = (x: number, y: number, time: number) => ({ x, y, time })
 
-test('taps and small downward drags return to the sheet', () => {
+/** A finger along these points of [y, time], lifted at the last one or `rest` ms later. */
+function pull(points: [y: number, time: number][], rest = 8, height = 1000) {
+  const drag = sheetGesture()
+  drag.begin(at(0, 0, 0))
+  for (const [y, time] of points) drag.move(at(0, y, time))
+  const [y, time] = points[points.length - 1]
+  return drag.end(at(0, y, time + rest), height)
+}
+/** Every 16 ms from one point to the next, at an even speed. */
+function glide(...path: [y: number, time: number][]): [number, number][] {
+  const points: [number, number][] = []
+  let [y, time] = [0, 0]
+  for (const [toY, toTime] of path) {
+    const from = time
+    const start = y
+    for (time += 16; time < toTime; time += 16) points.push([start + (toY - start) * (time - from) / (toTime - from), time])
+    points.push([toY, toTime])
+    y = toY
+    time = toTime
+  }
+  return points
+}
+
+test('a tap and a trembling finger leave the sheet where it is', () => {
   const drag = sheetGesture()
   drag.begin(at(0, 0, 0))
   assert.equal(drag.move(at(2, 5, 100)), undefined)
   assert.equal(drag.end(at(2, 5, 110), 600), undefined)
-  drag.begin(at(0, 0, 0))
-  assert.equal(drag.move(at(2, 60, 500)), 60)
-  assert.equal(drag.end(at(2, 60, 600), 600), undefined)
+  assert.equal(pull([[12, 30]]), undefined, 'a tap that rolls')
 })
 
-test('a deliberate downward drag closes both short and tall sheets', () => {
-  for (const height of [480, 650, 1040]) {
-    const drag = sheetGesture()
-    drag.begin(at(0, 0, 10))
-    assert.equal(drag.move(at(8, 180, 900)), 180)
-    assert.equal(drag.end(at(8, 180, 1000), height), 180)
-    assert.equal(drag.end(at(8, 180, 1001), height), undefined, 'one gesture closes once')
+test('a downward swipe that has started closes, short or long, quick or slow', () => {
+  for (const height of [600, 720, 1080]) {
+    assert.ok(pull(glide([24, 40]), 8, height), 'a very short flick')
+    assert.ok(pull(glide([60, 80]), 8, height), 'a flick')
+    assert.ok(pull(glide([40, 600]), 8, height), 'a slow short drag that is still going down')
+    assert.ok(pull(glide([180, 1800]), 8, height), 'a slow long drag')
+    assert.ok(pull(glide([180, 400]), 900, height), 'a long drag that rests before the finger lifts')
+    assert.ok(pull(glide([200, 300], [120, 500], [220, 700]), 8, height), 'down again after going back')
   }
 })
 
-test('a short quick downward flick closes; a paused or tiny flick does not', () => {
-  const cases: [number, number, boolean][] = [[60, 80, true], [47, 20, false], [60, 510, false]]
-  for (const [distance, elapsed, expected] of cases) {
-    const drag = sheetGesture()
-    drag.begin(at(0, 0, 0))
-    drag.move(at(0, distance, elapsed))
-    assert.equal(drag.end(at(0, distance, elapsed), 1000), expected ? distance : undefined)
+test('the sheet returns from a drag that goes back, and from a finger that rests near the start', () => {
+  for (const height of [600, 720, 1080]) {
+    assert.equal(pull(glide([400, 500], [250, 700]), 8, height), undefined, 'back up from far down')
+    assert.equal(pull(glide([400, 500], [250, 700]), 600, height), undefined, 'back up, then resting')
+    assert.equal(pull(glide([200, 300], [180, 332]), 8, height), undefined, 'a quick turn just before it lifts')
+    assert.equal(pull(glide([60, 200]), 300, height), undefined, 'at rest near the start')
+    assert.equal(pull([...glide([50, 200]), [51, 300], [51, 400]], 8, height), undefined, 'at rest, trembling')
   }
+  assert.ok(pull(glide([200, 300], [192, 600]), 200), 'a slip of a few pixels while it rests is not going back')
+  assert.ok(pull(glide([200, 300], [192, 330])), 'nor is a finger that rolls as it lifts')
+})
+
+test('the speed is that of the last moments, however the drag began', () => {
+  const near = (value: number | undefined, expected: number) => assert.ok(value !== undefined && Math.abs(value - expected) < .1, value + ' is not about ' + expected)
+  near(pull(glide([100, 200]))?.speed, .5)
+  near(pull(glide([40, 1000], [240, 1100]))?.speed, 2)
+  near(pull(glide([300, 150], [330, 450]))?.speed, .1)
+  assert.equal(pull(glide([300, 150]), 200)?.speed, 0, 'a finger that rests has no speed left')
+  near(pull([[90, 60]])?.speed, 1.5)
+  assert.ok(Number.isFinite(pull([[90, 0]])?.speed), 'two events of one moment')
 })
 
 test('horizontal or upward intent yields permanently until a new press', () => {
@@ -63,15 +97,16 @@ test('a swipe exits from the release coordinate even when it differs from the la
   const drag = sheetGesture()
   drag.begin(at(40, 75, 0))
   assert.equal(drag.move(at(40, 210, 150)), 135)
-  assert.equal(drag.end(at(40, 270, 300), 1000), 195)
+  assert.equal(drag.end(at(40, 270, 200), 1000)?.offset, 195)
 })
 
 test('an interrupted animation keeps its offset without counting it towards dismissal', () => {
   const drag = sheetGesture()
   drag.begin(at(0, 220, 0), 180)
-  assert.equal(drag.move(at(0, 245, 100)), 205)
-  assert.equal(drag.end(at(0, 245, 120), 600), undefined)
+  assert.equal(drag.move(at(0, 235, 100)), 195)
+  assert.equal(drag.end(at(0, 235, 400), 600), undefined)
   drag.begin(at(0, 220, 0), 180)
-  assert.equal(drag.move(at(0, 410, 100)), 370)
-  assert.equal(drag.end(at(0, 390, 120), 600), 350)
+  assert.equal(drag.move(at(0, 390, 100)), 350)
+  assert.equal(drag.end(at(0, 390, 120), 600)?.offset, 350)
+  assert.equal(drag.end(at(0, 390, 121), 600), undefined, 'one gesture closes once')
 })
