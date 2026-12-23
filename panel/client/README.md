@@ -164,7 +164,15 @@ additional events. All test events are made up.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
-  **Stop** is available with a separate grant once the door reports motion.
+  A new reading takes the question back. **Stop** is available with a separate
+  grant once the door reports motion. Its question stays open while that door
+  keeps moving, for the same ten seconds, and **Confirm** stops the door
+  wherever it is by then. It closes when the door comes to rest or the
+  connection changes.
+  When a question ends by itself, or a report changes the keys, **Open**,
+  **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
+  none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
+  never waits.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
@@ -376,7 +384,13 @@ Rooms without matching facts keep their summary of available readings.
 Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
-detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
+detail preserves room scroll and focus. A swipe that has started closes: from the
+release the sheet goes on at the speed of the finger and leaves within 300 ms. It
+returns only when the finger goes back up, moves further to the side than down,
+or rests near the start before it lifts. While a field for words
+is open, or a form holds changes that are not saved (`data-unsaved`), a swipe
+starts at the handle only, so nothing typed is lost. Every other way out uses the same motion. Nothing is taken away, and no
+address changes, before the sheet is gone. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. For its first 350 ms a sheet or room takes no press, so the
 second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
@@ -398,7 +412,8 @@ first failure, "The panel cannot reach the house" after it, and "This display
 is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
 Retries continue in every state. A refused HTTP upgrade reaches a browser as
 close code 1006. The client checks `HEAD /session` on that failure. A 401
-clears held readings. An unreachable server leaves the stale warning in place.
+clears held readings. An unreachable server, an error or a page from a proxy
+leaves the stale warning in place.
 An unsigned first visit opens the activation form. While values are on screen but may be
 old, the header says so and the last values stay: while reconnecting, while
 Home Assistant is not answering, and while a full model is awaited after it
@@ -563,13 +578,20 @@ for the epoch they were sent in.
 
 **Liveness and reconnect.** Any valid frame counts as liveness. Eight seconds
 without one marks the session stale, closes the socket and reconnects; the
-banner shows at once. A connect or view request with no accepted snapshot
-within five seconds is abandoned the same way. Retries wait 250 ms, doubling to
-a cap of 2 s; jitter only shortens the wait. Retries continue without any
-browser event. `online`, `pageshow` and becoming visible retry immediately,
-and replace an open socket whose liveness is overdue. One socket exists at a
-time and frames from an earlier socket are ignored. While stale the last model
-stays on screen with controls disabled.
+banner shows at once. A connect or view request with no accepted snapshot within
+five seconds is abandoned the same way. Retries wait 250 ms, doubling to a cap
+of 2 s; jitter only shortens the wait, and only for the first 40 attempts, about
+a minute. Retries continue without any browser event. `online`, `pageshow`,
+becoming visible and a touch retry immediately, and replace an open socket whose
+liveness is overdue. The first attempt of a page is a socket. After a refused
+one, `HEAD /session` decides: a 204 lets the next attempt open a socket, and
+after any other answer or a failed request the next attempt asks again first.
+Chromium holds new sockets back by up to five seconds after a row of failed
+ones, even once the link is back, and does not hold plain requests. A request
+without an answer within 1.5 s (`ASK_MS`) means a silent link, and the next
+attempt opens a socket: Chromium would give the next request the same unanswered
+connection. One socket exists at a time and frames from an earlier socket are
+ignored. While stale the last model stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's

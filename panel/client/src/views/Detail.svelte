@@ -17,12 +17,12 @@
   let behavior: ReturnType<typeof sheet> | undefined
   onMount(() => {
     if (!sheetNode) return
-    behavior = sheet(sheetNode, { close: () => detail.set(null), enabled: !cctv, state: session.state })
+    behavior = sheet(sheetNode, { close: () => detail.set(null), enabled: !cctv })
     return () => behavior?.destroy()
   })
   $effect(() => {
     const enabled = !cctv
-    behavior?.update({ close: () => detail.set(null), enabled, state: session.state })
+    behavior?.update({ close: () => detail.set(null), enabled })
   })
 
   // Only Room supplies the device instrument.
@@ -334,30 +334,16 @@
 
     .sheet-handle:active:enabled { transform: none; cursor: grabbing; }
 
-    /* Only the moving sheet gets a snapshot. Home (or the room underneath a
-       detail) stays in place. The group preserves the captured screen coordinates,
-       including a partial drag. Move its old pixels down without a cross-fade. */
     .sheet-enter { animation: sheet-up .19s cubic-bezier(.2,.8,.25,1); }
 
     .sheet-settle { transition: transform .14s ease-out; }
 
     .sheet-exit { position: fixed; inset: 0; z-index: 20; touch-action: none; }
 
-    :root:has(> body > .sheet-exit) { view-transition-name: none; }
-
-    :root:has(> body > .sheet-exit)::view-transition { pointer-events: none; }
-
-    ::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
-
-    ::view-transition-old(scrim) { animation-duration: .16s; }
-
     @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
-
-    @keyframes sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
 
     @media (prefers-reduced-motion: reduce) {
       .sheet-enter { animation: none; }
-      ::view-transition-old(sheet) { animation: none; }
       .sheet-settle { transition: none; }
     }
 
