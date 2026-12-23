@@ -1,7 +1,8 @@
 """On-demand calendar ranges and single-event actions for the wall panel.
 
-A week entry key is a display key, never an event identity. Re-read the same
-source and window before dispatch. Only HA can supply a UID or occurrence ID.
+A week entry key is a display key, never an event identity. Read HA's REST
+calendar endpoint because calendar.get_events omits UID and recurrence ID.
+Re-read the same source and window before dispatch.
 """
 from __future__ import annotations
 
@@ -15,8 +16,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from types import ModuleType
 from typing import Any, Protocol, TypeGuard
 
-from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.calendar_feed import HOME_ZONE, CalendarFetcher, CalendarFetchError
 from panel_gateway.connected import calendar_title
+from panel_gateway.protocol import ProtocolError, _no_dupes, _reject_constant
 from panel_gateway.room_power import item_key
 
 
@@ -33,6 +35,9 @@ class CardContext(Protocol):
     async def call(
         self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
     ) -> dict[str, Any]: ...
+    async def change_calendar_event(
+        self, target: str, action: str, uid: str, recurrence_id: str | None, event: dict[str, str] | None,
+    ) -> None: ...
 
 
 # Bind only the Home feed's existing opaque keys. Neither a browser nor
@@ -45,12 +50,12 @@ _KEYS = {
 Sources = dict[str, tuple[str, str]]
 
 
-def for_home(entities: Iterable[str]) -> ModuleType:
-    mapped = {item_key("home", entity): entity for entity in entities}
+def for_home(entities: Iterable[str], fetcher: CalendarFetcher | None) -> ModuleType:
+    mapped = {item_key("home", entity): entity for entity in entities if entity.startswith("calendar.")}
     sources = {alias: (label, mapped[key]) for alias, (label, key) in _KEYS.items() if key in mapped}
 
     async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
-        return await _handle(ctx, body, sources)
+        return await _handle(ctx, body, sources, fetcher)
 
     module = ModuleType(__name__)
     targets = frozenset(target for _, target in sources.values())
@@ -62,10 +67,8 @@ def for_home(entities: Iterable[str]) -> ModuleType:
 
 
 # HA CalendarEntityFeature: CREATE_EVENT, DELETE_EVENT, UPDATE_EVENT.
-_ACTIONS = {"create": (1, "create_event"), "delete": (2, "delete_event"), "edit": (4, "update_event")}
-SERVICES: frozenset[tuple[str, str]] = frozenset(
-    {("calendar", "get_events"), *(("calendar", service) for _, service in _ACTIONS.values())}
-)
+_ACTIONS = {"create": 1, "delete": 2, "edit": 4}
+SERVICES = frozenset({("calendar", "create_event")})
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _LOCAL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
 _AWARE = re.compile(_LOCAL.pattern + r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-5][0-9])")
@@ -113,9 +116,12 @@ def _local(value: str) -> datetime:
 
 
 def _point(value: object) -> tuple[datetime, bool]:
-    if isinstance(value, str) and _AWARE.fullmatch(value):
-        return datetime.fromisoformat(value).astimezone(HOME_ZONE), False
-    return _midnight(_day(value)), True
+    if isinstance(value, dict) and len(value) == 1:
+        if "date" in value:
+            return _midnight(_day(value["date"])), True
+        if isinstance(stamp := value.get("dateTime"), str) and _AWARE.fullmatch(stamp):
+            return datetime.fromisoformat(stamp).astimezone(HOME_ZONE), False
+    raise ValueError("unavailable")
 
 
 def _digest(value: object) -> str:
@@ -172,17 +178,18 @@ def _features(ctx: CardContext, target: str) -> int:
     return flags if type(flags) is int and flags >= 0 else 0
 
 
-async def _fetch(ctx: CardContext, target: str, window: Window) -> list[_Event]:
+async def _fetch(ctx: CardContext, fetcher: CalendarFetcher, target: str, window: Window) -> list[_Event]:
     _features(ctx, target)
-    data = {"start_date_time": _midnight(window[0]).isoformat(), "end_date_time": _midnight(window[1]).isoformat()}
     try:
-        result = await ctx.call("calendar", "get_events", target, data, response=True)
+        raw = await fetcher.fetch(target, _midnight(window[0]).isoformat(), _midnight(window[1]).isoformat())
         _features(ctx, target)
-        rows = result["response"][target]["events"]
+        if not isinstance(raw, bytes) or len(raw) > 262_144:
+            raise ValueError("unavailable")
+        rows = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes, parse_constant=_reject_constant)
         if not isinstance(rows, list) or len(rows) > 500 or not all(isinstance(row, dict) for row in rows):
             raise ValueError("unavailable")
         return [_event(row, window) for row in rows]
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except (CalendarFetchError, ProtocolError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         raise ValueError("unavailable") from None
 
 
@@ -204,13 +211,15 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
     }
 
 
-async def _read(ctx: CardContext, today: date, window: Window, sources: Sources) -> dict[str, Any]:
+async def _read(
+    ctx: CardContext, today: date, window: Window, sources: Sources, fetcher: CalendarFetcher,
+) -> dict[str, Any]:
     calendars = []
     for source, (label, target) in sources.items():
         if target not in ctx.entities:
             continue
         try:
-            events = await _fetch(ctx, target, window)
+            events = await _fetch(ctx, fetcher, target, window)
             view = _project(source, window, events, _features(ctx, target))
             # Narrower windows remain usable on very busy calendars.
             if len(json.dumps(view)) > 20000:
@@ -223,12 +232,12 @@ async def _read(ctx: CardContext, today: date, window: Window, sources: Sources)
     return {"start": str(window[0]), "end": str(window[1]), "today": str(today), "calendars": calendars}
 
 
-def _draft(value: object, today: date) -> tuple[dict[str, Any], dict[str, str], Window]:
+def _draft(value: object, today: date, *, create: bool) -> tuple[dict[str, str], dict[str, str], Window]:
     if not isinstance(value, dict) or value.keys() != _WINDOW.union(_TEXT):
         raise ValueError("rejected")
     if not all(isinstance(v, str) for v in value.values()) or not value["title"]:
         raise ValueError("rejected")
-    data: dict[str, Any] = {}
+    data: dict[str, str] = {}
     for key, name in _TEXT.items():
         text = value[key]
         if text and calendar_title(text) != text:
@@ -237,25 +246,34 @@ def _draft(value: object, today: date) -> tuple[dict[str, Any], dict[str, str], 
     fields = dict(value)
     if _DAY.fullmatch(value["start"]):
         window = _window(value, today)
-        data.update(start_date=value["start"], end_date=value["end"])
+        time_key = "date"
     else:
         start, end = _local(value["start"]), _local(value["end"])
         if start >= end or end.year == 9999:
             raise ValueError("rejected")
         window = _window({"start": str(start.date()), "end": str(end.date() + _ONE)}, today)
         fields.update(start=start.isoformat(), end=end.isoformat())
-        data.update(start_date_time=fields["start"], end_date_time=fields["end"])
+        time_key = "date_time"
+    if create:
+        data[f"start_{time_key}"] = fields["start"]
+        data[f"end_{time_key}"] = fields["end"]
+    else:
+        data.update(dtstart=fields["start"], dtend=fields["end"])
     return data, fields, window
 
 
-async def _handle(ctx: CardContext, body: dict[str, Any], sources: Sources) -> dict[str, Any]:
+async def _handle(
+    ctx: CardContext, body: dict[str, Any], sources: Sources, fetcher: CalendarFetcher | None,
+) -> dict[str, Any]:
+    if fetcher is None:
+        raise ValueError("unavailable")
     if not isinstance(body, dict) or not isinstance(op := body.get("op"), str):
         raise ValueError("rejected")  # noqa: TRY004 - fixed card error contract
     today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
     if op == "read":
         if body.keys() not in ({"op"}, {"op", "start", "end"}):
             raise ValueError("rejected")
-        return await _read(ctx, today, _window(body, today), sources)
+        return await _read(ctx, today, _window(body, today), sources, fetcher)
 
     keys = {"op", "source", "revision", "start", "end", "confirm" if op == "delete" else "event"}
     if op not in _ACTIONS or body.keys() != keys or not isinstance(source := body["source"], str) or source not in sources:
@@ -264,20 +282,20 @@ async def _handle(ctx: CardContext, body: dict[str, Any], sources: Sources) -> d
         raise ValueError("rejected")
     window = _window(body, today)
     target = sources[source][1]
-    bit, service = _ACTIONS[op]
-    data: dict[str, Any] = {}
+    bit = _ACTIONS[op]
+    data: dict[str, str] = {}
     after_window = window
     if op == "delete":
         if body["confirm"] is not True:
             raise ValueError("rejected")
     else:
-        data, expected, after_window = _draft(body["event"], today)
+        data, expected, after_window = _draft(body["event"], today, create=op == "create")
         if op == "create" and not window[0] <= after_window[0] < window[1]:
             raise ValueError("rejected")
 
     if not _features(ctx, target) & bit:
         raise ValueError("rejected")
-    before = await _fetch(ctx, target, window)
+    before = await _fetch(ctx, fetcher, target, window)
     view = _project(source, window, before, _features(ctx, target))
     identity = None
     if op == "create":
@@ -288,18 +306,19 @@ async def _handle(ctx: CardContext, body: dict[str, Any], sources: Sources) -> d
                    if shown["revision"] == body["revision"] and shown["edit" if op == "edit" else "remove"]]
         if len(matches) != 1 or (identity := matches[0].identity()) is None:
             raise ValueError("conflict")
-        data["uid"] = identity[0]
-        if identity[1] is not None:
-            data["recurrence_id"] = identity[1]
         if op == "edit" and matches[0].fields == expected:
             raise ValueError("conflict")
 
     if not _features(ctx, target) & bit:
         raise ValueError("rejected")
     # Exactly one attempt. Even an ACK is not a confirmed result.
+    if op == "create":
+        await ctx.call("calendar", "create_event", target, data)
+    else:
+        assert identity is not None
+        await ctx.change_calendar_event(target, op, *identity, data if op == "edit" else None)
     try:
-        await ctx.call("calendar", service, target, data)
-        after = await _fetch(ctx, target, after_window)
+        after = await _fetch(ctx, fetcher, target, after_window)
     except ValueError:
         raise ValueError("unconfirmed") from None
     if op == "delete":

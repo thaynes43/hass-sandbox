@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -71,6 +72,55 @@ class CardContext:
             if attrs:
                 result[entity] = attrs
         return result
+
+    async def change_calendar_event(
+        self, target: str, action: str, uid: str, recurrence_id: str | None, event: dict[str, str] | None,
+    ) -> None:
+        """The two calendar WS commands operate on one HA identity. No series ranges."""
+        if (
+            type(target) is not str or target not in self._targets or not target.startswith("calendar.")
+            or "supported_features" not in self._fields.get(target, ())
+            or type(uid) is not str or not re.fullmatch(r"[!-~]{1,512}", uid)
+            or (recurrence_id is not None and (
+                type(recurrence_id) is not str or not re.fullmatch(r"[!-~]{1,512}", recurrence_id)
+            ))
+        ):
+            raise ValueError("rejected")
+        message: dict[str, Any] = {"entity_id": target, "uid": uid}
+        if recurrence_id is not None:
+            message["recurrence_id"] = recurrence_id
+        if action == "delete" and event is None:
+            bit = 2
+            message["type"] = "calendar/event/delete"
+        elif (
+            action == "edit" and type(event) is dict
+            and event.keys() == {"dtstart", "dtend", "summary", "description", "location"}
+            and all(type(value) is str and len(value) <= 120 for value in event.values())
+        ):
+            bit = 4
+            message.update(type="calendar/event/update", event=event)
+        else:
+            raise ValueError("rejected")
+
+        upstream = self._upstream
+        conn = upstream._conn
+        if conn is None or target not in self._scope() or not upstream.controllable(target):
+            raise ValueError("unavailable")
+        flags = self.attributes.get(target, {}).get("supported_features")
+        if type(flags) is not int or flags < 0 or not flags & bit:
+            raise ValueError("rejected")
+        self._sent.set()
+        try:
+            reply = await upstream._request(conn, message, upstream._limits.service_timeout)
+        except UpstreamError:
+            raise ValueError("unconfirmed") from None
+        if not self.valid() or not isinstance(reply, dict) or reply.get("type") != "result":
+            raise ValueError("unconfirmed")
+        if reply.get("success") is not True:
+            error = reply.get("error")
+            if isinstance(error, dict) and error.get("code") in ("not_supported", "unauthorized", "unknown_command"):
+                raise ValueError("unavailable")
+            raise ValueError("unconfirmed")
 
     async def call(
         self, domain: str, service: str, target: str | None,
