@@ -490,13 +490,25 @@ npm run build:controls
 npm run check:controls
 ```
 
-The bundle check follows the built HTML and Vite dependency graph. The
-provisional limits are 60,000 gzip bytes of initial JS, 15,000 gzip bytes
-of initial CSS and 150,000 gzip bytes across the build. A file leaves the
-initial count only if the graph proves it is reachable exclusively through
-a dynamic import. Each dynamic import's on-demand dependency tree also
-has the JS, CSS and total limits. The [runtime checks](../runtime/README.md)
-verify the resources Chromium actually requests on a cold Home load.
+The bundle check sets the same gzip limits for cold Home and each navigation
+after Home. Each can load up to 60,000 bytes of JS, 15,000 bytes of CSS and
+150,000 bytes in total. The check follows the built HTML, scripts, preloads,
+stylesheets and Vite manifest. It reserves unproven files on Home. If the
+manifest lacks a reachable JS entry, Home carries the whole build.
+
+Each loader counts its targets together with their eager dependencies, once
+per file. For example, a sheet that imports Home does not trigger all the
+other sheets. Only Home's eager dependencies count as already loaded. Each
+navigation pays for shared lazy files even if another navigation could have
+cached them. Imports in the same loader branch count together. This static
+check cannot infer every runtime interaction between separate callbacks.
+The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
+
+The checker also reports the whole packaged output, including every file
+once. The default package ceiling is 150,000 gzip bytes. The CLI accepts
+`--packaged-limit=BYTES` and the Node API accepts
+`checkBundle(directory, { packagedLimit: bytes })`. This setting applies
+only to the package. The Home and navigation limits stay fixed.
 
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.

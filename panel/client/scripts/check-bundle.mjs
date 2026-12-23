@@ -1,10 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'
+import { parseArgs } from 'node:util'
 import { gzipSync } from 'node:zlib'
 import postcss from 'postcss'
 import ts from 'typescript'
 
 const limits = { js: 60_000, css: 15_000, total: 150_000 }
+const defaultPackagedLimit = 150_000
 const manifestFile = '.vite/manifest.json'
 
 class BundleBudgetError extends Error {}
@@ -65,26 +67,103 @@ function htmlRoots(html, assets) {
   return roots
 }
 
+// A Vite preload callback runs with the enclosing loader. So do IIFEs and
+// promise continuations. None of those create a separate navigation.
+function runsWithParent(fn) {
+  let expression = fn
+  while (ts.isParenthesizedExpression(expression.parent)) expression = expression.parent
+  const call = expression.parent
+  if (!ts.isCallExpression(call)) return false
+  if (call.expression === expression) return true
+  if (ts.isPropertyAccessExpression(call.expression) && ['then', 'catch', 'finally'].includes(call.expression.name.text)) return true
+  const url = call.arguments[2]
+  return call.arguments[0] === expression && url && ts.isPropertyAccessExpression(url) &&
+    ts.isMetaProperty(url.expression) && url.name.text === 'url'
+}
+
+// Vite emits relative preload paths in one literal table per module. Include
+// explicit preloads even when the chunk has no corresponding static import.
+function preloadTable(source, assets, name) {
+  let paths
+  function read(node) {
+    if (ts.isArrayLiteralExpression(node)) {
+      if (paths) throw new Error('Ambiguous bundle preload table')
+      paths = node.elements.map((item) => localReference(assets, name, ts.isStringLiteralLike(item) ? item.text : null))
+    }
+    ts.forEachChild(node, read)
+  }
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue
+    for (const declaration of statement.declarationList.declarations) {
+      if (declaration.name.text === '__vite__mapDeps') read(declaration)
+    }
+  }
+  return paths
+}
+
+function isBranch(node) {
+  const { parent } = node
+  if (ts.isIfStatement(parent)) return parent.expression !== node
+  if (ts.isConditionalExpression(parent)) return parent.condition !== node
+  if (ts.isBinaryExpression(parent) && parent.right === node) {
+    return [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken]
+      .includes(parent.operatorToken.kind)
+  }
+  return ts.isCaseClause(node) || ts.isDefaultClause(node)
+}
+
 function moduleImports(assets, name, code) {
   const eager = new Set()
-  const lazy = new Set()
-  const source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+  const groups = new Map()
+  const source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   if (source.parseDiagnostics.length) throw new Error('Invalid bundle JavaScript')
+  const table = preloadTable(source, assets, name)
   function add(target, specifier) {
     if (!specifier || !ts.isStringLiteralLike(specifier) || !/^(?:\/|\.\.?\/)/.test(specifier.text)) {
       throw new Error('Unresolved bundle JavaScript import')
     }
     target.add(localReference(assets, name, specifier.text, 'js'))
   }
+  // Group imports in one loader branch (including Promise.all and the
+  // timer/countdown pair). Module-level imports run at evaluation time.
+  const topLevel = { roots: eager, preloads: eager }
+  function loader(node) {
+    if (node === source) return topLevel
+    const independent = ts.isFunctionLike(node) && !runsWithParent(node)
+    const parent = independent ? undefined : loader(node.parent)
+    if (parent === topLevel || (parent && !isBranch(node))) return parent
+    if (!groups.has(node)) groups.set(node, { roots: new Set(), preloads: new Set(), parent })
+    return groups.get(node)
+  }
   function visit(node) {
     if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
       add(eager, node.moduleSpecifier)
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      add(lazy, node.arguments[0])
+      add(loader(node).roots, node.arguments[0])
+    } else if (ts.isCallExpression(node) && node.expression.text === '__vite__mapDeps') {
+      const indices = node.arguments[0]
+      if (!indices || !ts.isArrayLiteralExpression(indices)) throw new Error('Invalid bundle preloads')
+      const { preloads } = loader(node)
+      for (const index of indices.elements) {
+        if (!ts.isNumericLiteral(index) || !table?.[index.text]) throw new Error('Invalid bundle preload index')
+        preloads.add(table[index.text])
+      }
     }
     ts.forEachChild(node, visit)
   }
   visit(source)
+  const lazy = []
+  for (const group of groups.values()) {
+    if (!group.roots.size && !group.preloads.size) continue
+    const roots = new Set()
+    const preloads = new Set()
+    for (let scope = group; scope; scope = scope.parent) {
+      for (const root of scope.roots) roots.add(root)
+      for (const file of scope.preloads) preloads.add(file)
+    }
+    if (!roots.size) throw new Error('Unassociated bundle preloads')
+    lazy.push({ label: [...roots].sort().join(' + '), targets: [...roots, ...preloads] })
+  }
   return { eager, lazy }
 }
 
@@ -113,20 +192,21 @@ function manifestResources(directory, assets) {
     const files = resources.get(name) ?? new Set()
     for (const css of entries(row, 'css')) files.add(localReference(assets, 'index.html', css, 'css'))
     for (const asset of entries(row, 'assets')) files.add(localReference(assets, 'index.html', asset, 'other'))
-    for (const key of [...entries(row, 'imports'), ...entries(row, 'dynamicImports')]) {
-      if (typeof key !== 'string' || !Object.hasOwn(manifest, key)) throw new Error('Missing bundle manifest entry')
+    for (const kind of ['imports', 'dynamicImports']) {
+      for (const key of entries(row, kind)) {
+        if (typeof key !== 'string' || !Object.hasOwn(manifest, key)) throw new Error('Missing bundle manifest entry')
+        if (kind === 'imports') files.add(localReference(assets, 'index.html', manifest[key]?.file))
+      }
     }
     resources.set(name, files)
   }
   return resources
 }
 
-function reachable(roots, graph, includeDynamic = false) {
+function eagerClosure(roots, graph) {
   const files = new Set(roots)
   for (const file of files) {
-    const { eager, lazy } = graph(file)
-    for (const dependency of eager) files.add(dependency)
-    if (includeDynamic) for (const dependency of lazy) files.add(dependency)
+    for (const dependency of graph(file).eager) files.add(dependency)
   }
   return files
 }
@@ -141,15 +221,20 @@ function sizesOf(files, assets) {
   return sizes
 }
 
-function enforce(sizes, label) {
-  for (const [asset, limit] of Object.entries(limits)) {
-    if (sizes[asset] > limit) {
-      throw new BundleBudgetError(`${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})`)
+function enforce({ initial, packaged, onDemand }, packagedLimit) {
+  function check(sizes, label, budget, target = '') {
+    for (const [asset, limit] of Object.entries(budget)) {
+      if (sizes[asset] > limit) {
+        throw new BundleBudgetError(`${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`)
+      }
     }
   }
+  check(initial, 'Bundle', limits)
+  for (const [target, sizes] of onDemand) check(sizes, 'On-demand bundle', limits, ` for ${target}`)
+  check(packaged, 'Packaged bundle', { total: packagedLimit })
 }
 
-export function checkBundle(directory) {
+function measureBundle(directory) {
   const html = readFileSync(join(directory, 'index.html'), 'utf8')
   if (!html.length) throw new Error('Bundle index is empty')
   const assets = new Map()
@@ -168,11 +253,11 @@ export function checkBundle(directory) {
     if (!imports.has(name)) {
       const { type } = assets.get(name)
       const eager = new Set(resources.get(name))
-      const lazy = new Set()
+      let lazy = []
       if (type === 'js') {
         const dependencies = moduleImports(assets, name, readFileSync(join(directory, name), 'utf8'))
         for (const dependency of dependencies.eager) eager.add(dependency)
-        for (const dependency of dependencies.lazy) lazy.add(dependency)
+        lazy = dependencies.lazy
       } else if (type === 'css') {
         for (const dependency of stylesheetImports(assets, name, readFileSync(join(directory, name), 'utf8'))) eager.add(dependency)
       }
@@ -181,33 +266,56 @@ export function checkBundle(directory) {
     return imports.get(name)
   }
 
-  const initialFiles = reachable(roots, graph)
-  const allReachable = reachable(roots, graph, true)
-  // An asset may leave the initial budget only when an actual dynamic import
-  // from the index reaches it and no eager path does. Charge all unproven output
-  // conservatively, including builds missing Vite's resource associations.
-  const lazyFiles = new Set(assets.has(manifestFile) ? [...allReachable].filter((name) => !initialFiles.has(name)) : [])
-  const initial = sizesOf([...assets.keys()].filter((name) => !lazyFiles.has(name)), assets)
-  const { total } = sizesOf(assets.keys(), assets)
-  const { js, css } = initial
-  enforce({ js, css, total }, 'Bundle')
-
-  const onDemand = new Map()
-  for (const name of allReachable) {
-    for (const target of graph(name).lazy) {
-      if (onDemand.has(target)) continue
-      const files = [...reachable([target], graph, true)].filter((file) => !initialFiles.has(file))
-      const sizes = sizesOf(files, assets)
-      enforce(sizes, 'On-demand bundle')
-      onDemand.set(target, { ...sizes, files })
+  const initialFiles = eagerClosure(roots, graph)
+  // Discover nested loaders, but stop each individual traversal at the next
+  // loader boundary. Returning to the main module must not open its siblings.
+  const discovered = new Set(initialFiles)
+  const paths = new Map()
+  for (const name of discovered) {
+    for (const { label, targets } of graph(name).lazy) {
+      // Two call sites for the same target may specify different preloads.
+      if (!paths.has(label)) paths.set(label, new Set())
+      const files = paths.get(label)
+      for (const file of eagerClosure(targets, graph)) {
+        if (!initialFiles.has(file)) files.add(file)
+        discovered.add(file)
+      }
     }
   }
-  return { js, css, total, assets, initialFiles, lazyFiles, onDemand }
+  const onDemand = new Map()
+  for (const [label, files] of paths) onDemand.set(label, { ...sizesOf(files, assets), files: [...files] })
+  // Reserve unproven output in Home. Only actual eager files can be assumed
+  // warm on a subsequent navigation. A missing manifest proves no exclusions.
+  const complete = [...discovered].every((name) => assets.get(name).type !== 'js' || resources.has(name))
+  const lazyFiles = new Set(complete ? [...discovered].filter((name) => !initialFiles.has(name)) : [])
+  const initial = sizesOf([...assets.keys()].filter((name) => !lazyFiles.has(name)), assets)
+  const packaged = sizesOf(assets.keys(), assets)
+  return { js: initial.js, css: initial.css, total: packaged.total, initial, packaged, assets, initialFiles, lazyFiles, onDemand }
+}
+
+function validateLimit(limit) {
+  if (!Number.isSafeInteger(limit) || limit <= 0) throw new BundleBudgetError('Expected a positive packaged byte limit')
+}
+
+export function checkBundle(directory, { packagedLimit = defaultPackagedLimit } = {}) {
+  validateLimit(packagedLimit)
+  const proof = measureBundle(directory)
+  enforce(proof, packagedLimit)
+  return proof
 }
 
 async function main() {
   const { checkLeakage } = await import('./check-leakage.mjs')
-  const output = process.argv[2] === '--controls' ? 'dist-controls' : 'dist'
+  let output, packagedLimit
+  try {
+    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' } } })
+    output = values.controls ? 'dist-controls' : 'dist'
+    packagedLimit = Number(values['packaged-limit'] ?? defaultPackagedLimit)
+    validateLimit(packagedLimit)
+  } catch {
+    console.error('Expected [--controls] [--packaged-limit=BYTES] with a positive integer limit')
+    return 1
+  }
   const { source, bundle, error } = checkLeakage(process.cwd(), output)
   if (error) {
     console.error(`Leakage check — ${error}`)
@@ -224,11 +332,14 @@ async function main() {
   }
 
   try {
-    const { js, css, total, onDemand } = checkBundle(output)
-    console.log(`Bundle gzip bytes — initial JS ${js}, initial CSS ${css}, build total ${total}`)
+    const proof = measureBundle(output)
+    const { initial, packaged, onDemand } = proof
+    console.log(`Home gzip bytes — JS ${initial.js}, CSS ${initial.css}, total ${initial.total}`)
     for (const [target, sizes] of onDemand) {
       console.log(`On-demand gzip bytes — ${target}, JS ${sizes.js}, CSS ${sizes.css}, total ${sizes.total}`)
     }
+    console.log(`Packaged gzip bytes — JS ${packaged.js}, CSS ${packaged.css}, total ${packaged.total} (limit ${packagedLimit})`)
+    enforce(proof, packagedLimit)
     return 0
   } catch (error) {
     console.error(error instanceof BundleBudgetError ? error.message : 'Bundle size check failed')
