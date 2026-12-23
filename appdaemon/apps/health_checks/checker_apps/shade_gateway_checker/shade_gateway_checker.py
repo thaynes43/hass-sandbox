@@ -435,6 +435,7 @@ class ShadeGatewayChecker(AutoRepairConfigMixin, hass.Hass):
         if is_implausible_battery_drop(
             prev_good, value, self._healthy_floor, self._disconnect_low_threshold
         ):
+            before = len(self._episode_affected)
             self._last_zero_time = now
             self._episode_affected[entity_id] = now
             display_name = self._entities.get(entity_id, entity_id)
@@ -444,6 +445,18 @@ class ShadeGatewayChecker(AutoRepairConfigMixin, hass.Hass):
                 self.log(
                     f"Shade gateway disconnect episode started — {display_name} "
                     f"dropped {prev_good:.0f}%→{value:.0f}%",
+                    level="WARNING",
+                )
+            elif before < self._min_shades_for_gateway <= len(self._episode_affected):
+                # Until now the episode was a shade's own fault, and one dead
+                # shade can keep it open for days. The gateway's outage starts
+                # here. Counted from that first shade, the grace period would
+                # be over already: a page and a PoE cycle with no countdown.
+                self._disconnect_since = now
+                self.log(
+                    f"Shade gateway outage started — {display_name} dropped "
+                    f"{prev_good:.0f}%→{value:.0f}%, now "
+                    f"{len(self._episode_affected)} shades are affected",
                     level="WARNING",
                 )
             else:
