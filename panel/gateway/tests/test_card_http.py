@@ -35,8 +35,15 @@ async def handle(ctx: CardContext, body: Payload) -> Payload:
     raise ValueError("rejected")
 
 
-def module(handler: Handler = handle) -> ModuleType:
-    mod = ModuleType("fixture_actions")
+class FixtureModule(ModuleType):
+    handle: Handler
+    SERVICES: frozenset[tuple[str, str]]
+    TARGETS: frozenset[str]
+    FIELDS: dict[str, frozenset[str]]
+
+
+def module(handler: Handler = handle) -> FixtureModule:
+    mod = FixtureModule("fixture_actions")
     mod.handle = handler
     mod.SERVICES = frozenset({("script", "fixture_relay"), ("light", "turn_on")})
     mod.TARGETS = frozenset({LAMP})
@@ -120,11 +127,11 @@ async def test_framing_and_size_checked_before_dispatch() -> None:
     async with Cards() as r:
         _, epoch = await r.display_epoch()
         assert (await r.request(epoch, raw=b"x" * 1_000_000)).status_code == 413
-        for overrides in (
-            {"content_type": "text/plain"}, {"content_encoding": "gzip"}, {"content_length": "1"},
-            {"content_length": "4096"}, {"transfer_encoding": "chunked"},
-        ):
-            assert (await r.request(epoch, **overrides)).status_code == 400
+        assert (await r.request(epoch, content_type="text/plain")).status_code == 400
+        assert (await r.request(epoch, content_encoding="gzip")).status_code == 400
+        assert (await r.request(epoch, content_length="1")).status_code == 400
+        assert (await r.request(epoch, content_length="4096")).status_code == 400
+        assert (await r.request(epoch, transfer_encoding="chunked")).status_code == 400
         assert not r.ha.service_calls
 
 
@@ -303,3 +310,57 @@ async def test_outage_denies_even_reads_without_using_retained_cache() -> None:
         assert (await r.request(epoch, "read")).status_code == 403
         assert (await r.request(epoch)).status_code == 403
         assert not r.ha.service_calls
+
+
+@async_test
+async def test_target_must_be_in_scope_and_available_even_if_declared() -> None:
+    async def controls(ctx: CardContext, body: Payload) -> Payload:
+        await ctx.call("fan", "turn_on", FAN, {})
+        return {}
+
+    climate = module(controls)
+    climate.SERVICES = frozenset({("fan", "turn_on")})
+    climate.TARGETS = frozenset({FAN})
+    async with Cards(climate=climate) as r:
+        _, epoch = await r.display_epoch()
+        assert FAN in r.gateway.upstream.entity_ids and FAN not in r.gateway.upstream.subscribed
+        assert (await r.request(epoch, raw=b'{"name":"climate","body":{"op":"start"}}')).status_code == 503
+        r.ha.set_state(LAMP, "unavailable")
+        await settle()
+        assert (await r.request(epoch, "dim")).status_code == 503
+        assert not r.ha.service_calls
+
+
+@async_test
+async def test_requested_response_is_checked_and_returned_only_to_handler() -> None:
+    async def fetch(ctx: CardContext, body: Payload) -> Payload:
+        ack = await ctx.call("script", "fixture_relay", None, {}, response=True)
+        return {"count": len(ack["response"]["rows"])}
+
+    async with Cards(fetch) as r:
+        _, epoch = await r.display_epoch()
+        assert (await r.request(epoch, "read")).status_code == 504  # ACK lacking the requested response
+        r.ha.hold_acks = True
+        pending = asyncio.create_task(r.request(epoch, "read"))
+        await settle()
+        call = r.ha.service_calls[-1]
+        assert call["return_response"] is True
+        r.ha.connections[0].push({
+            "id": call["id"], "type": "result", "success": True,
+            "result": {"response": {"rows": ["private"]}, "context": {"id": "fixture"}},
+        })
+        assert (await pending).json() == {"count": 1}
+
+
+def test_registration_rejects_unknown_cards_and_wildcard_grants() -> None:
+    r = LanHarness()
+    with pytest.raises(ValueError):
+        mount_card_actions(r.app, r.gateway, {"other": module()})
+    bad = module()
+    bad.TARGETS = frozenset({"light.*"})
+    with pytest.raises(ValueError):
+        mount_card_actions(r.app, r.gateway, {"board": bad})
+    bad = module()
+    bad.SERVICES = frozenset({("script", "*")})
+    with pytest.raises(ValueError):
+        mount_card_actions(r.app, r.gateway, {"board": bad})
