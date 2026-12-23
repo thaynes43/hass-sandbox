@@ -96,10 +96,9 @@ class _Report:
             "revision": self.revision,
             "months": [
                 {"title": s.title, "month": s.month, "previous": bool(s.previous), "next": bool(s.next)}
-                for s in self.schools if s.selected and s.month
+                for s in self.schools if s.month
             ],
         }
-        # Only the explicitly opened, granted editor needs unselected labels.
         if settings:
             result["choices"] = [{"title": s.title, "selected": s.selected} for s in self.schools]
         return result
@@ -116,7 +115,7 @@ class _Fetch:
     sent: float
 
     def over(self, report: _Report) -> bool:
-        school = next((s for s in report.schools if s.selected and s.title == self.school), None)
+        school = next((s for s in report.schools if s.title == self.school), None)
         if school is None:
             return True
         # A refresh can publish its own month first. That one still links to
@@ -254,7 +253,7 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
             pass
         raise ValueError("unconfirmed")
 
-    source = next((s for s in before.schools if s.selected and s.title == body["school"]), None)
+    source = next((s for s in before.schools if s.title == body["school"]), None)
     if not source or not source.month or body["direction"] not in ("previous", "next"):
         raise ValueError("rejected")
     pointer = source.previous if body["direction"] == "previous" else source.next

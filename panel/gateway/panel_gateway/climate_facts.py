@@ -48,7 +48,8 @@ _LABELS = {
     "auxHeat1": "Heat", "auxHeat2": "Heat, stage 2", "auxHeat3": "Heat, stage 3", "heatPump": "Heat pump",
     "heatPump2": "Heat pump, stage 2", "compCool1": "Cooling", "compCool2": "Cooling, stage 2",
 }
-_TEXT = re.compile(r"[^\x00-\x1f\x7f]{1,80}")
+# A name to read: not blank, and without control, line or direction characters.
+_TEXT = re.compile(r"(?=.*\S)[^\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]{1,80}")
 
 
 def words(raw: object) -> tuple[str, ...] | None:

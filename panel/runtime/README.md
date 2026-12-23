@@ -70,7 +70,8 @@ Supply `power_grants` and `level_grants` arrays for lights and fans, which
 can be empty. Optional `device_grants` rows add an explicit `actions` array
 for switches, listed shades and scenes, media playback and volume, or a
 single Fahrenheit setpoint between 60 and 80 in heat or cool mode. Optional
-`entry_grants` rows allow both directions for a named lock or garage door.
+`entry_grants` rows allow both directions for a named lock or garage door. A lock
+that is jammed or unknown, or whose last request failed, takes either one.
 The browser requires a second tap within ten seconds for each entry action.
 The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is

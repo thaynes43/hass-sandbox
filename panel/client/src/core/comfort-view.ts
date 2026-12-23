@@ -1,4 +1,4 @@
-import { attributeRows } from './attribute-rows.ts'
+import { attributeNames, attributeRows } from './attribute-rows.ts'
 import { describe, type Entry, type Reading, type Tone } from './view-model.ts'
 
 /**
@@ -63,9 +63,9 @@ function zone(entry: Entry, now: number): Zone {
   const mode = value || NOT_REPORTED
   const status: Row[] = [['Mode', mode], ['Activity', NOT_REPORTED]]
   const rows: Row[] = []
-  // One formatted row per attribute, in the attributes' own order.
+  // One formatted row per attribute, in the same order as their names.
   const named = attributeRows(entry, now)
-  const names = Object.keys(entry.attributes)
+  const names = attributeNames(entry)
   // Only a number is set large. Any other text stays a row, in its own words.
   const large = new Set<string>()
   const number = (name: string): string | null => {

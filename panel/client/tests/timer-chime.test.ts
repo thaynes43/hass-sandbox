@@ -152,10 +152,11 @@ test('only a current room alarm projection rings, without exposing extra room en
   const view = readView(room.viewId, { ringingSlots: [1, 3] })
   assert.deepEqual([view.entries, view.skipped, ringing(view, room)], [[], 0, ['1', '3']])
   assert.deepEqual(ringing(readView(room.viewId, {}), room), [])
-  assert.equal(readView('home', { ringingSlots: [1] }).ringingSlots, undefined)
   for (const change of [home, { denied: true }, { stale: true }, { available: false }, { phase: 'syncing' as const },
     { requestedViewId: 'home' }, { epoch: null }]) assert.equal(ringing(view, { ...room, ...change }), null)
-  for (const invalid of [[1, 1], [1, 0], [4], ['3'], [1, 2, 3, 4], null, true, 1]) {
+  // The gateway sends each of its three slots once at most, to rooms alone: its test_home_wire.py holds that contract.
+  assert.equal(ringing(readView('home', { ringingSlots: [1] }), { ...room, viewId: 'home', requestedViewId: 'home', grants: [] }), null)
+  for (const invalid of [null, true, 1, 'x', {}]) {
     assert.deepEqual(ringing(readView(room.viewId, { ringingSlots: invalid }), room), [])
   }
 })

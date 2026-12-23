@@ -15,29 +15,17 @@ function read(schoolCard: unknown, changes: Record<string, unknown> = {}) {
   return readView('home', { menu: { label: 'Lunch', group: 'lunch', kind: 'sensor', state: SUMMARY, attributes: {}, schoolCard, ...changes } }).entries[0]
 }
 
-test('a card reaches Home whole, on a Lunch or Schedule sensor only', () => {
+// The gateway sends a card on a Lunch or Schedule sensor only, with every part of it: its test_home_wire.py holds
+// that contract. A part of the wrong kind would cost the card alone, which has a boundary of its own.
+test('a card reaches Home whole, and without one the summary shows', () => {
   assert.deepEqual(read(CARD).schoolCard, CARD)
   assert.deepEqual(read(CARD, { state: null }).schoolCard, CARD, 'a day off has no reading of its own')
   assert.deepEqual(read(CARD, { group: 'schedule' }).schoolCard, CARD)
   // A long menu is never cut on the way.
   const long = 'Made-up dish with a made-up side, '.repeat(200)
   assert.equal(read({ ...CARD, rows: [{ ...ROW, text: long }] }).schoolCard?.rows[0].text, long)
-  for (const changes of [{ group: 'weather' }, { kind: 'input_text' }]) assert.equal(read(CARD, changes).schoolCard, undefined)
-})
-
-test('a malformed card is dropped whole and the summary shows', () => {
-  for (const [name, card] of Object.entries({
-    missing: undefined, null: null, text: 'Soup', list: [CARD], 'no rows': { ...CARD, rows: undefined }, 'rows as an object': { ...CARD, rows: { 0: ROW } },
-    'a number for the day word': { ...CARD, when: 3 }, 'no title': { ...CARD, title: undefined }, 'no flag': { ...CARD, flag: null }, 'no note': { ...CARD, note: undefined },
-    'no date': { ...CARD, today: undefined }, 'row null': { ...CARD, rows: [null] }, 'row without text': { ...CARD, rows: [{ ...ROW, text: undefined }] },
-    'second row bad': { ...CARD, rows: [ROW, { ...ROW, title: 7 }] }, 'day zero': { ...CARD, rows: [{ ...ROW, day: 0 }] }, 'day seven': { ...CARD, rows: [{ ...ROW, day: 7 }] },
-    'day as text': { ...CARD, rows: [{ ...ROW, day: '3' }] }, 'icons as text': { ...CARD, rows: [{ ...ROW, icons: 'flask' }] }, 'icon not text': { ...CARD, rows: [{ ...ROW, icons: ['flask', 7] }] },
-    'icon too long': { ...CARD, rows: [{ ...ROW, icons: ['a'.repeat(25)] }] },
-  })) {
-    const entry = read(card)
-    assert.equal(entry.schoolCard, undefined, name)
-    assert.deepEqual([describe(entry, 0).value, describe(entry, 0).note], [SUMMARY, true], name)
-  }
+  const plain = read(undefined)
+  assert.deepEqual([describe(plain, 0).value, describe(plain, 0).note], [SUMMARY, true])
 })
 
 const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')

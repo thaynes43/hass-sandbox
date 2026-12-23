@@ -77,15 +77,6 @@ export function lunchHeading({ schoolCard: card }: Entry, now: number): string {
   return card ? (card.today === civilToday(now) ? card.when : '') + card.title : ''
 }
 
-/** "No school" and its reason for a day off, in Home's words. Empty for a school day and where nobody knows. */
-export function dayOff({ schoolCard: card, scheduleGlance: glance }: Entry, date: string): string {
-  if (!card || !glance) return ''
-  const next = glance.find((day) => day.date > card.today)
-  if (date > card.today && next && date < next.date) return 'No school'
-  const row = date === card.today && glance[0].date === date ? card.rows[0] : undefined
-  return row && row.day === null && !row.icons.length && row.text.includes('No school') ? row.text : ''
-}
-
 export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number, includeEmptyDays = true): Board | null {
   if (!rows || rows.length === 0) return null
   const today = civilToday(now)
@@ -219,18 +210,22 @@ function monday(date: string): number {
 /**
  * Monday to Friday for every selected school, with blanks kept: the week of the date
  * Home shows, which is the next one with a menu, or the target while none is listed.
+ * `page` counts weeks from there. `previous` and `next` say whether menus are listed that way.
  */
-export function lunchWeek(menus: LunchMenus, now: number) {
+export function lunchWeek(menus: LunchMenus, now: number, page: number) {
   const today = civilToday(now)
-  const listed = menus.schools.flatMap((school) => school.days.map((day) => day.date)).filter((date) => date >= menus.target).sort()
-  const target = listed[0] ?? menus.target
-  const first = monday(target)
+  const selected = menus.schools.filter((school) => !school.other)
+  const listed = selected.flatMap((school) => school.days.map((day) => day.date)).sort()
+  const target = listed.find((date) => date >= menus.target) ?? menus.target
+  const first = monday(target) + page * 7 * DAY_MS
   const dates = [0, 1, 2, 3, 4].map((offset) => isoDate(first + offset * DAY_MS))
   return {
     target,
+    previous: listed[0] < dates[0],
+    next: Date.parse(listed[listed.length - 1]) >= first + 7 * DAY_MS,
     label: today && monday(today) !== first ? `Week of ${monthDay.format(first)}` : 'This Week',
     days: dates.map((date) => lunchCell(date, undefined, target, today)),
-    schools: menus.schools.map((school) => ({
+    schools: selected.map((school) => ({
       title: school.title,
       status: school.status,
       cells: dates.map((date) => lunchCell(date, school, target, today)),

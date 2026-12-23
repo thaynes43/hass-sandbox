@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
+import re
 from copy import deepcopy
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -251,6 +254,71 @@ def test_incomplete_ambiguous_or_unsafe_cache_cannot_authorize_edits() -> None:
         with pytest.raises(ValueError, match="^unavailable$"):
             ctx.request(**body)
     assert not ctx.calls
+
+
+_ODD: tuple[Any, ...] = (
+    None, "", " ", "unknown", "unavailable", 0, -1, 7, 41, 101, 1e400, float("nan"), True, "true", "false", "12", [], {},
+    "x" * 81, "x" * 5000, "🎨" * 60, "Picnic\n", "Half\ud800", "<b>x</b>", "sensor.sample", "https://example.invalid", "2028-02-30T12:00", "2028-02-29",
+    "2028-02-29T12:00:00", "NOW", "3D 2H 1M", "3D 2H", "#FFCC00", "red", "../other",
+)
+_OPAQUE = re.compile("[a-f0-9]{24}", re.ASCII)
+
+
+def _check_editor(model: dict[str, Any]) -> None:
+    """What the editor takes as it comes."""
+    assert set(model) == {"revision", "seconds", "rows", "canAdd"} and type(model["canAdd"]) is bool
+    assert _OPAQUE.fullmatch(model["revision"]) and type(model["seconds"]) is int and 1 <= model["seconds"] <= 120
+    assert len(model["rows"]) <= 100 and len({row["key"] for row in model["rows"]}) == len(model["rows"])
+    for row in model["rows"]:
+        assert set(row) - {"locked"} == {"key", "draft", "generating", "art", "expired", "remaining"}
+        assert row.get("locked", "Too long to edit here") in ("Too long to edit here", "Cannot be shown here")
+        assert _OPAQUE.fullmatch(row["key"]) and (row["art"] is None or _OPAQUE.fullmatch(row["art"]))
+        assert type(row["generating"]) is bool and row["expired"] is (row["remaining"] == "")
+        assert re.fullmatch(r"(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?", row["remaining"], re.ASCII)
+        draft = row["draft"]
+        assert set(draft) == {"title", "subtitle", "target", "prompt", "style"}
+        for name, limit in (("title", 255), ("subtitle", 255), ("prompt", 16_384)):
+            assert type(draft[name]) is str and len(draft[name].encode("utf-16-le")) <= 2 * limit
+            assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]", draft[name])
+            assert name == "prompt" or not re.search("[\n\t]", draft[name])
+        # A row that names nothing at all can still be deleted, and one without a date can be given one.
+        assert draft["title"] == draft["title"].strip() and draft["subtitle"] == draft["subtitle"].strip()
+        assert draft["target"] == "" or (
+            re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d", draft["target"], re.ASCII) and datetime.fromisoformat(draft["target"])
+        )
+        assert "locked" not in row or "" in (draft["title"], draft["subtitle"], draft["prompt"])
+        style = draft["style"]
+        assert set(style) == {"size", "titleSize", "position", "titlePosition", "color", "shadow"}
+        assert re.fullmatch("#[0-9a-f]{6}", style["color"], re.ASCII) and type(style["shadow"]) is bool
+        for name, low, high in (("size", 20, 80), ("titleSize", 10, 40), ("position", 0, 100), ("titlePosition", 0, 100)):
+            assert type(style[name]) is int and low <= style[name] <= high
+
+
+def test_an_editor_leaves_whole_and_checked_or_not_at_all() -> None:
+    """The display draws the editor as it comes. It no longer reads the fields a second time."""
+    rng, sent, refused = random.Random(7), 0, 0
+    fields = [*entry(), "generating", "private"]
+    styles = ["color", "text_shadow", "font_size", "title_size", "position_y", "title_position_y"]
+    for _ in range(3000):
+        ctx = Context()
+        ctx.items.append(entry(OTHER))
+        for _ in range(rng.choice((0, 1, 1, 2))):
+            item, kind = rng.choice(ctx.items), rng.random()
+            if kind < 0.6:
+                item[rng.choice(fields)] = rng.choice(_ODD)
+            elif kind < 0.9:
+                item["text_style"] = {**entry()["text_style"], rng.choice(styles): rng.choice(_ODD)}
+            else:
+                ctx.attrs["rotation_interval_s"] = rng.choice(_ODD)
+        try:
+            model = ctx.read()
+        except ValueError as error:
+            assert str(error) == "unavailable"
+            refused += 1
+        else:
+            _check_editor(model)
+            sent += 1
+    assert sent > 500 and refused > 500
 
 
 def test_epoch_mapping_and_availability_checked_at_dispatch() -> None:

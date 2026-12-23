@@ -45,10 +45,6 @@ function only(raw: Raw, viewId = 'home'): Entry {
   return view.entries[0]
 }
 
-function rowNames(entry: Entry, now = NOW): string[] {
-  return attributeRows(entry, now).map(([name]) => name)
-}
-
 test('a garage cover in a state of its own shows when it last changed as a local time', () => {
   for (const state of ['open', 'closed', 'opening', 'closing']) {
     const entry = only(cover(state))
@@ -132,131 +128,24 @@ test('the weekday is added when the change was on another local day, across midn
   for (const now of [lateAt + 500, lateAt + 1000]) assert.doesNotMatch(shown(late, now), /\d{4}-\d\d|T\d\d:|Z$/)
 })
 
-test('a time that is not exactly one real UTC second is dropped, and the door reads as before', () => {
-  const malformed: unknown[] = [
-    '1999-12-31T23:59:59Z',
-    '2100-01-01T00:00:00Z',
-    '',
-    ' ',
-    'garbage',
-    'unavailable',
-    'unknown',
-    'None',
-    'null',
-    '0',
-    '1935835509',
-    '2031-05-06',
-    '2031-05-06T12:05Z',
-    '2031-05-06T12:05:09',
-    '2031-05-06 12:05:09Z',
-    '2031-05-06 12:05:09',
-    '2031-05-06t12:05:09Z',
-    '2031-05-06T12:05:09z',
-    '2031-05-06T12:05:09.000Z',
-    '2031-05-06T12:05:09.5Z',
-    '2031-05-06T12:05:09+00:00',
-    '2031-05-06T08:05:09-04:00',
-    '2031-05-06T12:05:09ZZ',
-    'Z2031-05-06T12:05:09',
-    ' 2031-05-06T12:05:09Z',
-    '2031-05-06T12:05:09Z ',
-    '2031-05-06T12:05:09Z\n',
-    '2031-5-6T12:05:09Z',
-    '31-05-06T12:05:09Z',
-    '+002031-05-06T12:05:09Z',
-    '-000001-05-06T12:05:09Z',
-    '+012000-01-01T00:00:00Z',
-    '+275760-09-13T00:00:00Z',
-    '2031-00-06T12:05:09Z',
-    '2031-13-06T12:05:09Z',
-    '2031-05-00T12:05:09Z',
-    '2031-05-32T12:05:09Z',
-    '2031-02-29T12:05:09Z',
-    '2031-02-30T12:05:09Z',
-    '2031-04-31T12:05:09Z',
-    '2031-05-06T24:00:00Z',
-    '2031-05-06T12:60:09Z',
-    '2031-05-06T12:05:60Z',
-    'Tue May 06 2031 12:05:09 GMT+0000',
-    'Tue, 06 May 2031 12:05:09 GMT',
-    `${CHANGED}${'0'.repeat(600)}`,
-    1935835509,
-    1935835509.75,
-    0,
-    -1,
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-    true,
-    false,
-    null,
-    [CHANGED],
-    { value: CHANGED },
-    { last_changed: CHANGED },
-  ]
-  for (const value of malformed) {
-    const entry = only(cover('open', value))
-    const name = JSON.stringify(value) ?? String(value)
-    assert.equal('last_changed' in entry.attributes, false, name)
-    assert.deepEqual(attributeRows(entry, NOW), [['Type', 'Garage']], name)
-    assert.equal(entry.state, 'open', name)
-  }
-  // An absent time is the ordinary case.
+// The gateway sends the time as one exact UTC second, only beside a Home garage door in one of these four
+// states, and no other field like it: its test_garage_last_changed.py and test_home_wire.py hold that contract.
+test('a door without a time reads as before', () => {
   const absent = only({ label: 'Sample door', group: 'garage', kind: 'cover', state: 'open', attributes: { device_class: 'garage' } })
   assert.deepEqual(attributeRows(absent, NOW), [['Type', 'Garage']])
+  assert.equal(describe(absent, NOW).value, 'Open')
 })
 
-test('a cover that is unavailable, unknown or in no state of its own shows no time', () => {
-  for (const state of [null, 'unavailable', 'unknown', '', ' ', 'garbage', 'Open', 'OPEN', 'open ', ' closed', 'opened', 'close', 'stopped', 'on', 'off', CHANGED]) {
-    const entry = only(cover(state))
-    assert.equal('last_changed' in entry.attributes, false, String(state))
-    assert.deepEqual(rowNames(entry), ['Type'], String(state))
-  }
-  // An entity the gateway could not read carries no attributes at all.
-  const unread = only(cover(null, CHANGED, { unknown: true }))
-  assert.equal(unread.state, 'unknown')
-  assert.deepEqual(attributeRows(unread, NOW), [])
-
-  // The same door loses its time when it stops answering, and gets it back with its state.
+test('a door that stops answering loses its time, and gets it back with its state', () => {
+  const without = (state: string | null, more: Raw = {}) => only({ ...cover(state, CHANGED, more), attributes: { device_class: 'garage' } })
   const [open] = accessView([only(cover('open'))], NOW).tiles
   assert.deepEqual([open.status, open.rows.map(([name]) => name)], ['open', [ROW, 'Type']])
-  const [gone] = accessView([only(cover('unavailable'))], NOW).tiles
+  const [gone] = accessView([without(null)], NOW).tiles
   assert.deepEqual([gone.status, gone.value, gone.rows.map(([name]) => name)], ['unavailable', 'Unavailable', ['Type']])
-  const [odd] = accessView([only(cover('garbage'))], NOW).tiles
+  const [unread] = accessView([only({ ...cover(null, CHANGED, { unknown: true }), attributes: {} })], NOW).tiles
+  assert.deepEqual([unread.entry.state, unread.status, unread.value, unread.rows], ['unknown', 'unknown', 'Unknown', []])
+  const [odd] = accessView([without('garbage')], NOW).tiles
   assert.deepEqual([odd.status, odd.value, odd.rows.map(([name]) => name)], ['unknown', 'Unknown', ['Type']])
-})
-
-test('only a cover in the Home garage group shows the time', () => {
-  const others: [kind: string, group: string, state: string, attributes: Raw][] = [
-    ['lock', 'garage', 'locked', {}],
-    ['binary_sensor', 'garage', 'off', { device_class: 'garage_door' }],
-    ['sensor', 'garage', 'closed', {}],
-    ['switch', 'garage', 'open', {}],
-    ['input_text', 'garage', 'closed', {}],
-    ['covers', 'garage', 'closed', {}],
-    ['Cover', 'garage', 'closed', {}],
-    ['cover', 'locks', 'closed', { device_class: 'garage' }],
-    ['cover', 'climate', 'closed', { device_class: 'garage' }],
-    ['cover', 'cameras', 'closed', { device_class: 'garage' }],
-    ['cover', 'health', 'closed', { device_class: 'garage' }],
-    ['lock', 'locks', 'locked', {}],
-    ['timer', 'timers', 'idle', {}],
-    ['calendar', 'calendar', 'off', {}],
-  ]
-  for (const [kind, group, state, attributes] of others) {
-    const entry = only({ label: 'Sample', group, kind, state, attributes: { ...attributes, last_changed: CHANGED } })
-    const name = `${kind} in ${group}`
-    assert.equal('last_changed' in entry.attributes, false, name)
-    assert.equal(rowNames(entry).includes(ROW), false, name)
-    assert.equal(JSON.stringify([attributeRows(entry, NOW), describe(entry, NOW)]).includes('2031'), false, name)
-  }
-
-  // A room has no garage group, and a cover in its own covers group shows no time.
-  const room = read({ a01: cover('open'), a02: { ...cover('open'), group: 'covers' } }, 'sample-room')
-  assert.equal(room.skipped, 1)
-  assert.deepEqual(
-    room.entries.map((entry) => [entry.key, entry.group, rowNames(entry)]),
-    [['a02', 'covers', ['Type']]],
-  )
 })
 
 test('no other field stands in for the time, and one door never borrows another entry’s', () => {
@@ -273,7 +162,6 @@ test('no other field stands in for the time, and one door never borrows another 
     attributes: { last_changed: CHANGED },
   }
   const entry = only({ label: 'Sample door', group: 'garage', kind: 'cover', state: 'open', ...stamps, attributes })
-  assert.deepEqual(entry.attributes, { device_class: 'garage' })
   assert.deepEqual(attributeRows(entry, NOW), [['Type', 'Garage']])
 
   // Each door keeps its own time or none, whatever its neighbors carry.
@@ -281,10 +169,9 @@ test('no other field stands in for the time, and one door never borrows another 
   const view = read({
     a01: cover('closed'),
     a02: { label: 'Sample door', group: 'garage', kind: 'cover', state: 'open', attributes: { device_class: 'garage' } },
-    a03: cover('open', 'garbage'),
-    a04: cover('unavailable'),
+    a04: { ...cover(null), attributes: { device_class: 'garage' } },
     a05: cover('closing', other),
-    a06: { label: 'Sample sensor', group: 'garage', kind: 'binary_sensor', state: 'on', attributes: { device_class: 'garage_door', last_changed: CHANGED } },
+    a06: { label: 'Sample sensor', group: 'garage', kind: 'binary_sensor', state: 'on', attributes: { device_class: 'garage_door' } },
   })
   assert.equal(view.skipped, 0)
   assert.deepEqual(
@@ -292,7 +179,6 @@ test('no other field stands in for the time, and one door never borrows another 
     [
       ['a01', timeText(CHANGED_AT)],
       ['a02', null],
-      ['a03', null],
       ['a04', null],
       ['a05', dayText(Date.UTC(2031, 4, 5, 22, 15))],
       ['a06', null],

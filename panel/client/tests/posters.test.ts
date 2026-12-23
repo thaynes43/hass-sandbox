@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { artOf, posterStore, type Print } from '../src/core/posters.ts'
+import { artOf, pictures, posterStore, type Print } from '../src/core/posters.ts'
 
 beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
 afterEach(() => mock.timers.reset())
@@ -163,8 +163,31 @@ test('the carousels take a store whose pictures wait alone, and the posters do n
 test('a store takes the route and the size of its kind, and posters take what the art route sends', () => {
   const source = readFileSync(new URL('../src/core/posters.ts', import.meta.url), 'utf8')
   assert.match(source, /pictures = \(bytes: number, base = '\.\/assets\/art\/', keep\?: number, alone\?: boolean\) => posterStore\(/)
-  assert.match(source, /fetchPicture\(base \+ revision, bytes, signal\)/)
+  assert.match(source, /const path = base \+ revision\n/)
   assert.match(source, /export const posters = pictures\(64_000\)/)
+})
+
+test('a name from the house becomes an address only as one plain name below its route', async (t) => {
+  const asked: string[] = []
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    asked.push(path)
+    return new Response(null, { status: 404 })
+  })
+  const ask = async (store: ReturnType<typeof pictures>, name: string) => {
+    asked.length = 0
+    store.want({}, [name])
+    await settle()
+    store.clear()
+    return [...asked]
+  }
+  const revision = '0123456789abcdef01234567'
+  assert.deepEqual(await ask(pictures(1), revision), ['./assets/art/' + revision])
+  assert.deepEqual(await ask(pictures(1, ''), `./assets/frame/${revision}-432x554`), [`./assets/frame/${revision}-432x554`])
+  assert.deepEqual(await ask(pictures(1, './assets/yard/'), 'dusk'), ['./assets/yard/dusk'])
+  for (const name of ['../version.json', '../../ws', 'a/b', 'a?b=1', 'a#b', '', ' ', 'https://example.invalid/a', '//example.invalid/a', '%2e%2e%2fa', 'a\\b', 'a.jpg', 'a\n']) {
+    assert.deepEqual(await ask(pictures(1), name), [], name)
+    assert.deepEqual(await ask(pictures(1, ''), name), [], name)
+  }
 })
 
 test('the store stays small, and never drops a picture that is wanted', async () => {

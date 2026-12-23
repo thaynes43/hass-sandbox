@@ -10,6 +10,9 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
+/** Cards have changed places in this Arrange. What moves them loads with its first tap, and Done does not wait for it. */
+const arrangeMoved = (page) => page.locator('[data-testid="arrange-undo"]:enabled').waitFor()
+
 async function withDisplay(browser, admission, check, week = false, cameras = null, hasTouch = true) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
@@ -159,27 +162,30 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   await id('stale-banner').waitFor({ state: 'hidden' })
   await updated()
   assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
-  const first = () => page.locator('[data-place="0"] [data-testid^="group-"]').getAttribute('data-testid')
+  // How cards change places loads with the first tap on Arrange, so an order is awaited and never read at once.
+  const leads = (group) => page.locator(`[data-place="0"] [data-testid="${group}"]`).waitFor()
   const swap = async () => {
     await id('group-notifications').tap()
     await id('group-weather').tap()
   }
-  assert.equal(await first(), 'group-weather')
+  await leads('group-weather')
   await swap()
-  assert.equal(await first(), 'group-notifications')
+  await leads('group-notifications')
   await id('arrange-undo').tap()
-  assert.equal(await first(), 'group-weather')
+  await leads('group-weather')
   await swap()
+  await leads('group-notifications')
   await id('arrange').tap()
+  await id('arrange-bar').waitFor({ state: 'hidden' })
   assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.reload()
   await home()
   await updated()
-  assert.equal(await first(), 'group-notifications')
+  await leads('group-notifications')
   await id('arrange').tap()
   await id('arrange-reset').tap()
-  assert.equal(await first(), 'group-weather')
+  await leads('group-weather')
   await id('arrange').tap()
   await audit()
   assert.equal(sockets.length, 2)
@@ -316,6 +322,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('arrange').tap()
   await id('group-weather').tap()
   await id('group-music').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   await page.reload()
   await home()
@@ -323,6 +330,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await page.locator('[data-place="0"] [data-testid="group-music"]').waitFor()
   await id('arrange').tap()
   await id('arrange-reset').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await canvas(), graphite)
   await id('group-weather').tap()
@@ -2254,6 +2262,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await id('group-notifications').tap()
   await weather.tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   await id('forecast-days').waitFor()
   await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
@@ -2567,6 +2576,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await id('group-movies').tap()
   await id('group-cameras').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   await page.locator('[data-fit="half"] [data-testid="movie-glance"] .reading:not(.muted)').first().waitFor()
   await id('arrange').tap()
@@ -2826,6 +2836,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await climate.tap()
   await id('group-garage').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
@@ -3109,6 +3120,11 @@ async function checkWeek(display) {
   assert.ok(later, 'the later menu remains available in detail')
   // The week opens first. The later date is in that school's month view, which may be the next month.
   await id('lunch-week-menu').waitFor()
+  // A school nobody selected has its own tab. The week, Home and a hidden one say nothing of it.
+  assert.doesNotMatch(await id('lunch-week-menu').innerText() + JSON.stringify(lunchReport.schoolCard), /Dumplings|Unselected/)
+  assert.doesNotMatch(JSON.stringify(lunchReport), /NeverShow/)
+  await id('lunch-tabs-menu').getByRole('button', { name: 'Unselected', exact: true }).tap()
+  await id('school-rows-menu').getByText(/\bDumplings \d\b/).waitFor()
   await id('lunch-tabs-menu').getByRole('button', { name: later.title, exact: true }).tap()
   const shownMonth = await id('lunch-month-menu').getAttribute('data-month')
   if (shownMonth !== later.date.slice(0, 7)) await id('lunch-next-menu').tap()
@@ -3181,12 +3197,24 @@ async function checkWeek(display) {
   const matrix = id('school-matrix-rotation')
   await matrix.waitFor()
   assert.doesNotMatch(JSON.stringify(rotationReport), /NeverShow/)
-  assert.deepEqual(await matrix.getByRole('rowheader').allTextContents(), ['6B1', '6B2', '6B3'])
+  // Numbers, not the codes of the school's system. A period that Home leaves out has its row.
+  assert.deepEqual(await matrix.getByRole('rowheader').allTextContents(), ['1', '2', '3', '4'])
+  assert.doesNotMatch(JSON.stringify(rotationReport), /6B\d|ADV/)
+  // This display may only look. See `schedule` in home-card-controls.cjs for one that may act.
+  assert.doesNotMatch(JSON.stringify(rotationReport), /Alder|Sample West|"who"/)
+  assert.doesNotMatch(JSON.stringify(rotationReport.schoolCard), /Lunch|Advisory|Alder/)
   assert.equal(await matrix.getByRole('columnheader').count(), 7)
   assert.match(await matrix.getByRole('columnheader').nth(1).innerText(), /Today/)
   assert.match(await matrix.getByRole('columnheader').nth(2).innerText(), /Tomorrow/)
-  assert.deepEqual(await id('school-legend-rotation').locator('.subject').allTextContents(),
-    ['Science', 'History', 'Art', 'Music'])
+  const said = scope => scope.locator('.subject').evaluateAll(items => items.map(el => [el.textContent.trim(), el.dataset.quiet ?? '']))
+  // The teacher and the room in the cell, the full name once in the legend, and what is no lesson muted.
+  assert.deepEqual(await said(matrix), [
+    ['Advisory', 'true'], ['Science', ''], ['Art', ''], ['Science', ''], ['Music', ''], ['History', ''], ['Lunch', 'true'],
+  ])
+  assert.deepEqual(await said(id('school-legend-rotation')), [
+    ['Science Science of made-up things', ''], ['Advisory', 'true'], ['History', ''], ['Art', ''], ['Music', ''], ['Lunch', 'true'],
+  ])
+  assert.match(await id('school-updated-rotation').innerText(), /^6-day rotation · Updated \w{3} \d{1,2}, 5:00 AM · Calendar ✓ · PowerSchool ✗$/)
   for (const [width, height] of [[1280, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await within(matrix), 'rotation fits the sheet at ' + width)
@@ -3194,11 +3222,10 @@ async function checkWeek(display) {
   }
   await id(`school-day-rotation-${today}`).tap()
   await schoolRows.waitFor()
-  const lines = await schoolRows.getByRole('listitem').allTextContents()
+  await schoolRows.getByText('Early release', { exact: true }).waitFor()
+  const lines = (await schoolRows.getByRole('listitem').allInnerTexts()).map(line => line.split(/\s+/).join(' ').trim())
   assert.equal(lines.length, 10)
-  assert.equal(lines[0], 'Early release')
-  assert.equal(lines[1], 'Period 6B1 · 8:15–9:05 AM · Science')
-  assert.equal(lines.at(-1), 'Period 6B9 · Science')
+  assert.deepEqual([lines[0], lines[1], lines.at(-1)], ['2 Science 8:15–9:05 AM', 'Lunch', 'Science'])
   assert.doesNotMatch(await schoolRows.innerText(), /History|NeverShow/)
   await id(`school-day-rotation-${next}`).tap()
   await schoolRows.getByText('Art', { exact: true }).waitFor()
@@ -3254,7 +3281,25 @@ async function checkWeek(display) {
   const resultRows = healthResults.getByRole('row')
   assert.deepEqual(await resultRows.nth(1).getByRole('cell').allTextContents(), ['critical', 'timeout', '—'])
   assert.equal(await resultRows.nth(1).getByRole('rowheader').textContent(), 'Broker Connectivity')
+  // The names and readings of the house, whole, and without the address in one of them.
+  assert.deepEqual(await healthResults.getByRole('rowheader').allTextContents(), ['Broker Connectivity', 'Made-up side door', 'Retained topics'])
+  assert.deepEqual(await resultRows.nth(2).getByRole('cell').allTextContents(), ['warning', 'timeout (partial failure)', '—'])
+  assert.match(await resultRows.nth(3).innerText(), /At … a reading that goes on,/)
+  assert.doesNotMatch(await healthResults.innerText(), /192\.0/)
+  // A long reading makes its row higher. It pushes nothing out of its column.
+  const cells = await resultRows.evaluateAll(rows => rows.map(row => Array.from(row.children, cell => [Math.round(cell.getBoundingClientRect().left), cell.scrollWidth - cell.clientWidth])))
+  assert.ok(cells.every(row => row.every(([left, over], column) => left === cells[0][column][0] && over <= 0)), JSON.stringify(cells))
   await backToChecks.tap()
+  await id('health-detail').getByRole('button', { name: 'Alert history' }).tap()
+  const history = id('health-history')
+  await history.getByText('Latest 20 of 25', { exact: true }).waitFor()
+  const line = history.getByRole('row')
+  assert.deepEqual([await line.nth(1).getByRole('cell').allTextContents(), await line.nth(1).locator('[data-sign]').getAttribute('data-sign')],
+    [['2:31 PM', 'Note', 'Note hidden'], 'note'], 'a viewer learns of a note, but not what it says')
+  assert.deepEqual([await line.nth(2).getByRole('cell').allTextContents(), await line.nth(2).locator('[data-sign]').getAttribute('data-sign')],
+    [['2:30 PM', 'Broker Connectivity', 'OK for 1h → critical'], 'critical'])
+  assert.doesNotMatch(await history.innerText(), /NeverShow/)
+  await id('health-detail').getByRole('button', { name: 'Back to checks' }).tap()
   await openCheck('UPS')
   assert.match(await healthResults.innerText(), /24 of 24 passing/)
   assert.match(await healthResults.innerText(), /No individual results reported/)

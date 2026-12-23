@@ -26,12 +26,13 @@ from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from panel_gateway.summaries import _SCHOOL_ZONE
+from panel_gateway.summaries import _SCHOOL_ZONE, _InvalidField, _plain
 
 # Set by the projection while the season input is off: True while the publisher still reports, False
 # when it is lost as well. It never leaves the gateway.
 OUT = "schoolOut"
 CARD = "schoolCard"
+_ROTATION = "6-day rotation"
 _NO_MENU = "No menu listed"
 _OFF = "No school"
 # The calendar joins an occasion and its label with hyphens: "Winter Break --No School". A word such as
@@ -40,8 +41,58 @@ _JOIN = re.compile(r"\s*-+\s*(?=no school)|\s*--+\s*|\s+-+\s*|\s*-+\s+", re.IGNO
 _OFF_WORDS = re.compile(r"\bno school$", re.IGNORECASE)
 
 
-def _note(text: str) -> str:
+def day_off_words(text: str) -> str:
     return _OFF_WORDS.sub(_OFF, _JOIN.sub(" · ", text.strip()))
+
+
+def updated_line(attrs: Mapping[str, Any]) -> str:
+    """Whose rotation it is, when the publisher last wrote, and whether each of its sources answered.
+
+    A publisher that writes no zone means the household's own time.
+    """
+    raw = attrs.get("last_updated")
+    try:
+        stamp = datetime.fromisoformat(raw) if isinstance(raw, str) else None
+        stamp = stamp and (stamp.astimezone(_SCHOOL_ZONE) if stamp.tzinfo else stamp)
+    except (ValueError, OverflowError):
+        stamp = None
+    parts = []
+    if attrs.get("cycle_length") == 6:
+        try:
+            parts.append(_plain(attrs.get("school"))[:80])
+        except _InvalidField:
+            pass
+        parts.append(_ROTATION)
+    if stamp:
+        parts.append(f"Updated {stamp:%b} {stamp.day}, {stamp.hour % 12 or 12}:{stamp:%M %p}")
+    sources = attrs.get("sources")
+    for key, name in (("day_cycle", "Calendar"), ("powerschool", "PowerSchool")):
+        source = sources.get(key) if isinstance(sources, Mapping) else None
+        if isinstance(source, Mapping) and isinstance(source.get("status"), str):
+            parts.append(f"{name} {'✓' if source['status'] == 'ok' else '✗'}")
+    return " · ".join(part for part in parts if part)
+
+
+def hide_people(model: dict[str, Any]) -> None:
+    """Home for a display that may only look: the classes and days, without the school's name, teachers and rooms.
+
+    Together they say where a child is at which hour, and the original asks for a sign-in before it tells that.
+    """
+    def bare(classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{name: value for name, value in item.items() if name != "who"} for item in classes]
+
+    for key, row in model.items():
+        if not isinstance(row, dict) or not row.keys() & {"schoolDays", "scheduleCycle", "schoolUpdated"}:
+            continue
+        row = dict(row)
+        if updated := row.get("schoolUpdated"):
+            # ``updated_line`` puts the name in front of the rotation, and after it only words of its own.
+            row["schoolUpdated"] = updated[max(updated.rfind(_ROTATION), 0):]
+        if days := row.get("schoolDays"):
+            row["schoolDays"] = [{**day, "classes": bare(day["classes"])} if "classes" in day else day for day in days]
+        if cycle := row.get("scheduleCycle"):
+            row["scheduleCycle"] = {**cycle, "days": [bare(classes) for classes in cycle["days"]]}
+        model[key] = row
 
 
 def _when(day: date, today: date) -> str:
@@ -75,12 +126,12 @@ def _schedule(source: Mapping[str, Any], today: date) -> tuple[dict[str, Any], b
     off = OUT in source or (now is not None and now["day"] is None and not now["icons"])
     rows = []
     if off:
-        reason = _note(now["note"]) if now and now["day"] is None and not now["icons"] else ""
+        reason = day_off_words(now["note"]) if now and now["day"] is None and not now["icons"] else ""
         rows.append(_row(f"{today:%b} {today.day}", reason or _OFF, "Today"))
     for day, row in days:
         if off and day == today:
             continue
-        text = _note(row["note"]) or ("" if row["icons"] else "No classes listed")
+        text = day_off_words(row["note"]) or ("" if row["icons"] else "No classes listed")
         rows.append(_row(f"{day:%b} {day.day}", text, _when(day, today) or f"{day:%A}", row["day"], row["icons"]))
     if off and len(rows) == 1:
         rows.append(_row("", "The next school day is not listed yet" if source.get(OUT, True) else _lost(source)))
@@ -99,10 +150,12 @@ def _lunch(source: Mapping[str, Any], today: date, off: bool) -> dict[str, Any] 
     start = menus["target"]
     if OUT in source:
         start = max(start, (today + timedelta(days=1)).isoformat())
-    listed = [day["date"] for school in menus["schools"] for day in school["days"] if day["date"] >= start]
+    # The sheet can also open the schools nobody selected. Home is about the selected ones.
+    schools = [school for school in menus["schools"] if "other" not in school]
+    listed = [day["date"] for school in schools for day in school["days"] if day["date"] >= start]
     chosen = min(listed, default=start)
     rows = []
-    for school in menus["schools"]:
+    for school in schools:
         menu: Mapping[str, Any] = next((day for day in school["days"] if day["date"] == chosen), {})
         rows.append(_row(school["title"], "Menu unavailable" if school["status"] == "unavailable" else _menu(menu)))
     day = date.fromisoformat(chosen)
@@ -115,7 +168,7 @@ def _lunch(source: Mapping[str, Any], today: date, off: bool) -> dict[str, Any] 
         if empty:  # The rows would only repeat that they are empty.
             title, rows, note = "", [], "No lunch menus are listed yet"
     stale = str(source["state"]).startswith("Stale · ") or source["state"] == "error" or any(
-        school["status"] == "stale" for school in menus["schools"]
+        school["status"] == "stale" for school in schools
     )
     return {
         "when": when + (" · " if when and title else ""), "title": title,

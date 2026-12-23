@@ -70,12 +70,15 @@ class Context:
         return str(self.run("read")["revision"])
 
 
-def test_only_settings_exposes_eligible_unselected_labels() -> None:
+def test_a_reading_names_only_visible_schools_and_only_settings_says_which_are_selected() -> None:
     ctx = Context()
     report = ctx.run("read")
     assert report == {
         "revision": ctx.revision(),
-        "months": [{"title": "North", "month": "2031-12", "previous": True, "next": True}],
+        "months": [
+            {"title": "North", "month": "2031-12", "previous": True, "next": True},
+            {"title": "South", "month": "2031-05", "previous": True, "next": False},
+        ],
     }
     assert ctx.run("settings") == {**report, "choices": [
         {"title": "North", "selected": True}, {"title": "South", "selected": False},
@@ -156,7 +159,7 @@ def test_save_uses_source_titles_and_confirms_against_helper() -> None:
     })]
     assert result == ctx.run("settings")
     assert result["choices"] == [{"title": "North", "selected": False}, {"title": "South", "selected": True}]
-    assert [row["title"] for row in result["months"]] == ["South"]
+    assert [row["title"] for row in result["months"]] == ["North", "South"]
 
 
 def test_changed_selection_roster_or_source_pointer_invalidates_editor() -> None:
@@ -192,12 +195,21 @@ def test_month_follows_only_publisher_links_including_skipped_months(
     assert result["months"][0]["month"] == stamp
 
 
-def test_no_injected_arguments_unselected_schools_or_untrusted_pointers() -> None:
+def test_a_school_nobody_selected_can_be_browsed_too() -> None:
+    ctx = Context()
+    ctx.run("month", revision=ctx.revision(), school="South", direction="previous")
+    ((domain, service, _, data),) = ctx.calls
+    assert (domain, service, json.loads(data["payload"])["school"]) == ("script", "school_lunch_relay", "South")
+    # Browsing changes nobody's selection.
+    assert ctx.states[SELECTION] == '["North"]'
+
+
+def test_no_injected_arguments_unlisted_schools_or_untrusted_pointers() -> None:
     ctx = Context()
     month = {"school": "North", "direction": "previous", "revision": ctx.revision()}
     cases: list[dict[str, Any]] = [
-        {"direction": "somewhere"}, {"direction": 0}, {"school": []}, {"school": "South"},
-        {"school": "Hidden"}, {"menu_id": "b" * 24}, {"service": "other"}, {"revision": None},
+        {"direction": "somewhere"}, {"direction": 0}, {"school": []}, {"school": "Ghost"},
+        {"school": "Hidden"}, {"school": "Private"}, {"menu_id": "b" * 24}, {"service": "other"}, {"revision": None},
     ]
     for params in cases:
         with pytest.raises(ValueError, match="^rejected$"):
@@ -386,9 +398,14 @@ def test_a_lost_source_or_link_ends_the_wait(monkeypatch: pytest.MonkeyPatch) ->
     assert len(wall.ctx.calls) == 1
 
 
-def test_a_school_that_is_no_longer_selected_ends_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_school_that_is_gone_ends_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     wall = Wall(monkeypatch)
-    wall.after(4, lambda: wall.ctx.states.update({SELECTION: '["South"]'}))
+
+    def leave() -> None:
+        wall.ctx.states[SELECTION] = '["South"]'
+        wall.ctx.schools[:] = [row for row in wall.ctx.schools if row["name"] != "North"]
+
+    wall.after(4, leave)
     result = wall.tap()
     assert [row["title"] for row in result["months"]] == ["South"]
     assert not {"waiting", "note"} & result.keys()

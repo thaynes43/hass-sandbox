@@ -292,6 +292,7 @@ def test_the_details_say_what_the_original_says_and_nothing_malformed() -> None:
         assert (scale["min"], scale["max"], scale["one"], scale["two"]) == (*ends, True, False)
     odds: list[dict[str, Any]] = [
         {"climate_mode": 7}, {"climate_mode": ""}, {"climate_mode": "x" * 81}, {"equipment_running": "fan, <b>"},
+        {"climate_mode": " "}, {"climate_mode": "Ho\u202eme"}, {"active_sensors": ["Study", "  "]},
         {"equipment_running": None}, {"fan_min_on_time": -1}, {"fan_min_on_time": True}, {"active_sensors": "Study"},
         {"active_sensors": []}, {"active_sensors": ["Study", 3]}, {"active_sensors": ["a\nb"]}, {"active_sensors": ["a", "a"]},
         {"preset_mode": "Bad One"}, {"fan_mode": None}, {"hvac_modes": ["off", "off"]},

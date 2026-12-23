@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from ipaddress import IPv4Address
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from panel_gateway.art_reference import COVER_KEYS, IDLE_URL_KEY, idle_art, player_cover
 from panel_gateway.board_frame import board_frame
@@ -40,7 +40,7 @@ from panel_gateway.policy import (
     ServiceCall,
     last_changed_seconds,
 )
-from panel_gateway.summaries import compact_notifications
+from panel_gateway.summaries import SCHOOL_FACTS, compact_notifications
 from panel_gateway.transport import Connection, Transport
 from panel_gateway.weather_home import SUN, sun_row
 
@@ -140,6 +140,10 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
                 if not isinstance(classes, list) or any(not isinstance(item, dict) for item in classes):
                     return REJECTED_SCHEDULE_FIELD
         return raw
+    if key in SCHOOL_FACTS:
+        # Dates and source marks beside the school rows. Without them the rows still stand.
+        size = _json_size(raw) if isinstance(raw, dict) else None
+        return raw if size is not None and size <= _MAX_JSON else None
     if key in {"active_countdown", "countdowns", "schools", "notifications"}:
         if not isinstance(raw, (dict, list)):
             return None
@@ -170,7 +174,30 @@ class UpstreamError(Exception):
     pass
 
 
-_Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object], bool]
+CONTEXT_LIFE = 5.0  # HA drops a call's context after this: a later report has one of its own
+
+
+class _Observation(NamedTuple):
+    seq: int
+    at: float
+    context: str | None  # HA's own, reconstructed
+    states: Mapping[str, str]  # after this event, with the target as observed
+    reported: Mapping[str, object]  # the target's declared attributes from this event
+    fresh_state: bool  # this event explicitly reported the target's state
+    changed: bool  # a change, not the snapshot of a new subscription
+    known: Mapping[str, object]  # the declared attributes as they stood after it
+
+
+class Report(NamedTuple):
+    """What a call's target said after it was sent."""
+
+    seq: int
+    own: bool  # with the call's own context
+    late: bool  # a change since HA dropped that context, so nothing tells whose doing it is
+    state: str | None  # ``None``: this report did not name it
+    known: Mapping[str, object]
+
+
 _EMPTY: Mapping[str, object] = {}
 _Forecast = tuple[str, str]  # weather entity, and sun, daily or hourly
 _KEPT_FORECAST = 900.0  # as old as a calendar reading may get
@@ -190,6 +217,12 @@ class Dispatch:
     generation: int
     mark: int  # observation counter before the call was sent
     context_id: str | None  # HA's context for the call, when the result carries one
+    at: float = 0.0  # when it was sent
+
+    @property
+    def usable_context(self) -> bool:
+        # A repeated placeholder made of whitespace or control characters is not correlation.
+        return bool(self.context_id) and str(self.context_id).isprintable() and not any(c.isspace() for c in str(self.context_id))
 
 
 def _context_id(value: object) -> str | None:
@@ -279,9 +312,6 @@ class Upstream:
         # Each ready upstream connection is a new generation; state and commands are bound to it.
         self.generation = 0
         self._obs_seq = 0
-        # Per entity: (sequence, reconstructed HA context, states after this event with
-        # the target as observed, its declared attributes from this event, and whether
-        # this event explicitly reported the target state).
         self._observations: dict[str, deque[_Observation]] = {}
         # Compact HA contexts are deltas too: an omitted id keeps the last explicit
         # id on this subscription. Never learn one from a service ACK.
@@ -415,7 +445,7 @@ class Upstream:
         data = call.service_data()  # only a declared ``volume_set`` carries any
         if data is not None:
             msg["service_data"] = data
-        mark = self._obs_seq
+        mark, at = self._obs_seq, self._clock.now()
         if sending is not None:
             sending()
         reply = await self._request(conn, msg, self._limits.service_timeout)
@@ -423,7 +453,7 @@ class Upstream:
             raise UpstreamError("service_failed")
         result = reply.get("result")
         context = _context_id(result.get("context")) if isinstance(result, dict) else None
-        return Dispatch(generation=generation, mark=mark, context_id=context)
+        return Dispatch(generation=generation, mark=mark, context_id=context, at=at)
 
     async def photo_relay(self, command: str, payload: dict[str, Any], generation: int) -> None:
         """One typed Photos operation, already validated by PhotoSettings, never a client service."""
@@ -519,19 +549,30 @@ class Upstream:
         """
         if dispatch.generation != self.generation or not self.available:
             return []
-        # A repeated placeholder made of whitespace or control characters is not correlation.
-        if require_context and (
-            not dispatch.context_id
-            or not dispatch.context_id.isprintable()
-            or any(c.isspace() for c in dispatch.context_id)
-        ):
+        if require_context and not dispatch.usable_context:
             return []
         return [
-            (states, reported)
-            for seq, context, states, reported, fresh_state in self._observations.get(entity_id, ())
-            if seq > dispatch.mark and (dispatch.context_id is None or context == dispatch.context_id)
-            and (not require_context or fresh_state or reported)
-            and (not require_state or fresh_state)
+            (seen.states, seen.reported)
+            for seen in self._observations.get(entity_id, ())
+            if seen.seq > dispatch.mark and (dispatch.context_id is None or seen.context == dispatch.context_id)
+            and (not require_context or seen.fresh_state or seen.reported)
+            and (not require_state or seen.fresh_state)
+        ]
+
+    def reports(self, entity_id: str, dispatch: Dispatch, since: int = 0) -> list[Report]:
+        """What the target itself reported since the call, also once HA has dropped its context.
+
+        Empty without a usable context: then nothing ties even the first report to the call.
+        """
+        if dispatch.generation != self.generation or not self.available or not dispatch.usable_context:
+            return []
+        return [
+            Report(
+                seen.seq, seen.context == dispatch.context_id, seen.changed and seen.at - dispatch.at > CONTEXT_LIFE,
+                seen.states.get(entity_id) if seen.fresh_state else None, seen.known,
+            )
+            for seen in self._observations.get(entity_id, ())
+            if seen.seq > max(dispatch.mark, since) and (seen.fresh_state or seen.reported)
         ]
 
     # -- internals -------------------------------------------------------------------
@@ -838,7 +879,7 @@ class Upstream:
         """
         self.state_revision += 1
         scope = self.subscribed | self.desired
-        seen: list[tuple[str, object, str | None, Mapping[str, object], bool]] = []
+        seen: list[tuple[str, object, str | None, Mapping[str, object], bool, bool]] = []
         added = event.get("a")
         if isinstance(added, dict):
             for eid, data in added.items():
@@ -852,7 +893,7 @@ class Upstream:
                     self._track_last_changed(eid, data, state, keep=False)
                     # A snapshot combines attributes from different events with only
                     # the entity's latest context. Only a change can prove an attribute.
-                    seen.append((eid, context, state, _EMPTY, state is not None))
+                    seen.append((eid, context, state, _EMPTY, state is not None, False))
         changed = event.get("c")
         if isinstance(changed, dict):
             for eid, data in changed.items():
@@ -887,7 +928,7 @@ class Upstream:
                 context = self._update_context(eid, plus)
                 # Context supplies identity, never evidence from cached values. Strict
                 # confirmations separately require a fresh state or declared attribute.
-                seen.append((eid, context, observed, reported, "s" in plus and state is not None))
+                seen.append((eid, context, observed, reported, "s" in plus and state is not None, True))
         removed = event.get("r")
         if isinstance(removed, list):
             for eid in removed:
@@ -1162,7 +1203,7 @@ class Upstream:
                     reported[key] = value
         return reported or _EMPTY
 
-    def _observe(self, seen: list[tuple[str, object, str | None, Mapping[str, object], bool]]) -> None:
+    def _observe(self, seen: list[tuple[str, object, str | None, Mapping[str, object], bool, bool]]) -> None:
         """Record each observation with one consistent copy of the states after its event.
 
         Storage stays bounded: each entity keeps its last few observations, and each
@@ -1170,7 +1211,7 @@ class Upstream:
         confirmation attributes as that event reported them.
         """
         after = dict(self.states)
-        for eid, context, state, reported, fresh_state in seen:
+        for eid, context, state, reported, fresh_state, changed in seen:
             states: Mapping[str, str] = after
             if after.get(eid) != state:  # the target exactly as this observation reported it
                 own = dict(after)
@@ -1180,7 +1221,11 @@ class Upstream:
                 states = own
             self._obs_seq += 1
             ring = self._observations.setdefault(eid, deque(maxlen=_OBSERVATIONS_PER_ENTITY))
-            ring.append((self._obs_seq, _context_id(context), states, reported, fresh_state))
+            now = self.attributes.get(eid, _EMPTY)
+            known = {key: now[key] for key in self._observed_keys.get(eid, ()) if key in now}
+            ring.append(_Observation(
+                self._obs_seq, self._clock.now(), _context_id(context), states, reported, fresh_state, changed, known,
+            ))
 
     def _store(self, eid: str, state: object) -> str | None:
         """Cache a valid reported state and return it; an invalid one is ignored (``None``)."""

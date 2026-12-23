@@ -117,7 +117,7 @@ test('form converts inclusive all-day dates and keeps Eastern wall times indepen
   const value = draft(formFor(page.today, timed))
   assert.equal(value?.start, '2026-03-08T01:30')
   assert.equal(value?.end, '2026-03-08T03:30')
-  for (const [day, from] of [['2026-03-08', '02:15'], ['2026-11-01', '01:15'], ['2026-11-01', '12:99']]) {
+  for (const [day, from] of [['2026-03-08', '02:15'], ['2026-11-01', '01:15'], ['2026-11-01', '12:99'], ['2026-03-07', '24:00'], ['2026-03-07', '']]) {
     assert.equal(draft({ ...form, allDay: false, start: day, end: day, from, to: '18:00' }), undefined)
   }
   for (const title of ['  ', 'x'.repeat(121)]) assert.equal(draft({ ...form, title }), undefined)
