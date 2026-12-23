@@ -693,6 +693,13 @@ async function music(wall) {
     assert.deepEqual(await places(), before, 'the answer moves nothing the second time')
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
+  // An answer nobody can read ends the sheet. What waited for it goes, instead of staying grey for good.
+  await checkCard(wall, 'music', 'music', () => ({ players: 'none' }), async calls => {
+    await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()
+    assert.deepEqual([await launch.count(), await id('music-player').count()], [0, 0])
+    assert.ok(await id('music-toggle').isDisabled())
+    assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
+  })
 }
 
 // The same build on a display without grants, as on a phone: the readings, and nothing to press.
