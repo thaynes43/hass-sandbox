@@ -169,7 +169,7 @@ export interface Entry {
   schoolCard?: SchoolCard
   /** The rows of the Lunch and Schedule sheets as sent. `school-wire.ts` reads them when a sheet opens. */
   school?: Model
-  scheduleCycle?: unknown
+  scheduleCycle?: ScheduleCycle
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
   /** The controller can report its schedule even while there is no current frame. */

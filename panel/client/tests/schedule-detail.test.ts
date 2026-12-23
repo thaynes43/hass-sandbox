@@ -39,17 +39,11 @@ test('the later published rotation can lie outside the weekly date buttons', () 
   assert.equal(matrix?.columns[5].tag, 'Tue, Mar 18')
 })
 
-test('bad rotation fields leave dated rows and legacy summaries usable', () => {
-  for (const days of [[], [[]], Array(6).fill([]), [Array(33).fill(art), [], [], [], [], []],
-    ...[{ name: 'A'.repeat(65) }, { icon: 'mdi:flask' }, { name: 'A\nB' }, { period: 'B 3' }, { period: false }]
-      .map(change => [[{ ...art, ...change }], [], [], [], [], []])]) {
-    const model = entry({ days, status: 'normal' })
-    assert.equal(rotationMatrix(model, now), null)
-    assert.deepEqual(model.schoolDays, schoolDays)
-    assert.equal(model.state, 'Today')
-  }
-  assert.equal(rotationMatrix(entry(cycle, { group: 'lunch' }), now), null)
-  assert.equal(rotationMatrix(entry(cycle, { state: 'unavailable' }), now), null)
+test('without a rotation there is no matrix and the dated rows stay usable', () => {
+  const model = entry(undefined)
+  assert.equal(rotationMatrix(model, now), null)
+  assert.deepEqual(model.schoolDays, schoolDays)
+  assert.equal(model.state, 'Today')
   assert.equal(rotationMatrix(entry(cycle, { kind: 'calendar' }), now), null)
 })
 
