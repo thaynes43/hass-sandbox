@@ -55,7 +55,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -287,6 +287,8 @@ class ConnectedFeature(FeatureSpec):
     glance: GlanceFact | None = None
     glance_words: GlanceWords | None = None
     icon: str | None = None
+    details: Callable[[Mapping[str, object]], dict[str, Any]] | None = None
+    unbound: frozenset[str] = frozenset()  # read for ``details`` only, so never shown as an attribute
     room_card: tuple[str, str, int] | None = None
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
@@ -328,7 +330,7 @@ class ConnectedFeature(FeatureSpec):
                 if name is not None:
                     label = f"{_RINGING_PREFIX}{name}" if self.kind == "input_boolean" else name
             reported = (attributes or {}).get(self.entity, {})
-            for key in sorted(self.attributes & ATTRIBUTE_KEYS):
+            for key in sorted((self.attributes & ATTRIBUTE_KEYS) - self.unbound):
                 if key in reported:
                     value: AttributeValue | None
                     if self.kind == "calendar" and key == "message":
@@ -419,6 +421,8 @@ class ConnectedFeature(FeatureSpec):
                 result["state"] = self.glance_words.states.get(state, state)
         if self.icon is not None:
             result[_ICON_KEY] = self.icon
+        if self.details is not None and state is not None and (found := self.details((attributes or {}).get(self.entity, {}))):
+            result["details"] = found
         if self.room_card is not None:
             _, result["roomSection"], result["roomOrder"] = self.room_card
         if states.get(self.entity) == "unknown" and (

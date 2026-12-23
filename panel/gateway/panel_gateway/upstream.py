@@ -62,6 +62,14 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def color_text(value: object) -> str | None:
+    """HA's ``[hue, saturation]`` as whole-number text, or ``None`` when it is not one."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or any(type(n) not in (int, float) for n in value):
+        return None
+    hue, saturation = value
+    return f"{round(hue)},{round(saturation)}" if 0 <= hue <= 360 and 0 <= saturation <= 100 else None
+
+
 def _json_size(value: object) -> int | None:
     try:
         return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
@@ -71,6 +79,10 @@ def _json_size(value: object) -> int | None:
 
 def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
+    if key == "hs_color":
+        return color_text(raw)
+    if key == "supported_color_modes":
+        return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.

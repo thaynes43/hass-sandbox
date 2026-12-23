@@ -24,6 +24,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
+| `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt and track commands to room devices that already have the matching grant. Off by default. See below. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
@@ -78,7 +79,23 @@ Office scenes and spa source before validating grants. Missing, ambiguous or
 unexpected source rows prevent startup. Scene activation confirms a reported
 activation time. It does not prove physical travel.
 
-To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+`PANEL_ROOM_DETAILS=1` adds commands to room devices that the controls file
+already grants. It needs no new grant, and only the control displays get them:
+
+| Existing room grant | Added commands |
+| --- | --- |
+| Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
+| Known shade open, close or stop | `position` and `tilt`, whole percents |
+| Speaker `volume` | `next`, `previous` and `mute` |
+
+A command exists only while the device reports that it supports it, and only
+inside the range it reports. Locks, garage doors, thermostats, scenes, switches
+and Home get nothing. A cover that reports itself as a garage, door or gate is
+refused. Room items also carry a `details` field with these readings for every
+display. To turn it off, unset it or set `0` and restart: the policy is then the
+same as without the feature, and the room sheets hide these controls.
+
+To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
 OP1378 adds a separate, default-off Photos editor. It requires the LAN controls

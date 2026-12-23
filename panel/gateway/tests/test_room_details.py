@@ -1,0 +1,278 @@
+"""``PANEL_ROOM_DETAILS``: extra commands for controls a room already grants. Synthetic HA only."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from panel_gateway.connected import PROFILE_ID
+from panel_gateway.device_controls import KNOWN_SHADES
+from panel_gateway.lan_controls import (
+    CONTROL_PROFILE_ID,
+    LanControls,
+    compile_lan_controls,
+)
+from panel_gateway.policy import ActionSpec, PolicyError
+from panel_gateway.room_details import DetailCall
+from panel_gateway.room_power import item_key
+from panel_gateway.upstream import upstream_value
+from tests.harness import async_test, of_type
+from tests.test_device_controls import (
+    GARAGE,
+    PLAYER,
+    SHADE,
+    THERMOSTAT,
+    device_approval,
+    device_binding,
+    device_grant,
+    intent,
+)
+from tests.test_lan_controls import READER, LanHarness, identities, statuses
+from tests.test_room_device_policy import LAMP, ROOM, grant, results
+
+NEW = {
+    LAMP: ("warmth", "color"), SHADE: ("position", "tilt"), PLAYER: ("next", "previous", "mute"),
+}
+LIGHT = {
+    "supported_color_modes": ["color_temp", "xy"], "color_mode": "color_temp", "brightness": 128,
+    "min_color_temp_kelvin": 2000, "max_color_temp_kelvin": 6535, "color_temp_kelvin": 2703, "hs_color": [28.4, 65.2],
+}
+COVER = {"device_class": "shade", "supported_features": 255, "current_position": 40, "current_tilt_position": 0}
+SPEAKER = {"supported_features": 16 | 32 | 8 | 4, "is_volume_muted": False, "volume_level": 0.3, "media_title": "Fixture"}
+
+
+def private(**grants: Any) -> dict[str, Any]:
+    return device_approval() | {"level_grants": [grant(LAMP)]} | grants
+
+
+def compiled(*, on: bool = True, **grants: Any) -> LanControls:
+    return compile_lan_controls(device_binding(), identities(), private(**grants), room_details=on)
+
+
+def ids(controls: LanControls) -> set[str]:
+    return set(controls.policy.actions)
+
+
+def action(entity: str, name: str) -> ActionSpec:
+    return compiled().policy.actions[f"{item_key(ROOM, entity)}.{name}"]
+
+
+def reading(entity: str, state: str, attributes: dict[str, Any]) -> Any:
+    cached = {key: value for key, raw in attributes.items() if (value := upstream_value(key, raw)) is not None}
+    return compiled().policy.features[item_key(ROOM, entity)].value({entity: state}, {entity: cached})
+
+
+def test_the_switch_off_is_exactly_todays_policy() -> None:
+    plain = compile_lan_controls(device_binding(), identities(), private())
+    off = compiled(on=False)
+    assert ids(off) == ids(plain)
+    assert off.policy.allowed_calls == plain.policy.allowed_calls
+    assert off.policy.entity_attributes == plain.policy.entity_attributes
+    assert off.policy.confirm_attributes == plain.policy.confirm_attributes
+    assert {k: v.actions for k, v in off.policy.profiles.items()} == {k: v.actions for k, v in plain.policy.profiles.items()}
+    for key, feature in off.policy.features.items():
+        assert getattr(feature, "details", None) is None
+        for entity, attributes in ((LAMP, LIGHT), (SHADE, COVER), (PLAYER, SPEAKER)):
+            value = feature.value({entity: "on"}, {entity: attributes})
+            assert value == plain.policy.features[key].value({entity: "on"}, {entity: attributes})
+            assert "details" not in value
+
+
+def test_the_switch_adds_only_these_commands_to_the_granted_room_items() -> None:
+    off, on = compiled(on=False), compiled()
+    added = ids(on) - ids(off)
+    assert added == {f"{item_key(ROOM, entity)}.{name}" for entity, names in NEW.items() for name in names}
+    assert ids(off) <= ids(on)
+    assert on.policy.profiles[CONTROL_PROFILE_ID].actions == ids(on)
+    assert not on.policy.profiles[PROFILE_ID].actions
+    assert on.lan_displays == off.lan_displays
+    for name in added:
+        spec = on.policy.actions[name]
+        assert spec.require_context and spec.reserve_target and spec.confirm_observation is not None
+        assert len({call.entity_id for call in spec.allowed_calls}) == 1
+        assert not spec.confirm({}, {"state": "on"})
+    for entity in (GARAGE, THERMOSTAT):
+        assert not any(name.startswith(item_key(ROOM, entity)) for name in added)
+
+
+@pytest.mark.parametrize(("entity", "grants"), [
+    (LAMP, {"level_grants": [], "power_grants": [grant(LAMP)]}),
+    (SHADE, {"device_grants": [device_grant(PLAYER, ["volume"])]}),
+    (PLAYER, {"device_grants": [device_grant(PLAYER, ["play", "pause"]), device_grant(PLAYER, ["volume"], "home")]}),
+])
+def test_without_the_matching_grant_the_switch_adds_nothing(entity: str, grants: dict[str, Any]) -> None:
+    key = item_key(ROOM, entity)
+    on = compiled(**grants)
+    assert not {name for name in ids(on) if name.startswith(key)} & {f"{key}.{name}" for name in NEW[entity]}
+    assert not any(name.startswith(item_key("home", PLAYER)) and name.endswith(("next", "previous", "mute")) for name in ids(on))
+
+
+def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
+    policy = compiled().policy
+    data: dict[str, set[Any]] = {}
+    for name in ("warmth", "color", "position", "tilt", "next", "previous", "mute"):
+        for spec in (a for a in policy.actions.values() if a.action_id.endswith("." + name)):
+            for call in spec.allowed_calls:
+                assert isinstance(call, DetailCall) and call.well_formed
+                data.setdefault(f"{call.domain}.{call.service}", set()).add(str(call.service_data()))
+    assert set(data) == {
+        "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position",
+        "media_player.media_next_track", "media_player.media_previous_track", "media_player.volume_mute",
+    }
+    assert len(data["light.turn_on"]) == 101 + 72 * 5
+    assert len(data["cover.set_cover_position"]) == 101
+    assert data["media_player.volume_mute"] == {"{'is_volume_muted': True}", "{'is_volume_muted': False}"}
+    assert data["media_player.media_next_track"] == {"None"}
+    for bad in (
+        DetailCall("cover", "set_cover_position", GARAGE, name="position", amount=50),
+        DetailCall("cover", "set_cover_position", SHADE, name="position", amount=101),
+        DetailCall("cover", "set_cover_position", SHADE, name="position", amount=True),
+        DetailCall("cover", "set_cover_position", SHADE, name="tilt_position", amount=5),
+        DetailCall("cover", "open_cover", SHADE),
+        DetailCall("light", "turn_on", LAMP),
+        DetailCall("light", "turn_on", LAMP, name="color_temp_kelvin", amount=2710),
+        DetailCall("light", "turn_on", LAMP, name="hs_color", amount=(360, 100)),
+        DetailCall("light", "turn_on", LAMP, name="effect", amount=1),
+        DetailCall("light", "turn_on", SHADE, name="hs_color", amount=(0, 100)),
+        DetailCall("media_player", "volume_mute", PLAYER, name="is_volume_muted", amount=1),
+        DetailCall("media_player", "media_next_track", PLAYER, volume_level=0.5),
+    ):
+        assert not bad.well_formed
+    assert not any(entity.startswith("cover.ratgdo") for _, entity in KNOWN_SHADES)
+
+
+@pytest.mark.parametrize(("entity", "name", "bad"), [
+    (LAMP, "warmth", [{}, {"step": 101}, {"step": -1}, {"step": 1.0}, {"step": "1"}, {"step": True}, {"step": 1, "x": 1}, {"kelvin": 2000}]),
+    (LAMP, "color", [{"hue": 1}, {"hue": 72, "saturation": 100}, {"hue": 1, "saturation": 50}, {"hue": 1, "saturation": 0},
+                     {"hue": [1], "saturation": 100}, {"hue": 1.5, "saturation": 100}, {"hue": None, "saturation": 100}]),
+    (SHADE, "position", [{"percent": 101}, {"percent": -1}, {"percent": 0.5}, {"percent": "50"}, {"percent": False}, []]),
+    (SHADE, "tilt", [{"percent": 101}, {"percent": None}, {}]),
+    (PLAYER, "mute", [{"on": 1}, {"on": "true"}, {}]),
+    (PLAYER, "next", [{"on": True}, None]),
+])
+def test_malformed_and_out_of_range_values_never_become_a_call(entity: str, name: str, bad: list[Any]) -> None:
+    spec = action(entity, name)
+    for args in bad:
+        with pytest.raises(PolicyError):
+            spec.service_call(spec.validate_args(args))
+
+
+def test_details_say_only_what_the_device_reports() -> None:
+    assert reading(LAMP, "on", LIGHT)["details"] == {"warmth": {"min": 2000, "max": 6535, "value": 2703}, "color": {}}
+    colored = LIGHT | {"color_mode": "xy", "hs_color": [219.6, 50.2], "color_temp_kelvin": None}
+    assert reading(LAMP, "on", colored)["details"] == {
+        "warmth": {"min": 2000, "max": 6535}, "color": {"hue": 220, "saturation": 50},
+    }
+    assert "details" not in reading(LAMP, "on", {"supported_color_modes": ["brightness"], "brightness": 128})
+    assert "details" not in reading(LAMP, "unavailable", LIGHT)
+    for broken in ("color_temp", [1], ["x" * 40], None):
+        assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})
+    assert reading(LAMP, "on", LIGHT | {"hs_color": [400, 5], "color_mode": "xy"})["details"]["color"] == {}
+    assert reading(SHADE, "open", COVER)["details"] == {"position": 40, "tilt": 0}
+    assert "details" not in reading(SHADE, "open", COVER | {"supported_features": 11})
+    assert reading(PLAYER, "playing", SPEAKER)["details"] == {"next": True, "previous": True, "muted": False}
+    # Read for the commands only: the item's own attribute list does not grow.
+    assert "current_tilt_position" not in reading(SHADE, "open", COVER)["attributes"]
+    assert set(reading(LAMP, "on", LIGHT)["attributes"]) <= {"brightness"}
+
+
+def test_a_command_needs_reported_support_a_real_change_and_the_reported_range() -> None:
+    warmth, color = action(LAMP, "warmth"), action(LAMP, "color")
+    lamp = reading(LAMP, "on", LIGHT)
+    assert warmth.admits({"step": 40}, lamp)
+    assert not warmth.admits({"step": 14}, lamp), "2700 K is what the lamp already shows"
+    assert not warmth.admits({"step": 91}, lamp), "6550 K is past what the lamp reports"
+    assert warmth.admits({"step": 14}, reading(LAMP, "off", LIGHT))
+    dim = reading(LAMP, "on", {"supported_color_modes": ["brightness"]})
+    assert not warmth.admits({"step": 40}, dim) and not color.admits({"hue": 1, "saturation": 100}, dim)
+    shown = reading(LAMP, "on", LIGHT | {"color_mode": "hs", "hs_color": [359, 100]})
+    assert not color.admits({"hue": 0, "saturation": 100}, shown)
+    assert color.admits({"hue": 2, "saturation": 100}, shown)
+
+    position, tilt = action(SHADE, "position"), action(SHADE, "tilt")
+    shade = reading(SHADE, "open", COVER)
+    assert position.admits({"percent": 75}, shade) and not position.admits({"percent": 40}, shade)
+    assert tilt.admits({"percent": 100}, shade) and not tilt.admits({"percent": 0}, shade)
+    for device in ("garage", "door", "gate"):
+        entry = reading(SHADE, "open", COVER | {"device_class": device})
+        assert not position.admits({"percent": 75}, entry) and not tilt.admits({"percent": 100}, entry)
+    fixed = reading(SHADE, "open", COVER | {"supported_features": 11})
+    assert not position.admits({"percent": 75}, fixed)
+
+    speaker = reading(PLAYER, "playing", SPEAKER)
+    assert action(PLAYER, "mute").admits({"on": True}, speaker) and not action(PLAYER, "mute").admits({"on": False}, speaker)
+    assert action(PLAYER, "next").admits({}, speaker)
+    assert not action(PLAYER, "next").admits({}, reading(PLAYER, "playing", SPEAKER | {"supported_features": 4}))
+    for spec in (warmth, color, position, tilt, action(PLAYER, "next"), action(PLAYER, "mute")):
+        for state in (None, "", "unknown", "unavailable"):
+            assert not spec.permits({}, state)
+    assert not action(PLAYER, "next").permits({}, "idle")
+
+
+def harness() -> LanHarness:
+    h = LanHarness(compiled())
+    h.ha.states.update({LAMP: "on", SHADE: "open", PLAYER: "playing", GARAGE: "closed", THERMOSTAT: "heat"})
+    h.ha.attributes = {
+        **h.ha.attributes, LAMP: LIGHT, SHADE: COVER, PLAYER: SPEAKER, GARAGE: COVER | {"device_class": "garage"},
+        THERMOSTAT: {"temperature": 70},
+    }
+    return h
+
+
+@pytest.mark.parametrize(("entity", "name", "args", "service", "data", "noise", "proof"), [
+    (LAMP, "warmth", {"step": 40}, "turn_on", {"color_temp_kelvin": 4000}, {"a": {"brightness": 200}}, {"a": {"color_temp_kelvin": 4000}}),
+    (LAMP, "color", {"hue": 44, "saturation": 60}, "turn_on", {"hs_color": [220, 60]}, {"a": {"hs_color": [28.0, 65]}},
+     {"a": {"color_mode": "xy", "hs_color": [217.9, 57.3]}}),
+    (SHADE, "position", {"percent": 75}, "set_cover_position", {"position": 75}, {"a": {"current_position": 41}}, {"s": "opening"}),
+    (SHADE, "tilt", {"percent": 100}, "set_cover_tilt_position", {"tilt_position": 100}, {"a": {"current_position": 75}},
+     {"a": {"current_tilt_position": 99}}),
+    (PLAYER, "next", {}, "media_next_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_title": "Second fixture"}}),
+    (PLAYER, "previous", {}, "media_previous_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_position": 0}}),
+    (PLAYER, "mute", {"on": True}, "volume_mute", {"is_volume_muted": True}, {"a": {"volume_level": 0.4}}, {"a": {"is_volume_muted": True}}),
+])
+@async_test
+async def test_each_command_sends_one_exact_call_and_waits_for_its_own_reading(
+    entity: str, name: str, args: dict[str, Any], service: str, data: Any, noise: dict[str, Any], proof: dict[str, Any],
+) -> None:
+    async with harness() as h:
+        wall = await h.display(view=ROOM)
+        epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
+        viewer = await h.display(READER, view=ROOM)
+        seen = of_type(viewer.drain(), "snapshot")[-1]
+        assert not seen.get("grants")
+        await viewer.send(intent(seen["epoch"], entity, name, args))
+        assert statuses(viewer) == ["rejected"]
+        await wall.send(intent(epoch + 1, entity, name, args, request="stale"))
+        assert statuses(wall) == ["rejected"]
+        assert not h.ha.service_calls
+
+        h.ha.ack_context = "ctx-detail"
+        await wall.send(intent(epoch, entity, name, args))
+        await wall.send(intent(epoch, entity, name, args, request="again"))
+        assert results(wall.drain()) == [("device", "accepted"), ("again", "rejected")]
+        (call,) = h.ha.service_calls
+        assert (call["service"], call["target"], call.get("service_data")) == (service, {"entity_id": entity}, data)
+        h.ha.push_raw_event({"c": {entity: {"+": {**noise, "c": "ctx-detail"}}}})
+        h.ha.push_raw_event({"c": {entity: {"+": {**proof, "c": "ctx-other"}}}})
+        await h.clock.advance(0)
+        assert statuses(wall) == []
+        h.ha.push_raw_event({"c": {entity: {"+": {**proof, "c": "ctx-detail"}}}})
+        await h.clock.advance(0)
+        assert statuses(wall) == ["confirmed"]
+
+
+@async_test
+async def test_a_garage_door_gets_no_position_command() -> None:
+    async with harness() as h:
+        wall = await h.display(view=ROOM)
+        snap = of_type(wall.drain(), "snapshot")[-1]
+        for name, args in (("position", {"percent": 50}), ("tilt", {"percent": 50}), ("shade_stop", {})):
+            await wall.send(intent(snap["epoch"], GARAGE, name, args))
+            assert statuses(wall) == ["rejected"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"device_class": "garage"}}}}})
+        await h.clock.advance(0)
+        wall.drain()
+        await wall.send(intent(snap["epoch"], SHADE, "position", {"percent": 75}))
+        assert statuses(wall) == ["rejected"]
+        assert not h.ha.service_calls

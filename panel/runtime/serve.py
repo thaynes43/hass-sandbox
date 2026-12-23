@@ -363,6 +363,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
                 raise PolicyError("controls_shape")
             controls = compile_lan_controls(
                 bindings, displays, document, garage_stop=_opt_in("PANEL_GARAGE_STOP"),
+                room_details=_opt_in("PANEL_ROOM_DETAILS"),
             )
         except (PolicyError, ValueError):
             raise ConfigError("PANEL_CONTROLS_FILE contains invalid grants") from None
