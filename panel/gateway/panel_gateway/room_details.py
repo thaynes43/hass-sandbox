@@ -191,10 +191,11 @@ def _key_action(
     feature: ConnectedFeature, name: str, calls: Mapping[tuple[int, ...], DetailCall],
     confirm: Callable[[Mapping[str, Any], Any, str | None, Reported], bool], *,
     args: dict[str, ArgKind] | None = None, reads: frozenset[str] = frozenset(), timeout: float | None = None,
+    arrived: Callable[[Mapping[str, Any], str | None, Reported], bool] | None = None,
 ) -> ActionSpec:
     """A command of ``room_keys``: what the item offers at this moment is its only rule."""
     command = _action(
-        feature, name, args or {}, calls, frozenset(), reads, lambda _args, _value: True, confirm, timeout,
+        feature, name, args or {}, calls, frozenset(), reads, lambda _args, _value: True, confirm, timeout, arrived,
     )
     return replace(command, eligible=lambda _args, _state: True, admit=lambda given, value: offered(value, name, given))
 

@@ -92,6 +92,12 @@ async def test_a_tilt_key_is_one_call_and_its_own_reading_confirms_it(name: str,
         assert statuses(wall) == ["confirmed"]
 
 
+def test_a_tilt_key_reads_all_that_its_arrival_is_judged_by() -> None:
+    # Without the height a raised shade would count as down.
+    for name in KEYS:
+        assert action(SHADE, name).confirm_attributes == {"current_tilt_position", "current_position"}
+
+
 @async_test
 async def test_stop_goes_out_while_a_shade_comes_down_to_tilt() -> None:
     async with harness() as h:

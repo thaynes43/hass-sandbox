@@ -57,9 +57,17 @@ def _tilt(feature: ConnectedFeature, name: str, service: str) -> ActionSpec:
         tilt = _whole(reported.get("current_tilt_position"), 0, 100)
         return state in _MOVING or state == "closed" or (tilt is not None and tilt != _reads(before, "tilt"))
 
+    def arrived(_args: Mapping[str, Any], state: str | None, known: Reported) -> bool:
+        # Down, and the slats where the key sends them. The tilt alone proves nothing: a raised shade
+        # still reports the one it had while it was down.
+        tilt = _whole(known.get("current_tilt_position"), 0, 100)
+        if tilt is None or state in _MOVING or known.get("current_position") not in (0, None):
+            return False
+        return tilt >= 98 if name == "key_tilt_open" else tilt <= 2
+
     return _key_action(
         feature, name, {(): DetailCall("cover", service, feature.entity)}, confirm,
-        reads=frozenset({"current_tilt_position"}), timeout=25.0,
+        reads=frozenset({"current_tilt_position", "current_position"}), timeout=25.0, arrived=arrived,
     )
 
 
