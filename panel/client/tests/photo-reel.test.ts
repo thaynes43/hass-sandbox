@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
-import { photoPlace, photoReel, photoStep, playPhoto } from '../src/core/photo-reel.ts'
+import { photoFrame, photoPlace, photoReel, photoStep, playPhoto } from '../src/core/photo-reel.ts'
 import { parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Made-up names. A real one is the gateway's opaque 24 hex characters.
@@ -97,4 +97,14 @@ test('a command goes out once for an admitted display, and waits only for a busy
   assert.equal(await waiting, true)
   assert.equal(asked.length, 3)
   mock.timers.reset()
+})
+
+test('without a photo, the frame is found among the readings of its group', () => {
+  const picker = frame({ state: 'photo_0009.jpg', photoRevision: undefined })
+  const fetcher = frame({ state: 'idle', photoRevision: undefined })
+  const playing = frame({ photoRevision: undefined })
+  const paused = frame({ state: 'paused', photoRevision: undefined })
+  assert.equal(photoFrame([picker, fetcher, playing]), playing)
+  assert.equal(photoFrame([fetcher, paused, picker]), paused)
+  assert.equal(photoFrame([picker, fetcher, frame({ state: 'unavailable', photoRevision: undefined })]), undefined)
 })

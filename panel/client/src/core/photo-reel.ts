@@ -49,3 +49,8 @@ export async function playPhoto(body: Playback, admitted: () => number | undefin
   }
   return false
 }
+
+/** The frame among the readings of its group, when it has no photo to show. An unavailable one cannot be told apart. */
+export function photoFrame(entries: readonly Entry[]): Entry | undefined {
+  return entries.find((entry) => entry.state === 'playing' || entry.state === 'paused')
+}

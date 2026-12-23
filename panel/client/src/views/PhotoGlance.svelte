@@ -7,11 +7,12 @@
   import Carousel from './Carousel.svelte'
 
   // The photo frame: the picture, and the frame's own previous, pause and next. On Home it is the
-  // card, with the filter's name and its settings. In the settings sheet it is the picture alone.
-  let { entry, count, open }: { entry: Entry; count?: number; open?: () => void } = $props()
+  // card, with the filter's name and its settings. In the settings sheet it is the picture and the
+  // buttons. While cards are arranged it is a still picture.
+  let { entry, count, open, still }: { entry: Entry; count?: number; open?: () => void; still?: boolean } = $props()
 
   const live = session.state
-  const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
+  const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !still && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
 
   // The gateway draws the picture at exactly this size, so nothing here scales or filters it.
   let box: globalThis.HTMLElement | undefined = $state.raw()
@@ -93,22 +94,23 @@
 <div class:card={open} class:group={open} class="reel" bind:this={box} data-testid={open && 'group-photos'}
   data-slot={open && 'home.photos'} data-count={count}>
   <Carousel slides={size ? reel.slides : []} at={size ? reel.at : 0} label="Photos" icon="photos" more
-    turn={acts && !alone ? turn : undefined} {paused} pause={acts ? pause : undefined} tap={open}>
-    {#snippet foot()}
-      {#if open}
-        <button type="button" class="set" title="Photo settings" onclick={open}>
-          <Icon name="cog" set="subject" />
-          <span class="about" data-testid="entry-{entry.key}">
-            <span class="kicker" role="status">
-              {#if failed}No answer. Try again.{:else}<span>Immich filter</span> {photoPlace(shown, held, paused)}{/if}
-            </span>
-            <span class="name">{entry.photoFilter ?? 'Photo frame'}</span>
-          </span>
-        </button>
-      {:else if failed}<p role="status">No answer from the frame. Try again.</p>{/if}
-    {/snippet}
-  </Carousel>
+    turn={acts && !alone ? turn : undefined} {paused} pause={acts ? pause : undefined} tap={open}
+    foot={open || acts ? foot : undefined} />
 </div>
+
+{#snippet foot()}
+  {#if open}
+    <button type="button" class="set" title="Photo settings" onclick={open}>
+      {#if acts}<Icon name="cog" set="subject" />{/if}
+      <span class="about" class:failed data-testid="entry-{entry.key}">
+        <span class="name">{entry.photoFilter ?? 'Photo frame'}</span>
+        <span class="kicker" role="status">
+          {#if failed}No answer. Try again.{:else}<span>Immich filter</span> {photoPlace(shown, held, paused)}{/if}
+        </span>
+      </span>
+    </button>
+  {:else if failed}<p role="status">No answer from the frame. Try again.</p>{/if}
+{/snippet}
 
 <style>
   .reel { container-type: size; min-width: 0; min-height: 0; flex: 1; }
@@ -127,18 +129,21 @@
   .set { display: flex; flex: 1; align-items: center; gap: .6em; min-width: 0; min-height: 48px; border-radius: var(--control); text-align: left; }
   .set:active { background: var(--high); }
   .set :global(svg), .kicker { color: var(--muted); }
-  .about { display: grid; flex: 1; min-width: 0; line-height: 1.2; }
-  .about > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .kicker { font-size: max(12px, .74em); }
+  /* Two lines from the bottom up: a long name takes both, and pushes the line above it out of view. */
+  .about { display: flex; flex: 1; flex-direction: column-reverse; min-width: 0; height: 2.4em; overflow: hidden; font-size: 1.05em; line-height: 1.2; }
+  .about > * { flex: none; overflow: hidden; }
+  .kicker { font-size: max(12px, .7em); white-space: nowrap; text-overflow: ellipsis; }
   .kicker > span::after { content: ' ·'; }
-  .name { font-size: 1.05em; font-weight: 600; }
-  /* The smaller wall display: the name may take two lines. */
+  .name { --lines: 2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines); line-clamp: var(--lines); font-weight: 600; }
+  .failed .name { --lines: 1; }
   @container (width < 330px) {
     .set { gap: .4em; }
-    .kicker > span { display: none; }
-    .name { font-size: 14px; line-height: 1.1; white-space: normal; max-height: 2.2em; }
+    .about { font-size: 14px; }
+    .kicker > span, .failed .name { display: none; }
+    .failed .kicker { white-space: normal; }
   }
-  @container (width < 250px) { .set > :global(svg) { display: none; } }
+  /* Half a column: the name needs the room of the icon and of one button. */
+  @container (width < 250px) { .set > :global(svg), .card.reel :global([aria-label='Previous']) { display: none; } }
   /* A row with no room for a picture keeps the name and the buttons. */
   @container (height < 110px) {
     .card.reel :global(.deck) { grid-template-rows: 0 1fr; height: 100%; }
