@@ -213,7 +213,7 @@ export interface HomeAgenda {
 }
 
 /** A household chore, listed after what people have to be at. */
-function chore({ entry }: AgendaEvent): boolean {
+export function chore({ entry }: { entry: Entry }): boolean {
   return calendarColor(entry.label) === 6
 }
 
