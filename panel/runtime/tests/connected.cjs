@@ -3121,10 +3121,13 @@ async function checkWeek(display) {
   // Chromium also reports local object URL loads as requests. Only a JPEG
   // created by this same-origin renderer may use one, never an HTTP redirect.
   const blobs = requests.filter(url => url.startsWith('blob:'))
-  // Four decoded frames for rotation and four for the two filter transitions.
+  // Two photos, each for the card and for the sheet, and the new album's.
   // Neither the 503 nor a label-only update may create another object URL.
   assert.ok(blobs.length <= 8)
-  assert.equal(new Set(blobs).size, blobs.length)
+  // The card's first photo returns once after "no photo". It is drawn from the address the store kept,
+  // in a new element, which Chromium may report again. No other address may load twice.
+  const again = blobs.filter((url, at) => blobs.indexOf(url) !== at)
+  assert.ok(again.length <= 1 && again.every(url => url === portraitOnCard), 'loaded again: ' + again.join(' '))
   assert.ok(blobs.every(url => url.startsWith('blob:' + origin + '/') && /^[-a-f0-9]{36}$/.test(url.split('/').pop())))
   assert.ok(requests.every(url => url.startsWith(origin + '/') || blobs.includes(url)))
 }
