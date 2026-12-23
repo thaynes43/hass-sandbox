@@ -52,16 +52,20 @@ time with an offset goes on its New York local day, even on a PC set to UTC. A f
 end is exclusive. An end that is missing, unreadable or not after the start is
 left out, not guessed.
 
-- **Home** shows up to four complete events without scrolling. The heading
-  counts anything that did not fit. When all four fit and their last day
-  has more events, it separates that day's extras from later dates.
-  **Check feeds** flags source notices or unavailable calendars. Tap
-  anywhere on the card to open Family Calendar.
+- **Home** lists whole days with each event's start and end. It begins another
+  day while fewer than four events are listed. Within a day, hot tub chores
+  come after everything else. The rows grow when there are few events. When
+  space is short, chore titles shorten first, and rows that do not fit are left
+  out and counted in the heading. A calendar that cannot be read is named on
+  the card. Tap anywhere on the card to open Family Calendar.
 - **Month** requests the current New York month from Home Assistant when
-  the calendar opens. The colors match the calendar filters. Tap a calendar
+  the calendar opens. Whole weeks are shown, with the days of the months
+  before and after it dimmed. The colors match the calendar filters. Tap a calendar
   to hide or show its events, or tap a date to see every reported event
   for that day on the visible calendars, including those behind **+N more**.
-  Use the arrows to move between months, **Today** to return to the current
+  A long title takes a second line when its day has room.
+  Swipe sideways or use the arrows to move between months, or between days
+  while a day is open. Use **Today** to return to the current
   month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
   again. Reopen the calendar after a disconnect.
 - **Week** uses the live Home feed for today and the next six days. It
