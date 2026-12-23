@@ -662,10 +662,14 @@
 
   .status {
     justify-self: start;
-    text-transform: capitalize;
     border-radius: var(--pill);
     padding: 0.2em 0.6em;
     color: var(--quiet);
+  }
+
+  /* The first letter only: "Critical for 12m". */
+  .status::first-letter {
+    text-transform: uppercase;
   }
 
   .status[data-status='ok'] {
