@@ -522,7 +522,10 @@ def create_app() -> FastAPI:
         from panel_gateway.card_http import mount_card_actions
 
         mount_card_actions(app, gateway, {
-            "board": board_actions, "calendar": calendar_actions.for_home(calendar_sources(gateway.config.policy)),
+            "board": board_actions,
+            "calendar": calendar_actions.for_home(
+                calendar_sources(gateway.config.policy), gateway.calendar._fetcher if gateway.calendar else None,
+            ),
             "climate": climate_actions, "countdown": countdown_actions, "lunch": lunch_actions,
             "music": music_actions,
             "movie": movie_actions, "notice": notice_actions, "timer": timer_actions,
