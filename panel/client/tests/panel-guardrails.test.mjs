@@ -69,6 +69,8 @@ const regressions = [
   ['a changed speaker controls import', 'src/views/MusicGlance.svelte', "void import('./MusicTile.svelte')", "void import('./Other.svelte')", /R11.*untraced component MusicTile/],
   ['eager speaker controls', 'src/views/MusicGlance.svelte', "let MusicTile = $state.raw<typeof import('./MusicTile.svelte').default>()", "import MusicTile from './MusicTile.svelte'", /R11.*MusicTile must load on demand/],
   ['Music Assistant that opens by itself', 'src/views/MusicTile.svelte', "let preview = $state.raw('')", "let preview = $state.raw('')\n  assistant.set({ View: MusicAssistant, url: 'https://other.test/' })", /R11.*MusicLaunch.*only a tap/],
+  ['Music Assistant that opens when its button appears', 'src/views/MusicLaunch.svelte', "onDestroy(() => { here = false })", "onDestroy(() => { here = false })\n  void open()", /R11.*MusicLaunch.*only a tap/],
+  ['another page behind the launch', 'src/views/MusicLaunch.svelte', "await import('./MusicAssistant.svelte')", "await import('./Other.svelte')", /R11.*MusicLaunch.*only a tap/],
   ['Music Assistant at another address', 'src/views/MusicTile.svelte', 'url={$sheet.launcher}', 'url={entry.label}', /R11.*MusicTile.*live launcher/],
   ['an unchecked launcher', 'src/core/music-sheet.ts', 'launcher: launcherFor(raw, origin)', 'launcher: raw as string', /R11.*music-sheet.*address check/],
   ['another view in the Music Assistant layer', 'src/App.svelte', '<View {url} />', '<View url="https://other.test/" />', /R11.*untraced component View/],

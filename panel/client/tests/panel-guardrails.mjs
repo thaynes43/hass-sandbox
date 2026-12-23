@@ -388,8 +388,11 @@ function inspectMusicLaunch(components, scripts, complain) {
   const opened = all.flatMap(([file, source]) =>
     [...compact(source).matchAll(/assistant\.set\((?!null\))/g)].map(() => file))
   if (opened.join() !== MUSIC_LAUNCH ||
-      !text(MUSIC_LAUNCH).includes('disabled={!url}onclick={()=>url&&assistant.set({View:MusicAssistant,url})}') ||
-      !text(MUSIC_LAUNCH).includes("importMusicAssistantfrom'./MusicAssistant.svelte'")) {
+      !text(MUSIC_LAUNCH).includes('disabled={!url}aria-busy={opening}onclick={open}>') ||
+      // Named twice: where it is written and on the button. Nothing else can call it.
+      components.get(MUSIC_LAUNCH).source.match(/\bopen\b/g)?.length !== 2 ||
+      !text(MUSIC_LAUNCH).includes("asyncfunctionopen(){if(!url||opening)return") ||
+      !text(MUSIC_LAUNCH).includes("const{default:View}=awaitimport('./MusicAssistant.svelte')if(here&&url)assistant.set({View,url})")) {
     complain(MUSIC_LAUNCH, 'only a tap on the launch button may open Music Assistant')
   }
   for (const file of [MUSIC_TILE, MUSIC_CONTROLS]) {
