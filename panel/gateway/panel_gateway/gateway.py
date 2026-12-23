@@ -137,6 +137,13 @@ class Gateway:
             attribute_keys[VIEWER] = attribute_keys.get(VIEWER, frozenset()) | {
                 "paused", "interval_seconds", "pause_auto_resume_s",
             }
+        changed = config.policy.last_changed_entities
+        if config.card_actions:
+            # Tie a ringing slot to the start of that alarm, even if a later run
+            # has the same duration and label. This mark is never a feature field.
+            changed = changed | (policy.view_entities("home") & {
+                f"input_boolean.kitchen_timer_{n}_ringing" for n in (1, 2, 3)
+            })
         self.upstream = Upstream(
             transport=transport,
             url=config.ha_url,
@@ -152,7 +159,7 @@ class Gateway:
             observed_attributes=config.policy.confirm_attributes,
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
-            last_changed_entities=config.policy.last_changed_entities,
+            last_changed_entities=changed,
         )
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
         self.calendar: CalendarFeed | None = None

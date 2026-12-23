@@ -929,14 +929,15 @@ class Upstream:
     def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
         """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
 
-        Only for opted-in garage covers. A missing or unrecognized state clears
+        Only for opted-in garage covers and kitchen alarm indicators. A missing or unrecognized state clears
         it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
         HA attributes, ``lu`` and receipt time are never read.
         """
         if eid not in self._last_changed:
             return
         seconds: int | None = None
-        if state in ("open", "opening", "closed", "closing"):
+        alarm = eid.startswith("input_boolean.kitchen_timer_") and eid.endswith("_ringing")
+        if state in (("on", "off") if alarm else ("open", "opening", "closed", "closing")):
             if "lc" in data:
                 seconds = last_changed_seconds(data["lc"])
             elif keep:

@@ -49,6 +49,14 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/art_frame.py \
      panel/gateway/panel_gateway/art_reference.py \
      panel/gateway/panel_gateway/board_frame.py \
+     panel/gateway/panel_gateway/board_actions.py \
+     panel/gateway/panel_gateway/calendar_actions.py \
+     panel/gateway/panel_gateway/card_context.py \
+     panel/gateway/panel_gateway/card_http.py \
+     panel/gateway/panel_gateway/countdown_actions.py \
+     panel/gateway/panel_gateway/movie_actions.py \
+     panel/gateway/panel_gateway/notice_actions.py \
+     panel/gateway/panel_gateway/timer_actions.py \
      panel/gateway/panel_gateway/board_status.py \
      panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/camera_http.py \

@@ -31,7 +31,7 @@ from panel_gateway.gateway import Gateway, TokenBucket
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 
 PATH = "/assets/card-actions"
-_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate"})
+_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_BODY = 65_536

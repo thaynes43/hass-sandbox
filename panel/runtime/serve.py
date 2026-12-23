@@ -348,7 +348,9 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         try:
             if not isinstance(document, dict):
                 raise PolicyError("controls_shape")
-            controls = compile_lan_controls(bindings, displays, document)
+            controls = compile_lan_controls(
+                bindings, displays, document, garage_stop=_opt_in("PANEL_GARAGE_STOP"),
+            )
         except (PolicyError, ValueError):
             raise ConfigError("PANEL_CONTROLS_FILE contains invalid grants") from None
         policy = controls.policy
@@ -358,6 +360,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         lan_displays=controls.lan_displays if controls else displays if mode == "lan" else {},
         lan_controls=controls,
         photo_settings=_opt_in("PANEL_PHOTO_SETTINGS"),
+        card_actions=_opt_in("PANEL_CARD_ACTIONS"),
         allowed_origins=frozenset({origin}),
         ha_url=ha_url,
         ha_token=env_token("PANEL_HA_TOKEN"),
@@ -510,6 +513,14 @@ def create_app() -> FastAPI:
             methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         )
 
+    if config.card_actions:
+        from panel_gateway import board_actions, calendar_actions, countdown_actions, movie_actions, notice_actions, timer_actions
+        from panel_gateway.card_http import mount_card_actions
+
+        mount_card_actions(app, gateway, {
+            "board": board_actions, "calendar": calendar_actions, "countdown": countdown_actions,
+            "movie": movie_actions, "notice": notice_actions, "timer": timer_actions,
+        })
     if config.photo_settings:
         from panel_gateway.photo_http import mount_photo_settings
 
