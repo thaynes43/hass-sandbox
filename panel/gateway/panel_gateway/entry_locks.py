@@ -8,26 +8,32 @@ reading only. Nothing here calls a service, retries, or writes a helper.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from panel_gateway.clock import Clock
-from panel_gateway.connected import ConnectedFeature
+from panel_gateway.connected import ConnectedFeature, lock_helpers
 from panel_gateway.policy import LAST_CHANGED_MARKER, Policy, last_changed_seconds
 from panel_gateway.upstream import Upstream
 
 log = logging.getLogger("panel_gateway")
 
-# wall_display_entry_locks_pending.yaml waits 60 s for the lock and then writes "error". A
-# failed call or a restart ends it before that, and the helper then keeps the request forever.
-REQUEST_LIMIT = 60.0 + 30.0
+# wall_display_entry_locks_pending.yaml waits this long for the lock and then writes "error".
+# A panel's command that nobody answers waits as long.
+HOUSE_WAIT = 60.0
+# A failed call or a restart ends that automation early, and the helper then keeps the
+# request forever. This is late enough never to run ahead of the automation's own answer.
+REQUEST_LIMIT = HOUSE_WAIT + 30.0
 # Only the wall dashboard resets a helper, so a failure nobody acts on is dropped after this.
 FAILURE_LIMIT = 30 * 60.0
 # A helper that HA does not report for this long is gone, not restarting.
 _LOST_LIMIT = 60.0
+_SECOND = 1.0  # HA's times are read in whole seconds
 
 ARRIVAL = {"locking": "locked", "unlocking": "unlocked"}
 SERVICES = {"lock": "locking", "unlock": "unlocking"}
@@ -64,7 +70,7 @@ class EntryLocks:
     ) -> None:
         self._upstream, self._clock, self._wall, self._changed = upstream, clock, wall, changed
         views: dict[str, tuple[tuple[str, str], ...]] = {}
-        self._helpers: dict[str, str] = {}
+        self._helpers = lock_helpers(policy)
         for view_id, view in policy.views.items():
             locks = [
                 feature for key in view.features
@@ -72,18 +78,44 @@ class EntryLocks:
             ]
             if locks:
                 views[view_id] = tuple((feature.key, feature.entity) for feature in locks)
-            self._helpers |= {f.entity: f.pending_helper for f in locks if f.pending_helper is not None}
         self.views = views
         self._locks = frozenset(entity for rows in views.values() for _, entity in rows)
         self._stands: dict[str, str] = {}
+        self._moved: dict[str, float] = {}  # when the lock last really changed
         self._helper_asks: dict[str, Ask] = {}
         self._panel_asks: dict[str, Ask] = {}
         self._lost: dict[str, float] = {}
         self._lost_noted = 0
+        self._due: float | None = None
+        self._timer: asyncio.Task[None] | None = None
 
-    def helpers(self, view_id: str) -> frozenset[str]:
-        """The request helpers a view's locks need, already bound and read on Home."""
-        return frozenset(self._helpers[entity] for _, entity in self.views.get(view_id, ()) if entity in self._helpers)
+    def stop(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+        self._timer = self._due = None
+
+    def _plan(self) -> None:
+        """Wake every display at the next moment that time alone changes what a request reads."""
+        now = self._clock.now()
+        due = min((
+            at for ask in (*self._helper_asks.values(), *self._panel_asks.values()) if not ask.done
+            for at in (ask.late, ask.late + FAILURE_LIMIT) if at > now
+        ), default=None)
+        if due != self._due:
+            self.stop()
+            if due is not None:
+                self._due = due
+                self._timer = asyncio.ensure_future(self._wake(due - now))
+
+    async def _wake(self, delay: float) -> None:
+        await self._clock.sleep(delay)
+        self._timer = self._due = None
+        self._changed()
+        self._plan()
+
+    def helpers(self, views: Iterable[str | None]) -> frozenset[str]:
+        """Every request helper while an open view shows a lock. They are read beside it, and no view waits for them."""
+        return frozenset(self._helpers.values()) if any(view in self.views for view in views) else frozenset()
 
     # -- the wall's helpers and the locks themselves ---------------------------------
 
@@ -94,14 +126,25 @@ class EntryLocks:
     def upstream_changed(self) -> None:
         upstream, now = self._upstream, self._clock.now()
         for lock in self._locks:
-            helper = self._helpers.get(lock)
-            if helper is not None and upstream.scope_ready(frozenset({helper})):
-                self._hear(lock, upstream.states.get(helper), self._time(helper), now)
+            if (helper := self._helpers.get(lock)) is not None:
+                if upstream.optional_wanted(helper):
+                    word, asked = upstream.optional.get(helper, (None, None))
+                    self._hear(lock, word, asked, now)
+                else:
+                    self._lost.pop(lock, None)
             if upstream.scope_ready(frozenset({lock})):
-                self._stand(lock, upstream.states.get(lock), self._time(lock), now)
+                changed = upstream.attributes.get(lock, {}).get(LAST_CHANGED_MARKER)
+                self._stand(lock, upstream.states.get(lock), last_changed_seconds(changed), now)
+            # HA sends the lock and its helper in any order, and after an outage both at once.
+            ask, state = self._helper_asks.get(lock), self._stands.get(lock)
+            if ask is not None and state is not None and (
+                ARRIVAL.get(ask.word) == state or self._moved.get(lock, -math.inf) >= ask.late - _SECOND / 2
+            ):
+                ask.done = True
+        self._plan()
 
-    def _time(self, entity: str) -> int | None:
-        return last_changed_seconds(self._upstream.attributes.get(entity, {}).get(LAST_CHANGED_MARKER))
+    def _age(self, at: int | None) -> float:
+        return max(0.0, self._wall().timestamp() - at) if at is not None else 0.0
 
     def _hear(self, lock: str, word: str | None, asked: int | None, now: float) -> None:
         generation = self._upstream.generation
@@ -119,9 +162,8 @@ class EntryLocks:
             # A restart restores the helper with a new time. It is still the same request.
             prior.asked, prior.generation = asked, generation
             return
-        age = max(0.0, self._wall().timestamp() - asked) if asked is not None else 0.0
         limit = 0.0 if word == "error" or asked is None else REQUEST_LIMIT
-        self._helper_asks[lock] = Ask(word, now - age + limit, asked, generation)
+        self._helper_asks[lock] = Ask(word, now - self._age(asked) + limit, asked, generation)
         panel = self._panel_asks.get(lock)
         if word in ARRIVAL and panel is not None and panel.failed(now):
             del self._panel_asks[lock]
@@ -132,12 +174,9 @@ class EntryLocks:
             return
         moved = self._stands.get(lock, state) != state
         self._stands[lock] = state
-        helper, panel = self._helper_asks.get(lock), self._panel_asks.get(lock)
-        if helper is not None and (ARRIVAL.get(helper.word) == state or (
-            # One snapshot can bring an old change and a later failure together.
-            moved and helper.failed(now) and (changed is None or helper.asked is None or changed >= helper.asked)
-        )):
-            helper.done = True
+        if moved:
+            self._moved[lock] = now - self._age(changed)
+        panel = self._panel_asks.get(lock)
         if panel is not None and (ARRIVAL.get(panel.word) == state or (moved and panel.failed(now))):
             del self._panel_asks[lock]
 
@@ -148,15 +187,16 @@ class EntryLocks:
         if (word := SERVICES.get(service)) is None:
             return None
         now = self._clock.now()
-        ask = self._panel_asks[lock] = Ask(word, now + REQUEST_LIMIT)
+        ask = self._panel_asks[lock] = Ask(word, now + HOUSE_WAIT)
         helper = self._helper_asks.get(lock)
         if helper is not None and helper.failed(now):
             helper.done = True
         self._changed()
+        self._plan()
         return ask
 
     def answer(self, lock: str, ask: Ask, status: str | None) -> None:
-        """The command let go of the lock. Without an answer the request keeps its own limit."""
+        """The command let go of the lock. ``None`` is silence: the request then keeps its own limit."""
         if self._panel_asks.get(lock) is not ask:
             return  # The lock arrived, or a newer request took its place.
         if status == "error":
@@ -164,6 +204,7 @@ class EntryLocks:
         elif status in ("confirmed", "rejected", "interrupted"):
             del self._panel_asks[lock]
         self._changed()
+        self._plan()
 
     # -- what displays are sent ------------------------------------------------------
 
