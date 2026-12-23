@@ -204,11 +204,14 @@ additional events. All test events are made up.
   returns to the grid. A partial report carries a warning.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
+  A dependency that is well shows its own sign, such as a cloud.
   The 1280 x 720 display keeps every fault and counts the healthy checks it
   leaves out. In a half-width place the card says only **All OK**, how many
   are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
-  passing count and individual results. The publisher may provide only
+  passing count and individual results, with the names and readings of the
+  house. **Alert history** has the newest 20 changes and notes, each with a
+  sign, and says how many there are. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
   heartbeat or lost connection clears the results, including passing counts.
   Alert history shows up to 20 recent transitions across the published

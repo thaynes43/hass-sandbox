@@ -3,8 +3,8 @@
   import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
   import { createHealthActions } from '../core/health-actions.ts'
   import {
-    alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel,
-    type HealthCheck, type HealthLane, type Repair,
+    alertCount, alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel,
+    type HealthCheck, type HealthLane,
   } from '../core/health-detail.ts'
   import { failingFor, type Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
@@ -60,6 +60,12 @@
   const cure = $derived(current && repair ? $panel?.repairs[current.label] ?? '' : '')
   if (actions) onDestroy(actions.destroy)
 
+  /** The signs Home has a shape for. The others come with this sheet. */
+  const SIGNS: Record<string, string> = {
+    ok: 'check', success: 'check', critical: 'alert', warning: 'alert', degraded: 'alert', unknown: 'access-unknown',
+    pending: 'countdown', unmuted: 'notifications',
+  }
+  const signOf = (entry: Entry) => (entry.healthReport as { icon?: string } | undefined)?.icon
   const KINDS = [['dependency', 'Dependencies'], ['checker', 'Checkers'], ['', 'Other readings']]
   /** The healthy checks in the groups of the house's own page. The rest stay together, worst first. */
   function groups(lane: HealthLane): [title: string, checks: HealthCheck[]][] {
@@ -87,8 +93,8 @@
   }
 </script>
 
-{#snippet sign(status: Repair['status'])}
-  <span class="sign" data-repair={status}><Icon name="repair-{status}" /></span>
+{#snippet sign(kind: string)}
+  <span class="sign" data-sign={kind}><Icon name={SIGNS[kind] ?? `sign-${kind}`} /></span>
 {/snippet}
 
 {#snippet note()}
@@ -165,6 +171,7 @@
       <section class="stack scroll" data-testid="health-history" aria-label="Alert history" tabindex="0">
         <div class="row">
           <h2 class="grow">Recent alert history</h2>
+          {#if alertCount(entries) > alerts.length}<p class="stamp">Latest {alerts.length} of {alertCount(entries)}</p>{/if}
           {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready && alerts.length}
             <button type="button" class="chip" class:fail={$panel.armed?.op === 'clear'} data-testid="health-clear" disabled={busy} aria-busy={$panel.sending?.op === 'clear'}
               onclick={() => void actions?.press({ op: 'clear' })}>{$panel.sending?.op === 'clear' ? 'Clearing…' : $panel.armed?.op === 'clear' ? 'Tap again to clear' : 'Clear Alert History'}</button>
@@ -183,7 +190,7 @@
                 <span role="cell" class="stamp">{wallLabel(alert.time, now)}</span>
                 <span role="rowheader">{alert.label}</span>
                 <span role="cell">{alert.name}</span>
-                <span role="cell">{alert.before}{alert.elapsed ? ' for ' + alert.elapsed : ''} → {alert.after}</span>
+                <span role="cell" class="told">{@render sign(alert.sign)}{alert.words}</span>
               </div>
             {/each}
           </div>
@@ -235,7 +242,8 @@
               {:else}
                 <p class="told">
                   {#if repair.status !== 'idle'}{@render sign(repair.status)}{/if}
-                  {repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}
+                  <!-- A failed group names each device below. -->
+                  {repairText(repair.status === 'failed' && repair.devices.length ? { ...repair, says: '' } : repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}
                 </p>
                 {#each repair.devices as device (device.name)}
                   <p class="told">{@render sign(device.status)}{device.name}<span class="stamp">{device.says || device.status.replace('_', ' ')}</span></p>
@@ -311,8 +319,8 @@
                   {#if tile}
                     {@const repair = repairOf(entry)}
                     {@const failed = repair?.status === 'failed'}
-                    <span class="tick" role="img" aria-label={failed ? 'Repair failed' : check.word}><Icon name={failed ? 'repair-failed'
-                      : entry.kind === 'dependency' ? `on ${entry.label}` : rank === 'ok' ? 'check' : rank === 'fault' ? 'alert' : 'access-unknown'} /></span>
+                    <span class="tick" role="img" aria-label={failed ? 'Repair failed' : check.word}>{#if signOf(entry) && !failed}<Icon path={signOf(entry)} />{:else}<Icon name={failed ? 'sign-failed'
+                      : rank === 'ok' ? 'check' : rank === 'fault' ? 'alert' : 'access-unknown'} />{/if}</span>
                     <button class="drill" type="button" value={entry.label} onclick={() => show(entry.label)}>{entry.label}</button>
                     <span class="stamp">{failingFor(entry, now) || (rank !== 'ok' ? '' : muted ? 'Muted' : report?.total ? `${report.passing}/${report.total}` : '')}</span>
                     <Icon name="next" />
@@ -428,16 +436,20 @@
     color: var(--caution, var(--on-attention));
   }
 
-  .sign[data-repair='in_progress'] {
+  .sign:is([data-sign='in_progress'], [data-sign='note']) {
     color: var(--primary);
   }
 
-  .sign[data-repair='success'] {
+  .sign:is([data-sign='success'], [data-sign='ok']) {
     color: var(--ok, var(--good));
   }
 
-  .sign[data-repair='failed'] {
+  .sign:is([data-sign='failed'], [data-sign='critical']) {
     color: var(--critical, var(--on-error));
+  }
+
+  .sign:is([data-sign$='muted'], [data-sign='unknown'], [data-sign='idle']) {
+    color: var(--quiet);
   }
 
   .sign :global(svg) {
@@ -446,15 +458,11 @@
   }
 
   /* These shapes come with this sheet, not with Home. */
-  .board :global([data-icon='repair-pending']) { d: path('M6 2h12M6 22h12M7 2v4l5 6 5-6V2M7 22v-4l5-6 5 6v4'); }
-  .board :global([data-icon='repair-in_progress']) { d: path('M20 7a5 5 0 0 1-7 5l-7 8a2 2 0 0 1-3-3l8-7a5 5 0 0 1 6-7l-3 3 1 3 3 1Z'); }
-  .board :global([data-icon='repair-success']) { d: path('M4 12l5 5L20 6'); }
-  .board :global([data-icon='repair-failed']) { d: path('M6 9h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM12 9V4M12 3h.1M7.5 12.5l3 3m0-3-3 3M13.5 12.5l3 3m0-3-3 3M9 18.5h6'); }
-  .board :global([data-icon^='on ']) { d: path('M10 7H7a5 5 0 0 0 0 10h3m4-10h3a5 5 0 0 1 0 10h-3M8 12h8'); }
-  .board :global([data-icon='on Zigbee']) { d: path('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM8 8.5h8l-8 7h8'); }
-  .board :global([data-icon='on Z-Wave']) { d: path('M9 11h7l-7 9h7M10 7a6 6 0 0 1 9-1M10 3a10 10 0 0 1 12 1'); }
-  .board :global([data-icon='on MQTT Broker']) { d: path('M12 12h.1M8.5 8.5a5 5 0 0 0 0 7m7 0a5 5 0 0 0 0-7M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14'); }
-  .board :global([data-icon='on Cloud']) { d: path('M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z'); }
+  .board :global([data-icon='sign-in_progress']) { d: path('M20 7a5 5 0 0 1-7 5l-7 8a2 2 0 0 1-3-3l8-7a5 5 0 0 1 6-7l-3 3 1 3 3 1Z'); }
+  .board :global([data-icon='sign-failed']) { d: path('M6 9h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM12 9V4M12 3h.1M7.5 12.5l3 3m0-3-3 3M13.5 12.5l3 3m0-3-3 3M9 18.5h6'); }
+  .board :global([data-icon='sign-note']) { d: path('M6 9h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM12 9V4M12 3h.1M9 13v1m6-1v1M9 18h6'); }
+  .board :global([data-icon='sign-muted']) { d: path('M3 18c5-4 0-13 9-14 9 1 4 10 9 14ZM10 21h4M3 3l18 18'); }
+  .board :global([data-icon='sign-idle']) { d: path('M7 12h10'); }
 
   .board:has(> .pending) {
     grid-template-rows: auto auto minmax(0, 1fr);
@@ -646,6 +654,12 @@
     grid-column: 2 / -1;
     font-size: 0.88em;
     padding-bottom: 0.3em;
+    /* A long reading ends here. The page of its check has all of it. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
   }
 
   .why .word {

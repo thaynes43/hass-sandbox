@@ -194,14 +194,26 @@ def install_week(views, records):
                 "checks_summary": {"total": 3, "ok": 3, "non_ok": 0},
                 "checks": [
                     {"name": "Web UI", "status": "ok", "detail": "200 OK"},
-                    {"name": "Integration Status", "status": "ok", "detail": "NeverShow"},
+                    {"name": "Integration Status", "status": "ok", "detail": "https://NeverShow.example/config token=NeverShow"},
                     {"name": "Coordinator Ping", "status": "ok", "detail": "12ms",
                      "last_changed": "2001-12-20T11:10:09"},
                 ],
             },
             "mqtt_broker": {
                 "status": "degraded", "last_check": "2001-12-21T14:33:00",
-                "checks": [{"name": "Broker Connectivity", "status": "critical", "detail": "timeout"}],
+                "checks": [
+                    {"name": "Broker Connectivity", "status": "critical", "detail": "timeout"},
+                    {"name": "Made-up side door", "status": "warning", "detail": "timeout (partial failure)"},
+                    {"name": "Retained topics", "status": "warning", "detail": "At 192.0.2.7 " + "a reading that goes on, " * 12},
+                ],
+                "alert_history": [
+                    {"timestamp": "2001-12-21T14:30:00", "check": "Broker Connectivity", "from_status": "ok",
+                     "to_status": "critical", "previous_state_duration_s": 3600},
+                    {"timestamp": "2001-12-21T14:31:00", "is_note_event": True, "check": "agent",
+                     "detail": "Restarted the made-up broker, see https://NeverShow.example/42"},
+                    *({"timestamp": f"2001-12-20T{hour:02}:00:00", "check": "Broker Connectivity", "from_status": "critical",
+                       "to_status": "ok"} for hour in range(23)),
+                ],
             },
             "ups": {"status": "ok", "checks": [], "checks_summary": {"total": 24, "ok": 24, "non_ok": 0}},
             "printer": {

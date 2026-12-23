@@ -298,7 +298,10 @@ async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple
             return False
         started = then.status == "in_progress" or then.last != last
         # The controller can also refuse, as Z-Wave does between two restarts. It publishes why, and no attempt.
-        return started or then.status == "failed" and (then.status, then.says) != (now.status, now.says)
+        # A second refusal with the same words changes nothing, but the limit it names still holds.
+        return started or then.status == "failed" and (
+            (then.status, then.says) != (now.status, now.says) or then.refused is not None and then.refused > ctx.now
+        )
 
     try:
         await _send(ctx, "start_repair", {"checker_id": checker_id}, answered)

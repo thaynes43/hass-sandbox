@@ -3218,7 +3218,25 @@ async function checkWeek(display) {
   const resultRows = healthResults.getByRole('row')
   assert.deepEqual(await resultRows.nth(1).getByRole('cell').allTextContents(), ['critical', 'timeout', '—'])
   assert.equal(await resultRows.nth(1).getByRole('rowheader').textContent(), 'Broker Connectivity')
+  // The names and readings of the house, whole, and without the address in one of them.
+  assert.deepEqual(await healthResults.getByRole('rowheader').allTextContents(), ['Broker Connectivity', 'Made-up side door', 'Retained topics'])
+  assert.deepEqual(await resultRows.nth(2).getByRole('cell').allTextContents(), ['warning', 'timeout (partial failure)', '—'])
+  assert.match(await resultRows.nth(3).innerText(), /At … a reading that goes on,/)
+  assert.doesNotMatch(await healthResults.innerText(), /192\.0/)
+  // A long reading makes its row higher. It pushes nothing out of its column.
+  const cells = await resultRows.evaluateAll(rows => rows.map(row => Array.from(row.children, cell => [Math.round(cell.getBoundingClientRect().left), cell.scrollWidth - cell.clientWidth])))
+  assert.ok(cells.every(row => row.every(([left, over], column) => left === cells[0][column][0] && over <= 0)), JSON.stringify(cells))
   await backToChecks.tap()
+  await id('health-detail').getByRole('button', { name: 'Alert history' }).tap()
+  const history = id('health-history')
+  await history.getByText('Latest 20 of 25', { exact: true }).waitFor()
+  const line = history.getByRole('row')
+  assert.deepEqual([await line.nth(1).getByRole('cell').allTextContents(), await line.nth(1).locator('[data-sign]').getAttribute('data-sign')],
+    [['2:31 PM', 'Agent', 'Restarted the made-up broker, see …'], 'note'])
+  assert.deepEqual([await line.nth(2).getByRole('cell').allTextContents(), await line.nth(2).locator('[data-sign]').getAttribute('data-sign')],
+    [['2:30 PM', 'Broker Connectivity', 'OK for 1h → critical'], 'critical'])
+  assert.doesNotMatch(await history.innerText(), /NeverShow/)
+  await id('health-detail').getByRole('button', { name: 'Back to checks' }).tap()
   await openCheck('UPS')
   assert.match(await healthResults.innerText(), /24 of 24 passing/)
   assert.match(await healthResults.innerText(), /No individual results reported/)

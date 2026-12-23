@@ -190,14 +190,14 @@ def _details(*checks: object, **extra: object) -> dict[str, Any]:
     return row
 
 
-def test_only_safe_results_survive_the_upstream_and_projection() -> None:
+def test_only_readable_results_survive_the_upstream_and_projection() -> None:
     secret = "SyntheticSecret"
     raw = {"zigbee": _entry(
         "degraded", last_check=CHECKED, checks_summary={"total": 3, "ok": 1, "non_ok": 2},
         checks=[
             _reading(),
-            _reading("Web UI", "Connection error: " + secret, status="critical", last_changed="2026-02-29T00:00:00"),
-            _reading("sensor.private", "https://synthetic.invalid", status=secret, last_changed=secret),
+            _reading("Web UI", f"See https://synthetic.invalid?token={secret}", status="critical", last_changed="2026-02-29T00:00:00"),
+            _reading("https://synthetic.invalid", {"text": secret}, status=secret, last_changed=secret),
         ],
         alert_history=[{"detail": secret}], repair_state={"status": "running", "detail": secret},
     )}
@@ -205,30 +205,32 @@ def test_only_safe_results_survive_the_upstream_and_projection() -> None:
     model = _model("degraded", raw)
     (row,) = _health(model).values()
     assert row["healthReport"] == {
-        "checked": CHECKED, "total": 3, "passing": 1, "clipped": False,
+        "checked": CHECKED, "total": 3, "passing": 1, "clipped": False, "icon": table._SIGNS["Zigbee"],
         "results": [
             {"name": "Coordinator Ping", "state": "ok", "value": "12ms", "changed": CHANGED},
-            {"name": "Web UI", "state": "critical", "value": None, "changed": None},
+            {"name": "Web UI", "state": "critical", "value": "See …", "changed": None},
             {"name": "Check 3", "state": None, "value": None, "changed": None},
         ],
     }
-    for private in ("ynthetic", "sensor.private", "https:", "Connection error", "invalid", "2026-02-29"):
+    for private in ("ynthetic", "token", "https:", "invalid", "2026-02-29"):
         assert private not in repr(report) and private not in json.dumps(model)
     assert all("healthReport" not in entry for entry in model.values() if entry is not row)
 
 
 @pytest.mark.parametrize(("detail", "shown"), [
     ("round-trip 7ms", "round-trip 7ms"), ("200 OK", "200 OK"), ("online", "online"),
-    ("HTTP 503", "HTTP 503"), ("timeout", "timeout"), ("7% (critical ≤10%)", "7%"),
-    ("humidity: 69.1", "69.1% humidity"), ("temperature: 78.0 (above warning 75)", "Temperature 78.0"),
+    ("HTTP 503", "HTTP 503"), ("timeout", "timeout"), ("7% (critical ≤10%)", "7% (critical ≤10%)"),
+    ("humidity: 69.1", "69.1% humidity"), ("temperature: 78.0 (above warning 75)", "Temperature 78.0 (above warning 75)"),
     ("active", "active"), ("ok", "ok"), ("queue_remaining=3", "Queue size 3"),
-    ("25 event sensors discovered (15 camera, 10 entry)", "25 event sensors discovered"),
-    ("ping timeout (5s)", "Timeout after 5s"), ("timeout (3 attempts)", "Timeout after 3 attempts"),
-    ("state: on", "on"), ("dependency unavailable: Synthetic", None),
-    ("12ms https://synthetic.invalid", None), ("12ms\n", None), ("synthetic secret", None),
-    ("72% (sensor.synthetic)", None), pytest.param("1" * 100000 + "ms", None, id="oversized"), (False, None), ([], None),
+    ("25 event sensors discovered (15 camera, 10 entry)", "25 event sensors discovered (15 camera, 10 entry)"),
+    ("ping timeout (5s)", "ping timeout (5s)"), ("timeout (partial failure)", "timeout (partial failure)"),
+    ("synthetic-voice-0.6b-v2 · 18ms", "synthetic-voice-0.6b-v2 · 18ms"),
+    ("Newest event 52s ago (binary_sensor.synthetic_door)", "Newest event 52s ago (synthetic door)"),
+    ("Error: SyntheticPool(host='192.0.2.7', port=80): [Errno 111] Connection refused", "Error: connection refused"),
+    ("12ms https://synthetic.invalid", "12ms …"), ("12ms\n", "12ms"), ("https://synthetic.invalid", None),
+    pytest.param("1" * 100000 + "ms", None, id="oversized"), (False, None), ([], None),
 ])
-def test_result_values_are_whole_measurements_or_known_states(detail: object, shown: str | None) -> None:
+def test_a_reading_is_what_the_check_wrote_without_addresses(detail: object, shown: str | None) -> None:
     assert _details(_reading(detail=detail))["healthReport"]["results"][0]["value"] == shown
 
 
@@ -253,7 +255,7 @@ def test_a_fault_carries_the_time_of_its_oldest_failing_result() -> None:
 def test_summary_only_reports_and_invalid_or_contradictory_counts() -> None:
     summary = {"total": 45, "ok": 45, "non_ok": 0}
     assert _details(checks_summary=summary)["healthReport"] == {
-        "checked": CHECKED, "total": 45, "passing": 45, "clipped": False, "results": [],
+        "checked": CHECKED, "total": 45, "passing": 45, "clipped": False, "icon": table._SIGNS["Zigbee"], "results": [],
     }
     bad_counts: tuple[object, ...] = (
         None, [], {"total": True, "ok": 1, "non_ok": 0}, {"total": 5, "ok": 5, "non_ok": 1},
@@ -286,12 +288,13 @@ def _event(**extra: object) -> dict[str, object]:
     }
 
 
-def test_history_keeps_only_public_transitions_and_current_mute() -> None:
+def test_history_keeps_transitions_notes_and_the_current_mute() -> None:
     alerts = [
-        _event(check="sensor.private", previous_state_duration_s=True),
+        _event(check="synthetic_side_door", previous_state_duration_s=True), _event(check="https://synthetic.invalid"),
         _event(timestamp=CHANGED, is_mute_event=True, from_status="unmuted", to_status="muted"),
         _event(is_repair_event=True, from_status="in_progress", to_status="failed"),
-        _event(is_note_event=True, check="private"),
+        _event(is_note_event=True, check="agent", detail="Restarted the synthetic plug, see http://synthetic.invalid/42"),
+        _event(is_note_event=True, check=None, detail="Looks fine"), _event(is_note_event=True), _event(is_note_event=True, detail=7),
         _event(to_status="synthetic"), _event(from_status=[]),
         _event(timestamp="2026-02-29T00:00:00"), None, 10,
     ]
@@ -301,11 +304,16 @@ def test_history_keeps_only_public_transitions_and_current_mute() -> None:
     data = row["healthReport"]
     assert data["muted"] is True and data["until"] == CHECKED
     assert data["history"] == [
-        {"time": CHECKED, "name": "Check", "before": "unknown", "after": "critical", "seconds": None},
+        {"time": CHECKED, "name": "Synthetic side door", "before": "unknown", "after": "critical", "seconds": None},
+        {"time": CHECKED, "name": "Check", "before": "unknown", "after": "critical", "seconds": 325},
         {"time": CHECKED, "name": "Auto-repair", "before": "in_progress", "after": "failed", "seconds": 325},
+        {"time": CHECKED, "name": "Agent", "note": "Restarted the synthetic plug, see …"},
+        {"time": CHECKED, "name": "Note", "note": "Looks fine"},
         {"time": CHANGED, "name": "Alerts", "before": "unmuted", "after": "muted", "seconds": 325},
     ]
-    for private in ("ynthetic", "movie_room_sonos", "private", "https:", "2026-02-29"):
+    # The notes with nothing to read count, as on the deployed card.
+    assert data["alerts"] == 8
+    for private in ("invalid", "movie_room_sonos", "http", "2026-02-29", "private"):
         assert private not in repr(upstream_value(ATTRIBUTE, raw)) and private not in json.dumps(model)
     assert _rows(raw, "unavailable") == {}
     assert _details(muted=False, muted_until=CHECKED)["healthReport"]["until"] is None
@@ -324,6 +332,8 @@ def test_history_is_limited_across_the_board_before_retention_and_transfer() -> 
     assert sum(len(row["healthReport"].get("history", [])) for row in rows.values()) == 20
     baseline = _rows({key: _entry(last_check=CHECKED) for key in IDS})
     assert len(json.dumps(rows)) - len(json.dumps(baseline)) < 4096
+    # The sheet can say how many there are in all.
+    assert sum(row["healthReport"]["alerts"] for row in rows.values()) == 25 * 50 + 1
 
 
 # --- rows ------------------------------------------------------------------------------
@@ -335,6 +345,15 @@ def test_a_row_is_exactly_the_public_shape() -> None:
         {"label": "MQTT Broker", "group": "health", "kind": "dependency", "state": "critical", "attributes": {}},
         {"label": "Movie Room Sonos", "group": "health", "kind": "checker", "state": None, "attributes": {}},
     ]
+
+
+def test_each_dependency_has_a_drawing_of_its_own() -> None:
+    rows = _rows({key: _entry(last_check=CHECKED) for key in IDS})
+    icons = {row["label"]: row["healthReport"].get("icon") for row in rows.values()}
+    assert {label for label, icon in icons.items() if icon} == DEPENDENCIES
+    assert len({icon for icon in icons.values() if icon}) == len(DEPENDENCIES)
+    # Path data for a 24-unit grid, and nothing else.
+    assert all(re.fullmatch(r"M[0-9a-zA-Z .-]{10,200}", icon) for icon in icons.values() if icon)
 
 
 def test_reported_names_and_flags_are_never_used() -> None:
@@ -538,7 +557,7 @@ async def test_rows_reach_the_panel_within_the_snapshot_and_patch_sizes() -> Non
         (diff,) = await push(change(churn))
         assert list(diff["changes"]) == [calm["UPS"]] and not diff["removed"]
         assert diff["changes"][calm["UPS"]]["healthReport"]["results"][0]["value"] == "42%"
-        churn["ups"] = _entry("ok", last_check=CHECKED, checks=[_reading("APC 900W Load", "synthetic error")])
+        churn["ups"] = _entry("ok", last_check=CHECKED, checks=[_reading("APC 900W Load", "http://synthetic.invalid")])
         (diff,) = await push(change(churn))
         assert diff["changes"][calm["UPS"]]["healthReport"]["results"][0]["value"] is None
         assert "synthetic" not in json.dumps(diff)

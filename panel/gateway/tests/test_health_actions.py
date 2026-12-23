@@ -510,29 +510,44 @@ def printer_repair(**changes: Any) -> dict[str, Any]:
     ("Restarting ESP32 (ESPHome software restart)...", "Restarting ESP32 (ESPHome software restart)…"),
     ("Waiting for recovery... 30s/300s", "Waiting for recovery… 30s/300s"),
     ("Recovered after 34s", "Recovered after 34s"),
-    ("Events resumed 34s after reload (binary_sensor.private_door)", "Events resumed 34s after reload"),
-    ("switch.private_outlet did not turn back on — check the outlet", "The outlet did not turn back on — check the outlet"),
+    ("Events resumed 34s after reload (binary_sensor.private_door)", "Events resumed 34s after reload (private door)"),
+    ("switch.private_outlet did not turn back on — check the outlet", "private outlet did not turn back on — check the outlet"),
     ("Did not recover after 300s (attempt 2; retry at 14:05)", "Did not recover after 300s (attempt 2; retry at 2:05 PM)"),
-    ("Repair error: http://private.example refused", "Repair error"),
-    ("Repair error: Private (attempt 12; retry at 00:05)", "Repair error (attempt 12; retry at 12:05 AM)"),
+    ("Repair error: http://private.example refused", "Repair error: connection refused"),
+    ("Repair error: <Private at 0x7f3a5c> (attempt 12; retry at 00:05)", "Repair error (attempt 12; retry at 12:05 AM)"),
     ("Cap reached: 3/3 restarts in 24h (next allowed 2031-12-16T09:05:00)",
      "Cap reached: 3/3 restarts in 24h (next allowed Dec 16, 9:05 AM)"),
-    ("No loaded 'private_domain' config entry found", "No loaded Protect config entry found"),
+    ("No loaded 'private_domain' config entry found", "No loaded 'private domain' config entry found"),
+    ("Study: Did not recover after 300s (attempt 2; retry at 14:05); Pink Room: Recovered after 34s\n",
+     "Study: Did not recover after 300s (attempt 2; retry at 2:05 PM); Pink Room: Recovered after 34s"),
 ])
-def test_the_known_words_about_a_repair_are_shown(written: str, shown: str) -> None:
+def test_the_words_about_a_repair_are_shown(written: str, shown: str) -> None:
     for status in ("in_progress", "success", "failed"):
         assert printer_repair(status=status, detail=written)["says"] == shown
     # The deployed card has no such line for a repair that rests or waits.
     assert all("says" not in printer_repair(status=status, detail=written) for status in ("idle", "pending"))
 
 
-@pytest.mark.parametrize("written", [
-    "Private text", "Power cycling... Private", "Recovered after 34s (Private)", "Repairing Private Room", "@", "Rate limited: next restart allowed @",
-    "Rate limited: next restart allowed 2031-13-16T09:05:00", "Did not recover after 300s (attempt 2; retry at 25:05)",
-    "Private did not turn back on — check the outlet", "switch.outlet did not turn back on — Private", "Waiting for Private...",
-    "Recovered after 34s\n", "x" * 300, "", None, 5, ["Power cycling..."],
+@pytest.mark.parametrize(("written", "shown"), [
+    ("Did not recover after 300s (attempt 2; retry at 14:05)", "Did not recover after 300s (attempt 2)"),
+    ("Repair error (attempt 2; next retry at 2031-12-16T09:05:00)", "Repair error (attempt 2)"),
+    ("Auto-heal failed; retry at 2031-12-16T09:05:00", "Auto-heal failed"),
+    # A limit of the controller holds for a tap as well.
+    ("Rate limited: next restart allowed 2031-12-16T09:05:00", "Rate limited: next restart allowed Dec 16, 9:05 AM"),
 ])
-def test_any_other_word_about_a_repair_stays_out(written: object) -> None:
+def test_no_next_try_is_promised_while_auto_repair_is_off(written: str, shown: str) -> None:
+    repair = printer_repair(
+        status="failed", detail=written, auto_repair_enabled=False, device_repairs={"Pink Room": {"status": "failed", "detail": written}},
+    )
+    assert repair["auto"] is False
+    assert (repair["says"], repair["devices"][0]["says"]) == (shown, shown)
+
+
+@pytest.mark.parametrize("written", [
+    "https://private.example/status", "192.0.2.7", "@", "Rate limited: next restart allowed 2031-13-16T09:05:00",
+    "Did not recover after 300s (attempt 2; retry at 25:05)", "x" * 300, "", None, 5, ["Power cycling..."],
+])
+def test_a_repair_with_nothing_to_read_says_nothing(written: object) -> None:
     repair = printer_repair(status="failed", detail=written, device_repairs={"Pink Room": {"status": "failed", "detail": written}})
     assert "says" not in repair
     assert repair["devices"] == [{"name": "Pink Room", "status": "failed", "says": None}]
@@ -576,7 +591,7 @@ def written(node: ast.AST) -> str:
     return text
 
 
-def test_every_sentence_a_repairable_checker_writes_is_known() -> None:
+def test_no_sentence_a_repairable_checker_writes_loses_a_word() -> None:
     if not SOURCES.is_dir():
         pytest.skip("the AppDaemon apps are not part of this checkout")
     found = set()
@@ -589,7 +604,8 @@ def test_every_sentence_a_repairable_checker_writes_is_known() -> None:
                 found.add(written(node.args[-1]))
     told = {text for text in found if text and not text.startswith(RESTING)}
     assert len(told) > 25
-    assert {text for text in told if "says" not in printer_repair(status="failed", detail=text)} == set()
+    # Something left out would leave a mark that the checker did not write.
+    assert {text for text in told if printer_repair(status="failed", detail=text).get("says", "…").count("…") != text.count("...")} == set()
 
 
 # --- The whole way, from two walls to a stand-in for AppDaemon ---
@@ -731,15 +747,21 @@ async def test_a_repair_that_fails_says_why_and_can_be_asked_for_again(monkeypat
 def test_a_repair_the_controller_refuses_is_answered_and_can_be_asked_for_again() -> None:
     house, module = plant(), ha.for_home(repair=True)
 
-    def refuse(at: str) -> Callable[[], None]:
-        detail = f"Rate limited: next restart allowed 2031-12-15T{at}:00"
+    def refuse(detail: str) -> Callable[[], None]:
         return lambda: house.checkers.update(printer=repairable(status="failed", detail=detail))
 
-    for at in ("09:40", "09:41"):
-        house.relay = refuse(at)
+    limited = f"Rate limited: next restart allowed {wall(600)}"
+    # The same reason again is no news, but its limit still holds, so nobody waits for an answer.
+    for detail in (f"Rate limited: next restart allowed {wall(300)}", limited, limited, "No repair button configured", "No repair button configured"):
+        house.relay = refuse(detail)
         assert ask(module, house, **REPAIR) == {"confirmed": True}
-    # The same reason as before is no news, and the tap stays held.
-    with pytest.raises(ValueError, match="^unconfirmed$"):
-        ask(module, house, **REPAIR)
-    refused(module, house, "conflict", **REPAIR)
-    assert len(house.calls) == 3
+    assert len(house.calls) == 5
+    # Without a limit, or once it is over, the old reason answers nothing, and the tap stays held.
+    for old in (f"Cap reached: 3/3 restarts in 24h (next allowed {wall(-60)})", "Did not recover after 300s"):
+        module = ha.for_home(repair=True)
+        house.relay = refuse(old)
+        house.relay()
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ask(module, house, **REPAIR)
+        refused(module, house, "conflict", **REPAIR)
+    assert len(house.calls) == 7

@@ -102,16 +102,22 @@ limit in characters and in UTF-8 bytes, up to 4096.
 The Home Health publisher can add `healthReport` to a `checker` or
 `dependency` entry. It carries the local wall time `checked`, counts
 `passing` and `total`, a `clipped` flag and up to 20 published `results`.
-Each result has a fixed or numbered `name`, a `state`, a recognized
-`value` and the local time `changed`. Unknown readings and times are
-null. The publisher can omit individual passing results for large groups.
+Each result has the `name`, the `state`, the `value` as the checker words it
+and the local time `changed`. A missing reading or time is null. The publisher
+can omit individual passing results for large groups.
 A failing report also carries `since`, the epoch second its oldest failing
 result began, so the panel can count the time on any clock.
-The gateway never forwards arbitrary device names, links or error messages. Of
-what a checker says about its repair, only its own known sentences pass
-(`_REPAIR_SAYS`), without the entity or the exception in them. The report can
-include the mute state and its end time. A shared limit of 20 transitions
-covers recent checks, alert muting and automatic repairs.
+A dependency carries its `icon`, path data that is fixed here (`_SIGNS`).
+
+Names, readings, notes and what a checker says about its repair go through
+`health_words.py`. It leaves out what is not for a wall: addresses, links, host
+names, paths, IDs, tokens and the inside of an exception, with "…" in their
+place. An entity ID reads as words. A name has at most 48 characters, a reading
+160, repair words 240 and a note 280. Only a display that may open Health gets
+them, and they are never logged. The report can include the mute state and its
+end time. `history` has the newest 20 lines of all checks: transitions, mutes,
+automatic repairs and notes (`time`, `name`, `note`). `alerts` counts the lines
+the controller holds for the check.
 
 ### Health actions
 
@@ -130,14 +136,15 @@ another one's tap still waits for the house.
 of a checker the controller can repair carries `repair`: `status`, `due` (epoch
 seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max` and
 `step`, and where there is something to tell `says` (how a repair goes, why it
-failed, when it tries again) and `devices`, the same for each fan. A test reads
-the checkers' source, so a new sentence there fails it until it is listed. The
+failed, when it tries again) and `devices`, the same for each fan. The
 reply to `read` names what each repair would do, for the second tap. A repair
 request names the last attempt on the screen. It is refused while one is
 pending or running, once a newer attempt is published, and for five minutes
 after an unanswered one, so no copy of a tap can cut the power twice. When the
 controller refuses, as Z-Wave does between two restarts, the reply is
-`confirmed`, `says` has the reason, and the next tap counts. A gateway that
+`confirmed`, `says` has the reason, and the next tap counts. That also holds
+for a second refusal with the same reason, until the time it names. With
+auto-repair off, `says` leaves out when the checker would try again. A gateway that
 restarts in the middle forgets the tap. The published repair and the checker,
 which ignores a start while one runs, still keep it to one repair. Cancel needs
 a pending repair, and the reply is `started`, not `confirmed`, when the repair
