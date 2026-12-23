@@ -420,6 +420,10 @@ test('shades, scenes and switches each require their own grant and reading', () 
   assert.deepEqual(moving.buttons.map(item => item.enabled), [false, true, true])
   for (const button of moving.buttons) button.invoke()
   assert.deepEqual(moving.calls.map(item => item.id), [lightKey + '.shade_stop', lightKey + '.shade_close'])
+  for (const state of ['open', 'closed', 'opening', 'closing', 'unknown', 'unavailable', null]) {
+    const stop = device('cover', 'covers', state, {}, ops).buttons[1]
+    assert.deepEqual([stop.label, stop.enabled], ['Stop', !!state && state.length < 8 && state !== 'unknown'], String(state))
+  }
   for (const device_class of ['garage', 'gate', 'door']) {
     assert.deepEqual(device('cover', 'covers', 'open', { device_class }, ops).buttons, [])
   }
@@ -454,7 +458,7 @@ test('a shade reporting open may open further only at a known partial position',
   for (const current_position of [undefined, null, true, '44', -1, 0, 100, 101, NaN, Infinity, 0.5, 44, 99.5]) {
     const { buttons, calls } = device('cover', 'covers', 'open', { current_position }, ['shade_open', 'shade_close', 'shade_stop'])
     const partial = typeof current_position === 'number' && current_position > 0 && current_position < 100
-    assert.deepEqual(buttons.map(button => button.enabled), [partial, false, true])
+    assert.deepEqual(buttons.map(button => button.enabled), [partial, true, true])
     buttons[0].invoke()
     assert.deepEqual(calls, partial ? [{ id: lightKey + '.shade_open', args: {} }] : [])
   }
