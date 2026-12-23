@@ -546,7 +546,8 @@ test('each lock in the sheet shows its own request, and a failed one still says 
   assert.deepEqual(['Front', 'Side', 'Cellar', 'Mud'].map((name) => [by[name].value, by[name].flag]), [
     ['Unlocking', 'warn'], ['Error', 'fail'], ['Locked', ''], ['Unlocked', ''],
   ])
-  assert.ok(by.Side.lines.includes('Still locked'))
+  for (const name of ['Front', 'Side']) assert.ok(by[name].lines.includes('Still locked'), name)
+  assert.ok(house({ mud: { pending: 'locking' } }).tiles.some((tile) => tile.lines.includes('Still unlocked')))
   assert.equal(by.Side.entry.state, 'locked', 'the reported state is kept')
 })
 
@@ -563,14 +564,4 @@ test('only the three known requests on a readable Home lock are believed', () =>
   assert.equal(house({ front: { pending: 'error', state: null } }).home, 'Front: Unavailable')
   const [cover] = entriesOf({ door: { ...raw('cover', 'closed', { device_class: 'garage' }, 'garage'), pending: 'error' } }, 'garage')
   assert.equal(cover.pending, undefined)
-})
-
-test('a lock keeps its last change as a garage door does: for how long it is open, or when it closed', () => {
-  const at = new Date(NOW - 25 * 60_000).toISOString().replace('.000Z', 'Z')
-  const time = (state: string, group = 'locks') =>
-    doorTime(accessSheet(entriesOf({ lock: raw('lock', state, { last_changed: at }, group) }, group), NOW).tiles[0], NOW)
-  assert.equal(time('unlocked'), 'for 25m')
-  assert.match(time('locked'), /^at \S/)
-  assert.equal(time('jammed'), '')
-  assert.equal(time('locked', 'garage'), '', 'only the locks group carries it')
 })

@@ -48,6 +48,7 @@ COPY --from=gateway /opt/panel/venv /opt/panel/venv
 COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/art_frame.py \
      panel/gateway/panel_gateway/countdown_style.py \
+     panel/gateway/panel_gateway/entry_locks.py \
      panel/gateway/panel_gateway/art_reference.py \
      panel/gateway/panel_gateway/board_frame.py \
      panel/gateway/panel_gateway/climate_actions.py \

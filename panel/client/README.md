@@ -151,16 +151,27 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
-- Lunch shows the selected schools together. If the cutoff date has no
-  listings, Home labels the next published menu with its date. Tap Lunch
+- Lunch shows the selected schools together, whole and without a touch. It
+  takes the largest type that fits. A crowded day runs its dishes together
+  before the type gets small, and only a menu too long for the smallest
+  size scrolls. The heading says which day the menu is for: today,
+  tomorrow, or the next listed one. On a day off it says **No school today**
+  and shows the first menu after the break. Tap Lunch
   for the Monday-to-Friday comparison, then a school for its published
   months and a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows.
-- Schedule opens the six-day rotation by period when available. Choose a
+- Schedule shows today and the next school day with their dates. An amber
+  clock marks an early release or a delay. On a day off the first row gives
+  the calendar's reason, such as a holiday. **Schedule is not updating** or
+  **School lunch is not updating** means the source failed; a day off never
+  uses those words. Tap it for the six-day rotation by period. Choose a
   date to see that day's note, classes and reported times. **Rotation**
   returns to the grid. A partial report carries a warning.
-- Health shows the heartbeat age and groups checks that need attention.
+- Health on Home lists every dependency and check, faults first with how
+  long they have failed, and rings the card in the color of the worst one.
+  The 1280 x 720 display keeps every fault and counts the healthy checks it
+  leaves out. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
   passing count and individual results. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
