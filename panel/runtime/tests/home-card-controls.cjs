@@ -133,6 +133,58 @@ async function timer(wall, spectator, send) {
   })
 }
 
+async function alarm(wall, spectator, send) {
+  const { id, page, observed } = wall
+  const epoch = String(observed.current().epoch)
+  const calls = []
+  const episode = 'd'.repeat(32)
+  const slots = [
+    { slot: 1, state: 'paused', episode: 'c'.repeat(32), actions: ['add', 'cancel'] },
+    { slot: 2, state: 'idle', episode: null, actions: [] },
+    { slot: 3, state: 'ringing', episode, actions: ['stop'] },
+  ]
+  const intercept = async route => {
+    const request = route.request()
+    const payload = request.postDataJSON()
+    calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
+    await route.fulfill(payload.body.op === 'read' ? { json: { slots } } : { status: 409, body: '' })
+  }
+  const viewerRequests = []
+  const deny = route => {
+    viewerRequests.push(route.request().method())
+    return route.fulfill({ status: 403, body: '' })
+  }
+  await page.route(endpoint, intercept)
+  await spectator.page.route(endpoint, deny)
+  try {
+    await send('week ring')
+    await spectator.id('group-timers').locator('[data-status="ringing"]').waitFor()
+    assert.equal(await spectator.id('timer3-tile-stop').count(), 0)
+    await spectator.id('group-timers').tap()
+    await spectator.id('timer-view-only').waitFor()
+    assert.equal(await spectator.id('timer-sound').count(), 0)
+    await back(spectator)
+    const stop = page.locator('[data-testid="timer3-tile-stop"]:enabled')
+    await stop.waitFor()
+    await id('timer-details').tap()
+    await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
+    await back(wall)
+    await stop.waitFor()
+    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read], 'opening and closing details never writes')
+    await stop.tap()
+    await stop.filter({ hasText: 'Timer changed' }).waitFor()
+    assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
+    const bodies = [read, read, read, { op: 'stop', slot: 3, episode }, read]
+    assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
+    assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
+    await send('week silence')
+    await id('timer3-tile-stop').waitFor({ state: 'detached' })
+  } finally {
+    await spectator.page.unroute(endpoint, deny)
+    await page.unroute(endpoint, intercept)
+  }
+}
+
 async function notices(wall) {
   const { id } = wall
   const notice = { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true }
@@ -282,6 +334,7 @@ async function homeCards(wall, spectator, send) {
   await board(wall)
   await countdown(wall)
   await timer(wall, spectator, send)
+  await alarm(wall, spectator, send)
   await notices(wall)
   await movies(wall)
   await calendar(wall)
