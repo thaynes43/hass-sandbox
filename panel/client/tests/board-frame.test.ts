@@ -197,7 +197,6 @@ test('a frame that is no longer valid is cleared from the view, and the other re
 const view = read('../src/views/BoardFrame.svelte')
 const card = read('../src/views/GroupCard.svelte')
 const sheet = read('../src/views/Detail.svelte')
-const app = read('../src/styles/app.css')
 
 /** The cells the shared view draws for a frame, from its own server render: no browser and nothing fetched. */
 async function drawn(frame: string): Promise<{ html: string; cells: { color: string | undefined; text: string }[] }> {
@@ -232,9 +231,9 @@ test('the grid has 132 cells in order: one character each, and a colour in place
 
 test('the view is text in spans only: nothing to press, load or inject', () => {
   assert.deepEqual(compile(view, { filename: 'BoardFrame.svelte', generate: 'client' }).warnings, [])
-  const markup = view.replace(/<script[\s\S]*?<\/script>/, '')
+  const markup = view.replace(/<(script|style)[\s\S]*?<\/\1>/g, '')
   assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
-  assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console|<style/)
+  assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console/)
   assert.ok(markup.includes('{#each frame as cell, at (at)}'))
   assert.ok(markup.includes("<span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>"))
   // Every allowed character sorts at or before Z, and every colour letter after it.
@@ -264,27 +263,46 @@ test('Home and the detail it opens draw the same view, and fall back to the read
   assert.doesNotMatch(card, /board[^\n]*\b(place|room|perLine)\b/)
 })
 
-test('the grid fits the space it is given: 22 columns and 6 rows of portrait flaps including gaps', () => {
+test('the board is 22 by 6 separate flaps that fill their space in its real shape and colours', () => {
   const rules = new Map<string, Record<string, string>>()
-  postcss.parse(app).walkRules(/\.vb\b/, (rule) => {
+  const style = /<style>([\s\S]*)<\/style>/.exec(view)?.[1] ?? ''
+  postcss.parse(style).walkRules((rule) => {
     const found: Record<string, string> = {}
     rule.walkDecls((declaration) => { found[declaration.prop] = declaration.value })
-    rules.set(rule.selector, found)
+    rules.set(/^:global\((.*)\)$/.exec(rule.selector)?.[1] ?? '', found)
   })
-  assert.deepEqual([...rules.keys()], ['.vb', '.group > .vb', '.vb > span', ...[...CHIPS].map((chip) => `.vb > [data-color='${chip}']`)])
-  assert.equal(rules.get('.vb')?.['grid-template-columns'], 'repeat(22, auto)')
+  // The rules live with the view and nowhere else, so no second copy can drift.
+  for (const name of ['app', 'kitchen', 'glass', 'glance', 'christmas']) {
+    assert.doesNotMatch(read(`../src/styles/${name}.css`), /\.vb [>{]|\.vb\)[^,]*\{\s*background/, name)
+  }
+  assert.equal(rules.get('.vb')?.['grid-template'], 'repeat(6, auto) / repeat(22, auto)')
   assert.equal(rules.get('.vb')?.['container-type'], 'inline-size')
-  // On Home the grid takes the rows' space under the heading and is measured both ways.
-  assert.deepEqual(rules.get('.group > .vb'), { flex: '1', 'min-height': '0', 'container-type': 'size' })
-  const cell = rules.get('.vb > span')
-  assert.equal(rules.get('.vb')?.['grid-template-rows'], 'repeat(6, auto)')
-  assert.equal(cell?.['--cell-width'], 'min((100cqw - 21px) / 22, (100cqh - 5px) / 6 * 0.58)')
-  assert.equal(cell?.width, 'var(--cell-width)')
-  assert.equal(cell?.height, 'calc(var(--cell-width) / 0.58)')
-  assert.equal(rules.get('.vb')?.gap, '1px')
-  // The colours are the card's own, in its order.
-  assert.deepEqual([...CHIPS].map((chip) => rules.get(`.vb > [data-color='${chip}']`)), COLORS.map(([, background]) => ({ 'background-color': background })))
+  // On Home the grid takes the rows' space and is measured both ways.
+  assert.deepEqual(rules.get('.group > .vb'), { flex: '1', width: '100%', 'min-height': '0', 'container-type': 'size' })
+
+  const flap = rules.get('.vb > span') ?? {}
+  const times = (value: string) => Number(/^calc\(var\(--flap\) \* (-?[\d.]+)\)/.exec(value)?.[1])
+  const squeeze = Number(/^scaleX\(([\d.]+)\)$/.exec(flap.transform)?.[1])
+  const [down, across] = flap.margin.split(/ (?=calc)/).map(times)
+  const layout = times(flap.width), width = layout * squeeze, height = times(flap.height)
+  const [columns, rows] = [layout + 2 * across, height + 2 * down]
+  // A flap keeps the real proportions (1 3/16 by 2 1/32 inches), with frame showing on every side of it.
+  assert.ok(Math.abs(width - 1) < 0.01, `flap width ${width}`)
+  assert.ok(Math.abs(height / width - (2 + 1 / 32) / (1 + 3 / 16)) < 0.02, `flap shape ${height / width}`)
+  assert.ok(columns - width >= 0.2, `gap across ${columns - width}`)
+  assert.ok(rows - height >= 0.4, `gap down ${rows - height}`)
+  // 22 columns and 6 rows with their gaps are exactly the space the flap is sized from.
+  const fit = /^min\(100cqw \/ ([\d.]+), 100cqh \/ ([\d.]+)\)$/.exec(flap['--flap'])
+  assert.ok(Math.abs(Number(fit?.[1]) - COLUMNS * columns) < 0.05)
+  assert.ok(Math.abs(Number(fit?.[2]) - ROWS * rows) < 0.05)
+  // The editors size the board from the height they have, by the same shape.
+  const studio = Number(/100cqh \* ([\d.]+)\)/.exec(read('../src/views/BoardStudio.svelte'))?.[1])
+  assert.ok(Math.abs(studio - Number(fit?.[1]) / Number(fit?.[2])) < 0.001)
+
+  // The colours of the physical flaps, as the board's own integration draws them.
+  const colors = ['#da291c', '#fa7400', '#fcb81b', '#1f9a44', '#2083d5', '#702f8a', '#fff', '#000']
+  assert.deepEqual([...CHIPS].map((chip) => rules.get(`.vb > [data-color='${chip}']`)), colors.map((color) => ({ 'background-color': color })))
   for (const found of rules.values()) {
-    assert.doesNotMatch(Object.values(found).join(' '), /url\(|image|transition|animation|blur/)
+    assert.doesNotMatch(Object.values(found).join(' '), /url\(|transition|animation|blur|filter/)
   }
 })
