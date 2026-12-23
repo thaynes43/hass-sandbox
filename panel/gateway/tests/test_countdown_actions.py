@@ -405,11 +405,15 @@ def test_a_withheld_text_is_never_sent_and_costs_only_its_own_row(field: str, wi
     assert row["locked"] == "Cannot be shown here" and "locked" not in other
     assert row["draft"]["prompt" if field == "image_prompt" else field] == ""
     assert json.dumps(withheld)[1:-1] not in json.dumps(model)
-    for op in ("edit", "generate", "delete"):
+    for op in ("edit", "generate"):
         with pytest.raises(ValueError, match="^rejected$"):
             ctx.request(**ctx.edit(op))
     assert not ctx.calls
-    assert ctx.request(op="delete", revision=model["revision"], key=other["key"], confirm=True) == {"requested": True}
+    # Deleting needs no text. It names the row by its key alone, and still asks to be confirmed.
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.request(op="delete", revision=model["revision"], key=row["key"], confirm=False)
+    assert ctx.request(op="delete", revision=model["revision"], key=row["key"], confirm=True) == {"requested": True}
+    assert ctx.calls == [("delete_countdown", {"id": UID})]
 
 
 def test_a_row_without_a_usable_date_or_style_can_be_repaired() -> None:
@@ -429,7 +433,17 @@ def test_a_row_without_a_usable_date_or_style_can_be_repaired() -> None:
         assert ctx.read()["rows"][0]["draft"]["target"] == "2028-02-29T12:00"
 
 
-@pytest.mark.parametrize("op", ["edit", "generate", "delete"])
+def test_a_prompt_with_a_web_address_is_shown_edited_and_deleted_like_any_other() -> None:
+    ctx = Context()
+    ctx.items[0]["image_prompt"] = "Like https://example.com/pictures/lake.jpg?size=2 at dusk"
+    row = ctx.read()["rows"][0]
+    assert "locked" not in row and row["draft"]["prompt"] == ctx.items[0]["image_prompt"]
+    assert ctx.request(**ctx.edit()) == ctx.request(**ctx.edit("delete")) == {"requested": True}
+    assert [name for name, _ in ctx.calls] == ["save_countdown", "delete_countdown"]
+    assert ctx.calls[0][1]["image_prompt"] == ctx.items[0]["image_prompt"]
+
+
+@pytest.mark.parametrize("op", ["edit", "generate"])
 def test_oversized_publisher_prompt_protects_only_that_row(op: str) -> None:
     ctx = Context()
     ctx.items.append(entry(OTHER))
@@ -446,6 +460,8 @@ def test_oversized_publisher_prompt_protects_only_that_row(op: str) -> None:
         draft=dict(other["draft"], title="Editable"),
     ) == {"requested": True}
     assert ctx.calls[-1][1]["id"] == OTHER
+    assert ctx.request(**ctx.edit("delete")) == {"requested": True}
+    assert ctx.calls[-1] == ("delete_countdown", {"id": UID})
 
 
 @pytest.mark.parametrize("op", ["edit", "generate"])

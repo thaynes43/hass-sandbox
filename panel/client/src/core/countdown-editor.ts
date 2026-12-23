@@ -24,7 +24,7 @@ export interface EditorRow {
   remaining: string
   expired: boolean
   generating: boolean
-  /** Why it cannot be edited here, in the gateway's words. */
+  /** Why it cannot be edited here, in the gateway's words. It can still be deleted. */
   locked?: string
   art: string | null
 }
@@ -114,7 +114,7 @@ export function observed(before: Settings, after: Settings, change: Change): Obs
     return added[0].generating ? 'started' : added[0].art ? 'image' : 'savedOnly'
   }
   const old = before.rows.find(row => row.key === change.key)
-  if (!old || old.generating || old.locked) return
+  if (!old || old.generating) return
   const row = after.rows.find(row => row.key === change.key)
   if (change.op === 'delete') {
     if (!row && after.rows.length === before.rows.length - 1 &&

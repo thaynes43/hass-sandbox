@@ -31,6 +31,8 @@
   onDestroy(() => { mounted = false })
 
   const current = $derived(model.rows.find(row => row.key === selected))
+  // A locked countdown has nothing to edit. The one thing to do with it is asked at once.
+  const asking = $derived(confirming || !!current?.locked)
   const waiting = $derived(editing ? !!current?.generating : model.rows.some(row => row.generating))
   const disabled = $derived(busy || blocked || !!current?.generating)
   const saveable = $derived(validDraft(draft) && (!current || changed(current, draft)))
@@ -40,7 +42,6 @@
   const restyle = (part: Partial<CountdownStyle>) => change({ style: { ...draft.style, ...part } })
 
   function edit(row?: EditorRow) {
-    if (row?.locked) return
     selected = row?.key
     draft = row ? cleanDraft(row.draft) : newDraft()
     editing = true
@@ -48,6 +49,9 @@
     notice = ''
     checks = 0
   }
+
+  /** What it is called where its title is withheld: its place in the list. The date stands beside it. */
+  const named = (row: EditorRow) => row.draft.title || `Countdown ${model.rows.indexOf(row) + 1}`
 
   function list() {
     editing = false
@@ -117,7 +121,7 @@
   }
 
   async function submit(change: Change) {
-    if (disabled || (change.op === 'delete' && !confirming)) return
+    if (disabled || (change.op === 'delete' && !asking)) return
     busy = true
     confirming = false
     notice = change.op === 'delete' ? 'Deleting…' : change.op === 'generate' ? 'Requesting image…' : 'Saving…'
@@ -151,7 +155,7 @@
 
 <section class="editor" data-testid="countdown-editor" aria-label="Countdown settings" aria-busy={busy}>
   <div class="toolbar row">
-    <h2 class="grow">{editing ? current ? 'Edit countdown' : 'New countdown' : 'Countdown settings'}</h2>
+    <h2 class="grow">{!editing ? 'Countdown settings' : asking ? 'Delete countdown' : current ? 'Edit countdown' : 'New countdown'}</h2>
     {#if blocked || checks >= 30 || !editing}
       <button class="chip" type="button" disabled={busy} onclick={reload}>
         {editing ? 'Discard and reload' : 'Reload'}
@@ -160,7 +164,7 @@
     {#if !editing}
       <button class="chip" type="button" disabled={busy} onclick={close}>Done</button>
       <button class="chip primary" type="button" data-testid="countdown-add" disabled={disabled || !model.canAdd} onclick={() => edit()}>Add countdown</button>
-    {:else if !confirming}
+    {:else if !asking}
       <button class="chip" type="button" disabled={busy} onclick={list}>Cancel</button>
       <button class="chip primary" type="button" data-testid="countdown-save" disabled={disabled || !saveable} onclick={() => save(false)}>Save</button>
     {/if}
@@ -181,25 +185,25 @@
           <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || !!row.locked} onclick={() => edit(row)}>
             <span class="thumb">{#if row.art && !row.expired}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
             <span class="grow">
-              <span class="title">{row.draft.title || 'Countdown'}</span>
+              <span class="title">{named(row)}</span>
               <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
             </span>
             <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
             <span class={row.locked ? 'muted' : 'action'}>{row.locked ?? 'Edit'}</span>
           </button>
-          <button type="button" class="chip" aria-label="Delete {row.draft.title}" data-testid="countdown-remove"
-            disabled={busy || blocked || !!row.locked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
+          <button type="button" class="chip" aria-label="Delete {named(row)}" data-testid="countdown-remove"
+            disabled={busy || blocked || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
         </div>
       {:else}
         <p class="card muted">No countdowns configured.</p>
       {/each}
     </div>
-  {:else if confirming && selected && current}
+  {:else if asking && selected && current}
     <div class="card stack confirm">
-      <h2>Delete “{current.draft.title}” and its image?</h2>
-      <p>{when(current.draft.target)} · This cannot be undone.</p>
+      <h2>Delete “{named(current)}” and its image?</h2>
+      <p>{current.draft.target ? when(current.draft.target) + ' · ' : ''}This cannot be undone.</p>
       <div class="row">
-        <button class="chip" type="button" onclick={() => confirming = false}>Keep countdown</button>
+        <button class="chip" type="button" disabled={busy} onclick={() => { if (current.locked) list(); else confirming = false }}>Keep countdown</button>
         <button class="chip danger" type="button" data-testid="countdown-confirm-delete" disabled={disabled}
           onclick={() => selected && submit({ op: 'delete', key: selected, confirm: true })}>Confirm delete</button>
       </div>

@@ -147,7 +147,8 @@ additional events. All test events are made up.
   its existing illustration. It uses the remaining time from AppDaemon and shows target
   dates in New York time when available.
   Its editor takes any words for title, subtitle and picture. A saved row that
-  it cannot show or that is too long stays in the list, locked, with the reason.
+  it cannot show or that is too long stays in the list with the reason: it can be
+  deleted there and nothing else. Without a title to show it is "Countdown 3", by its place.
 - With all four entry locks configured, Locks follows the wall display's
   expectations. Three normally lock and one normally stays unlocked.
   All OK means their readings match those expectations. Tap for actual

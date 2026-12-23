@@ -65,7 +65,7 @@ test('a saved row without a date opens, and only saving it needs one', async () 
   for (const target of ['soon', '2027-02-29T12:00', '12028-02-29T12:00']) assert.ok(!validDraft({ ...row.draft, target }))
 })
 
-test('a locked row says why, stays read-only and cannot confirm an edit to empty text', async () => {
+test('a locked row says why, cannot confirm an edit to empty text, and its deletion is confirmed as any other', async () => {
   const locked = { ...countdown(''), locked: 'Too long to edit here' }
   const other = { ...countdown(prompt), key: 'd'.repeat(24) }
   const channel = countdownChannel(1, () => 1, async () => ({ ...base, rows: [locked, other] }))
@@ -73,4 +73,7 @@ test('a locked row says why, stays read-only and cannot confirm an edit to empty
   assert.deepEqual(after.rows.map(row => row.locked), ['Too long to edit here', undefined])
   const before = { ...base, revision: 'c'.repeat(24), rows: [countdown('Earlier'), other] }
   assert.equal(observed(before, after, { op: 'edit', key: locked.key, draft: locked.draft }), undefined)
+  const gone = { ...after, revision: 'e'.repeat(24), rows: [other] }
+  assert.equal(observed(after, gone, { op: 'delete', key: locked.key, confirm: true }), 'saved')
+  assert.equal(observed(after, { ...gone, rows: [locked, other] }, { op: 'delete', key: locked.key, confirm: true }), undefined)
 })

@@ -99,7 +99,7 @@ def _saved(item: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
 
     A row that no editor here would have saved never costs the others theirs. Without a usable date
     or style it starts empty or as a new one does, and saving repairs it. Text that is withheld
-    or too long cannot be sent back whole, so its row can only be looked at.
+    or too long cannot be sent back whole, so its row can only be looked at and deleted.
     """
     draft: dict[str, Any] = {}
     locked = ""
@@ -172,12 +172,11 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
         if not isinstance(text, str) or not re.fullmatch(r"(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?", text):
             raise ValueError("unavailable")
         remaining.append(text)
-        # A locked row stays visible, and its key is no target for any write.
+        # A locked row stays visible. It can be deleted, which needs none of its text, and nothing else.
         draft, locked = _saved(item)
         art = art_revision(countdown_art(item)) if item.get("image_url") == f"/local/countdown/images/{uid}.png" else None
         key = photo_revision("countdown-row:" + uid)
-        if not locked:
-            ids[key] = uid
+        ids[key] = uid
         rows.append({
             **({"locked": locked} if locked else {}),
             "key": key, "draft": draft, "generating": generating, "art": art,
@@ -215,6 +214,8 @@ def _command(snapshot: _Snapshot, body: dict[str, Any]) -> tuple[str, dict[str, 
         row = next(row for row in model["rows"] if row["key"] == key)
         if row["generating"]:
             raise ValueError("busy")
+        if "locked" in row and op != "delete":
+            raise ValueError("rejected")
         payload["id"] = snapshot.ids[key]
         if op == "delete":
             if body["confirm"] is not True:
