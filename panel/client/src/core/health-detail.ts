@@ -197,6 +197,41 @@ export function muteStatus(entry: Entry, now: number): string | null {
   return until ? `Alerts muted until ${wallLabel(until, now)}` : 'Alerts muted'
 }
 
+export interface Repair {
+  status: 'idle' | 'pending' | 'in_progress' | 'success' | 'failed'
+  /** When a pending repair starts, in epoch seconds. */
+  due: number | null
+  /** The last attempt as published, for the request, and as a wall time, for the screen. */
+  last: string | null
+  tried: string | null
+  auto: boolean
+  delay: number
+  min: number
+  max: number
+  step: number
+}
+
+const REPAIR_WORDS = { idle: '', pending: 'Auto-repair is pending', in_progress: 'Repair in progress', success: 'Repair succeeded', failed: 'Repair failed' }
+
+/** The repair of a check the controller can repair now. Anything that does not add up offers none. */
+export function repairOf(entry: Entry): Repair | null {
+  const raw = publishedReport(entry)?.repair
+  if (!isModel(raw)) return null
+  const { status, due, last, auto, delay, min, max, step } = raw
+  const minutes = [delay, min, max, step].every((value) => Number.isInteger(value) && (value as number) > 0)
+  if (typeof status !== 'string' || !Object.hasOwn(REPAIR_WORDS, status) || typeof auto !== 'boolean' || !minutes) return null
+  if ((due !== null && !Number.isInteger(due)) || (last !== null && wallTime(last) === null)) return null
+  return { status, due, last, tried: wallTime(last), auto, delay, min, max, step } as Repair
+}
+
+/** "Auto-repair in 4m 10s", or how the last repair went. Empty when there is nothing to tell. */
+export function repairText({ status, due }: Repair, now: number): string {
+  if (status !== 'pending' || due === null) return REPAIR_WORDS[status]
+  const left = Math.ceil(due - now / 1000)
+  if (left <= 0) return 'Starting repair…'
+  return `Auto-repair in ${left < 60 ? '' : `${Math.floor(left / 60)}m `}${left % 60}s`
+}
+
 const validName = (name: unknown): name is string => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9 -]{0,39}$/.test(name)
 
 function transitionState(raw: unknown, name: string): string | null {

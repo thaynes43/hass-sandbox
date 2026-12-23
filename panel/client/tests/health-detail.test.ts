@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { posix as path } from 'node:path'
 import test from 'node:test'
 import {
-  HEALTH_RANKS, alertHistory, checkerReport, faultText, healthBoard, muteStatus, roundProgress, wallLabel, type HealthBoard, type HealthRank,
+  HEALTH_RANKS, alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { clockText, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
@@ -370,4 +370,24 @@ test('a round of checks is counted from the times the controller reports', () =>
   assert.deepEqual(roundProgress(rows, '2031-12-31T23:58:00'), [2, 3])
   assert.deepEqual(roundProgress(rows, '2031-12-31T23:59:00'), [0, 3])
   assert.deepEqual(roundProgress([], '2031-12-31T23:59:00'), [0, 0])
+})
+
+test('a pending repair counts down and its outcome stays in words', () => {
+  const at = Date.UTC(2031, 11, 31, 17)
+  const raw = { status: 'pending', due: at / 1000 + 250, last: '2031-12-30T09:25:00', auto: true, delay: 5, min: 1, max: 60, step: 1 }
+  const read = (change: Record<string, unknown> = {}) => repairOf(resultEntry({ ...report, repair: { ...raw, ...change } }))
+  const repair = read()!
+  assert.deepEqual([repair.last, repair.tried], ['2031-12-30T09:25:00', '2031-12-30 09:25:00'])
+  assert.equal(repairText(repair, at), 'Auto-repair in 4m 10s')
+  assert.equal(repairText(repair, at + 191_000), 'Auto-repair in 59s')
+  assert.equal(repairText(repair, at + 250_000), 'Starting repair…')
+  assert.equal(repairText(read({ due: null })!, at), 'Auto-repair is pending')
+  assert.equal(repairText(read({ status: 'in_progress', due: null })!, at), 'Repair in progress')
+  assert.equal(repairText(read({ status: 'failed', due: null })!, at), 'Repair failed')
+  assert.equal(repairText(read({ status: 'idle', due: null })!, at), '')
+  for (const change of [
+    { status: 'repairing' }, { status: 'toString' }, { auto: 'true' }, { delay: 0 }, { delay: 2.5 }, { max: null }, { due: 'soon' }, { last: 'yesterday' },
+  ]) assert.equal(read(change), null, JSON.stringify(change))
+  assert.equal(repairOf(resultEntry(report)), null)
+  assert.equal(repairOf(resultEntry(undefined)), null)
 })

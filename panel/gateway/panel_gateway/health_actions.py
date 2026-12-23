@@ -13,6 +13,19 @@ Requests are exactly ``{"op": "read"}``, ``{"op": "recheck"}``, ``{"op": "clear"
 The label is the public one of a row on the screen. It is turned into the controller's ID here,
 and only for a checker in the list the controller publishes now.
 
+``for_home(repair=True)`` adds what the deployed card offers for a checker that can be
+repaired. It is a switch of its own because a repair cuts the power of real equipment::
+
+    start_repair          {"checker_id": ID}
+    cancel_repair         {"checker_id": ID}
+    update_repair_config  {"checker_id": ID, "auto_repair_enabled": bool, "auto_repair_delay_min": int}
+
+``{"op": "repair", "checker": LABEL, "last": STAMP or null}`` names the last attempt the
+screen shows. A tap is good for that state only: once the controller has published a newer
+attempt, a copy of the request is refused, and so is a second one before it has.
+``{"op": "cancel", "checker": LABEL}`` needs a pending repair, and
+``{"op": "auto", "checker": LABEL, "on": bool, "delay": int}`` a delay inside the published limits.
+
 An acknowledged call only means that Home Assistant passed the command on. The reply says
 ``confirmed`` once the controller's own publication shows the result. Nothing is ever sent
 twice, and nothing is sent while AppDaemon's heartbeat is late, because nobody would answer.
@@ -24,6 +37,7 @@ import asyncio
 import json
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from types import ModuleType
 from typing import Any, Protocol
 
 from panel_gateway.checker_rows import (
@@ -32,7 +46,10 @@ from panel_gateway.checker_rows import (
     ATTRIBUTE,
     PUBLISHED,
     PUBLISHER,
+    Repair,
     _stamp,
+    repair_state,
+    wall_seconds,
 )
 
 RELAY = ("script", "health_check_relay")
@@ -53,9 +70,24 @@ CHECK_SECONDS = 0.1
 
 _IDS = {label: checker_id for checker_id, label, _ in _CHECKERS}
 _SPANS = {0: None, 1: 86_400, 7: 604_800}
+# What the second tap names. A checker without a line here is never repaired from the panel.
+REPAIRS = {
+    "zwave": "restart the Z-Wave radio",
+    "printer": "power-cycle the printer",
+    "movie_room_sonos": "power-cycle the Movie Room Sonos",
+    "fans": "power-cycle the fans that are down",
+    "shade_gateway": "power-cycle the shade gateway",
+    "spa": "power-cycle the hot tub controller",
+    "protect": "reload UniFi Protect",
+}
+# A repair that was sent holds its checker for this long, or until the controller reports the attempt.
+SPENT_SECONDS = 300.0
 _FIELDS = {
     "read": {"op"}, "recheck": {"op"}, "clear": {"op"},
     "mute": {"op", "checker", "days"}, "unmute": {"op", "checker"},
+}
+_REPAIR_FIELDS = {
+    "repair": {"op", "checker", "last"}, "cancel": {"op", "checker"}, "auto": {"op", "checker", "on", "delay"},
 }
 Report = Mapping[str, Mapping[str, Any]]
 
@@ -80,10 +112,6 @@ def _wall(now: float) -> str:
     return datetime.fromtimestamp(now, _HOME_ZONE).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
-def _seconds(stamp: str) -> float:
-    return datetime.fromisoformat(stamp).replace(tzinfo=_HOME_ZONE).timestamp()
-
-
 def _report(ctx: CardContext) -> Report:
     """The known checkers as published now, or ``unavailable`` when nobody would act on a command."""
     if not ctx.valid():
@@ -91,7 +119,7 @@ def _report(ctx: CardContext) -> Report:
     states = ctx.states
     beat = states.get(HEARTBEAT)
     stamp = _stamp(beat.replace(" ", "T")) if type(beat) is str else None
-    if stamp is None or not abs(ctx.now - _seconds(stamp)) <= HEARTBEAT_LATE or states.get(PUBLISHER) not in PUBLISHED:
+    if stamp is None or not abs(ctx.now - wall_seconds(stamp)) <= HEARTBEAT_LATE or states.get(PUBLISHER) not in PUBLISHED:
         raise ValueError("unavailable")
     raw = ctx.attributes.get(PUBLISHER, {}).get(ATTRIBUTE)
     rows = raw if isinstance(raw, Mapping) else {}
@@ -123,7 +151,7 @@ def _muted(report: Report, checker_id: str, now: float, span: int | None) -> boo
     if span is None:
         return row.get("muted_until") is None
     until = _stamp(row.get("muted_until"))
-    return until is not None and abs(_seconds(until) - now - span) <= DRIFT
+    return until is not None and abs(wall_seconds(until) - now - span) <= DRIFT
 
 
 async def _send(ctx: CardContext, command: str, payload: dict[str, Any], done: Callable[[Report], bool]) -> None:
@@ -194,3 +222,75 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         payload["duration_s"] = span
     await _send(ctx, "mute_checker", payload, lambda report: _muted(report, checker_id, now, span))
     return {"confirmed": True}
+
+
+async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple[str | None, float]]) -> dict[str, Any]:
+    op, label = body["op"], body["checker"]
+    if body.keys() != _REPAIR_FIELDS[op] or type(label) is not str or _IDS.get(label) not in REPAIRS:
+        raise ValueError("rejected")
+    checker_id = _IDS[label]
+    last = body.get("last")
+    if op == "repair" and last is not None and (type(last) is not str or _stamp(last) != last):
+        raise ValueError("rejected")
+    if op == "auto" and (type(body["on"]) is not bool or type(body["delay"]) is not int):
+        raise ValueError("rejected")
+
+    def published(report: Report) -> Repair | None:
+        return repair_state(report.get(checker_id))
+
+    now = published(_report(ctx))
+    if now is None:
+        raise ValueError("unavailable")
+    if op == "cancel":
+        if now.status != "pending":
+            raise ValueError("conflict")
+        await _send(ctx, "cancel_repair", {"checker_id": checker_id},
+                    lambda report: (then := published(report)) is not None and then.status != "pending")
+        return {"confirmed": True}
+    if op == "auto":
+        on, delay = body["on"], body["delay"]
+        low, high, step = now.bounds
+        if not low <= delay <= high or (delay - low) % step:
+            raise ValueError("rejected")
+        if (now.auto, now.delay) == (on, delay):
+            raise ValueError("conflict")
+        await _send(
+            ctx, "update_repair_config",
+            {"checker_id": checker_id, "auto_repair_enabled": on, "auto_repair_delay_min": delay},
+            lambda report: (then := published(report)) is not None and (then.auto, then.delay) == (on, delay),
+        )
+        return {"confirmed": True}
+
+    # Two displays, a second tap and a copy of the request all name the same last attempt.
+    held = spent.get(checker_id)
+    if (now.status in ("pending", "in_progress") or now.last != last
+            or held is not None and held[0] == last and 0 <= ctx.now - held[1] < SPENT_SECONDS):
+        raise ValueError("conflict")
+    spent[checker_id] = last, ctx.now
+    try:
+        await _send(ctx, "start_repair", {"checker_id": checker_id}, lambda report: (
+            (then := published(report)) is not None and (then.status == "in_progress" or then.last != last)
+        ))
+    except ValueError as error:
+        if str(error) == "rejected":  # Certainly not sent.
+            spent.pop(checker_id, None)
+        raise
+    return {"confirmed": True}
+
+
+def for_home(*, repair: bool) -> ModuleType:
+    """This module for the card endpoint, with repairs only where they were switched on."""
+    spent: dict[str, tuple[str | None, float]] = {}
+
+    async def answer(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+        op = body.get("op") if type(body) is dict else None
+        if repair and type(op) is str and op in _REPAIR_FIELDS:
+            return await _repair(ctx, body, spent)
+        reply = await handle(ctx, body)
+        if repair and op == "read":
+            reply["repairs"] = {label: REPAIRS[checker_id] for label, checker_id in _IDS.items() if checker_id in REPAIRS}
+        return reply
+
+    module = ModuleType(__name__)
+    module.__dict__.update(handle=answer, SERVICES=SERVICES, TARGETS=TARGETS, FIELDS=FIELDS)
+    return module

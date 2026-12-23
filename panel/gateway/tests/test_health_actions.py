@@ -12,7 +12,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from panel_gateway import health_actions as ha
-from panel_gateway.checker_rows import PUBLISHER
+from panel_gateway.checker_rows import (
+    PUBLISHER,
+    checker_rows,
+    compact_checkers,
+    repair_state,
+)
 
 NOW = datetime(2031, 12, 15, 9, 30, 20, tzinfo=ZoneInfo("America/New_York"))
 RELAY = ("script", "health_check_relay", None)
@@ -187,3 +192,187 @@ def test_a_lost_session_or_a_failed_call_is_never_sent_again() -> None:
         house.fail = raised
         house.refused(code, "recheck")
         assert len(house.calls) == 1
+
+
+# --- Repairs, behind their own switch ---
+
+LAST = wall(-86_400)
+
+
+def repairable(**changes: Any) -> dict[str, Any]:
+    state = {
+        "status": "idle", "detail": "Private text", "auto_repair_enabled": True, "auto_repair_delay_min": 5,
+        "auto_repair_delay_bounds": {"min": 1, "max": 60, "step": 1}, "auto_repair_deadline": None,
+        "last_repair_attempt": LAST,
+    }
+    return checker(status="critical", supports_repair=True, repair_state=state | changes)
+
+
+def plant(**changes: Any) -> House:
+    house = House()
+    house.checkers["printer"] = repairable(**changes)
+    return house
+
+
+def ask(module: Any, house: House, **body: Any) -> dict[str, Any]:
+    reply: dict[str, Any] = asyncio.run(module.handle(house, body))
+    return reply
+
+
+def refused(module: Any, house: House, code: str, **body: Any) -> None:
+    calls = len(house.calls)
+    with pytest.raises(ValueError, match=f"^{code}$"):
+        ask(module, house, **body)
+    assert len(house.calls) == calls
+
+
+REPAIR = {"op": "repair", "checker": "Printer", "last": LAST}
+CANCEL = {"op": "cancel", "checker": "Printer"}
+AUTO = {"op": "auto", "checker": "Printer", "on": False, "delay": 5}
+
+
+def test_repairs_exist_only_behind_their_switch() -> None:
+    closed, opened = ha.for_home(repair=False), ha.for_home(repair=True)
+    assert "repairs" not in ask(closed, plant(), op="read")
+    for body in (REPAIR, CANCEL, AUTO):
+        refused(closed, plant(status="pending"), "rejected", **body)
+    offered = ask(opened, plant(), op="read")["repairs"]
+    assert offered["Printer"] == "power-cycle the printer"
+    assert set(offered) == {label for label, checker_id in ha._IDS.items() if checker_id in ha.REPAIRS}
+    assert len(offered) == len(ha.REPAIRS) == 7
+    assert opened.SERVICES == ha.SERVICES and opened.TARGETS == frozenset() and opened.FIELDS == ha.FIELDS
+
+
+def test_a_repair_is_sent_once_and_confirmed_by_the_published_state() -> None:
+    house, module = plant(), ha.for_home(repair=True)
+
+    def begin() -> None:
+        house.checkers["printer"] = repairable(status="in_progress", last_repair_attempt=wall(0))
+
+    house.relay = begin
+    assert ask(module, house, **REPAIR) == {"confirmed": True}
+    assert house.calls == [(*RELAY, "start_repair", {"checker_id": "printer"})]
+    # The same tap again: while it runs, when it has ended, and long after.
+    refused(module, house, "conflict", **REPAIR)
+    for status in ("success", "failed", "idle"):
+        house.checkers["printer"] = repairable(status=status, last_repair_attempt=wall(0))
+        house.now += 4000
+        house.states[ha.HEARTBEAT] = datetime.fromtimestamp(house.now, NOW.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
+        refused(module, house, "conflict", **REPAIR)
+    # A new tap on the screen as it is now names the new attempt.
+    house.relay = lambda: house.checkers.update(printer=repairable(status="in_progress", last_repair_attempt=wall(9000)))
+    assert ask(module, house, **REPAIR | {"last": wall(0)}) == {"confirmed": True}
+
+
+def test_an_unanswered_repair_holds_every_copy_of_the_tap(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ha, "CHECKS", 1)
+    monkeypatch.setattr(ha, "CHECK_SECONDS", 0)
+    house, module = plant(), ha.for_home(repair=True)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(module, house, **REPAIR)
+    house.now += ha.SPENT_SECONDS - 1
+    house.states[ha.HEARTBEAT] = datetime.fromtimestamp(house.now, NOW.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
+    refused(module, house, "conflict", **REPAIR)
+    house.now += 1
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(module, house, **REPAIR)
+    assert len(house.calls) == 2
+
+
+@pytest.mark.parametrize(("fault", "again"), [("rejected", True), ("unavailable", False), ("busy", False)])
+def test_only_a_call_that_certainly_never_left_can_be_tried_again(fault: str, again: bool) -> None:
+    house, module = plant(), ha.for_home(repair=True)
+    house.fail = fault
+    with pytest.raises(ValueError):
+        ask(module, house, **REPAIR)
+    house.fail = ""
+    house.relay = lambda: house.checkers.update(printer=repairable(status="in_progress"))
+    if again:
+        assert ask(module, house, **REPAIR) == {"confirmed": True}
+    else:
+        refused(module, house, "conflict", **REPAIR)
+
+
+def test_a_repair_needs_the_controllers_offer() -> None:
+    module = ha.for_home(repair=True)
+    for status in ("pending", "in_progress"):
+        refused(module, plant(status=status), "conflict", **REPAIR)
+    house = plant()
+    house.checkers["printer"]["supports_repair"] = False
+    refused(module, house, "unavailable", **REPAIR)
+    for state in (None, {}, {"status": "odd"}):
+        house = plant()
+        house.checkers["printer"]["repair_state"] = state
+        refused(module, house, "unavailable", **REPAIR)
+    house = plant()
+    del house.checkers["printer"]
+    refused(module, house, "unavailable", **REPAIR)
+    house = plant()
+    house.states[ha.HEARTBEAT] = wall(-400).replace("T", " ")
+    refused(module, house, "unavailable", **REPAIR)
+    # Cloud has no repair text, so the panel would not know what it restarts.
+    house.checkers["cloud"] = repairable()
+    refused(module, house, "rejected", **REPAIR | {"checker": "Cloud"})
+
+
+@pytest.mark.parametrize("body", [
+    REPAIR | {"checker": "printer"}, REPAIR | {"checker": ["Printer"]}, REPAIR | {"last": 5}, REPAIR | {"last": "yesterday"},
+    REPAIR | {"extra": 1}, {"op": "repair", "checker": "Printer"}, CANCEL | {"last": None},
+    AUTO | {"on": 1}, AUTO | {"delay": True}, AUTO | {"delay": 5.0}, AUTO | {"delay": 0}, AUTO | {"delay": 61}, {"op": "auto", "checker": "Printer"},
+])
+def test_malformed_repair_requests_send_nothing(body: dict[str, Any]) -> None:
+    refused(ha.for_home(repair=True), plant(status="pending" if body["op"] == "cancel" else "idle"), "rejected", **body)
+
+
+def test_cancel_stands_down_a_pending_repair_only() -> None:
+    module = ha.for_home(repair=True)
+    for status in ("idle", "in_progress", "success", "failed"):
+        refused(module, plant(status=status), "conflict", **CANCEL)
+    house = plant(status="pending", auto_repair_deadline=wall(60))
+    house.relay = lambda: house.checkers.update(printer=repairable())
+    assert ask(module, house, **CANCEL) == {"confirmed": True}
+    assert house.calls == [(*RELAY, "cancel_repair", {"checker_id": "printer"})]
+
+
+def test_auto_repair_keeps_to_the_published_limits() -> None:
+    module = ha.for_home(repair=True)
+    limits = {"min": 15, "max": 360, "step": 15}
+    house = plant(auto_repair_delay_min=120, auto_repair_delay_bounds=limits)
+    for delay in (5, 14, 20, 361, 375):
+        refused(module, house, "rejected", **AUTO | {"delay": delay})
+    refused(module, house, "conflict", **AUTO | {"on": True, "delay": 120})
+    house.relay = lambda: house.checkers.update(
+        printer=repairable(auto_repair_enabled=False, auto_repair_delay_min=135, auto_repair_delay_bounds=limits))
+    assert ask(module, house, **AUTO | {"delay": 135}) == {"confirmed": True}
+    assert house.calls == [(*RELAY, "update_repair_config", {
+        "checker_id": "printer", "auto_repair_enabled": False, "auto_repair_delay_min": 135})]
+
+
+def test_the_published_repair_carries_no_free_text() -> None:
+    rows = checker_rows("critical", compact_checkers({
+        "printer": repairable(status="pending", auto_repair_deadline=wall(90)), "cloud": checker(),
+    }), "hc")
+    printer = next(row for row in rows.values() if row["label"] == "Printer")
+    assert printer["healthReport"]["repair"] == {
+        "status": "pending", "due": int(NOW.timestamp()) + 90, "last": LAST, "auto": True, "delay": 5, "min": 1, "max": 60, "step": 1,
+    }
+    assert "Private text" not in json.dumps(rows)
+    assert all("repair" not in row["healthReport"] for row in rows.values() if row["label"] == "Cloud")
+
+
+@pytest.mark.parametrize(("change", "auto", "bounds"), [
+    ({"auto_repair_enabled": "true"}, True, (1, 60, 1)), ({"auto_repair_enabled": None}, False, (1, 60, 1)),
+    ({"auto_repair_delay_bounds": None}, True, (1, 60, 1)),
+    ({"auto_repair_delay_bounds": {"min": 15.0, "max": 360.0, "step": 15.0}}, True, (15, 360, 15)),
+])
+def test_published_values_survive_appdaemons_own_changes(change: dict[str, Any], auto: bool, bounds: tuple[int, int, int]) -> None:
+    state = repair_state(repairable(**change))
+    assert state is not None and state.auto is auto and state.bounds == bounds
+
+
+@pytest.mark.parametrize("change", [
+    {"auto_repair_delay_min": None}, {"auto_repair_delay_min": 0}, {"auto_repair_delay_min": 2.5}, {"auto_repair_delay_min": True},
+    {"auto_repair_delay_bounds": {"min": 60, "max": 1, "step": 1}}, {"auto_repair_delay_bounds": {"min": 1, "max": 60}}, {"status": ["idle"]},
+])
+def test_a_repair_state_that_does_not_add_up_offers_nothing(change: dict[str, Any]) -> None:
+    assert repair_state(repairable(**change)) is None

@@ -25,6 +25,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
 | `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt and track commands to room devices that already have the matching grant. Off by default. See below. |
+| `PANEL_HEALTH_REPAIR` | Set to `1` to add Repair, Cancel and auto-repair to the Health sheet of a control display. A repair cuts the power of real equipment, so it is off by default. Requires `PANEL_CARD_ACTIONS`. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
@@ -104,7 +105,7 @@ Set it only after every control display runs a client from the same release or a
 later one. An older client refuses a room's whole list of grants when it finds a
 command it does not know, so that room would show no controls at all.
 
-To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_HEALTH_REPAIR`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
 

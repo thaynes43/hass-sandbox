@@ -123,6 +123,16 @@ day, seven days or until lifted. Nothing is sent while AppDaemon's heartbeat
 is late. A reply is `confirmed` only once `sensor.health_check_status` shows
 the result, and no command is ever repeated. Viewers get 403.
 
+`PANEL_HEALTH_REPAIR=1` adds the repairs of the deployed card. `healthReport`
+of a checker the controller can repair carries `repair`: `status`, `due`
+(epoch seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max`
+and `step`. The controller's own free text stays behind. The reply to `read`
+names what each repair would do, for the second tap. A repair request names
+the last attempt on the screen. It is refused while one is pending or
+running, once a newer attempt is published, and for five minutes after an
+unanswered one, so no copy of a tap can cut the power twice. Cancel needs a
+pending repair. An auto-repair delay has to fit the published limits.
+
 ### Behaviour
 
 - **Epochs.** Every accepted `hello` or `view` gets a snapshot under a new epoch,

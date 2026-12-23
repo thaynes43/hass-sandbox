@@ -193,8 +193,11 @@ additional events. All test events are made up.
   **Mute** and **Unmute** in a check, and **Clear Alert History**, which
   takes a second tap. Each is sent once. What the sheet shows afterwards is
   the controller's own report, so a change that never happened never looks
-  done. A viewer sees the same readings without buttons. Repairs stay in
-  Home Assistant.
+  done. A viewer sees the same readings without buttons.
+  Where the gateway allows repairs, a check that its controller can repair
+  also has **Repair**, which takes a second tap that names what it restarts,
+  the **Auto-repair** switch and its delay. A pending repair shows its
+  countdown and a one-tap **Cancel** on every page of the sheet.
 
 Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
 specialized views when opened. The ordinary live text readings remain

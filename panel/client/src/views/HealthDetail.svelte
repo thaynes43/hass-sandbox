@@ -3,7 +3,7 @@
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import { createHealthActions } from '../core/health-actions.ts'
   import {
-    alertHistory, checkerReport, faultText, healthBoard, muteStatus, roundProgress, wallLabel, type HealthCheck, type HealthLane,
+    alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel, type HealthCheck, type HealthLane,
   } from '../core/health-detail.ts'
   import { failingFor, type Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
@@ -28,6 +28,16 @@
   const report = $derived(current && checkerReport(current))
   const mute = $derived(current && muteStatus(current, now))
   const paging = $derived((current?.healthReport as { muted?: unknown } | undefined)?.muted)
+  const repair = $derived(current && repairOf(current))
+  /** What Repair would do here. Empty where it is not offered. */
+  const cure = $derived(current && repair ? $panel?.repairs[current.label] ?? '' : '')
+  const pending = $derived(entries.filter((entry) => repairOf(entry)?.status === 'pending'))
+  // A new delay is only a draft until Save, and only for the check and the delay it was set on.
+  let draft = $state.raw<{ label: string; was: number; delay: number } | null>(null)
+  const delay = $derived(!repair ? 0 : draft?.label === selected && draft.was === repair.delay ? draft.delay : repair.delay)
+  function nudge(by: number) {
+    if (selected && repair) draft = { label: selected, was: repair.delay, delay: Math.min(repair.max, Math.max(repair.min, delay + by * repair.step)) }
+  }
   let back = $state.raw<globalThis.HTMLButtonElement>()
   let ledger = $state.raw<globalThis.HTMLDivElement>()
 
@@ -107,14 +117,29 @@
         {/if}
       </div>
     </section>
+    {#if pending.length}
+      <!-- On every page of the sheet, so that a repair on its way can always be stopped. -->
+      <section class="card stack pending" data-testid="health-pending" aria-label="Pending repairs">
+        {#each pending as entry (entry.label)}
+          {@const state = repairOf(entry)}
+          <div class="row">
+            <p class="grow">{entry.label} · {state && repairText(state, now)}</p>
+            {#if $panel?.repairs[entry.label]}
+              <button type="button" class="chip fail" data-testid="health-cancel" disabled={busy} aria-busy={$panel.sending?.op === 'cancel' && $panel.sending.checker === entry.label}
+                onclick={() => void actions?.press({ op: 'cancel', checker: entry.label })}>Cancel</button>
+            {/if}
+          </div>
+        {/each}
+      </section>
+    {/if}
     {#if historyOpen}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <section class="stack scroll" data-testid="health-history" aria-label="Alert history" tabindex="0">
         <div class="row">
           <h2 class="grow">Recent alert history</h2>
           {#if $panel?.ready && alerts.length}
-            <button type="button" class="chip" class:fail={$panel.armed} data-testid="health-clear" disabled={busy} aria-busy={$panel.sending?.op === 'clear'}
-              onclick={() => void actions?.press({ op: 'clear' })}>{$panel.sending?.op === 'clear' ? 'Clearing…' : $panel.armed ? 'Tap again to clear' : 'Clear Alert History'}</button>
+            <button type="button" class="chip" class:fail={$panel.armed?.op === 'clear'} data-testid="health-clear" disabled={busy} aria-busy={$panel.sending?.op === 'clear'}
+              onclick={() => void actions?.press({ op: 'clear' })}>{$panel.sending?.op === 'clear' ? 'Clearing…' : $panel.armed?.op === 'clear' ? 'Tap again to clear' : 'Clear Alert History'}</button>
           {/if}
         </div>
         {#if alerts.length}
@@ -169,6 +194,33 @@
             {/if}
           </div>
         {/if}
+        {#if repair && current}
+          {@const checker = current.label}
+          {@const armed = $panel?.armed?.op === 'repair' && $panel.armed.checker === checker}
+          <div class="card row" role="group" aria-label="Repair" data-testid="health-repair-row">
+            <div class="grow">
+              <p>{repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}</p>
+              {#if repair.tried}<p class="stamp">Last repair {wallLabel(repair.tried, now)}</p>{/if}
+            </div>
+            {#if cure}
+              <button type="button" class="chip" class:tint={repair.auto} data-testid="health-auto" aria-pressed={repair.auto} disabled={busy}
+                onclick={() => void actions?.press({ op: 'auto', checker, on: !repair.auto, delay: repair.delay })}>Auto-repair {repair.auto ? 'on' : 'off'}</button>
+              <div class="buttons" role="group" aria-label="Auto-repair delay">
+                <button type="button" class="chip icon" aria-label="Shorter delay" disabled={busy || delay <= repair.min} onclick={() => nudge(-1)}>−</button>
+                <span class="minutes" data-testid="health-delay">{delay} min</span>
+                <button type="button" class="chip icon" aria-label="Longer delay" disabled={busy || delay >= repair.max} onclick={() => nudge(1)}>+</button>
+                {#if delay !== repair.delay}
+                  <button type="button" class="chip tint" data-testid="health-delay-save" disabled={busy}
+                    onclick={() => void actions?.press({ op: 'auto', checker, on: repair.auto, delay })}>Save</button>
+                {/if}
+              </div>
+              {#if repair.status !== 'pending' && repair.status !== 'in_progress'}
+                <button type="button" class="chip" class:fail={armed} data-testid="health-repair" disabled={busy} aria-busy={$panel?.sending?.op === 'repair'}
+                  onclick={() => void actions?.press({ op: 'repair', checker, last: repair.last })}>{$panel?.sending?.op === 'repair' ? 'Starting…' : armed ? `Tap again to ${cure}` : 'Repair'}</button>
+              {/if}
+            {/if}
+          </div>
+        {/if}
         {#if report?.results.length}
           <div class="card" role="table" aria-label={selected}>
             <div role="row" class="muted">
@@ -215,6 +267,8 @@
                     <button class="drill" type="button" value={entry.label} onclick={() => show(entry.label)}>{entry.label}</button>
                     <span class="stamp">{failingFor(entry, now) || (rank !== 'ok' ? '' : muted ? 'Muted' : report?.total ? `${report.passing}/${report.total}` : '')}</span>
                     <Icon name="next" />
+                    {@const repair = repairOf(entry)}
+                    {#if repair && (repair.status === 'in_progress' || repair.status === 'failed')}<p class="why">{repairText(repair, now)}</p>{/if}
                     {#if rank !== 'ok'}
                       <p class="why"><span class="word">{reading.value}</span> {faultText(report)}</p>
                       {#if muted}<p class="why">{muted}</p>{/if}
@@ -282,6 +336,21 @@
     display: flex;
     flex: none;
     gap: 8px;
+  }
+
+  .minutes {
+    align-self: center;
+    min-width: 4.2em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pending {
+    gap: 8px;
+  }
+
+  .board:has(> .pending) {
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
 
   .chip[aria-busy='true'] {

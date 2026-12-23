@@ -564,7 +564,7 @@ def create_app() -> FastAPI:
                 calendar_sources(gateway.config.policy), gateway.calendar._fetcher if gateway.calendar else None,
             ),
             "climate": climate_actions, "countdown": countdown_actions,
-            "health": health_actions, "lunch": lunch_actions, "music": music_actions,
+            "health": health_actions.for_home(repair=_opt_in("PANEL_HEALTH_REPAIR")), "lunch": lunch_actions, "music": music_actions,
             "movie": movie_actions, "notice": notice_actions, "timer": timer_actions,
         }, music_origin=music_origin)
     if config.photo_settings:
