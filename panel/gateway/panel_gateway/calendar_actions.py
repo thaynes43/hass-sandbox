@@ -1,0 +1,295 @@
+"""On-demand calendar ranges and single-event actions for the wall panel.
+
+A week entry key is a display key, never an event identity. Re-read the same
+source and window before dispatch. Only HA can supply a UID or occurrence ID.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Protocol, TypeGuard
+
+from panel_gateway.calendar_feed import HOME_ZONE
+from panel_gateway.connected import calendar_title
+
+
+class CardContext(Protocol):
+    @property
+    def states(self) -> Mapping[str, str]: ...
+    @property
+    def attributes(self) -> Mapping[str, Mapping[str, Any]]: ...
+    @property
+    def entities(self) -> frozenset[str]: ...
+    @property
+    def now(self) -> float: ...
+    def valid(self) -> bool: ...
+    async def call(
+        self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
+    ) -> dict[str, Any]: ...
+
+
+# Exact sources of the native wall-display calendar. Only mapped, live sources
+# are queried. Names on the wire are panel labels, never HA identifiers.
+_SOURCES = {
+    "family": ("Family", "calendar.hayneshome01886_gmail_com"),
+    "holidays": ("Holidays", "calendar.holidays_for_united_states_ma"),
+    "maintenance": ("Hot tub", "calendar.hot_tub_maintenance"),
+}
+TARGETS: frozenset[str] = frozenset(target for _, target in _SOURCES.values())
+FIELDS: dict[str, frozenset[str]] = {target: frozenset({"supported_features"}) for target in TARGETS}
+# HA CalendarEntityFeature: CREATE_EVENT, DELETE_EVENT, UPDATE_EVENT.
+_ACTIONS = {"create": (1, "create_event"), "delete": (2, "delete_event"), "edit": (4, "update_event")}
+SERVICES: frozenset[tuple[str, str]] = frozenset(
+    {("calendar", "get_events"), *(("calendar", service) for _, service in _ACTIONS.values())}
+)
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_LOCAL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
+_AWARE = re.compile(_LOCAL.pattern + r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-5][0-9])")
+_WINDOW = frozenset({"start", "end"})
+_TEXT = {"title": "summary", "location": "location", "notes": "description"}
+_MAX_DAYS = 42
+_ONE = timedelta(days=1)
+Window = tuple[date, date]
+
+
+def _day(value: object) -> date:
+    if isinstance(value, str) and _DAY.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise ValueError("rejected")
+
+
+def _window(body: dict[str, Any], today: date) -> Window:
+    if body == {"op": "read"}:
+        first = today.replace(day=1)
+        return first, (first + timedelta(days=32)).replace(day=1)
+    start, end = _day(body["start"]), _day(body["end"])
+    if not 1 <= (end - start).days <= _MAX_DAYS or (today - start).days > 730 or (end - today).days > 731:
+        raise ValueError("rejected")
+    return start, end
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time(), HOME_ZONE)
+
+
+def _local(value: str) -> datetime:
+    """A datetime-local input must name exactly one real New York minute."""
+    if _LOCAL.fullmatch(value):
+        try:
+            wall = datetime.fromisoformat(value)
+            here = wall.replace(tzinfo=HOME_ZONE)
+            if here.utcoffset() == here.replace(fold=1).utcoffset():
+                return here
+        except ValueError:
+            pass
+    raise ValueError("rejected")
+
+
+def _point(value: object) -> tuple[datetime, bool]:
+    if isinstance(value, str) and _AWARE.fullmatch(value):
+        return datetime.fromisoformat(value).astimezone(HOME_ZONE), False
+    return _midnight(_day(value)), True
+
+
+def _digest(value: object) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:32]
+
+
+def _identifier(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(re.fullmatch(r"[!-~]{1,512}", value))
+
+
+@dataclass(frozen=True)
+class _Event:
+    raw: dict[str, Any]
+    fields: dict[str, str]
+    recurring: bool
+    editable: bool
+
+    def identity(self) -> tuple[str, str | None] | None:
+        uid, occurrence = self.raw.get("uid"), self.raw.get("recurrence_id")
+        if not _identifier(uid) or (self.recurring and not _identifier(occurrence)):
+            return None
+        return uid, occurrence
+
+
+def _event(raw: dict[str, Any], window: Window) -> _Event:
+    start, day = _point(raw["start"])
+    end, end_day = _point(raw["end"])
+    instant = start.astimezone(UTC)
+    finish = end.astimezone(UTC)
+    if (
+        day != end_day or instant > finish or (day and instant == finish)
+        or start >= _midnight(window[1])
+        or (end <= _midnight(window[0]) and start < _midnight(window[0]))
+    ):
+        raise ValueError("unavailable")
+    fields = {key: calendar_title(raw.get(name)) or "" for key, name in _TEXT.items()}
+    # Never edit a lossy projection, e.g. a hidden URL in the notes or an
+    # ambiguous minute during the autumn clock change.
+    exact = all((raw.get(name) if raw.get(name) is not None else "") == fields[key] for key, name in _TEXT.items())
+    for key, point in (("start", start), ("end", end)):
+        fields[key] = point.date().isoformat() if day else point.isoformat()
+        if not day and (point.second or point.microsecond or point.utcoffset() != point.replace(fold=1-point.fold).utcoffset()):
+            exact = False
+    recurring = any(raw.get(key) is not None for key in (
+        "recurrence_id", "rrule", "recurring_event_id", "recurrence", "recurring", "recurrence_range",
+    ))
+    return _Event(raw, fields, recurring, exact and instant < finish and bool(fields["title"]))
+
+
+def _features(ctx: CardContext, target: str) -> int:
+    if not ctx.valid() or target not in ctx.entities or ctx.states.get(target) not in ("on", "off"):
+        raise ValueError("unavailable")
+    flags = ctx.attributes.get(target, {}).get("supported_features")
+    return flags if type(flags) is int and flags >= 0 else 0
+
+
+async def _fetch(ctx: CardContext, target: str, window: Window) -> list[_Event]:
+    _features(ctx, target)
+    data = {"start_date_time": _midnight(window[0]).isoformat(), "end_date_time": _midnight(window[1]).isoformat()}
+    try:
+        result = await ctx.call("calendar", "get_events", target, data, response=True)
+        _features(ctx, target)
+        rows = result["response"][target]["events"]
+        if not isinstance(rows, list) or len(rows) > 500 or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("unavailable")
+        return [_event(row, window) for row in rows]
+    except (KeyError, TypeError, ValueError, OverflowError):
+        raise ValueError("unavailable") from None
+
+
+def _project(source: str, window: Window, events: list[_Event], features: int) -> dict[str, Any]:
+    """Never infer an identity from a summary, a time, a list index or an HA state."""
+    ids = Counter(event.identity() for event in events)
+    uids = Counter(event.raw.get("uid") for event in events if _identifier(event.raw.get("uid")))
+    rows = []
+    for event in events:
+        identity = event.identity()
+        unique = identity is not None and ids[identity] == 1 and (event.recurring or uids[identity[0]] == 1)
+        edit = unique and event.editable and bool(features & 4)
+        remove = unique and bool(event.fields["title"]) and bool(features & 2)
+        revision = _digest([source, *map(str, window), event.raw]) if edit or remove else None
+        rows.append({**event.fields, "recurring": event.recurring, "revision": revision, "edit": edit, "remove": remove})
+    return {
+        "available": True, "create": bool(features & 1), "events": rows,
+        "revision": _digest([source, *map(str, window), sorted(_digest(event.raw) for event in events)]),
+    }
+
+
+async def _read(ctx: CardContext, today: date, window: Window) -> dict[str, Any]:
+    calendars = []
+    for source, (label, target) in _SOURCES.items():
+        if target not in ctx.entities:
+            continue
+        try:
+            events = await _fetch(ctx, target, window)
+            view = _project(source, window, events, _features(ctx, target))
+            # Narrower windows remain usable on very busy calendars.
+            if len(json.dumps(view)) > 20000:
+                raise ValueError("unavailable")
+        except ValueError:
+            view = {"available": False, "create": False, "events": [], "revision": None}
+        calendars.append({"source": source, "label": label, **view})
+    if not ctx.valid() or not any(row["available"] for row in calendars):
+        raise ValueError("unavailable")
+    return {"start": str(window[0]), "end": str(window[1]), "today": str(today), "calendars": calendars}
+
+
+def _draft(value: object, today: date) -> tuple[dict[str, Any], dict[str, str], Window]:
+    if not isinstance(value, dict) or value.keys() != _WINDOW.union(_TEXT):
+        raise ValueError("rejected")
+    if not all(isinstance(v, str) for v in value.values()) or not value["title"]:
+        raise ValueError("rejected")
+    data: dict[str, Any] = {}
+    for key, name in _TEXT.items():
+        text = value[key]
+        if text and calendar_title(text) != text:
+            raise ValueError("rejected")
+        data[name] = text
+    fields = dict(value)
+    if _DAY.fullmatch(value["start"]):
+        window = _window(value, today)
+        data.update(start_date=value["start"], end_date=value["end"])
+    else:
+        start, end = _local(value["start"]), _local(value["end"])
+        if start >= end or end.year == 9999:
+            raise ValueError("rejected")
+        window = _window({"start": str(start.date()), "end": str(end.date() + _ONE)}, today)
+        fields.update(start=start.isoformat(), end=end.isoformat())
+        data.update(start_date_time=fields["start"], end_date_time=fields["end"])
+    return data, fields, window
+
+
+async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(body, dict) or not isinstance(op := body.get("op"), str):
+        raise ValueError("rejected")  # noqa: TRY004 - fixed card error contract
+    today = datetime.fromtimestamp(ctx.now, HOME_ZONE).date()
+    if op == "read":
+        if body.keys() not in ({"op"}, {"op", "start", "end"}):
+            raise ValueError("rejected")
+        return await _read(ctx, today, _window(body, today))
+
+    keys = {"op", "source", "revision", "start", "end", "confirm" if op == "delete" else "event"}
+    if op not in _ACTIONS or body.keys() != keys or not isinstance(source := body["source"], str) or source not in _SOURCES:
+        raise ValueError("rejected")
+    if not isinstance(body["revision"], str) or not re.fullmatch(r"[a-f0-9]{32}", body["revision"]):
+        raise ValueError("rejected")
+    window = _window(body, today)
+    target = _SOURCES[source][1]
+    bit, service = _ACTIONS[op]
+    data: dict[str, Any] = {}
+    after_window = window
+    if op == "delete":
+        if body["confirm"] is not True:
+            raise ValueError("rejected")
+    else:
+        data, expected, after_window = _draft(body["event"], today)
+        if op == "create" and not window[0] <= after_window[0] < window[1]:
+            raise ValueError("rejected")
+
+    if not _features(ctx, target) & bit:
+        raise ValueError("rejected")
+    before = await _fetch(ctx, target, window)
+    view = _project(source, window, before, _features(ctx, target))
+    identity = None
+    if op == "create":
+        if view["revision"] != body["revision"] or any(row.fields == expected for row in before):
+            raise ValueError("conflict")
+    else:
+        matches = [row for row, shown in zip(before, view["events"], strict=True)
+                   if shown["revision"] == body["revision"] and shown["edit" if op == "edit" else "remove"]]
+        if len(matches) != 1 or (identity := matches[0].identity()) is None:
+            raise ValueError("conflict")
+        data["uid"] = identity[0]
+        if identity[1] is not None:
+            data["recurrence_id"] = identity[1]
+        if op == "edit" and matches[0].fields == expected:
+            raise ValueError("conflict")
+
+    if not _features(ctx, target) & bit:
+        raise ValueError("rejected")
+    # Exactly one attempt. Even an ACK is not a confirmed result.
+    try:
+        await ctx.call("calendar", service, target, data)
+        after = await _fetch(ctx, target, after_window)
+    except ValueError:
+        raise ValueError("unconfirmed") from None
+    if op == "delete":
+        confirmed = all(row.identity() is not None and row.identity() != identity for row in after)
+    elif op == "edit":
+        current = [row for row in after if row.identity() == identity]
+        confirmed = len(current) == 1 and current[0].fields == expected
+    else:
+        confirmed = sum(row.fields == expected for row in after) == 1
+    if not confirmed:
+        raise ValueError("unconfirmed")
+    return {"confirmed": True}
