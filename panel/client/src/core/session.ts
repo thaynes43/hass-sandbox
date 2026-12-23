@@ -582,16 +582,17 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
   const home = view === 'home'
   const garage = view === 'rooms/driveway-garage'
   switch (kind) {
-    case 'light': case 'fan': return !home && group === kind + 's' && (action === 'set' || action === 'level')
+    case 'light': case 'fan': return !home && group === kind + 's' && /^(set|level|warmth|color)$/.test(action)
     case 'switch': return !home && group === 'switches' && action === 'set'
     case 'scene': return !home && group === 'scenes' && action === 'activate'
     case 'climate': return group === 'climate' && action === 'temperature'
-    case 'media_player': return group === (home ? 'music' : 'media') && ['play', 'pause', 'volume'].includes(action)
+    case 'media_player': return group === (home ? 'music' : 'media') &&
+      (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|next|previous|mute)$/).test(action)
     case 'lock': return (home || garage || view === 'rooms/entrance') &&
       group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
     case 'cover': return group === (home ? 'garage' : 'covers') && (
-      ((home || garage) && (action === 'open_door' || action === 'close_door' || action === 'stop_door')) ||
-      (!home && ['shade_open', 'shade_close', 'shade_stop'].includes(action)))
+      ((home || garage) && /^(open|close|stop)_door$/.test(action)) ||
+      (!home && /^(shade_(open|close|stop)|position|tilt)$/.test(action)))
     default: return false
   }
 }

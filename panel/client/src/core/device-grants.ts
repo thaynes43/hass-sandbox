@@ -20,6 +20,8 @@ const messages: Record<FeedbackReason, string> = {
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
+export type Handle = { enabled: boolean; pending: boolean; note: string; submit(args: Model): void }
+
 export type Send = (id: string, args: Model) => string | null
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
@@ -63,7 +65,7 @@ export function bindGrants(viewId: string, send: Send) {
     }
     targets = current
 
-    function handle(entry: Entry, operation: string, valid: boolean) {
+    function handle(entry: Entry, operation: string, valid: boolean): Handle | undefined {
       const target = current.get(entry.key)
       if (!target || target.entry !== entry || !target.operations.includes(operation)) return
       const id = entry.key + '.' + operation
