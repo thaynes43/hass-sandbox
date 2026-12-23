@@ -445,6 +445,22 @@ returning data and sends responses with `Cache-Control: no-store`.
   the revision against a fresh read before writing, requires explicit
   confirmation for deletion and reads back the result after one attempt.
 
+## Room sensor history
+
+`GET /assets/room-history/{key}/{hours}` returns recent readings of one room
+sensor as `{start, step, values}`: 36 points for 3 hours or 72 for 24. Each
+point is a mean, or null when Home Assistant recorded nothing. Both control
+displays and viewers may read it. It has no body, no entity ID and no range
+other than those two.
+
+The key must belong to a sensor of the room that display shows, in its current
+session and epoch, with current readings. The gateway reads Home Assistant's
+own five minute statistics (`recorder/statistics_during_period`), which any
+signed-in user may read, so it needs no new grant or token scope. An answer
+is at most 289 short rows. It is kept for two minutes and shared, and new reads
+are rate limited. Only a sensor with a `state_class` has statistics. The
+others answer with nulls and the page says there are no readings.
+
 ## Home detail projections
 
 The gateway derives these optional fields only from the connected policy.

@@ -232,7 +232,7 @@
   .key.here, .key.main { background: var(--selected); color: var(--on-selected); }
   .key.here:disabled { opacity: 1; }
   .pair { display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: var(--high); }
-  .pair .key { background: none; }
+  .pair .key { min-height: 64px; background: none; }
   .pair .key.here { background: var(--selected); }
   .pair.warm .key.here:last-child { background: var(--attention); color: var(--ink); }
   .pair .key[aria-busy='true'] { opacity: 1; background: color-mix(in srgb, var(--selected) 50%, transparent); }
