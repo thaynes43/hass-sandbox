@@ -197,9 +197,12 @@ additional events. All test events are made up.
   checks. The list identifies muted alerts and a check can report when
   its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
 
-Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
-specialized views when opened. The ordinary live text readings remain
-available while the view loads or if it fails to load.
+A sheet with a layout of its own loads that layout when it opens. Until
+then it shows only its header, or for Board, Movies, Cameras and Photos a
+line that says it is opening. If the file fails, the ordinary live text
+readings take its place (Cameras says it is unavailable). They also come
+if a header stays alone for a second, and at once where the layout does
+not apply, such as timers without the board or a list in a room.
 
 ### Compact readings
 

@@ -30,40 +30,41 @@
   // The opener remains mounted behind the sheet, even in a scrolled room.
   const opener = $route.kind === 'room' ? document.activeElement as globalThis.HTMLElement : null
   onMount(() => {
+    setTimeout(() => { coming = false }, 1000)
     if (homeGroup === 'calendar') {
-      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, () => {})
+      void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, () => coming = false)
     }
     if (homeGroup === 'notifications') {
-      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, () => {})
+      void import('./NoticeDetail.svelte').then(module => NoticeDetail = module.default, () => coming = false)
     }
     // The header switches between these two without remounting this sheet.
     if (homeGroup === 'timers' || homeGroup === 'countdown') {
-      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, () => {})
-      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => {})
+      void import('./TimerDetail.svelte').then(module => TimerDetail = module.default, () => coming = false)
+      void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => coming = false)
     }
     if (homeGroup === 'board') {
       void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)
     }
     if (homeGroup === 'weather') {
-      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
+      void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => coming = false)
     }
     if (homeGroup === 'health') {
-      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, () => {})
+      void import('./HealthDetail.svelte').then(module => HealthDetail = module.default, () => coming = false)
     }
     if (homeGroup === 'climate') {
-      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, () => {})
+      void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, () => coming = false)
     }
     if (homeGroup === 'music' || entries[0]?.kind === 'media_player') {
-      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, () => {})
+      void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, () => coming = false)
     }
     if (homeGroup === 'garage' || homeGroup === 'locks') {
-      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, () => {})
+      void import('./AccessDetail.svelte').then(module => AccessDetail = module.default, () => coming = false)
     }
     if (homeGroup === 'cameras') {
       void import('./CameraDetail.svelte').then(module => CameraDetail = module.default, () => cameraFailed = true)
     }
     if (homeGroup === 'lunch' || homeGroup === 'schedule') {
-      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
+      void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => coming = false)
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
       photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
@@ -109,8 +110,12 @@
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
-  // While a detail loads or if its chunk fails, keep the normal, live text cards. The board and the movies
-  // look nothing like those cards, so they are shown only when the chunk fails.
+  // A sheet with a layout of its own stays empty while its file is on the way: the plain text cards would flash up
+  // and be replaced. They come if the file fails or takes a second, and at once where that layout does not apply.
+  let coming = $state.raw(true)
+  const own = $derived(homeGroup === 'timers' ? useTimerBoard(entries) : homeGroup === 'weather' ? entries.length > 0
+    : ['calendar', 'notifications', 'countdown', 'health', 'climate', 'garage', 'locks', 'lunch', 'schedule'].includes(homeGroup ?? '')
+      || entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music'))
   let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
   let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
   let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()
@@ -199,7 +204,7 @@
     <SchoolDetail {entries} now={$now} />
   {:else if photoAsking && photoLive}
     <p class="muted wait" role="status">Opening photos…</p>
-  {:else if !photoEditorVisible}
+  {:else if !photoEditorVisible && !(coming && own)}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}
         <FactCard {entry} now={$now} />
