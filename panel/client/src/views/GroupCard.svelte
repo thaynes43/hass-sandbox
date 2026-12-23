@@ -7,7 +7,7 @@
   import { calendarColor } from '../core/calendar-color.ts'
   import { planCard } from '../core/card.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
-  import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
+  import { keyStep, noticeCard, swipeStep } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
@@ -20,6 +20,7 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import MovieGlance from './MovieGlance.svelte'
+  import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -93,24 +94,15 @@
     if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, room, held) : null)
-  // Notifications: the text on the display now. A swipe or an arrow key reads the others in the list, and
-  // the text chosen stays through the publisher's rotation until the reader steps back onto the one on
-  // the display, or it is no longer listed. Nothing is sent: the place is kept here only.
-  let pinned: NoticeHold | null = $state.raw(null)
-  const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
-  const paused = $derived(notice?.entry.notificationPaused === true)
-  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
   // Countdown: a swipe or an arrow key shows another countdown for a while, then the card follows the
   // publisher again. A timer that takes the card ends the choice. Nothing is sent.
   let chosen: CountdownHold | null = $state.raw(null)
   const countdowns = $derived(timers?.stand ? countdownGlance(timers.stand.rows.map((row) => row.entry), $now, chosen) : null)
   const reel = $derived(countdowns?.find(countdownTurns))
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label ?? countdownMark(reel) ?? noticeMark(notice))
+  const mark = $derived(movies?.label ?? countdownMark(reel))
 
   $effect(() => {
-    // A chosen text that is no longer listed is forgotten, even if it is listed again later.
-    if (pinned && notice?.live !== false) pinned = null
     if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
 
@@ -146,7 +138,6 @@
     if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
     if (reel) chosen = countdownTurn(reel, step, movieDeadline())
-    else if (notice) pinned = noticeTurn(notice, pinned, step)
     else held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
@@ -215,6 +206,8 @@
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     {press} {release} {turn} cancel={() => from = undefined}
     select={label => held = { label, page: 0, until: movieDeadline() }} />
+{:else if group === 'notifications' && entries.length && !$arrange.on}
+  <NoticeGlance data-testid="group-notifications" {entries} now={$now} open={() => tap({ target: null })} />
 {:else}
 <button
   type="button"
@@ -326,21 +319,9 @@
     <LunchGlance card={lunch} />
   {:else if schedule}
     <ScheduleGlance rows={schedule.rows} partial={schedule.partial} />
-  {:else if notice?.shown && fit}
-    {#if notice.shown.art && room > 2}
-      <Photo art revision={notice.shown.art} />
-    {/if}
-    <span class="note l{fit.lines}" class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
-    {#if paused || !notice.live}
-      <span class="reading muted">
-        {#if paused}
-          <span class="grow ell" data-testid="notice-paused">Paused</span>
-        {/if}
-        {#if !notice.live}
-          <span data-testid="notice-browsing">{paused ? '' : 'Browsing '}{notice.index + 1}/{notice.notices.length}</span>
-        {/if}
-      </span>
-    {/if}
+  {:else if group === 'notifications'}
+    {@const card = noticeCard(entries, $now)}
+    <span class="note" data-testid="notice-glance">{card?.slides[card.at].text}</span>
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{movies.label}</span>

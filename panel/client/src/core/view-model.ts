@@ -105,6 +105,8 @@ export interface Entry {
   notices?: readonly Notice[]
   /** True while the publisher reports its Home rotation as paused. Read only beside a valid list. */
   notificationPaused?: boolean
+  /** The publisher's picture for a time without notices. */
+  idleArt?: string
   timerSlot?: 1 | 2 | 3
   /** The name of the filter a playing or paused photo frame has on display. Not the one chosen for later. */
   photoFilter?: string
@@ -455,7 +457,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (notices) {
       entry.notices = notices
       if (raw.notificationPaused === true) entry.notificationPaused = true
-    }
+    } else if (isRevision(raw.idleArt)) entry.idleArt = raw.idleArt
   }
   // Only the publisher's normalized run times and count, never its settings.
   if (group === 'photos' && kind === 'sensor' && ['idle', 'fetching', 'error'].includes(state ?? '')) {
