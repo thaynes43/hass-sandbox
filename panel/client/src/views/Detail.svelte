@@ -52,7 +52,7 @@
     if (homeGroup === 'climate') {
       void import('./ClimateDetail.svelte').then(module => ClimateDetail = module.default, () => {})
     }
-    if (homeGroup === 'music' || (!device && entries[0]?.kind === 'media_player')) {
+    if (homeGroup === 'music' || entries[0]?.kind === 'media_player') {
       void import('./NowPlaying.svelte').then(module => NowPlaying = module.default, () => {})
     }
     if (homeGroup === 'garage' || homeGroup === 'locks') {

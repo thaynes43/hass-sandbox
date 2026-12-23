@@ -5,7 +5,7 @@
 
   // Recent readings of one room sensor. It reads when it is shown and then every five minutes.
   // `plain` draws the line only, for a tile that says the rest.
-  let { entry, hours, plain = false }: { entry: Entry; hours: Hours; plain?: boolean } = $props()
+  let { entry, hours, plain }: { entry: Entry; hours: Hours; plain?: boolean } = $props()
 
   const live = session.state
   const epoch = $derived($live.phase === 'live' && $live.available && !$live.stale && !$live.denied && $live.requestedViewId === $live.viewId ? $live.epoch : null)
@@ -23,7 +23,7 @@
       if (stop.signal.aborted) return
       // A failed read keeps the last line for a while, and never passes an old one off as recent.
       if (found || !history || Date.now() - end(history) > 1_200_000) history = found
-      timer = setTimeout(load, found ? 300_000 : 60_000)
+      timer = found ? setTimeout(load, 300_000) : setTimeout(load, 60_000)
     }
     void load()
     return () => { stop.abort(); clearTimeout(timer) }
