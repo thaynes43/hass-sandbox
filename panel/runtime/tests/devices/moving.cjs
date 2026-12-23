@@ -143,6 +143,16 @@ async function run(width, height, bundle, browser) {
     await pressed('device-stop', 'shade_stop', ['stop_cover', null], at(35, 'open'))
     await pressed('device-close', 'shade_close', ['close_cover', null], { device: 'shade', s: 'closing' })
 
+    // The key of the very place it is passing keeps the shade there. At rest there it has nothing to do.
+    const half = page.getByRole('button', { name: / to 50 percent open$/ })
+    await quiet([at(50, 'opening')])
+    assert.equal(await half.isEnabled(), true, 'a passing shade can be kept at 50')
+    const middle = await half.boundingBox()
+    await touch('touchStart', { x: middle.x + middle.width / 2, y: middle.y + middle.height / 2 })
+    await quiet([], 'nothing is sent before the release')
+    await lands('position', { percent: 50 }, ['set_cover_position', { position: 50 }], at(50, 'open'))
+    assert.equal(await half.isEnabled(), false, 'a shade at rest at 50 is there')
+
     // Only a real reason drops a slide, and the sheet says which.
     await quiet([at(40, 'opening')])
     await slide(position, [40, 80], [at(44)], number(position))

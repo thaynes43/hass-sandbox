@@ -77,6 +77,7 @@ test('shades and speakers send whole bounded values, and nothing while unavailab
     more.position?.invoke(40)
     more.tilt?.invoke(100)
     assert.deepEqual(calls, [['position', { percent: 40 }]].slice(0, sent), state)
+    assert.deepEqual([more.position?.passing, more.tilt?.passing], [!!sent, false], state)
   }
   for (const position of [-1, 101, 4.5, '40', null, true]) assert.equal(open('cover', 'open', { position }, ['position']).more.position, undefined)
   const speaker = open('media_player', 'playing', { next: true, previous: true, muted: true }, ['next', 'previous', 'mute'])

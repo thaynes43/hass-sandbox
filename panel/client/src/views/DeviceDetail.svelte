@@ -96,7 +96,7 @@
     return { ...level, enabled: enabled && !!next && next !== value && (delta > 0 || value > 1), invoke: () => { if (next) level.invoke(next) } }
   }
   const go = (percent: number): Act | undefined => more.position &&
-    { ...more.position, enabled: more.position.enabled && percent !== more.position.value, invoke: () => more.position?.invoke(percent) }
+    { ...more.position, enabled: more.position.enabled && (more.position.passing || percent !== more.position.value), invoke: () => more.position?.invoke(percent) }
 </script>
 
 {#snippet key(action: Act | undefined, name: string, text = '', icon?: keyof typeof glyphs, testid?: string, look = '', tint?: string)}

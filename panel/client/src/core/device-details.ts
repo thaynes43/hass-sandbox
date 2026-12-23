@@ -42,8 +42,8 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     reported === undefined ? undefined : controls?.handle(entry, op, available && valid)
   // -1 stands for a reading the device does not give, so any choice is a change. So is any
   // place for a shade on its way, even the one it is passing: it is to stay there.
-  const level = (a: Handle | undefined, value: number, args: (value: number) => Record<string, number>, moving = false): Level | undefined =>
-    a && { enabled: a.enabled, pending: a.pending, note: a.note, value, invoke: next => { if (next !== value || moving) a.submit(args(next)) } }
+  const level = (a: Handle | undefined, value: number, args: (value: number) => Record<string, number>, passing = false): Level | undefined =>
+    a && { enabled: a.enabled, pending: a.pending, note: a.note, value, passing, invoke: next => { if (next !== value || passing) a.submit(args(next)) } }
   const press = (a: Handle | undefined, args = {}): Press | undefined =>
     a && { enabled: a.enabled, pending: a.pending, note: a.note, invoke: () => a.submit(args) }
   const percent = (op: 'position' | 'tilt') => {

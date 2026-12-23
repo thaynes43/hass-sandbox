@@ -17,7 +17,8 @@ export interface Adjustment extends Button {
   label: string
 }
 /** One absolute reading a slider can move. Send its final value once, on release. */
-export type Level = Action & { value: number; steps?: number[]; invoke(value: number): void }
+/** `passing`: the device is on its way through `value`, so even that is a change. */
+export type Level = Action & { value: number; steps?: number[]; passing?: boolean; invoke(value: number): void }
 export interface DeviceControls {
   /** The display is connected and this room's readings are current. */
   live: boolean
