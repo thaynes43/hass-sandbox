@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from types import ModuleType
 from typing import Any
@@ -156,6 +157,7 @@ def mount_card_actions(
         absent.add("timer")
     gateway.card_names = tuple(sorted(modules.keys() - absent))
     busy: set[str] = set()
+    climate_turn = asyncio.Lock()
     requests = TokenBucket(gateway.clock, 16, 4)
     view_requests = TokenBucket(gateway.clock, 16, 4)
     viewer: _Handler | None = None
@@ -205,8 +207,15 @@ def mount_card_actions(
             return _deny(422)
         # Browsing on another device must never displace a wall's pending edit.
         slot = CALENDAR_VIEW_PATH if calendar_view else name
-        turn = body["op"] not in handler.shared
-        if turn and slot in busy:
+        single = body["op"] not in handler.shared
+        turn: AbstractAsyncContextManager[object] = nullcontext()
+        if name == "climate":
+            # Two walls may have it open. A read sends nothing and needs no turn. A change waits for the
+            # other wall's to end, and is then judged by what the thermostat reports.
+            slot = f"climate {id(request)}"
+            if body["op"] != "read":
+                turn = climate_turn
+        if single and slot in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
         if calendar_view:
@@ -217,10 +226,10 @@ def mount_card_actions(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
             _restricted=calendar_view or name in {"music", "climate"},
         )
-        if turn:
+        if single:
             busy.add(slot)
         try:
-            async with asyncio.timeout(12):
+            async with asyncio.timeout(12), turn:
                 result = await handler.handle(ctx, body)
             if not valid():
                 return _deny(504 if ctx.dispatched else 403)
@@ -238,7 +247,7 @@ def mount_card_actions(
             return _deny(504)
         finally:
             active = False
-            if turn:
+            if single:
                 busy.remove(slot)
 
     # The route chooses the admission policy before the body is consumed.

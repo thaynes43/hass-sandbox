@@ -13,9 +13,9 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   // Bind a gesture to the original entry and server choices, including while
-  // a live update replaces them between pointerdown and click.
+  // a live update replaces them between pointerdown and click. The session then refuses them.
   function handle(item: Entry, pair: Targets, action: Step) {
-    return () => { if (enabled && item === entry && pair === range) step(item, pair, action) }
+    return () => step(item, pair, action)
   }
 </script>
 

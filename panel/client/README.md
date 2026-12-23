@@ -167,6 +167,10 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
+  A thermostat behind a cloud can report minutes later. After three seconds
+  its keys return with the values it last reported, and a line says that the
+  change is not confirmed yet. The line stays until the thermostat reports
+  another mode or target. Nothing is sent again.
   The keys stand in their places as soon as the sheet opens and stay grey
   until the gateway has said what they may do. The first sheet after a page
   load also waits up to three seconds for the answer that says below which
