@@ -11,7 +11,7 @@
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
-  import { lunchGlance, scheduleGlance } from '../core/school-view.ts'
+  import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
