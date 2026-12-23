@@ -452,12 +452,14 @@ async function speaker(wall) {
     writes.push(body)
     await route.fulfill({ json: { sent: true } })
   }
+  // The checks before this one answered the card without its speaker, which ends its controls
+  // for good. Home stays mounted behind a room and a sheet, but not behind Diagnostics.
+  await id('nav-diagnostics').tap()
+  await id('panel-diagnostics').waitFor()
   await page.route(endpoint, intercept)
   try {
-    // Opening and closing the sheet makes the covered card read again.
-    await id('music-glance').locator('.words').tap()
-    await id('detail').waitFor()
-    await back(wall)
+    await id('nav-home').tap()
+    await id('panel-home').waitFor()
     const slider = card.getByTestId('volume-slider')
     await card.locator('[data-testid="volume-slider"][aria-valuenow="40"]').waitFor()
     for (const key of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'music-launch', 'volume-slider']) {

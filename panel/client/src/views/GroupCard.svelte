@@ -26,7 +26,7 @@
   import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
