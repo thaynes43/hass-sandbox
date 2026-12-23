@@ -327,7 +327,7 @@ class ConnectedFeature(FeatureSpec):
                 if key in reported:
                     value: AttributeValue | None
                     if self.kind == "calendar" and key == "message":
-                        value = calendar_title(reported[key])
+                        value = calendar_display_title(reported[key])
                     else:
                         value = attribute_value(reported[key])
                     if value is not None:
@@ -499,7 +499,7 @@ def _no_project(states: Mapping[str, str]) -> None:
 
 
 def calendar_title(value: object) -> str | None:
-    """One title policy for week events and the state-only fallback."""
+    """Strict text policy for calendar fields and other plain labels."""
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -508,6 +508,15 @@ def calendar_title(value: object) -> str | None:
     if _UNSAFE_TEXT.search(text) or any(unicodedata.category(ch) == "Cf" for ch in text):
         return None
     return text
+
+
+def calendar_display_title(value: object) -> str | None:
+    """Render plain breadcrumb separators while keeping the full title policy."""
+    if isinstance(value, str) and len(value) <= 120 and " > " in value:
+        parts = value.split(" > ")
+        if all(part and part == part.strip() for part in parts):
+            value = " › ".join(parts)
+    return calendar_title(value)
 
 
 def photo_filter(value: object) -> str | None:

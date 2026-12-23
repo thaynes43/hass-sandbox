@@ -428,3 +428,23 @@ def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> No
     assert source["available"] and not source["create"]
     assert len(source["events"]) == 1 and source["events"][0]["start"] == ROW["start"]
     assert source["events"][0]["revision"] is None
+
+
+@pytest.mark.parametrize("op", ["create", "edit"])
+def test_display_separators_do_not_change_input_rules(op: str) -> None:
+    ctx = Context(ROW)
+    request = ctx.request(op)
+    request["event"] = {**DRAFT, "title": "Class > Practice > Time"}
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**request)
+    assert not ctx.calls
+
+
+def test_display_substitution_cannot_confirm_a_different_event() -> None:
+    ctx = Context()
+    ctx.after = [{**SAVED, "summary": "Class > Practice > Time"}]
+    request = ctx.request("create")
+    request["event"] = {**DRAFT, "title": "Class › Practice › Time"}
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**request)
+    assert len(ctx.calls) == 3

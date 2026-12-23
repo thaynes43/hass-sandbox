@@ -40,6 +40,13 @@ KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 CAL_ATTRS = ["message", "start_time", "end_time"]
 # 10:00 in New York on 2026-12-14 (EST, UTC-5)
 NOW = datetime(2026, 12, 14, 15, 0, tzinfo=UTC)
+SERVICE_TITLE = "Panel > Zone > Service"
+SERVICE_DISPLAY = "Panel › Zone › Service"
+UNSAFE_SERVICE_TITLES = (
+    "Panel>Zone>Service", "Panel  > Zone", "Panel >  > Service", "Panel > Zone> Service", "Panel > Zone >Service", "Panel < Zone > Service",
+    "Panel > Zone > <b>Service</b>", "Panel > Zone > https://example.invalid",
+    "Panel > Zone > calendar.synthetic_family", "Panel > Zone > A\u202eB", "Panel > Zone > " + "x" * 120,
+)
 
 
 def _item(fid: str, entity: str, group: str, attributes: list[str], label: str) -> dict[str, Any]:
@@ -194,9 +201,18 @@ def test_overflow_is_bounded_and_honest() -> None:
     assert last["attributes"] == {"message": "4 more this week"} and last["state"] == "off"
 
 
+def test_week_displays_spaced_title_separators_as_chevrons() -> None:
+    (value,) = _project([ev("2026-12-15", "2026-12-16", SERVICE_TITLE)]).values()
+    assert value["attributes"]["message"] == SERVICE_DISPLAY
+
+
 @pytest.mark.parametrize(
     "summary",
-    ["mailto:private-inbox", "/api/private", "javascript:x", "<b>x</b>", "see https://x.invalid", "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121, 7, None, "  "],
+    [
+        "mailto:private-inbox", "/api/private", "javascript:x", "<b>x</b>", "see https://x.invalid",
+        "www.example.test", "calendar.synthetic_family", "a" + chr(0x202E) + "b", "a\x00b", "x" * 121,
+        7, None, "  ", *UNSAFE_SERVICE_TITLES,
+    ],
 )
 def test_untrusted_summary_is_dropped_but_the_event_stays(summary: object) -> None:
     (value,) = _project([ev("2026-12-15", "2026-12-16", summary)]).values()
@@ -694,3 +710,13 @@ async def test_calendar_entity_fallback_also_sanitizes_titles() -> None:
         await harness.tick(client, 1)
         attrs = harness.gateway.project("home")["item_002"]["attributes"]
         assert "message" not in attrs and "start_time" in attrs
+
+
+@async_test
+async def test_state_only_calendar_uses_display_separators() -> None:
+    async with CalHarness(FakeFetcher(CalendarFetchError("status"))) as harness:
+        harness.ha.attributes[CAL]["message"] = SERVICE_TITLE
+        client = await harness.client()
+        await harness.tick(client, 1)
+        attrs = harness.gateway.project("home")["item_002"]["attributes"]
+        assert attrs["message"] == SERVICE_DISPLAY

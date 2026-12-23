@@ -17,7 +17,7 @@ from types import ModuleType
 from typing import Any, Protocol, TypeGuard
 
 from panel_gateway.calendar_feed import HOME_ZONE, CalendarFetcher, CalendarFetchError
-from panel_gateway.connected import calendar_title
+from panel_gateway.connected import calendar_display_title, calendar_title
 from panel_gateway.protocol import ProtocolError, _no_dupes, _reject_constant
 from panel_gateway.room_power import item_key
 
@@ -146,6 +146,11 @@ class _Event:
     recurring: bool
     editable: bool
 
+    @property
+    def display_title(self) -> str:
+        # Preserve strict fields for write eligibility and exact read-back.
+        return self.fields["title"] or calendar_display_title(self.raw.get("summary")) or ""
+
     def identity(self) -> Identity | None:
         uid, occurrence = self.raw.get("uid"), self.raw.get("recurrence_id")
         if not _identifier(uid) or (self.recurring and not _identifier(occurrence)):
@@ -225,7 +230,10 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
         edit = unique and event.editable and bool(features & 4)
         remove = unique and bool(event.fields["title"]) and bool(features & 2)
         revision = _digest([source, *map(str, window), event.raw]) if edit or remove else None
-        rows.append({**event.fields, "recurring": event.recurring, "revision": revision, "edit": edit, "remove": remove})
+        rows.append({
+            **event.fields, "title": event.display_title, "recurring": event.recurring,
+            "revision": revision, "edit": edit, "remove": remove,
+        })
     return {
         "available": True, "create": bool(features & 1), "events": rows,
         "revision": _digest([source, *map(str, window), sorted(_digest(event.raw) for event in events)]),
@@ -235,7 +243,7 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
 def _viewer_projection(events: list[_Event]) -> dict[str, Any]:
     """Only the week feed's display fields. Never derive a revision from private data."""
     rows = [{
-        "title": event.fields["title"], "start": event.fields["start"], "end": event.fields["end"],
+        "title": event.display_title, "start": event.fields["start"], "end": event.fields["end"],
         "recurring": event.recurring, "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
     } for event in events]
     return {"available": True, "create": False, "events": rows, "revision": None}

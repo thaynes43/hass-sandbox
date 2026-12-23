@@ -40,7 +40,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 from panel_gateway.clock import Clock, wait_for
-from panel_gateway.connected import ConnectedFeature, calendar_title
+from panel_gateway.connected import ConnectedFeature, calendar_display_title
 
 if TYPE_CHECKING:
     from panel_gateway.policy import Policy
@@ -284,7 +284,7 @@ def parse_events(body: bytes, start: datetime, end: datetime, max_events: int = 
             raise CalendarFetchError("event_time")
         if not (s < end and (e > start or (e == s and s >= start))):
             continue  # outside the seven local dates
-        events.append(CalendarEvent(calendar_title(item.get("summary")), s, e, s_text, e_text, _recurring(item)))
+        events.append(CalendarEvent(calendar_display_title(item.get("summary")), s, e, s_text, e_text, _recurring(item)))
     events.sort(key=lambda ev: (ev.start, ev.end, ev.message or "", ev.recurring))
     return tuple(events)
 
