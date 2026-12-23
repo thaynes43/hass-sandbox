@@ -9,8 +9,7 @@
   --on-primary: light-dark(#ffffff, #39230a);
   --selected: light-dark(#ffd8db, #881c37);
   --on-selected: light-dark(#68162e, #fff4df);
-  --attention: light-dark(#ffe2a1, #76480e);
-  --on-attention: light-dark(#4f2d00, #fff0c8);
+  /* Its own red: the shared one is too near to its selected color. */
   --error: light-dark(#ffdad0, #812817);
   --on-error: light-dark(#751709, #ffe6d9);
   --card: 16px;
