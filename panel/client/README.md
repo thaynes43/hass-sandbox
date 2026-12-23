@@ -265,6 +265,8 @@ has both, with its targets dashed. Each says when the device last changed.
 
 It loads with the sheets and asks when it is shown, when the device changes and once
 a minute. After a failed read the last picture stays, and says that it is not the latest.
+Its place is kept from the start, so a sheet keeps its size when the history comes in. A
+device sheet lists the last changes; **Earlier changes** shows the rest of the day.
 
 The words in a room's header stay when the tile of the same device is hidden.
 **Summary** in the room's Arrange leaves one out.
