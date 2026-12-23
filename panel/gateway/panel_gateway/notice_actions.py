@@ -1,14 +1,13 @@
 """Notice actions for one approved display: shared pause and resume, and dismiss.
 
-The only call is the one the deployed notice card makes,
-``script.dashboard_notify_relay`` with a fixed command. ``DashboardNotifyApp`` takes no
-target for either command, and that decides everything here:
+The only call is ``script.dashboard_notify_relay`` with a fixed command:
 
 * ``toggle_pause`` flips the shared rotation. A request names the state it wants, and
   nothing is sent when the publisher already reports it.
-* ``dismiss`` removes whichever notice is at the publisher's shared index. It is sent only
-  while rotation is paused, the notice at that index is the one the screen confirmed, and
-  neither the pause nor any notice up to that index is about to end by itself.
+* ``dismiss_if_current`` carries the publisher's key for the notice the screen confirmed.
+  DashboardNotify checks again at removal that this occurrence is still paused and
+  current. Older publishers lack the key and ignore the command. The gateway never
+  sends the legacy positional ``dismiss``.
 
 Requests are exactly ``{"op": "read"}``, ``{"op": "pause", "paused": <bool>}`` or
 ``{"op": "dismiss", "notice": <token>}``. The token names one notice, never a position.
@@ -18,11 +17,6 @@ nothing awaited in between.
 ``conflict`` always means nothing was sent. An acknowledged call proves nothing: a reply
 says ``confirmed`` only once the publisher's own state shows the result, and otherwise the
 answer is ``unconfirmed``. Nothing is ever sent twice.
-
-One gap cannot be closed from here. Between that comparison and the command's arrival, a
-new notice, a schedule ending or another display can still move the shared index, and the
-publisher then removes a different notice. That is reported as ``unconfirmed`` when seen.
-Only a publisher command that names the notice would close it.
 """
 
 from __future__ import annotations
@@ -62,6 +56,7 @@ CHECK_SECONDS = 0.1
 
 _CODES = frozenset({"rejected", "unavailable", "conflict", "unconfirmed", "busy"})
 _TOKEN = re.compile(r"[0-9a-f]{32}", re.ASCII)
+_DISMISS_KEY = re.compile(r"[0-9a-f]{64}", re.ASCII)
 # Tokens are keyed per process, so a browser cannot work back to a publisher's own ID.
 _KEY = secrets.token_bytes(32)
 
@@ -94,6 +89,8 @@ class Reading:
     # The notice at the shared index as this panel displays it, or None when it shows none.
     shown: Mapping[str, Any] | None
     token: str | None
+    # Only the gateway and publisher exchange this key. Its absence disables dismissal.
+    dismiss_key: str | None
 
 
 def _seconds(raw: object) -> float | None:
@@ -106,8 +103,8 @@ def _seconds(raw: object) -> float | None:
     return value if math.isfinite(value) and value >= 0 else None
 
 
-def _token(identifier: str, created: float, text: str) -> str:
-    facts = json.dumps([identifier, created, text]).encode()
+def _token(identifier: str, created: float, text: str, dismiss_key: str | None) -> str:
+    facts = json.dumps([identifier, created, text, dismiss_key]).encode()
     return hmac.new(_KEY, facts, hashlib.sha256).hexdigest()[:32]
 
 
@@ -141,18 +138,22 @@ def read_notices(ctx: CardContext) -> Reading | None:
     # The row exactly as Home sends it, so a hidden or withheld notice is never offered here.
     shown = next((row for row in notification_rows(attrs) if row["active"]), None)
     token = None
+    dismiss_key = None
     if shown is not None:
         item = items[index]
         created, text = _seconds(item.get("created_at")), item.get("text")
         if created is None or not isinstance(text, str):
             return None
-        token = _token(item["id"], created, text)
-    return Reading(paused, resume_at, expiries, index, shown, token)
+        key = item.get("dismiss_key")
+        if isinstance(key, str) and _DISMISS_KEY.fullmatch(key):
+            dismiss_key = key
+        token = _token(item["id"], created, text, dismiss_key)
+    return Reading(paused, resume_at, expiries, index, shown, token, dismiss_key)
 
 
 def dismissible(reading: Reading, now: float) -> bool:
-    """Whether the notice at the shared index will still be there when a command arrives."""
-    if reading.token is None or not reading.paused:
+    """Whether to offer a dismissal, leaving time for the relay and confirmation."""
+    if reading.dismiss_key is None or not reading.paused:
         return False
     # An earlier notice that expires moves every later one up under the same index.
     ends = list(reading.expiries.values())[: reading.index + 1]
@@ -181,9 +182,9 @@ def _current(ctx: CardContext) -> Reading:
     return reading
 
 
-async def _send(ctx: CardContext, command: str) -> None:
+async def _send(ctx: CardContext, command: str, payload: str = "{}") -> None:
     try:
-        await ctx.call(*RELAY, None, {"command": command, "payload": "{}"})
+        await ctx.call(*RELAY, None, {"command": command, "payload": payload})
     except ValueError as error:
         code = str(error)
         # An unknown failure may have reached HA, so it never reads as refused.
@@ -217,7 +218,7 @@ async def _dismiss(ctx: CardContext, token: str) -> dict[str, Any]:
     target = list(before.expiries)[before.index]
     # What must survive: every other notice that was not about to end by itself.
     others = {name for name, ends in before.expiries.items() if name != target and ends - now > QUIET}
-    await _send(ctx, "dismiss")
+    await _send(ctx, "dismiss_if_current", json.dumps({"key": before.dismiss_key}))
     for check in range(CHECKS + 1):
         if not ctx.valid():
             break

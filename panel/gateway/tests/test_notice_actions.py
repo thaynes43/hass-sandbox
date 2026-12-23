@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import Callable
 from typing import Any
@@ -36,11 +37,17 @@ class Publisher:
         return {"id": f"id-{name}", "source_id": f"source-{name}", "text": f"Sample {name}", "class": "BasicTextImage",
                 "priority": 50, "created_at": NOW - 60, "expires_at": NOW + 3600, **extra}
 
+    @staticmethod
+    def dismiss_key(item: dict[str, Any]) -> str:
+        facts = json.dumps([item["id"], item["created_at"], item["text"]]).encode()
+        return hashlib.sha256(facts).hexdigest()
+
     def publish(self) -> None:
         count = len(self.items)
         self.index = min(self.index, max(count - 1, 0))
         self.states = {na.SENSOR: f"{count} notification{'s' if count != 1 else ''}"}
-        attrs = {"notifications": [dict(item) for item in self.items], "active_index": self.index, "paused": self.paused,
+        rows = [dict(item, dismiss_key=self.dismiss_key(item)) for item in self.items]
+        attrs = {"notifications": rows, "active_index": self.index, "paused": self.paused,
                  "pause_auto_resume_s": self.resume_after, "pause_resume_at": self.resume_at}
         # The gateway's cache drops nulls.
         self.attributes: dict[str, dict[str, Any]] = {na.SENSOR: {k: v for k, v in attrs.items() if v is not None}}
@@ -48,11 +55,15 @@ class Publisher:
     def valid(self) -> bool:
         return self.live
 
-    def command(self, name: str) -> None:
+    def command(self, name: str, payload: str = "{}") -> None:
         if name == "toggle_pause":
             self.paused = not self.paused
             self.resume_at = self.now + self.resume_after if self.paused and self.resume_after else None
-        elif self.items:
+        elif name in ("dismiss", "dismiss_if_current") and self.items:
+            if name == "dismiss_if_current":
+                current = self.items[self.index]
+                if not self.paused or json.loads(payload) != {"key": self.dismiss_key(current)}:
+                    return
             del self.items[self.index]
             if self.index >= len(self.items):
                 self.index = 0
@@ -64,7 +75,7 @@ class Publisher:
             raise ValueError(self.error)
         self.before_command()
         if self.deliver:
-            self.command(data["command"])
+            self.command(data["command"], data["payload"])
         return {"context": {"id": "synthetic"}}
 
     @property
@@ -117,6 +128,29 @@ def test_read_reports_the_notice_on_display_without_any_publisher_identifier() -
         "text": "Sample b", "createdAt": int(NOW) - 60, "expiresAt": int(NOW) + 3600,
         "token": result["notice"]["token"], "dismissible": True}}
     assert "id-" not in json.dumps(result) and "source-" not in json.dumps(result) and ctx.calls == []
+    assert ctx.dismiss_key(ctx.items[1]) not in json.dumps(result)
+
+
+@pytest.mark.parametrize("key", [None, 123, "", "a" * 63, "g" * 64, "A" * 64, "a" * 64 + "\n"])
+def test_missing_or_invalid_publisher_key_disables_only_dismissal(key: Any) -> None:
+    ctx = Publisher("a", paused=True)
+    item = ctx.attributes[na.SENSOR]["notifications"][0]
+    if key is None:
+        del item["dismiss_key"]  # previous publisher
+    else:
+        item["dismiss_key"] = key
+    result = run(ctx, op="read")
+    assert result["notice"]["dismissible"] is False
+    assert refused(ctx, op="dismiss", notice=result["notice"]["token"]) == "conflict" and not ctx.calls
+    assert run(ctx, op="pause", paused=False)["confirmed"] is True
+    assert ctx.commands == ["toggle_pause"]
+
+
+def test_the_confirmed_token_cannot_be_reused_with_another_publisher_key() -> None:
+    ctx = Publisher("a", paused=True)
+    target = token(ctx)
+    ctx.attributes[na.SENSOR]["notifications"][0]["dismiss_key"] = "0" * 64
+    assert refused(ctx, op="dismiss", notice=target) == "conflict" and not ctx.calls
 
 
 def test_an_empty_list_reads_as_empty() -> None:
@@ -226,10 +260,12 @@ def test_a_resume_that_is_about_to_happen_by_itself_is_awaited(left: float, no_w
 
 def test_dismiss_removes_exactly_the_confirmed_notice_once() -> None:
     ctx = Publisher("a", "b", "c", index=1, paused=True)
+    key = ctx.dismiss_key(ctx.items[1])
     result = run(ctx, op="dismiss", notice=token(ctx))
     assert result["confirmed"] is True and result["count"] == 2 and result["paused"] is True
     assert ctx.names == ["a", "c"] and result["notice"]["text"] == "Sample c"
-    assert ctx.calls == [("script", "dashboard_notify_relay", None, {"command": "dismiss", "payload": "{}"}, False)]
+    assert ctx.calls == [("script", "dashboard_notify_relay", None,
+                          {"command": "dismiss_if_current", "payload": json.dumps({"key": key})}, False)]
 
 
 def test_dismissing_the_last_notice_confirms_an_empty_list() -> None:
@@ -313,26 +349,35 @@ def test_a_rotating_or_hidden_notice_is_never_offered_for_dismissal() -> None:
 
 
 @pytest.mark.parametrize("race", [
-    _next,
-    lambda ctx: ctx.items.insert(0, ctx.item("new")),
-    lambda ctx: ctx.command("dismiss"),
-], ids=["next", "arrival", "second dismissal"])
-def test_a_race_after_the_last_check_is_never_called_confirmed(race: Callable[[Publisher], None]) -> None:
+    _next, lambda ctx: ctx.items.insert(0, ctx.item("new")), lambda ctx: ctx.items.pop(0),
+    lambda ctx: ctx.command("toggle_pause"), _change(created_at=NOW), _change(text="Edited"),
+], ids=["next", "arrival", "expiry", "resume", "reused id", "edit"])
+def test_a_race_after_the_last_check_cannot_remove_the_replacement(race: Callable[[Publisher], None]) -> None:
     ctx = Publisher("a", "b", "c", index=1, paused=True)
     target = token(ctx)
+    survivors: list[str] = []
 
     def before() -> None:
         race(ctx)
         ctx.publish()
+        survivors.extend(ctx.names)
 
     ctx.before_command = before
-    assert refused(ctx, op="dismiss", notice=target) == "unconfirmed" and ctx.commands == ["dismiss"]
+    assert refused(ctx, op="dismiss", notice=target) == "unconfirmed"
+    assert ctx.names == survivors and ctx.commands == ["dismiss_if_current"]
+
+
+def test_another_display_dismissing_first_confirms_the_result_and_spares_the_next_notice() -> None:
+    ctx = Publisher("a", "b", "c", index=1, paused=True)
+    ctx.before_command = lambda: ctx.command("dismiss")
+    assert run(ctx, op="dismiss", notice=token(ctx))["confirmed"] is True
+    assert ctx.names == ["a", "c"] and ctx.commands == ["dismiss_if_current"]
 
 
 def test_an_acknowledged_dismissal_that_changes_nothing_is_unconfirmed_and_not_repeated() -> None:
     ctx = Publisher("a", "b", paused=True)
     ctx.deliver = False
-    assert refused(ctx, op="dismiss", notice=token(ctx)) == "unconfirmed" and ctx.commands == ["dismiss"]
+    assert refused(ctx, op="dismiss", notice=token(ctx)) == "unconfirmed" and ctx.commands == ["dismiss_if_current"]
 
 
 def test_losing_the_session_or_the_reading_after_the_call_is_unconfirmed() -> None:
