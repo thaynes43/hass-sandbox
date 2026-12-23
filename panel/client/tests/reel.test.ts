@@ -122,7 +122,8 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   for (const [file, code] of [['GroupCard', source], ['MovieGlance', carousel]]) {
     assert.deepEqual(compile(code, { filename: file + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
   }
-  assert.ok(source.includes("if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now"))
+  // A covered shelf stays, and stays for one whole turn after the cover closes.
+  assert.match(source, /if \(\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\) resume = 0\s+else if \(\$now >= \(resume \|\|= \$now \+ GLANCE_MS\)\) turned = \$now\s+return turned/)
   assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))
@@ -226,7 +227,7 @@ test('the place in the row survives the clock, and a title that moves to the fro
 
 test('dismissing from Home is offered only to a display with grants, and asks on the poster it names', () => {
   // Both the cross and the question need the same grants, and the question one title of this shelf.
-  assert.ok(carousel.includes("const may = $derived(room > 2 && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)"))
+  assert.ok(carousel.includes("const may = $derived(room > 2 && $homeActs)"))
   assert.equal(carousel.match(/VITE_PANEL_CONTROLS === '1' && may\b/g)?.length, 2)
   assert.ok(carousel.includes('const asking = $derived(rows.find(row => name(row) === asked))'))
   assert.ok(carousel.includes("const name = (movie: MovieRow) => shelf.id + movie.year + '/' + movie.title"))

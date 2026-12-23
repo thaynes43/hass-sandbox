@@ -4,7 +4,7 @@
   import { keyStep } from '../core/notice-view.ts'
   import { artOf, posters } from '../core/posters.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, foreground, session, themeOpen } from '../shell/runtime.ts'
+  import { detail, foreground, homeActs, session, themeOpen } from '../shell/runtime.ts'
   import Poster from './Poster.svelte'
 
   let { movies, room, count, hold, 'data-testid': hook }: {
@@ -69,7 +69,7 @@
 
   // The question names one title and takes the row's place. It closes when that title or its shelf goes.
   // A display without grants only looks.
-  const may = $derived(room > 2 && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
+  const may = $derived(room > 2 && $homeActs)
   const name = (movie: MovieRow) => shelf.id + movie.year + '/' + movie.title
   let asked = $state.raw('')
   const asking = $derived(rows.find(row => name(row) === asked))
