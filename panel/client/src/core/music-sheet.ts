@@ -1,3 +1,4 @@
+import type { ReadOnlySessionState, SessionState } from './session.ts'
 import { writable } from './store.ts'
 import type { Entry } from './view-model.ts'
 
@@ -36,6 +37,15 @@ export interface Sheet {
   wanted?: number
   confirming: boolean
   note: string
+}
+
+/**
+ * Whether this display may act on Home, by its last good answer. A reconnect, or an outage of Home
+ * Assistant, takes the grants away for a while and says nothing about that: `before` holds.
+ */
+export function mayAct(state: ReadOnlySessionState | SessionState, before = false): boolean {
+  if (state.phase !== 'live' || !state.available || state.stale || state.viewId !== 'home' || state.requestedViewId !== 'home') return before
+  return 'grants' in state && !!state.grants?.length
 }
 
 const empty: Sheet = { players: [], sending: false, confirming: false, note: '' }

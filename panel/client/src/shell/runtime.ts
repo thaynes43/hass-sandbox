@@ -177,6 +177,8 @@ export function noteFault(): void {
 export interface DetailTarget {
   title: string
   group?: string
+  /** Whether the speaker card that opened the Music sheet had its controls. */
+  acts?: boolean
   boardInfo?: boolean
   movie?: import('../core/movie-title.ts').MoviePick
   key?: string

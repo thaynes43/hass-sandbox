@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { doing, labels, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
+  import { doing, labels, mayAct, musicSheet, playerEntry, type Operation, type Player } from '../core/music-sheet.ts'
   import { restingPlayer } from '../core/music-rest.ts'
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
@@ -18,6 +18,11 @@
   // Only this opening of the sheet may act, and only while it is the layer in front.
   const sheet = musicSheet(untrack(() => entry.key),
     () => home && detail.get() === layer && !assistant.get() ? cardEpoch() : undefined, cardRequest, window.location.origin)
+
+  // A display that only looks gets the board as the read-only build shows it. A control display
+  // keeps its keys, grey, while the connection is away, also when the sheet is opened then.
+  let known = layer?.acts
+  const acts = $derived(known = mayAct($live, known))
 
   onMount(() => {
     const stops = [live, detail, themeOpen, foreground, assistant].map(each => each.subscribe(sheet.sync))
@@ -68,7 +73,7 @@
   </section>
 {/snippet}
 
-{#if home}
+{#if home && acts}
   <div class="music-sheet">
     {@render board(shown, controls)}
     {#if $sheet.players.length > 1}
@@ -86,7 +91,7 @@
   </div>
 {:else}
   {#snippet roomActions()}<DeviceActions {entry} />{/snippet}
-  {@render board(entry, roomActions)}
+  {@render board(entry, home ? undefined : roomActions)}
 {/if}
 
 <style>

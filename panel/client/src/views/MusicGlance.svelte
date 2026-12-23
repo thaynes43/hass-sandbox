@@ -27,7 +27,7 @@
 <div class="card group speaker" data-testid="group-music" data-slot="home.music" data-count={count}>
   <div class="board" class:acts>
     <button type="button" class="now" data-testid="music-glance" data-state={playing.status} data-tone={playing.tone}
-      onclick={() => detail.set({ title: 'Music', group: 'music' })}>
+      onclick={() => detail.set({ title: 'Music', group: 'music', acts })}>
       <span class="cover" aria-hidden="true">
         <Icon name="speaker" />
         {#if entry.art}<Photo keep revision={entry.art} />{/if}
