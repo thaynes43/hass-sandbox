@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { lifetimeText, noticeCard, pinAt, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
+  import { lifetimeText, noticeCard, type NoticeHold, type NoticeSlide } from '../core/notice-view.ts'
   import type { Entry } from '../core/view-model.ts'
+  import Icon from '../shell/Icon.svelte'
   import { session } from '../shell/runtime.ts'
   import Carousel from './Carousel.svelte'
 
   // Home's Notifications: the picture, its words and the publisher's own buttons. A control display
-  // moves every display, as the deployed card does. A viewer turns and pauses its own card only.
+  // turns, pauses and dismisses for every display, as the deployed card does. The gateway checks
+  // each request. A viewer turns and pauses its own card only.
   let { entries, now, open, 'data-testid': hook }: {
     entries: readonly Entry[]
     now: number
@@ -16,38 +18,60 @@
 
   // Turning by hand, or pausing, holds the choice as long as the publisher's own pause does.
   const HOLD_MS = 600_000
+  // A tap this soon after another notice came on screen may have been meant for the one before it.
+  const SETTLE_MS = 700
   const live = session.state
   let hold: NoticeHold | null = $state.raw(null)
-  let last: string | undefined = $state.raw()
+  // The slide on screen. The publisher's own can be a picture behind, so words and buttons go by this one.
+  let slide: NoticeSlide | undefined = $state.raw()
+  let turned = 0
+  const last = $derived(slide?.key)
   const card = $derived(noticeCard(entries, now, hold, last))
-  const slide = $derived(card?.slides[card.at])
   const acts = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
   const stopped = $derived(!!card && (card.held || (acts && card.paused)))
 
-  let NoticeControls = $state.raw<typeof import('./NoticeControls.svelte').default>()
-  let shared: { show: (notice: NonNullable<NoticeSlide['notice']>) => void; play: () => void } | undefined = $state.raw()
-  $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && !NoticeControls) {
-      void import('./NoticeControls.svelte').then(module => NoticeControls = module.default, () => {})
-    }
-  })
+  function seen(next: NoticeSlide): void {
+    if (next.key !== last) turned = Date.now()
+    slide = next
+  }
 
   $effect(() => {
-    if (slide) last = slide.key
     // Once every display is paused here, this one follows them again.
     if (hold && (!card?.held || (acts && card.paused && card.activeAt === card.at))) hold = null
   })
 
-  function choose(to?: NoticeSlide): void {
+  /** Does it on every display too, from a control display. The code comes with the first tap that needs it. */
+  async function share<T>(act: (tile: typeof import('../core/notice-share.ts')) => T): Promise<Awaited<T> | undefined> {
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts) return await act(await import('../core/notice-share.ts'))
+  }
+
+  function choose(to = slide): void {
     if (!card || !to?.notice) return
-    const pin = pinAt(card.slides.map(({ notice }) => notice!), card.slides.indexOf(to))
-    hold = pin && { key: card.entry.key, pin, until: Date.now() + HOLD_MS }
-    shared?.show(to.notice)
+    hold = { key: card.entry.key, id: to.id, until: Date.now() + HOLD_MS }
+    // The card keeps its own place, so a turn that is not shared needs no message.
+    share((tile) => tile.show(to.notice!)).catch(() => {})
   }
 
   function play(): void {
     hold = null
-    shared?.play()
+    share((tile) => tile.play()).catch(() => {})
+  }
+
+  // Bound when the finger lands, so a notice that turns before it lifts is not the one dismissed.
+  // None is a tap that came too soon. A key press has no finger, so it means the notice on screen.
+  let aim: NoticeSlide | undefined
+  let note: { key: string; text: string; busy?: boolean } | undefined = $state.raw()
+  async function dismiss(event: globalThis.MouseEvent): Promise<void> {
+    const to = event.detail ? aim : slide
+    const { key } = to ?? slide!
+    if (!to) {
+      choose()
+      note = { key, text: 'This one just came up. Tap again to dismiss it.' }
+      return
+    }
+    note = { key, text: 'Dismissing…', busy: true }
+    const text = await share((tile) => tile.clear(to.notice!)).catch(() => 'Not dismissed. Try again in a moment.')
+    note = text ? { key, text } : undefined
   }
 </script>
 
@@ -55,17 +79,21 @@
   <span class="life">{slide?.notice && lifetimeText(slide.notice, now)}{@render dots()}</span>
 {/snippet}
 
-{#if card && slide}
+{#if card}
   <div class="card group notices" data-testid={hook} data-slot="home.notifications" data-count={entries.length}>
     <Carousel slides={card.slides} at={card.at} label="Notifications" icon="notifications" tap={open}
-      turn={(_, to) => choose(to)} paused={stopped} foot={slide.notice && foot}
-      pause={card.slides.length > 1 ? () => stopped ? play() : choose(slide) : undefined}>
+      turn={(_, to) => choose(to)} {seen} paused={stopped} foot={slide?.notice && foot}
+      pause={card.slides.length > 1 ? () => stopped ? play() : choose() : undefined}>
       {#snippet children({ text })}
         <span class="words" class:many={card.slides.length > 1} data-testid="notice-glance"><span class="text">{text}</span></span>
       {/snippet}
     </Carousel>
-    {#if acts && NoticeControls}
-      <NoticeControls bind:this={shared} {slide} held={card.held} choose={() => choose(slide)} />
+    {#if acts && slide?.notice}
+      <div class="controls">
+        <button type="button" class="clear" aria-label="Dismiss on every display" data-testid="notice-clear" disabled={note?.busy}
+          onpointerdown={() => aim = !card.held && Date.now() - turned < SETTLE_MS ? undefined : slide} onclick={dismiss}><Icon name="trash" /></button>
+        {#if note?.key === slide.key}<span class="tag" role="status" data-testid="notice-note">{note.text}</span>{/if}
+      </div>
     {/if}
   </div>
 {/if}
@@ -89,4 +117,9 @@
     line-clamp: 3;
   }
   .notices :global(.deck-bar) { min-height: 2.4em; padding: 0 4px 0 var(--pad); }
+  .controls { position: absolute; top: 6px; left: 6px; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 12px); }
+  .clear, .tag { background: var(--surface); color: var(--ink); }
+  .clear { display: grid; flex: none; place-items: center; width: 48px; min-width: 0; height: 48px; min-height: 0; border-radius: 50%; opacity: .9; }
+  .clear:active { background: var(--high); opacity: 1; }
+  .tag { white-space: normal; }
 </style>

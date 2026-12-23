@@ -1,0 +1,145 @@
+"""The Lunch and Schedule cards of Home as ready text (OP1043 H10, H11).
+
+Both cards tell one story, so they are written together from the rows the view already
+holds. Each sensor gains ``schoolCard``::
+
+    today  the New York date the day words are true for
+    when   "Today · ", "Tomorrow · ", "Next · " or "No school today · ", or ""
+    title  the day of the menu in words, or ""
+    flag   "Stale", "Partial" or ""
+    note   one line instead of rows: a fault, or a day off with nothing listed after it
+    rows   {"when", "title", "text", "day", "icons"}
+
+A Lunch row is a school and its menu, one dish to a line. A Schedule row is a day.
+The panel leaves out every ``when`` once ``today`` is over, so a display that lost its
+connection overnight cannot call yesterday's menu today's.
+
+A day off is the calendar's own reading, or the season input reading exactly ``off``.
+A missing or stale publisher is never worded as one: its card says it is not updating.
+A source this module cannot word whole gets no card, and the panel shows its summary.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from panel_gateway.summaries import _SCHOOL_ZONE
+
+# Set by the projection while the season input is off: True while the publisher still reports, False
+# when it is lost as well. It never leaves the gateway.
+OUT = "schoolOut"
+CARD = "schoolCard"
+_NO_MENU = "No menu listed"
+_OFF = "No school"
+# The calendar joins an occasion and its label with hyphens: "Winter Break --No School". A word such as
+# make-up keeps its own.
+_JOIN = re.compile(r"\s*-+\s*(?=no school)|\s*--+\s*|\s+-+\s*|\s*-+\s+", re.IGNORECASE)
+_OFF_WORDS = re.compile(r"\bno school$", re.IGNORECASE)
+
+
+def _note(text: str) -> str:
+    return _OFF_WORDS.sub(_OFF, _JOIN.sub(" · ", text.strip()))
+
+
+def _when(day: date, today: date) -> str:
+    return "Today" if day == today else "Tomorrow" if day == today + timedelta(days=1) else ""
+
+
+def _lost(source: Mapping[str, Any]) -> str:
+    return f"{source['label']} is not updating"
+
+
+def _row(title: str, text: str, when: str = "", day: int | None = None, icons: list[str] | None = None) -> dict[str, Any]:
+    return {"when": when, "title": title, "text": text, "day": day, "icons": icons or []}
+
+
+def _menu(day: Mapping[str, Any]) -> str:
+    if day.get("unreadable"):
+        return "Menu could not be read"
+    options = day.get("options", [])
+    lines = [day.get("notice", "")]
+    # A lone dish needs no number.
+    lines += options if len(options) == 1 else [f"{number}. {option}" for number, option in enumerate(options, 1)]
+    if includes := day.get("includes"):
+        lines.append(f"Includes: {' & '.join(includes)}")
+    return "\n".join(line for line in lines if line) or _NO_MENU
+
+
+def _schedule(source: Mapping[str, Any], today: date) -> tuple[dict[str, Any], bool]:
+    """The card, and whether today is a day off."""
+    days = [(date.fromisoformat(row["date"]), row) for row in source.get("scheduleGlance", ())]
+    now = next((row for day, row in days if day == today), None)
+    off = OUT in source or (now is not None and now["day"] is None and not now["icons"])
+    rows = []
+    if off:
+        reason = _note(now["note"]) if now and now["day"] is None and not now["icons"] else ""
+        rows.append(_row(f"{today:%b} {today.day}", reason or _OFF, "Today"))
+    for day, row in days:
+        if off and day == today:
+            continue
+        text = _note(row["note"]) or ("" if row["icons"] else "No classes listed")
+        rows.append(_row(f"{day:%b} {day.day}", text, _when(day, today) or f"{day:%A}", row["day"], row["icons"]))
+    if off and len(rows) == 1:
+        rows.append(_row("", "The next school day is not listed yet" if source.get(OUT, True) else _lost(source)))
+    partial = str(source["state"]).startswith("Partial · ") or any(
+        row["status"] == "partial" for row in source.get("schoolDays", ())
+    )
+    return {"when": "", "title": "", "flag": "Partial" if partial else "", "rows": rows, "note": ""}, off
+
+
+def _lunch(source: Mapping[str, Any], today: date, off: bool) -> dict[str, Any] | None:
+    menus = source.get("lunchMenus")
+    if menus is None:
+        return {"when": f"{_OFF} today", "title": "", "flag": "", "rows": [], "note": _lost(source)} if OUT in source else None
+    # The gateway's cutoff picks the date. Only a gap across all schools moves it on, and with the
+    # season off nothing listed for today is served today.
+    start = menus["target"]
+    if OUT in source:
+        start = max(start, (today + timedelta(days=1)).isoformat())
+    listed = [day["date"] for school in menus["schools"] for day in school["days"] if day["date"] >= start]
+    chosen = min(listed, default=start)
+    rows = []
+    for school in menus["schools"]:
+        menu: Mapping[str, Any] = next((day for day in school["days"] if day["date"] == chosen), {})
+        rows.append(_row(school["title"], "Menu unavailable" if school["status"] == "unavailable" else _menu(menu)))
+    day = date.fromisoformat(chosen)
+    empty = all(row["text"] == _NO_MENU for row in rows)
+    when = _when(day, today) or ("Next" if day > today else "")
+    title = f"{day:%A, %B} {day.day}"
+    note = ""
+    if off and (empty or day > today):
+        when, title = f"{_OFF} today", f"Next {day:%a, %b} {day.day}"
+        if empty:  # The rows would only repeat that they are empty.
+            title, rows, note = "", [], "No lunch menus are listed yet"
+    stale = str(source["state"]).startswith("Stale · ") or source["state"] == "error" or any(
+        school["status"] == "stale" for school in menus["schools"]
+    )
+    return {
+        "when": when + (" · " if when and title else ""), "title": title,
+        "flag": "Stale" if stale else "", "rows": rows, "note": note,
+    }
+
+
+def add_school_cards(model: dict[str, Any], *, now: datetime) -> None:
+    """Write the cards into Home's Lunch and Schedule sensors."""
+    today = now.astimezone(_SCHOOL_ZONE).date()
+    off = False
+    # The class calendar gives the reason, so it goes first.
+    for group in ("schedule", "lunch"):
+        for source in model.values():
+            if source.get("group") != group or source.get("kind") != "sensor":
+                continue
+            card: dict[str, Any] | None = None
+            if group == "schedule":
+                card, off = _schedule(source, today)
+            else:
+                card = _lunch(source, today, off or OUT in source)
+            source.pop(OUT, None)
+            if card is None or not (card["rows"] or card["note"]):
+                if source["state"] not in (None, "error", "failed", "stale"):
+                    continue  # The summary is still a reading.
+                card = {"when": "", "title": "", "flag": "", "rows": [], "note": _lost(source)}
+            source[CARD] = {"today": today.isoformat(), **card}

@@ -106,6 +106,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/schedule_cycle.py \
      panel/gateway/panel_gateway/schedule_glance.py \
      panel/gateway/panel_gateway/schedule_week.py \
+     panel/gateway/panel_gateway/school_card.py \
      panel/gateway/panel_gateway/stills.py \
      panel/gateway/panel_gateway/summaries.py \
      panel/gateway/panel_gateway/weather_home.py \

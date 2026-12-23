@@ -260,7 +260,7 @@ def compose_frame(source: bytes, width: int, height: int, limits: StillLimits = 
     if photo.size != (width, height):
         out = _backdrop(photo, width, height)
         out.paste(photo, ((width - photo.width) // 2, (height - photo.height) // 2))
-    for quality in (limits.quality, limits.fallback_quality, limits.floor_quality, 60, 50, 35, 20):
+    for quality in (limits.quality, limits.fallback_quality, limits.floor_quality, 60, 50, 35, 20, 10):
         data = _encode(out, quality)
         if len(data) <= limits.max_output_bytes:
             return data

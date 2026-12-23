@@ -1,5 +1,69 @@
-import { locate, noticesOf, pinAt, type Notice, type Pin } from './notice-view.ts'
-import { describe, type Entry, type Reading } from './view-model.ts'
+import type { Notice } from './notice-view.ts'
+import { isModel } from './protocol.ts'
+import { describe, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Reading } from './view-model.ts'
+
+/** The most texts one sensor lists, and the longest one text may be. Anything past either is left out. */
+export const MAX_NOTICES = MAX_ROTATION
+export const MAX_NOTICE_CHARS = 512
+
+/** An entry that may carry the list. The parser owns the field: this file only reads it. */
+export type NoticeEntry = Entry & { readonly notices?: readonly Notice[] }
+
+/**
+ * The entry's list in publisher order, or null when it carries none. The caps
+ * are held again here so the view keeps its shape whatever arrives: at most
+ * MAX_NOTICES items, each at most MAX_NOTICE_CHARS characters, blank or
+ * wrongly shaped ones left out, and only the first active one counted as active.
+ */
+export function noticesOf(entry: Entry): readonly Notice[] | null {
+  const raw: unknown = entry.notices
+  if (!Array.isArray(raw)) return null
+  const list: Notice[] = []
+  let live = false
+  for (const item of raw.slice(0, MAX_NOTICES) as unknown[]) {
+    if (!isModel(item) || typeof item.text !== 'string') continue
+    const whole = item.text.trim()
+    if (whole === '') continue
+    const text = whole.length > MAX_NOTICE_CHARS ? Array.from(whole).slice(0, MAX_NOTICE_CHARS).join('').trimEnd() : whole
+    const active: boolean = !live && item.active === true
+    live ||= active
+    list.push({ text, active, ...noticeMeta(item), ...rowArt(item.art) })
+  }
+  return list
+}
+
+/** The reader's place while browsing: the text chosen and where it was. Null follows the display. */
+export interface Pin {
+  readonly text: string
+  readonly index: number
+  /** Tells apart two notices with the same words, so each keeps its own picture and times. */
+  readonly createdAt?: number
+}
+
+/** The place for one position of the list, or null when the list has no such position. */
+export function pinAt(notices: readonly Notice[], index: number): Pin | null {
+  const notice = notices[index]
+  if (!notice) return null
+  return { text: notice.text, index, ...(notice.createdAt !== undefined && { createdAt: notice.createdAt }) }
+}
+
+/**
+ * Where a place is in the list as it is now: the same notice wherever it moved,
+ * else the nearest position holding the same text, else -1. A list that rotates,
+ * grows or reorders keeps the reader on what they were reading.
+ */
+export function locate(notices: readonly Notice[], pin: Pin): number {
+  const exact = nearest(notices, pin, (notice) => notice.createdAt === pin.createdAt)
+  return exact >= 0 ? exact : nearest(notices, pin, () => true)
+}
+
+function nearest(notices: readonly Notice[], pin: Pin, match: (notice: Notice) => boolean): number {
+  let found = -1
+  notices.forEach((notice, index) => {
+    if (notice.text === pin.text && match(notice) && (found < 0 || Math.abs(index - pin.index) < Math.abs(found - pin.index))) found = index
+  })
+  return found
+}
 
 export type NoticeScale = 'xl' | 'lg' | 'md'
 
