@@ -46,8 +46,8 @@ export function sheetGesture() {
       if (!dragging && y > 8 && y > x * 1.25) dragging = true
       return dragging ? Math.max(0, initial + y) : undefined
     },
-    // A swipe that has started closes. It returns when the finger goes back up, or rests near
-    // where it began. Only the user's pull counts. The release point also counts after a
+    // A swipe that has started closes. It returns when the finger goes back up, went further to the
+    // side than down, or rests near where it began. Only the user's pull counts. The release point also counts after a
     // coalesced move.
     end(point: SheetPoint, height: number): SheetThrow | undefined {
       const origin = start
@@ -59,7 +59,7 @@ export function sheetGesture() {
       const last = trail[trail.length - 1]
       const speed = point.time - last.time > REST ? 0 : (last.y - first.y) / Math.max(1, last.time - first.time)
       const distance = point.y - origin.y
-      if (back || distance < 16 || distance < Math.min(96, height * .12) && speed < .05) return undefined
+      if (back || distance < Math.max(16, Math.abs(point.x - origin.x)) || distance < Math.min(96, height * .12) && speed < .05) return undefined
       return { offset: initial + distance, speed }
     },
     cancel,

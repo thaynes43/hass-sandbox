@@ -58,6 +58,21 @@ test('the sheet returns from a drag that goes back, and from a finger that rests
   assert.ok(pull(glide([200, 300], [192, 330])), 'nor is a finger that rolls as it lifts')
 })
 
+test('a finger that goes further to the side than down leaves the sheet', () => {
+  const hook = (x: number, y: number) => {
+    const drag = sheetGesture()
+    drag.begin(at(0, 0, 0))
+    assert.equal(drag.move(at(0, 20, 40)), 20, 'it has begun to move down')
+    for (let step = 1; step <= 10; step++) drag.move(at(x * step / 10, 20 + (y - 20) * step / 10, 40 + step * 16))
+    return drag.end(at(x, y, 208), 720)
+  }
+  for (const side of [-1, 1]) {
+    assert.equal(hook(240 * side, 45), undefined, 'down a little, then along the header')
+    assert.equal(hook(240 * side, 200), undefined, 'far down, but further to the side')
+    assert.ok(hook(120 * side, 200), 'a slanted swipe down closes')
+  }
+})
+
 test('the speed is that of the last moments, however the drag began', () => {
   const near = (value: number | undefined, expected: number) => assert.ok(value !== undefined && Math.abs(value - expected) < .1, value + ' is not about ' + expected)
   near(pull(glide([100, 200]))?.speed, .5)
