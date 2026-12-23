@@ -81,14 +81,16 @@
   const counts = $derived(accessCounts(group === 'locks' ? entries : doors))
   const more = $derived(counts.slice(1).reduce((sum, { flag, count }) => (flag ? sum + count : sum), 0))
   const lost = $derived(entries.filter((entry) => entry.kind === 'camera' && describe(entry, $now).tone === 'na').length)
-  const floors = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate').slice(0, 4))
+  const thermostats = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate'))
+  // A third cell would cut the temperatures that are set. A tall place gives the others a line of their own.
+  const floors = $derived(thermostats.slice(0, 2))
   /** One line has no room for the longer word. */
   const reached = (text: string) => text.replace('Unavailable', 'Offline').replace('unavailable', 'offline')
   // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do,
   // and whether all checks are well in a place too narrow to list them.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
-  const doing = $derived([...new Set(floors.map((floor) => climateGlance(floor).doing))])
+  const doing = $derived([...new Set(thermostats.map((entry) => climateGlance(entry).doing))])
   const fact = $derived(one ? reached(describe(one, $now).value)
     : counts.length ? (counts[0].status === 'closed' ? 'Closed' : reached(counts[0].text) + (more ? ` +${more}` : ''))
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
