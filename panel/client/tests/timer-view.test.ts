@@ -417,7 +417,8 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   assert.match(card, /if \(group !== 'board'[^\n]+ return\s+event\.preventDefault\(\)\s+if \(!\$detail && !\$themeOpen\) detail\.set\(\{ title: label, group, boardInfo: true \}\)/)
   assert.match(card, /\{#if timers\}\s+<TimerGlance card=\{timers\} \{countdowns\} \/>/)
   // The other groups' branches are as they were.
-  for (const hook of ['calendar-preview', 'notice-glance', 'movie-glance', 'entry-{row.entry.key}']) {
+  assert.ok(card.includes('<CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />'))
+  for (const hook of ['notice-glance', 'movie-glance', 'entry-{row.entry.key}']) {
     assert.ok(card.includes(`data-testid="${hook}"`), hook)
   }
 

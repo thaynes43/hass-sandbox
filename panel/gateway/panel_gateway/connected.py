@@ -519,6 +519,29 @@ def calendar_display_title(value: object) -> str | None:
     return calendar_title(value)
 
 
+def calendar_display_text(value: object, limit: int) -> str:
+    """An event's place or notes for reading, with its own line breaks.
+
+    Every line meets the title policy except for its length. A line that does not
+    is replaced, so that a reader knows something is missing. Never use the result
+    to decide on a write or to confirm one.
+    """
+    if not isinstance(value, str):
+        return ""
+    lines: list[str] = []
+    for raw in value.splitlines():
+        line = " ".join(raw.split(" ")).strip().replace(" > ", " › ")
+        if line and (
+            not _valid_label_text(line) or _ENTITY_ID_IN_TEXT.search(line) or _UNSAFE_TEXT.search(line)
+            or any(unicodedata.category(ch) == "Cf" for ch in line)
+        ):
+            line = "[not shown]"
+        if line or (lines and lines[-1]):
+            lines.append(line)
+    text = "\n".join(lines).strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
 def photo_filter(value: object) -> str | None:
     """The photo frame's displayed filter name as a plain label, or ``None`` (fail closed).
 

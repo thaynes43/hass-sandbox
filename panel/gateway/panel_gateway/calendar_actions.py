@@ -17,7 +17,11 @@ from types import ModuleType
 from typing import Any, Protocol, TypeGuard
 
 from panel_gateway.calendar_feed import HOME_ZONE, CalendarFetcher, CalendarFetchError
-from panel_gateway.connected import calendar_display_title, calendar_title
+from panel_gateway.connected import (
+    calendar_display_text,
+    calendar_display_title,
+    calendar_title,
+)
 from panel_gateway.protocol import ProtocolError, _no_dupes, _reject_constant
 from panel_gateway.room_power import item_key
 
@@ -80,6 +84,10 @@ _LOCAL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
 _AWARE = re.compile(_LOCAL.pattern + r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-5][0-9])")
 _WINDOW = frozenset({"start", "end"})
 _TEXT = {"title": "summary", "location": "location", "notes": "description"}
+# Longest text shown for reading. What can be written stays at the title limit.
+_SHOWN = {"location": 240, "notes": 1000}
+_UNITS = {"DAILY": "day", "WEEKLY": "week", "MONTHLY": "month", "YEARLY": "year"}
+_WEEKDAYS = {"MO": "Mon", "TU": "Tue", "WE": "Wed", "TH": "Thu", "FR": "Fri", "SA": "Sat", "SU": "Sun"}
 _MAX_DAYS = 42
 _ONE = timedelta(days=1)
 Window = tuple[date, date]
@@ -97,8 +105,10 @@ def _day(value: object) -> date:
 
 def _window(body: dict[str, Any], today: date) -> Window:
     if body == {"op": "read"}:
+        # The month in whole weeks from Sunday, as the client's own months.
         first = today.replace(day=1)
-        return first, (first + timedelta(days=32)).replace(day=1)
+        end = (first + timedelta(days=32)).replace(day=1)
+        return first - timedelta(days=first.isoweekday() % 7), end + timedelta(days=-end.isoweekday() % 7)
     start, end = _day(body["start"]), _day(body["end"])
     if not 1 <= (end - start).days <= _MAX_DAYS or (today - start).days > 730 or (end - today).days > 731:
         raise ValueError("rejected")
@@ -135,6 +145,21 @@ def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:32]
 
 
+def _repeat(rule: object) -> str:
+    """A plain repeat rule in words, or nothing for one that needs more than a few."""
+    if not isinstance(rule, str) or len(rule) > 200:
+        return ""
+    parts = dict(part.split("=", 1) for part in rule.split(";") if "=" in part)
+    unit, every = _UNITS.get(parts.pop("FREQ", "")), parts.pop("INTERVAL", "1")
+    days = [_WEEKDAYS.get(day) for day in parts.pop("BYDAY", "").split(",") if day]
+    if unit is None or not re.fullmatch(r"[1-9][0-9]?", every) or not parts.keys() <= {"UNTIL", "COUNT", "WKST"}:
+        return ""
+    if days and (unit != "week" or None in days):
+        return ""
+    text = f"Every {unit}" if every == "1" else f"Every {every} {unit}s"
+    return f"{text} on {', '.join(day for day in days if day)}" if days else text
+
+
 def _identifier(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(re.fullmatch(r"[!-~]{1,512}", value))
 
@@ -150,6 +175,13 @@ class _Event:
     def display_title(self) -> str:
         # Preserve strict fields for write eligibility and exact read-back.
         return self.fields["title"] or calendar_display_title(self.raw.get("summary")) or ""
+
+    def shown(self) -> dict[str, str]:
+        """Text for reading. An editable event has only what the strict fields hold."""
+        return {
+            "title": self.display_title,
+            **{key: self.fields[key] or calendar_display_text(self.raw.get(_TEXT[key]), limit) for key, limit in _SHOWN.items()},
+        }
 
     def identity(self) -> Identity | None:
         uid, occurrence = self.raw.get("uid"), self.raw.get("recurrence_id")
@@ -231,7 +263,7 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
         remove = unique and bool(event.fields["title"]) and bool(features & 2)
         revision = _digest([source, *map(str, window), event.raw]) if edit or remove else None
         rows.append({
-            **event.fields, "title": event.display_title, "recurring": event.recurring,
+            **event.fields, **event.shown(), "recurring": event.recurring, "repeat": _repeat(event.raw.get("rrule")),
             "revision": revision, "edit": edit, "remove": remove,
         })
     return {
@@ -244,7 +276,7 @@ def _viewer_projection(events: list[_Event]) -> dict[str, Any]:
     """Only the week feed's display fields. Never derive a revision from private data."""
     rows = [{
         "title": event.display_title, "start": event.fields["start"], "end": event.fields["end"],
-        "recurring": event.recurring, "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
+        "recurring": event.recurring, "repeat": "", "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
     } for event in events]
     return {"available": True, "create": False, "events": rows, "revision": None}
 
@@ -262,6 +294,11 @@ async def _read(
         try:
             events = await _fetch(ctx, fetcher, target, window)
             view = _viewer_projection(events) if viewer else _project(source, window, events, _features(ctx, target))
+            # A very busy calendar loses the notes that nobody can edit before it loses its events.
+            if len(json.dumps(view)) > 20000:
+                for event in view["events"]:
+                    if event["notes"] and not event["edit"]:
+                        event["notes"] = "[not shown]"
             # Narrower windows remain usable on very busy calendars.
             if len(json.dumps(view)) > 20000:
                 raise ValueError("unavailable")

@@ -4,7 +4,6 @@
   import { timerCard } from '../core/timer-view.ts'
   import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
   import { homeAgenda, previewCue } from '../core/agenda.ts'
-  import { calendarColor } from '../core/calendar-color.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
@@ -13,6 +12,7 @@
   import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
+  import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
@@ -135,23 +135,8 @@
     if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
 
-  // Measure full, naturally wrapped rows, including after a font change or a swap.
-  // Keeping the overflow rows in layout means they can return when the card grows.
-  let preview = $state.raw<globalThis.HTMLSpanElement>()
+  /** Calendar rows that fit, for the count of the others. */
   let visible = $state.raw(0)
-  const rowCount = $derived(agenda?.rows.length)
-  $effect(() => {
-    const box = preview
-    if (!box || !rowCount) return
-    const rows = [...box.children]
-    const observer = new globalThis.ResizeObserver(() => {
-      const bottom = box.getBoundingClientRect().bottom
-      visible = rows.filter(row => row.getBoundingClientRect().bottom <= bottom + 0.5).length
-    })
-    observer.observe(box)
-    for (const row of rows) observer.observe(row)
-    return () => observer.disconnect()
-  })
 
   interface Contact { clientX: number; clientY: number; identifier: number }
   interface Gesture {
@@ -327,15 +312,7 @@
   {:else if weather}
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
-    <span class="stack cal-preview" bind:this={preview} data-testid="calendar-preview">
-      {#each agenda.rows as row, index (index)}
-        <span class="cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}
-          data-calendar-color={calendarColor(row.entry.label)} aria-hidden={index >= visible}>
-          <span class="cal-time"><span>{row.date}</span><span>{row.when}</span></span>
-          <span>{row.title}</span>
-        </span>
-      {/each}
-    </span>
+    <CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}

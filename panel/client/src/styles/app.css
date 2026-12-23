@@ -852,43 +852,10 @@ main.theming > :not(.theme) {
 [data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
 [data-calendar-color='6'] { --calendar-color: light-dark(#674196, #c9afff); }
 
-/* Keep the entire Home preview inside the card. The heading always opens the calendar. */
+/* The heading always opens the calendar. CalendarGlance has the rows. */
 .cal-open { color: var(--primary); font-weight: 500; }
 .cal-open::after { content: ' ›'; }
-.cal-open, .cal-time { font-size: max(12px, 0.86em); white-space: nowrap; }
-
-.cal-preview {
-  min-height: 0;
-  flex: 1;
-  overflow: clip;
-  gap: clamp(3px, 0.5vh, 6px);
-}
-
-.cal-row {
-  display: grid;
-  flex: 1 0 auto;
-  grid-template-columns: 4.8em minmax(0, 1fr);
-  align-items: center;
-  gap: 0.6em;
-  padding: 2px 0.55em;
-  border-left: 3px solid var(--calendar-color);
-  border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--calendar-color) 6%, transparent);
-  font-size: max(13px, 0.94em);
-  font-weight: 500;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.cal-row[aria-hidden='true'] { visibility: hidden; }
-
-.cal-time {
-  display: grid;
-  color: var(--muted);
-  font-weight: 400;
-}
-.cal-time > :last-child { color: var(--ink); }
-.cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); font-weight: 500; }
+.cal-open { font-size: max(12px, 0.86em); white-space: nowrap; }
 
 /* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
  * Keep the gaps inside that budget so every row and column stays visible. */
