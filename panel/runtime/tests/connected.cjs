@@ -1612,16 +1612,20 @@ async function checkWeek(display) {
       .filter(el => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)
       .map(el => el.dataset.slot)), [], 'clipped cards at ' + width)
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
-    // Card dimensions alone miss clipped text inside the scrolling calendar.
+    // Check individual title and time lines, including a wrapped title at 720p.
     await calendar.getByText('Late evening', { exact: true }).waitFor()
-    assert.ok(await id('calendar-scroll').evaluate(list => {
+    assert.ok(await id('calendar-preview').evaluate(list => {
       const bounds = list.getBoundingClientRect()
-      return [...list.querySelectorAll('.cal-row > span')].every(el => {
-        const rect = el.getBoundingClientRect()
-        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
-          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1
-      })
-    }), 'four calendar events must fit above the footer at ' + width)
+      return list.scrollHeight <= list.clientHeight + 1 &&
+        list.querySelectorAll('.cal-row[aria-hidden="false"]').length === 4 &&
+        [...list.querySelectorAll('.cal-row span')].every(el => {
+          const rect = el.getBoundingClientRect()
+          return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+            rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+            el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
+        })
+    }), 'four complete calendar events must fit at ' + width)
+    assert.match(await id('calendar-open').innerText(), /1 more [A-Z][a-z]{2} · 1 later/)
     // UniFi Connect Home, measured on screen independent of DOM order.
     const box = await homeCards.evaluateAll(cards => Object.fromEntries(cards.map(card =>
       [card.dataset.slot.slice('home.'.length), card.getBoundingClientRect().toJSON()])))
@@ -1653,13 +1657,15 @@ async function checkWeek(display) {
   }
   await calendar.getByText('Late evening', { exact: true }).waitFor()
   assert.equal(await calendar.getByText('Later in week').count(), 0)
+  assert.equal(await calendar.getByText('Night walk').count(), 0)
   assert.equal(await calendar.locator('[data-day]').count(), 4)
   await id('forecast-days').waitFor()
-  await calendar.getByText('Calendar', { exact: true }).tap()
+  await calendar.getByText('Late evening', { exact: true }).tap()
   await id('agenda').waitFor()
   assert.equal(await page.locator('[data-testid^="agenda-day-"]').count(), 7)
   assert.equal(await id('agenda-weather').count(), 7)
   assert.match((await id('agenda-weather').allTextContents()).join(' '), /fog/i)
+  assert.equal(await id('agenda').getByText('Night walk', { exact: true }).count(), 1)
   assert.equal(await id('agenda').getByText('Later in week', { exact: true }).count(), 2)
   await id('back').tap()
 

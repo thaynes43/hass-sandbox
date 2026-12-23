@@ -93,10 +93,6 @@
   letter-spacing: 0.13em;
 }
 
-[data-palette='glass'] .home .group .cal-row {
-  border-color: var(--primary);
-}
-
 [data-palette='glass'] .home .group:has(.vb):not([data-arr]) {
   background: #171717;
   border: 1px solid var(--line);

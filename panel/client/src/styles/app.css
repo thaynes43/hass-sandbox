@@ -496,7 +496,6 @@ main.theming > :not(.theme) {
 .group .reading.tall { gap: 0; }
 .group .tall > .ell { line-height: var(--row); }
 .group .reading:not(.tall) > .grow:first-child { color: var(--muted); }
-.group .cal-row .val { color: var(--primary); }
 .group .more svg { margin-left: -5px; }
 .group .note.dense { font-size: calc(var(--text) * 0.84); }
 
@@ -545,7 +544,7 @@ main.theming > :not(.theme) {
 
 .more svg,
 .tag svg,
-.cal-later svg {
+.cal-open svg {
   width: 22px;
   height: 22px;
 }
@@ -894,47 +893,61 @@ main.theming > :not(.theme) {
   }
 }
 
-/* Calendar on Home: whole local days in a card, scrolling inside it when they do not fit. */
-.cal-scroll {
+/* A calendar keeps its accent across Home and the month view. */
+[data-calendar-color='0'] { --calendar-color: light-dark(#344eb1, #98afff); }
+[data-calendar-color='1'] { --calendar-color: light-dark(#9b345d, #ffa8cc); }
+[data-calendar-color='2'] { --calendar-color: light-dark(#00657d, #00d1ff); }
+[data-calendar-color='3'] { --calendar-color: light-dark(#31652a, #9bd58d); }
+[data-calendar-color='4'] { --calendar-color: light-dark(#993f20, #ffac8a); }
+[data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
+[data-calendar-color='6'] { --calendar-color: light-dark(#714098, #cfafff); }
+[data-calendar-color='7'] { --calendar-color: light-dark(#00695b, #81d9c3); }
+
+/* Keep the entire Home preview inside the card. The heading always opens the calendar. */
+.cal-open {
+  display: flex;
+  align-items: center;
+  color: var(--primary);
+  font-size: max(12px, 0.86em);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cal-preview {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
-  scrollbar-width: thin;
-  scrollbar-color: var(--primary) transparent;
+  overflow: clip;
+  gap: clamp(3px, 0.5vh, 6px);
 }
 
-.cal-scroll[data-overflow] {
-  scroll-snap-type: y proximity;
-}
-
-.cal-foot {
-  justify-content: space-between;
-  margin-top: auto;
-  font: var(--label);
-}
-
-.cal-cue,
-.cal-later {
-  display: flex;
-  flex: none;
+.cal-row {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: 4.8em minmax(0, 1fr);
   align-items: center;
-  gap: 1px;
-  color: var(--primary);
+  gap: 0.6em;
+  padding: 2px 0.55em;
+  border-left: 3px solid var(--calendar-color);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--calendar-color) 6%, transparent);
+  font-weight: 500;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
-.cal-cue { color: var(--muted); }
+.cal-row[aria-hidden='true'] { visibility: hidden; }
 
-.group .cal-row {
-  scroll-snap-align: start;
-  border-left: 2px solid var(--primary);
+.cal-time {
+  display: grid;
+  color: var(--muted);
+  font-size: max(12px, 0.86em);
+  font-weight: 400;
+  white-space: nowrap;
 }
-
-.group .cal-row:nth-child(even) { border-color: light-dark(#674196, #c9afff); }
-.group .reading.cal-row > .grow:first-child { color: var(--ink); }
+.cal-time > :last-child { color: var(--ink); font-weight: 550; }
+.cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); }
 
 /* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
  * Keep the gaps inside that budget so every row and column stays visible. */
@@ -1335,7 +1348,6 @@ main.theming > :not(.theme) {
 
 @media (max-height: 960px), (max-width: 1500px) {
   header .chip { padding-inline: 10px; }
-  .group .cal-foot { gap: 3px; }
 }
 
 @media (max-height: 790px) {

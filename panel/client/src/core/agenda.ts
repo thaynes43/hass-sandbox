@@ -14,8 +14,8 @@ import { calendarInstant, type AttributeValue, type Entry, type Tone } from './v
  */
 /** Today and the six days after it. */
 export const WEEK_DAYS = 7
-/** Events the Home card aims to show before it completes the last of their days. */
-export const HOME_TARGET = 3
+/** UniFi Connect shows four events and accounts for the rest of the fourth event’s local day. */
+export const HOME_LIMIT = 4
 
 interface Stamp {
   at: number
@@ -171,21 +171,14 @@ function anchorDay(event: AgendaEvent, today: number): number {
 }
 
 function shortDay(day: number, today: number): string {
-  if (day === today) return ''
+  if (day === today) return 'Today'
   return day - today < WEEK_DAYS ? shortWeekday.format(day * DAY_MS) : monthDay.format(day * DAY_MS)
-}
-
-/** When an event is, in the few words a Home row has. */
-function glanceWhen(event: AgendaEvent, today: number): string {
-  if (event.start === null || (event.active && !event.allDay)) return 'Now'
-  const prefix = shortDay(anchorDay(event, today), today)
-  if (event.allDay) return prefix === '' ? 'All day' : `${prefix} · all day`
-  return prefix === '' ? timeLabel(event.start) : `${prefix} ${timeLabel(event.start)}`
 }
 
 export interface HomeRow {
   entry: Entry
   title: string
+  date: string
   when: string
   tone: Tone
   /** The local day the row belongs to, as `YYYY-MM-DD`. */
@@ -194,34 +187,46 @@ export interface HomeRow {
 
 export interface HomeAgenda {
   rows: HomeRow[]
-  /** Readings that are not events and are not an empty calendar, such as an unavailable calendar. */
+  /** Source notices and unavailable calendars, listed in detail. */
   others: Entry[]
-  /** Events on later days. They are in the detail agenda only. */
+  /** Further events on the last preview day, followed by the count on later days. */
+  continued: number
   later: number
 }
 
-/**
- * What the Home calendar card lists: the first three events to come, then
- * every other event on the same local day as the third. Three is a target,
- * not a cap, so a day is never cut off part way. Events on later days are
- * counted, not listed. Null when no event is to come, so the card keeps its
- * ordinary rows.
- */
+/** Keep the full final day in the count and the detail, even on a crowded day. */
 export function homeAgenda(entries: readonly Entry[], now: number): HomeAgenda | null {
   const today = localDay(now)
   const events = readEvents(entries, now).filter((event) => !event.ended)
   if (events.length === 0) return null
-  const cut = events.length > HOME_TARGET ? anchorDay(events[HOME_TARGET - 1], today) : null
-  const shown = events.filter((event, index) => index < HOME_TARGET || anchorDay(event, today) === cut)
-  const rows = shown.map((event): HomeRow => ({
-    entry: event.entry,
-    title: event.title,
-    when: glanceWhen(event, today),
-    tone: event.active ? 'on' : 'idle',
-    day: dayIso(anchorDay(event, today)),
-  }))
+  const rows = events.slice(0, HOME_LIMIT).map((event): HomeRow => {
+    const day = anchorDay(event, today)
+    return {
+      entry: event.entry,
+      title: event.title,
+      date: shortDay(day, today),
+      when: event.allDay ? 'All day' : event.active || event.start === null ? 'Now' : timeLabel(event.start),
+      tone: event.active ? 'on' : 'idle',
+      day: dayIso(day),
+    }
+  })
+  const last = anchorDay(events[rows.length - 1], today)
+  let end = rows.length
+  while (end < events.length && anchorDay(events[end], today) === last) end++
   const others = entries.filter((entry) => readEvent(entry, now) === null && !isEmptySource(entry))
-  return { rows, others, later: events.length - shown.length }
+  return { rows, others, continued: end - rows.length, later: events.length - end }
+}
+
+/** Compact placements may have room for fewer complete rows. */
+export function previewCue({ rows, others, continued, later }: HomeAgenda, visible: number): string {
+  const hidden = Math.max(0, rows.length - visible)
+  const more = hidden + continued + later
+  if (others.length) return more ? `${more} more · Check feeds` : 'Check feeds'
+  if (!hidden && continued) {
+    const date = rows[rows.length - 1].date
+    return `${continued} more ${date === 'Today' ? 'today' : date}${later ? ` · ${later} later` : ''}`
+  }
+  return more ? `${more} more` : 'View all'
 }
 
 export interface AgendaItem {

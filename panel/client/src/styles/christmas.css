@@ -42,7 +42,6 @@
 [data-palette='christmas'] .rail a { --tint: #49bd86; }
 [data-palette='christmas'] .rail a:nth-child(3n+2) { --tint: #ffc364; }
 [data-palette='christmas'] .rail a:nth-child(3n) { --tint: #eb3253; }
-[data-palette='christmas'] .group .cal-row:nth-child(even) { border-color: #df3450; }
 
 /* The empty header spacer disappears when a banner or Arrange takes its place. */
 [data-palette='christmas'] header > span.grow {

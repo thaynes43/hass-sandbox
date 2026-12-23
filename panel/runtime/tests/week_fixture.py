@@ -221,10 +221,12 @@ def calendar_events(path):
     return [
         event("Later in week", 4, 2),
         event("Early", 1),
-        event("Second", 2),
+        event("School orchestra rehearsal in the main hall", 2),
         event("Third", 2),
         {"summary": "Late evening", "start": {"dateTime": late.astimezone(ZoneInfo("UTC")).isoformat()},
          "end": {"dateTime": (late + timedelta(hours=1)).isoformat()}},
+        {"summary": "Night walk", "start": {"dateTime": (late + timedelta(hours=1)).isoformat()},
+         "end": {"dateTime": (late + timedelta(hours=2)).isoformat()}},
     ]
 
 def forecast_event():
