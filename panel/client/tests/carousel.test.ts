@@ -41,7 +41,7 @@ const answer = (status: number, type = 'image/jpeg', size = 4) =>
   new Response(new Uint8Array(size), { status, headers: { 'content-type': type } })
 
 test('a picture is one same-origin image request, and anything else is no picture', async () => {
-  const ask = mock.fn((..._args: Parameters<typeof fetch>) => Promise.resolve(answer(200)))
+  const ask = mock.fn<typeof fetch>(() => Promise.resolve(answer(200)))
   globalThis.fetch = ask
   URL.createObjectURL = () => 'blob:one'
   const { signal } = new AbortController()

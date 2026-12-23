@@ -43,7 +43,7 @@
     /** A tap or Enter on the picture. */
     tap?: () => void
     /** The words of one slide, which move with it. */
-    children: Snippet<[slide: T]>
+    children?: Snippet<[slide: T]>
     /** The start of the button bar, in place of the dots. */
     foot?: Snippet
   } = $props()
@@ -75,6 +75,8 @@
   // A slide someone asked for shows its words after a second, with or without its picture.
   let late: string | undefined = $state.raw()
   const failures: Record<string, number> = {}
+  // How long until each next try, while the slide is still here. The last one repeats.
+  const RETRY_MS = [2000, 6000, 18_000, 54_000]
   const stop = new globalThis.AbortController()
 
   // The slide on screen, the one to show and its neighbours, in the newest wording.
@@ -172,13 +174,12 @@
     held = { ...held, [src]: url }
   }
 
-  /** Asks again after 2, 6, 18, then every 54 seconds, while the slide is still here. */
   function fail(src: string): void {
     const count = failures[src] ?? 0
     failures[src] = Math.min(count + 1, 3)
     forget([src])
     held = { ...held, [src]: '' }
-    setTimeout(() => forget([src]), 2000 * 3 ** count)
+    setTimeout(() => forget([src]), RETRY_MS[count])
   }
 
   function forget(paths: readonly string[]): void {
@@ -233,7 +234,7 @@
             <img src={url} alt="" decoding="sync" draggable="false" onerror={() => fail(slide.src!)}
               onload={(event) => void decoded(event, slide.key)} />
           {/if}
-          {@render children(slide)}
+          {@render children?.(slide)}
         </span>
       {/each}
     </span>
@@ -243,7 +244,7 @@
       {#if foot}{@render foot()}{:else}
         <span class="deck-dots" role="img" aria-label="{at + 1} of {slides.length}">
           {#if slides.length > 12}{at + 1} of {slides.length}{:else}
-            {#each slides as slide, place (slide.key)}<i class:on={place === at}></i>{/each}
+            {#each slides as slide, place (slide.key)}<span class:on={place === at}></span>{/each}
           {/if}
         </span>
       {/if}
@@ -269,8 +270,8 @@
   .deck-none > :global(svg) { width: 56px; height: 56px; opacity: .4; }
   .deck-bar { display: flex; align-items: center; }
   .deck-dots { display: flex; flex: 1; flex-wrap: wrap; gap: 6px; }
-  i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .5; }
-  .on { background: var(--primary); opacity: 1; }
+  .deck-dots > span { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); opacity: .5; }
+  .deck-dots > .on { background: var(--primary); opacity: 1; }
   .deck-step { display: grid; place-items: center; min-width: 48px; min-height: 48px; border-radius: 50%; }
   .deck-step:active { background: var(--high); }
 </style>

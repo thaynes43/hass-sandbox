@@ -20,7 +20,7 @@ def _entry(n: int, **extra: Any) -> dict[str, Any]:
         "target_datetime": "2026-12-25T07:30",
         "image_prompt": "a synthetic prompt",
         "image_filename": f"countdown_{n}.png",
-        "text_style": {"font_size": 50, "color": "#ffd24a"},
+        "text_style": {},
         "hidden": False,
         "countdown_text": "10D 2H 5M",
         "image_url": f"/local/countdown-app/countdown_{n}.png",
@@ -342,8 +342,46 @@ def test_compaction_keeps_rows_and_active_match_but_drops_metadata() -> None:
     assert countdown_rows(compact) == countdown_rows(raw)
     assert countdown_rows(compact)[-1]["active"] is True
     flat = str(compact)
-    for dropped in ("image_prompt", "image_url", "text_style", "Event 1", "Event 2"):
+    for dropped in ("image_prompt", "image_url", "Event 1", "Event 2"):
         assert dropped not in flat
+
+
+STYLED = {
+    "font_size": "39", "title_size": 19, "color": "#F1C9FE", "position_y": 88, "title_position_y": 4, "text_shadow": "false",
+}
+STYLE = {"size": 39, "titleSize": 19, "position": 88, "titlePosition": 4, "color": "#f1c9fe", "shadow": False}
+
+
+@pytest.mark.parametrize(("published", "expected"), [
+    (STYLED, STYLE),
+    # Entries older than a setting use what the wall card uses; its title then stays at the top.
+    ({"font_size": 50}, {"size": 50, "titleSize": 24, "position": 70, "color": "#ffd24a", "shadow": True}),
+    ({**STYLED, "title_position_y": None}, {k: v for k, v in STYLE.items() if k != "titlePosition"}),
+    ({**STYLED, "prompt": "x"}, STYLE),  # nothing else travels
+])
+def test_a_row_carries_the_saved_text_style_from_the_published_and_the_cached_entry(
+    published: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    entries = [_entry(1, text_style=published), _entry(2, text_style=published)]
+    compact = compact_countdowns(entries)
+    assert compact is not None and "prompt" not in str(compact)
+    for source in (entries, compact):
+        rows = countdown_rows({"countdowns": source, "active_countdown": source[1]})
+        assert [row["style"] for row in rows] == [expected, expected]
+        assert [row["active"] for row in rows] == [False, True]
+
+
+@pytest.mark.parametrize("bad", [
+    None, "x", [], {}, {**STYLED, "color": "url(x)"}, {**STYLED, "font_size": 81}, {**STYLED, "font_size": True},
+    {**STYLED, "position_y": -1}, {**STYLED, "title_size": "1e1"}, {**STYLED, "text_shadow": "maybe"},
+])
+def test_an_unsafe_text_style_is_left_out_and_never_costs_the_row(bad: object) -> None:
+    entry = _entry(1, text_style=bad)
+    compact = compact_countdown(entry)
+    assert compact is not None and "text_style" not in compact
+    for source in (entry, compact):
+        rows = countdown_rows({"countdowns": [source], "active_countdown": entry})
+        assert len(rows) == 1 and "style" not in rows[0] and rows[0]["active"] is True
 
 
 def test_compaction_never_makes_an_invalid_field_valid() -> None:
