@@ -143,7 +143,8 @@
 {#if visible && model && draft}
   {@const viewer = model.viewer}
   {@const saved = model}
-  <div class="photo-settings" data-testid="photo-settings">
+  <div class="photo-settings" data-testid="photo-settings"
+    data-unsaved={dirty || seconds !== viewer.interval || resume !== viewer.resume ? '' : undefined}>
     <section class="viewer" aria-label="Photo frame">
       <header>
         <div class="grow">

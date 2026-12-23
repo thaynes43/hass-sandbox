@@ -6,6 +6,7 @@ import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import type { Model } from '../src/core/protocol.ts'
 import { deviceIcon } from '../src/views/device-icons.ts'
+import { stands, type Question } from '../src/views/entry-question.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 const key = 'item_' + 'a'.repeat(24)
@@ -35,8 +36,9 @@ function panel(t: TestContext, item: typeof garage | typeof lock, operations: st
   const grants = [key, other].flatMap(target => operations.map(op => target + '.' + op))
   net.last.push({ ...snapshot('r1', 'home', 1), model: { [key]: item, [other]: item }, grants })
   let seq = 0
-  function change(state: string | null) {
-    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [key]: { ...item, state, attributes: state ? item.attributes : {} } }, removed: [] })
+  function change(state: string | null, position?: number, target = key) {
+    const attributes = state ? { ...item.attributes, ...(position !== undefined && { current_position: position }) } : {}
+    net.last.push({ type: 'diff', epoch: 1, seq: ++seq, changes: { [target]: { ...item, state, attributes } }, removed: [] })
   }
   function tile(target = key) {
     const entry = entries.find(row => row.key === target)
@@ -354,5 +356,87 @@ test('the cards that may act on Home come and go with the grants of its snapshot
     home(4 + at, { cards: cards_ })
     assert.equal(cards(), undefined, JSON.stringify(cards_))
     assert.ok(read(session.state).grants, 'the rest of the snapshot stands')
+  }
+})
+
+/** What a first tap leaves behind, and whether it still stands on what the panel shows now. */
+function asking({ tile, session }: ReturnType<typeof panel>) {
+  const { entry, row } = tile()
+  assert.ok(row?.next?.action?.enabled)
+  const asked: Question = { item: entry, op: row.next.op, epoch: read(session.state).epoch, until: Infinity, invoke: row.next.action.invoke }
+  return { asked, open: () => stands(asked, tile().entry, tile().row?.next?.op, read(session.state).epoch) }
+}
+
+const DOOR_OPS = ['open_door', 'close_door', 'stop_door']
+
+test('Stop is asked of a moving door, not of one reading: its question outlives the reports and a fresh Stop goes out once', t => {
+  const door = panel(t, { ...garage, state: 'opening' }, DOOR_OPS)
+  const { asked, open } = asking(door)
+  assert.equal(asked.op, 'stop_door')
+  for (let position = 1; position <= 28; position++) {
+    door.change('opening', position)
+    assert.equal(open(), true)
+  }
+  // Turning round is still moving.
+  door.change('closing', 27)
+  assert.equal(open(), true)
+  // The other door has its own readings and its own question.
+  door.change('open', 100, other)
+  assert.equal(open(), true)
+  assert.equal(stands(asked, door.tile(other).entry, 'stop_door', 1), false)
+  // The handle of the first tap ended with the first report. Confirm takes the one on the newest reading.
+  asked.invoke()
+  assert.deepEqual(door.commands(), [])
+  const fresh = door.tile().row?.next?.action
+  fresh?.invoke()
+  fresh?.invoke()
+  assert.deepEqual(door.commands().map(command => command.actionId), [key + '.stop_door'])
+  // On its way out: a second Confirm has nothing to stand on.
+  assert.equal(open(), false)
+})
+
+test('a Stop question ends once the door rests or its reading, link or permission goes', t => {
+  const moving = { ...garage, state: 'closing' }
+  for (const state of ['open', 'closed', 'unknown', 'unavailable', null]) {
+    const door = panel(t, moving, DOOR_OPS)
+    const { asked, open } = asking(door)
+    door.change(state, 40)
+    assert.equal(open(), false, String(state))
+    assert.notEqual(door.tile().row?.next?.op, 'stop_door')
+    asked.invoke()
+    assert.deepEqual(door.commands(), [])
+  }
+  const model = { [key]: moving, [other]: moving }
+  for (const grants of [DOOR_OPS.map(op => `${key}.${op}`), [`${key}.open_door`]]) {
+    const door = panel(t, moving, DOOR_OPS)
+    const { asked, open } = asking(door)
+    door.net.last.push({ ...snapshot('r1', 'home', 2), model, grants })
+    // The same door, still moving, even with the same permission: another snapshot is another link.
+    assert.equal(read(door.session.state).epoch, 2)
+    assert.equal(open(), false)
+    asked.invoke()
+    assert.deepEqual(door.commands(), [])
+  }
+  const door = panel(t, moving, DOOR_OPS)
+  const { open } = asking(door)
+  door.net.last.drop()
+  assert.equal(open(), false)
+})
+
+test('Open, Close, Lock and Unlock stay strict: any newer reading takes the question back, and none becomes a Stop', t => {
+  for (const [item, op, moving] of [
+    [garage, 'open_door', 'opening'], [{ ...garage, state: 'open' }, 'close_door', 'closing'],
+    [lock, 'unlock', 'unlocking'], [{ ...lock, state: 'unlocked' }, 'lock', 'locking'],
+  ] as const) {
+    for (const [state, position] of [[item.state, 1], [moving, 1]] as const) {
+      const door = panel(t, item, item.kind === 'lock' ? ['lock', 'unlock'] : DOOR_OPS)
+      const { asked, open } = asking(door)
+      assert.equal(asked.op, op)
+      assert.equal(open(), true)
+      door.change(state, position)
+      assert.equal(open(), false, `${op} on ${state}`)
+      asked.invoke()
+      assert.deepEqual(door.commands(), [])
+    }
   }
 })
