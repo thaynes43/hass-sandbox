@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { accessCounts, accessFlag, garageName } from '../core/access-view.ts'
+  import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
   import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
@@ -33,6 +33,8 @@
   // All four columns now have similar widths.
   const perLine = 32
 
+  const LOCK_ICONS: Partial<Record<AccessStatus, string>> = { unlocked: 'lock-open', moving: 'lock-moving', jammed: 'alert', failed: 'alert' }
+
   const group = $derived(slotId.slice(slotId.indexOf('.') + 1))
   const place = $derived($slotOrder.indexOf(group))
   const source = $derived($view.byGroup[group] ?? [])
@@ -64,23 +66,23 @@
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // Keep each garage door in the same place when its state changes.
   const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
-  const counts = $derived(group === 'locks' ? accessCounts(entries) : [])
+  const counts = $derived(accessCounts(group === 'locks' ? entries : doors))
   const more = $derived(counts.slice(1).reduce((sum, { flag, count }) => (flag ? sum + count : sum), 0))
   const lost = $derived(entries.filter((entry) => entry.kind === 'camera' && describe(entry, $now).tone === 'na').length)
   const floors = $derived(entries.filter((entry) => group === 'climate' && entry.kind === 'climate').slice(0, 4))
   /** One line has no room for the longer word. */
-  const reached = (text: string) => (text === 'Unavailable' ? 'Offline' : text)
-  // The reading under the name: what the locks add up to, how the cameras are, what the thermostats do.
+  const reached = (text: string) => text.replace('Unavailable', 'Offline').replace('unavailable', 'offline')
+  // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
   const doing = $derived([...new Set(floors.map((floor) => climateGlance(floor).doing))])
   const fact = $derived(one ? reached(describe(one, $now).value)
-    : counts.length ? counts[0].text + (more ? ` +${more}` : '')
+    : counts.length ? (counts[0].status === 'closed' ? 'Closed' : reached(counts[0].text) + (more ? ` +${more}` : ''))
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
     : reached(doing.length > 1 ? 'Mixed' : doing[0] ?? ''))
   // A short place holds the facts beside the icon. While arranging it holds only the heading.
-  const facts = $derived(!!(fact || doors.length) && (room > 2 || !$arrange.on))
-  const title = $derived(facts && one ? one.label : label)
+  const facts = $derived(!!fact && (room > 2 || !$arrange.on))
+  const title = $derived(!facts ? label : one ? one.label : doors.length && room < 3 ? 'Garage' : label)
   /** The surface behind a lock or a door: blue while it moves, red for a fault, amber for anything else to look at. */
   const surface = (flag?: string, status?: string | null) =>
     status === 'moving' ? 'tint busy' : flag === 'fail' ? flag : flag && 'warn'
@@ -92,7 +94,7 @@
   const badge = $derived(group === 'weather'
     ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
-    : counts[0]?.flag && counts[0].status === 'unlocked' ? 'lock-open' : face)
+    : group === 'locks' && counts[0]?.flag ? LOCK_ICONS[counts[0].status] ?? face : face)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch: both schools keep their own space on the published date.
   const lunch = $derived(group === 'lunch' ? lunchGlance(entries) : null)
@@ -239,7 +241,7 @@
 {:else}
 <button
   type="button"
-  class="card group {surface(counts[0]?.flag, counts[0]?.status)}"
+  class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
   class:hero={place === 0 && group === 'weather'}
   class:schedule-ready={!!schedule}
   class:shared={playbackNote !== undefined}
@@ -286,7 +288,7 @@
     {/if}
   </span>
   {/if}
-  {#if facts && fact}<span class="fact" data-active={doing.length > 1 ? undefined : fact}>{fact}</span>{/if}
+  {#if facts}<span class="fact" data-active={doing.length > 1 ? undefined : fact}>{fact}</span>{/if}
   {#if facts && (doors.length || floors.length)}
     <span class="cells">
       {#each doors as door (door.key)}

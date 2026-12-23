@@ -39,6 +39,12 @@ _MAX_STATE_LEN = 255
 _MAX_CONTEXT_LEN = 64
 _OBSERVATIONS_PER_ENTITY = 8
 _NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
+# The states whose change time is kept, for the entities that opt in.
+_TIMED_STATES: Mapping[str, frozenset[str]] = {
+    "cover": frozenset({"open", "opening", "closed", "closing"}),
+    "lock": frozenset({"locked", "locking", "unlocked", "unlocking", "jammed", "open", "opening"}),
+    "input_select": frozenset({"idle", "locking", "unlocking", "error"}),
+}
 _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
 _MAX_JSON = 65536
@@ -934,15 +940,15 @@ class Upstream:
     def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
         """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
 
-        Only for opted-in garage covers and kitchen alarm indicators. A missing or unrecognized state clears
-        it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
+        Only for opted-in garage covers, entry locks, their request helpers and kitchen alarm
+        indicators. A missing or unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
         HA attributes, ``lu`` and receipt time are never read.
         """
         if eid not in self._last_changed:
             return
         seconds: int | None = None
         alarm = eid.startswith("input_boolean.kitchen_timer_") and eid.endswith("_ringing")
-        if state in (("on", "off") if alarm else ("open", "opening", "closed", "closing")):
+        if state in (("on", "off") if alarm else _TIMED_STATES.get(eid.partition(".")[0], ())):
             if "lc" in data:
                 seconds = last_changed_seconds(data["lc"])
             elif keep:
@@ -952,7 +958,7 @@ class Upstream:
             if attrs is not None:
                 attrs.pop(LAST_CHANGED_MARKER, None)
         else:
-            # The garage shows whole seconds. Alarm episode checks need the exact
+            # The garage and the locks show whole seconds. Alarm episode checks need the exact
             # validated change time, including fractions, for rapid replacements.
             self.attributes.setdefault(eid, {})[LAST_CHANGED_MARKER] = data["lc"] if alarm else seconds
 

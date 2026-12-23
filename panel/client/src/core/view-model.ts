@@ -97,6 +97,8 @@ export interface Entry {
   roomOrder?: number
   roomSection?: string
   expectUnlocked?: true
+  /** What this lock was asked to do and has not done yet, or that it gave up. The gateway joins it. */
+  pending?: 'locking' | 'unlocking' | 'error'
   garageCamera?: true
   movieCategories?: readonly string[]
   movieRows?: readonly { category: string; title: string; year: string; runtime: string; art?: string; details?: Record<string, string> }[]
@@ -374,14 +376,12 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (humidity === null || humidity < 0 || humidity > 100) delete clean.humidity
     if (numeric(clean.temperature) === null) delete clean.temperature
   }
-  // Only a garage cover in a state of its own keeps a last change, and only as one exact UTC second.
+  // Only a garage cover or a lock in a state of its own keeps a last change, and only as one exact UTC second.
   // A real date reads back as it was written, so text a date parser would repair is dropped.
   // Match the gateway range of 2000 through 2099.
   const changed = clean.last_changed
   if (
-    group !== 'garage' ||
-    kind !== 'cover' ||
-    !/^(open(ing)?|clos(ed|ing))$/.test(state ?? '') ||
+    !/^(garage cover (open(ing)?|clos(ed|ing))|locks lock (unlock|lock)(ed|ing))$/.test(`${group} ${kind} ${state}`) ||
     typeof changed !== 'string' ||
     !changed.startsWith('20') ||
     new Date(changed).toJSON() !== changed.replace('Z', '.000Z')
@@ -405,7 +405,11 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.glanceOrder = glanceOrder
   }
   if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (group === 'locks' && kind === 'lock' && raw.expectUnlocked === true) entry.expectUnlocked = true
+  if (group === 'locks' && kind === 'lock') {
+    if (raw.expectUnlocked === true) entry.expectUnlocked = true
+    const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
+    if (pending && state !== null) entry.pending = pending
+  }
   if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
   if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
@@ -754,7 +758,7 @@ function describeHeartbeat(label: string, state: string, now: number): Reading {
   }
 }
 
-export type AccessStatus = 'jammed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
+export type AccessStatus = 'jammed' | 'failed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
 
 type AccessStates = ReadonlyMap<string, AccessStatus>
 const stateTable = (states: Record<string, AccessStatus>): AccessStates => new Map(Object.entries(states))
@@ -775,12 +779,13 @@ const ACCESS_SENSORS: ReadonlyMap<unknown, readonly [string, AccessStates]> = ne
 ])
 
 /** The state comes from exact values for this kind and device class. */
-export function accessState({ kind, state, attributes }: Entry): { label: string; status: AccessStatus } | null {
+export function accessState({ kind, state, attributes, pending }: Entry): { label: string; status: AccessStatus } | null {
   const type = kind === 'binary_sensor' ? ACCESS_SENSORS.get(attributes.device_class) : ACCESS_ENTITIES.get(kind)
   if (!type) return null
   return {
     label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : type[0],
-    status: state === null || state === 'unavailable' ? 'unavailable' : (type[1].get(state) ?? 'unknown'),
+    status: state === null || state === 'unavailable' ? 'unavailable'
+      : pending ? (pending === 'error' ? 'failed' : 'moving') : (type[1].get(state) ?? 'unknown'),
   }
 }
 
@@ -828,8 +833,9 @@ export function describe(entry: Entry, now: number): Reading {
     const { status } = access
     return {
       title: label,
-      value: kind === 'binary_sensor' ? words(status) : plain,
-      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind === 'lock' ? (message ?? '') : '',
+      value: kind === 'binary_sensor' ? words(status) : words(entry.pending ?? state),
+      detail: kind === 'cover' ? (percent(a.current_position) ?? '') : kind !== 'lock' ? ''
+        : entry.pending === 'error' ? `Still ${state}` : (message ?? ''),
       tone: status === 'locked' || status === 'closed' ? 'idle' : 'on',
     }
   }

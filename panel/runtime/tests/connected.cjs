@@ -2399,9 +2399,9 @@ async function checkWeek(display) {
   await id('back').tap()
   await id('group-movies').waitFor()
   assert.equal(await id('movie-glance').count(), 0)
-  const doors = () => id('group-garage').locator('.doors > span').evaluateAll(items =>
+  const doors = () => id('group-garage').locator('.cells > span').evaluateAll(items =>
     items.map(item => item.innerText.trim().replace(/\s+/g, ' ')))
-  const namedDoors = state => ['Side Entrance · Unknown', 'Main Workshop · ' + state, 'Passenger Side · Closed']
+  const namedDoors = state => ['Side Entrance Unknown', 'Main Workshop ' + state, 'Passenger Side Closed']
   assert.deepEqual(await doors(), namedDoors('Opening'))
   await id('group-garage').tap()
   await id('access-detail').waitFor()
@@ -2411,7 +2411,7 @@ async function checkWeek(display) {
   assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
   await checkDoorTime(display)
   await id('back').tap()
-  assert.deepEqual(await doors(), namedDoors('Unavailable'))
+  assert.deepEqual(await doors(), namedDoors('Offline'))
 
   const locks = id('group-locks')
   assert.match(await locks.innerText(), /1 jammed/i)
@@ -2446,7 +2446,7 @@ async function checkWeek(display) {
   await id('group-garage').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
-  assert.match(await climate.locator('.head').innerText(), /2 more/)
+  assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
   for (const row of [range, id('entry-zone_1')]) {
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   }
@@ -2466,7 +2466,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await send('week range_lost')
   await id('climate-mode-dual').filter({hasText: 'Unavailable'}).waitFor()
-  await reading('dual', '—', '—')
+  await reading('dual', '—', 'Offline')
   for (const stale of ['64°', '74°', '68°']) assert.equal(await range.getByText(stale).count(), 0)
   await reading('zone_1', '66', '70°')
   await send('week range_back')
