@@ -12,16 +12,16 @@ type Track = EventTarget & {
  * gesture. Another speaker, a lost grant, a pending command or a lost pointer does.
  */
 export function volumeDrag(show: (percent: number | null) => void) {
-  let held: { player: string; source: number; value: number; pointer: number | null; invoke(percent: number): void } | null = null
+  let held: { player: string; home: string; track: Track | null; source: number; value: number; pointer: number | null; invoke(percent: number): void } | null = null
 
   function preview(value: number) {
     if (!held || !Number.isFinite(value)) return
     held.value = Math.max(0, Math.min(100, Math.round(value)))
     show(held.value)
   }
-  function begin(player: Player, volume: Volume, pointer: number | null) {
+  function begin(player: Player, volume: Volume, pointer: number | null, track: Track | null = null) {
     if (held || !volume?.enabled || volume.pending) return false
-    held = { player: player.id, source: volume.value, value: volume.value, pointer, invoke: volume.invoke }
+    held = { player: player.id, home: player.home, track, source: volume.value, value: volume.value, pointer, invoke: volume.invoke }
     return true
   }
   function cancel() {
@@ -35,7 +35,7 @@ export function volumeDrag(show: (percent: number | null) => void) {
     if (edit && edit.value !== edit.source) edit.invoke(edit.value)
   }
   function at(event: PointerEvent) {
-    const { left, width } = (event.currentTarget as Track).getBoundingClientRect()
+    const { left, width } = held!.track!.getBoundingClientRect()
     if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(event.clientX - left)) return cancel()
     preview(100 * (event.clientX - left) / width)
   }
@@ -44,12 +44,15 @@ export function volumeDrag(show: (percent: number | null) => void) {
     cancel,
     /** Run for every update: only the speaker and grant the gesture began with may finish it. */
     sync(player: Player | undefined, volume: Volume) {
-      if (held && (held.player !== player?.id || !volume?.enabled || volume.pending)) cancel()
+      // The card knows the speaker before the gateway names it. That is not another speaker.
+      if (held && (held.home !== player?.home || (held.player && held.player !== player.id) || !volume?.enabled || volume.pending)) cancel()
     },
-    down(event: PointerEvent, player: Player, volume: Volume) {
-      if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !begin(player, volume, event.pointerId)) return
+    /** `captured` is the slider of a press that waited for this code, and that holds its pointer already. */
+    down(event: PointerEvent, player: Player, volume: Volume, captured?: Track) {
+      const track = captured ?? event.currentTarget as Track
+      if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !begin(player, volume, event.pointerId, track)) return
       try {
-        ;(event.currentTarget as Track).setPointerCapture(event.pointerId)
+        if (!captured) track.setPointerCapture(event.pointerId)
       } catch {
         return cancel()
       }

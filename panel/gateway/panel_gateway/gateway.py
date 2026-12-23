@@ -25,7 +25,7 @@ from panel_gateway.connected import (
     checker_prefix,
     kitchen_alarm_pairs,
     lock_helpers,
-    overlay_checker_rows,
+    overlay_home,
 )
 from panel_gateway.entry_locks import Ask, EntryLocks
 from panel_gateway.policy import (
@@ -265,9 +265,8 @@ class Gateway:
                         sun=self.upstream.sun.get(feature.entity, {}),
                         now=self._wall(),
                     )
-            if self._checker_prefix is not None:
-                # Before the calendar overlay, which treats every model key as taken.
-                overlay_checker_rows(model, self._checker_prefix, self.upstream.states, self.upstream.attributes)
+            # Before the calendar overlay, which treats every model key as taken.
+            overlay_home(model, self._checker_prefix, self.upstream.states, self.upstream.attributes, now=self._wall())
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
         return model
