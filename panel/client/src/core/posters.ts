@@ -18,8 +18,11 @@ const AT_ONCE = 4
 /** Resolves without a picture when there is none, and rejects when asking again may help. */
 export type LoadPoster = (revision: string, signal: AbortSignal) => Promise<Print>
 
-/** Keeps `keep` pictures, and more only while more are wanted. */
-export function posterStore(load: LoadPoster, drop: (src: string) => void, keep = 60) {
+/**
+ * Keeps `keep` pictures, and more only while more are wanted. With `alone`, a picture that is refused
+ * holds up no other: for the few of a carousel, which cannot flood the gateway.
+ */
+export function posterStore(load: LoadPoster, drop: (src: string) => void, keep = 60, alone = false) {
   const held = writable<ReadonlyMap<string, Print>>(new Map())
   const wants = new Map<object, readonly string[]>()
   const loading = new Map<string, AbortController>()
@@ -68,14 +71,15 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void, keep 
     }
     // Busy or away: everything waits, so a restart is not met with a flood. No picture: it may only be
     // late, so it is asked for soon at first and seldom after that.
-    if (!print) {
+    if (!print && !alone) {
       paused = true
       setTimeout(retry, 10_000)
-    } else if (!print.src) {
+    } else if (!print?.src) {
       const asks = (tries.get(revision) ?? 0) + 1
       tries.set(revision, asks)
-      if (asks < 5) setTimeout(retry, 10_000)
-      else setTimeout(retry, 300_000)
+      if (print && asks > 4) setTimeout(retry, 300_000)
+      else if (alone && asks < 2) setTimeout(retry, 2000)
+      else setTimeout(retry, 10_000)
     }
     start()
   }
@@ -99,7 +103,7 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void, keep 
 }
 
 /** A store for one kind of picture, from one route of the gateway. Any larger than `bytes` counts as none. */
-export const pictures = (bytes: number, base = './assets/art/', keep?: number) => posterStore(async (revision, signal) => {
+export const pictures = (bytes: number, base = './assets/art/', keep?: number, alone?: boolean) => posterStore(async (revision, signal) => {
   const src = await fetchPicture(base + revision, bytes, signal)
   if (!src) return { src }
   const image = new Image()
@@ -111,7 +115,7 @@ export const pictures = (bytes: number, base = './assets/art/', keep?: number) =
     URL.revokeObjectURL(src)
     return { src: '' }
   }
-}, src => URL.revokeObjectURL(src), keep)
+}, src => URL.revokeObjectURL(src), keep, alone)
 
 /** Movie posters, covers and the countdowns' small pictures. Sixty of at most 64 KB: under 4 MB. */
 export const posters = pictures(64_000)

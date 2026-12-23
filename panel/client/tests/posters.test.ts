@@ -96,9 +96,73 @@ test('a picture that is late is asked for soon, and one that stays away only eve
   assert.equal(asked.length, 7)
 })
 
+test('with a few pictures a refused one waits alone, briefly at first, and the others go on', async () => {
+  const asked: string[] = []
+  const missing = new Set(['gone', 'late'])
+  const store = posterStore(revision => {
+    asked.push(revision)
+    return !missing.has(revision) ? Promise.resolve({ src: 'blob:' + revision })
+      : revision === 'gone' ? Promise.reject(new Error('503')) : Promise.resolve({ src: '' })
+  }, () => {}, 8, true)
+  const has = (revision: string) => store.held.get().get(revision)?.src
+  store.want('home' as never as object, ['p0', 'gone', 'late'])
+  await settle()
+  // A sheet that opens right after the refusal has its picture at once.
+  store.want('sheet' as never as object, ['p1'])
+  await settle()
+  assert.deepEqual([has('p0'), has('p1'), has('gone'), has('late')], ['blob:p0', 'blob:p1', '', ''])
+  const times = (revision: string) => asked.filter(each => each === revision).length
+  let asks = 1
+  for (const seconds of [2, 10, 10, 10, 10]) {
+    for (let at = 1; at < seconds; at++) {
+      mock.timers.tick(1000)
+      await settle()
+    }
+    assert.equal(times('gone'), asks, `not before ${seconds} seconds`)
+    mock.timers.tick(1000)
+    await settle()
+    assert.equal(times('gone'), ++asks, `after ${seconds} seconds`)
+  }
+  // An answer without a picture still ends in one request every five minutes.
+  assert.equal(times('late'), 5)
+  missing.clear()
+  mock.timers.tick(10_000)
+  for (let at = 0; at < 6; at++) { await settle(); mock.timers.tick(2000) }
+  await settle()
+  assert.equal(has('gone'), 'blob:gone')
+  assert.deepEqual([times('p0'), times('p1')], [1, 1])
+})
+
+test('a new alert has its picture although the store is full and its neighbor was just refused', async () => {
+  const asked: string[] = []
+  const store = posterStore(revision => {
+    asked.push(revision)
+    return revision === 'gone' ? Promise.reject(new Error('503')) : Promise.resolve({ src: 'blob:' + revision })
+  }, () => {}, 8, true)
+  const card = {}
+  // What the card wants as notices come and go: the one on screen and its neighbors.
+  for (let at = 0; at < 10; at++) {
+    store.want(card, names(at, 4))
+    await settle()
+  }
+  assert.equal(store.held.get().size, 8)
+  store.want(card, ['p9', 'gone'])
+  await settle()
+  store.want(card, ['p9', 'alert', 'gone'])
+  assert.equal(asked.at(-1), 'alert')
+  await settle()
+  assert.equal(store.held.get().get('alert')?.src, 'blob:alert')
+})
+
+test('the carousels take a store whose pictures wait alone, and the posters do not', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  assert.match(read('../src/views/Carousel.svelte'), /const shared = pictures\([\d_]+, '', 8, true\)/)
+  assert.match(read('../src/core/notice-view.ts'), /noticePictures = pictures\([\d_]+, '', 8, true\)/)
+})
+
 test('a store takes the route and the size of its kind, and posters take what the art route sends', () => {
   const source = readFileSync(new URL('../src/core/posters.ts', import.meta.url), 'utf8')
-  assert.match(source, /pictures = \(bytes: number, base = '\.\/assets\/art\/', keep\?: number\) => posterStore\(/)
+  assert.match(source, /pictures = \(bytes: number, base = '\.\/assets\/art\/', keep\?: number, alone\?: boolean\) => posterStore\(/)
   assert.match(source, /fetchPicture\(base \+ revision, bytes, signal\)/)
   assert.match(source, /export const posters = pictures\(64_000\)/)
 })

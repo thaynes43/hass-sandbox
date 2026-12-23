@@ -27,6 +27,9 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   for (const view of ['Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CountdownEditor']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   assert.equal(groupOf('views/TimerAlarm.svelte'), 'timers')
   // Nor do they share a file with a sheet through the parts they have in common.
+  // Every component imports all of Svelte's index, so the first group that holds one takes the form fields.
+  const views = readdirSync(join(import.meta.dirname, '..', 'src', 'views')).filter(file => file.endsWith('.svelte'))
+  assert.equal(groups.find(({ test }) => views.some(file => test?.test('/panel/client/src/views/' + file)))?.name, 'common')
   for (const file of ['core/theme-choices.ts', 'views/Facts.svelte']) assert.equal(groupOf(file), 'common', file)
   for (const file of ['core/timer-facts.ts', 'views/device-press.ts']) assert.equal(groupOf(file), 'parts', file)
   // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.

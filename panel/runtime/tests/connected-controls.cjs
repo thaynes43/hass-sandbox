@@ -336,16 +336,24 @@ async function photoEditor(wall) {
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
     await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
-    // The sheet waits for a slow answer. The read-only layout never shows, nor loads a photo to throw away.
+    // The sheet waits for a slow answer, and then shows its photo. The read-only layout never shows,
+    // nor loads a photo to throw away.
     const photos = []
     const count = request => { if (request.url().includes('/assets/frame/')) photos.push(request.url().split('/').at(-1)) }
     wall.page.on('request', count)
+    await wall.page.evaluate(() => {
+      window.readOnlySeen = false
+      new MutationObserver(() => { window.readOnlySeen ||= !!document.querySelector('[data-testid="detail-frame"]') })
+        .observe(document.body, { childList: true, subtree: true })
+    })
     try {
       await wall.id('group-photos').getByTitle('Photo settings').tap()
       await editor.locator('.deck-slide[aria-hidden="false"] img').waitFor()
-      // On a slow machine a neighbor may already follow. The same photo in two sizes is the fault.
+      assert.equal(await wall.page.evaluate(() => window.readOnlySeen), false, 'the read-only layout never shows')
+      // None when this size is still here from the last time. On a slow machine a neighbor may already
+      // follow. The same photo in two sizes is the fault.
       const names = photos.map(photo => photo.split('-')[0])
-      assert.ok(names.length && new Set(names).size === names.length, 'opening the editor loads its photo once: ' + photos.join(' '))
+      assert.equal(new Set(names).size, names.length, 'opening the editor loads its photo once: ' + photos.join(' '))
     } finally {
       wall.page.off('request', count)
     }
