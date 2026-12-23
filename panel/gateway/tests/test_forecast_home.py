@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+
 from panel_gateway.connected import VIEW_IDS, load_policy
 from panel_gateway.forecast import MAX_DAYS
 from panel_gateway.gateway import Gateway
@@ -21,7 +22,6 @@ from panel_gateway.weather_home import (
     sun_row,
     wind_words,
 )
-
 from tests.fakes import FakeClock, PanelClient
 from tests.harness import Harness, async_test, make_config, of_type
 from tests.test_forecast import LAMP, OTHER_WEATHER, WEATHER, ForecastHA, day, hour
@@ -119,7 +119,13 @@ async def test_room_alias_keeps_state_scope_without_demanding_forecast() -> None
         assert all("forecast" not in value for value in h.gateway.project(ROOM).values())
         assert of_type(room.drain(), "diff") == []
 
+        # Behind a room Home keeps its forecast. No room entry ever carries it.
         await home.send({"type": "view", "requestId": "to-room", "viewId": ROOM})
+        assert h.ha.forecast_unsubscribes == [] and h.ha.live_forecast_subs() == {WEATHER: sub}
+        assert all("forecast" not in value for value in h.gateway.project(ROOM).values())
+
+        await home.disconnect()
+        await h.clock.advance(0)
         assert h.ha.forecast_unsubscribes == [sub]
         assert h.ha.live_forecast_subs() == {}
         assert h.gateway.upstream.forecasts == {}
@@ -131,7 +137,7 @@ async def test_room_alias_keeps_state_scope_without_demanding_forecast() -> None
         assert h.gateway.upstream.forecasts == {}
 
         h.ha.initial = [day(2)]
-        await home.send({"type": "view", "requestId": "to-home", "viewId": "home"})
+        await h.client(request_id="to-home")
         assert h.ha.live_forecast_subs()[WEATHER] != sub
         assert h.gateway.project("home")["item_001"]["forecast"][0]["date"] == "2026-12-02"
         assert h.ha.subscriptions == [*initial_scopes, ["sun.sun"], ["sun.sun"]]
@@ -311,7 +317,7 @@ async def test_the_sun_is_followed_beside_home_and_forgotten_with_it() -> None:
         h.ha.push_raw_event({"r": ["sun.sun"]})
         await h.clock.advance(0)
         assert "night" not in h.gateway.project("home")["item_001"]
-        await home.send({"type": "view", "requestId": "to-room", "viewId": ROOM})
+        await home.disconnect()
         await h.clock.advance(0)
         assert h.gateway.upstream.sun == {} and h.gateway.upstream.available
         assert not [ids for conn in h.ha.connections for ids in conn.subs.values() if "sun.sun" in ids]

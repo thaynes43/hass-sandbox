@@ -176,6 +176,7 @@ def snapshot(
     model: dict[str, Any],
     *,
     grants: list[str] | None = None,
+    cards: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     message: dict[str, Any] = {
         "type": "snapshot",
@@ -189,6 +190,8 @@ def snapshot(
     }
     if grants is not None:
         message["grants"] = list(grants)
+    if cards:
+        message["cards"] = list(cards)
     return message
 
 

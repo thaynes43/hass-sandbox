@@ -206,10 +206,18 @@ automatic repairs. No additional entity or command is needed.
 - **Subscription scope.** The upstream subscribes only the entities of the
   views that connected displays have open and are authorised for. The scope
   moves with `hello`/`view` before the snapshot is sent, and is released when a
-  display disconnects. It moves make before break: `subscribe_entities` with the
+  display disconnects. **Home stays in the scope for as long as a display that
+  opened it is connected**, with its forecast and calendars, also while that
+  display shows a room. The way back then needs nothing from HA: the snapshot is
+  whole, current and immediate. These are live readings, not a copy, so nothing
+  about them can be old, and the load is that of a display left on Home. A room
+  is never sent a Home reading, and pictures, camera demand and card actions
+  still need Home open. The scope moves make before break: `subscribe_entities` with the
   explicit new list first, while the current subscription keeps serving; the
   first `a` event of the new one replaces the cache in one step, and only then is
-  the old one dropped with `unsubscribe_events`. A view whose entities are in
+  the old one dropped with `unsubscribe_events`. A display gets its snapshot as
+  soon as its own view is initialised, without waiting for that last step or for
+  another display's view. A view whose entities are in
   both scopes, such as another display's open view, stays initialised and
   controllable throughout. One scope worker per HA connection owns every
   `subscribe_entities` and `unsubscribe_events` on it; a display only records the
@@ -416,11 +424,13 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   host and port. One `GET` per source, `Connection: close`, no proxy, no redirect
   (any 3xx fails), no compression or chunking; `200` JSON only, at most 256 KiB and
   10 s. No service call is made.
-- **Scope and sharing.** A source is read only while some display has Home open and
+- **Scope and sharing.** A source is read only while Home is in the scope (above) and
   HA has sent a usable state for it on the current connection. One reader serves
   every display: a successful read is repeated every 5 minutes, a failed one after
-  1 minute, and at the New York day rollover. The first snapshot and readiness never
-  wait for it; entries arrive as a diff.
+  1 minute, and at the New York day rollover. A cold Home (the first display, a
+  gateway restart, a lost HA connection) waits up to one second (`home_settle`) for
+  the first answer about each calendar and the daily forecast, so it appears once and
+  whole. A refusal or a failed read is an answer. Later answers arrive as a diff.
 - **Projection.** A valid reading replaces the source's item with one entry per
   active (`on`) or future (`off`) event, keyed `cal_<24 hex>` (stable, collision
   checked), each `{label, group:"calendar", kind:"calendar", state, attributes}`
@@ -431,7 +441,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   values themselves are never sent. Other event fields are never read. An empty source keeps its own key, `off`, with
   no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
 - **Failure.** A failed or malformed read, a reconnect, a rollover, an
-  `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes
+  `unavailable`/`unknown` entity, the last Home display leaving, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
   is replayed after recovery. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
@@ -498,10 +508,10 @@ supplies an entity ID, upstream URL or service name.
   `0.6 in`. Snow gets none: sources report melted water, not depth.
   Recovery requests a fresh forecast. Unsupported sources keep current state.
   Today's high and low also cover the temperatures measured since midnight at
-  the house while a display had Home open. A gateway restart forgets them.
+  the house while Home was in the scope. A gateway restart forgets them.
 - The same weather item may carry `night` and `more`. `night` is set while
-  `sun.sun` is below the horizon. The gateway reads that entity only while a
-  display has Home open; it needs no binding, and without it nothing is said
+  `sun.sun` is below the horizon. The gateway reads that entity only while
+  Home is in the scope; it needs no binding, and without it nothing is said
   about night. `more` holds up to 24 hours ahead, the wind, the air pressure and
   the forecast's credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.

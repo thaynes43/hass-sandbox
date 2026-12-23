@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { cameraDemand } from '../src/core/camera-demand.ts'
+import { GRACE_MS, PanelSession, type SessionState } from '../src/core/session.ts'
+import { bannerText } from '../src/core/status.ts'
+import type { Writable } from '../src/core/store.ts'
+import { MockNet, read, snapshot } from './helpers.ts'
+
+// The way back Home from a room: what the display says, holds and gives up while it waits for the answer.
+const ROOM = 'rooms/kitchen-dining'
+
+// Load the real shell subscription without starting the browser or opening a socket.
+registerHooks({
+  load(url, context, next) {
+    if (!url.endsWith('/shell/runtime.ts')) return next(url, context)
+    const source = readFileSync(new URL(url), 'utf8')
+      .replace("declare const __PANEL_VERSION__: string", "const __PANEL_VERSION__ = 'test'")
+      .replace('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
+    return { format: 'module-typescript', shortCircuit: true, source: `
+      const document = { hidden: false, documentElement: { setAttribute() {} } }
+      const window = { location: { hash: '', search: '' } }
+      ${source}` }
+  },
+})
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'] }))
+afterEach(() => mock.timers.reset())
+
+function display() {
+  const net = new MockNet()
+  let next = 0
+  let epoch = 0
+  const session = new PanelSession({ connect: net.connect, newRequestId: () => `r${++next}`, random: () => 1 })
+  const state = () => read(session.state)
+  const answer = () => {
+    const { requestId, viewId } = net.last.sent.findLast((frame) => frame.type === 'view' || frame.type === 'hello') as { requestId: string; viewId: string }
+    net.last.push(snapshot(requestId, viewId, ++epoch))
+  }
+  session.start()
+  net.last.open()
+  answer()
+  return { net, session, state, answer, notice: () => bannerText(state()) }
+}
+
+test('a change of view says nothing for a second, and an answer that is late is announced', () => {
+  const { session, state, answer, notice } = display()
+  session.setView(ROOM)
+  assert.equal(state().phase, 'syncing')
+  assert.equal(notice(), null)
+  mock.timers.tick(GRACE_MS - 1)
+  assert.equal(notice(), null)
+  const seen: (string | null)[] = []
+  const stop = session.state.subscribe((next) => seen.push(bannerText(next)))
+  mock.timers.tick(1)
+  assert.match(seen.at(-1) ?? '', /^Updating/)
+  answer()
+  assert.equal(notice(), null)
+
+  // The way back starts its own second, also when the room itself never answered.
+  session.setView('home')
+  assert.equal(notice(), null)
+  session.setView(ROOM)
+  mock.timers.tick(GRACE_MS)
+  assert.match(notice() ?? '', /^Updating/)
+  session.setView('home')
+  assert.equal(notice(), null)
+  mock.timers.tick(GRACE_MS)
+  assert.match(notice() ?? '', /^Updating/)
+  stop()
+  session.stop()
+})
+
+test('a view answered in time leaves no timer that could announce it later', () => {
+  const { session, state, answer } = display()
+  session.setView(ROOM)
+  mock.timers.tick(200)
+  answer()
+  let published = 0
+  const stop = session.state.subscribe(() => published++)
+  mock.timers.tick(GRACE_MS)
+  assert.equal(published, 1, 'only the subscription itself')
+  assert.equal(state().asking, false)
+  stop()
+  session.stop()
+})
+
+test('offline, refused and unavailable are told at once, and never get the second again', () => {
+  for (const [end, text] of [
+    [({ net }) => net.last.drop(), /^Reconnecting/],
+    [({ net }) => net.last.handlers.onClose(4401), /signed out/],
+    [({ net }) => net.last.push({ type: 'heartbeat', id: 'h1', available: false }), /not answering/],
+  ] as [(d: ReturnType<typeof display>) => void, RegExp][]) {
+    const d = display()
+    d.session.setView(ROOM)
+    end(d)
+    assert.match(d.notice() ?? '', text)
+    d.session.setView('home')
+    assert.match(d.notice() ?? '', text)
+    d.session.stop()
+  }
+  // Home Assistant is back, but nothing it says has arrived. Old values stay announced.
+  const d = display()
+  d.net.last.push({ type: 'heartbeat', id: 'h1', available: false })
+  d.net.last.push({ type: 'heartbeat', id: 'h2', available: true })
+  assert.match(d.notice() ?? '', /^Updating/)
+  d.session.setView(ROOM)
+  assert.match(d.notice() ?? '', /^Updating/)
+  d.session.stop()
+})
+
+test('a camera is never asked for under an epoch that is on its way out', () => {
+  const { session, state, answer } = display()
+  const cameras = [{ key: 'cam_1', label: 'Drive', group: 'cameras', kind: 'camera', state: 'idle', attributes: {} }]
+  const epoch = state().epoch
+  assert.equal(cameraDemand(cameras, state(), epoch, true), 'cam_1')
+  session.setView(ROOM)
+  session.setView('home')
+  assert.equal(cameraDemand(cameras, state(), epoch, true), '')
+  answer()
+  assert.equal(cameraDemand(cameras, state(), epoch, true), '')
+  session.stop()
+})
+
+test('Home and its controls are held through a room visit, and given up with the grant or the link', async () => {
+  const { homeActs, homeHeld, homeView, session } = await import('../src/shell/runtime.ts')
+  const store = session.state as Writable<SessionState>
+  const now = () => [homeHeld.get(), homeActs.get(), homeView.get().viewId]
+  const home: SessionState = {
+    ...store.get(), phase: 'live', available: true, stale: false, denied: false, requestedViewId: 'home', viewId: 'home', model: {}, epoch: 1, grants: ['item.play'],
+  }
+  const asked = { ...home, phase: 'syncing' as const, requestedViewId: ROOM, grants: undefined }
+  const room = { ...asked, phase: 'live' as const, viewId: ROOM, epoch: 2 }
+  const back = { ...room, phase: 'syncing' as const, requestedViewId: 'home' }
+  const ends: [string, SessionState, unknown[]][] = [
+    ['an answer without a grant', { ...home, epoch: 3, grants: undefined }, [false, false, 'home']],
+    ['a lost connection', { ...back, phase: 'offline', stale: true, epoch: null }, [false, false, null]],
+    ['an outage of Home Assistant', { ...room, available: false }, [false, false, null]],
+    ['a sign-out', { ...back, denied: true, stale: true, viewId: null, model: null }, [false, false, null]],
+  ]
+  for (const [name, end, expected] of ends) {
+    store.set(home)
+    assert.deepEqual(now(), [false, true, 'home'])
+    // The room is asked for and answers, then Home is. A quick visit ends before the room answers.
+    for (const visit of [asked, room, back, { ...asked, requestedViewId: 'home' }]) {
+      store.set(visit)
+      assert.deepEqual(now(), [true, true, 'home'])
+    }
+    store.set(end)
+    assert.deepEqual(now(), expected, name)
+    store.set(room)
+    assert.equal(homeActs.get(), false, name + ' is not undone by a room')
+  }
+})

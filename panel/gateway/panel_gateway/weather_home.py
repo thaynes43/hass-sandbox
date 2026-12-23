@@ -160,6 +160,10 @@ class HomeWeather:
             return None
         return low, high
 
+    def observe(self, entity: str, current: object, now: datetime) -> None:
+        """Take a reading while no display has Home open, so today's range has no gap."""
+        self._measured(entity, current, now.astimezone(_ZONE).date().isoformat())
+
     def overlay(
         self,
         item: Row,
