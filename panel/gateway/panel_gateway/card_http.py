@@ -1,0 +1,168 @@
+"""Explicitly mounted Home card handlers for currently admitted LAN controls."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from types import ModuleType
+from typing import Any
+
+from fastapi import FastAPI
+from starlette.requests import ClientDisconnect, Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from panel_gateway.camera_http import (
+    CameraRefused,
+    _deny,
+    _Endpoint,
+    _named_epoch,
+    _no_dupes,
+    _one,
+    _reject_constant,
+    _same_origin,
+    _session_for,
+)
+from panel_gateway.card_context import CardContext
+from panel_gateway.gateway import Gateway, TokenBucket
+from panel_gateway.lan_controls import CONTROL_PROFILE_ID
+
+PATH = "/assets/card-actions"
+_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate"})
+_STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
+_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+_MAX_BODY = 65_536
+_MAX_RESPONSE = 524_288
+_ID = re.compile(r"[a-z0-9_]+")
+_ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+
+
+@dataclass(frozen=True)
+class _Handler:
+    handle: Callable[[CardContext, dict[str, Any]], Awaitable[dict[str, Any]]]
+    fields: dict[str, frozenset[str]]
+    services: frozenset[tuple[str, str]]
+    targets: frozenset[str]
+
+    @classmethod
+    def compile(cls, module: ModuleType) -> _Handler:
+        fields = dict(getattr(module, "FIELDS", {}))
+        services = module.SERVICES
+        targets = module.TARGETS
+        if (
+            not callable(module.handle) or type(services) is not frozenset or type(targets) is not frozenset
+            or any(not _ID.fullmatch(d) or not _ID.fullmatch(s) for d, s in services)
+            or any(not _ENTITY.fullmatch(e) for e in fields.keys() | targets)
+            or any(type(keys) is not frozenset or not all(type(k) is str and k for k in keys) for keys in fields.values())
+        ):
+            raise ValueError("invalid card declaration")
+        return cls(module.handle, fields, services, targets)
+
+
+async def _body(request: Request) -> tuple[str, dict[str, Any]]:
+    if _one(request, "content-type") != "application/json" or _one(request, "content-encoding") is not None:
+        raise CameraRefused(400)
+    size = _one(request, "content-length") or ""
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", size):
+        raise CameraRefused(400)
+    declared = int(size)
+    if declared > _MAX_BODY:
+        raise CameraRefused(413)
+    raw = bytearray()
+    async with asyncio.timeout(3):
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > declared:
+                raise CameraRefused(400)
+            raw.extend(chunk)
+    if len(raw) != declared:
+        raise CameraRefused(400)
+    item = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_dupes, parse_constant=_reject_constant)
+    # Overflowing exponents and unpaired JSON surrogate escapes also fail closed.
+    json.dumps(item, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    if not isinstance(item, dict) or set(item) != {"name", "body"} or not isinstance(item["name"], str):
+        raise CameraRefused(400)
+    body = item["body"]
+    if (
+        not isinstance(body, dict) or not isinstance(body.get("op"), str)
+        or {"domain", "service", "command", "service_data", "entity_id", "device_id"}.intersection(body)
+    ):
+        raise CameraRefused(400)
+    return item["name"], body
+
+
+def mount_card_actions(app: FastAPI, gateway: Gateway, handlers: Mapping[str, ModuleType]) -> None:
+    """Install only the enabled server modules, before starting the gateway."""
+    if not handlers.keys() <= _NAMES:
+        raise ValueError("unknown card")
+    modules = {name: _Handler.compile(module) for name, module in handlers.items()}
+    fields: dict[str, frozenset[str]] = {}
+    for module in modules.values():
+        for entity, keys in module.fields.items():
+            fields[entity] = fields.get(entity, frozenset()) | keys
+    upstream = gateway.upstream
+    upstream.configure_card_fields(fields)
+    home = gateway.config.policy.view_entities("home")
+    busy: set[str] = set()
+    requests = TokenBucket(gateway.clock, 16, 4)
+
+    async def action(request: Request) -> Response:
+        if request.method != "POST":
+            return _deny(405, "POST")
+        try:
+            _same_origin(request, gateway, origin_required=True)
+            epoch = _named_epoch(request)
+            session = _session_for(request, gateway, epoch)
+            generation = upstream.generation
+            active = True
+
+            def valid() -> bool:
+                return (
+                    active and gateway.config.lan_controls is not None
+                    and session.identity.profile_id == session.profile.profile_id == CONTROL_PROFILE_ID
+                    and session in gateway._sessions and not session._closed and session.ready
+                    and session.view_id == "home" and session.epoch == epoch
+                    and session.generation == generation == upstream.generation and upstream.scope_ready(home)
+                )
+
+            if not valid():
+                return _deny(403)
+            if not requests.take():
+                return _deny(429)
+            name, body = await _body(request)
+        except CameraRefused as exc:
+            return _deny(exc.status)
+        except (ValueError, RecursionError, TimeoutError, ClientDisconnect):
+            return _deny(400)
+        if not valid():
+            return _deny(403)
+        handler = modules.get(name)
+        if handler is None:
+            return _deny(422)
+        if name in busy:
+            return _deny(429)
+        busy.add(name)
+        try:
+            ctx = CardContext(
+                upstream, generation, valid, home | handler.targets | frozenset(handler.fields),
+                handler.fields, handler.services, handler.targets,
+            )
+            async with asyncio.timeout(12):
+                result = await handler.handle(ctx, body)
+            if not valid():
+                return _deny(403)
+            if not isinstance(result, dict):
+                return _deny(503)
+            response = JSONResponse(result, headers=_HEADERS)
+            return response if len(response.body) <= _MAX_RESPONSE else _deny(503)
+        except ValueError as exc:
+            return _deny(_STATUS.get(str(exc), 422) if valid() else 403)
+        except TimeoutError:
+            return _deny(504)
+        finally:
+            active = False
+            busy.remove(name)
+
+    app.router.routes.append(Route(PATH, _Endpoint(action), include_in_schema=False))
