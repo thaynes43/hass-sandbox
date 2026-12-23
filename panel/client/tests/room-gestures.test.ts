@@ -11,7 +11,7 @@ import type { SessionState } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
-import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
+import { BOUNCE_MS, HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
 // Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
@@ -134,6 +134,23 @@ test('the second tap of a double tap does nothing, and the next real tap works',
   look(2000)
   tap(1860 + REPEAT_MS, 'on again')
   assert.deepEqual(hits.slice(2), ['details', 'details', 'on again'])
+})
+
+test('another button of the tile works soon after a slide, but not for a finger that bounces', () => {
+  const hits: string[] = []
+  const { press, invoke, rest } = tilePress()
+  const play = Object.assign(new EventTarget(), { focus() {} })
+  const tap = (timeStamp: number, name: string, currentTarget = target) => {
+    press(at(10, 10, { timeStamp, currentTarget }), () => hits.push(name), true)
+    invoke(at(10, 10, { timeStamp: timeStamp + 60, currentTarget }), undefined)
+  }
+  // A slide on the name just set the volume. Play is a button beside it, where the slide can end.
+  rest(at(200, 230, { timeStamp: 1000 }))
+  tap(1000 + BOUNCE_MS - 1, 'bounce', play)
+  tap(1000 + BOUNCE_MS, 'play', play)
+  tap(1060 + BOUNCE_MS + REPEAT_MS - 1, 'double tap', play)
+  tap(1060 + BOUNCE_MS + REPEAT_MS, 'pause', play)
+  assert.deepEqual(hits, ['play', 'pause'])
 })
 
 test('a caption can hand a touch slide to the button without losing the preview', () => {

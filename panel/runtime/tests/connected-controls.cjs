@@ -696,6 +696,9 @@ async function check(browser, fixture, send) {
     const swipe = (type, at) => hand.send('Input.dispatchTouchEvent', {
       type, touchPoints: at === undefined ? [] : [{ id: 1, x: strip.x + strip.width * at, y: strip.y + strip.height / 2 }],
     })
+    // Chromium takes a quick slide that nobody claims for a fling, and then the next tap, on any
+    // button, for the finger that stops it: down and up arrive, and no click.
+    await wall.page.evaluate(() => addEventListener('touchmove', event => { window.slideClaimed = event.defaultPrevented }))
     await perform(media.key + '.volume', { percent: 60 }, {
       domain: 'media_player', service: 'volume_set', target: { entity_id: media.entity }, service_data: { volume_level: 0.6 },
     }, async () => {
@@ -705,6 +708,7 @@ async function check(browser, fixture, send) {
       await wall.id(speaker).getByText('Release for 60%').waitFor()
       await delay(140)
       assert.equal((await send('controls stats')).controlCalls.length, calls, 'a volume slide waits for release')
+      assert.equal(await wall.page.evaluate(() => window.slideClaimed), true, 'a slide must not cost the next tap')
       await swipe('touchEnd')
     }, async () => {}, () => wall.id(speaker).getByText('Volume 60%').waitFor())
     await hand.detach()
