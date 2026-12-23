@@ -357,7 +357,7 @@ test('the reading is a pure function of the entries: no clock, stable priority t
   assert.equal(JSON.stringify(entries), before)
 })
 
-test('the component is read-only and marks its root, summary and every item', () => {
+test('the component delegates entry commands only under the control gate and marks every reading', () => {
   const source = readFileSync(new URL('../src/views/AccessDetail.svelte', import.meta.url), 'utf8')
   const view = readFileSync(new URL('../src/core/access-view.ts', import.meta.url), 'utf8')
   assert.match(source, /data-testid="access-detail"/)
@@ -369,11 +369,18 @@ test('the component is read-only and marks its root, summary and every item', ()
   const styles = [...source.matchAll(/<style>([\s\S]*?)<\/style>/g)]
   assert.ok(styles.length <= 1)
   assert.doesNotMatch(styles[0]?.[1] ?? '', /:global|@import|url\(|@keyframes|animation:|#[0-9a-f]{3,8}\b/i)
-  // The connected Home shell renders a strictly read-only instance.
+  // The shell scopes the preview to its Home epoch. Commands are delegated only on the controls build.
   const parent = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
-  assert.match(parent, /<AccessDetail \{entries\} now=\{\$now\} group=\{homeGroup\} \/>/)
-  // No control, link, picture, handler or inline style in the presentation component.
-  assert.doesNotMatch(source, /<(?:button|a|input|select|textarea|form|img|video|iframe|canvas)\b|\son[a-z]+=|\bstyle[=:]|callService|runtime\.ts/i)
+  assert.match(parent, /<AccessDetail \{entries\} now=\{\$now\} group=\{homeGroup\} \{epoch\} \/>/)
+  assert.ok(source.includes("{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (tile.entry.kind === 'lock' || tile.entry.kind === 'cover')}"))
+  assert.equal(source.match(/<EntryControls /g)?.length, 1)
+  assert.match(source, /<EntryControls entry=\{tile.entry\} \/>\s*\{\/if\}/)
+  assert.ok(source.includes("group === 'garage' && epoch && $view.viewId === 'home'"))
+  assert.ok(source.includes('demand={cameraDemand([camera], $live, epoch, !$themeOpen)}'))
+  assert.equal(source.match(/runtime\.ts/g)?.length, 1)
+  assert.ok(source.includes("import { session, themeOpen, view } from '../shell/runtime.ts'"))
+  // No direct control, link, picture, handler or inline style in the presentation component.
+  assert.doesNotMatch(source, /<(?:button|a|input|select|textarea|form|img|video|iframe|canvas)\b|\son[a-z]+=|\bstyle[=:]|callService|cardRequest|\.command\(/i)
   // No timer, countdown, network or stored state in either file.
   for (const text of [source, view]) {
     assert.doesNotMatch(text, /setInterval|setTimeout|requestAnimationFrame|fetch\(|WebSocket|XMLHttpRequest|localStorage|Date\.now|new Date/)

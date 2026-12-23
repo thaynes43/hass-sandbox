@@ -78,7 +78,7 @@ test('the build writes the sprite into the page and compiles the built component
   assert.ok(config.includes(`plugins: [
       iconSprite(),
       svelte({ compilerOptions: command === 'build' ? { cssHash: componentScope() } : {} }),
-      browserRuntime(controls),
+      browserRuntime(),
       versionFile(version, controls),
     ]`))
   // The module is part of what the build is made from.

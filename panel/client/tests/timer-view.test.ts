@@ -475,9 +475,12 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   detail.attributes = detail.attributes.filter((name) => name !== 'onclick')
   assert.match(detail.source, /epoch: cardEpoch\(\), current: cardEpoch/)
   assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not available here\.</)
-  // Home fetches the chime only once something rings.
-  assert.match(glance.source, /if \(ringing\) void Promise\.all\(\[import\('\.\.\/core\/timer-chime\.ts'\), import\('\.\.\/shell\/runtime\.ts'\)\]\)/)
-  assert.doesNotMatch(glance.source, /from '\.\.\/(?:core\/timer-(?:chime|actions)|shell)/)
+  // Only control displays load chime code on a ringing transition.
+  assert.ok(glance.source.includes("if (import.meta.env.VITE_PANEL_CONTROLS === '1' && ringing) {"))
+  assert.ok(glance.source.includes("void import('../core/timer-chime.ts').then(chime => chime.pageChime({ session, storage, view })"))
+  assert.equal(glance.source.match(/timer-chime/g)?.length, 1)
+  assert.ok(glance.source.includes("import { session, storage, view } from '../shell/runtime.ts'"))
+  assert.doesNotMatch(glance.source, /from '\.\.\/core\/timer-(?:chime|actions)/)
   assert.match(detail.source, /data-testid="timer-detail"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.timer\.key\}"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.ring\.key\}"/)
