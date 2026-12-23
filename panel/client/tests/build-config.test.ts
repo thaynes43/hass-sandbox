@@ -35,7 +35,7 @@ test('only replacement state can use the smaller Svelte setter', () => {
 })
 
 // One such component anywhere puts Svelte's proxy, bindable property and snapshot code in the Home
-// chunk, about 1.3 kB gzip. Use $state.raw with a replacement value, a callback in place of
+// chunk, 900 or more gzip bytes. Use $state.raw with a replacement value, a callback in place of
 // $bindable, and no default for an optional property.
 test('no component needs deep state, so Home carries no proxy code', () => {
   const root = join(import.meta.dirname, '..', 'src')
