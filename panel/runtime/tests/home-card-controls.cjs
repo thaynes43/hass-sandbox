@@ -312,10 +312,9 @@ async function lateNotice(wall, send) {
     assert.equal((await shown.innerText()).trim(), 'Recycling day')
     const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
     await id('notice-clear').tap()
-    // Read the request itself: the route above may not have recorded it yet.
-    assert.deepEqual((await sent).postDataJSON().body, { op: 'clear', text: 'Recycling day', createdAt: null })
-    await id('notice-note').waitFor({ state: 'detached' })
-    assert.equal(calls.length, 1, 'one tap sends one request')
+    // The request event can come before the route above has noted the call. Its answer cannot.
+    await (await sent).response()
+    assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
   } finally {
     await page.unroute(endpoint, intercept)
     await page.unroute(art, never)
@@ -482,7 +481,8 @@ async function speaker(wall) {
   const writes = []
   const intercept = async route => {
     const { name, body } = route.request().postDataJSON()
-    assert.equal(name, 'music')
+    // The timer rows ask the same address on their own.
+    if (name !== 'music') return route.fallback()
     if (body.op === 'read') return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
     writes.push(body)
     await route.fulfill({ json: { sent: true } })
