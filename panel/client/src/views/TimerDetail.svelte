@@ -4,7 +4,7 @@
   import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls } from '../core/timer-actions.ts'
   import { pageChime } from '../core/timer-chime.ts'
-  import { timerFacts } from '../core/timer-facts.ts'
+  import { timerFacts, timerName } from '../core/timer-facts.ts'
   import { timerBoard } from '../core/timer-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import { session, storage, view } from '../shell/runtime.ts'
@@ -13,6 +13,8 @@
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   const board = $derived(timerBoard(entries, now))
+  // A timer's name is on its slot already.
+  const others = $derived(board.others.filter(({ kind }) => !board.slots.length || kind !== 'input_text'))
 
   const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && timerEpoch() !== undefined ? pageChime({ view, session, storage }) : null
   // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
@@ -32,7 +34,7 @@
         {@const { total, note, share } = timerFacts(slot, now)}
         <section class="card slot" data-timer={slot.slot} data-status={slot.status}>
           <article class="main" data-testid="detail-{slot.timer.key}" data-tone={slot.tone}>
-            <h2 class="ell">{slot.name}</h2>
+            <h2 class="ell">{timerName(slot.name)}</h2>
             <p class="time">{slot.value}</p>
             <p class="hint ell">{total}{total && note && ' · '}{note}</p>
             {#if slot.status === 'active' || slot.status === 'paused'}
@@ -74,7 +76,7 @@
     </div>
   {/if}
   <div class="others">
-    {#each board.others as entry (entry.key)}
+    {#each others as entry (entry.key)}
       <FactCard {entry} {now} look="read" />
     {:else}
       {#if board.slots.length === 0}
