@@ -12,10 +12,10 @@ import random
 import struct
 import zlib
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 import pytest
-from PIL import Image, ImageChops, ImageDraw, ImageFile, ImageStat
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageFile, ImageStat
 
 from panel_gateway import stills
 from panel_gateway.stills import (
@@ -24,6 +24,7 @@ from panel_gateway.stills import (
     TOO_LARGE_PIXELS,
     StillCache,
     StillLimits,
+    compose_frame,
     render_still,
 )
 
@@ -639,3 +640,86 @@ def test_reject_inexact_png_color_key(depth: int, kind: int) -> None:
     )
     with pytest.raises(ValueError, match=MALFORMED):
         render_still(data)
+
+
+# --- composed frames --------------------------------------------------------------------
+
+
+def _bands(width: int, height: int, orientation: int | None = None, icc: bytes | None = None) -> bytes:
+    """Red, green and blue thirds along the longer side, so cropping and stretching both show."""
+    im = Image.new("RGB", (width, height))
+    wide = width >= height
+    for n, color in enumerate(((210, 40, 40), (40, 190, 60), (40, 60, 210))):
+        box = (width * n // 3, 0, width * (n + 1) // 3, height) if wide else (0, height * n // 3, width, height * (n + 1) // 3)
+        im.paste(color, box)
+    options: dict[str, Any] = {"icc_profile": icc} if icc else {}
+    if orientation:
+        exif = Image.Exif()
+        exif[0x0112] = orientation
+        options["exif"] = exif.tobytes()
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=95, subsampling=0, **options)
+    return out.getvalue()
+
+
+def _composed(source: bytes, width: int = 432, height: int = 554) -> Image.Image:
+    im = Image.open(io.BytesIO(compose_frame(source, width, height)))
+    assert im.format == "JPEG" and im.size == (width, height)
+    return im.convert("RGB")
+
+
+def _at(im: Image.Image, x: float, y: float) -> tuple[int, ...]:
+    return cast("tuple[int, ...]", im.getpixel((round(x), round(y))))
+
+
+def _strong(im: Image.Image, x: float, y: float) -> bool:
+    return max(_at(im, x, y)) > 170
+
+
+def _hue(im: Image.Image, x: float, y: float) -> int:
+    pixel = _at(im, x, y)
+    return pixel.index(max(pixel))
+
+
+@pytest.mark.parametrize(("width", "height"), [(1600, 1200), (1000, 1000), (3000, 900), (900, 3000), (160, 120), (16, 9)])
+def test_other_shapes_lie_whole_over_a_dark_copy_of_themselves(width: int, height: int) -> None:
+    im = _composed(_bands(width, height))
+    scale = min(432 / width, 554 / height)
+    w, h = width * scale, height * scale
+    left, top = (432 - w) / 2, (554 - h) / 2
+    for n in range(3):  # every third is present, in place and unscaled along both sides
+        x, y = (left + w * (n + 0.5) / 3, 277) if width >= height else (216, top + h * (n + 0.5) / 3)
+        assert _hue(im, x, y) == n and _strong(im, x, y)
+    for x, y in ((216, 2), (216, 551)) if top > left else ((2, 277), (429, 277)):
+        assert 20 < max(_at(im, x, y)) < 150  # never bare, always behind
+
+
+def test_photo_close_to_the_frame_fills_it_with_a_small_crop() -> None:
+    im = _composed(_bands(1200, 1600))
+    assert all(_strong(im, x, y) for x, y in ((2, 2), (429, 2), (2, 551), (429, 551), (216, 277)))
+
+
+@pytest.mark.parametrize("orientation", [6, 8])
+def test_stored_sideways_photo_is_composed_upright(orientation: int) -> None:
+    im = _composed(_bands(1600, 1200, orientation))
+    assert [_hue(im, 216, y) for y in (60, 277, 500)] == ([0, 1, 2] if orientation == 6 else [2, 1, 0])
+    assert _strong(im, 2, 2) and _strong(im, 429, 551)
+
+
+def test_embedded_color_profile_is_converted_and_a_broken_one_ignored() -> None:
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    lab = ImageCms.ImageCmsProfile(ImageCms.createProfile("LAB")).tobytes()
+    plain = _at(_composed(_bands(1200, 1600)), 216, 60)
+    for ignored in (b"not a profile", lab, srgb + bytes(70_000)):
+        assert _at(_composed(_bands(1200, 1600, icc=ignored)), 216, 60) == plain
+    assert all(abs(a - b) <= 3 for a, b in zip(_at(_composed(_bands(1200, 1600, icc=srgb)), 216, 60), plain, strict=True))
+    # The same profile with its red and blue primaries exchanged: the pixels must be read through it.
+    swapped = srgb.replace(b"rXYZ", b"____").replace(b"bXYZ", b"rXYZ").replace(b"____", b"bXYZ")
+    im = _composed(_bands(1200, 1600, icc=swapped))
+    assert (_hue(im, 216, 60), _hue(im, 216, 500)) == (2, 0)
+
+
+@pytest.mark.parametrize("source", [b"", b"not an image"])
+def test_compose_refuses_what_it_cannot_decode(source: bytes) -> None:
+    with pytest.raises(ValueError, match=MALFORMED):
+        compose_frame(source, 432, 554)

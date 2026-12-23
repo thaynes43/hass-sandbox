@@ -15,13 +15,25 @@ import pytest
 from PIL import Image
 
 from panel_gateway.connected import project_view
-from panel_gateway.photo_frame import FRAME_LIMITS, FrameError, PhotoFrame
-from panel_gateway.photo_reference import photo_reference, photo_revision
+from panel_gateway.photo_frame import FrameError, PhotoFrame, frame_limits
+from panel_gateway.photo_reference import (
+    PHOTO_PICKER,
+    photo_names,
+    photo_rail,
+    photo_reference,
+    photo_revision,
+)
 from panel_gateway.upstream import upstream_value
+from tests.test_connected import _item
 from tests.test_photo_filter import FRAME, OTHER_FRAME, _policy
 
 PATH = "/local/photo-frame/live/7/photo_0002.jpg"
 NEXT = "/local/photo-frame/live/8/photo_0000.jpg"
+SIZE = "-432x554"  # the picture on the wall display's Home, in device pixels
+
+
+def _name(path: str, size: str = SIZE) -> str:
+    return photo_revision(path) + size
 
 
 def _jpeg(width: int = 1600, height: int = 1200, *, exif: bool = True) -> bytes:
@@ -162,39 +174,47 @@ def run(coro: Any) -> Any:
     return asyncio.run(coro)
 
 
-def test_current_read_is_bounded_portrait_and_stripped() -> None:
-    frame, _, reader, _ = _frame()
+def _served(data: bytes, size: str = SIZE) -> tuple[bytes, Image.Image]:
+    frame, _, reader, _ = _frame(data)
 
     async def go() -> bytes:
         try:
-            return await frame.get(photo_revision(PATH))
+            return await frame.get(_name(PATH, size))
         finally:
             frame.close()
 
-    data = run(go())
-    assert reader.calls == [PATH]
-    assert 0 < len(data) <= 24_000 and data.startswith(b"\xff\xd8\xff")
+    out = run(go())
+    assert reader.calls == [PATH] and out.startswith(b"\xff\xd8\xff")
+    return out, Image.open(io.BytesIO(out)).convert("RGB")
+
+
+def test_current_read_has_exactly_the_asked_size_and_no_metadata() -> None:
+    data, _ = _served(_jpeg())
     im = Image.open(io.BytesIO(data))
-    assert im.width <= 600 and im.height <= 800 and im.height > im.width  # orientation applied
+    assert im.size == (432, 554)
     assert not im.getexif() and "comment" not in im.info and "icc_profile" not in im.info and "exif" not in im.info
     assert b"SyntheticCam" not in data and b"synthetic-comment" not in data
-    assert FRAME_LIMITS.max_width == 600 and FRAME_LIMITS.max_height == 800 and FRAME_LIMITS.max_output_bytes == 24_000
 
 
-def test_detailed_frame_fits_the_cold_load_budget() -> None:
+@pytest.mark.parametrize(("size", "most"), [("-432x554", 44_100), ("-286x334", 17_600), ("-900x700", 116_000)])
+def test_detailed_frame_keeps_its_size_and_a_byte_limit_per_pixel(size: str, most: int) -> None:
     pixels = random.Random(42).randbytes(600 * 800 * 3)
     buf = io.BytesIO()
     Image.frombytes("RGB", (600, 800), pixels).save(buf, "JPEG", quality=90)
-    assert buf.tell() > 24_000
-    frame, _, _, _ = _frame(buf.getvalue())
+    data, im = _served(buf.getvalue(), size)
+    width, height = map(int, size[1:].split("x"))
+    assert im.size == (width, height)
+    assert len(data) <= frame_limits(width, height).max_output_bytes <= most
 
-    async def go() -> bytes:
-        try:
-            return await frame.get(photo_revision(PATH))
-        finally:
-            frame.close()
 
-    assert 0 < len(run(go())) <= 24_000
+@pytest.mark.parametrize("size", [
+    "", "-", "-432", "-432x", "-0x554", "-0432x554", "-432x554x2", "-432x554 ", "-99999x4", "-4000x4000", "-432X554", "-\u0664\u0663x55",
+])
+def test_unbounded_or_malformed_size_is_refused_without_fetch(size: str) -> None:
+    frame, _, reader, _ = _frame()
+    assert _reason(frame, _name(PATH, size)) == "not_found"
+    assert reader.calls == []
+    frame.close()
 
 
 def test_repeat_reads_use_the_one_cached_current_frame() -> None:
@@ -202,7 +222,7 @@ def test_repeat_reads_use_the_one_cached_current_frame() -> None:
 
     async def go() -> list[bytes]:
         try:
-            rev = photo_revision(PATH)
+            rev = _name(PATH)
             return list(await asyncio.gather(*(frame.get(rev) for _ in range(5))))
         finally:
             frame.close()
@@ -226,7 +246,7 @@ def test_returning_to_a_pending_revision_shares_its_fetch() -> None:
 
         async def read(path: str) -> bytes | str:
             try:
-                return await frame.get(photo_revision(path))
+                return await frame.get(_name(path))
             except FrameError as err:
                 return err.reason
 
@@ -274,12 +294,12 @@ def test_pending_read_capacity_is_bounded_even_after_rate_budget_refills() -> No
                 for gen in range(3):
                     path = f"/local/photo-frame/live/{gen}/photo_0001.jpg"
                     gw.upstream.publish(path)
-                    tasks.append(asyncio.create_task(frame.get(photo_revision(path))))
+                    tasks.append(asyncio.create_task(frame.get(_name(path))))
                     assert await started.get() == path
                 clock.t += 20
                 gw.upstream.publish(NEXT)
                 with pytest.raises(FrameError, match="throttled"):
-                    await frame.get(photo_revision(NEXT))
+                    await frame.get(_name(NEXT))
                 assert len(reader.calls) == 3
         finally:
             frame.close()
@@ -315,7 +335,7 @@ def test_loss_or_malformed_reference_fails_closed(mutate: str) -> None:
         up.publish(None)
     else:
         up.attributes[FRAME] = {"image_url": PATH + "?v=2"}
-    assert _reason(frame, photo_revision(PATH)) == "not_found"
+    assert _reason(frame, _name(PATH)) == "not_found"
     assert reader.calls == []
     frame.close()
 
@@ -323,8 +343,8 @@ def test_loss_or_malformed_reference_fails_closed(mutate: str) -> None:
 def test_wrong_or_earlier_revision_is_refused_without_fetch() -> None:
     frame, gw, reader, _ = _frame()
     gw.upstream.publish(NEXT)
-    assert _reason(frame, photo_revision(PATH)) == "not_found"  # an earlier frame
-    assert _reason(frame, "0" * 24) == "not_found"
+    assert _reason(frame, _name(PATH)) == "not_found"  # an earlier frame
+    assert _reason(frame, "0" * 24 + SIZE) == "not_found"
     assert _reason(frame, "../../etc") == "not_found"
     assert reader.calls == []
     frame.close()
@@ -332,8 +352,8 @@ def test_wrong_or_earlier_revision_is_refused_without_fetch() -> None:
 
 def test_new_generation_replaces_the_cache_and_never_returns_the_old_frame() -> None:
     frame, gw, reader, _ = _frame()
-    first = photo_revision(PATH)
-    second = photo_revision(NEXT)
+    first = _name(PATH)
+    second = _name(NEXT)
 
     async def go() -> tuple[bytes, str, bytes]:
         try:
@@ -361,9 +381,9 @@ def test_frame_changing_during_fetch_is_dropped_as_stale() -> None:
         gw.upstream.publish(NEXT)
 
     reader.hook = swap
-    assert _reason(frame, photo_revision(PATH)) == "not_found"
+    assert _reason(frame, _name(PATH)) == "not_found"
     frame.close()
-    assert frame._cached is None
+    assert not frame._cache
 
 
 @pytest.mark.parametrize("loss", ["upstream", "home"])
@@ -377,7 +397,7 @@ def test_loss_during_fetch_is_dropped(loss: str) -> None:
             gw.home_active = False
 
     reader.hook = lose
-    assert _reason(frame, photo_revision(PATH)) == "not_found"
+    assert _reason(frame, _name(PATH)) == "not_found"
     frame.close()
 
 
@@ -387,7 +407,7 @@ def test_loss_during_fetch_is_dropped(loss: str) -> None:
 def test_failed_source_can_recover_after_cooldown(data: bytes | Exception) -> None:
     frame, gw, reader, clock = _frame(data)
     gw.upstream.publish(PATH, state="paused")
-    rev = photo_revision(PATH)
+    rev = _name(PATH)
     try:
         assert _reason(frame, rev) == "unavailable"
         reader.data = _jpeg()
@@ -404,20 +424,20 @@ def test_failed_source_can_recover_after_cooldown(data: bytes | Exception) -> No
 def test_oversize_source_is_refused() -> None:
     big = _jpeg(5000, 4000)  # 20 MP: over the still pixel bound
     frame, _, _, _ = _frame(big)
-    assert _reason(frame, photo_revision(PATH)) == "unavailable"
+    assert _reason(frame, _name(PATH)) == "unavailable"
     frame.close()
 
 
 def test_repeated_misses_are_clamped_without_blocking_current_frames() -> None:
     frame, _, reader, clock = _frame()
-    reasons = [_reason(frame, "f" * 24) for _ in range(30)]
+    reasons = [_reason(frame, "f" * 24 + SIZE) for _ in range(30)]
     assert reasons[0] == "not_found" and reasons[-1] == "throttled"
     assert reader.calls == []
-    assert _reason(frame, photo_revision(PATH)) == "ok"
+    assert _reason(frame, _name(PATH)) == "ok"
     assert reader.calls == [PATH]
-    assert _reason(frame, "f" * 24) == "throttled"
+    assert _reason(frame, "f" * 24 + SIZE) == "throttled"
     clock.t += 120
-    assert _reason(frame, "f" * 24) == "not_found"
+    assert _reason(frame, "f" * 24 + SIZE) == "not_found"
     frame.close()
 
 
@@ -427,7 +447,7 @@ def test_upstream_fetches_are_rate_limited_across_generations() -> None:
     for gen in range(20):
         path = f"/local/photo-frame/live/{gen}/photo_0001.jpg"
         gw.upstream.publish(path)
-        results.append(_reason(frame, photo_revision(path)))
+        results.append(_reason(frame, _name(path)))
     assert "throttled" in results and len(reader.calls) < 20
     frame.close()
 
@@ -438,6 +458,100 @@ def test_only_the_bound_home_publisher_is_eligible() -> None:
     gw = _Gateway()
     gw.config.policy = load_policy(binding())  # no photo publisher bound
     frame = PhotoFrame(gw, _Reader(_jpeg()), clock=_Clock())  # type: ignore[arg-type]
-    assert _reason(frame, photo_revision(PATH)) == "not_found"
+    assert _reason(frame, _name(PATH)) == "not_found"
     assert frame.permits("everyday") is False
     frame.close()
+
+
+# --- the photos on either side ----------------------------------------------------------
+
+
+def _album(count: int, place: int, *, picker: bool = True, fetched: object = None) -> tuple[_Upstream, list[str]]:
+    paths = [f"/local/photo-frame/live/7/photo_{n:04}.jpg" for n in range(count)]
+    upstream = _Upstream()
+    upstream.publish(paths[place])
+    if picker:
+        upstream.attributes[PHOTO_PICKER] = {"options": photo_names([path[-14:] for path in paths])}
+    if fetched is not None:
+        upstream.attributes["sensor.immich_fetcher_status"] = {"last_fetch_count": fetched}
+    return upstream, paths
+
+
+def test_picker_options_are_kept_whole_or_not_at_all() -> None:
+    names = ["photo_0000.jpg", "photo_0003.jpg"]  # a failed download leaves a gap
+    assert upstream_value("options", names) == tuple(names)
+    for bad in (None, [], "photo_0000.jpg", [*names, "../x"], [*names, names[0]], [1], [f"photo_{n:04}.jpg" for n in range(101)]):
+        assert upstream_value("options", bad) is None
+
+
+def test_rail_names_the_near_photos_in_order_and_wraps() -> None:
+    upstream, paths = _album(20, 1)
+    assert photo_rail(upstream.attributes) == {
+        "photos": [photo_revision(paths[n]) for n in (18, 19, 0, 1, 2, 3, 4)], "place": 2, "of": 20,
+    }
+    small, few = _album(3, 2)
+    assert photo_rail(small.attributes) == {"photos": [photo_revision(path) for path in few], "place": 3, "of": 3}
+    assert photo_rail(_album(1, 0)[0].attributes) is None
+
+
+def test_rail_without_the_picker_follows_the_fetched_count() -> None:
+    upstream, paths = _album(20, 5, picker=False, fetched=20)
+    rail = photo_rail(upstream.attributes)
+    assert rail is not None and rail["photos"] == [photo_revision(paths[n]) for n in range(2, 9)]
+    for count in (None, True, 5, 101, "20"):  # unknown, or smaller than the current number
+        assert photo_rail(_album(20, 5, picker=False, fetched=count)[0].attributes) is None
+
+
+def test_model_names_neighbors_without_their_files() -> None:
+    policy = _policy(_item("picker", PHOTO_PICKER, "photos", label="Photo picker"))
+    model = project_view(policy, "home", {FRAME: "playing", PHOTO_PICKER: "photo_0002.jpg"}, {
+        FRAME: {"image_url": PATH}, PHOTO_PICKER: {"options": [f"photo_{n:04}.jpg" for n in range(9)]},
+    })
+    del model["picker"]["state"]  # its own reading, as before
+    rail = model["frame"]["photoRail"]
+    assert rail["photos"][3] == model["frame"]["photoRevision"] and (rail["place"], rail["of"]) == (3, 9)
+    assert "photo_0" not in repr(model) and "/local" not in repr(model)
+
+
+def test_near_photos_are_served_before_they_are_shown_and_far_ones_are_not() -> None:
+    frame, gw, reader, _ = _frame()
+    gw.upstream, paths = _album(20, 1)
+
+    async def go() -> list[str]:
+        out = []
+        for n in (1, 2, 0, 18, 4, 5, 17):
+            try:
+                await frame.get(_name(paths[n]))
+                out.append("ok")
+            except FrameError as err:
+                out.append(err.reason)
+        gw.upstream.publish(paths[2])
+        await frame.get(_name(paths[2]))  # already made: no second read
+        return out
+
+    assert run(go()) == ["ok"] * 5 + ["not_found"] * 2
+    assert reader.calls == [paths[n] for n in (1, 2, 0, 18, 4)]
+    frame.close()
+
+
+def test_cached_photo_out_of_reach_or_of_an_old_album_is_refused() -> None:
+    frame, gw, _, _ = _frame()
+    gw.upstream, paths = _album(20, 1)
+    assert _reason(frame, _name(paths[1])) == "ok"
+    gw.upstream.publish(paths[10])
+    assert _reason(frame, _name(paths[1])) == "not_found"
+    gw.upstream.publish(NEXT)
+    assert _reason(frame, _name(paths[10])) == "not_found"
+    frame.close()
+
+
+def test_cache_is_bounded() -> None:
+    frame, gw, _, clock = _frame()
+    for gen in range(40):
+        path = f"/local/photo-frame/live/{gen}/photo_0001.jpg"
+        gw.upstream.publish(path)
+        clock.t += 1
+        assert _reason(frame, _name(path)) == "ok"
+    assert len(frame._cache) == 24
+    frame.close()
+    assert not frame._cache
