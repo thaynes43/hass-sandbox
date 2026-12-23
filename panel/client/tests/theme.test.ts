@@ -285,7 +285,7 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.match(picker, /data-testid="theme-close"/)
   assert.match(picker, /data-testid="theme-\{palette\.id\}"/)
   assert.match(picker, /data-testid="mode-\{mode\.id\}"/)
-  assert.equal(picker.match(/aria-pressed=/g)?.length, 2)
+  assert.equal(picker.match(/aria-pressed=\{/g)?.length, 2)
   assert.match(picker, /data-palette=\{palette\.id\}/)
   assert.match(picker, /data-mode=\{mode\.id\}/)
   for (const source of [picker, readFileSync(join(src, 'core', 'theme.ts'), 'utf8')]) {

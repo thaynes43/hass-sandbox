@@ -41,7 +41,7 @@
 <style>
   .steps {
     display: grid;
-    grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    grid-template-columns: auto 1fr 1fr auto 1fr 1fr;
     align-items: center;
     gap: 8px 12px;
   }
