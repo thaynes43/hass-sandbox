@@ -427,6 +427,24 @@ test('a speaker has its volume and play or pause on the tile, and slides from si
   }
 })
 
+test('a lock tile says what Home says while the lock moves and when it did not', () => {
+  const LOCK = key('9')
+  const tile = (pending?: Entry['pending']) => {
+    const now = room([], { [LOCK]: { label: 'Made-up lock', group: 'doors', kind: 'lock', state: 'locked', attributes: {} } }).update()
+    return render(DeviceTile, { props: { entry: { ...now.get(LOCK), pending }, controls: now.controls } }).body
+  }
+  assert.match(tile(), />Locked</)
+  assert.doesNotMatch(tile(), /class="symbol[^"]* pending|class="issue[ "]/)
+  const moving = tile('unlocking')
+  assert.match(moving, />Unlocking</)
+  assert.match(moving, /class="symbol[^"]* pending/)
+  assert.doesNotMatch(moving, /class="issue[ "]/)
+  const failed = tile('error')
+  assert.match(failed, />Error</)
+  assert.match(failed, /class="issue[ "]/)
+  assert.doesNotMatch(failed, /class="symbol[^"]* pending/)
+})
+
 test('the climate tile keeps the humidity the original shows', () => {
   const id = key('3')
   const { update } = room([], { [id]: { label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } } })
