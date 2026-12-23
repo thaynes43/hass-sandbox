@@ -1,13 +1,26 @@
 <script lang="ts">
+  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { session } from '../shell/runtime.ts'
   import Facts from './Facts.svelte'
   import LunchDetail from './LunchDetail.svelte'
   import Icon from '../shell/Icon.svelte'
   import { classLine, rotationMatrix } from '../core/schedule-detail.ts'
-  import { boardNotices, lunchDetail, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type SchoolEntry } from '../core/school-view.ts'
+  import {
+    boardNotices, lunchDetail, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
+  } from '../core/school-view.ts'
   import { attributeRows, describe } from '../core/view-model.ts'
 
-  // Read-only: the entries are the live ones the detail sheet already holds.
   let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
+
+  // Capture once. A session change leaves this sheet read-only until reopened.
+  const epoch = cardEpoch()
+  const live = session.state
+  const granted = $derived(epoch !== undefined && $live.epoch === epoch && cardEpoch() === epoch)
+
+  async function request(intent: LunchIntent): Promise<LunchAccess> {
+    if (epoch === undefined || !granted || cardEpoch() !== epoch) throw new Error('unavailable')
+    return cardRequest<LunchAccess>('lunch', epoch, intent)
+  }
 
   // Local browsing choices survive refreshes and go away with the sheet.
   let picked: Record<string, string> = $state.raw({})
@@ -115,7 +128,8 @@
       <article class="card school-entry" data-testid="detail-{entry.key}" data-tone={reading.tone}>
         <h2>{entry.label}</h2>
         {#if entry.lunchMenus}
-          <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now} />
+          <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now}
+            request={granted ? request : undefined} />
         {:else if !board || reading.tone !== 'na'}
           <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
         {:else if lunch}

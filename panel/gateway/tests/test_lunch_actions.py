@@ -82,7 +82,7 @@ def test_missing_or_ambiguous_helper_never_discloses_settings(selection: str) ->
 @pytest.mark.parametrize("bad", [
     {"name": "South"}, {"name": "North", "hidden": True}, {"name": " Test"},
     {"name": "sensor.example"}, {"name": "b" * 24}, {"name": "https://invalid.example"},
-    {"name": "North", "fetch_status": "error"},
+    {"name": "North", "fetch_status": "error"}, {"days": None}, {"days": [None] * 129},
 ])
 def test_invalid_publication_blocks_control(bad: dict[str, Any]) -> None:
     ctx = Context()
@@ -207,3 +207,16 @@ def test_ack_without_matching_publication_is_never_success_or_retried(monkeypatc
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ctx.run("month", revision=ctx.revision(), school="North", direction="next")
     assert len(ctx.calls) == 3
+
+
+def test_delayed_helper_confirmation_does_not_send_a_second_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = Context()
+
+    async def publish(delay: float) -> None:
+        assert delay > 0 and len(ctx.calls) == 1
+        ctx.states[SELECTION] = '["South"]'
+
+    monkeypatch.setattr(lunch.asyncio, "sleep", publish)
+    result = ctx.run("save", revision=ctx.revision(), indices=[1])
+    assert result == ctx.run("settings")
+    assert len(ctx.calls) == 1

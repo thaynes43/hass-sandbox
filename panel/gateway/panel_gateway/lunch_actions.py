@@ -117,6 +117,7 @@ def _read(ctx: CardContext) -> _Report:
                 continue
             if not _fits(title, 80) or _NOTICE_ID.search(title) or school.get("fetch_status", "ok") != "ok":
                 raise ValueError
+            _array(school.get("days"), 128)
             year, month = school.get("year"), school.get("month")
             stamp = None
             if type(year) is int and type(month) is int and 1 <= year <= 9999 and 1 <= month <= 12:
