@@ -6,6 +6,7 @@
   let { entry }: { entry: Entry } = $props()
   const intent = $derived(entry.kind === 'lock'
     ? entry.state === 'locked' ? 'unlock' : 'lock'
+    : entry.state === 'opening' || entry.state === 'closing' ? 'stop_door'
     : entry.state === 'closed' ? 'open_door' : 'close_door')
   const verb = $derived(entryVerbs[intent])
   const action = $derived($controls?.action(entry, intent))
@@ -36,11 +37,12 @@
   }
 </script>
 
-{#if feedback?.pending}
+{#if feedback?.pending && !action?.enabled}
   <button type="button" class="chip" data-testid="entry-action" disabled aria-busy="true">
     {feedback.verb} · Waiting for response…
   </button>
 {:else if action?.enabled}
+  {#if feedback?.pending}<p role="status">{feedback.verb} · Waiting for response…</p>{/if}
   {#if request && request.item === entry}
     <p class="title" role="status">{verb} {entry.label}?</p>
     <div class="confirm">

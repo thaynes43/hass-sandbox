@@ -10,7 +10,7 @@ interface Action {
 interface Button extends Action {
   invoke(): void
 }
-type Access = 'lock' | 'unlock' | 'open_door' | 'close_door'
+type Access = 'lock' | 'unlock' | 'open_door' | 'close_door' | 'stop_door'
 type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate'
 export interface Adjustment extends Button {
   id: string
@@ -26,12 +26,12 @@ export interface DeviceControls {
   playback(entry: Entry): Playback | undefined
 }
 
-export const entryVerbs = { lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close' }
+export const entryVerbs = { lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close', stop_door: 'Stop' }
 
 // Motion or a new endpoint can reverse the next intent before the result arrives.
-// Read both exact grants for this entry, without returning a second command handle.
+// Read the exact grants for this entry, without returning a second command handle.
 export function entryFeedback(controls: DeviceControls | undefined, entry: Entry) {
-  const operations: Access[] = entry.kind === 'lock' ? ['lock', 'unlock'] : ['open_door', 'close_door']
+  const operations: Access[] = entry.kind === 'lock' ? ['lock', 'unlock'] : ['stop_door', 'open_door', 'close_door']
   for (const operation of operations) {
     const action = controls?.action(entry, operation)
     if (action?.pending || action?.note) {
@@ -65,6 +65,7 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
     case 'unlock': return state === 'locked'
     case 'open_door': return type === 'garage' && state === 'closed'
     case 'close_door': return type === 'garage' && state === 'open'
+    case 'stop_door': return type === 'garage' && (state === 'opening' || state === 'closing')
     case 'play': case 'pause': return playerReady(state, op)
     // A known, granted shade scene has no timestamp until its first activation.
     case 'activate': return !!state && state !== 'unavailable'

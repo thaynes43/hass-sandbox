@@ -66,7 +66,7 @@ export const DEFAULT_TIMINGS: Timings = {
 export const DENIED_CLOSE_CODES: readonly number[] = [1008, 4401, 4403]
 
 export type Phase = 'connecting' | 'syncing' | 'live' | 'offline'
-export type FeedbackReason = 'rejected' | 'error' | 'timeout' | 'disconnected' | 'unavailable'
+export type FeedbackReason = 'rejected' | 'error' | 'interrupted' | 'timeout' | 'disconnected' | 'unavailable'
 
 export interface Feedback {
   id: number
@@ -591,10 +591,14 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
     case 'lock': return (home || garage || view === 'rooms/entrance') &&
       group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
     case 'cover': return group === (home ? 'garage' : 'covers') && (
-      ((home || garage) && (action === 'open_door' || action === 'close_door')) ||
+      ((home || garage) && (action === 'open_door' || action === 'close_door' || action === 'stop_door')) ||
       (!home && ['shade_open', 'shade_close', 'shade_stop'].includes(action)))
     default: return false
   }
+}
+
+export function doorMotion(id: string): boolean {
+  return id.endsWith('.open_door') || id.endsWith('.close_door')
 }
 
 /** The connected client can only submit an action from a live snapshot. */
@@ -649,7 +653,9 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   protected submit(actionId: string, args: Model, overlay: Model = {}, grantedOperation?: string): string | null {
     if (!this.#controlsEnabled() || this.epoch === null) return null
     for (const entry of this.#pending.values()) {
-      if (entry.actionId === actionId || (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0])) return null
+      if (entry.actionId === actionId) return null
+      if (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0] &&
+          !(grantedOperation === 'stop_door' && doorMotion(entry.actionId))) return null
     }
     if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
     const requestId = this.newRequestId()
@@ -657,7 +663,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
     const expire = () => this.#onCommandDeadline(requestId)
     const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
-      grantedOperation === 'open_door' || grantedOperation === 'close_door' ? setTimeout(expire, 37_000) :
+      grantedOperation === 'open_door' || grantedOperation === 'close_door' || grantedOperation === 'stop_door' ? setTimeout(expire, 37_000) :
       grantedOperation === 'shade_open' || grantedOperation === 'shade_close' ? setTimeout(expire, 32_000) :
       grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
@@ -733,8 +739,10 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
         this.#pending.delete(entry.requestId)
         if (this.#grants && entry.actionId.endsWith('.activate')) this.#showFeedback(entry.actionId, 'activated')
         break
+      case 'interrupted':
       case 'rejected':
       case 'error':
+        if (message.status === 'interrupted' && !doorMotion(entry.actionId)) return false
         clearTimeout(entry.timer)
         this.#pending.delete(entry.requestId)
         this.#showFeedback(entry.actionId, message.status)

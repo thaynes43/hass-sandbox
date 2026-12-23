@@ -69,6 +69,22 @@ class _Queued:
     call: ServiceCall | None = None
     confirming: bool = False
     initial_value: Any = None
+    interrupted: bool = False
+
+    @property
+    def door_stop(self) -> bool:
+        return (
+            self.call is not None and self.call.domain == "cover" and self.call.service == "stop_cover"
+            and self.action.action_id == self.action.feature + ".stop_door"
+        )
+
+    @property
+    def door_motion(self) -> bool:
+        return (
+            self.call is not None and self.call.domain == "cover"
+            and self.call.service in ("open_cover", "close_cover")
+            and self.action.action_id in (self.action.feature + ".open_door", self.action.feature + ".close_door")
+        )
 
     @property
     def reserved_target(self) -> str | None:
@@ -341,7 +357,7 @@ class Session:
         self._queue: asyncio.Queue[_Queued] = asyncio.Queue(maxsize=limits.command_queue)
         self._tasks: set[asyncio.Task[None]] = set()
         # Other sessions may target this same entity. Disconnect removes this session.
-        self._reserved_targets: set[str] = set()
+        self._reserved_targets: dict[str, list[_Queued]] = {}
 
     # -- upstream callbacks (synchronous) --------------------------------------------
 
@@ -645,13 +661,19 @@ class Session:
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call)
         target = item.reserved_target
-        if target is not None and any(target in s._reserved_targets for s in self.gw._sessions):
+        # Only a separately granted, moving-only garage Stop can overlap an
+        # Open/Close. It holds its own reservation through confirmation, even
+        # if the original command finishes first or belongs to another display.
+        if target is not None and any(
+            not (item.door_stop and prior.door_motion)
+            for session in self.gw._sessions for prior in session._reserved_targets.get(target, ())
+        ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
             return await self._send(p.result(cmd.request_id, "rejected"))
         try:
             self._queue.put_nowait(item)
             if target is not None:
-                self._reserved_targets.add(target)
+                self._reserved_targets.setdefault(target, []).append(item)
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
@@ -720,12 +742,33 @@ class Session:
 
     def _release_target(self, item: _Queued) -> None:
         if (target := item.reserved_target) is not None:
-            self._reserved_targets.discard(target)
+            held = self._reserved_targets[target]
+            held.remove(item)
+            if not held:
+                del self._reserved_targets[target]
+
+    def _interrupt_motion(self, entity_id: str, generation: int) -> None:
+        # An ACK, a timeout or an unrelated change is never proof of a stop.
+        for session in self.gw._sessions:
+            for prior in session._reserved_targets.get(entity_id, ()):
+                if prior.door_motion and prior.generation == generation:
+                    prior.interrupted = True
+                    session.upstream_changed()
 
     async def _dispatch(self, item: _Queued) -> None:
         # Re-check policy and connection state at dispatch, before any service call.
         if self._closed:
             return
+        if item.interrupted:
+            return await self._send(p.result(item.request_id, "interrupted"))
+        # A previously queued Open/Close must not restart a stopped door
+        # while the Stop is still awaiting its own correlated observation.
+        if item.door_motion and (target := item.reserved_target) is not None and any(
+            prior.door_stop for session in self.gw._sessions
+            for prior in session._reserved_targets.get(target, ())
+        ):
+            self.deny("target_pending")
+            return await self._send(p.result(item.request_id, "rejected"))
         if item.epoch != self.epoch:
             self.deny("stale_epoch_at_dispatch")
             return await self._send(p.result(item.request_id, "rejected"))
@@ -783,6 +826,8 @@ class Session:
         timeout = self.limits.confirm_timeout if item.action.confirm_timeout is None else item.action.confirm_timeout
         deadline = clock.now() + timeout
         while not self._closed:
+            if item.interrupted:
+                return await self._send(p.result(item.request_id, "interrupted"))
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
             observed_rule = item.action.confirm_observation
@@ -795,6 +840,8 @@ class Session:
                 for value in self._correlated_values(item.action, feature, entity_id, dispatch):
                     # Judge this observation, never a mix with the cache now.
                     if item.action.confirm(item.args, value):
+                        if item.door_stop:
+                            self._interrupt_motion(entity_id, dispatch.generation)
                         return await self._send(p.result(item.request_id, "confirmed"))
             remaining = deadline - clock.now()
             if remaining <= 0:

@@ -1,7 +1,8 @@
 """Compile explicit entry grants for the existing door and garage views.
 
-Only a fresh state permits requesting its opposite. No toggles, service data,
-PINs, retries, sensor actions, or access to general-purpose window coverings.
+Only a fresh endpoint permits its opposite. The optional Stop needs motion.
+No toggles, service data, PINs, retries, sensor actions, or access to
+general-purpose window coverings.
 """
 
 from __future__ import annotations
@@ -24,18 +25,20 @@ _ALLOWED = {
 }
 
 
-def _action(item: ConnectedFeature, suffix: str, service: str, initial: str, result: str) -> ActionSpec:
+def _action(
+    item: ConnectedFeature, suffix: str, service: str, initial: tuple[str, ...], result: tuple[str, ...],
+) -> ActionSpec:
     call = ServiceCall(item.kind, service, item.entity)
 
     def admit(_: Mapping[str, Any], value: Any) -> bool:
-        return isinstance(value, dict) and value.get("state") == initial and (
+        return isinstance(value, dict) and value.get("state") in initial and (
             item.kind == "lock" or value.get("attributes", {}).get("device_class") == "garage"
         )
 
     def confirm(_: Mapping[str, Any], value: Any) -> bool:
         # Motion is not proof of arrival. Never retry when HA only reports
         # an intermediate state before the confirmation window closes.
-        return isinstance(value, dict) and value.get("state") == result
+        return isinstance(value, dict) and value.get("state") in result
 
     return ActionSpec(
         action_id=f"{item.key}.{suffix}",
@@ -44,7 +47,7 @@ def _action(item: ConnectedFeature, suffix: str, service: str, initial: str, res
         resolve=lambda _: call,
         confirm=confirm,
         allowed_calls=frozenset({call}),
-        eligible=lambda _, state: state == initial,
+        eligible=lambda _, state: state in initial,
         require_context=True,
         confirm_state=True,
         confirm_timeout=10.0 if item.kind == "lock" else 30.0,
@@ -53,7 +56,7 @@ def _action(item: ConnectedFeature, suffix: str, service: str, initial: str, res
     )
 
 
-def compile_entry_commands(binding: object, entry_grants: object) -> Policy:
+def compile_entry_commands(binding: object, entry_grants: object, *, garage_stop: bool = False) -> Policy:
     """Build the exact, independent door action set for composition at startup."""
     base = load_policy(binding)
     if type(entry_grants) is not list:
@@ -78,18 +81,21 @@ def compile_entry_commands(binding: object, entry_grants: object) -> Policy:
             or sum(entity in features[k].entities for k in base.views[view].features) != 1
         ):
             raise PolicyError("entry_target")
+        choices: tuple[ActionSpec, ...]
         if item.kind == "lock":
             choices = (
-                _action(item, "lock", "lock", "unlocked", "locked"),
-                _action(item, "unlock", "unlock", "locked", "unlocked"),
+                _action(item, "lock", "lock", ("unlocked",), ("locked",)),
+                _action(item, "unlock", "unlock", ("locked",), ("unlocked",)),
             )
         else:
             if "device_class" not in item.attributes:
                 raise PolicyError("entry_class")
             choices = (
-                _action(item, "open_door", "open_cover", "closed", "open"),
-                _action(item, "close_door", "close_cover", "open", "closed"),
+                _action(item, "open_door", "open_cover", ("closed",), ("open",)),
+                _action(item, "close_door", "close_cover", ("open",), ("closed",)),
             )
+            if garage_stop is True:
+                choices += (_action(item, "stop_door", "stop_cover", ("opening", "closing"), ("open", "closed")),)
         features[key] = replace(item, actions=choices)
         actions.update(a.action_id for a in choices)
     profile = Profile(PROFILE_ID, base.profiles[PROFILE_ID].views, frozenset(actions))

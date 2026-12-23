@@ -1,6 +1,6 @@
 import type { Entry } from './view-model.ts'
 import type { Model } from './protocol.ts'
-import { supportsAction, type FeedbackReason, type SessionState } from './session.ts'
+import { doorMotion, supportsAction, type FeedbackReason, type SessionState } from './session.ts'
 import { ROOMS } from './router.ts'
 
 export type Playback = {
@@ -16,12 +16,12 @@ export function playerReady(state: Entry['state'], op: Playback['operation']) {
 }
 
 const messages: Record<FeedbackReason, string> = {
-  rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
+  interrupted: 'Interrupted by Stop', rejected: 'Change refused', timeout: 'No confirmation', error: 'Not confirmed',
   disconnected: 'Connection lost', unavailable: 'No confirmation',
 }
 
 export type Send = (id: string, args: Model) => string | null
-type Target = { entry: Entry; epoch: number; operations: string[]; busy: boolean }
+type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
  * One binding per visible surface. Process every authoritative update, including
@@ -51,11 +51,13 @@ export function bindGrants(viewId: string, send: Send) {
         if (!/^item_[0-9a-f]{24}$/.test(key) || !Object.hasOwn(state.model, key)) continue
         const operations = allowed.get(key)?.filter(op => supportsAction(viewId, kind, group, op))
         if (!operations?.length) continue
-        const busy = state.pendingActions.some(id => id.startsWith(key + '.'))
+        // A Stop may be in flight alongside one garage motion. Any change
+        // to that set must invalidate held handles, even while still busy.
+        const busy = state.pendingActions.filter(id => id.startsWith(key + '.'))
         const prior = targets.get(key)
         // readView reuses an Entry until that particular model value changes.
         const unchanged = prior && prior.epoch === state.epoch && prior.entry === entry &&
-          prior.operations.join() === operations.join() && prior.busy === busy
+          prior.operations.join() === operations.join() && prior.busy.join() === busy.join()
         current.set(key, unchanged ? prior : { entry, epoch: state.epoch, operations, busy })
       }
     }
@@ -66,8 +68,9 @@ export function bindGrants(viewId: string, send: Send) {
       if (!target || target.entry !== entry || !target.operations.includes(operation)) return
       const id = entry.key + '.' + operation
       const pending = state.pendingActions.includes(id)
-      const enabled = !target.busy && valid
-      const note = target.busy ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
+      const canInterrupt = operation === 'stop_door' && target.busy.length === 1 && doorMotion(target.busy[0])
+      const enabled = (!target.busy.length || canInterrupt) && valid
+      const note = target.busy.length && !canInterrupt ? '' : state.feedback?.actionId === id ? messages[state.feedback.reason] :
         state.activated === id ? 'Scene activated' : ''
       return {
         enabled, pending, note,
