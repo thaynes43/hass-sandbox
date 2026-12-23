@@ -3,8 +3,9 @@
   import { movieTileRequest, timerTileEpoch } from '../core/card-actions.ts'
   import { failure, movieRequests, titleOf } from '../core/movie-actions.ts'
   import type { MovieRow } from '../core/movie-view.ts'
+  import Poster from './Poster.svelte'
 
-  // The question sits on the poster it is about and names it. The title is fixed when it opens:
+  // The question shows the poster it is about and names it. The title is fixed when it opens:
   // whatever the row does next, only that title can be sent, by the key the gateway gives it.
   let { movie, close }: { movie: MovieRow; close: () => void } = $props()
   // svelte-ignore state_referenced_locally
@@ -27,7 +28,7 @@
       const key = titleOf(await requests?.read() ?? null, title)?.key
       if (!requests || !key) throw new Error(requests ? 'conflict' : 'unavailable')
       await requests.write({ op: 'dismiss', key })
-      // It stays on the poster until the next list arrives without the title.
+      // It stays until the next list arrives without the title.
       note = 'Dismissed'
     } catch (error) {
       note = failure(error, 'dismiss')
@@ -37,6 +38,7 @@
 </script>
 
 <div class="ask" role="alertdialog" aria-label="Dismiss {title.title}" data-testid="movie-tile-ask">
+  <Poster revision={title.art} />
   <p role="status">{note || (sending ? 'Dismissing…' : `Dismiss ${title.title}?`)}</p>
   <!-- Keep comes first and takes the focus, so a second tap on the cross cannot confirm. -->
   <button type="button" bind:this={keep} data-testid="movie-tile-keep" disabled={sending} onclick={close}>{note ? 'Close' : 'Keep'}</button>
@@ -44,21 +46,19 @@
 </div>
 
 <style>
+  /* In place of the row, so both answers have a full touch target at every size. */
   .ask {
-    position: absolute;
-    inset: 0;
+    z-index: 1;
     display: grid;
-    grid-template-rows: minmax(0, 1fr);
-    grid-auto-rows: minmax(30px, 48px);
-    gap: 4px;
-    padding: 4px;
-    border: 1px solid var(--line);
+    grid-template: minmax(0, 1fr) clamp(40px, 4.8vh, 52px) / auto repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+    padding: 6px;
     border-radius: var(--inner);
-    background: #0a0a0ef5;
-    color: #fff;
-    font-size: max(12px, .75em);
+    background: var(--high);
+    color: var(--ink);
   }
-  p { align-self: center; max-height: 100%; overflow: auto; text-align: center; line-height: 1.2; overflow-wrap: anywhere; }
-  button { border-radius: 8px; background: #ffffff24; text-align: center; font-weight: 600; }
+  .ask > :global(.print) { grid-row: 1 / 3; height: 100%; border-radius: calc(var(--inner) - 4px); }
+  p { grid-column: 2 / 4; align-self: center; max-height: 100%; overflow: auto; font: 600 clamp(14px, 1.9vh, 20px)/1.25 var(--font); }
+  button { min-height: 0; border-radius: var(--control); background: color-mix(in srgb, currentColor 14%, transparent); text-align: center; font-weight: 600; }
   .yes { background: #b3363e; color: #fff; }
 </style>

@@ -137,7 +137,7 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes('aria-label="Previous titles" disabled={!at} onclick={() => go(-1)}'))
   assert.ok(carousel.includes('aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}'))
   // The space around the posters still opens the library.
-  assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button')) open()"))
+  assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button, .ask')) open()"))
   assert.doesNotMatch(carousel, /setTimeout|setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
 })
 
@@ -220,8 +220,10 @@ test('the next posters are here before a turn, and a turn waits for them', () =>
 })
 
 test('dismissing from Home is offered only to a display with grants, and asks on the poster it names', () => {
-  assert.ok(carousel.includes("import.meta.env.VITE_PANEL_CONTROLS === '1' && room > 2 && 'grants' in $live && $live.grants?.length"))
-  assert.ok(carousel.includes('asked === name(movie)'))
+  // Both the cross and the question need the same grants, and the question one title of this shelf.
+  assert.ok(carousel.includes("const may = $derived(room > 2 && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)"))
+  assert.equal(carousel.match(/VITE_PANEL_CONTROLS === '1' && may\b/g)?.length, 2)
+  assert.ok(carousel.includes('const asking = $derived(rows.find(row => name(row) === asked))'))
   assert.ok(carousel.includes("const name = (movie: MovieRow) => shelf.id + movie.year + '/' + movie.title"))
   const ask = readFileSync(new URL('../src/views/MovieDismiss.svelte', import.meta.url), 'utf8')
   assert.deepEqual(compile(ask, { filename: 'MovieDismiss.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])

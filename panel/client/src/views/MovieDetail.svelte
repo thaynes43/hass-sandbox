@@ -11,6 +11,12 @@
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
   const lists: Record<string, globalThis.HTMLDivElement> = {}
+  // Which shelves have been moved from their start, or to their end. An arrow that leads nowhere is not shown.
+  let moved = $state.raw<Record<string, number>>({})
+  function along(id: string, list: globalThis.HTMLElement) {
+    const next = list.scrollLeft < 4 ? -1 : list.scrollLeft + list.clientWidth > list.scrollWidth - 4 ? 1 : 0
+    if (next !== (moved[id] ?? -1)) moved = { ...moved, [id]: next }
+  }
   const shelves = $derived(movieShelves(entries))
   const illustrated = $derived(shelves.some(shelf => shelf.rows?.some(row => row.art)))
   // Only which title is open is kept. Its facts are read from the live rows, so a
@@ -270,13 +276,13 @@
           <div class="railwrap">
             {#if illustrated && (shelf.rows?.length ?? 0) > 2}
               {#each [-1, 1] as direction (direction)}
-                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label}
+                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} disabled={direction === (moved[shelf.id] ?? -1)}
                   onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
                   <Icon name={direction < 0 ? 'back' : 'next'} />
                 </button>
               {/each}
             {/if}
-            <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
+            <div class="films" bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)} data-testid="movie-shelf-{shelf.id}">
               {#each shelf.rows ?? [] as row, index (index)}
                 {@const item = interactive ? titleOf(held, row) : undefined}
                 <div class="tile" class:selected={isPicked(row, chosen)} data-art={row.art}>
@@ -284,7 +290,7 @@
                     {#if illustrated}<Poster revision={row.art} />{/if}
                     <span class="caption">
                       <span data-testid="movie-row" class:clamp2={illustrated}>{row.title}</span>
-                      <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle || movieMeta(row)}</span>
+                      <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle?.replace('· Added', '·') || movieMeta(row)}</span>
                     </span>
                     {#if item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
                   </button>
@@ -364,6 +370,7 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--gap);
   }
+  .catalog h2 { font-size: clamp(14px, 1.5vh, 17px); }
   section { margin-bottom: 12px; }
   .railwrap { position: relative; }
   .films { max-height: 68vh; }
@@ -431,6 +438,7 @@
     justify-content: center;
   }
   .arrow + .arrow { left: auto; right: -4px; }
+  .arrow:disabled { visibility: hidden; }
   @media (min-width: 1501px) {
     .railwrap:not(:has(.tile:nth-child(15))) .arrow { display: none; }
   }

@@ -147,7 +147,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
   assert.doesNotMatch(poster, /fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
   // Every button is listed here. A write names a fixed command and the gateway's own key, never an ID.
   const inputs = [
-    /<button type="button" class="arrow" aria-label=[^\n]+\n\s*onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
+    /<button type="button" class="arrow" aria-label=[^\n]+ disabled=\{direction === \(moved\[shelf.id\] \?\? -1\)\}\n\s*onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
     /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
     '<button type="button" class="back" data-testid="movie-back" onclick={close}>',
     '<button type="button" data-testid="movie-keep" onclick={() => asking = false}>',
@@ -158,13 +158,13 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     /<button type="button" data-testid=\{row \? 'movie-shelf-dismiss' : 'movie-dismiss'\} aria-label=\{row && 'Dismiss ' \+ item.title\}\s+disabled=\{!!pending\} onclick=\{\(\) => row \? open\(row, true\) : confirm\(\)\}>/,
     /<button type="button" class="dayhead" aria-expanded=\{openDay\}\s+onclick=\{\(\) => expanded = openDay \? expanded.filter\(d => d !== day.date\) : \[\.\.\.expanded, day.date\]\}>/,
     /<button type="button" class="hidden" data-testid="movie-hidden" aria-expanded=\{showHidden === shelf.id\}\s+onclick=\{\(\) => showHidden = showHidden === shelf.id \? '' : shelf.id\}>/,
-    'bind:this={lists[shelf.id]}',
+    'bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)}',
     'bind:this={sheet}',
-    // What is kept: the open title, the gateway's last answers, and what is folded, asked or under way.
+    // What is kept: the open title, the gateway's last answers, and what is folded, scrolled, asked or under way.
     'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', 'let held = $state.raw<MovieLists | null>(null)',
     'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
     'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
-    "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
+    'let moved = $state.raw<Record<string, number>>({})', "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
     // Four effects: see which posters are in view, ask for them, read the lists when the titles change,
     // and the open title when its key is known.
     'let inView = $state.raw<readonly string[]>([])', '$effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))',

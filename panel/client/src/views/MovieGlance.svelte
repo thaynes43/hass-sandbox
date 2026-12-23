@@ -63,9 +63,12 @@
     detail.set({ title: 'Media & Movies', group: 'movies', movie })
   }
 
-  // Dismissing is asked on the poster itself and bound to its title. A display without grants only looks.
+  // The question names one title and takes the row's place. It closes when that title or its shelf goes.
+  // A display without grants only looks.
+  const may = $derived(room > 2 && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)
   const name = (movie: MovieRow) => shelf.id + movie.year + '/' + movie.title
   let asked = $state.raw('')
+  const asking = $derived(rows.find(row => name(row) === asked))
   let Dismiss = $state.raw<typeof import('./MovieDismiss.svelte').default>()
   $effect(() => { if (!movies.held) asked = '' })
   function ask(movie: MovieRow) {
@@ -77,7 +80,7 @@
 
 <div class="card group cinema" data-testid="group-movies" data-slot="home.movies" data-count={count}
   role="presentation" tabindex="-1" onpointerdown={() => hold(shelf.label)}
-  onclick={event => { if (!(event.target as globalThis.Element).closest('button')) open() }}
+  onclick={event => { if (!(event.target as globalThis.Element).closest('button, .ask')) open() }}
   onkeydown={event => {
     const step = keyStep(event)
     if (!step) return
@@ -107,14 +110,14 @@
               <span class="caption"><span>{movie.title}</span>{#if movie.details?.subtitle}<span>{movie.details.subtitle.replace('Added ', '')}</span>{/if}</span>
               {#if movie.details?.liked}<span class="heart" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
             </button>
-            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && room > 2 && 'grants' in $live && $live.grants?.length}
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && may}
               <button type="button" class="hide" aria-label="Dismiss {movie.title}" data-testid="movie-tile-dismiss" onclick={() => ask(movie)}><Icon name="close" /></button>
-              {#if Dismiss && asked === name(movie)}<Dismiss {movie} close={() => asked = ''} />{/if}
             {/if}
           </div>
         {/each}
       </div>
     {/key}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && may && Dismiss && asking}<Dismiss movie={asking} close={() => asked = ''} />{/if}
     {#if room > 2}
       <div class="tabs">
         {#each movies.shelves as each (each.id)}
@@ -157,9 +160,10 @@
   }
   .page:disabled { visibility: hidden; }
 
+  .titles, .reel > :global(.ask) { grid-area: 2 / 1; }
   .titles {
     --show: 4;
-    --gap: 10px;
+    --gap: 8px;
     --caption: clamp(16px, 3.3vh, 36px);
     /* As large as the row allows either way, and always a whole 2:3 poster. */
     --print: min((100cqw - (var(--show) - 1) * var(--gap)) / var(--show), (100cqh - var(--caption)) / 1.5);
@@ -209,7 +213,7 @@
   .hide:active :global(svg) { background: #b3363e; }
 
   .compact { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-  .compact .titles { --print: 100%; }
+  .compact .titles { grid-row: 1; --print: 100%; }
 
   .tabs {
     gap: .25em;

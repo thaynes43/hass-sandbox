@@ -265,9 +265,10 @@ function nestedView(file, node, parents, component) {
     ))) return ALARM
   }
   // Dismissing loads on a touch of the cross, which only a display with grants has.
-  if (file === MOVIE_GLANCE && branches.slice(-2).join() ===
-      "import.meta.env.VITE_PANEL_CONTROLS==='1'&&room>2&&'grants'in$live&&$live.grants?.length,Dismiss&&asked===name(movie)") {
-    if (method('ask').some(step => compact(step.getText()).startsWith(
+  if (file === MOVIE_GLANCE && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&may&&Dismiss&&asking") {
+    const value = name => compact(variable(component.scripts[0], name)?.getText() ?? '')
+    if (value('may') === "$derived(room>2&&'grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0)" &&
+        value('asking') === '$derived(rows.find(row=>name(row)===asked))' && method('ask').some(step => compact(step.getText()).startsWith(
       "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
   }
   if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
