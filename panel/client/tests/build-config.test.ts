@@ -13,6 +13,7 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
   assert.deepEqual(resolved.build?.modulePreload, { polyfill: false })
 })
 
+// This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
 test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
   const [home, ...groups] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
   assert.deepEqual(home, { name: 'panel-initial', priority: 4, tags: ['$initial'] })

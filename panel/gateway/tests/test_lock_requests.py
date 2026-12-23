@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from panel_gateway import connected
-from panel_gateway.entry_locks import FAILURE_LIMIT, REQUEST_LIMIT
+from panel_gateway.entry_locks import FAILURE_LIMIT, HOUSE_WAIT, REQUEST_LIMIT
 from panel_gateway.gateway import Gateway
 from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.server import create_app
@@ -31,7 +31,6 @@ from tests.test_room_device_policy import grant
 _HELPER = "input_select.fixture_front_pending"
 _BACK = "lock.fixture_back"
 _SIDE = "rooms/driveway-garage"
-_LOCK_TIMEOUT = 10
 
 
 class Display:
@@ -153,13 +152,63 @@ async def test_a_request_shows_on_every_display_until_the_lock_arrives(
 
 
 @async_test
+async def test_silence_reads_as_waiting_for_as_long_as_the_house_waits() -> None:
+    async with panels() as shown:
+        await shown.shown[0].press("unlock")
+        passed = 0
+        for at, word in ((9, "unlocking"), (11, "unlocking"), (59, "unlocking"), (61, "error")):
+            await shown.wait(at - passed)
+            passed = at
+            assert shown.everywhere("locked", word), f"after {at} s"
+        # The command itself keeps its own limit and its own answer.
+        assert shown.shown[0].results == ["accepted", "error"]
+        assert len(shown.h.ha.service_calls) == 1
+
+
+@async_test
+async def test_a_late_success_never_shows_a_failure() -> None:
+    async with panels() as shown:
+        await shown.shown[0].press("unlock")
+        seen = set()
+        for second in range(120):
+            if second == 30:
+                shown.h.ha.set_state(LOCK, "unlocked")
+            await shown.wait(1)
+            seen |= {display.reads for display in shown.shown}
+        assert seen == {("locked", "unlocking"), ("unlocked", None)}
+
+
+@async_test
+async def test_an_answer_that_says_no_is_an_error_at_once() -> None:
+    async with panels() as shown:
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("unlock")
+        await shown.wait(1)
+        assert shown.everywhere("locked", "unlocking")
+        (conn, message), = shown.h.ha._held
+        conn.push({"id": message["id"], "type": "result", "success": False, "error": {"code": "home_assistant_error"}})
+        await shown.wait(0)
+        assert shown.shown[0].results == ["error"]
+        assert shown.everywhere("locked", "error")
+
+
+@async_test
+async def test_a_service_answer_that_never_comes_is_silence() -> None:
+    async with panels() as shown:
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("unlock")
+        await shown.wait(HOUSE_WAIT - 1)
+        assert shown.shown[0].results == ["error"]
+        assert shown.everywhere("locked", "unlocking")
+        await shown.wait(1)
+        assert shown.everywhere("locked", "error")
+
+
+@async_test
 async def test_a_request_that_fails_reads_error_everywhere_until_the_lock_changes() -> None:
     async with panels() as shown:
         await shown.shown[0].press("unlock")
-        await shown.wait(_LOCK_TIMEOUT - 1)
-        assert shown.everywhere("locked", "unlocking")
-        await shown.wait(2)
-        assert shown.shown[0].results == ["accepted", "error"]
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error")
         for state in ("unavailable", "locked"):  # An outage moves nothing.
             shown.h.ha.set_state(LOCK, state)
@@ -178,16 +227,16 @@ async def test_a_request_that_fails_reads_error_everywhere_until_the_lock_change
 async def test_a_failure_ends_with_a_new_request_or_by_its_limit() -> None:
     async with panels() as shown:
         await shown.shown[0].press("unlock")
-        await shown.wait(_LOCK_TIMEOUT + 1)
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error")
         await shown.shown[1].press("unlock", "second")
         await shown.wait(0)
         assert shown.everywhere("locked", "unlocking")
-        await shown.wait(_LOCK_TIMEOUT + 1)
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error")
-        await shown.wait(FAILURE_LIMIT - 60)
+        await shown.wait(FAILURE_LIMIT - 1)
         assert shown.everywhere("locked", "error")
-        await shown.wait(121)  # Each display is sent the time-driven change at its next minute.
+        await shown.wait(1)
         assert shown.everywhere("locked", None)
 
 
@@ -289,22 +338,24 @@ async def test_a_request_outlives_the_display_that_made_it() -> None:
         await shown.wait(1)
         gone = shown.shown.pop(0)
         await gone.client.disconnect()
-        await shown.wait(REQUEST_LIMIT - 5)
+        await shown.wait(HOUSE_WAIT - 2)
         assert shown.everywhere("locked", "unlocking")
-        await shown.wait(65)
+        await shown.wait(1)
         assert shown.everywhere("locked", "error")
 
 
 @async_test
-async def test_a_connection_lost_during_a_request_is_a_failure_until_the_lock_changes() -> None:
+async def test_a_connection_lost_during_a_request_is_silence_not_success() -> None:
     async with panels() as shown:
         await shown.shown[0].press("unlock")
         await shown.wait(1)
         shown.h.ha.go_down()
         await shown.wait(5)
         shown.h.ha.up = True
-        await shown.wait(60)
+        await shown.wait(40)
         assert shown.shown[0].results == ["accepted", "error"]
+        assert shown.everywhere("locked", "unlocking")
+        await shown.wait(HOUSE_WAIT - 46)
         assert shown.everywhere("locked", "error")
         shown.h.ha.set_state(LOCK, "unlocked")
         await shown.wait(1)
@@ -346,7 +397,7 @@ async def test_the_worse_of_a_helper_and_a_panel_request_is_shown() -> None:
         await shown.wait(1)
         assert shown.everywhere("locked", "unlocking")
         await shown.helper("unlocking", now + 5)
-        await shown.wait(_LOCK_TIMEOUT)
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error"), "the panel gave up while the wall still waits"
         await shown.helper("error", now + 65)
         assert shown.everywhere("locked", "error")

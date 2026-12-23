@@ -13,8 +13,8 @@
     <span class="lead" data-testid="entry-{reading.key}" data-tone={reading.tone}>
       <span class="big ell">{reading.value}</span>
       <span class="ell">{reading.condition ?? ''}</span>
-      {#if reading.detail}
-        <span class="muted ell">{reading.detail}</span>
+      {#if plan.primary.old || reading.detail}
+        <span class="muted ell" class:old={plan.primary.old}>{plan.primary.old || reading.detail}</span>
       {/if}
     </span>
   {:else}

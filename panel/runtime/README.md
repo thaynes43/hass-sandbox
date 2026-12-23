@@ -301,8 +301,13 @@ uv sync --directory panel/gateway --locked
 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
-NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs measured
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
 ```
+
+CI runs the two parts at the same time on separate runners. `measured` holds the
+timed LAN checks, so nothing competes with them. `views` holds all other checks.
+Without a part, the script runs both in turn.
 
 ## R8 first usable tap
 

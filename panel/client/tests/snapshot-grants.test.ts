@@ -51,6 +51,29 @@ test('snapshot parser preserves only bounded distinct device action lists', () =
   }
 })
 
+test('an action this client does not know is left out, and the device keeps the rest', () => {
+  const { net, session, state } = boot()
+  const later = `${KEY}.some_later_action`
+  net.last.push(frame(1, { grants: [later, ...GRANTS, `${OTHER}.another`] }))
+  assert.deepEqual(state().grants, GRANTS)
+  assert.equal(session.sendGranted(later, {}), null)
+  assert.notEqual(session.sendGranted(GRANTS[0], { on: false }), null)
+
+  const refused = [
+    [later], // nothing this client can do
+    [...GRANTS, later, later], // repeated
+    [...GRANTS, `${KEY}.Later`], [...GRANTS, `${KEY}.later-1`], [...GRANTS, `${KEY}.`], [...GRANTS, `${KEY}._later`],
+    [...GRANTS, `${KEY}.${'a'.repeat(33)}`], [...GRANTS, `${later}\n`], [...GRANTS, `x${later}`], [...GRANTS, 1],
+    [...GRANTS, ...Array.from({ length: 383 }, (_, i) => `item_${i.toString(16).padStart(24, '0')}.later`)], // too many
+  ]
+  for (const [index, grants] of refused.entries()) {
+    net.last.push(frame(index * 2 + 2, { grants }))
+    assert.equal(state().grants, undefined, JSON.stringify(grants).slice(-60))
+    net.last.push(frame(index * 2 + 3))
+    assert.deepEqual(state().grants, GRANTS)
+  }
+})
+
 test('only the connected control session retains immutable accepted grants', () => {
   const { net, state } = boot()
   assert.equal(state().grants, undefined)

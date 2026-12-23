@@ -300,3 +300,30 @@ test('a refused Stop never confirms motion, replays or revives a held Stop', t =
   assert.equal(tile().controls.action(tile().entry, 'stop_door')?.enabled, false)
   assert.equal(commands().length, 2)
 })
+
+test('a lock request nobody has answered says so until the house gives up, and a refusal keeps its own words', t => {
+  const { net, tile } = panel(t, lock, ['unlock', 'lock'])
+  let seq = 0
+  const report = (pending?: string) => net.last.push({ type: 'diff', epoch: 1, seq: ++seq, removed: [],
+    changes: { [key]: { ...lock, ...(pending ? { pending } : {}) } } })
+  const result = (status: string) => net.last.push({ type: 'result', requestId: net.last.sent.at(-1)?.requestId, status })
+  const ask = () => { const { entry, controls } = tile(); controls.action(entry, 'unlock')?.invoke() }
+  ask()
+  report('unlocking')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: true, note: '' })
+  // Ten seconds: the command ends. Every display still reads Unlocking.
+  result('error')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: false, note: 'Not confirmed yet' })
+  assert.equal(tile().row?.busy?.op, 'unlock')
+  mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
+  assert.equal(tile().feedback?.note, 'Not confirmed yet')
+  // The house gives up, or the lock answers late.
+  report('error')
+  assert.equal(tile().feedback, undefined)
+  assert.equal(tile().row?.busy, undefined)
+  report()
+  ask()
+  report('unlocking')
+  result('rejected')
+  assert.equal(tile().feedback?.note, 'Change refused')
+})

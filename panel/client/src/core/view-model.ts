@@ -110,6 +110,8 @@ export interface Entry {
   forecast?: readonly ForecastDay[]
   /** The sun is down at the house, so a clear sky has a moon. */
   night?: boolean
+  /** When the source last answered, such as Updated 6 AM, once that is too long ago to be current. */
+  old?: string
   /** The hours ahead, the wind and the credit, checked by the weather sheet that shows them. */
   more?: unknown
   notices?: readonly Notice[]
@@ -422,8 +424,8 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     entry.glanceOrder = glanceOrder
   }
   if (!room && group === 'cameras' && kind === 'camera' && raw.garageCamera === true) entry.garageCamera = true
-  if (group === 'locks' && kind === 'lock') {
-    if (raw.expectUnlocked === true) entry.expectUnlocked = true
+  if (kind === 'lock') {
+    if (group === 'locks' && raw.expectUnlocked === true) entry.expectUnlocked = true
     const pending = (['locking', 'unlocking', 'error'] as const).find((word) => word === raw.pending)
     if (pending && state !== null) entry.pending = pending
   }
@@ -450,6 +452,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (forecast) entry.forecast = forecast
     entry.night = raw.night === true
     entry.more = raw.more
+    if (isText(raw.old, 24)) entry.old = raw.old
   }
   if (group === 'movies' && kind === 'sensor' && (state === 'ok' || state === 'partial')) {
     const rows = raw.movieRows

@@ -6,7 +6,7 @@ import { ConnectedPanelSession, ReadOnlyPanelSession, type ReadOnlySessionState,
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
+import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -154,7 +154,7 @@ export const version = new VersionWatcher({
   },
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
   isBusy: () => 'pendingActions' in latestSession && latestSession.pendingActions.length > 0,
-  // A card or room that failed to load has no sheet of its own to lose.
+  // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
   isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
 })
 
@@ -302,7 +302,10 @@ export function startRuntime(): void {
     }
   })
 
-  window.addEventListener('pointerdown', () => version.noteActivity(), { capture: true, passive: true })
+  // Typing counts as much as a touch: a reload must not take a draft away.
+  for (const type of ['pointerdown', 'keydown', 'input']) {
+    window.addEventListener(type, () => version.noteActivity(), { capture: true, passive: true })
+  }
 
   // Let the browser finish the gesture, then settle each lunch menu
   // or the room grid on a whole line. Other scrollports keep native behavior.
@@ -325,8 +328,7 @@ export function startRuntime(): void {
   observe('longtask', (entry) => telemetry.recordLongTask(entry.duration))
   // One place for every view that loads on demand, whatever it shows on a failure.
   observe('resource', (entry) => {
-    const { name, responseStatus, decodedBodySize } = entry as PerformanceResourceTiming & { responseStatus?: number }
-    if (name.endsWith('.js') && !decodedBodySize && (responseStatus === 0 || Number(responseStatus) >= 400)) version.scriptFailed()
+    if (scriptMissing(entry as PerformanceResourceTiming)) version.scriptFailed()
   })
 
   tick()
