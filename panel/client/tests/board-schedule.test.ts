@@ -10,7 +10,7 @@ let vite: ViteDevServer
 let render: typeof import('svelte/server').render
 let Schedule: Component<Record<string, unknown>>
 before(async () => {
-  vite = await createServer({ appType: 'custom', cacheDir: 'node_modules/.vite/board-schedule', logLevel: 'error', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  vite = await createServer({ appType: 'custom', logLevel: 'error', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   // The page and the renderer must share one copy of Svelte.
   render = (await vite.ssrLoadModule('svelte/server')).render
   Schedule = (await vite.ssrLoadModule('/src/views/BoardSchedule.svelte')).default
