@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch, call
+
+import pytest
 
 # Mock hassapi before importing the app
 mock_hass = MagicMock()
@@ -212,7 +215,11 @@ class TestProvisioning:
         script_config = call_args[0][1]
         assert script_config["sequence"][0]["event"] == "dashboard_notify_command"
         assert script_config["mode"] == "queued"
-        assert "command" in script_config["fields"]
+        for name in ("command", "payload"):
+            assert script_config["fields"][name]["selector"] == {"text": {}}
+        assert script_config["sequence"][0]["event_data"] == {
+            "command": "{{ command }}", "payload": "{{ payload }}",
+        }
 
     def test_skips_provisioning_without_credentials(self):
         app = _make_app({"ha_url": "", "ha_token_env": ""})
@@ -360,6 +367,79 @@ class TestRelayCommands:
         # Expiry handle should be cancelled
         app.cancel_timer.assert_called_with(fake_handle)
         assert "to_dismiss" not in app._expiry_handles
+
+
+class TestConditionalDismiss:
+    @pytest.fixture
+    def paused(self):
+        app = _make_app()
+        app.initialize()
+        now = time.time()
+        for i in range(3):
+            app._manager.add(Notification(
+                id=f"n{i}", notification_class="BasicTextImage",
+                text="Same message", image_path=f"/p/{i}.png",
+                local_url=f"/local/{i}.png", created_at=now,
+                expires_at=now + 3600, priority=50, source_id="test",
+            ))
+            app._expiry_handles[f"n{i}"] = f"expiry-{i}"
+        app._current_index = 1
+        app._handle_command("", {"command": "toggle_pause"}, {})
+        attrs = app.set_state.call_args.kwargs["attributes"]
+        key = attrs["notifications"][1]["dismiss_key"]
+        return app, {"command": "dismiss_if_current", "payload": {"key": key}}
+
+    @pytest.mark.parametrize("as_text", [False, True])
+    def test_matching_event_removes_once_even_if_position_changes(self, paused, as_text):
+        app, data = paused
+        if as_text:
+            data["payload"] = json.dumps(data["payload"])
+        app._manager.remove("n0")
+        app._current_index = 0
+        app._handle_command("", data, {})
+        app._handle_command("", data, {})
+        assert [n.id for n in app._manager.active_notifications()] == ["n2"]
+        app.cancel_timer.assert_called_once_with("expiry-1")
+        assert app.set_state.call_args.kwargs["state"] == "1 notification"
+
+    @pytest.mark.parametrize("race", [
+        "next", "dismiss", "toggle_pause", "arrival", "reused_id", "edited", "expired", "pause_ended",
+    ])
+    def test_change_after_gateway_check_leaves_queue_and_timers_alone(self, paused, race):
+        app, data = paused
+        current = app._manager.get("n1")
+        if race == "arrival":
+            app._manager.add(Notification(
+                id="urgent", notification_class="UrgentImage",
+                text="Urgent", image_path="/p/u.png", local_url="/local/u.png",
+                created_at=current.created_at, expires_at=current.expires_at, priority=100, source_id="test",
+            ))
+        elif race == "reused_id":
+            current.created_at += 0.5
+            app._current_index = 0  # The replacement is now newest and still selected.
+        elif race == "edited":
+            current.text = "Replacement"
+        elif race == "expired":
+            current.expires_at = time.time() - 1
+        elif race == "pause_ended":
+            app._pause_auto_resume_deadline = time.time() - 1
+        else:
+            app._handle_command("", {"command": race}, {})
+        before = app._manager.active_notifications()
+        app.cancel_timer.reset_mock()
+        app.set_state.reset_mock()
+        app._handle_command("", data, {})
+        assert app._manager.active_notifications() == before
+        app.cancel_timer.assert_not_called()
+        app.set_state.assert_not_called()
+
+    @pytest.mark.parametrize("bad", [None, {}, [], "{}", "{", "[]" * 80, {"key": 0}, {"key": "x"}])
+    def test_invalid_payload_is_never_a_legacy_dismiss(self, paused, bad):
+        app, data = paused
+        app._handle_command("", {**data, "payload": bad}, {})
+        app._handle_command("", {**data, "payload": {**data["payload"], "index": 1}}, {})
+        assert app._manager.count() == 3
+        app.cancel_timer.assert_not_called()
 
 
 class TestDetectionHook:
