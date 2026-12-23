@@ -1,0 +1,182 @@
+"""Offline contract vectors for the Home climate card. No HA or device IO."""
+
+import asyncio
+import json
+from typing import Any
+
+import pytest
+
+from panel_gateway import climate_actions as climate
+from panel_gateway.room_power import item_key
+
+FIRST, SECOND = sorted(climate.TARGETS)
+KEY = item_key("home", FIRST)
+ATTRS = {
+    "target_temp_low": 67, "target_temp_high": 73, "min_temp": 45, "max_temp": 92,
+    "supported_features": 3, "target_temp_step": 0.5,
+}
+
+
+class Context:
+    def __init__(self) -> None:
+        self.entities = climate.TARGETS
+        self.states = {FIRST: "auto", SECOND: "heat_cool"}
+        self.attributes: dict[str, dict[str, Any]] = {entity: dict(ATTRS) for entity in self.entities}
+        self.connected = True
+        self.calls: list[tuple[str, str, str | None, dict[str, Any]]] = []
+        self.fail = False
+
+    def valid(self) -> bool:
+        return self.connected
+
+    async def call(
+        self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
+    ) -> dict[str, Any]:
+        assert self.valid() and not response
+        self.calls.append((domain, service, target, data))
+        if self.fail:
+            raise ValueError("unconfirmed")
+        return {"context": {"id": "test-only"}, "response": {"private": True}}
+
+    def send(self, **body: Any) -> dict[str, Any]:
+        return asyncio.run(climate.handle(self, body))
+
+    def reading(self, key: str = KEY) -> dict[str, Any]:
+        return next(row for row in self.send(op="read")["zones"] if row["key"] == key)
+
+    def step(self, action: str = "lowUp", key: str = KEY) -> dict[str, str]:
+        return {"op": "range", "key": key, "revision": self.reading(key)["range"]["revision"], "action": action}
+
+
+def test_scoped_membership_no_labels_states_or_identifiers() -> None:
+    ctx = Context()
+    assert climate.TARGETS == {"climate.first_floor_ecobee", "climate.second_floor_ecobee"}
+    assert climate.SERVICES == {("climate", "set_temperature")}
+    assert climate.FIELDS == {target: {"min_temp", "max_temp", "target_temp_step", "supported_features"}
+                              for target in climate.TARGETS}
+    first = "binary_sensor.ecobee_study_sensor_occupancy"
+    second = "sensor.second_floor_ecobee_temperature"
+    ctx.entities |= {first, second, "sensor.unrelated", "climate.unrelated"}
+    ctx.attributes[FIRST]["friendly_name"] = "private"
+    assert ctx.reading()["members"] == [item_key("home", first)]
+    assert ctx.reading(item_key("home", SECOND))["members"] == [item_key("home", second)]
+    wire = json.dumps(ctx.send(op="read"))
+    assert "private" not in wire and not any(entity in wire for entity in ctx.entities)
+    ctx.entities -= {FIRST}
+    assert [zone["key"] for zone in ctx.send(op="read")["zones"]] == [item_key("home", SECOND)]
+    ctx.entities = frozenset()
+    assert ctx.send(op="read") == {"zones": []}
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize(("action", "pair"), [
+    ("lowUp", (67.5, 73)), ("lowDown", (66.5, 73)), ("highUp", (67, 73.5)), ("highDown", (67, 72.5)),
+])
+@pytest.mark.parametrize("entity", [FIRST, SECOND])
+def test_one_bounded_endpoint_only_ack_is_not_confirmation(action: str, pair: tuple[float, float], entity: str) -> None:
+    ctx = Context()
+    request = ctx.step(action, item_key("home", entity))
+    assert ctx.send(**request) == {"status": "sent"}
+    assert ctx.calls == [("climate", "set_temperature", entity, {"target_temp_low": pair[0], "target_temp_high": pair[1]})]
+    assert ctx.attributes[entity] == ATTRS
+
+
+def test_fractional_source_moves_one_grid_position_and_keeps_other_endpoint() -> None:
+    ctx = Context()
+    del ctx.attributes[FIRST]["target_temp_step"]
+    ctx.attributes[FIRST].update(target_temp_low=67.2, target_temp_high=73.4)
+    assert ctx.reading()["range"]["choices"] == {"lowUp": 68, "lowDown": 67, "highUp": 74, "highDown": 73}
+    ctx.send(**ctx.step())
+    assert ctx.calls[0][-1] == {"target_temp_low": 68, "target_temp_high": 73.4}
+
+
+@pytest.mark.parametrize(("changes", "blocked"), [
+    ({"target_temp_low": 60, "target_temp_high": 80}, ["lowDown", "highUp"]),
+    ({"min_temp": 67, "max_temp": 73}, ["lowDown", "highUp"]),
+    ({"target_temp_high": 69}, ["lowUp", "highDown"]),
+])
+def test_limits_and_separation_checked_again_on_submit(changes: dict[str, int], blocked: list[str]) -> None:
+    ctx = Context()
+    ctx.attributes[FIRST].update(changes)
+    for action in blocked:
+        assert action not in ctx.reading()["range"]["choices"]
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(**ctx.step(action))
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("changes", [
+    {"supported_features": 1}, {"supported_features": -1}, {"supported_features": True},
+    {"supported_features": 2.0}, {"target_temp_step": 0.1}, {"target_temp_step": True},
+    {"target_temp_low": "67"}, {"target_temp_low": 59.5}, {"target_temp_high": 81},
+    {"target_temp_low": None}, {"target_temp_high": 68.5}, {"target_temp_high": 66},
+    {"target_temp_low": float("nan")}, {"target_temp_high": float("inf")}, {"max_temp": 10**400},
+    {"min_temp": None}, {"max_temp": 72}, {"temperature": 68}, {"target_temp_low": []},
+])
+def test_unsupported_ambiguous_or_invalid_cache_is_read_only(changes: dict[str, object]) -> None:
+    ctx = Context()
+    request = ctx.step()
+    ctx.attributes[FIRST].update(changes)
+    assert ctx.reading()["range"] is None
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**request)
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("mode", ["unknown", "unavailable", "off", "heat", "cool", "fan_only", ""])
+def test_no_mode_or_single_target_writes(mode: str) -> None:
+    ctx = Context()
+    request = ctx.step()
+    ctx.states[FIRST] = mode
+    assert ctx.reading()["range"] is None
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**request)
+    assert not ctx.calls
+
+
+def test_recheck_both_endpoints_mode_limits_zone_mapping_and_epoch() -> None:
+    ctx = Context()
+    request = ctx.step()
+    for name, value in [("target_temp_high", 74), ("target_temp_low", 68), ("target_temp_step", 1), ("min_temp", 61)]:
+        ctx.attributes[FIRST] = {**ATTRS, name: value}
+        with pytest.raises(ValueError, match="^conflict$"):
+            ctx.send(**request)
+    ctx.attributes[FIRST] = dict(ATTRS)
+    ctx.states[FIRST] = "heat_cool"
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**request)
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.send(**{**request, "key": item_key("home", SECOND)})
+    ctx.states[FIRST] = "auto"
+    ctx.entities -= {FIRST}
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.send(**request)
+    ctx.entities = climate.TARGETS
+    ctx.connected = False
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(**request)
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.send(op="read")
+    assert not ctx.calls
+
+
+def test_closed_payloads_and_no_retries() -> None:
+    ctx = Context()
+    request = ctx.step()
+    invalid: list[Any] = [None, True, 1, [], {}, "malformed"]
+    malformed: list[dict[str, Any]] = [
+        {}, {"op": "read", "key": KEY}, {"op": ["read"]}, {"op": "range"},
+        *({k: v for k, v in request.items() if k != field} for field in request),
+        *({**request, field: value} for field in request for value in invalid),
+        {**request, "key": FIRST}, {**request, "key": item_key("rooms/primary", SECOND)},
+        {**request, "service": "turn_off"}, {**request, "low": 66}, {**request, "action": "off"},
+        {**request, "entity_id": SECOND}, {**request, "revision": request["revision"] + "\n"},
+    ]
+    for bad in malformed:
+        with pytest.raises(ValueError, match="^rejected$"):
+            ctx.send(**bad)
+    assert not ctx.calls
+    ctx.fail = True
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.send(**request)
+    assert len(ctx.calls) == 1
