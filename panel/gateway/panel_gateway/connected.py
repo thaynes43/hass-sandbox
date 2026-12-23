@@ -51,7 +51,9 @@ Direct room cards whose view and complete entity match the public room tables, a
 whose entity is bound exactly once there, use the curated label and carry roomSection
 (including an empty top-grid heading) and one-based roomOrder. These annotations add
 no entries or subscriptions (OP1341). The one tile the original wires the other way
-round also carries ``iconSwitch: true``.
+round also carries ``iconSwitch: true``. A shade scene carries the key of the shade it
+belongs to in ``shade``, with ``shadeOrder`` and ``shadeAction`` (see room_shades), when
+the room binds that shade once.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -61,13 +63,19 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from panel_gateway.art_reference import IDLE_KEY, IDLE_URL_KEY
+from panel_gateway.art_reference import (
+    ART_KEY,
+    COVER_KEYS,
+    IDLE_KEY,
+    IDLE_URL_KEY,
+    shown_cover,
+)
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -105,10 +113,14 @@ from panel_gateway.room_facts import GlanceFact, GlanceWords, glance_fact, glanc
 from panel_gateway.room_icons import ICON_KEY as _ICON_KEY
 from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
+from panel_gateway.room_names import NAMES as ROOM_NAMES
+from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
+from panel_gateway.school_card import OUT as _SCHOOL_OUT
+from panel_gateway.school_card import add_school_cards
 from panel_gateway.summaries import (
     _UNSAFE_TEXT,
     KEYS,
@@ -237,6 +249,7 @@ _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 # PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
 # album title it shows as displaying_filter_name (OP1256). Only that key is retained.
 _PHOTO_PUBLISHER = "sensor.wall_display_photo_frame_status"
+_MUTED_KEY = "is_volume_muted"  # server-only: Home's speaker card says when the sound is off
 _PHOTO_FILTER_KEY = "displaying_filter_name"
 _PHOTO_STATES = frozenset({"playing", "paused"})
 _PHOTO_FILTER_UNITS = 80  # UTF-16 code units; longer names are dropped, never truncated.
@@ -315,8 +328,12 @@ class ConnectedFeature(FeatureSpec):
     glance: GlanceFact | None = None
     glance_words: GlanceWords | None = None
     icon: str | None = None
+    details: Callable[[Mapping[str, object]], dict[str, Any]] | None = None
+    unbound: frozenset[str] = frozenset()  # read for ``details`` only, so never shown as an attribute
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
+    shade_preset: tuple[str, int, str] | None = None
+    speaker_card: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -337,6 +354,8 @@ class ConnectedFeature(FeatureSpec):
                 scene["unknown"] = True
             if self.room_card is not None:
                 _, scene["roomSection"], scene["roomOrder"] = self.room_card
+            if self.shade_preset is not None:
+                scene["shade"], scene["shadeOrder"], scene["shadeAction"] = self.shade_preset
             return scene
         label = self.label
         days: list[dict[str, str]] = []
@@ -361,7 +380,7 @@ class ConnectedFeature(FeatureSpec):
                 if name is not None:
                     label = f"{_RINGING_PREFIX}{name}" if self.kind == "input_boolean" else name
             reported = (attributes or {}).get(self.entity, {})
-            for key in sorted(self.attributes & ATTRIBUTE_KEYS):
+            for key in sorted((self.attributes & ATTRIBUTE_KEYS) - self.unbound):
                 if key in reported:
                     value: AttributeValue | None
                     if self.kind == "calendar" and key == "message":
@@ -398,7 +417,7 @@ class ConnectedFeature(FeatureSpec):
                 elif lunch_error or state not in ("error", "failed", "stale"):
                     now = datetime.now(UTC)
                     # Apply the same season and selection gates to detail. A day out of
-                    # season keeps the next listed menu and rotation, marked schoolOut.
+                    # season keeps the next listed menu and rotation.
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
@@ -457,6 +476,8 @@ class ConnectedFeature(FeatureSpec):
                 result["state"] = self.glance_words.states.get(state, state)
         if self.icon is not None:
             result[_ICON_KEY] = self.icon
+        if self.details is not None and state is not None and (found := self.details((attributes or {}).get(self.entity, {}))):
+            result["details"] = found
         if self.room_card is not None:
             _, result["roomSection"], result["roomOrder"] = self.room_card
             if self.icon_switch:
@@ -471,8 +492,14 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if self.speaker_card and state is not None:
+            reported = (attributes or {}).get(self.entity, {})
+            if reported.get(_MUTED_KEY) is True:
+                result["muted"] = True
+            if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
+                result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
         if season == "off":
-            result["schoolOut"] = True
+            result[_SCHOOL_OUT] = states.get(self.entity) not in (None, *_NO_STATE, "error", "failed", "stale")
         if days:
             result["schoolDays"] = days
         if menus:
@@ -713,10 +740,12 @@ def _feature(view_id: str, item: object) -> ConnectedFeature:
         or len(set(attributes)) != len(attributes)
     ):
         raise PolicyError("item_attributes")
-    # Some integrations publish the bare object name as the friendly name.
-    # Match the compiler's fallback for these room rows. Keep custom labels verbatim.
-    if view_id != "home" and "_" in label and label == entity.partition(".")[2]:
-        label = label.replace("_", " ").title()
+    # Some integrations publish the bare object name as the friendly name, alone or before
+    # the reading's own name. Match the compiler's fallback for these room rows. Keep custom
+    # labels verbatim.
+    name, _, reading = label.partition(" ")
+    if view_id != "home" and "_" in name and (entity.partition(".")[2] + "_").startswith(name + "_"):
+        label = " ".join(filter(None, (name.replace("_", " ").title(), reading)))
     return ConnectedFeature(
         key=feature_id,
         entities=frozenset({entity}),
@@ -781,6 +810,8 @@ def load_policy(data: object) -> Policy:
                 reference = _BACK_YARD_SPA_REFERENCE if use_current_spa and entity == _BACK_YARD_SPA_ENTITY else entity
                 if (fact := glance_fact(view_id, feature.kind, reference)) is not None:
                     feature = replace(feature, glance=fact, glance_words=glance_words(view_id, reference))
+                if feature.room_card is None and (name := ROOM_NAMES.get((view_id, entity)) or (fact and fact[0])):
+                    feature = replace(feature, label=name)
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:
@@ -794,6 +825,8 @@ def load_policy(data: object) -> Policy:
                         {"paused", IDLE_URL_KEY} if feature.group == "notifications" else set()
                     ),
                 )
+            if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
+                feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if view_id == "home" and feature.group == "locks" and (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
@@ -823,6 +856,11 @@ def load_policy(data: object) -> Policy:
                 continue
             features[feature.key] = feature
             keys.append(feature.key)
+        shades = {features[key].entity: key for key in keys if bound[features[key].entity] == 1}
+        for key in keys:
+            preset = SHADE_PRESETS.get((view_id, features[key].entity))
+            if preset is not None and preset[0] in shades:
+                features[key] = replace(features[key], shade_preset=(shades[preset[0]], *preset[1:]))
         views[view_id] = ViewSpec(view_id, tuple(keys))
     private_inputs = {
         f.entity for f in features.values()
@@ -890,4 +928,5 @@ def project_view(
     model = policy.project(view_id, states, clean)
     if view_id == "home":
         overlay_checker_rows(model, checker_prefix(policy), states, clean)
+        add_school_cards(model, now=datetime.now(UTC))
     return model

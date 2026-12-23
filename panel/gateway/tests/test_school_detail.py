@@ -36,7 +36,7 @@ def test_detail_visibility_and_independent_inputs(monkeypatch: pytest.MonkeyPatc
         assert "schoolDays" not in str(project_view(policy, "home", {**states, **changed}, attributes))
     # Out of season the same visible listings stay, marked, without a summary.
     for key in ("lunch", "rotation"):
-        assert summer[key]["state"] is None and summer[key]["schoolOut"] is True and "schoolOut" not in model[key]
+        assert summer[key]["state"] is None and "schoolOut" not in summer[key]
         assert summer[key]["schoolDays"] == model[key]["schoolDays"]
     hidden_menu = project_view(policy, "home", {**states, PICKER: "[]"}, attributes)
     assert "schoolDays" not in hidden_menu["lunch"]

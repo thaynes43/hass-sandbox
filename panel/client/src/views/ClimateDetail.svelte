@@ -62,6 +62,10 @@
 <svelte:document {onkeydown} />
 
 {#snippet readings(zone: Zone)}
+  {@const floor = climate.zones.find(row => row.key === zone.entry.key)}
+  {@const range = floor?.range}
+  {@const modes = link && link.allowed(zone.entry) && floor?.modes && matches(zone.entry, floor.modes) ? floor.modes : undefined}
+  {@const enabled = climate.ready && !climate.adjusting?.includes(zone.entry.key)}
   {#if zone.live}
     <div class="temps">
       {#each zone.temps as [name, value] (name)}
@@ -70,19 +74,17 @@
           <span class={value ? 'num' : 'none'}>{value ?? NOT_REPORTED}</span>
         </p>
       {/each}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
+        {#if link && link.allowed(zone.entry) && range && matches(zone.entry, range)}
+          <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
+        {:else if climate.ready && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
+          <DeviceActions entry={zone.entry} />
+        {/if}
+      {/if}
     </div>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-      {@const floor = climate.zones.find(row => row.key === zone.entry.key)}
-      {@const range = floor?.range}
-      {@const modes = floor?.modes}
-      {@const enabled = climate.ready && !climate.adjusting?.includes(zone.entry.key)}
-      {#if link && link.allowed(zone.entry) && modes && matches(zone.entry, modes)}
+      {#if link && modes}
         <ClimateModes entry={zone.entry} {modes} {enabled} setMode={link.setMode} />
-      {/if}
-      {#if link && link.allowed(zone.entry) && range && matches(zone.entry, range)}
-        <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
-      {:else if climate.ready && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
-        <DeviceActions entry={zone.entry} />
       {/if}
       {#if climate.pending === zone.entry.key}<p class="muted" role="status">Waiting for thermostat…</p>{/if}
     {/if}
@@ -90,19 +92,21 @@
     <p class="big">{zone.mode}</p>
   {/if}
   <dl class="facts status">
-    {#each zone.status as [name, value] (name)}
+    <!-- The pressed button already says the mode. -->
+    {#each modes && !stale ? zone.status.slice(1) : zone.status as [name, value] (name)}
       <dt class="muted">{name}</dt>
-      <dd>{value}</dd>
+      <dd class:warm={value === 'Heating'} class:cool={value === 'Cooling'}>{value}</dd>
     {/each}
   </dl>
 {/snippet}
 
-{#snippet tiles(items: readonly Entry[])}
+{#snippet tiles(items: readonly Entry[], floor?: string)}
   <div class="tiles">
     {#each items as entry (entry.key)}
       {@const reading = sensorReading(entry, now)}
       <button type="button" class="card tile" data-testid="open-{entry.key}" data-tone={reading.tone} onclick={() => open(entry.key)}>
-        <span class="muted">{entry.label}</span>
+        <!-- Below its floor a sensor needs no floor name, and "Occupied" needs no "Occupancy". -->
+        <span class="muted">{floor ? entry.label.replace(floor + ' ', '').replace(/( Sensor)? Occupancy$/, '') : entry.label}</span>
         <span class="tile-value">{reading.value}</span>
       </button>
     {/each}
@@ -120,7 +124,7 @@
       <p class="muted" role="status">Last known reading. It may be out of date.</p>
     {/if}
     {#if zone}
-      <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone}>
+      <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone} class:warm={zone.status[1][1] === 'Heating'} class:cool={zone.status[1][1] === 'Cooling'}>
         <h2>{zone.entry.label}</h2>
         {@render readings(zone)}
         <Facts rows={zone.gap ? [['Compared with target', zone.gap], ...zone.rows] : zone.rows} />
@@ -141,14 +145,14 @@
         {#each comfort.zones as zone (zone.entry.key)}
           {@const members = floors.grouped.get(zone.entry.key)}
           <div class="floor">
-            <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone}>
+            <article class="card fact" data-testid="detail-{zone.entry.key}" data-tone={zone.tone} class:warm={zone.status[1][1] === 'Heating'} class:cool={zone.status[1][1] === 'Cooling'}>
               <div class="climate-head">
                 <h2>{zone.entry.label}</h2>
                 <button type="button" class="chip" data-testid="open-{zone.entry.key}" aria-label="Details for {zone.entry.label}" onclick={() => open(zone.entry.key)}>Details</button>
               </div>
               {@render readings(zone)}
             </article>
-            {#if members}{@render tiles(members)}{/if}
+            {#if members}{@render tiles(members, zone.entry.label)}{/if}
           </div>
         {/each}
       </div>
@@ -199,6 +203,7 @@
 
   .climate-head > button {
     flex: none;
+    min-height: 48px;
     background: var(--high);
   }
 
@@ -237,7 +242,17 @@
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 8px 40px;
+    gap: 8px 24px;
+  }
+
+  /* The buttons that move the target stand beside it. Quiet, so that only the mode in use is filled. */
+  .temps > :global(.actions) { flex: 1 1 200px; }
+  .temps > :global(.steps) { flex: 1 1 320px; }
+  .temps > :global([role='status']) { flex-basis: 100%; }
+  .comfort .temps > :global(.actions > button) {
+    background: var(--high);
+    color: var(--ink);
+    font-size: 24px;
   }
 
   .temp {
@@ -261,7 +276,34 @@
     font-style: italic;
   }
 
+  .facts.status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+
   .status > dd {
+    margin-right: 16px;
     font: var(--title);
+  }
+
+  /* What the system does now shows from across the room, in the colours Home uses. */
+  dd.warm { color: var(--warm); }
+  dd.cool { color: var(--cool); }
+  article.warm { background: color-mix(in oklab, var(--warm) 14%, var(--surface)); }
+  article.cool { background: color-mix(in oklab, var(--cool) 14%, var(--surface)); }
+
+  /* On a small display each sensor takes one line, so that they all fit under their floor. */
+  @media (max-height: 800px) {
+    .floor .tile {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 48px;
+      padding: 4px 14px;
+      font-size: 16px;
+    }
+    .floor .tile > span { font: 500 16px/1.2 var(--font); letter-spacing: 0; }
   }
 </style>

@@ -13,20 +13,32 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
   assert.deepEqual(resolved.build?.modulePreload, { polyfill: false })
 })
 
+// This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
 test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
-  const [home, ...groups] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
-  assert.deepEqual(home, { name: 'panel-initial', priority: 4, tags: ['$initial'] })
+  const [home, ...others] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
+  // Only Home's rule is a function.
+  const groups = others as { name: string; priority: number; minShareCount?: number; test?: RegExp }[]
+  const { test: inHome, ...rule } = home
+  assert.deepEqual(rule, { name: 'panel-initial', priority: 4, tags: ['$initial'], includeDependenciesRecursively: false })
   assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
   assert.equal(groupOf('core/timer-chime.ts'), 'chime')
   // These load without the sheets, so a sheet that fails to load cannot stop them.
-  for (const view of ['TimerAlarm', 'Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CameraDetail', 'PhotoSettings', 'BoardDetail', 'BoardStudio', 'CountdownEditor']) {
+  for (const view of ['TimerAlarm', 'NoticeControls', 'Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CameraDetail', 'PhotoSettings', 'BoardDetail', 'BoardStudio', 'CountdownEditor']) {
     assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   }
   // Nor do they share a file with a sheet through the parts they have in common.
-  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'views/Facts.svelte']) {
+  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'core/timer-facts.ts', 'views/device-press.ts', 'views/Facts.svelte']) {
     assert.equal(groupOf(file), 'common', file)
   }
+  // Home keeps all it imports, but for the two Svelte modules that only a form field uses.
+  const binding = (name: string) => `/panel/client/node_modules/svelte/src/internal/client/dom/elements/bindings/${name}.js`
+  const takes = inHome as (id: string) => boolean
+  for (const name of ['input', 'select']) {
+    assert.ok(!takes(binding(name)), name)
+    assert.equal(groups.find(({ test }) => test?.test(binding(name)))?.name, 'common', name)
+  }
+  for (const id of [binding('shared'), binding('size'), '/panel/client/src/main.ts', '/panel/client/src/core/select.js']) assert.ok(takes(id), id)
   const root = join(import.meta.dirname, '..', 'src')
   const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media'].includes(groupOf('views/' + file) ?? ''))
   assert.ok(sheets.length > 10 && sheets.every(file => file.endsWith('.svelte')))
@@ -52,13 +64,16 @@ test('only replacement state can use the smaller Svelte setter', () => {
 
 // One such component anywhere puts Svelte's proxy, bindable property and snapshot code in the Home
 // chunk, 900 or more gzip bytes. Use $state.raw with a replacement value, a callback in place of
-// $bindable, and no default for an optional property.
+// $bindable, no default for an optional property, and name each property taken from $props().
 test('no component needs deep state, so Home carries no proxy code', () => {
   const root = join(import.meta.dirname, '..', 'src')
   const components = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.svelte'))
   assert.ok(components.length > 50)
+  // Taking the properties as one object, or its rest, compiles to a proxy of its own.
+  const proxied = (code: string) => usesDeepState(code) || /\$\.rest_props\(/.test(code)
+  assert.ok(proxied(compile('<script lang="ts">const props: { a?: string } = $props()</script>{props.a}', { filename: 'One.svelte', generate: 'client' }).js.code))
   assert.deepEqual(components.filter(file =>
-    usesDeepState(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code)), [])
+    proxied(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code)), [])
 })
 
 test('scoped styles match the compiled component and cannot collide across lazy views', () => {

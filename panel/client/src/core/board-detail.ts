@@ -1,5 +1,5 @@
 import { isModel } from './protocol.ts'
-import { boardSleep, span } from './view-model.ts'
+import { boardSleep, span, type Entry } from './view-model.ts'
 
 // Only these gateway labels describe Board sources. The names and extra
 // fields in the original automation records never enter the view.
@@ -56,3 +56,7 @@ export function boardTime(at: number, now: number, offline: boolean, estimate = 
   const count = offline ? '' : at > now ? ' · ' + span(at - now) + ' left' : ' · Expired'
   return (estimate ? 'Est. ' : '') + homeTime.format(at) + count
 }
+
+/** The board's publisher for More info, in words. Its own "ok" says nothing to a reader. */
+export const boardFact = (entry: Entry): Entry => entry.kind !== 'sensor' ? entry
+  : { ...entry, label: 'Board connection', state: entry.state === 'ok' ? 'working' : entry.state }

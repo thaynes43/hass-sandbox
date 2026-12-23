@@ -192,6 +192,7 @@ def _refresh_sources(binding: object) -> object:
 
 def compile_lan_controls(
     binding: object, lan_displays: object, control_doc: object = None, *, garage_stop: bool = False,
+    room_details: bool = False,
 ) -> LanControls:
     """Compile independent exact grants for selected, already admitted LAN displays."""
     base = load_policy(binding)
@@ -224,6 +225,10 @@ def compile_lan_controls(
         composed = _compose(composed, entries)
     if not composed.actions:
         raise PolicyError("controls_grants")
+    if room_details:
+        from panel_gateway.room_details import add_room_details
+
+        composed = add_room_details(composed)
     # Duplicate aliases in one room make the exact entity selection ambiguous.
     # The same entity in a different room remains a distinct, independently granted key.
     for raw in [*power, *levels]:

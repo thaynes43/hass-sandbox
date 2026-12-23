@@ -420,6 +420,10 @@ test('shades, scenes and switches each require their own grant and reading', () 
   assert.deepEqual(moving.buttons.map(item => item.enabled), [false, true, true])
   for (const button of moving.buttons) button.invoke()
   assert.deepEqual(moving.calls.map(item => item.id), [lightKey + '.shade_stop', lightKey + '.shade_close'])
+  for (const state of ['open', 'closed', 'opening', 'closing', 'unknown', 'unavailable', null]) {
+    const stop = device('cover', 'covers', state, {}, ops).buttons[1]
+    assert.deepEqual([stop.label, stop.enabled], ['Stop', !!state && state.length < 8 && state !== 'unknown'], String(state))
+  }
   for (const device_class of ['garage', 'gate', 'door']) {
     assert.deepEqual(device('cover', 'covers', 'open', { device_class }, ops).buttons, [])
   }
@@ -454,7 +458,7 @@ test('a shade reporting open may open further only at a known partial position',
   for (const current_position of [undefined, null, true, '44', -1, 0, 100, 101, NaN, Infinity, 0.5, 44, 99.5]) {
     const { buttons, calls } = device('cover', 'covers', 'open', { current_position }, ['shade_open', 'shade_close', 'shade_stop'])
     const partial = typeof current_position === 'number' && current_position > 0 && current_position < 100
-    assert.deepEqual(buttons.map(button => button.enabled), [partial, false, true])
+    assert.deepEqual(buttons.map(button => button.enabled), [partial, true, true])
     buttons[0].invoke()
     assert.deepEqual(calls, partial ? [{ id: lightKey + '.shade_open', args: {} }] : [])
   }
@@ -539,5 +543,26 @@ test('Home playback retains the submitted action across player updates and repor
       assert.equal(update(to, { feedback }, []), undefined)
       assert.equal(update(to, {})?.operation, both ? reverse : undefined)
     }
+  }
+})
+
+test('a shade offers its Stop, and only its Stop, while a move is pending', () => {
+  const key = 'item_' + 'c'.repeat(24)
+  const model = { [key]: { label: 'Shade', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 40 } } }
+  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt'].map(op => `${key}.${op}`)
+  for (const move of ['shade_open', 'shade_close', 'position', 'tilt']) {
+    const { update, calls } = setup(model)
+    const enabled = (pending: string[]) => {
+      const { controls, entries } = update(live(model, { pendingActions: pending.map(op => `${key}.${op}`) }), ops)
+      const entry = get(entries, key)
+      controls.handle(entry, 'position', true)?.submit({ percent: 10 })
+      controls.action(entry, 'shade_stop')?.invoke()
+      return ['shade_open', 'shade_close'].map(op => controls.action(entry, op as 'shade_open')?.enabled)
+        .concat(controls.handle(entry, 'position', true)?.enabled, controls.action(entry, 'shade_stop')?.enabled)
+    }
+    assert.deepEqual(enabled([move]), [false, false, false, true], move)
+    assert.deepEqual(calls, [{ id: `${key}.shade_stop`, args: {} }])
+    assert.deepEqual(enabled([move, 'shade_stop']), [false, false, false, false], move)
+    assert.equal(calls.length, 1)
   }
 })

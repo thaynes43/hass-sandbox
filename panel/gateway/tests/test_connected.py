@@ -233,6 +233,23 @@ def test_speaker_unknown_and_unavailable_drop_track_and_volume() -> None:
         assert item.get("unknown", False) is (state == "unknown")
 
 
+def test_only_the_home_speaker_says_that_it_is_muted() -> None:
+    data = binding()
+    key = "media_player.test_speaker"
+    data["views"]["home"] = [_item("speaker", key, "music", ["volume_level"])]
+    data["views"]["rooms/shed"] = [_item("item_098", key, "media", ["volume_level"])]
+    policy = load_policy(data)
+    for state in ("playing", "idle"):
+        for muted in (True, False, None, "on", 1):
+            attrs = {key: {"volume_level": 0.25, "is_volume_muted": muted}}
+            item = project_view(policy, "home", {key: state}, attrs)["speaker"]
+            assert item["attributes"] == {"volume_level": 0.25}
+            assert item.get("muted") is (True if muted is True else None)
+            assert "muted" not in project_view(policy, "rooms/shed", {key: state}, attrs)["item_098"]
+    lost = project_view(policy, "home", {key: "unavailable"}, {key: {"is_volume_muted": True}})["speaker"]
+    assert "muted" not in lost
+
+
 def test_unbounded_or_nested_attribute_values_are_dropped() -> None:
     policy = load_policy(binding())
     for bad in [float("nan"), float("inf"), 10**16, {"x": 1}, [1], None, "x" * 256]:

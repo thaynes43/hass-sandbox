@@ -4,14 +4,12 @@
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   // A short display keeps every fault and dependency, five checks, and the number it leaves out.
-  const FEW = 5
-  const quiet = (entry: Entry) => entry.state === null || entry.state === 'ok'
-  const rest = $derived(entries.filter((entry) => entry.kind === 'checker').slice(FEW).filter(quiet))
+  const rest = $derived(entries.filter((entry) => entry.kind === 'checker').slice(5).filter(({ state }) => !state || state === 'ok'))
 
-  /** How long the oldest failing result has failed, from the gateway's time in epoch seconds. */
+  /** How long the oldest failing result has failed. The gateway sends its epoch second with a failing check only. */
   function failing(entry: Entry): string {
     const since = Number((entry.healthReport as { since?: unknown } | undefined)?.since)
-    return since > 0 && !quiet(entry) ? elapsed(now - since * 1000) : ''
+    return since ? elapsed(now - since * 1000) : ''
   }
 </script>
 

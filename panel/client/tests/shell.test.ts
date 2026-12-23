@@ -14,13 +14,15 @@ import { createModuleSlot } from '../src/core/modules.ts'
 import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.ts'
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
 import { PanelSession } from '../src/core/session.ts'
-import { TelemetryCollector, sanitizeMetrics, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
+import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
+import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
 import {
   VersionWatcher,
   parseVersion,
   reloadAttemptsFrom,
   reloadTargetFrom,
   reloadUrl,
+  scriptMissing,
 } from '../src/core/version.ts'
 import { flush, read } from './helpers.ts'
 
@@ -207,7 +209,9 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
   telemetry.recordHeap(20_000_000.4)
 
   assert.equal(telemetry.flush(send), true)
-  assert.deepEqual(sent[0], {
+  // The report as Diagnostics shows it.
+  const shown = sanitizeMetrics(sent[0])
+  assert.deepEqual(shown, {
     tapCount: 100,
     tapP95Ms: 95,
     tapMaxMs: 100,
@@ -219,7 +223,7 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
     reconnectMaxMs: 400,
     reconnectTotalMs: 400,
   })
-  for (const value of Object.values(sent[0])) assert.equal(Number.isInteger(value), true)
+  for (const value of Object.values(shown)) assert.equal(Number.isInteger(value), true)
   // What the session puts on the wire for that report.
   assert.equal(
     JSON.stringify(toWireMetrics(sent[0])),
@@ -716,6 +720,20 @@ test('a touch or a command that lands while the version is being read again hold
   await idle(3_600_000)
   assert.deepEqual(targets, ['2'])
   assert.equal(calls, 4)
+})
+
+test('a failed script is told apart from a delivered one, with or without an error page', () => {
+  const entry = (name: string, responseStatus: number | undefined, decodedBodySize: number) =>
+    scriptMissing({ name: 'https://panel.invalid/assets/' + name, responseStatus, decodedBodySize })
+  // The gateway answers 403 and 404 with JSON, and an ingress answers 502 and 503 with a page.
+  for (const status of [403, 404, 502, 503]) for (const size of [0, 22, 2048]) assert.ok(entry('c-1.js', status, size))
+  assert.ok(entry('c-1.js', 0, 0), 'no answer at all')
+  assert.ok(!entry('c-1.js', 0, 900), 'a delivered file without a readable status')
+  assert.ok(!entry('c-1.js', 200, 900))
+  assert.ok(!entry('c-1.js', 304, 0))
+  assert.ok(!entry('c-1.js', undefined, 0), 'a browser that reports no status')
+  assert.ok(!entry('c-1.css', 503, 0), 'the loader asks for a stylesheet again by itself')
+  assert.ok(!entry('frame/1', 503, 0))
 })
 
 test('a script that failed to load brings a new page as soon as the server answers again', async () => {

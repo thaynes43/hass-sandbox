@@ -21,6 +21,7 @@
       <span class="said">
         <span>{reading.condition ?? (entry.kind === 'weather' ? '' : entry.label)}</span>
         <span class="muted">{reading.detail}{reading.detail && wind && ' · '}{wind}</span>
+        {#if entry.old}<span class="old">{entry.old}</span>{/if}
       </span>
       {#if source}<span class="muted by">{source}</span>{/if}
     </p>

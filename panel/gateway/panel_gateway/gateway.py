@@ -64,6 +64,9 @@ class TokenBucket:
         return False
 
 
+_SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt"})
+
+
 @dataclass
 class _Queued:
     request_id: str
@@ -93,6 +96,24 @@ class _Queued:
             and self.call.service in ("open_cover", "close_cover")
             and self.action.action_id in (self.action.feature + ".open_door", self.action.feature + ".close_door")
         )
+
+    @property
+    def shade_stop(self) -> bool:
+        return (
+            self.call is not None and self.call.domain == "cover" and self.call.service == "stop_cover"
+            and self.action.action_id == self.action.feature + ".shade_stop"
+        )
+
+    @property
+    def shade_motion(self) -> bool:
+        return (
+            self.call is not None and self.call.domain == "cover"
+            and self.action.action_id.removeprefix(self.action.feature + ".") in _SHADE_MOTIONS
+        )
+
+    def stops(self, motion: _Queued) -> bool:
+        """Whether this is the Stop for that motion: a garage's or a shade's own, never the other's."""
+        return (self.door_stop and motion.door_motion) or (self.shade_stop and motion.shade_motion)
 
     @property
     def reserved_target(self) -> str | None:
@@ -238,6 +259,7 @@ class Gateway:
                         daily=self.upstream.forecasts.get(feature.entity),
                         hourly=self.upstream.hourly.get(feature.entity),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
+                        updated=self.upstream.updated.get(feature.entity),
                         sun=self.upstream.sun.get(feature.entity, {}),
                         now=self._wall(),
                     )
@@ -738,11 +760,11 @@ class Session:
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call)
         target = item.reserved_target
-        # Only a separately granted, moving-only garage Stop can overlap an
-        # Open/Close. It holds its own reservation through confirmation, even
+        # Only a separately granted Stop can overlap a motion: a garage's, while the
+        # door moves, or a shade's. It holds its own reservation until its answer, even
         # if the original command finishes first or belongs to another display.
         if target is not None and any(
-            not (item.door_stop and prior.door_motion)
+            not item.stops(prior)
             for session in self.gw._sessions for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
@@ -830,11 +852,13 @@ class Session:
         item.answer = status
         await self._send(p.result(item.request_id, status))
 
-    def _interrupt_motion(self, entity_id: str, generation: int) -> None:
-        # An ACK, a timeout or an unrelated change is never proof of a stop.
+    def _interrupt_motion(self, stop: _Queued, entity_id: str, generation: int) -> None:
+        # An ACK, a timeout or an unrelated change is never proof of a stop. A shade that does
+        # not report its movement gives no proof at all: there the accepted Stop ends the motion's
+        # command, so that nobody waits for an end it was told not to reach. It claims no more.
         for session in self.gw._sessions:
             for prior in session._reserved_targets.get(entity_id, ()):
-                if prior.door_motion and prior.generation == generation:
+                if stop.stops(prior) and prior.generation == generation:
                     prior.interrupted = True
                     session.upstream_changed()
 
@@ -844,10 +868,10 @@ class Session:
             return
         if item.interrupted:
             return await self._answer(item, "interrupted")
-        # A previously queued Open/Close must not restart a stopped door
+        # A previously queued motion must not restart a stopped door or shade
         # while the Stop is still awaiting its own correlated observation.
-        if item.door_motion and (target := item.reserved_target) is not None and any(
-            prior.door_stop for session in self.gw._sessions
+        if (target := item.reserved_target) is not None and any(
+            prior.stops(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("target_pending")
@@ -881,7 +905,7 @@ class Session:
             ):
                 self.deny("target_ineligible_at_dispatch")
                 return await self._answer(item, "rejected")
-            if item.action.confirm_observation is not None:
+            if item.action.confirm_observation is not None or item.action.settled is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
 
@@ -905,12 +929,18 @@ class Session:
 
     async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         try:
+            if item.action.settled is not None and item.action.settled(item.initial_value):
+                self._interrupt_motion(item, entity_id, dispatch.generation)
+                return await self._answer(item, "confirmed")
             await self._await_observation(item, entity_id, dispatch)
         finally:
             self._release_target(item)
 
     async def _await_observation(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
-        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
+        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache.
+
+        ``_confirm`` has already answered an action whose ``settled`` rule held at dispatch.
+        """
         clock = self.gw.clock
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[item.action.feature]
@@ -931,8 +961,7 @@ class Session:
                 for value in self._correlated_values(item.action, feature, entity_id, dispatch):
                     # Judge this observation, never a mix with the cache now.
                     if item.action.confirm(item.args, value):
-                        if item.door_stop:
-                            self._interrupt_motion(entity_id, dispatch.generation)
+                        self._interrupt_motion(item, entity_id, dispatch.generation)
                         return await self._answer(item, "confirmed")
             remaining = deadline - clock.now()
             if remaining <= 0:

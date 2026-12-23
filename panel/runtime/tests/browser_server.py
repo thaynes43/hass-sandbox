@@ -267,6 +267,8 @@ async def main() -> None:
             response.headers["Content-Type"] = "image/jpeg" if ".jpg" in request.path else "image/png"
             response.headers["Content-Length"] = str(len(response.body))
             return response
+        if request.path.startswith("/local/photo-frame/live/"):
+            return connection.respond(404, "")  # a neighbor photo this house does not have
         assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
         response = connection.respond(200, json.dumps(calendar_events(request.path)))
         del response.headers["Content-Type"]
@@ -611,6 +613,10 @@ async def main() -> None:
                             record = records[key]
                             if args[0] == "lost":
                                 value = "unavailable"
+                            elif args[0] == "image":
+                                # Home Assistant reports when an image last changed as its state.
+                                key = BOARD_IMAGE
+                                value = "2025-01-01T11:58:42.123456+00:00"
                             else:
                                 attr = {
                                     "update": board_frame(updated=True),
@@ -740,7 +746,7 @@ async def main() -> None:
                             records[key]["a"]["categories"] = rows
                             records[key]["s"] = "partial"
                             change = {"s": "partial", "a": {"categories": rows}}
-                        elif cmd == "week" and args[0] in ("notice_rotate_paused", "notice_remove", "notice_restore"):
+                        elif cmd == "week" and args[0] in ("notice_rotate_paused", "notice_remove", "notice_restore", "notice_new", "notice_drop"):
                             key = "sensor.test_notices"
                             attrs = records[key]["a"]
                             if args[0] == "notice_rotate_paused":
@@ -749,6 +755,11 @@ async def main() -> None:
                                 items = attrs["notifications"]
                                 # Remove Pool reopening. Delivery expected stays active at its new raw index.
                                 update = {"active_index": 2, "notifications": items[:2] + items[3:]}
+                            elif args[0] == "notice_new":
+                                new = {"text": "Side gate open", "image_url": "/local/dashboard-notify/test_notice.png?v=2"}
+                                update = {"active_index": 0, "notifications": [new, *attrs["notifications"]]}
+                            elif args[0] == "notice_drop":
+                                update = {"active_index": 0, "notifications": attrs["notifications"][1:]}
                             else:
                                 update = notice_attributes()
                             attrs.update(update)

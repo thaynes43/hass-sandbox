@@ -11,9 +11,10 @@ import random
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from panel_gateway.art_reference import IDLE_URL_KEY, idle_art
+from panel_gateway.art_reference import COVER_KEYS, IDLE_URL_KEY, idle_art, player_cover
 from panel_gateway.board_frame import board_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -74,6 +75,14 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def color_text(value: object) -> str | None:
+    """HA's ``[hue, saturation]`` as whole-number text, or ``None`` when it is not one."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or any(type(n) not in (int, float) for n in value):
+        return None
+    hue, saturation = value
+    return f"{round(hue)},{round(saturation)}" if 0 <= hue <= 360 and 0 <= saturation <= 100 else None
+
+
 def _json_size(value: object) -> int | None:
     try:
         return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
@@ -83,6 +92,10 @@ def _json_size(value: object) -> int | None:
 
 def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
+    if key == "hs_color":
+        return color_text(raw)
+    if key == "supported_color_modes":
+        return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.
@@ -96,6 +109,9 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
     if key == PHOTO_OPTIONS_KEY:
         # The names beside it on the photo frame's picker, kept whole or not at all.
         return photo_names(raw)
+    if key in COVER_KEYS:
+        # Only which player it names and the cover's hash: never HA's access token, and no path.
+        return player_cover(raw)
     if key == _CHECKER_KEY:
         # Keep only fixed checker rows and sanitized, bounded results.
         # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).
@@ -272,6 +288,7 @@ class Upstream:
         self._forecast_demand: frozenset[str] = frozenset()
         self.forecasts: dict[str, list[Row]] = {}
         self.hourly: dict[str, list[Row]] = {}
+        self.updated: dict[str, float] = {}  # when HA last updated a forecast entity, in epoch seconds
         self.sun: dict[str, Row] = {}  # the sun beside each weather entity
         self._fc_rows: dict[str, dict[str, Any]] = {"sun": self.sun, "daily": self.forecasts, "hourly": self.hourly}
         # Each wanted entity has a daily subscription and, when asked for, one for the hours and
@@ -417,6 +434,23 @@ class Upstream:
         }, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
+
+    async def five_minute_means(self, entity_id: str, start: int, generation: int) -> object:
+        """HA's own means of one subscribed sensor since ``start`` (epoch seconds). Reads only."""
+        conn = self._conn
+        if (
+            conn is None or generation != self.generation or not entity_id.startswith("sensor.")
+            or not self.scope_ready(frozenset({entity_id}))
+        ):
+            raise UpstreamError("unavailable")
+        reply = await self._request(conn, {
+            "type": "recorder/statistics_during_period", "statistic_ids": [entity_id], "period": "5minute", "types": ["mean"],
+            "start_time": datetime.fromtimestamp(start, UTC).isoformat(),
+        }, self._limits.service_timeout)
+        found = reply.get("result")
+        if reply.get("type") != "result" or reply.get("success") is not True or not isinstance(found, dict):
+            raise UpstreamError("history_failed")
+        return found.get(entity_id, [])
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.
@@ -773,6 +807,7 @@ class Upstream:
         self.states.clear()
         self.attributes.clear()
         self.card_attributes.clear()
+        self.updated.clear()
         self._contexts.clear()
         self.state_revision += 1
 
@@ -1022,6 +1057,8 @@ class Upstream:
     def _merge_attributes(self, eid: str, delta: object, updated: object = None) -> None:
         """Replace stale values with bounded data, a schedule rejection marker, or absence."""
         self._merge_card_fields(eid, delta)
+        if eid in self._forecast_entities and isinstance(updated, (int, float)):
+            self.updated[eid] = updated
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return

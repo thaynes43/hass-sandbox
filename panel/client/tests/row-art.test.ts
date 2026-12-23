@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { countdownSheets } from '../src/core/countdown-view.ts'
-import { movieGlance, movieTurn } from '../src/core/movie-view.ts'
+import { countdownSheets } from '../src/core/countdown-sheet.ts'
+import { movieGlance } from '../src/core/movie-view.ts'
 import { noticeCard } from '../src/core/notice-view.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
@@ -30,20 +30,17 @@ test('only a 24-digit lowercase hex revision accompanies row text, and no other 
   }
 })
 
-test('movie art stays in page order across remakes and gaps', () => {
+test('movie art stays in list order across remakes and gaps', () => {
   const entries = [sensor('movies', [
     { ...movie, art: first }, { ...movie, year: '2026', art: second },
     { ...movie, title: 'Sun' }, { ...movie, title: 'Rain', art: first },
     { ...movie, title: 'Wind' },
   ])]
-  assert.deepEqual(movieGlance(entries, 0, 4)?.rows.map(row => row.art), [first, second, undefined, first])
-  const page = movieTurn(entries, 0, 4, null, 1)
-  const last = movieGlance(entries, 0, 4, page)
-  assert.deepEqual(last?.rows.map(row => row.title), ['Snow', 'Sun', 'Rain', 'Wind'])
-  assert.deepEqual(last?.rows.map(row => row.art), [second, undefined, first, undefined])
-  assert.equal(last?.rows[0].year, '2026')
-  assert.deepEqual([last?.label, last?.page, last?.pages], ['Movies on Plex', 1, 2])
-  assert.deepEqual(movieGlance(entries, 0, 4)?.rows.slice(0, 2).map(row => row.year), ['1990', '2026'])
+  const shelf = movieGlance(entries, 0)?.shelf
+  assert.equal(shelf?.label, 'Movies on Plex')
+  assert.deepEqual(shelf?.rows?.map(row => row.title), ['Snow', 'Snow', 'Sun', 'Rain', 'Wind'])
+  assert.deepEqual(shelf?.rows?.map(row => row.art), [first, second, undefined, first, undefined])
+  assert.deepEqual(shelf?.rows?.slice(0, 2).map(row => row.year), ['1990', '2026'])
 })
 
 test('a chosen notice follows its own current revision through a publisher update', () => {
@@ -54,7 +51,7 @@ test('a chosen notice follows its own current revision through a publisher updat
     const card = noticeCard(entries(art), 0, hold)
     return card?.slides[card.at]
   }
-  const hold = { key: 'sample', pin: { text: 'Later', index: 1 }, until: 1 }
+  const hold = { key: 'sample', id: noticeCard(entries(second), 0)!.slides[1].id, until: 1 }
   assert.equal(shown(second)?.src, './assets/art/' + first)
   assert.equal(shown(second, hold)?.src, './assets/art/' + second)
   assert.deepEqual(shown('/bad', hold)?.notice, { text: 'Later', active: false })

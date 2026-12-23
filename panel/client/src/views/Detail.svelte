@@ -9,6 +9,7 @@
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -41,7 +42,7 @@
       void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => {})
     }
     if (homeGroup === 'board') {
-      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => {})
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)
     }
     if (homeGroup === 'weather') {
       void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
@@ -65,7 +66,10 @@
       void import('./SchoolDetail.svelte').then(module => SchoolDetail = module.default, () => {})
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
-      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => {})
+      photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
+      // An answer that hangs must not keep the photo away.
+      setTimeout(() => { photoAsking = false }, 3000)
+      void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
       void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => movieFailed = true)
@@ -88,11 +92,12 @@
     }
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
-    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
+    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live))
+      : target.boardInfo ? rows.map(boardFact) : rows
   })
   const instrument = $derived(device && $detail?.key && entries.length === 1 &&
     (entries[0].roomOrder || controls?.has(entries[0])) &&
-    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene'].includes(entries[0].kind))
+    ['light', 'fan', 'cover', 'switch', 'lock', 'climate', 'scene', 'media_player', 'sensor', 'binary_sensor'].includes(entries[0].kind))
 
   // Both views stay reachable when the other one occupies the shared Home slot.
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
@@ -104,7 +109,8 @@
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
-  // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  // While a detail loads or if its chunk fails, keep the normal, live text cards. The board and the movies
+  // look nothing like those cards, so they are shown only when the chunk fails.
   let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
   let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
   let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()
@@ -119,14 +125,18 @@
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let photoEditorVisible = $state.raw(false)
+  // A display with controls waits for the editor's answer, so the sheet does not change its layout once it is open.
+  let photoAsking = $state.raw(false)
+  const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
+  let boardFailed = $state.raw(false)
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cinema={homeGroup === 'movies'} class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -137,27 +147,30 @@
       <button type="button" class="chip close" id="detail-back" data-testid="back" data-sheet-close>
         <Icon name="close" />Close
       </button>
-      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
+      <h1 class="grow ell">{title}</h1>
+      {#if instrument}<span class="muted ell">{$route.label}</span>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks', 'weather'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
-  {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
-    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => photoEditorVisible = value} />
+  {#if PhotoSettings && photoLive && epoch}
+    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
-  {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
-    <NowPlaying entry={entries[0]} />
-  {:else if device && instrument}
+  {#if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
       {@render device(entries[0])}
     </div>
+  {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+    <NowPlaying entry={entries[0]} />
   {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
+  {:else if board && !boardFailed && !$detail?.boardInfo}
+    <p class="muted" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
   {:else if homeGroup === 'movies' && !movieFailed}
@@ -184,6 +197,8 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
+  {:else if photoAsking && photoLive}
+    <p class="muted wait" role="status">Opening photos…</p>
   {:else if !photoEditorVisible}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}
@@ -247,42 +262,8 @@
       display: none;
     }
 
-    /* A neutral background lets the poster art carry the color. Keep one close
-       button and a central grabber without using extra height for the grabber. */
-    .frame main .home > .detail.cinema:not(.cctv) {
-      --ink: light-dark(#1e2333, #eef1fa);
-      --muted: light-dark(#545c6c, #b6bdce);
-      --surface: light-dark(#fff, #282a32);
-      --high: light-dark(#dce3ed, #383c47);
-      --line: light-dark(#c2c8d1, #ffffff24);
-      --primary: light-dark(#175997, #75baff);
-      --on-primary: light-dark(#fff, #07192c);
-      --sheet-pad: clamp(12px, 1.2vw, 20px);
-      padding-top: 6px;
-      padding-bottom: max(6px, env(safe-area-inset-bottom));
-      background: light-dark(#f0f3f8, #1c1d21);
-      color: var(--ink);
-      border-radius: 16px 16px 0 0;
-      gap: 4px;
-    }
-
-    .detail.cinema > .sheet-handle { position: absolute; top: 0; z-index: 1; }
-
-    .detail.cinema > .line {
-      --tap: 48px;
-      border-bottom: 1px solid var(--line);
-      padding-bottom: 6px;
-    }
-
-    .home .detail.cinema > .line h1 {
-      font: 700 clamp(13px, 1.4vh, 16px)/1.3 var(--font);
-      letter-spacing: .12em;
-      text-transform: uppercase;
-    }
-
-    /* Center single readings and short access lists. Keep longer lists scrollable. */
-    .room > .detail:has(> .sheets.single),
-    .home > .detail:has(> .access-sheets) {
+    /* Center single readings. Keep longer lists scrollable. */
+    .room > .detail:has(> .sheets.single) {
       height: fit-content;
       max-height: calc(100% - 96px);
       margin: auto;
@@ -293,9 +274,7 @@
     .room .sheets.single,
     .home > .detail > .access-sheets { flex: 0 1 auto; }
 
-    .home > .detail:has(> .access-sheets.single) { max-width: 760px; }
-
-    .home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 75vw; }
+    .access-symbol svg { width: 2.8em; height: 2.8em; }
 
     .room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
 
@@ -305,20 +284,22 @@
       display: none;
     }
 
-    .room > .detail:has(> .device-sheet) {
-      width: min(910px, 100% - 12vw);
-      height: min(550px, 100% - 96px);
+    /* One device: a centred card as tall as its controls, over the room it belongs to. */
+    .frame main .room > .detail.compact:not(.cctv) {
+      inset: 0;
+      width: min(720px, 100% - 2 * var(--inset));
+      height: fit-content;
+      max-height: calc(100% - 2 * var(--sheet-edge));
       margin: auto;
+      border-radius: calc(var(--card) + 4px);
     }
 
-    .device-sheet { display: flex; flex: 1; min-height: 0; overflow: auto; }
-
-    .room .detail:has(> .device-sheet) h1 { font-size: clamp(20px, 1.5vw, 26px); }
+    .compact > .line > .muted { max-width: 34%; }
 
     .frame main .room > .detail > .sheets.single,
     .frame main .home > .detail > .access-sheets { flex: 1; }
 
-    .frame main .room > .detail > .device-sheet { overflow-y: auto; min-height: 0; }
+    .device-sheet { overflow-y: auto; min-height: 0; }
 
     .sheet-handle {
       display: flex;
@@ -354,6 +335,8 @@
     :root:has(> body > .sheet-exit)::view-transition { pointer-events: none; }
 
     ::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
+
+    ::view-transition-old(scrim) { animation-duration: .16s; }
 
     @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
 
