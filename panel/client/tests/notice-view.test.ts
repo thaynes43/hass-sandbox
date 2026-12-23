@@ -249,11 +249,10 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   for (const hook of [
     'data-testid="notice-detail"',
     'data-testid="detail-{entry.key}"',
-    '<h2 class="grow ell">{entry.label}</h2>',
+    '{#if sheets.length > 1}<h2 class="ell">{entry.label}</h2>{/if}',
     '<h2>{entry.label}</h2>',
-    'data-testid="notice-previous"',
-    'data-testid="notice-next"',
     'data-testid="notice-live"',
+    'data-testid="notice-lost"',
     'data-testid="notice-position"',
     'data-testid="notice-active"',
     'data-testid="notice-text"',
@@ -267,12 +266,15 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|fetch\(|WebSocket|localStorage|sessionStorage|onMount/)
   assert.doesNotMatch(source, /https?:|\/\/[a-z]|<a\b|<img|\{@html|href=|\bsend\(|session\b|runtime\.ts/i)
   assert.equal(source.match(/\$effect\(/g)?.length, 1, 'one reactive cleanup for removed selections')
-  // Steps and Back to live are chips, and a chip is at least the 64px touch target.
-  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 6)
-  assert.match(source, /\.top,\s*nav \{[^}]*min-height: var\(--tap\)/)
-  // The stage leaves a vertical move to the page, so a swipe never blocks scrolling the text.
-  assert.match(source, /\.stage \{[^}]*touch-action: pan-y/)
-  assert.match(source, /class="words scroll"/)
+  // Hold, Back to live and OK are chips, and a chip is at least the 64px touch target. So are the steps here.
+  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 3)
+  assert.match(source, /\.notice :global\(\.deck-step\) \{\s*width: var\(--tap\);\s*height: var\(--tap\)/)
+  // Turning is the carousel's, as on Home: a picture stays until the next one is ready. It never reaches the publisher.
+  assert.match(source, /<Carousel \{slides\} at=\{sheet\.index\}[^]*?turn=\{\(_, to\) => \{ if \(to\) place\(entry\.key, pinAt\(sheet\.notices, slides\.indexOf\(to\)\)\) \}\}>/)
+  assert.doesNotMatch(source, /Photo|swipeStep/)
+  // The words leave a vertical move to the page, so a long notice scrolls.
+  assert.match(source, /\.words \{[^}]*touch-action: pan-y/)
+  assert.match(source, /class="words scroll" class:alone=\{!notice\?\.art\}/)
 })
 
 // The Home card: slides of the carousel, and a reader's place among them.
@@ -534,6 +536,6 @@ test('the detail sends nothing itself, leaves shared actions to a live epoch, an
   assert.doesNotMatch(source.replaceAll("import.meta.env.VITE_PANEL_CONTROLS === '1'", ''), /cardRequest|toggle_pause|sendGranted|controls\b/i)
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}[\s\S]{0,120}<NoticeActions/)
   assert.equal(source.match(/<NoticeActions/g)?.length, 1)
-  assert.match(source, /\{#if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
+  assert.match(source, /\{:else if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
   assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => place\(entry\.key, holdPin\(sheet\)\)\}/)
 })

@@ -42,6 +42,17 @@ export interface NoticeCard {
 const slide = (id: string, text: string, art?: string, notice?: Notice): NoticeSlide =>
   ({ id, key: id + art, text, notice, ...(art && { src: './assets/art/' + art }) })
 
+/** One slide a notice. Two with the same words and time still have a key each. */
+export function noticeSlides(notices: readonly Notice[]): NoticeSlide[] {
+  const slides: NoticeSlide[] = []
+  for (const notice of notices) {
+    let id = `${notice.createdAt} ${notice.text}`
+    while (slides.some((other) => other.id === id)) id += '+'
+    slides.push(slide(id, notice.text, notice.art, notice))
+  }
+  return slides
+}
+
 /**
  * What the Home card turns through. Only a reported notice is ever a slide: a count, a status
  * word or an unlisted place is not, so a publisher on an unlisted notice leaves the card on
@@ -54,12 +65,7 @@ export function noticeCard(entries: readonly Entry[], now: number, hold?: Notice
   const entry = listed.find(({ key }) => key === hold?.key) ?? listed[0] ?? entries[0]
   if (!entry) return null
   const notices = listed.length ? entry.notices! : []
-  const slides: NoticeSlide[] = []
-  for (const notice of notices) {
-    let id = `${notice.createdAt} ${notice.text}`
-    while (slides.some((other) => other.id === id)) id += '+'
-    slides.push(slide(id, notice.text, notice.art, notice))
-  }
+  const slides = noticeSlides(notices)
   if (!slides.length) {
     slides.push(slide('', away(entry) ? 'Notifications unavailable'
       : entry.state === '0 notifications' ? 'No new notifications' : 'Nothing to show right now', entry.idleArt))

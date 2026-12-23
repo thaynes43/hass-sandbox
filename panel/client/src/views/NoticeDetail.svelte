@@ -1,10 +1,11 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
+  import Carousel from './Carousel.svelte'
   import Facts from './Facts.svelte'
   import NoticeActions from './NoticeActions.svelte'
-  import Photo from './Photo.svelte'
   import { cardEpoch } from '../core/card-actions.ts'
-  import { holdPin, noticeSheet, priorityText, stepPin, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
-  import { keyStep, lifetimeText, swipeStep, type KeyPress } from '../core/notice-view.ts'
+  import { holdPin, noticeScale, noticeSheet, pinAt, priorityText, stepPin, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
+  import { keyStep, lifetimeText, noticeSlides, type KeyPress } from '../core/notice-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -19,7 +20,6 @@
   // The sensor the arrow keys turn: the one last touched or focused, else the first with more than one text.
   let current: string | null = null
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
-  let touch: globalThis.PointerEvent | null = null
 
   const sheets = $derived(entries.map((entry) => noticeSheet(entry, now, Object.hasOwn(pins, entry.key) ? pins[entry.key] : null)))
 
@@ -62,21 +62,6 @@
     event.preventDefault()
     turn(sheet, delta)
   }
-
-  // A mouse keeps its drag for selecting text. The stage pans up and down natively, so a
-  // vertical move scrolls the text and ends here as a cancel.
-  function down(key: string, event: globalThis.PointerEvent): void {
-    current = key
-    touch = event.isPrimary && event.pointerType !== 'mouse' ? event : null
-  }
-
-  function up(sheet: NoticeSheet, event: globalThis.PointerEvent): void {
-    const start = touch
-    touch = null
-    if (!start || start.pointerId !== event.pointerId) return
-    const delta = swipeStep(event.clientX - start.clientX, event.clientY - start.clientY)
-    if (delta) turn(sheet, delta)
-  }
 </script>
 
 <svelte:window {onkeydown} />
@@ -88,8 +73,7 @@
     {#if sheet.mode === 'list' && sheet.shown}
       {@const shown = sheet.shown}
       {@const count = sheet.notices.length}
-      {@const priority = priorityText(shown.priority)}
-      {@const lifetime = lifetimeText(shown, now)}
+      {@const slides = noticeSlides(sheet.notices)}
       <article
         class="card notice"
         data-testid="detail-{entry.key}"
@@ -98,26 +82,10 @@
         data-index={sheet.index}
         data-count={count}
         onfocusin={() => (current = entry.key)}
+        onpointerdown={() => (current = entry.key)}
       >
-        <div class="line top">
-          <h2 class="grow ell">{entry.label}</h2>
-          {#if sheet.summary}
-            <span class="summary muted ell" data-testid="notice-summary">{sheet.summary}</span>
-          {/if}
-          {#if sheet.paused}
-            <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
-          {/if}
-          {#if sheet.live}
-            <span class="chip tint" data-testid="notice-following"><Icon name="notifications" />Live</span>
-            {#if count > 1}
-              <button type="button" class="chip" data-testid="notice-hold" onclick={() => place(entry.key, holdPin(sheet))}>Hold here</button>
-            {/if}
-          {:else}
-            <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
-              <Icon name="undo" />Back to live
-            </button>
-          {/if}
-        </div>
+        <!-- The sheet is already called Notifications. A list has a name only where there are several. -->
+        {#if sheets.length > 1}<h2 class="ell">{entry.label}</h2>{/if}
         {#if sheet.lost || pins[entry.key] === null}
           <div class="banner warn" role="status" data-testid="notice-lost">
             <Icon name="alert" />
@@ -125,80 +93,53 @@
             <button type="button" class="chip" data-testid="notice-lost-ok" onclick={() => place(entry.key, null)}>OK</button>
           </div>
         {/if}
-        <div
-          class="stage"
-          class:active={shown.active}
-          role="group"
-          aria-label="Notice {sheet.index + 1} of {count}"
-          data-testid="notice-stage"
-          onpointerdown={(event) => down(entry.key, event)}
-          onpointerup={(event) => up(sheet, event)}
-          onpointercancel={() => (touch = null)}
-        >
-          <p class="line">
-            {#if shown.active}
-              <span class="tag mark" data-testid="notice-active"><Icon name="check" />On display now</span>
-            {:else}
-              <span class="mark muted" data-testid="notice-inactive">Not on display now</span>
+        {#snippet foot(dots: Snippet)}
+          <div class="foot">
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined}
+              {@const onDisplay = sheet.notices[sheet.activeIndex]}
+              <NoticeActions
+                {epoch}
+                {count}
+                live={{ paused: sheet.paused, text: onDisplay?.text, createdAt: onDisplay?.createdAt }}
+                onDisplay={shown.active}
+                ondismissed={() => place(entry.key, null)}
+              />
+            {:else if sheet.paused}
+              <span class="tag" data-testid="notice-rotation-paused">Rotation paused</span>
             {/if}
-            {#if priority}
-              <span class="mark" class:tag={shown.priority === 100} class:muted={shown.priority !== 100} data-testid="notice-priority">{priority}</span>
+            {#if count > 1}
+              {#if sheet.live}
+                <button type="button" class="chip" data-testid="notice-hold" onclick={() => place(entry.key, holdPin(sheet))}>Hold here</button>
+              {:else}
+                <button type="button" class="chip primary" data-testid="notice-live" onclick={() => place(entry.key, null)}>
+                  <Icon name="undo" />Back to live
+                </button>
+              {/if}
+              {@render dots()}
+              <span class="count" data-testid="notice-position">{sheet.index + 1} of {count}</span>
             {/if}
-            {#if lifetime}
-              <span class="mark muted" data-testid="notice-lifetime">{lifetime}</span>
-            {/if}
-            <span class="count" data-testid="notice-position">{sheet.index + 1} of {count}</span>
-          </p>
-          <div class="caption">
-            {#if sheets.length === 1 && shown.art}
-              <Photo art revision={shown.art} />
-            {/if}
-            <div class="words scroll">
-              <p
-                class="text"
-                class:xl={sheet.scale === 'xl'}
-                class:lg={sheet.scale === 'lg'}
-                data-testid="notice-text"
-                aria-live="polite"
-              >{shown.text}</p>
-            </div>
           </div>
-        </div>
-        {#if count > 1}
-          <nav class="line" aria-label="{entry.label} notices">
-            <button
-              type="button"
-              class="chip step"
-              data-testid="notice-previous"
-              onclick={() => turn(sheet, -1)}
-            >
-              <Icon name="back" />Previous
-            </button>
-            <span class="pips" aria-hidden="true">
-              {#each sheet.notices as notice, at (at)}
-                <span class="pip" class:here={at === sheet.index} class:now={notice.active}></span>
-              {/each}
+        {/snippet}
+        <!-- A turn here is the reader's own. Only the actions reach the other displays. -->
+        <Carousel {slides} at={sheet.index} label="{entry.label} notices" icon="notifications" {foot}
+          turn={(_, to) => { if (to) place(entry.key, pinAt(sheet.notices, slides.indexOf(to))) }}>
+          {#snippet children({ text, notice })}
+            {@const priority = priorityText(notice?.priority)}
+            {@const lifetime = notice && lifetimeText(notice, now)}
+            <span class="words scroll" class:alone={!notice?.art}>
+              {#if notice?.active}
+                <span class="tag" data-testid="notice-active"><Icon name="check" />On display now</span>
+              {:else}
+                <span class="mark" data-testid="notice-inactive">Not on display now</span>
+              {/if}
+              <span class="text {noticeScale(text)}" data-testid="notice-text">{text}</span>
+              {#if lifetime}<span class="mark" data-testid="notice-lifetime">{lifetime}</span>{/if}
+              {#if priority}
+                <span class={notice?.priority === 100 ? 'tag' : 'mark'} data-testid="notice-priority">{priority}</span>
+              {/if}
             </span>
-            <button
-              type="button"
-              class="chip step"
-              data-testid="notice-next"
-              onclick={() => turn(sheet, 1)}
-            >
-              Next<Icon name="next" />
-            </button>
-          </nav>
-        {/if}
-        {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined}
-          {@const onDisplay = sheet.notices[sheet.activeIndex]}
-          <NoticeActions
-            {epoch}
-            {count}
-            live={{ paused: sheet.paused, text: onDisplay?.text, createdAt: onDisplay?.createdAt }}
-            onDisplay={shown.active}
-            ondismissed={() => place(entry.key, null)}
-          />
-        {/if}
+          {/snippet}
+        </Carousel>
       </article>
     {:else}
       <article class="card fact plain" data-testid="detail-{entry.key}" data-tone={reading.tone} data-view={sheet.mode}>
@@ -250,78 +191,67 @@
     max-width: 920px;
   }
 
-  .notice,
-  .stage {
+  .notice {
     display: flex;
     flex-direction: column;
     gap: 12px;
-  }
-
-  .notice {
     overflow-wrap: anywhere;
   }
 
-  .top,
-  nav {
+  .notice > h2 {
     flex: none;
-    min-height: var(--tap);
   }
 
-  .summary {
-    flex: 0 1 40%;
-    text-align: right;
-  }
-
-  /* The text sits on a raised stage. Its edge is the second sign, after the words, of what is on display. */
-  .stage {
+  .notice > :global(.deck) {
     flex: 1;
-    min-height: 0;
-    padding: 16px 24px 20px;
-    background: var(--high);
-    border-left: 8px solid var(--line);
-    border-radius: var(--control);
-    touch-action: pan-y;
+    gap: 16px;
   }
 
-  .stage.active {
-    border-left-color: var(--primary);
+  .notice :global(.deck-view) {
+    border-radius: var(--inner);
   }
 
-  .mark {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font: var(--label);
+  /* Alone in the sheet, the words stand beside the picture. Side by side, they stay under it, as on Home. */
+  .solo :global(.deck-slide) {
+    grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+    gap: 32px;
   }
 
-  .count {
-    font: var(--title);
-    white-space: nowrap;
+  .solo .words {
+    grid-area: 1 / 2;
+    align-content: safe center;
   }
 
-  .caption {
-    display: grid;
-    flex: 1;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-    min-height: 0;
-  }
-
-  .caption:has(:global(img.art)) {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    gap: 24px;
-  }
-
-  .caption :global(img.art) {
-    height: 100%;
+  .solo :global(.deck-none),
+  .solo :global(.deck-slide > img) {
     align-self: center;
-    object-fit: contain;
-    pointer-events: none;
+    height: auto;
+    max-height: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--inner);
+  }
+
+  /* A notice without a picture has the whole width for its words. */
+  .notice :global(.deck-slide:has(> .alone) > .deck-none) {
+    display: none;
+  }
+
+  .solo .words.alone {
+    grid-column: 1 / -1;
   }
 
   .words {
-    min-width: 0;
+    display: grid;
+    justify-items: start;
+    gap: 16px;
     min-height: 0;
-    align-content: safe center;
+    text-align: left;
+    touch-action: pan-y;
+  }
+
+  .mark {
+    color: var(--muted);
+    font: var(--label);
   }
 
   .text {
@@ -339,38 +269,43 @@
     letter-spacing: -1px;
   }
 
-  /* A chip is the card's own color, so the two steps take the raised one to stay visible on it. */
-  .step {
+  .foot {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 16px;
+    min-width: 0;
+    min-height: var(--tap);
+  }
+
+  .foot > :global(.actions) {
+    flex: 1;
+    order: 1;
+  }
+
+  .foot > :global(.deck-dots) {
+    flex: 0 1 auto;
+    order: 2;
+    margin-left: auto;
+  }
+
+  .count {
+    order: 3;
+    font: var(--label);
+    white-space: nowrap;
+  }
+
+  .foot > .chip {
     flex: none;
-    min-width: 200px;
     background: var(--high);
   }
 
-  /* One mark per text: the wide one is the text shown, the filled one is on display. */
-  .pips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .pip {
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--muted);
-    border-radius: var(--pill);
-  }
-
-  .pip.here {
-    width: 36px;
-    border-color: var(--ink);
-    background: var(--ink);
-  }
-
-  .pip.now {
-    border-color: var(--primary);
+  .foot > .chip.primary {
     background: var(--primary);
+  }
+
+  .notice :global(.deck-step) {
+    width: var(--tap);
+    height: var(--tap);
   }
 </style>
