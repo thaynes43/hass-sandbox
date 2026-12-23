@@ -181,7 +181,8 @@ test('once mounted from the detail, the view holds the Home and idle guardrails'
   const { violations, coverage } = inspectPanel(files)
   assert.deepEqual(violations, [])
   const without = detail.replace("void import('./NowPlaying.svelte')", 'void Promise.resolve()')
-  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 2)
+  // The view itself, its controls and the volume keys in them.
+  assert.equal(coverage.homeTemplatesInspected, inspectPanel(new Map(files).set(DETAIL, without)).coverage.homeTemplatesInspected + 3)
 })
 
 test('the music views compile without warnings and reach nothing but the card route', () => {

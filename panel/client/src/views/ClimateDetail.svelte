@@ -63,7 +63,7 @@
   {#each rows as [name, value] (name)}
     <p class="temp">
       <span class="muted">{name}</span>
-      <span class={value ? 'num' : 'none'}>{value ?? NOT_REPORTED}</span>
+      <span class="{value ? 'num' : 'none'}">{value ?? NOT_REPORTED}</span>
     </p>
   {/each}
 {/snippet}
