@@ -37,7 +37,7 @@
 </script>
 
 {#snippet key(act: () => void, text: string, id: string, off: boolean, name?: string, pressed?: boolean, busy?: boolean)}
-  <button type="button" class="chip" data-testid={id} aria-label={name} aria-pressed={pressed} aria-busy={busy} disabled={off}
+  <button type="button" class="chip" class:tint={pressed} data-testid={id} aria-label={name} aria-pressed={pressed} aria-busy={busy} disabled={off}
     onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>{text}</button>
 {/snippet}
@@ -48,7 +48,7 @@
     {@const value = wanted(end)}
     {@const { min, max, step: size } = limits!}
     <div class="target {end === 'low' || entry.state === 'heat' ? 'warm' : 'cool'}" style:--now={share(entry.attributes.current_temperature)}>
-      <p><span>{names[end]}</span> <span class="wanted" data-testid="target-{end}">{degrees(value)}</span></p>
+      <p><span class="muted">{names[end]}</span> <span class="wanted" data-testid="target-{end}">{degrees(value)}</span></p>
       {@render key(nudge(entry, end, -1), '−', `${end}-down`, step(limits!, target, end, -1) === undefined, `Lower ${names[end]} for ${entry.label}`)}
       <Slider level={{ enabled: true, pending: false, note: '', value: value / size, invoke: marks => own.place(entry, end, marks * size) }} of={entry.key + entry.state}
         shown={target[end]! / size} look="mark" min={min / size} max={max / size} testid="{end}-slide" text={degrees(value)} name="{names[end]} for {entry.label}"
@@ -58,14 +58,14 @@
   {/each}
   {#each offers(entry).keys as { op, name, now, all } (op)}
     <div class="choice" role="group" aria-label="{name} of {entry.label}">
-      <span>{name}</span>
+      <span class="muted">{name}</span>
       {#each all as [value, label] (value)}
         {@const on = (asked.choice[op] ?? now) === value}
         {@render key(choose(entry, op, value), label, `${op}-${value}`, false, undefined, on, on && op in asked.choice)}
       {/each}
     </div>
   {/each}
-  <p class="told" role="status">{note}</p>
+  <p class="told muted" role="status">{note}</p>
 </div>
 {:else}
   {@render children()}
@@ -75,18 +75,16 @@
   .keys { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .target, .choice { display: flex; align-items: center; gap: 8px; }
   .target > p { flex: 0 0 118px; }
-  p > :first-child, .choice > span { display: block; color: var(--muted); font: 400 17px/22px var(--font); }
+  .muted { display: block; min-height: 22px; font: 400 17px/22px var(--font); }
   .choice > span { flex: 0 0 62px; }
   .wanted { font: 500 34px/1.1 var(--font); letter-spacing: -.02em; }
   .warm { --tone: var(--warm); }
   .cool { --tone: var(--cool); }
   /* The line on the track is the temperature now. */
   .target { --at-now: calc(8px + var(--now) * (100% - 16px)); --track: linear-gradient(to right, transparent calc(var(--at-now) - 2px), var(--ink) 0 calc(var(--at-now) + 2px), transparent 0), color-mix(in oklab, var(--tone) 38%, var(--high)); }
-  button { flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 6px; background: var(--high); color: var(--ink); touch-action: pan-y; font: 500 18px/1.15 var(--font); }
+  button { flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 6px; touch-action: pan-y; font: 500 18px/1.15 var(--font); white-space: normal; }
+  button:not(.tint) { background: var(--high); }
   .target > button { flex: 0 0 60px; min-height: 60px; font-size: 28px; }
   button:disabled { opacity: .5; }
-  button[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
   button[aria-busy='true'] { background: color-mix(in oklab, var(--selected) 55%, var(--high)); }
-  button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
-  .told { min-height: 22px; color: var(--muted); font: 400 17px/22px var(--font); }
 </style>
