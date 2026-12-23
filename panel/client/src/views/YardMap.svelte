@@ -5,7 +5,7 @@
   // The gateway pins positions 1 to 19 to exact lights (`_FRONT_YARD_POSITIONS`).
   const SHORTCUTS = ['', 'All lilies', 'All callas', 'Porch', 'Front door']
   const ICONS = {
-    lily: 'M12 2.5l2.7 2.9L18.5 3v6.2a6.5 6.5 0 0 1-5.5 6.4v1.7c1.2-2.4 3.7-3.8 7-3.8-.4 4.6-3 7.5-8 8-5-.5-7.6-3.4-8-8 3.3 0 5.8 1.4 7 3.8v-1.7a6.5 6.5 0 0 1-5.5-6.4V3l3.8 2.4Z',
+    lily: 'M12 2l3 3.4L19 3v7a7 7 0 0 1-6 6.9V22h-2v-5.1A7 7 0 0 1 5 10V3l4 2.4Z',
     calla: 'M7.7 3a4.7 4.7 0 0 1 4.3 2.8 4.7 4.7 0 1 1 6.2 6.2 4.7 4.7 0 1 1-6.2 6.2 4.7 4.7 0 1 1-6.2-6.2A4.7 4.7 0 0 1 7.7 3ZM12 9.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z',
     porch: 'M12 6.5c5.8 0 10 2.4 10 5.5s-4.2 5.5-10 5.5S2 15.1 2 12s4.2-5.5 10-5.5Zm0 2c-4.7 0-8 1.7-8 3.5 0 .8.6 1.5 1.7 2.1C7 12.7 9.3 12 12 12s5 .7 6.3 2.1C19.4 13.5 20 12.8 20 12c0-1.8-3.3-3.5-8-3.5Z',
     door: 'M12 2a2 2 0 0 1 2 2v2l4 3H6l4-3V4a2 2 0 0 1 2-2ZM7.5 10.5h9L15 19H9ZM10 20.5h4V22h-4Z',
@@ -32,8 +32,18 @@
 
   let shape = $derived(shapes[revision])
   let list = $state(false)
+  // The markers keep their places while the picture loads. If none has arrived
+  // by then the list stands in. A picture lost later leaves the map usable.
+  let late = $state(false)
+  let wait: ReturnType<typeof setTimeout>
+  $effect(() => {
+    wait = setTimeout(() => { late = true }, 2500)
+    return () => clearTimeout(wait)
+  })
   function measure(event: globalThis.Event) {
     const { naturalWidth, naturalHeight } = event.target as globalThis.HTMLImageElement
+    clearTimeout(wait)
+    late = false
     if (naturalHeight) shape = shapes[revision] = naturalWidth / naturalHeight
   }
 
@@ -53,7 +63,7 @@
   }
 </script>
 
-<div class="yard" class:list style:--shape={shape} onloadcapture={measure}>
+<div class="yard" class:late class:list style:--shape={shape} onloadcapture={measure}>
   <Photo yard {revision} />
   {#each entries as entry (entry.key)}
     {@const power = controls?.power(entry)}

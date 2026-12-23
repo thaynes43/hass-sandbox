@@ -11,13 +11,8 @@
   min-width: 0;
 }
 .room[data-room='front-yard'] .stack:empty,
-.yard:not(.list):has(.yard-bg) + .banks { display: none; }
-/* While the picture loads, or drops out in a brief reconnect, the markers keep
- * their places on plain ground. After 2.5 s without one the list stands in. */
-.yard:not(:has(.yard-bg)) { animation: yard-gone 0s 2.5s forwards; }
-.yard:not(.list, :has(.yard-bg)) + .banks { animation: yard-wait 2.5s; }
-@keyframes yard-gone { to { display: none; } }
-@keyframes yard-wait { from, to { display: none; } }
+.yard.late,
+.yard:not(.list, .late) + .banks { display: none; }
 .yard + .banks { flex: 1; }
 .yard {
   position: relative;
