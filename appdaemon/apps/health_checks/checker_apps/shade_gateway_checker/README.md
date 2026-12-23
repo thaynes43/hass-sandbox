@@ -58,6 +58,11 @@ value was already below `healthy_floor`) is deliberately *not* flagged here
 
 - **Start**: the first implausible drop while no episode is active sets
   `disconnect_since = now`.
+- **Becomes the gateway's**: the drop that brings the episode to
+  `min_shades_for_gateway` distinct shades sets `disconnect_since = now` once
+  more. Until then it was a shade's own fault, and one dead shade can keep the
+  episode open for days. Counted from that first shade, the grace period would
+  be over at once: a page and a PoE cycle with no countdown.
 - **Continues**: any further implausible drop (including a shade that
   bounced back to 100% and then dropped to 0% again) refreshes the global
   `last_zero_time` but does **not** reset `disconnect_since` — a mid-episode

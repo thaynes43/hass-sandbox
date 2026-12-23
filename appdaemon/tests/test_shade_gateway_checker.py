@@ -1150,6 +1150,45 @@ class TestGatewayAttribution:
 
         app._start_repair.assert_called_once()
 
+    def test_a_dead_shade_does_not_start_the_gateways_clock(self):
+        """One shade dead for days is a shade fault and the gateway counts as
+        healthy. When a second one drops, the gateway's outage starts there:
+        a warning and a countdown, not an instant page and PoE cycle."""
+        app = _make_app(dict(GATEWAYS_ARGS))
+        _init_only(app)
+        app._cached_auto_repair_enabled = True
+        app._cached_auto_repair_delay_min = 120
+        app._start_repair = MagicMock()
+        _start_episode(app, "sensor.test_shade_a_battery", minutes_ago=3 * 24 * 60)
+        app._evaluate_auto_repair()
+        assert app._build_results()[0]["status"] == "ok"
+
+        _start_episode(app, "sensor.test_shade_b_battery")
+        app._evaluate_auto_repair()
+
+        app._start_repair.assert_not_called()
+        assert app._repair_status == REPAIR_PENDING
+        remaining = app._auto_repair_deadline - datetime.datetime.now()
+        assert datetime.timedelta(minutes=119) < remaining <= datetime.timedelta(minutes=120)
+        assert app._build_results()[0]["status"] == "warning"
+
+    def test_later_drops_do_not_move_the_gateways_clock(self):
+        """Flapping shades, and a third one, belong to the same outage."""
+        app = _make_app(dict(GATEWAYS_ARGS))
+        _init_only(app)
+        _start_episode(
+            app,
+            "sensor.test_shade_a_battery",
+            "sensor.test_shade_b_battery",
+            minutes_ago=200,
+        )
+        began = app._disconnect_since
+
+        _start_episode(app, "sensor.test_shade_a_battery")
+        _start_episode(app, "sensor.test_shade_c_battery")
+
+        assert app._disconnect_since == began
+
     def test_probe_outage_past_deadline_starts_repair_without_shades(self):
         """An unreachable gateway (confirmed probes) drives the PoE cycle even
         when no battery sensor ever showed the drop signature."""
