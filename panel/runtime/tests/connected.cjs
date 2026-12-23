@@ -2813,12 +2813,15 @@ async function checkWeek(display) {
   const ports = menu.getByTestId('lunch-menu-scroll')
   assert.equal(await sections.count(), 2)
   assert.equal(await ports.count(), 2)
+  // The whole published menus. The day's summary text stops at 512 characters, the card does not.
+  const choices = current.map(({ title }) => lunchReport.lunchMenus.schools
+    .find(school => school.title === title).days.find(day => day.date === date).options)
+  assert.deepEqual(choices.map(list => list.length), [18, 18])
   for (let school = 0; school < current.length; school++) {
-    // These synthetic fixture names contain no commas. Preserve each complete
-    // choice in source order, allowing separately rendered option numbers.
+    // Preserve each complete choice in source order, allowing separately rendered option numbers.
     const rendered = await sections.nth(school).locator('.lunch-menu').innerText()
     let after = 0
-    for (const choice of current[school].text.split(', ')) {
+    for (const choice of choices[school]) {
       const found = rendered.indexOf(choice, after)
       assert.ok(found >= after, 'complete published choice for ' + current[school].title + ': ' + choice)
       after = found + choice.length
@@ -2827,7 +2830,7 @@ async function checkWeek(display) {
   const items = /\b(?:Soup|Salad|Fruit bowl|Yogurt cup) \d\b/g
   const shown = (await menu.innerText()).match(items) ?? []
   assert.equal(shown.length, 4)
-  assert.deepEqual([...shown].sort(), current.flatMap(row => row.text.match(items) ?? []).sort())
+  assert.deepEqual([...shown].sort(), choices.flat().filter(choice => choice.match(items)).sort())
   // Both school names and some food remain in view together. The containing
   // board stays fixed; only the two independent menu regions can scroll.
   for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
@@ -2840,7 +2843,15 @@ async function checkWeek(display) {
       const card = el.closest('button').getBoundingClientRect()
       const inside = (rect, bounds) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
         rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1
+      const words = selector => {
+        const range = document.createRange()
+        range.selectNodeContents(el.closest('button').querySelector(selector))
+        return [...range.getClientRects()]
+      }
       return {
+        // With the warning beside them the name keeps one line, and the day is whole.
+        name: words('.head > .title').length,
+        day: words('[data-testid="lunch-date"]').every(line => inside(line, card) && line.bottom <= clip.top + 1),
         fixed: el.scrollHeight <= el.clientHeight + 1 && inside(clip, card),
         schools: Array.from(el.querySelectorAll('[data-testid="lunch-school-section"]'), section => {
           const school = section.querySelector('.lunch-school')
@@ -2870,6 +2881,8 @@ async function checkWeek(display) {
       }
     })
     assert.ok(preview.fixed, 'lunch board fits its fixed card at ' + width)
+    assert.equal(preview.name, 1, 'the name of the card stays on one line at ' + width)
+    assert.ok(preview.day, 'the day of the menu is whole at ' + width)
     assert.equal(preview.schools.length, 2)
     for (const school of preview.schools) {
       assert.ok(school.heading && school.viewport && school.food, 'both school meals are simultaneously visible at ' + width)
@@ -2913,7 +2926,7 @@ async function checkWeek(display) {
     }
     assert.ok(await port.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1), 'finger scroll reaches the end of ' + current[school].title)
     assert.equal(await sibling.evaluate(el => el.scrollTop), siblingTop, 'scrolling one school preserves the other menu')
-    const lastItem = current[school].text.match(items).at(-1)
+    const lastItem = choices[school].at(-1)
     assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
     assert.ok(await port.evaluate((el, item) => {
       const clip = el.getBoundingClientRect()
@@ -2981,9 +2994,9 @@ async function checkWeek(display) {
   assert.equal(await rows.count(), 2)
   assert.equal(rotationReport.schoolCard.today, today)
   assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
-  const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
   assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
-  assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
+  // The next school day here is the day after, which the original card calls Tomorrow too.
+  assert.match(await scheduleRow(next).innerText(), new RegExp(`^Tomorrow\\s+${monthDay.format(new Date(next))}\\b`))
   for (const { date, day, icons, note } of expectedSchedule) {
     const row = scheduleRow(date)
     assert.deepEqual(await row.locator('.rotation-day > span').allTextContents(), ['Day', String(day)])
@@ -3039,8 +3052,11 @@ async function checkWeek(display) {
   await id('school-rotation-rotation').tap()
   await matrix.waitFor()
   // Out of season the summary goes, and what the calendar lists stays, so Home can say when school is back.
+  assert.doesNotMatch(await id(`school-day-rotation-${today}`).innerText(), /No school/)
   await send('week summer')
-  await page.waitForFunction(() => !/Partial/.test(document.querySelector('[data-testid="school-detail"]')?.innerText ?? 'Partial'))
+  await id(`school-day-rotation-${today}`).getByText('No school').waitFor()
+  // The source still reports only a part, and those listings still show, so the warning stays with them.
+  assert.match(await id('school-notice-rotation-partial').innerText(), /^Partial · Some classes may be missing$/)
   assert.equal(rotationReport?.state, null)
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
   assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
