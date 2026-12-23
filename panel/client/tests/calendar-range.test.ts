@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  cellFit, cellRows, cellTime, customRange, daysOf, draft, formFor, monthOf, moveRange, newDate, rangeLabel, when, writeBody,
+  cellFit, cellRows, cellTime, customRange, daysOf, deleteText, draft, formFor, monthOf, moveRange, newDate, rangeLabel, when, writeBody,
   type CalendarEvent, type Page,
 } from '../src/core/calendar-range.ts'
 import { calendarSession } from '../src/core/calendar-session.ts'
@@ -134,11 +134,24 @@ test('only the exact selection builds a write, with a separate explicit delete c
   assert.equal(writeBody(page, source, { ...timed }, undefined, true), undefined)
   assert.equal(writeBody(page, { ...source }, timed, fields), undefined)
   assert.deepEqual(writeBody(page, source, timed, undefined, true), { ...base, op: 'delete', revision: 'second', confirm: true })
+  // One occurrence is the default. A wider deletion is always named.
+  for (const scope of ['future', 'all']) {
+    assert.deepEqual(writeBody(page, source, timed, undefined, true, scope), { ...base, op: 'delete', revision: 'second', confirm: true, scope })
+  }
+  assert.equal('scope' in writeBody(page, source, timed, fields, false, 'all')!, false)
   const other = { ...timed, revision: null }
   const readOnly = { ...source, create: false, events: [other] }
   const readPage = { ...page, calendars: [readOnly] }
   assert.equal(writeBody(readPage, readOnly, other, undefined, true), undefined)
   assert.equal(writeBody(readPage, readOnly, undefined, fields), undefined)
+})
+
+test('the delete question names the title, the date and what stays', () => {
+  const lesson = { ...trip, title: 'Made-up lesson', recurring: true }
+  assert.equal(deleteText(trip, 'one'), 'Deletes “Trip” on Sat, Mar 7, 2026.')
+  assert.equal(deleteText(lesson, 'one'), 'Deletes “Made-up lesson” on Sat, Mar 7, 2026 only. The others stay.')
+  assert.equal(deleteText(lesson, 'future'), 'Deletes “Made-up lesson” on Sat, Mar 7, 2026 and every later one. Earlier ones stay.')
+  assert.equal(deleteText(lesson, 'all'), 'Deletes the whole “Made-up lesson” series, past and future.')
 })
 
 test('viewer, initial read failure, stale epoch and teardown all fail closed', async () => {

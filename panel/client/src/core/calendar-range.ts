@@ -188,13 +188,21 @@ export function draft(form: Form): EventFields | undefined {
   return { title, location, notes, start, end }
 }
 
+/** Which events a deletion takes, by title and date. */
+export function deleteText(event: CalendarEvent, scope: string): string {
+  const title = `“${event.title}”`, day = dateLabel(event.start.slice(0, 10))
+  if (scope === 'all') return `Deletes the whole ${title} series, past and future.`
+  if (scope === 'future') return `Deletes ${title} on ${day} and every later one. Earlier ones stay.`
+  return `Deletes ${title} on ${day}${event.recurring ? ' only. The others stay' : ''}.`
+}
+
 export function writeBody(page: Page, calendar: CalendarSource, selected: CalendarEvent | undefined,
-  fields: EventFields | undefined, confirm = false): Record<string, unknown> | undefined {
+  fields: EventFields | undefined, confirm = false, scope = 'one'): Record<string, unknown> | undefined {
   if (!page.calendars.includes(calendar) || !calendar.available || (selected && !calendar.events.includes(selected))) return
   const revision = selected ? selected.revision : calendar.revision
   if (!revision) return
   const base = { start: page.start, end: page.end, source: calendar.source, revision }
-  if (confirm) return selected?.remove && !fields ? { ...base, op: 'delete', confirm: true } : undefined
+  if (confirm) return selected?.remove && !fields ? { ...base, op: 'delete', confirm: true, ...(scope !== 'one' && { scope }) } : undefined
   if (!fields) return
   if (selected) return selected.edit ? { ...base, op: 'edit', event: fields } : undefined
   if (!calendar.create || fields.start.slice(0, 10) < page.start || fields.start.slice(0, 10) >= page.end) return

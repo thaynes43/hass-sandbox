@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import {
-    draft, formFor, when, writeBody, type CalendarEvent, type CalendarSource, type Form, type Page,
+    deleteText, draft, formFor, when, writeBody, type CalendarEvent, type CalendarSource, type Form, type Page,
   } from '../core/calendar-range.ts'
   import { devicePress } from './device-press.ts'
 
@@ -13,10 +13,12 @@
 
   let editing = $state.raw(untrack(() => !event))
   let confirming = $state.raw(false)
+  const SCOPES = [['one', 'Only this one'], ['future', 'This and later'], ['all', 'Whole series']]
+  let scope = $state.raw('one')
   let form = $state.raw(untrack(() => formFor(date, event)))
   const change = (part: Partial<Form>) => { form = { ...form, ...part } }
   const fields = $derived(editing ? draft(form) : undefined)
-  const body = $derived(writeBody(page, calendar, event, fields, confirming))
+  const body = $derived(writeBody(page, calendar, event, fields, confirming, scope))
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   function action(): (() => void) | undefined {
@@ -30,6 +32,7 @@
   function dismiss(): void {
     if (!event || (!editing && !confirming)) return back()
     editing = confirming = false
+    scope = 'one'
     form = formFor(date, event)
   }
 </script>
@@ -78,7 +81,15 @@
       {#if event.notes}<span class="muted">Notes</span><p class="notes">{event.notes}</p>{/if}
     </article>
     {#if confirming}
-      <p role="alert">{event.recurring ? 'Delete only this occurrence?' : 'Delete this event?'} This cannot be undone.</p>
+      {#if event.recurring}
+        <div class="tools" role="group" aria-label="What to delete">
+          {#each SCOPES as [value, label] (value)}
+            <button type="button" class="chip" class:tint={scope === value} aria-pressed={scope === value} disabled={pending}
+              onclick={() => scope = value}>{label}</button>
+          {/each}
+        </div>
+      {/if}
+      <p role="alert">{deleteText(event, scope)} This cannot be undone.</p>
     {:else}
       <div class="tools">
         {#if event.edit}
@@ -99,7 +110,7 @@
         data-testid="calendar-submit" disabled={!live || !body || pending}
         onpointerdown={e => press(e, action())} onpointermove={move} onpointercancel={cancel} onblur={cancel}
         onkeydown={e => keyPress(e, action())} onclick={e => invoke(e, action())}>
-        {confirming ? 'Confirm delete' : event ? 'Save changes' : 'Add event'}
+        {confirming ? (scope === 'all' ? 'Delete the whole series' : scope === 'future' ? 'Delete this and later' : 'Confirm delete') : event ? 'Save changes' : 'Add event'}
       </button>
     </div>
   {/if}

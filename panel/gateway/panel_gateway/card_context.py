@@ -75,8 +75,13 @@ class CardContext:
 
     async def change_calendar_event(
         self, target: str, action: str, uid: str, recurrence_id: str | None, event: dict[str, str] | None,
+        scope: str = "one",
     ) -> None:
-        """The two calendar WS commands operate on one HA identity. No series ranges."""
+        """The two calendar WS commands operate on one HA identity.
+
+        Only a deletion that names one occurrence of a series may widen to
+        ``future`` (that occurrence and every later one) or ``all`` (the series).
+        """
         if (
             type(target) is not str or target not in self._targets or not target.startswith("calendar.")
             or "supported_features" not in self._fields.get(target, ())
@@ -84,11 +89,16 @@ class CardContext:
             or (recurrence_id is not None and (
                 type(recurrence_id) is not str or not re.fullmatch(r"[!-~]{1,512}", recurrence_id)
             ))
+            or scope not in ("one", "future", "all")
+            or (scope != "one" and (action != "delete" or recurrence_id is None))
         ):
             raise ValueError("rejected")
         message: dict[str, Any] = {"entity_id": target, "uid": uid}
-        if recurrence_id is not None:
+        # Without an occurrence Home Assistant deletes the whole series.
+        if recurrence_id is not None and scope != "all":
             message["recurrence_id"] = recurrence_id
+        if scope == "future":
+            message["recurrence_range"] = "THISANDFUTURE"
         if action == "delete" and event is None:
             bit = 2
             message["type"] = "calendar/event/delete"

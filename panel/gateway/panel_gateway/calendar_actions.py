@@ -41,6 +41,7 @@ class CardContext(Protocol):
     ) -> dict[str, Any]: ...
     async def change_calendar_event(
         self, target: str, action: str, uid: str, recurrence_id: str | None, event: dict[str, str] | None,
+        scope: str = "one",
     ) -> None: ...
 
 
@@ -352,6 +353,10 @@ async def _handle(
         return await _read(ctx, today, body, sources, fetcher, viewer=False)
 
     keys = {"op", "source", "revision", "start", "end", "confirm" if op == "delete" else "event"}
+    scope = "one"
+    if op == "delete" and "scope" in body:
+        scope = body["scope"]
+        keys.add("scope")
     if op not in _ACTIONS or body.keys() != keys or not isinstance(source := body["source"], str) or source not in sources:
         raise ValueError("rejected")
     if not isinstance(body["revision"], str) or not re.fullmatch(r"[a-f0-9]{32}", body["revision"]):
@@ -362,7 +367,7 @@ async def _handle(
     data: dict[str, str] = {}
     after_window = window
     if op == "delete":
-        if body["confirm"] is not True:
+        if body["confirm"] is not True or scope not in ("one", "future", "all"):
             raise ValueError("rejected")
     else:
         data, expected, after_window = _draft(body["event"], today, create=op == "create")
@@ -384,6 +389,8 @@ async def _handle(
             raise ValueError("conflict")
         if op == "edit" and matches[0].fields == expected:
             raise ValueError("conflict")
+        if scope != "one" and identity[1] is None:
+            raise ValueError("rejected")
 
     if not _features(ctx, target) & bit:
         raise ValueError("rejected")
@@ -392,17 +399,21 @@ async def _handle(
         await ctx.call("calendar", "create_event", target, data)
     else:
         assert identity is not None
-        await ctx.change_calendar_event(target, op, *identity, data if op == "edit" else None)
+        await ctx.change_calendar_event(target, op, *identity, data if op == "edit" else None, scope)
     try:
         after = await _fetch(ctx, fetcher, target, after_window)
     except ValueError:
         raise ValueError("unconfirmed") from None
     if op == "delete":
-        # For a single occurrence, losing the entire visible series is not success.
+        # Exactly the chosen part of the series is gone, and nothing else of it. For a
+        # single occurrence, losing the entire visible series is not success.
         assert identity is not None
-        uid = identity[0]
-        prior = Counter(row.identity() for row in before if row.raw.get("uid") == uid)
-        prior[identity] -= 1
+        uid, first = identity[0], matches[0].fields["start"][:16]
+        prior = Counter(
+            row.identity() for row in before
+            if row.raw.get("uid") == uid and scope != "all"
+            and not (row.fields["start"][:16] >= first if scope == "future" else row.identity() == identity)
+        )
         remaining = Counter(row.identity() for row in after if row.raw.get("uid") == uid)
         confirmed = remaining == prior and all(row.identity() is not None for row in after)
     elif op == "edit":

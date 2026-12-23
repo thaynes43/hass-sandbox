@@ -462,6 +462,8 @@ returning data and sends responses with `Cache-Control: no-store`.
   deletions require an unambiguous event identity. The gateway checks
   the revision against a fresh read before writing, requires explicit
   confirmation for deletion and reads back the result after one attempt.
+  Deleting a repeating event removes one occurrence unless the request names
+  `future` or `all`. The read-back must then show exactly that part gone.
 
 ## Home detail projections
 

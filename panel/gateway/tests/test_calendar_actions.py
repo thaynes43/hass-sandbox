@@ -292,6 +292,56 @@ def test_delete_one_occurrence_only() -> None:
     })
 
 
+def _series() -> list[dict[str, Any]]:
+    return [
+        {**ROW, "rrule": "FREQ=DAILY", "recurrence_id": f"202603{day:02}", "start": f"2026-03-{day:02}", "end": f"2026-03-{day + 1:02}"}
+        for day in (8, 9, 10, 11)
+    ]
+
+
+@pytest.mark.parametrize(("scope", "left", "message"), [
+    ("one", (0, 2, 3), {"recurrence_id": "20260309"}),
+    ("future", (0,), {"recurrence_id": "20260309", "recurrence_range": "THISANDFUTURE"}),
+    ("all", (), {}),
+])
+def test_delete_scope_reaches_exactly_the_chosen_part(scope: str, left: tuple[int, ...], message: dict[str, str]) -> None:
+    series, other = _series(), {**ROW, "uid": "someone-else"}
+    ctx = Context(*series, other)
+    request = ctx.request("delete", index=1)
+    ctx.after = [*(series[n] for n in left), other]
+    assert ctx.run(**request, scope=scope) == {"confirmed": True}
+    assert [call for call in ctx.calls if call[0] != "GET"] == [("calendar/event/delete", {
+        "type": "calendar/event/delete", "entity_id": TARGET, "uid": ROW["uid"], **message,
+    })]
+    # Any other result, more or less, is not reported as done.
+    for wrong in ((0, 1, 2, 3), (1,), (0, 1), (0, 2), (2, 3), (), (0,), (0, 2, 3)):
+        if wrong == left:
+            continue
+        ctx = Context(*series, other)
+        request = ctx.request("delete", index=1)
+        ctx.after = [*(series[n] for n in wrong), other]
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.run(**request, scope=scope)
+
+
+@pytest.mark.parametrize("scope", ["", "ALL", "THISANDFUTURE", None, True, [], {}])
+def test_unknown_delete_scope_never_reaches_home_assistant(scope: object) -> None:
+    ctx = Context(*_series())
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**ctx.request("delete"), scope=scope)
+    assert not ctx.calls
+
+
+@pytest.mark.parametrize("scope", ["future", "all"])
+def test_series_scope_needs_a_series_and_a_deletion(scope: str) -> None:
+    ctx = Context(ROW)
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**ctx.request("delete"), scope=scope)
+    with pytest.raises(ValueError, match="^rejected$"):
+        ctx.run(**ctx.request("edit"), scope=scope)
+    assert not [call for call in ctx.calls if call[0] != "GET"]
+
+
 def test_service_failure_is_sanitized_without_fallback() -> None:
     ctx = Context(ROW)
     ctx.fail = "calendar/event/update"
@@ -404,6 +454,10 @@ def test_context_limits_websocket_to_the_current_declared_target_and_fields() ->
         change(TARGET, "edit", "id", None, {**update, "entity_id": "calendar.other"}),
         change(TARGET, "edit", "id", None, {**update, "recurrence_range": "THISANDFUTURE"}),
         change(TARGET, "calendar/event/create", "id", None, update),
+        change(TARGET, "delete", "id", None, None, "all"),
+        change(TARGET, "delete", "id", None, None, "future"),
+        change(TARGET, "delete", "id", "one", None, "THISANDFUTURE"),
+        change(TARGET, "edit", "id", "one", update, "all"),
     ):
         with pytest.raises(ValueError, match="^rejected$"):
             asyncio.run(call)
