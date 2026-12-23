@@ -408,7 +408,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 ## Calendar browsing and editing
 
 With LAN card actions enabled, opening Calendar requests the current New
-York month. The gateway fetches each eligible source on demand. Explicit
+York month in whole weeks from Sunday. The gateway fetches each eligible source on demand. Explicit
 ranges cover 1–42 local days within 730 days of today, with an exclusive
 end. A source that fails or exceeds the response limits appears unavailable.
 If no source can answer the initial request, the client shows the seven-day
@@ -425,7 +425,13 @@ returning data and sends responses with `Cache-Control: no-store`.
   revisions are null and all write permissions are false. This route has
   a separate request limit and cannot occupy the controller's edit slot.
 - **Controlling** uses `/assets/card-actions` and requires the LAN control
-  profile. A read can include sanitized location and notes. Create, edit
+  profile. A read can include a location of up to 240 characters and notes of
+  up to 1,000, with their line breaks. A line that holds a link, HTML, an
+  entity ID or a hidden character is replaced by `[not shown]`. When a calendar's
+  answer would exceed 20,000 bytes, notes that cannot be edited are left out
+  first. A plain repeat rule is sent in words. What can be written is still one
+  line of up to 120 characters, and an event whose stored text differs from
+  that cannot be edited here. Create, edit
   and delete depend on the source's supported operations. Updates and
   deletions require an unambiguous event identity. The gateway checks
   the revision against a fresh read before writing, requires explicit
