@@ -52,11 +52,11 @@
     return () => clearTimeout(timer)
   })
   // A liked title moves to the front. The browser stays with the poster it was on, which would leave
-  // the new first one out of sight, so a row at its start is put back there. So is one nobody holds.
+  // the new first one out of sight, so a row at its start, and not on its way from it, is put back there.
   const lead = $derived(rows[0]?.title)
   $effect(() => {
     void lead
-    if (!movies.held || !untrack(() => at)) row?.scrollTo({ left: aim = 0, behavior: movies.held ? 'instant' : 'smooth' })
+    if (!aim && !untrack(() => at)) row?.scrollTo(0, 0)
   })
   function go(step: number) {
     hold(shelf.label)
