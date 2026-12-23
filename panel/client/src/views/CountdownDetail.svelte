@@ -19,6 +19,7 @@
 
 <script lang="ts">
   import FactCard from './FactCard.svelte'
+  import CountdownSettings from './CountdownSettings.svelte'
   import Photo from './Photo.svelte'
   import {
     countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns,
@@ -32,10 +33,11 @@
     now: number
   }
 
-  // Read-only: the remaining time is the publisher's text, so readings move only
+  // The remaining time is the publisher's text, so readings move only
   // when the live view or clock does. A tap, a swipe or an arrow key chooses which
   // countdown is featured on this display, and nothing is sent.
   const { entries, now }: Props = $props()
+  let managing = $state(false)
   let pins: Pins = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
   let touch: globalThis.PointerEvent | null = null
@@ -58,6 +60,7 @@
   }
 
   function onkeydown(event: KeyPress & { preventDefault: () => void }): void {
+    if (managing) return
     const step = keyStep(event)
     const face = faces.find(countdownTurns)
     // The theme picker covers this view without unmounting it: a hidden list does not turn.
@@ -80,6 +83,8 @@
 
 <svelte:window {onkeydown} />
 
+<CountdownSettings available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} bind:managing />
+{#if !managing}
 <div class="page scroll" data-testid="countdown-detail" bind:this={root}>
   {#each faces as face (face.sheet.entry.key)}
     {@const { entry, reading, rows, active, count, missed } = face.sheet}
@@ -172,6 +177,7 @@
     <p class="card muted">This is no longer reported.</p>
   {/each}
 </div>
+{/if}
 
 <style>
   /* Takes the place of the detail sheets: one scrolling column under the Back header. */

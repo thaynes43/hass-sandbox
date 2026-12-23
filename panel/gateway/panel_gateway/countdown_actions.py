@@ -165,6 +165,7 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
     rows: list[dict[str, Any]] = []
     ids: dict[str, str] = {}
     seen: set[str] = set()
+    remaining: list[str] = []
     for item in entries:
         if not isinstance(item, Mapping) or "id" not in item:
             raise ValueError("unavailable")
@@ -184,6 +185,10 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
             generating = generating == "true"
         if type(generating) is not bool:
             raise ValueError("unavailable")
+        text = item.get("countdown_text")
+        if not isinstance(text, str) or not re.fullmatch(r"(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?", text):
+            raise ValueError("unavailable")
+        remaining.append(text)
         draft = _draft(item, published=True)
         art = art_revision(countdown_art(item)) if item.get("image_url") == f"/local/countdown/images/{uid}.png" else None
         key = photo_revision("countdown-row:" + uid)
@@ -196,6 +201,8 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
     # reordering, expiration or image changes do.
     model: dict[str, Any] = {"seconds": seconds, "rows": rows, "canAdd": len(entries) < _MAX_ROWS}
     model["revision"] = photo_revision("countdown-edit:" + json.dumps(model, sort_keys=True))
+    for row, text in zip(rows, remaining, strict=True):
+        row["remaining"] = text
     return _Snapshot(model, ids)
 
 
