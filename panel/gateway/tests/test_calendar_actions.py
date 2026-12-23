@@ -309,3 +309,111 @@ def test_unavailable_or_revoked_calendar_never_dispatched() -> None:
     with pytest.raises(ValueError, match="^unavailable$"):
         ctx.run(**request)
     assert not ctx.calls
+
+
+def test_bad_or_missing_rest_response_never_falls_back_to_a_service() -> None:
+    ctx = Context(ROW)
+    request = ctx.request("delete")
+    raw = json.dumps([rest_event(ROW)]).encode()
+    for body in (
+        raw.replace(b'"uid":', b'"uid":"other","uid":'),
+        raw.replace(b'"date":', b'"dateTime":'),
+        raw.replace(b'"summary":', b'"value":NaN,"summary":'),
+        b'{"events":[]}', b'[null]', b'\xff', b' ' * 262_144 + raw,
+    ):
+        ctx.raw = body
+        with pytest.raises(ValueError, match="^unavailable$"):
+            ctx.run(**request)
+    ctx.fail = "GET"
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**request)
+    assert not ctx.card.dispatched and all(kind == "GET" for kind, _ in ctx.calls)
+
+
+@pytest.mark.parametrize("sibling", [
+    {}, {"rrule": "FREQ=DAILY"}, {"recurrence_id": ""}, {"recurrence_id": "occurrence-1"},
+])
+def test_one_ambiguous_member_prevents_writes_to_that_series(sibling: dict[str, Any]) -> None:
+    ctx = Context({**ROW, "recurrence_id": "occurrence-1"})
+    request = ctx.request("delete")
+    ctx.events.append({**SAVED, **sibling})
+    with pytest.raises(ValueError, match="^conflict$"):
+        ctx.run(**request)
+    assert all(row["revision"] is None for row in ctx.run(op="read")["calendars"][0]["events"])
+    assert not ctx.card.dispatched
+
+
+def test_delete_cannot_confirm_loss_of_the_whole_series() -> None:
+    first = {**ROW, "recurrence_id": "one"}
+    second = {**ROW, "recurrence_id": "two", "start": "2026-03-09", "end": "2026-03-10"}
+    ctx = Context(first, second, flags=3)
+    ctx.after = []
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("delete"))
+    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/delete", "GET"]
+
+
+def test_edit_all_day_occurrence_does_not_replace_the_series() -> None:
+    markers = {"rrule": "FREQ=DAILY", "recurrence_id": "occurrence-1", "status": None}
+    ctx = Context({**ROW, **markers}, flags=4)
+    ctx.after = [{**SAVED, **markers}]
+    assert ctx.run(**ctx.request("edit")) == {"confirmed": True}
+    assert ctx.card.dispatched
+    assert ctx.calls[1][1] == {
+        "type": "calendar/event/update", "entity_id": TARGET, "uid": ROW["uid"], "recurrence_id": "occurrence-1",
+        "event": {"dtstart": SLOT["start"], "dtend": SLOT["end"], "summary": "Lunch",
+                  "description": "Bring drinks", "location": "Park"},
+    }
+
+
+def test_ambiguous_destination_does_not_confirm_an_edit() -> None:
+    ctx = Context(ROW)
+    ctx.after = [SAVED, {**SAVED, "recurrence_id": "new-occurrence"}]
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("edit"))
+
+
+@pytest.mark.parametrize("code", ["not_supported", "unauthorized", "not_allowed", "unknown_command", "not_found"])
+def test_unsupported_or_forbidden_operation_is_unavailable_without_retry(code: str) -> None:
+    ctx = Context(ROW)
+    ctx.reply = {"type": "result", "success": False, "error": {"code": code, "message": "private"}}
+    with pytest.raises(ValueError, match="^unavailable$"):
+        ctx.run(**ctx.request("edit"))
+    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/update"]
+
+
+def test_malformed_calendar_ack_never_confirms() -> None:
+    ctx = Context(ROW)
+    ctx.reply = {"type": "result", "success": True, "result": {"private": True}}
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ctx.run(**ctx.request("delete"))
+    assert [kind for kind, _ in ctx.calls] == ["GET", "calendar/event/delete"]
+
+
+def test_context_limits_websocket_to_the_current_declared_target_and_fields() -> None:
+    ctx = Context(ROW)
+    update = {"summary": "Lunch", "location": "", "description": "", "dtstart": SLOT["start"], "dtend": SLOT["end"]}
+    change = ctx.card.change_calendar_event
+    for call in (
+        change("calendar.other", "delete", "id", None, None),
+        change(TARGET, "delete", "id", "", None),
+        change(TARGET, "delete", "id", None, update),
+        change(TARGET, "delete", "", None, None),
+        change(TARGET, "edit", "id", None, None),
+        change(TARGET, "edit", "id", None, {**update, "entity_id": "calendar.other"}),
+        change(TARGET, "edit", "id", None, {**update, "recurrence_range": "THISANDFUTURE"}),
+        change(TARGET, "calendar/event/create", "id", None, update),
+    ):
+        with pytest.raises(ValueError, match="^rejected$"):
+            asyncio.run(call)
+    ctx.attributes[TARGET]["supported_features"] = 3
+    with pytest.raises(ValueError, match="^rejected$"):
+        asyncio.run(change(TARGET, "edit", "id", None, update))
+    ctx.desired = frozenset()
+    with pytest.raises(ValueError, match="^unavailable$"):
+        asyncio.run(change(TARGET, "delete", "id", None, None))
+    ctx.desired = ctx.subscribed
+    ctx.generation += 1
+    with pytest.raises(ValueError, match="^unavailable$"):
+        asyncio.run(change(TARGET, "delete", "id", None, None))
+    assert not ctx.card.dispatched and not ctx.calls
