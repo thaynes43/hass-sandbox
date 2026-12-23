@@ -13,9 +13,9 @@
   let { entries, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
 
   // Capture once. A session change leaves this sheet read-only until reopened.
-  const epoch = cardEpoch()
+  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
   const live = session.state
-  const granted = $derived(epoch !== undefined && $live.epoch === epoch && cardEpoch() === epoch)
+  const granted = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && epoch !== undefined && $live.epoch === epoch && cardEpoch() === epoch)
 
   async function request(intent: LunchIntent): Promise<LunchAccess> {
     if (epoch === undefined || !granted || cardEpoch() !== epoch) throw new Error('unavailable')
@@ -129,7 +129,7 @@
         <h2>{entry.label}</h2>
         {#if entry.lunchMenus}
           <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now}
-            request={granted ? request : undefined} />
+            request={import.meta.env.VITE_PANEL_CONTROLS === '1' && granted ? request : undefined} />
         {:else if !board || reading.tone !== 'na'}
           <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
         {:else if lunch}

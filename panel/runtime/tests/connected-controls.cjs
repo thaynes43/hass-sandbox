@@ -23,7 +23,7 @@ function trace(page, origin) {
   const frames = [], errors = [], consoleErrors = [], requests = [], sockets = []
   let lastCommandAt = -Infinity
   const events = new EventEmitter()
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', error => errors.push(error.stack || error.message))
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 500)) })
   page.on('request', request => requests.push(request.url()))
   page.on('websocket', socket => {

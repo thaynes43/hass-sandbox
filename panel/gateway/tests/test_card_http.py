@@ -298,7 +298,7 @@ async def test_saved_context_expired_after_reply_and_epoch_loss_discards_results
         assert len(r.ha.service_calls) == 1
         await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
         r.ha.release_acks()
-        assert (await pending).status_code == 403
+        assert (await pending).status_code == 504
 
 
 @async_test
@@ -364,3 +364,33 @@ def test_registration_rejects_unknown_cards_and_wildcard_grants() -> None:
     bad.SERVICES = frozenset({("script", "*")})
     with pytest.raises(ValueError):
         mount_card_actions(r.app, r.gateway, {"board": bad})
+
+
+@async_test
+async def test_negative_ack_cannot_prove_absence_of_side_effects() -> None:
+    async with Cards() as r:
+        _, epoch = await r.display_epoch()
+        r.ha.hold_acks = True
+        pending = asyncio.create_task(r.request(epoch))
+        await settle()
+        call = r.ha.service_calls[-1]
+        r.ha.connections[0].push({"id": call["id"], "type": "result", "success": False, "error": {}})
+        assert (await pending).status_code == 504
+        assert len(r.ha.service_calls) == 1
+
+
+@async_test
+async def test_another_display_cannot_lend_its_room_subscription_to_home_music() -> None:
+    async def read(ctx: CardContext, body: Payload) -> Payload:
+        assert not ctx.entities and not ctx.states and not ctx.attributes
+        with pytest.raises(ValueError, match="rejected"):
+            await ctx.call("light", "turn_on", LAMP, {})
+        return {"players": []}
+
+    async with Cards(music=module(read)) as r:
+        _, epoch = await r.display_epoch()
+        await r.display_epoch(SECOND, ROOM)
+        assert LAMP in r.gateway.upstream.subscribed
+        reply = await r.request(epoch, raw=b'{"name":"music","body":{"op":"read"}}')
+        assert reply.json() == {"players": []}
+        assert not r.ha.service_calls

@@ -15,7 +15,7 @@
   const key = untrack(() => entry.key)
   const layer = detail.get()
   const sheet = musicSheet(key, cardEpoch(), epoch =>
-    entry.key === key && layer !== null && detail.get() === layer && !themeOpen.get() && cardEpoch() === epoch, cardRequest)
+    layer !== null && detail.get() === layer && entry?.key === key && !themeOpen.get() && cardEpoch() === epoch, cardRequest)
 
   onMount(() => {
     // Observe every invalidation, even a disconnect followed by the same numeric epoch.

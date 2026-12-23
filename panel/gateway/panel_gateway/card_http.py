@@ -98,6 +98,14 @@ def mount_card_actions(app: FastAPI, gateway: Gateway, handlers: Mapping[str, Mo
     if not handlers.keys() <= _NAMES:
         raise ValueError("unknown card")
     modules = {name: _Handler.compile(module) for name, module in handlers.items()}
+    # Another wall browsing a room may have subscribed its speaker. Shared
+    # subscriptions confer no rights on a Home music session.
+    if "music" in modules:
+        music = modules["music"]
+        granted = music.targets & gateway._home_players
+        modules["music"] = _Handler(
+            music.handle, {e: keys for e, keys in music.fields.items() if e in granted}, music.services, granted,
+        )
     fields: dict[str, frozenset[str]] = {}
     for module in modules.values():
         for entity, keys in module.fields.items():
@@ -143,22 +151,25 @@ def mount_card_actions(app: FastAPI, gateway: Gateway, handlers: Mapping[str, Mo
             return _deny(422)
         if name in busy:
             return _deny(429)
+        sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
+        ctx = CardContext(
+            upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
+            _restricted=name == "music",
+        )
         busy.add(name)
         try:
-            ctx = CardContext(
-                upstream, generation, valid, home | handler.targets | frozenset(handler.fields),
-                handler.fields, handler.services, handler.targets,
-            )
             async with asyncio.timeout(12):
                 result = await handler.handle(ctx, body)
             if not valid():
-                return _deny(403)
+                return _deny(504 if ctx.dispatched else 403)
             if not isinstance(result, dict):
                 return _deny(503)
             response = JSONResponse(result, headers=_HEADERS)
             return response if len(response.body) <= _MAX_RESPONSE else _deny(503)
         except ValueError as exc:
-            return _deny(_STATUS.get(str(exc), 422) if valid() else 403)
+            if not valid():
+                return _deny(504 if ctx.dispatched else 403)
+            return _deny(_STATUS.get(str(exc), 422))
         except TimeoutError:
             return _deny(504)
         finally:

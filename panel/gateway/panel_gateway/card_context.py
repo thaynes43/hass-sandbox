@@ -6,10 +6,11 @@ No service, target, relay command or service data is derived by the HTTP router.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from panel_gateway.upstream import Upstream, UpstreamError
@@ -30,6 +31,12 @@ class CardContext:
     _fields: Mapping[str, frozenset[str]]
     _services: frozenset[tuple[str, str]]
     _targets: frozenset[str]
+    _restricted: bool = False
+    _sent: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def dispatched(self) -> bool:
+        return self._sent.is_set()
 
     def valid(self) -> bool:
         return self._valid() and self._upstream.generation == self._generation
@@ -40,7 +47,7 @@ class CardContext:
 
     @property
     def entities(self) -> frozenset[str]:
-        return self._upstream.entity_ids
+        return self._upstream.entity_ids & self._sources if self._restricted else self._upstream.entity_ids
 
     def _scope(self) -> frozenset[str]:
         if not self.valid():
@@ -95,14 +102,15 @@ class CardContext:
         conn = upstream._conn
         if conn is None or not self.valid():
             raise ValueError("unavailable")
+        self._sent.set()
         try:
             reply = await upstream._request(conn, message, upstream._limits.service_timeout)
         except UpstreamError:
             raise ValueError("unconfirmed") from None
         if not self.valid():
             raise ValueError("unconfirmed")
-        if reply.get("type") != "result" or reply.get("success") is not True:
-            raise ValueError("unavailable")
+        if not isinstance(reply, dict) or reply.get("type") != "result" or reply.get("success") is not True:
+            raise ValueError("unconfirmed")
         result = reply.get("result")
         if not isinstance(result, dict) or (response and "response" not in result):
             raise ValueError("unconfirmed")
