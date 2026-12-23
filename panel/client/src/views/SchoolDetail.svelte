@@ -4,13 +4,13 @@
   import Facts from './Facts.svelte'
   import LunchDetail from './LunchDetail.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { classLine, rotationMatrix } from '../core/schedule-detail.ts'
+  import { rotationMatrix } from '../core/schedule-detail.ts'
   import {
-    boardNotices, dayOff, lunchDetail, lunchHeading, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
+    boardNotices, lunchDetail, lunchHeading, pickDay, RELATION_TAG, schoolBoard, STATUS_LABEL, type LunchAccess, type LunchIntent, type SchoolEntry,
   } from '../core/school-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
   import { readSchool } from '../core/school-wire.ts'
-  import { describe } from '../core/view-model.ts'
+  import { describe, type SchoolClass } from '../core/view-model.ts'
 
   let { entries: reported, now }: { entries: readonly SchoolEntry[]; now: number } = $props()
   const entries = $derived(reported.map(readSchool))
@@ -38,6 +38,21 @@
   }
 </script>
 
+{#snippet head(entry: SchoolEntry, day: string, partial?: boolean)}
+  <div class="schedule-head">
+    <h2>{entry.label}</h2>
+    {#if day}<p data-testid="lunch-heading-{entry.key}">{day}</p>{/if}
+    {#if partial}
+      <p class="school-flag" data-status="partial" data-testid="school-notice-{entry.key}-partial">Partial · Some classes may be missing</p>
+    {/if}
+    <p class="muted" data-testid="school-updated-{entry.key}">{entry.schoolUpdated}</p>
+  </div>
+{/snippet}
+
+{#snippet subject({ icon, name, who, quiet }: SchoolClass)}
+  <span class="subject" data-quiet={quiet}><Icon name={icon} set="subject" /><span>{name} <span>{who}</span></span></span>
+{/snippet}
+
 <div class="school" data-testid="school-detail">
   {#each entries as entry (entry.key)}
     {@const reading = describe(entry, now)}
@@ -48,12 +63,7 @@
       {@const selected = picked[entry.key]}
       {@const shown = board && (!matrix || (selected && selected !== 'rotation')) ? pickDay(board, selected) : null}
       <article class="card school-entry timetable" data-testid="detail-{entry.key}">
-        <div class="schedule-head">
-          <h2>{entry.label}</h2>
-          {#if matrix?.partial || board?.partial}
-            <p class="school-flag" data-status="partial" data-testid="school-notice-{entry.key}-partial">Partial · Some classes may be missing</p>
-          {/if}
-        </div>
+        {@render head(entry, '', matrix?.partial || !!board?.partial)}
         {#if board}
           <div class="schedule-dates" role="group" aria-label="Schedule views for {entry.label}">
             {#if matrix}
@@ -63,7 +73,7 @@
               </button>
             {/if}
             {#each board.days as day (day.date)}
-              {@const listed = dayOff(entry, day.date) || (day.rows[0]?.title ?? 'Nothing listed')}
+              {@const listed = day.rows[0]?.title ?? 'Nothing listed'}
               <button type="button" data-testid="school-day-{entry.key}-{day.date}" data-when={day.relation}
                 aria-pressed={day === shown} aria-label="{day.heading} · {listed}"
                 onclick={() => picked = { ...picked, [entry.key]: day.date }}>
@@ -74,25 +84,23 @@
           </div>
         {/if}
         {#if shown}
-          {@const off = dayOff(entry, shown.date)}
           <section class="selected-date" data-testid="school-rows-{entry.key}" data-date={shown.date}
             data-when={shown.relation} aria-label={shown.heading}>
             <p class="schedule-heading">{shown.heading}</p>
-            {#if off}<p class="day-label">{off}</p>{/if}
-            {#each off ? [] : shown.rows as row, index (index)}
+            {#each shown.rows as row, index (index)}
               <p class="day-label">{row.title}</p>
-              {#if row.classLines}
+              {#if row.note}<p>{row.note}</p>{/if}
+              {#if row.classes}
                 <div class="class-list" role="list">
-                  {#each row.classLines.split('\n') as line, at (at)}
-                    {@const item = classLine(line)}
-                    <p role="listitem"><span>{item.prefix}</span>{item.name}</p>
+                  {#each row.classes as item, at (at)}
+                    <div role="listitem"><span>{item.period}</span>{@render subject(item)}<span>{item.time}</span></div>
                   {/each}
                 </div>
-              {:else}
+              {:else if !row.note}
                 <p>{row.text || 'No classes listed.'}</p>
               {/if}
             {:else}
-              {#if !off}<p class="muted">Nothing is listed for this day.</p>{/if}
+              <p class="muted">Nothing is listed for this day.</p>
             {/each}
           </section>
         {:else if matrix}
@@ -106,13 +114,13 @@
                 </div>
               {/each}
             </div>
-            {#each matrix.periods as period (period)}
+            {#each { length: entry.scheduleCycle!.periods }, row}
               <div role="row">
-                <span role="rowheader">{period}</span>
+                <span role="rowheader">{row + 1}</span>
                 {#each matrix.columns as column (column.day)}
                   <div role="cell" data-tag={column.tag}>
-                    {#each column.cells.get(period) ?? [] as block, at (at)}
-                      <span class="subject"><Icon name={block.icon} set="subject" />{block.name}</span>
+                    {#each column.classes.filter(item => Number(item.period) === row + 1) as item, at (at)}
+                      {@render subject(item)}
                     {:else}
                       <span class="muted">–</span>
                     {/each}
@@ -123,19 +131,16 @@
           </div>
           <div class="legend" data-testid="school-legend-{entry.key}">
             <span>Icons</span>
-            {#each matrix.legend as block, at (at)}
-              <span class="subject"><Icon name={block.icon} set="subject" />{block.name}</span>
+            {#each matrix.legend as item, at (at)}
+              {@render subject({ ...item, who: item.course })}
             {/each}
           </div>
         {/if}
         <Facts rows={attributeRows(entry, now)} />
       </article>
     {:else}
-      <article class="card school-entry" data-testid="detail-{entry.key}" data-tone={reading.tone}>
-        <h2>{entry.label}</h2>
-        {#if entry.group === 'lunch' && lunchHeading(entry, now)}
-          <p data-testid="lunch-heading-{entry.key}">{lunchHeading(entry, now)}</p>
-        {/if}
+      <article class="card school-entry" class:lunch={entry.lunchMenus} data-testid="detail-{entry.key}" data-tone={reading.tone}>
+        {@render head(entry, entry.group === 'lunch' ? lunchHeading(entry, now) : '')}
         {#if entry.lunchMenus}
           <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now}
             request={import.meta.env.VITE_PANEL_CONTROLS === '1' && granted ? request : undefined} />
@@ -399,20 +404,22 @@
     .lunch-dates + .school-day .school-row { grid-template-columns: minmax(0, 1fr); }
   }
 
-  .timetable {
+  .timetable, .lunch {
     --unit: clamp(12px, 0.99vw, 18px);
     gap: 0.8em;
     padding: 1em;
     font: 500 var(--unit)/1.25 var(--font);
   }
-  .schedule-head, .legend, .subject {
+  .lunch { --unit: clamp(13px, 1.1vw, 21px); }
+  .schedule-head, .legend, .subject, .class-list > div {
     display: flex;
     align-items: center;
     gap: 0.45em;
   }
-  .schedule-head { flex-wrap: wrap; justify-content: space-between; }
+  .schedule-head { flex-wrap: wrap; gap: 0.3em 1em; }
   .schedule-head h2, .schedule-heading { font: 600 1.35em/1.2 var(--font); }
   .schedule-head .school-flag { font: inherit; padding: 0.3em 0.8em; }
+  .schedule-head > :last-child { margin-left: auto; }
   .schedule-dates {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5em), 1fr));
@@ -446,8 +453,8 @@
     align-content: center;
     gap: 0.2em;
     min-width: 0;
-    min-height: 2.48em;
-    padding: 0.4em 0.55em;
+    min-height: 2.8em;
+    padding: 0.2em 0.55em;
     border-radius: 0.45em;
     background: var(--high);
   }
@@ -457,7 +464,11 @@
   .cycle [role='row'] > [data-tag]:not([data-tag='']) { background: var(--selected); color: var(--on-selected); }
   .cycle [role='row'] > [data-tag='Today'][role='columnheader'] { background: var(--primary); color: var(--on-primary); }
   .cycle [role='row'] > [data-tag='Today'][role='cell'] { box-shadow: inset 3px 0 var(--primary); }
-  .subject :global(svg) { flex: none; width: 1.45em; height: 1.45em; color: var(--primary); }
+  .subject :global(svg) { flex: none; width: 1.7em; height: 1.7em; color: var(--primary); }
+  .subject span span { display: block; font: 400 0.83em/1.2 var(--font); opacity: 0.8; }
+  /* Lunch and Advisory are there, one step behind the classes. */
+  .subject[data-quiet] { font-weight: 400; }
+  .subject[data-quiet] :global(svg) { color: inherit; opacity: 0.6; }
   .legend {
     flex-wrap: wrap;
     gap: 0.55em 1.2em;
@@ -465,12 +476,14 @@
     padding-top: 0.8em;
     font-size: 0.95em;
   }
+  .legend span span span { display: inline; }
   .legend > span:first-child { color: var(--muted); }
   .selected-date { font-size: 1.22em; padding: 0.45em; }
   .day-label { color: var(--primary); font-size: 1.1em; margin: 0.3em 0 0.7em; }
   .class-list { columns: 2 24em; column-gap: 2em; }
-  .class-list p { border-top: 1px solid var(--line); padding: 0.64em 0; break-inside: avoid; }
-  .class-list span { color: var(--muted); font-weight: 400; }
+  .class-list > div { border-top: 1px solid var(--line); min-height: 3.3em; break-inside: avoid; }
+  .class-list > div > :first-child { width: 1.4em; color: var(--primary); }
+  .class-list div > :last-child { margin-left: auto; color: var(--muted); font-weight: 400; }
   @media (max-width: 900px) {
     .subject { flex-wrap: wrap; }
     .cycle [role='row'] > * { padding-inline: 0.25em; }

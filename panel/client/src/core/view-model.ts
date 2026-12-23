@@ -10,7 +10,8 @@ export type AttributeValue = string | number | boolean
 
 export interface SchoolDay {
   menuLines?: string
-  classLines?: string
+  note?: string
+  classes?: readonly SchoolClass[]
   date: string
   title: string
   text: string
@@ -31,9 +32,11 @@ export interface LunchSchool {
   /** `unavailable` is a selected school with no usable report. */
   status: 'normal' | 'stale' | 'unavailable'
   days: readonly LunchDay[]
+  /** Not selected: its own tab only, never part of the week or of Home. */
+  other?: true
 }
 
-/** Every date the lunch sensor holds for the selected schools. The publisher chooses the target day. */
+/** Every date the lunch sensor holds for its schools. The publisher chooses the target day. */
 export interface LunchMenus {
   target: string
   schools: readonly LunchSchool[]
@@ -68,15 +71,25 @@ export interface GlanceDay {
   icons: readonly string[]
 }
 
-export interface RotationClass {
-  period: string
+export interface SchoolClass {
+  /** Its row in the rotation, from 1. */
+  period?: string
   name: string
   icon: string
+  /** Teacher and room. */
+  who?: string
+  /** Lunch and Advisory, which the Home card leaves out. */
+  quiet?: true
+  /** The full name where `name` is short for it. */
+  course?: string
+  /** On a dated class only. */
+  time?: string
 }
 
 export interface ScheduleCycle {
   status: 'normal' | 'partial'
-  days: readonly (readonly RotationClass[])[]
+  periods: number
+  days: readonly (readonly SchoolClass[])[]
 }
 
 export interface ForecastDay {
@@ -170,6 +183,8 @@ export interface Entry {
   /** The rows of the Lunch and Schedule sheets as sent. `school-wire.ts` reads them when a sheet opens. */
   school?: Model
   scheduleCycle?: ScheduleCycle
+  /** When the publisher of a school sheet last wrote, in words. */
+  schoolUpdated?: string
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
   /** The controller can report its schedule even while there is no current frame. */

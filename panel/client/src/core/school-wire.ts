@@ -6,6 +6,6 @@ import type { Entry } from './view-model.ts'
  * whatever is not whole and safe to show.
  */
 export function readSchool(entry: Entry): Entry {
-  const { schoolDays, lunchMenus, scheduleGlance, scheduleCycle } = (entry.school ?? {}) as Partial<Entry>
-  return { ...entry, schoolDays, lunchMenus, scheduleGlance, scheduleCycle }
+  const { schoolDays, lunchMenus, scheduleGlance, scheduleCycle, schoolUpdated } = (entry.school ?? {}) as Partial<Entry>
+  return { ...entry, schoolDays, lunchMenus, scheduleGlance, scheduleCycle, schoolUpdated }
 }

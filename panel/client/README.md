@@ -192,8 +192,9 @@ additional events. All test events are made up.
   size scrolls. The heading says which day the menu is for: today,
   tomorrow, or the next listed one. On a day off it says **No school today**
   and shows the first menu after the break. Tap Lunch
-  for the Monday-to-Friday comparison, then a school for its published
-  months and a date for the full menu. Warnings identify stale menus and
+  for the Monday-to-Friday comparison, and turn it to any week with a menu.
+  Every published school has a tab with its months, also one that is not
+  selected. Tap a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows. On a control display a school's page can also load
   the menu before or after the published one, and **Settings** chooses the
@@ -207,9 +208,13 @@ additional events. All test events are made up.
   clock marks an early release or a delay. On a day off the first row gives
   the calendar's reason, such as a holiday. **Schedule is not updating** or
   **School lunch is not updating** means the source failed; a day off never
-  uses those words. Tap it for the six-day rotation by period. Choose a
-  date to see that day's note, classes and reported times. **Rotation**
-  returns to the grid. A partial report carries a warning.
+  uses those words. Tap it for the six-day rotation: its rows are the periods
+  of the day from 1, and each class has its teacher and room. Lunch and
+  Advisory, which the card leaves out, are muted. The legend gives the full
+  course names, and the line above says when the schedule was last updated and
+  whether both of its sources answered. Choose a date to see that day's note,
+  classes and reported times. **Rotation** returns to the grid. A partial
+  report carries a warning.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
   A dependency that is well shows its own sign, such as a cloud.

@@ -7,18 +7,19 @@ import { readView } from '../src/core/view-model.ts'
 const entry = { label: 'School', group: 'lunch', kind: 'sensor', state: 'Current menu', attributes: {} }
 const read = (parts: object, changes = {}) => readSchool(readView('home', { menu: { ...entry, ...changes, ...parts } }).entries[0])
 
-test('a sheet takes the four parts of a school sensor as sent, and nothing else of the row', () => {
+test('a sheet takes the parts of a school sensor as sent, and nothing else of the row', () => {
   const week = [{ date: '2026-12-15', title: 'North', text: 'Soup', status: 'normal', menuLines: 'Soup\nBread' }]
   const menus = { target: '2026-12-15', schools: [{ title: 'North', status: 'stale', days: [] }] }
   const lunch = read({ schoolDays: week, lunchMenus: menus, debug: 'internal' })
   assert.deepEqual([lunch.schoolDays, lunch.lunchMenus, lunch.scheduleGlance, lunch.scheduleCycle], [week, menus, undefined, undefined])
   assert.equal('debug' in lunch, false)
-  const classLines = 'Early release\nPeriod 6B1 · 8:20–9:15 AM · English\nPeriod 6B1 · 8:20–9:15 AM · English\nPeriod 2 · 9:20–10:15 AM · Art'
-  const days = [{ date: '2026-12-15', title: 'Day 3', text: 'English, Art — Early release', status: 'partial', classLines }]
+  const classes = [{ period: '1', name: 'English', icon: 'book', time: '8:20–9:15 AM', who: 'Mx. Alder · Room 7' }, { name: 'Art', icon: 'palette' }]
+  const days = [{ date: '2026-12-15', title: 'Day 3', text: 'English, Art', note: 'Early release', status: 'partial', classes }]
   const glance = [{ date: '2026-12-15', day: 3, note: 'Early release', icons: ['palette'] }]
-  const cycle = { status: 'normal', days: [[{ period: '2', name: 'Art', icon: 'palette' }], [], [], [], [], []] }
-  const schedule = read({ schoolDays: days, scheduleGlance: glance, scheduleCycle: cycle }, { group: 'schedule' })
-  assert.deepEqual([schedule.schoolDays, schedule.scheduleGlance, schedule.scheduleCycle, schedule.lunchMenus], [days, glance, cycle, undefined])
+  const cycle = { status: 'normal', periods: 2, days: [[{ period: '2', name: 'Art', icon: 'palette' }], [], [], [], [], []] }
+  const schedule = read({ schoolDays: days, scheduleGlance: glance, scheduleCycle: cycle, schoolUpdated: 'Updated 7:05 AM' }, { group: 'schedule' })
+  assert.deepEqual([schedule.schoolDays, schedule.scheduleGlance, schedule.scheduleCycle, schedule.lunchMenus, schedule.schoolUpdated],
+    [days, glance, cycle, undefined, 'Updated 7:05 AM'])
   assert.equal(schedule.state, entry.state)
 })
 

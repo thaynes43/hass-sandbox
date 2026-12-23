@@ -10,13 +10,19 @@ detail remain the panel's only schedule display.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from typing import TypedDict
 
-from .schedule_week import _ID_IN_TEXT
 from .summaries import _SCHOOL_ZONE, _InvalidField, _plain, _schedule_visible
 
+_ID_IN_TEXT = re.compile(
+    r"\b(?:[a-z_][a-z0-9_]*\.[a-z0-9_]+|"
+    r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|"
+    r"[0-9]{1,3}(?:\.[0-9]{1,3}){3})\b",
+    re.ASCII | re.IGNORECASE,
+)
 # The icons SchoolScheduleApp assigns from DEFAULT_ICON_RULES, without the "mdi:" prefix.
 # tests/test_schedule_glance.py checks this set against the app's source.
 KNOWN_ICONS = frozenset(

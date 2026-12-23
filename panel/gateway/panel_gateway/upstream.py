@@ -37,7 +37,7 @@ from panel_gateway.policy import (
     ServiceCall,
     last_changed_seconds,
 )
-from panel_gateway.summaries import compact_notifications
+from panel_gateway.summaries import SCHOOL_FACTS, compact_notifications
 from panel_gateway.transport import Connection, Transport
 from panel_gateway.weather_home import SUN, sun_row
 
@@ -135,6 +135,10 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
                 if not isinstance(classes, list) or any(not isinstance(item, dict) for item in classes):
                     return REJECTED_SCHEDULE_FIELD
         return raw
+    if key in SCHOOL_FACTS:
+        # Dates and source marks beside the school rows. Without them the rows still stand.
+        size = _json_size(raw) if isinstance(raw, dict) else None
+        return raw if size is not None and size <= _MAX_JSON else None
     if key in {"active_countdown", "countdowns", "schools", "notifications"}:
         if not isinstance(raw, (dict, list)):
             return None

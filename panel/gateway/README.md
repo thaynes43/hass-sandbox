@@ -40,7 +40,7 @@ because the gateway checks message size only after receiving a frame.
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
-| `lunch_week.py` | Projects selected schools' seven-day menu rows and the full set of published months within the date limit. |
+| `lunch_week.py` | Projects the selected schools' seven-day menu rows and every listed school's published months within the date limit. |
 | `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py` | Build the Schedule card, dated classes and six-day rotation. |
 | `fixture.py` | Synthetic fixture policy shared with OP1025 and OP1027. |
 | `connected.py` | Connected read-only policy (OP1119): `load_policy(data)` validates the private binding supplied at runtime from outside the repo; `project_view(policy, view_id, states, attributes)` is the same projection the gateway sends, for an independent HA inventory audit. |
@@ -618,10 +618,25 @@ supplies an entity ID, upstream URL or service name.
   A source that cannot be worded gets no card, and Home shows its summary.
 - `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
-  numbered choices. Optional `classLines` preserve the day's note and up to
-  32 visible classes, including repeated periods and reported time ranges.
+  numbered choices. A schedule date can carry its `note` and up to 32
+  `classes`, repeated periods included. A date without school says why, in the
+  words of Home. When the last weekday of the seven has none, the first day
+  back follows as an eighth row.
+- A class has `name` and `icon`, and where published `period`, `time`, `who`
+  (teacher and room), `quiet` and `course` (the full name, in the rotation
+  only). `period` is its row in the day, from 1: the codes of the school's
+  system stay in the gateway. The publisher marks Lunch and Advisory `hidden`
+  so that the card can leave them out. The sheet shows them as `quiet`.
+  `private` and `hide_on_calendars` withhold a class everywhere, also under
+  the same name on another day.
+- `schoolUpdated` is one line for both sheets: when the publisher last wrote,
+  and for the schedule whose rotation it is and whether the calendar and
+  PowerSchool answered. An error text never leaves the gateway.
 - `lunchMenus` adds the target date and up to 256 school dates across the
-  selected schools, keeping the dates closest to the target. An aggregate
+  published schools, keeping the dates closest to the target. A school nobody
+  selected is marked `other`: it has a tab and a month in the sheet, and no
+  part in the week, the warnings or Home. Past the limit its dates go first.
+  A hidden or private school is not sent. An aggregate
   error marks every reported menu stale. With an otherwise healthy report,
   a school reporting a failed fetch marks only its own menus stale. Older
   publishers without school-level status use the aggregate status.
@@ -629,7 +644,7 @@ supplies an entity ID, upstream URL or service name.
   available. Home can label the next listed date without changing the
   week or the target used for browsing.
 - `scheduleCycle` contains six rotation days with up to 32 visible classes
-  each. A hidden date suppresses this overview. A rejected schedule field
+  each, and `periods`, the number of rows. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
   reintroduce a hidden class. Selection and season inputs stay off the wire.
 
