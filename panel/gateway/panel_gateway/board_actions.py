@@ -98,6 +98,25 @@ _CALENDAR = {
 _PAIRS = (("frequency_min_minutes", "frequency_max_minutes"), ("cooldown_min_minutes", "cooldown_max_minutes"))
 
 
+# The settings as the screen shows them, in this order: the label, and what a number counts.
+_LABELS: dict[str, tuple[str, str]] = {
+    "time_list": ("Show at", ""),
+    "ttl_minutes": ("Time on the board", "min"),
+    "frequency_min_minutes": ("Shortest wait between", "min"),
+    "frequency_max_minutes": ("Longest wait between", "min"),
+    "min_stars": ("Lowest rating", "stars"),
+    "update_interval_minutes": ("Update every", "min"),
+    "time_before_event_hours": ("Start before event", "hours"),
+    "reminder_threshold_minutes": ("Remind before event", "min"),
+    "rotation_floor_minutes": ("Least time per event", "min"),
+    "cooldown_min_minutes": ("Shortest break", "min"),
+    "cooldown_max_minutes": ("Longest break", "min"),
+    "should_expire": ("Leave the board when time ends", ""),
+    "force_push": ("Interrupt what is showing", ""),
+    "force_push_at_reminder": ("Interrupt for reminders", ""),
+}
+
+
 @dataclass(frozen=True)
 class _Kind:
     id: str
@@ -265,6 +284,21 @@ def _setting(kind: _Kind, key: str, value: object) -> object:
     return _whole(value, *bounds)
 
 
+def _fields(auto: _Auto) -> list[dict[str, Any]]:
+    """What the screen needs to show and check each reported setting before it asks for a change."""
+    fields: list[dict[str, Any]] = []
+    for key, (label, unit) in _LABELS.items():
+        if key not in auto.settings:
+            continue
+        field: dict[str, Any] = {"key": key, "label": label}
+        if (bounds := auto.kind.settings.get(key)) is not None:
+            field.update(min=bounds[0], max=bounds[1], unit=unit)
+        if (longest := dict(_PAIRS).get(key)) is not None:
+            field["longest"] = longest
+        fields.append(field)
+    return fields
+
+
 def _autos(published: Mapping[str, Any]) -> dict[str, _Auto]:
     rows = _parsed("automations", published.get("automations"))
     if not isinstance(rows, list):
@@ -336,7 +370,10 @@ def _read(ctx: CardContext) -> dict[str, Any]:
         "library": counts,
         "art": art,
         "autos": [
-            {"auto": name, "name": auto.kind.name, "rev": auto.rev, "on": auto.on, "next": auto.next, "settings": auto.settings}
+            {
+                "auto": name, "name": auto.kind.name, "rev": auto.rev, "on": auto.on, "next": auto.next,
+                "settings": auto.settings, "fields": _fields(auto),
+            }
             for name, auto in autos.items()
         ],
         "grants": grants,
