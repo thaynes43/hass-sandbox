@@ -415,8 +415,10 @@ async def _handle(
         raise ValueError("rejected")
     for key in [key for key, change in sent.items() if change.at + _MAY_APPEAR < ctx.now]:
         del sent[key]
-    # The same new event is one change on every display, whatever its page showed.
-    key = _digest([source, op, "" if op == "create" else body["revision"], expected])
+    # A change is its whole request, except for the dates on show. A new event is the same one on
+    # every display, whatever its page showed.
+    aside = {"start", "end", "event", *(("revision",) if op == "create" else ())}
+    key = _digest([{name: value for name, value in body.items() if name not in aside}, expected])
     # Asking again for a change that is already on its way only reads.
     if key not in sent:
         before = await _fetch(ctx, fetcher, target, window)
