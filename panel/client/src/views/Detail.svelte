@@ -9,6 +9,7 @@
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -41,7 +42,7 @@
       void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => {})
     }
     if (homeGroup === 'board') {
-      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => {})
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)
     }
     if (homeGroup === 'weather') {
       void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
@@ -91,7 +92,8 @@
     }
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
-    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
+    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live))
+      : target.boardInfo ? rows.map(boardFact) : rows
   })
   const instrument = $derived(device && $detail?.key && entries.length === 1 &&
     (entries[0].roomOrder || controls?.has(entries[0])) &&
@@ -107,7 +109,8 @@
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
-  // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  // While a detail loads or if its chunk fails, keep the normal, live text cards. The board and the movies
+  // look nothing like those cards, so they are shown only when the chunk fails.
   let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
   let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
   let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()
@@ -126,13 +129,14 @@
   let photoAsking = $state.raw(false)
   const photoLive = $derived(homeGroup === 'photos' && !!epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live')
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
+  let boardFailed = $state.raw(false)
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cinema={homeGroup === 'movies'} class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -165,6 +169,8 @@
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
+  {:else if board && !boardFailed && !$detail?.boardInfo}
+    <p class="muted" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
   {:else if homeGroup === 'movies' && !movieFailed}
@@ -254,39 +260,6 @@
 
     .fact .facts:empty {
       display: none;
-    }
-
-    /* A neutral background lets the poster art carry the color. Keep one close
-       button and a central grabber without using extra height for the grabber. */
-    .frame main .home > .detail.cinema:not(.cctv) {
-      --ink: light-dark(#1e2333, #eef1fa);
-      --muted: light-dark(#545c6c, #b6bdce);
-      --surface: light-dark(#fff, #282a32);
-      --high: light-dark(#dce3ed, #383c47);
-      --line: light-dark(#c2c8d1, #ffffff24);
-      --primary: light-dark(#175997, #75baff);
-      --on-primary: light-dark(#fff, #07192c);
-      --sheet-pad: clamp(12px, 1.2vw, 20px);
-      padding-top: 6px;
-      padding-bottom: max(6px, env(safe-area-inset-bottom));
-      background: light-dark(#f0f3f8, #1c1d21);
-      color: var(--ink);
-      border-radius: 16px 16px 0 0;
-      gap: 4px;
-    }
-
-    .detail.cinema > .sheet-handle { position: absolute; top: 0; z-index: 1; }
-
-    .detail.cinema > .line {
-      --tap: 48px;
-      border-bottom: 1px solid var(--line);
-      padding-bottom: 6px;
-    }
-
-    .home .detail.cinema > .line h1 {
-      font: 700 clamp(13px, 1.4vh, 16px)/1.3 var(--font);
-      letter-spacing: .12em;
-      text-transform: uppercase;
     }
 
     /* Center single readings and short access lists. Keep longer lists scrollable. */

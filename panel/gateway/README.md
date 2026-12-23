@@ -532,10 +532,14 @@ supplies an entity ID, upstream URL or service name.
   A day off keeps the calendar's own note with no rotation day. For the few
   seconds after midnight before the publisher moves on, the day that is over
   is left out. A publisher that missed a whole day gets no glance.
-- `schoolOut` is true on both school sensors only while the season input reads
-  exactly `off`. The state is then null and the listings stay, so the panel can
-  say when school is back. A missing or unknown season input is a fault: it sends
-  neither the mark nor the listings.
+- `schoolCard` is the Home card of each school sensor as ready text: `today`,
+  `when`, `title`, `flag`, `note` and `rows`. `school_card.py` writes both
+  together, so they give the same reason for a day off. A day off is the class
+  calendar's own reading, or a season input that reads exactly `off`; the
+  season wins over a day that is still listed. A missing or unknown season
+  input, or a publisher that is lost, is a fault: `note` then says the source
+  is not updating. The panel leaves out the day words once `today` is over.
+  A source that cannot be worded gets no card, and Home shows its summary.
 - `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
   numbered choices. Optional `classLines` preserve the day's note and up to

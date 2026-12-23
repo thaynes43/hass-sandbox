@@ -39,7 +39,28 @@ export interface LunchMenus {
   schools: readonly LunchSchool[]
 }
 
-/** One row of the Schedule card: today or the next rotation, with the publisher's icon tokens. */
+/** A row of the Lunch or Schedule card: a school and its menu, or a day and its classes. */
+export interface SchoolRow {
+  /** A day word such as "Today". True only while the card's `today` is today. */
+  when: string
+  title: string
+  text: string
+  day: number | null
+  icons: readonly string[]
+}
+
+/** The Lunch or Schedule card of Home as the gateway words it. The gateway README has the fields. */
+export interface SchoolCard {
+  today: string
+  when: string
+  title: string
+  flag: string
+  /** Shown instead of rows: a source that is not updating, or a day off with nothing listed after it. */
+  note: string
+  rows: readonly SchoolRow[]
+}
+
+/** One row of the Schedule sheet: today or the next rotation, with the publisher's icon tokens. */
 export interface GlanceDay {
   date: string
   day: number | null
@@ -145,9 +166,9 @@ export interface Entry {
   lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
-  /** The season input is off: a reported day off, never a fault. */
-  schoolOut?: true
-  /** The rotation's classes. Validated by the on-demand Schedule view. */
+  schoolCard?: SchoolCard
+  /** The rows of the Lunch and Schedule sheets as sent. `school-wire.ts` reads them when a sheet opens. */
+  school?: Model
   scheduleCycle?: unknown
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
@@ -224,84 +245,18 @@ export function rowArt(art: unknown) {
   return isRevision(art) ? { art } : {}
 }
 
-// A bad optional detail cannot suppress the original Home reading. Copy
-// only approved fields, including when a newer gateway adds fields.
-function schoolWeek(value: unknown, group: string): SchoolDay[] | undefined {
-  if (group !== 'lunch' && group !== 'schedule') return
-  if (!Array.isArray(value) || !value.length || value.length > (group === 'lunch' ? 28 : 7)) return
-  const rows: SchoolDay[] = []
-  for (const row of value) {
-    if (!isModel(row)) return
-    const { date, title, text, status } = row
-    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || calendarInstant(date) === null) return
-    if (!isText(title, 80) || !title.trim() || !isText(text)) return
-    if (status !== 'normal' && !(group === 'schedule' && status === 'partial') && !(group === 'lunch' && status === 'stale')) return
-    const lines = row.menuLines
-    const menuLines = group === 'lunch' && isText(lines) && lines.trim() && !NOT_PLAIN.test(lines.replaceAll('\n', ''))
-      ? lines : undefined
-    const classes = row.classLines
-    const classItems = group === 'schedule' && isText(classes, 4096) ? classes.split('\n') : []
-    const classLines = classItems.length <= 33 && classItems.every(line => line.trim() && !NOT_PLAIN.test(line))
-      ? classItems.join('\n') : undefined
-    rows.push({ date, title, text, status, ...(menuLines ? { menuLines } : {}), ...(classLines ? { classLines } : {}) })
-  }
-  return rows
-}
-
-const isDate = (value: unknown): value is string =>
-  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') && calendarInstant(value) !== null
 export const isLine = (value: unknown, max: number): value is string => isText(value, max) && !!value.trim() && !NOT_PLAIN.test(value)
 
-// Any fault drops the whole optional value. The detail then offers the seven-day rows as before.
-function lunchMenus(raw: unknown): LunchMenus | undefined {
-  if (!isModel(raw) || !isDate(raw.target) || !Array.isArray(raw.schools) || !raw.schools.length || raw.schools.length > 32) return
-  const schools: LunchSchool[] = []
-  let total = 0
-  for (const school of raw.schools) {
-    if (!isModel(school)) return
-    const { title, status, days } = school
-    if (!isLine(title, 80) || schools.some((other) => other.title === title) || !Array.isArray(days)) return
-    if (status !== 'normal' && status !== 'stale' && status !== 'unavailable') return
-    if ((total += days.length) > 256) return
-    const clean: LunchDay[] = []
-    for (const day of days) {
-      if (!isModel(day) || !isDate(day.date) || (clean.length && day.date <= clean[clean.length - 1].date)) return
-      const { date, notice, options, includes } = day
-      if (day.unreadable === true) {
-        clean.push({ date, unreadable: true })
-        continue
-      }
-      if (notice !== undefined && !isLine(notice, 1024)) return
-      for (const list of [options, includes]) {
-        if (list !== undefined && (!Array.isArray(list) || list.length > 64 || !list.every((item) => isLine(item, 1024)))) return
-      }
-      clean.push({ date, ...(notice ? { notice } : {}),
-        ...(options ? { options: [...options as string[]] } : {}), ...(includes ? { includes: [...includes as string[]] } : {}) })
-    }
-    schools.push({ title, status, days: clean })
-  }
-  return { target: raw.target, schools }
-}
-
 // Not plain text: control and layout characters and lone surrogates.
-const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
+export const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
 
-// One or two rows in date order, none of them empty. A day off may be the only
-// one. Any fault drops the whole list, and the summary text shows as before.
-function scheduleGlance(raw: unknown): GlanceDay[] | undefined {
-  if (!Array.isArray(raw) || !raw.length || raw.length > 2) return
-  const rows: GlanceDay[] = []
-  for (const row of raw) {
-    if (!isModel(row)) return
-    const { date, day, note, icons } = row
-    if (!isText(date, 10) || calendarInstant(date) === null || (rows.length && date <= rows[0].date)) return
-    if ((day !== null && !whole(day, 1, 6)) || !isText(note, 80) || NOT_PLAIN.test(note)) return
-    // A token is a short lower-case word. Its shape is looked up in the stylesheet, never fetched.
-    if (!Array.isArray(icons) || icons.length > 9 || !icons.every((icon) => isText(icon, 24) && /^[a-z]+(-[a-z]+)*$/.test(icon))) return
-    if (day === null && !note.trim() && !icons.length) return
-    rows.push({ date, day, note, icons })
-  }
-  return rows
+const texts = (row: Model, ...names: string[]) => names.every((name) => isText(row[name], 65536))
+
+/** A card is drawn whole or not at all. Without one the summary shows. */
+function isSchoolCard(card: unknown): card is SchoolCard {
+  return isModel(card) && texts(card, 'today', 'when', 'title', 'flag', 'note') && Array.isArray(card.rows) &&
+    card.rows.every((row) => isModel(row) && texts(row, 'when', 'title', 'text') && (row.day === null || whole(row.day, 1, 6)) &&
+      Array.isArray(row.icons) && row.icons.every((icon) => isText(icon, 24)))
 }
 
 const conditions = new Set([
@@ -337,7 +292,7 @@ function dailyForecast(raw: unknown): ForecastDay[] | undefined {
   return days
 }
 
-const whole = (value: unknown, min: number, max: number): value is number =>
+export const whole = (value: unknown, min: number, max: number): value is number =>
   Number.isInteger(value) && (value as number) >= min && (value as number) <= max
 
 /** Only well-formed metadata. A bad value is left out and never costs the notice its text. */
@@ -460,17 +415,9 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
     return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
   }
-  const days = kind === 'sensor' ? schoolWeek(raw.schoolDays, group) : undefined
-  if (days) entry.schoolDays = days
-  if (kind === 'sensor' && group === 'lunch') {
-    const menus = lunchMenus(raw.lunchMenus)
-    if (menus) entry.lunchMenus = menus
-  }
-  if (kind === 'sensor' && (group === 'lunch' || group === 'schedule') && raw.schoolOut === true) entry.schoolOut = true
-  if (group === 'schedule' && kind === 'sensor' && !/^un(available|known)$/.test(state ?? '')) {
-    if (isModel(raw.scheduleCycle)) entry.scheduleCycle = raw.scheduleCycle
-    const glance = state === null && !entry.schoolOut ? undefined : scheduleGlance(raw.scheduleGlance)
-    if (glance) entry.scheduleGlance = glance
+  if (kind === 'sensor' && (group === 'lunch' || group === 'schedule')) {
+    entry.school = raw
+    if (isSchoolCard(raw.schoolCard)) entry.schoolCard = raw.schoolCard
   }
   if (group === 'weather' && kind === 'weather' && state !== null) {
     const forecast = dailyForecast(raw.forecast)
@@ -785,15 +732,18 @@ function heartbeatAge(state: string, now: number): number | 'stale' | null {
   return age
 }
 
+/** AppDaemon's overall status, one of its checks or something they depend on. */
+export const isCheck = ({ kind }: Entry) => kind === 'appdaemon' || kind === 'checker' || kind === 'dependency'
+
 /** Don't keep a green checker board after the source or its heartbeat goes away.
  * Preserve the heartbeat itself and independent Health sensors.
  */
 export function healthReadings(entries: readonly Entry[], now: number, offline: boolean): readonly Entry[] {
-  if (!entries.some(({ kind }) => kind === 'appdaemon' || kind === 'checker' || kind === 'dependency')) return entries
+  if (!entries.some(isCheck)) return entries
   const beat = entries.find((entry) => entry.healthHeartbeat)
   return !offline && beat && describe(beat, now).tone === 'idle'
     ? entries
-    : entries.map((row) => ['checker', 'dependency', 'appdaemon'].includes(row.kind) ? { ...row, state: null, healthReport: undefined } : row)
+    : entries.map((row) => isCheck(row) ? { ...row, state: null, healthReport: undefined } : row)
 }
 
 /** The largest whole unit of a time, as the original health card counts: 40s, 12m, 3h or 2d. */
@@ -897,10 +847,9 @@ export function describe(entry: Entry, now: number): Reading {
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
   const access = accessState(entry)
   const unknown = state === 'unknown' || access?.status === 'unknown'
-  const school = kind === 'sensor' && (entry.group === 'lunch' || entry.group === 'schedule')
-  if (state === null || state === 'unavailable' || unknown || (school && state === 'error')) {
-    if (entry.schoolOut) return { title: label, value: 'No school. The next school day is not listed yet.', detail: '', tone: 'idle', note: true }
-    if (school) return { title: label, value: `${label} is not updating`, detail: '', tone: 'na', note: true }
+  const note = entry.schoolCard?.note
+  if (note) return { title: label, value: note, detail: '', tone: 'na', note: true }
+  if (state === null || state === 'unavailable' || unknown) {
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
   if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)

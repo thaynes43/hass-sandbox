@@ -1,20 +1,20 @@
 <script lang="ts">
   import Icon from '../shell/Icon.svelte'
-  import type { ScheduleRow } from '../core/school-view.ts'
+  import type { SchoolCard } from '../core/view-model.ts'
 
   // Read-only rows inside the card's one button: text and local outlines, nothing to press.
-  let { rows, partial, off }: { rows: readonly ScheduleRow[]; partial?: boolean; off?: boolean } = $props()
+  let { card, fresh }: { card: SchoolCard; fresh: boolean } = $props()
 </script>
 
 <span class="rotation" data-testid="schedule-glance">
-  {#each rows as row, at (row.date)}
-    <span class="rotation-row" data-testid="schedule-row" data-date={row.date}>
+  {#each card.rows as row, at (at)}
+    <span class="rotation-row" data-testid="schedule-row">
       <span class="rotation-date">
-        <span>{row.when}</span>
-        {#if partial && at === 0}
-          <span class="rotation-partial" data-testid="schedule-partial">Partial</span>
+        <span>{fresh ? row.when : ''}</span>
+        {#if card.flag && !at}
+          <span class="rotation-partial" data-testid="schedule-partial">{card.flag}</span>
         {:else}
-          <span>{row.dateLabel}</span>
+          <span>{row.title}</span>
         {/if}
       </span>
       {#if row.day || row.icons.length}
@@ -23,20 +23,17 @@
           {#each row.icons as icon, index (index)}
             <span><Icon name={icon} set="subject" /></span>
           {:else}
-            <span class="rotation-empty">{row.note || 'No classes listed'}</span>
+            <span class="rotation-empty">{row.text}</span>
           {/each}
-          {#if row.note && row.icons.length}
-            <span class="rotation-note" data-testid="schedule-note"><Icon name="clock-alert" /><span>{row.note}</span></span>
+          {#if row.text && row.icons.length}
+            <span class="rotation-note" data-testid="schedule-note"><Icon name="clock-alert" /><span>{row.text}</span></span>
           {/if}
         </span>
       {:else}
-        <span class="rotation-empty rotation-off">{row.note || 'No school'}</span>
+        <span class="rotation-off">{row.text}</span>
       {/if}
     </span>
   {/each}
-  {#if off && rows.length < 2}
-    <span class="rotation-row rotation-empty">The next school day is not listed yet</span>
-  {/if}
 </span>
 
 <style>
@@ -54,7 +51,6 @@
   .rotation-icons > .rotation-note { background: var(--attention); color: var(--on-attention); }
   .rotation-note > span { position: absolute; clip-path: inset(50%); }
   .rotation-empty { font-size: 14px; color: var(--muted); }
-  .rotation-row.rotation-empty { display: flex; }
   .rotation-icons > .rotation-empty { justify-content: start; background: none; }
   .rotation-off { grid-column: 2 / -1; color: var(--ink); font-size: 16px; }
   @media (max-height: 850px) {
