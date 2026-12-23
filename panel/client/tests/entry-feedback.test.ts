@@ -327,3 +327,22 @@ test('a lock request nobody has answered says so until the house gives up, and a
   result('rejected')
   assert.equal(tile().feedback?.note, 'Change refused')
 })
+
+test('the cards that may act on Home come and go with the grants of its snapshot', t => {
+  const { net, session } = panel(t, lock, ['lock'])
+  const cards = () => session.state.get().cards
+  const home = (epoch: number, extra: object) => {
+    session.setView('home')
+    net.last.push({ ...snapshot(net.last.sent.at(-1)!.requestId as string, 'home', epoch), model: { [key]: lock }, grants: [key + '.lock'], ...extra })
+  }
+  assert.equal(cards(), undefined)
+  home(2, { cards: ['music', 'timer'] })
+  assert.deepEqual(cards(), ['music', 'timer'])
+  home(3, { cards: ['timer'], grants: undefined })
+  assert.equal(cards(), undefined, 'a display without grants acts on nothing')
+  for (const [at, cards_] of ['timer', [5], ['Timer'], ['timer.add'], Array(33).fill('timer')].entries()) {
+    home(4 + at, { cards: cards_ })
+    assert.equal(cards(), undefined, JSON.stringify(cards_))
+    assert.ok(session.state.get().grants, 'the rest of the snapshot stands')
+  }
+})
