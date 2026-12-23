@@ -1,4 +1,4 @@
-import { civilTime, HOME_ZONE } from './civil.ts'
+import { civilTime, wall } from './civil.ts'
 import { isModel } from './protocol.ts'
 
 export interface CountdownStyle {
@@ -59,14 +59,13 @@ export function newDraft(): Draft {
 }
 
 /** How far the home clock is ahead of UTC at a moment. */
-const homeOffset = (at: number) =>
-  Date.parse(new Date(at).toLocaleString('en-US', { timeZone: HOME_ZONE, hourCycle: 'h23' }) + ' UTC') - at
+const homeOffset = (at: number) => wall(at) - at
 
 /** The time left until a target that is not saved yet, in the publisher's words. */
 export function previewText(target: string, now: number): string {
-  const wall = Date.parse(`${target}Z`)
-  if (Number.isNaN(wall)) return '15D 5H 23M'
-  const left = Math.floor((wall - homeOffset(wall - homeOffset(wall)) - now) / 60_000)
+  const local = Date.parse(`${target}Z`)
+  if (Number.isNaN(local)) return '15D 5H 23M'
+  const left = Math.floor((local - homeOffset(local - homeOffset(local)) - now) / 60_000)
   if (left < 0) return left > -1440 ? 'NOW' : 'EXPIRED'
   return `${Math.floor(left / 1440)}D ${Math.floor(left / 60) % 24}H ${left % 60}M`
 }

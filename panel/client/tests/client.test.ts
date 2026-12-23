@@ -23,6 +23,7 @@ import {
   type Entry,
   type EntryCache,
 } from '../src/core/view-model.ts'
+import { sheetReading } from '../src/core/sheet-words.ts'
 import { MockNet, read } from './helpers.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -287,11 +288,11 @@ test('calendar and attribute times are shown in local time, and unreadable ones 
     state: 'off',
     attributes: { message: 'Test event', start_time: start.toISOString(), end_time: 'later' },
   })
-  const reading = describe(event, NOW)
+  const reading = sheetReading(event, NOW)
   assert.equal(reading.title, 'Test event')
   assert.equal(reading.value, new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(start))
   assert.equal(reading.detail, 'until later · Test item')
-  assert.equal(describe(entry({ kind: 'calendar', state: 'off' }), NOW).value, 'No start reported')
+  assert.equal(sheetReading(entry({ kind: 'calendar', state: 'off' }), NOW).value, 'No start reported')
   assert.equal(clockText('not a time', NOW), 'not a time')
   assert.equal(clockText(undefined, NOW), null)
 
@@ -788,8 +789,8 @@ test('climate in an automatic mode shows both reported targets, and never a made
   }
 })
 
-test('calendar shows its title and time at a glance, media its title', () => {
-  const event = describe(entry({ kind: 'calendar', state: 'off', attributes: { message: 'Made-up event', start_time: '2031-01-06 15:30:00' } }), NOW)
+test('calendar shows its title and time in its sheet, media its title', () => {
+  const event = sheetReading(entry({ kind: 'calendar', state: 'off', attributes: { message: 'Made-up event', start_time: '2031-01-06 15:30:00' } }), NOW)
   assert.equal(event.title, 'Made-up event')
   assert.match(event.value, /3:30/)
   const playing = describe(entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up title' } }), NOW)
