@@ -101,6 +101,7 @@ def _more(more: dict[str, Any]) -> None:
     for key, limit in (("air", 60), ("source", 40)):
         if key in more:
             _plain(more[key], limit)
+    assert len(more.get("hours", ())) <= 24
     for row in more.get("hours", ()):
         _whole(row["at"], 1, _LAST * 1000)
         _plain(row["hour"], 9)

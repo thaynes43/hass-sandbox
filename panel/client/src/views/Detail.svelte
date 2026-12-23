@@ -172,7 +172,7 @@
   {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
-    <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
+    <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} status={board.boardStatus} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if board && !boardFailed && !$detail?.boardInfo}
     <p class="muted wait" role="status">Opening the board…</p>

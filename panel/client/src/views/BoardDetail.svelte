@@ -11,12 +11,13 @@
   import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import type { Model } from '../core/protocol.ts'
   import BoardFrame from './BoardFrame.svelte'
 
-  let { frame, note, raw, now, offline, more }: {
-    frame?: string; note?: string; raw: unknown; now: number; offline: boolean; more: () => void
+  let { frame, note, status, now, offline, more }: {
+    frame?: string; note?: string; status?: Model; now: number; offline: boolean; more: () => void
   } = $props()
-  const report = $derived(boardDetail(raw))
+  const report = $derived(boardDetail(status))
   const scheduled = $derived(report.scheduled?.filter(event => event.at > now))
   let expanded = $state(true)
 
