@@ -82,7 +82,7 @@ limit in characters and in UTF-8 bytes, up to 4096.
 
 | Message | Shape |
 | --- | --- |
-| hello | `{type:"hello",version:1,viewId,requestId}` (must be the first message, within 5 s) |
+| hello | `{type:"hello",version:1,viewId,requestId,build?}` (must be the first message, within 5 s). `build` is the version of the client, for the log only: `Panel connected: build 0.22.0+0a1b2c3d4e5f, control display` (or `viewer`), one line per connection, without an address or a name. A client that names none is `build not named` |
 | view | `{type:"view",viewId,requestId}` |
 | heartbeat | `{type:"heartbeat",id,available}` (echo of a gateway probe) |
 | command | `{type:"command",requestId,epoch,actionId,args}` |
