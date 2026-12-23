@@ -484,8 +484,8 @@ async function check(browser, fixture, send) {
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
       ...['level', 'set', 'warmth', 'color'].map(action => key + '.' + action), thermostat.key + '.temperature',
-      ...['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'tilt_open', 'tilt_close'].map(action => shade.key + '.' + action),
-      ...['play', 'pause', 'volume', 'next', 'previous', 'mute', 'off', 'louder', 'quieter', 'toggle'].map(action => media.key + '.' + action),
+      ...['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'key_tilt_open', 'key_tilt_close'].map(action => shade.key + '.' + action),
+      ...['play', 'pause', 'volume', 'key_next', 'key_previous', 'key_mute', 'key_off', 'key_louder', 'key_quieter', 'key_toggle'].map(action => media.key + '.' + action),
     ].sort())
     assert.equal(spectator.observed.current().grants, undefined)
     assert.equal(await spectator.id('entry-' + key + '-power').count(), 0)
@@ -664,29 +664,29 @@ async function check(browser, fixture, send) {
     // What `PANEL_ROOM_DETAILS` adds, as the shipped client makes it of the gateway's own grants and readings.
     await wall.visit(detailed.view)
     const lift = action => wall.id(`entry-${detailed.shade}-${action}`)
-    await lift('tilt_open').waitFor()
-    assert.deepEqual([await lift('tilt_open').isEnabled(), await lift('tilt_close').isEnabled()], [true, false])
+    await lift('key_tilt_open').waitFor()
+    assert.deepEqual([await lift('key_tilt_open').isEnabled(), await lift('key_tilt_close').isEnabled()], [true, true], 'up, either key brings it down')
     for (const [width, height] of [[1280, 720], [1920, 1080]]) {
       await wall.page.setViewportSize({ width, height })
-      for (const action of ['shade_open', 'shade_stop', 'shade_close', 'tilt_open', 'tilt_close']) {
+      for (const action of ['shade_open', 'shade_stop', 'shade_close', 'key_tilt_open', 'key_tilt_close']) {
         const box = await lift(action).boundingBox()
         assert.ok(box.width >= 48 && box.height >= 48, `${action} is a full touch target at ${height}`)
       }
     }
-    await perform(detailed.shade + '.tilt_open', {}, {
+    await perform(detailed.shade + '.key_tilt_open', {}, {
       domain: 'cover', service: 'open_cover_tilt', target: { entity_id: detailed.shadeEntity },
-    }, () => lift('tilt_open').tap(), async () => {
-      await wall.page.locator(`[data-testid="entry-${detailed.shade}-tilt_open"][aria-busy="true"]`).waitFor()
+    }, () => lift('key_tilt_open').tap(), async () => {
+      await wall.page.locator(`[data-testid="entry-${detailed.shade}-key_tilt_open"][aria-busy="true"]`).waitFor()
     }, () => wall.id('entry-' + detailed.shade).getByText('Closed · Tilt 98%').waitFor())
     await wall.id('entry-' + detailed.tv).tap()
     await wall.id('device-detail').waitFor()
     assert.equal(await wall.id('device-volume').count(), 0, 'a TV on a sound bar takes no level')
-    await perform(detailed.tv + '.mute', { on: true }, {
+    await perform(detailed.tv + '.key_mute', { on: true }, {
       domain: 'media_player', service: 'volume_mute', target: { entity_id: detailed.tvEntity }, service_data: { is_volume_muted: true },
-    }, () => wall.id('media-mute').tap(), async () => {}, () => wall.id('device-detail').getByText('Muted', { exact: true }).waitFor())
-    await perform(detailed.tv + '.off', {}, {
+    }, () => wall.id('key_mute').tap(), async () => {}, () => wall.page.locator('[data-testid="key_mute"][aria-pressed="true"]:enabled').waitFor())
+    await perform(detailed.tv + '.key_off', {}, {
       domain: 'media_player', service: 'turn_off', target: { entity_id: detailed.tvEntity },
-    }, () => wall.id('media-off').tap(), async () => {}, () => wall.id('device-detail').getByText('Off', { exact: true }).first().waitFor())
+    }, () => wall.id('key_off').tap(), async () => {}, () => wall.id('device-detail').getByText('Off', { exact: true }).first().waitFor())
     await closeDetail(wall)
     await wall.visit(room)
     // Synthetic non-curated readings are intentionally hidden by the production
@@ -710,13 +710,13 @@ async function check(browser, fixture, send) {
 
     await wall.id('entry-' + media.key).tap()
     const player = wall.id('detail-' + media.key)
-    await player.getByTestId('media-play').waitFor()
+    await player.getByTestId('play').waitFor()
     await perform(media.key + '.play', {}, {
       domain: 'media_player', service: 'media_play', target: { entity_id: media.entity },
-    }, () => player.getByTestId('media-play').tap(), async state => {
+    }, () => player.getByTestId('play').tap(), async state => {
       assert.equal(state.controlReadings[media.entity].s, 'paused')
-      await player.locator('[data-testid="media-play"]:disabled').waitFor()
-    }, () => player.locator('[data-testid="media-pause"]:enabled').waitFor())
+      await player.locator('[data-testid="play"]:disabled').waitFor()
+    }, () => player.locator('[data-testid="pause"]:enabled').waitFor())
     await perform(media.key + '.volume', { percent: 30 }, {
       domain: 'media_player', service: 'volume_set', target: { entity_id: media.entity },
       service_data: { volume_level: 0.3 },
@@ -727,10 +727,10 @@ async function check(browser, fixture, send) {
     }, () => player.locator('p.volume').filter({ hasText: '30%' }).waitFor())
     await perform(media.key + '.pause', {}, {
       domain: 'media_player', service: 'media_pause', target: { entity_id: media.entity },
-    }, () => player.getByTestId('media-pause').tap(), async state => {
+    }, () => player.getByTestId('pause').tap(), async state => {
       assert.equal(state.controlReadings[media.entity].s, 'playing')
-      await player.locator('[data-testid="media-pause"]:disabled').waitFor()
-    }, () => player.locator('[data-testid="media-play"]:enabled').waitFor())
+      await player.locator('[data-testid="pause"]:disabled').waitFor()
+    }, () => player.locator('[data-testid="play"]:enabled').waitFor())
     await closeDetail(wall)
 
     // The same player from its tile: play, then its volume by a real slide.

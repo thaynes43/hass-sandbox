@@ -1,7 +1,6 @@
 import { brightnessPercent, type Entry } from './view-model.ts'
 import type { SessionState } from './session.ts'
 import { isModel } from './protocol.ts'
-import { tilting } from './tilting.ts'
 import { bindGrants, playerReady, type Handle, type Playback, type Send } from './device-grants.ts'
 
 interface Action {
@@ -13,7 +12,7 @@ interface Button extends Action {
   invoke(): void
 }
 type Access = 'lock' | 'unlock' | 'open_door' | 'close_door' | 'stop_door'
-type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate' | 'louder' | 'quieter' | 'tilt_open' | 'tilt_close'
+type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate'
 export interface Adjustment extends Button {
   id: string
   label: string
@@ -107,7 +106,7 @@ function fanLevels(step: unknown): number[] | undefined {
   return Array.from({ length: count }, (_, index) => Math.floor(100 * (index + 1) / count))
 }
 
-function ready({ state, attributes, raw }: Entry, op: Operation): boolean {
+function ready({ state, attributes }: Entry, op: Operation): boolean {
   const type = attributes.device_class
   switch (op) {
     case 'lock': return state === 'unlocked'
@@ -116,7 +115,6 @@ function ready({ state, attributes, raw }: Entry, op: Operation): boolean {
     case 'close_door': return type === 'garage' && state === 'open'
     case 'stop_door': return type === 'garage' && (state === 'opening' || state === 'closing')
     case 'play': case 'pause': return playerReady(state, op)
-    case 'louder': case 'quieter': return SOUNDS.test(state ?? '') && attributes.volume_level !== (op === 'louder' ? 1 : 0)
     // A known, granted shade scene has no timestamp until its first activation.
     case 'activate': return !!state && state !== 'unavailable'
     case 'shade_open': {
@@ -128,9 +126,6 @@ function ready({ state, attributes, raw }: Entry, op: Operation): boolean {
     case 'shade_close': return state === 'open' || state === 'opening'
     // Shades moved by a scene report only where they end, so a moving one can say open.
     case 'shade_stop': return /^(open|clos)(ing|ed)?$/.test(state ?? '')
-    // On its way a shade still reports the tilt it had. At rest near the end there is nothing left to turn.
-    case 'tilt_open': case 'tilt_close': return isModel(raw?.details) && raw.details.tilting === true &&
-      (/ing$/.test(state ?? '') || Math.abs(Number(raw.details.tilt) - (op === 'tilt_open' ? 100 : 0)) > 2)
   }
 }
 
@@ -158,20 +153,12 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         button('shade_open', 'device-open', 'Open')
         button('shade_stop', 'device-stop', 'Stop')
         button('shade_close', 'device-close', 'Close')
-        if (tilting(entry)) {
-          button('tilt_open', 'device-tilt-open', 'Tilt Open')
-          button('tilt_close', 'device-tilt-close', 'Tilt Close')
-        }
       } else if (kind === 'media_player' || kind === 'climate') {
         const volume = kind === 'media_player'
         if (volume) {
           button('play', 'media-play', 'Play')
           button('pause', 'media-pause', 'Pause')
-          if (stepped(entry)) {
-            button('quieter', 'volume-down', 'down')
-            button('louder', 'volume-up', 'up')
-            return buttons
-          }
+          if (stepped(entry)) return buttons
         }
         const op = volume ? 'volume' : 'temperature'
         const value = volume ? attributes.volume_level : attributes.temperature

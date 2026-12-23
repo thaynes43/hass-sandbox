@@ -107,7 +107,7 @@ async function check({ page, id, detail, keys, grants, exchange, quiet, touch, o
   await quiet([stands('opening', 100, 98)])
   await dropped('Not sent · Close the shade to tilt')
   // The same place again while it goes there, then Stop at rest.
-  const middle = page.getByRole('button', { name: / to 50 percent open$/ })
+  const middle = id('position-50')
   const tap = async locator => {
     const box = await locator.boundingBox()
     await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
@@ -117,7 +117,10 @@ async function check({ page, id, detail, keys, grants, exchange, quiet, touch, o
   await lands('position', { percent: 50 }, ['set_cover_position', { position: 50 }], stands('opening', 50, 0))
   await tap(middle)
   await lands('position', { percent: 50 }, ['set_cover_position', { position: 50 }], stands('open', 50, 0))
-  assert.equal(await middle.isEnabled(), false, 'a shade at rest at 50 is there')
+  assert.equal(await middle.getAttribute('aria-pressed'), 'true', 'a shade at rest at 50 is there')
+  await tap(middle)
+  await touch('touchEnd')
+  await quiet([], 'and is not sent there again')
   await tap(id('device-stop'))
   await touch('touchEnd')
   const { commands, calls, results } = await exchange()

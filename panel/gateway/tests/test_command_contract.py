@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from panel_gateway.lan_controls import compile_lan_controls
 from tests.conftest import KNOWN, unknown_to_the_client
 from tests.test_device_controls import SCENE, device_approval, device_grant
@@ -34,7 +36,11 @@ def test_the_client_knows_every_command_and_no_other() -> None:
     granted = device_approval()["device_grants"] + [device_grant(SCENE, ["scene_activate"])]
     policies = compiled(device_grants=granted).policy, compile_lan_controls(entries(), identities(), entry_approval(), garage_stop=True).policy
     sent = {action_id.split(".")[1] for policy in policies for action_id in policy.actions}
-    assert sent == spelled_out(KNOWN), "a command in only one of the two lists"
+    # The gateway describes each ``key_`` itself, so the client knows only what such a name looks like.
+    described = {name for name in sent if name.startswith("key_")}
+    plain, end = KNOWN.rsplit("|", 1)
+    assert end == "key_[a-z_]+" and described and all(re.fullmatch(end, name) for name in described)
+    assert sent - described == spelled_out(plain), "a command in only one of the two lists"
 
 
 def test_a_command_that_the_client_lacks_is_named() -> None:

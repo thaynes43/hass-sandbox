@@ -28,8 +28,7 @@ export type Send = (id: string, args: Model) => string | null
 const free = ({ busy }: Target, operation: string) => !busy.length || (busy.length === 1 && stops(operation, busy[0]))
 // A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
 // stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
-// A TV reports as often, and the step before this one is news as well: off and one step louder stay what they are.
-const STEADY = /^(shade_(open|stop|close)|tilt_(open|close)|position|off|louder|quieter)$/
+const STEADY = /^(shade_(open|stop|close)|position)$/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**

@@ -1,12 +1,6 @@
-<script lang="ts" module>
-  /** `more` is what few keys need: fixed arguments, a drawing, whether it is on, and that it cannot be pressed. */
-  export type Key = [value: string, label: string, more?: { with?: Record<string, number | boolean>; draw?: string; on?: boolean; off?: boolean }]
-  /** With `op` the row is one choice, and `now` is where the device is. Without it each key is a command of its own. */
-  export interface KeyRow { op?: string; name?: string; now?: string | null; tile?: boolean; all: Key[] }
-</script>
-
 <script lang="ts" generics="Row extends KeyRow">
   import type { Snippet } from 'svelte'
+  import type { Key, KeyRow } from '../core/device-keys.ts'
   import { devicePress } from './device-press.ts'
 
   // The rows of keys that a device offers. Words, order, drawings and what can be pressed come finished from

@@ -6,28 +6,27 @@ const { stage } = require('./stage.cjs')
 
 async function check({ id, detail, exchange, quiet, places, tap, open, back }) {
   const tv = (a, s) => ({ device: 'tv', ...(a && { a }), ...(s && { s }) })
-  const loud = 'Turn off Synthetic Tv'
 
   await open('tv')
-  const up = id('volume-up'), down = id('volume-down'), off = id('media-off')
+  const up = id('key_louder'), down = id('key_quieter'), off = id('key_off')
   assert.equal(await id('device-volume').count(), 0, 'HA refuses a level for a TV on a sound bar, so there is none to slide')
-  assert.equal(await off.getAttribute('aria-label'), loud)
+  assert.equal(await detail.getByRole('group', { name: 'Synthetic Tv', exact: true }).getByRole('button', { name: 'Turn off' }).count(), 1)
   // The step before this one is reported while the finger is already on the key again.
   for (const [now, next] of [[0.28, 0.29], [0.29, 0.3], [0.3, 0.31]]) {
-    await tap(up, { meanwhile: [tv({ volume_level: next })], command: ['louder', {}], call: ['volume_up', null], answers: ['accepted', 'confirmed'] })
+    await tap(up, { meanwhile: [tv({ volume_level: next })], command: ['key_louder', {}], call: ['volume_up', null], answers: ['accepted', 'confirmed'] })
     assert.match(await detail.innerText(), new RegExp(`Volume\\s+${Math.round(next * 100)}%`), `from ${now}`)
   }
-  await tap(down, { command: ['quieter', {}], call: ['volume_down', null], answers: ['accepted', 'confirmed'] })
+  await tap(down, { command: ['key_quieter', {}], call: ['volume_down', null], answers: ['accepted', 'confirmed'] })
   await quiet([tv({ volume_level: 1 })])
   assert.deepEqual([await up.isEnabled(), await down.isEnabled()], [false, true])
   // Without a number, too, it can be made louder and quieter.
   await quiet([tv({ volume_level: null })])
   assert.deepEqual([await up.isEnabled(), await down.isEnabled()], [true, true])
-  assert.equal(await detail.locator('.slide i').evaluate(el => getComputedStyle(el, '::after').content), 'none', 'a reading has no handle')
+  assert.equal(await detail.locator('.slide').count(), 0)
   await quiet([tv({ volume_level: 0.3 })])
-  await tap(id('media-mute'), { command: ['mute', { on: true }], call: ['volume_mute', { is_volume_muted: true }], then: tv({ is_volume_muted: true }) })
+  await tap(id('key_mute'), { command: ['key_mute', { on: true }], call: ['volume_mute', { is_volume_muted: true }], then: tv({ is_volume_muted: true }) })
 
-  await tap(id('media-toggle'), { command: ['toggle', {}], call: ['media_play_pause', null], answers: ['accepted', 'confirmed'] })
+  await tap(id('key_toggle'), { command: ['key_toggle', {}], call: ['media_play_pause', null], answers: ['accepted', 'confirmed'] })
 
   // Its own speakers take a level, also from an HDMI input.
   await quiet([tv({ supported_features: 24381, is_volume_muted: false })])
@@ -45,10 +44,15 @@ async function check({ id, detail, exchange, quiet, places, tap, open, back }) {
     assert.deepEqual(await places(), keys, state)
   }
   // An app that starts under the finger does not take the press back. Off, HA soon loses the TV.
-  await tap(off, { meanwhile: [tv(undefined, 'playing')], command: ['off', {}], call: ['turn_off', null] })
+  await tap(off, { meanwhile: [tv(undefined, 'playing')], command: ['key_off', {}], call: ['turn_off', null] })
   assert.deepEqual((await exchange([{ ...tv(undefined, 'unavailable'), ours: true }])).results, ['confirmed'])
   assert.equal(await detail.getAttribute('data-available'), 'false')
-  assert.equal(await off.count(), 0, 'no key turns a TV off twice')
+  assert.equal(await detail.locator('button:enabled').count(), 0, 'no key turns a TV off twice')
+  // On a sound bar all of its keys come from the gateway. They keep their place while it does not answer.
+  await quiet([tv({ supported_features: 24377 }, 'on')])
+  const steady = await places()
+  await quiet([tv(undefined, 'unavailable')])
+  assert.deepEqual([await places(), await detail.locator('button:enabled').count()], [steady, 0])
   await quiet([tv(undefined, 'on')])
   await back()
 

@@ -7,8 +7,9 @@ schema and the admitted displays do not change:
 - a light's ``level`` grant adds ``warmth`` (color temperature) and ``color``
 - a known shade's open and close grants together add ``position`` and ``tilt``, and the keys in
   ``room_tilt``
-- a speaker's ``volume`` grant adds ``next``, ``previous`` and ``mute``, and what
-  ``room_players`` has for TVs
+- a speaker's or TV's ``volume`` grant adds the keys in ``room_players``
+
+Keys come finished to the display, words and drawings included: see ``room_keys``.
 
 Locks, garage doors, thermostats, scenes, switches, scripts and Home gain nothing. A cover
 that reports itself as a garage, door or gate is refused when the command is sent.
@@ -33,7 +34,7 @@ from panel_gateway.connected import (
     PROFILE_ID,
     ConnectedFeature,
 )
-from panel_gateway.device_controls import _SETTLED_PLAYER, KNOWN_SHADES
+from panel_gateway.device_controls import KNOWN_SHADES
 from panel_gateway.policy import (
     ActionSpec,
     ArgKind,
@@ -42,6 +43,7 @@ from panel_gateway.policy import (
     Profile,
     ServiceCall,
 )
+from panel_gateway.room_keys import offered
 
 Details = dict[str, Any]
 Reported = Mapping[str, object]
@@ -52,9 +54,8 @@ _MOVING = frozenset({"opening", "closing"})
 _KELVIN = range(2000, 7001, 50)
 _HUES = range(72)
 _SATURATIONS = range(20, 101, 20)
-# HA feature bits: cover set_position and set_tilt_position; player mute, previous and next.
+# HA feature bits: cover set_position and set_tilt_position.
 _POSITION, _TILT = 4, 128
-_MUTE, _PREVIOUS, _NEXT = 8, 16, 32
 _READS = MappingProxyType({
     "light": frozenset({
         "supported_color_modes", "color_mode", "min_color_temp_kelvin", "max_color_temp_kelvin", "color_temp_kelvin", "hs_color",
@@ -152,15 +153,6 @@ def shade_details(reported: Reported) -> Details:
     return found
 
 
-def speaker_details(reported: Reported) -> Details:
-    bits = _features(reported)
-    found: Details = {name: True for name, bit in (("next", _NEXT), ("previous", _PREVIOUS)) if bits & bit}
-    muted = reported.get("is_volume_muted")
-    if bits & _MUTE and type(muted) is bool:
-        found["muted"] = muted
-    return found
-
-
 def _state(value: Any) -> object:
     return value.get("state") if isinstance(value, dict) else None
 
@@ -191,6 +183,18 @@ def _action(
         admit=lambda given, value: _state(value) in states and admit(given, value),
         require_context=True, reserve_target=True, confirm_attributes=reads, confirm_timeout=timeout,
     )
+
+
+def _key_action(
+    feature: ConnectedFeature, name: str, calls: Mapping[tuple[int, ...], DetailCall],
+    confirm: Callable[[Mapping[str, Any], Any, str | None, Reported], bool], *,
+    args: dict[str, ArgKind] | None = None, reads: frozenset[str] = frozenset(), timeout: float | None = None,
+) -> ActionSpec:
+    """A command of ``room_keys``: what the item offers at this moment is its only rule."""
+    command = _action(
+        feature, name, args or {}, calls, frozenset(), reads, lambda _args, _value: True, confirm, timeout,
+    )
+    return replace(command, eligible=lambda _args, _state: True, admit=lambda given, value: offered(value, name, given))
 
 
 def _mired(kelvin: float) -> float:
@@ -285,32 +289,6 @@ def _shade_actions(feature: ConnectedFeature) -> list[ActionSpec]:
     ]
 
 
-def _speaker_actions(feature: ConnectedFeature) -> list[ActionSpec]:
-    track = frozenset({"media_title", "media_content_id", "media_position"})
-
-    def skip(name: str, service: str) -> ActionSpec:
-        return _action(
-            feature, name, {}, {(): DetailCall("media_player", service, feature.entity)},
-            frozenset({"playing", "paused"}), track,
-            lambda _args, value: _reads(value, name) is True,
-            lambda _args, _before, _state, reported: bool(reported.keys() & track),  # another track, or this one from its start
-        )
-
-    def mute(args: Mapping[str, Any], value: Any) -> bool:
-        muted = _reads(value, "muted")
-        return type(muted) is bool and muted is not args["on"]
-
-    return [
-        skip("next", "media_next_track"), skip("previous", "media_previous_track"),
-        _action(
-            feature, "mute", {"on": "bool"},
-            {(on,): DetailCall("media_player", "volume_mute", feature.entity, name="is_volume_muted", amount=on) for on in (False, True)},
-            _SETTLED_PLAYER, frozenset({"is_volume_muted"}), mute,
-            lambda args, _before, _state, reported: reported.get("is_volume_muted") is args["on"],
-        ),
-    ]
-
-
 def add_room_details(policy: Policy) -> Policy:
     """``policy`` with the extra commands of each room item that already has the matching grant."""
     from panel_gateway.room_players import player_details, with_player
@@ -333,7 +311,7 @@ def add_room_details(policy: Policy) -> Policy:
                 actions, details = [*_shade_actions(feature), *tilt_keys(feature)], tilt_details
             elif kind == ("media_player", "media") and "volume" in granted:
                 feature, extra = with_player(feature, granted)
-                actions, details = [*_speaker_actions(feature), *extra], player_details
+                actions, details = extra, player_details
             else:
                 continue
             reads = _READS[feature.kind]

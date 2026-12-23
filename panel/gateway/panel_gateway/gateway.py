@@ -65,7 +65,7 @@ class TokenBucket:
         return False
 
 
-_SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt", "tilt_open", "tilt_close"})
+_SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt", "key_tilt_open", "key_tilt_close"})
 
 
 @dataclass

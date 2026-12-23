@@ -96,15 +96,21 @@ already grants. It needs no new grant, and only the control displays get them:
 | Existing room grant | Added commands |
 | --- | --- |
 | Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
-| Known shade open and close, both | `position` and `tilt`, whole percents; `tilt_open` and `tilt_close` where the shade reports both |
-| Speaker or TV `volume` | `next`, `previous` and `mute`; for a TV also `off`, and `louder` and `quieter` where it takes no level |
-| TV `volume`, `play` and `pause`, all three | `toggle`, Play or Pause in one key while it only says that it is on |
+| Known shade open and close, both | `position` and `tilt`, whole percents; `key_tilt_open` and `key_tilt_close` where the shade reports both |
+| Speaker or TV `volume` | `key_next`, `key_previous` and `key_mute`; for a TV also `key_off`, and `key_louder` and `key_quieter` where it takes no level |
+| TV `volume`, `play` and `pause`, all three | `key_toggle`, Play or Pause in one key while it only says that it is on |
 
 Most shades tilt only with the cloth down, and a tilt sent to an open one could
 run it all the way down. So `tilt` is refused unless the shade reports position
 0, or a tilt above 0 while it is neither opening nor closing. The keys Tilt Open
 and Tilt Close are HA's own two services, as on the original dashboard: they
-work at any height, and a shade that is up may come down first.
+work at any height, and a shade that is up may come down first. The tile then
+says "Coming down to tilt…" until the shade reports another place.
+
+The gateway describes these keys itself, in `details.keys`: their words, order,
+drawings, arguments and what can be pressed now. A display draws the list and
+sends a pressed key back. A `key_` command is admitted only while the list offers
+exactly that key with those arguments, so a new key needs no new client code.
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches

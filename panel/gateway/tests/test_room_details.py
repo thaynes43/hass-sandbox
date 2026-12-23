@@ -36,7 +36,8 @@ from tests.test_lan_controls import READER, SECOND, LanHarness, identities, stat
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
 
 NEW = {
-    LAMP: ("warmth", "color"), SHADE: ("position", "tilt", "tilt_open", "tilt_close"), PLAYER: ("next", "previous", "mute", "off", "louder", "quieter", "toggle"),
+    LAMP: ("warmth", "color"), SHADE: ("position", "tilt", "key_tilt_open", "key_tilt_close"),
+    PLAYER: ("key_next", "key_previous", "key_mute", "key_off", "key_louder", "key_quieter", "key_toggle"),
 }
 LIGHT = {
     "supported_color_modes": ["color_temp", "xy"], "color_mode": "color_temp", "brightness": 128,
@@ -160,8 +161,8 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
                      {"hue": [1], "saturation": 100}, {"hue": 1.5, "saturation": 100}, {"hue": None, "saturation": 100}]),
     (SHADE, "position", [{"percent": 101}, {"percent": -1}, {"percent": 0.5}, {"percent": "50"}, {"percent": False}, []]),
     (SHADE, "tilt", [{"percent": 101}, {"percent": None}, {}]),
-    (PLAYER, "mute", [{"on": 1}, {"on": "true"}, {}]),
-    (PLAYER, "next", [{"on": True}, None]),
+    (PLAYER, "key_mute", [{"on": 1}, {"on": "true"}, {}]),
+    (PLAYER, "key_next", [{"on": True}, None]),
 ])
 def test_malformed_and_out_of_range_values_never_become_a_call(entity: str, name: str, bad: list[Any]) -> None:
     spec = action(entity, name)
@@ -181,9 +182,11 @@ def test_details_say_only_what_the_device_reports() -> None:
     for broken in ("color_temp", [1], ["x" * 40], None):
         assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})
     assert reading(LAMP, "on", LIGHT | {"hs_color": [400, 5], "color_mode": "xy"})["details"]["color"] == {}
-    assert reading(SHADE, "open", COVER)["details"] == {"position": 40, "tilt": 0, "tilting": True}
+    shade = reading(SHADE, "open", COVER)["details"]
+    assert [line.get("op") for line in shade.pop("keys")] == [None, "position"] and shade == {"position": 40, "tilt": 0}
     assert "details" not in reading(SHADE, "open", COVER | {"supported_features": 11})
-    assert reading(PLAYER, "playing", SPEAKER)["details"] == {"next": True, "previous": True, "muted": False}
+    speaker = reading(PLAYER, "playing", SPEAKER)["details"]
+    assert len(speaker.pop("keys")) == 2 and speaker == {"muted": False}
     # Read for the commands only: the item's own attribute list does not grow.
     assert "current_tilt_position" not in reading(SHADE, "open", COVER)["attributes"]
     assert set(reading(LAMP, "on", LIGHT)["attributes"]) <= {"brightness"}
@@ -221,13 +224,13 @@ def test_a_command_needs_reported_support_a_real_change_and_the_reported_range()
     assert not position.admits({"percent": 75}, fixed)
 
     speaker = reading(PLAYER, "playing", SPEAKER)
-    assert action(PLAYER, "mute").admits({"on": True}, speaker) and not action(PLAYER, "mute").admits({"on": False}, speaker)
-    assert action(PLAYER, "next").admits({}, speaker)
-    assert not action(PLAYER, "next").admits({}, reading(PLAYER, "playing", SPEAKER | {"supported_features": 4}))
-    for spec in (warmth, color, position, tilt, action(PLAYER, "next"), action(PLAYER, "mute")):
+    assert action(PLAYER, "key_mute").admits({"on": True}, speaker) and not action(PLAYER, "key_mute").admits({"on": False}, speaker)
+    assert action(PLAYER, "key_next").admits({}, speaker)
+    assert not action(PLAYER, "key_next").admits({}, reading(PLAYER, "playing", SPEAKER | {"supported_features": 4}))
+    for spec in (warmth, color, position, tilt, action(PLAYER, "key_next"), action(PLAYER, "key_mute")):
         for state in (None, "", "unknown", "unavailable"):
             assert not spec.permits({}, state)
-    assert not action(PLAYER, "next").permits({}, "idle")
+    assert not action(PLAYER, "key_next").admits({}, reading(PLAYER, "idle", SPEAKER))
 
 
 def harness() -> LanHarness:
@@ -253,9 +256,9 @@ async def lower(h: Any, tilt: int = 0) -> None:
     (SHADE, "position", {"percent": 75}, "set_cover_position", {"position": 75}, {"a": {"current_position": 41}}, {"s": "opening"}),
     (SHADE, "tilt", {"percent": 100}, "set_cover_tilt_position", {"tilt_position": 100}, {"a": {"current_position": 75}},
      {"a": {"current_tilt_position": 99}}),
-    (PLAYER, "next", {}, "media_next_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_title": "Second fixture"}}),
-    (PLAYER, "previous", {}, "media_previous_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_position": 0}}),
-    (PLAYER, "mute", {"on": True}, "volume_mute", {"is_volume_muted": True}, {"a": {"volume_level": 0.4}}, {"a": {"is_volume_muted": True}}),
+    (PLAYER, "key_next", {}, "media_next_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_title": "Second fixture"}}),
+    (PLAYER, "key_previous", {}, "media_previous_track", None, {"a": {"volume_level": 0.4}}, {"a": {"media_position": 0}}),
+    (PLAYER, "key_mute", {"on": True}, "volume_mute", {"is_volume_muted": True}, {"a": {"volume_level": 0.4}}, {"a": {"is_volume_muted": True}}),
 ])
 @async_test
 async def test_each_command_sends_one_exact_call_and_waits_for_its_own_reading(
@@ -439,5 +442,5 @@ def test_only_a_shade_stop_and_three_tv_keys_are_answered_before_an_observation(
     actions = [action for control in controls for action in control.policy.actions.values()]
     assert any(action.action_id.endswith(".stop_door") for action in actions)
     assert {action.action_id for action in actions if action.settled is not None} == {
-        f"{item_key(ROOM, SHADE)}.shade_stop", *(f"{item_key(ROOM, PLAYER)}.{name}" for name in ("louder", "quieter", "toggle")),
+        f"{item_key(ROOM, SHADE)}.shade_stop", *(f"{item_key(ROOM, PLAYER)}.{name}" for name in ("key_louder", "key_quieter", "key_toggle")),
     }

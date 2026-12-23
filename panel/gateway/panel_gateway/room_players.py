@@ -1,87 +1,116 @@
-"""What a room's TV can do beyond play, pause and a volume in percent (``PANEL_ROOM_DETAILS``).
+"""The keys of a room's speaker or TV (``PANEL_ROOM_DETAILS``).
 
-Part of ``room_details``: the same switch, the same rule. A player's own ``volume`` grant adds
-these, and only what the player reports about itself is offered and sent:
+Part of ``room_details``: the same switch, the same rule. A player's own ``volume`` grant adds these, and
+only what the player reports about itself is offered and sent:
 
-- ``off``, for one that can be switched off. None of the TVs here can be switched on again by HA.
-- ``louder`` and ``quieter``, one step at a time, for one that takes no level: a TV that plays
-  through a sound bar. HA refuses a level for it, so ``volume`` is refused here as well.
-- ``toggle``, Play or Pause for a TV that says only that it is ``on``, as it does for an HDMI
-  input. This one also needs the ``play`` and ``pause`` grants.
+- the track before and after, and mute
+- off, for one that can be switched off. None of the TVs here can be switched on again by HA.
+- louder and quieter, one step at a time, for one that takes no level: a TV that plays through a sound
+  bar. HA refuses a level for it, so ``volume`` is refused here as well.
+- play or pause as one key, for a TV that says only that it is ``on``, as it does for an HDMI input. This
+  one also needs the ``play`` and ``pause`` grants.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from typing import Any
 
 from panel_gateway.connected import ConnectedFeature
-from panel_gateway.device_controls import _SETTLED_PLAYER, _attribute, _number
+from panel_gateway.device_controls import _SETTLED_PLAYER, _number
 from panel_gateway.policy import ActionSpec
 from panel_gateway.room_details import (
     DetailCall,
     Details,
     Reported,
-    _action,
     _features,
+    _key_action,
     _reads,
-    speaker_details,
 )
+from panel_gateway.room_keys import key, row
 
 # HA feature bits.
-_VOLUME_SET, _TURN_OFF, _VOLUME_STEP, _PLAY_PAUSE = 4, 256, 1024, 1 | 16384
+_VOLUME_SET, _MUTE, _PREVIOUS, _NEXT, _TURN_OFF, _VOLUME_STEP, _PLAY_PAUSE = 4, 8, 16, 32, 256, 1024, 1 | 16384
 # Neither a step nor Off depends on a settled reading.
 _RUNNING = _SETTLED_PLAYER | {"buffering"}
+_TRACK = frozenset({"media_title", "media_content_id", "media_position"})
 
 
 def player_details(reported: Reported) -> Details:
-    bits = _features(reported)
-    found = speaker_details(reported)
-    if bits & _TURN_OFF:
-        found["off"] = True
-    if bits & _VOLUME_STEP and not bits & _VOLUME_SET:
-        found["steps"] = True
-    if bits & _PLAY_PAUSE == _PLAY_PAUSE:
-        found["toggle"] = True
-    return found
+    bits, state = _features(reported), reported.get("state")
+    muted, level = reported.get("is_volume_muted"), _number(reported.get("volume_level"))
+    steps = bool(bits & _VOLUME_STEP) and not bits & _VOLUME_SET
+    # The middle one follows the player, and is there also while it has nothing to play or to pause.
+    if state == "on" and bits & _PLAY_PAUSE == _PLAY_PAUSE:
+        middle = key("key_toggle", "Play or pause", draw="toggle")
+    elif state in ("playing", "buffering"):
+        middle = key("pause", "Pause", draw="pause", ready=state == "playing")
+    else:
+        middle = key("play", "Play", draw="play", ready=state in ("paused", "idle"))
+    track = state in ("playing", "paused")
+    rows = row([
+        *([key("key_previous", "Previous", draw="previous", ready=track)] if bits & _PREVIOUS else []), middle,
+        *([key("key_next", "Next", draw="next", ready=track)] if bits & _NEXT else []),
+    ])
+    mute = [key(
+        "key_mute", "Mute", draw="silent" if muted else "sound", given={"on": not muted}, on=muted, ready=state in _SETTLED_PLAYER,
+    )] if bits & _MUTE and type(muted) is bool else []
+    if steps:
+        rows += row([
+            key("key_quieter", "Quieter", draw="minus", ready=state in _RUNNING and level != 0), *mute,
+            key("key_louder", "Louder", draw="plus", ready=state in _RUNNING and level != 1),
+        ], name=f"Volume {round(level * 100)}%" if level is not None and 0 <= level <= 1 else "Volume")
+        mute = []
+    rows += row([*mute, *([key("key_off", "Turn off", draw="power", ready=state in _RUNNING)] if bits & _TURN_OFF else [])])
+    return {"keys": rows, **({"muted": muted} if type(muted) is bool else {}), **({"steps": True} if steps else {})}
 
 
-def _off(feature: ConnectedFeature) -> ActionSpec:
-    return _action(
-        feature, "off", {}, {(): DetailCall("media_player", "turn_off", feature.entity)}, _RUNNING, frozenset(),
-        lambda _args, value: _reads(value, "off") is True,
-        # HA loses a TV that is off, and may say only that.
-        lambda _args, _before, state, _reported: state in ("off", "standby", "unavailable"),
-        5.0,
+def _taken(feature: ConnectedFeature, name: str, service: str) -> ActionSpec:
+    """A key whose effect the TV may never report: a sound bar turns the step into sound, and an HDMI
+    device plays. Only that HA and the TV took it can be known, and the next press waits for no more."""
+    return replace(
+        _key_action(feature, name, {(): DetailCall("media_player", service, feature.entity)}, lambda _args, _before, _state, _reported: False),
+        settled=lambda _value: True,
     )
 
 
-def _taken(feature: ConnectedFeature, name: str, service: str, states: frozenset[str], admit: Callable[[Any], bool]) -> ActionSpec:
-    """A key whose effect the TV may never report: a sound bar turns the step into sound, and an HDMI
-    device plays. Only that HA and the TV took it can be known, and the next press waits for no more."""
-    return replace(_action(
-        feature, name, {}, {(): DetailCall("media_player", service, feature.entity)}, states, frozenset(),
-        lambda _args, value: admit(value), lambda _args, _before, _state, _reported: False,
-    ), settled=lambda _value: True)
-
-
-def _step(feature: ConnectedFeature, name: str, service: str, end: int) -> ActionSpec:
-    return _taken(
-        feature, name, service, _RUNNING,
-        lambda value: _reads(value, "steps") is True and _number(_attribute(value, "volume_level")) != end,
+def _skip(feature: ConnectedFeature, name: str, service: str) -> ActionSpec:
+    return _key_action(
+        feature, name, {(): DetailCall("media_player", service, feature.entity)},
+        lambda _args, _before, _state, reported: bool(reported.keys() & _TRACK),  # another track, or this one from its start
+        reads=_TRACK,
     )
 
 
 def _level(action: ActionSpec) -> ActionSpec:
-    return replace(action, admit=lambda args, value: _reads(value, "steps") is not True and action.admits(args, value))
+    def admit(args: Mapping[str, Any], value: Any) -> bool:
+        return _reads(value, "steps") is not True and action.admits(args, value)
+
+    return replace(action, admit=admit)
 
 
 def with_player(feature: ConnectedFeature, granted: Collection[str]) -> tuple[ConnectedFeature, list[ActionSpec]]:
-    """``feature`` with its level kept from a player that takes none, and the added commands."""
-    level = feature.key + ".volume"
+    """``feature`` with its level kept from a player that takes none, and the commands of its keys."""
+    entity, level = feature.entity, feature.key + ".volume"
     actions = tuple(_level(action) if action.action_id == level else action for action in feature.actions)
-    added = [_off(feature), _step(feature, "louder", "volume_up", 1), _step(feature, "quieter", "volume_down", 0)]
+    muted: Callable[[Mapping[str, Any], Any, str | None, Reported], bool] = (
+        lambda args, _before, _state, reported: reported.get("is_volume_muted") is args["on"]
+    )
+    added = [
+        _skip(feature, "key_next", "media_next_track"), _skip(feature, "key_previous", "media_previous_track"),
+        _key_action(
+            feature, "key_mute",
+            {(on,): DetailCall("media_player", "volume_mute", entity, name="is_volume_muted", amount=on) for on in (False, True)},
+            muted, args={"on": "bool"}, reads=frozenset({"is_volume_muted"}),
+        ),
+        # HA loses a TV that is off, and may say only that.
+        _key_action(
+            feature, "key_off", {(): DetailCall("media_player", "turn_off", entity)},
+            lambda _args, _before, state, _reported: state in ("off", "standby", "unavailable"), timeout=5.0,
+        ),
+        _taken(feature, "key_louder", "volume_up"), _taken(feature, "key_quieter", "volume_down"),
+    ]
     if "play" in granted and "pause" in granted:
-        added.append(_taken(feature, "toggle", "media_play_pause", frozenset({"on"}), lambda value: _reads(value, "toggle") is True))
+        added.append(_taken(feature, "key_toggle", "media_play_pause"))
     return replace(feature, actions=actions), added

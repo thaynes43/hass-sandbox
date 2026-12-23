@@ -610,25 +610,11 @@ test('a press on a shade survives the reports of its movement, and nothing else 
   assert.deepEqual(calls, [])
 })
 
-test('a press on a TV survives what it reports meanwhile, where the press means the same', () => {
-  const tv = { label: 'TV', group: 'media', kind: 'media_player', state: 'on', attributes: { volume_level: .28 }, details: { off: true, steps: true } }
-  const next = { [lightKey]: { ...tv, state: 'playing', attributes: { volume_level: .29 } } }
-  for (const [op, sent] of [['off', 1], ['louder', 1], ['quieter', 1], ['toggle', 0], ['mute', 0], ['next', 0]] as const) {
-    const { update, calls } = setup({ [lightKey]: tv })
-    const { controls, entries } = update(live({ [lightKey]: tv }), [`${lightKey}.${op}`])
-    const held = controls.handle(get(entries), op, true)
-    assert.ok(held?.enabled, op)
-    update(live(next), [`${lightKey}.${op}`])
-    held.submit({})
-    assert.equal(calls.length, sent, op)
-  }
-})
-
 test('a shade offers its Stop, and only its Stop, while a move is pending', () => {
   const key = 'item_' + 'c'.repeat(24)
   const model = { [key]: { label: 'Shade', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 40 } } }
-  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt'].map(op => `${key}.${op}`)
-  for (const move of ['shade_open', 'shade_close', 'position', 'tilt']) {
+  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'key_tilt_open'].map(op => `${key}.${op}`)
+  for (const move of ['shade_open', 'shade_close', 'position', 'tilt', 'key_tilt_open']) {
     const { update, calls } = setup(model)
     const enabled = (pending: string[]) => {
       const { controls, entries } = update(live(model, { pendingActions: pending.map(op => `${key}.${op}`) }), ops)

@@ -71,8 +71,6 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
   const depth = saturation === null ? 100 : Math.max(20, Math.min(100, Math.round(saturation / 20) * 20))
   const spin = hue === null ? -1 : Math.round(hue / 5) % 72
 
-  const muted = typeof found.muted === 'boolean' ? found.muted : undefined
-  const track = entry.state === 'playing' || entry.state === 'paused'
   return {
     warmth,
     hue: level(paint, spin, hue => ({ hue, saturation: depth })),
@@ -82,11 +80,6 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     position: percent('position'),
     tilt: percent('tilt', tilts),
     tilts,
-    next: press(handle('next', found.next, track)),
-    previous: press(handle('previous', found.previous, track)),
-    mute: press(handle('mute', muted), { on: !muted }),
-    toggle: entry.state === 'on' ? press(handle('toggle', found.toggle)) : undefined,
-    off: press(handle('off', found.off, entry.state !== 'off' && entry.state !== 'standby')),
-    muted,
+    muted: typeof found.muted === 'boolean' ? found.muted : undefined,
   }
 }
