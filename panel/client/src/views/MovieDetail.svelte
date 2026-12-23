@@ -134,16 +134,17 @@
   }
 </script>
 
-<div class="movies" class:illustrated class:open={!!chosen || !!held} data-testid="movie-detail" role="presentation" {onkeydown} bind:this={sheet}>
-  {#if held}
+<div class="movies" class:illustrated class:open={!!chosen || !!held || !!note} data-testid="movie-detail" role="presentation" {onkeydown} bind:this={sheet}>
+  <!-- What became of a write stays on screen, even when the lists cannot be read after it. -->
+  {#if held || note}
     <div class="tools" data-testid="movie-tools">
       {#if can('refresh')}<button type="button" class="chip" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>Refresh</button>{/if}
-      {#if held.hidden.length}
+      {#if held?.hidden.length}
         <button type="button" class="chip" data-testid="movie-hidden" aria-expanded={showHidden} onclick={() => showHidden = !showHidden}>Hidden titles {held.hidden.length}</button>
       {/if}
-      <span class="muted" role="status">{pending ? 'Sending…' : note || ago(held.updated, now)}</span>
+      <span class="muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
     </div>
-    {#if showHidden && held.hidden.length}
+    {#if showHidden && held?.hidden.length}
       <section class="card hidden" aria-label="Hidden titles">
         {#each held.hidden as title, index (index)}
           <div class="gone">

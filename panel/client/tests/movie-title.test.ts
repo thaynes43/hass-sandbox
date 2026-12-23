@@ -99,7 +99,7 @@ const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta
 const CHOICE = '$state.raw<MoviePick | null>(null)'
 
 /** What the sheet would hold after its requests. Without it, the sheet is a display that only looks. */
-interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; showHidden?: boolean; day?: string }
+interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: boolean; day?: string }
 
 /** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
 async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0): Promise<string> {
@@ -208,4 +208,10 @@ test('waiting and failing for details each say so', async () => {
   assert.ok(waiting.includes('Loading details…') && !waiting.includes('times are not available'))
   const failed = await drawn(entries, open, { held: LISTS, missing: 'More details are not available right now.' })
   assert.ok(failed.includes('More details are not available right now.') && failed.includes('The times are not available'))
+})
+
+test('an unconfirmed write still says so when the lists cannot be read after it', async () => {
+  const html = await drawn([sensor([row('Harbor')])], open, { note: 'Not confirmed. Check the list before trying again.' })
+  assert.ok(html.includes('Not confirmed.'))
+  assert.doesNotMatch(html, /movie-(?:refresh|hidden|like|dismiss)/)
 })
