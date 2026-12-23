@@ -96,9 +96,11 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
+      # A fault above, or a viewer build over its limits, fails the job. It must not hide the sizes.
       - run: npm run build
+        if: ${{ !cancelled() }}
       - run: npm run check:bundle
-      # A viewer build over its limits fails the job. It must not hide the figures of the controls build.
+        if: ${{ !cancelled() }}
       - run: nice -n 19 npm run build:controls
         if: ${{ !cancelled() }}
       - run: nice -n 19 npm run check:controls
