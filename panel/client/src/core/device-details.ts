@@ -18,12 +18,26 @@ function whole(value: unknown, low: number, high: number): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= low && value <= high ? value : null
 }
 
+/** What a device reports beyond its tile, for a display with or without controls. */
+export function deviceReadings(entry: Entry) {
+  const found = isModel(entry.raw?.details) ? entry.raw.details : {}
+  const color = isModel(found.color) ? found.color : undefined
+  const hue = whole(color?.hue, 0, 360)
+  const saturation = whole(color?.saturation, 0, 100)
+  return {
+    found, color, hue, saturation,
+    muted: typeof found.muted === 'boolean' ? found.muted : undefined,
+    /** The light's own color, for its slider. */
+    tint: hue === null ? null : `hsl(${hue} ${Math.max(35, saturation ?? 0)}% 62%)`,
+  }
+}
+
 /**
  * The controls a device reports beyond its tile. The gateway sends `details` only for what the
  * device supports, and a grant only for a control display. Without both there is no control.
  */
 export function deviceDetails(controls: DeviceControls | undefined, entry: Entry) {
-  const found = isModel(entry.raw?.details) ? entry.raw.details : {}
+  const { found, color, hue, saturation, muted, tint } = deviceReadings(entry)
   const available = entry.state !== null && entry.state !== 'unavailable'
   const handle = (op: string, reported: unknown, valid = true): Handle | undefined =>
     reported === undefined ? undefined : controls?.handle(entry, op, available && valid)
@@ -45,23 +59,18 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     : level(handle('warmth', range), shown === null ? -1 : Math.round((shown - 2000) / 50), step => ({ step }))
   const warmth = warm && { ...warm, min: Math.ceil((Number(min) - 2000) / 50), max: Math.floor((Number(max) - 2000) / 50) }
 
-  const color = isModel(found.color) ? found.color : undefined
-  const hue = whole(color?.hue, 0, 360)
-  const saturation = whole(color?.saturation, 0, 100)
   const paint = handle('color', color)
   // A new hue keeps how vivid the light is now. A white light starts vivid.
   const depth = saturation === null ? 100 : Math.max(20, Math.min(100, Math.round(saturation / 20) * 20))
   const spin = hue === null ? -1 : Math.round(hue / 5) % 72
 
-  const muted = typeof found.muted === 'boolean' ? found.muted : undefined
   const track = entry.state === 'playing' || entry.state === 'paused'
   return {
     warmth,
     hue: level(paint, spin, hue => ({ hue, saturation: depth })),
     vivid: hue === null ? undefined : level(paint, depth / 20, step => ({ hue: spin, saturation: step * 20 })),
     favorite: ({ hue, saturation }: Shade) => press(paint, { hue, saturation }),
-    /** The light's own color, for its slider. */
-    tint: hue === null ? null : `hsl(${hue} ${Math.max(35, saturation ?? 0)}% 62%)`,
+    tint,
     position: percent('position'),
     tilt: percent('tilt'),
     next: press(handle('next', found.next, track)),

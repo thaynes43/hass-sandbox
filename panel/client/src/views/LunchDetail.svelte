@@ -17,7 +17,8 @@
   let pending = $state.raw('')
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
-  const controls = $derived(request && access)
+  // Only a display with controls is given a request. The viewer build leaves the settings out.
+  const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? request && access : undefined)
   const choices = $derived(controls?.choices)
   const busy = $derived(!!pending && pending !== 'read')
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
@@ -49,7 +50,7 @@
   })
 
   async function run(intent: LunchIntent) {
-    if (!request || pending) return
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return
     pending = intent.op
     feedback = ''
     try {
@@ -139,17 +140,17 @@
     <button type="button" class="chip" class:tint={school === item} aria-pressed={school === item}
       disabled={busy} onclick={() => open(item.title)}>{item.title}</button>
   {/each}
-  {#if controls}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls}
     <button type="button" class="chip" class:tint={!!choices} aria-pressed={!!choices} data-testid="lunch-settings-{key}"
       disabled={!!pending} onclick={() => { if (!choices || !current) void run({ op: 'settings' }) }}>Settings</button>
   {/if}
 </div>
 
-{#if feedback || busy}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy)}
   <p role="status">{feedback || (pending === 'save' ? 'Saving schools…' : pending === 'month' ? 'Loading menu…' : 'Loading schools…')}</p>
 {/if}
 
-{#if controls && choices}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
   <fieldset class="lunch-settings" disabled={!!pending || !current}>
     <legend>Schools</legend>
     <p>Choose at least one school. Saving changes the lunch menus on all displays.</p>

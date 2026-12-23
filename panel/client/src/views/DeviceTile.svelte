@@ -32,9 +32,10 @@
   const offered = <T extends { enabled: boolean; pending: boolean }>(action?: T) => action?.enabled || action?.pending ? action : undefined
   const reading = $derived(describe(entry, $now))
   const icon = $derived(deviceIcon(entry))
-  const activation = $derived(entry.kind === 'scene' ? offered(controls?.action(entry, 'activate')) : undefined)
+  // The viewer build has no controls, so it leaves the switch, the slide and the buttons out.
+  const activation = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && entry.kind === 'scene' ? offered(controls?.action(entry, 'activate')) : undefined)
   const on = $derived(entry.state === 'on')
-  const power = $derived(controls?.power(entry))
+  const power = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? controls?.power(entry) : undefined)
   // A device with no reading has no opposite to ask for. Its whole tile opens details instead.
   const action = $derived(activation ?? (on || entry.state === 'off' ? power : undefined))
   const unavailable = $derived(reading.tone === 'na' && !(activation && entry.state === 'unknown'))
@@ -46,11 +47,12 @@
   // The original's own buttons: presets on a grouped shade, up, stop and down on
   // a single one, play or pause and the volume on a speaker.
   const button = (id: string, run?: Action, look = id) => run ? [{ id, run, look: LOOK[look] }] : []
-  const scenes = $derived((presets ?? []).flatMap(preset => button(preset.button, controls?.action(preset.entry, 'activate'))))
-  const volume = $derived(controls?.volume(entry))
+  const scenes = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? (presets ?? []).flatMap(preset => button(preset.button, controls?.action(preset.entry, 'activate'))) : [])
+  const volume = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? controls?.volume(entry) : undefined)
   let tuning = $state.raw(false)
   const loud = $derived(tuning && !!volume)
   const side = $derived.by(() => {
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1') return []
     const playback = controls?.playback(entry)
     return [
       ...(shade && !scenes.length ? (['shade_open', 'shade_stop', 'shade_close'] as const).flatMap(op => button(op, controls?.action(entry, op))) : []),
@@ -85,7 +87,7 @@
   // details. Hold anywhere for details too. Nothing is sent before the release.
   const open = () => detail.set({ title: entry.label, key: entry.key })
   const toggle = $derived.by(() => {
-    if (!action?.enabled) return
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !action?.enabled) return
     const { invoke } = action
     const next = activation ? null : { on: !on }
     return () => { goal = next; invoke() }
@@ -94,12 +96,12 @@
   let pressed = $state.raw<string>()
   const { press, move, cancel, keyPress, invoke, rest } = tilePress()
   const hold = tileHold()
-  const slide = levelSlide(percent => draft = percent, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined })
-  $effect(() => slide.check(entry, dial))
-  $effect(() => () => { hold.stop(); slide.cancel() })
+  const slide = import.meta.env.VITE_PANEL_CONTROLS === '1' ? levelSlide(percent => draft = percent, percent => goal = { on: loud ? on : percent > 0, level: percent || loud ? percent : undefined }) : undefined
+  $effect(() => slide?.check(entry, dial))
+  $effect(() => () => { hold.stop(); slide?.cancel() })
   $effect(() => {
     // An untouched volume slider closes itself.
-    if (!loud || draft !== null || pending) return
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !loud || draft !== null || pending) return
     const timer = setTimeout(() => tuning = false, 8000)
     return () => clearTimeout(timer)
   })
@@ -107,31 +109,31 @@
   function down(event: globalThis.PointerEvent, part: string, run: (() => void) | undefined) {
     const { currentTarget } = event
     press(event, run, run !== open)
-    slide.down(event, entry, dial, tile.getBoundingClientRect())
+    slide?.down(event, entry, dial, tile.getBoundingClientRect())
     hold.down(event, open, () => drop({ currentTarget } as unknown as globalThis.Event))
     pressed = part
   }
   function moved(event: globalThis.PointerEvent) {
     if (move(event)) pressed = undefined
     hold.move(event)
-    slide.move(event)
+    slide?.move(event)
   }
   function up(event: globalThis.PointerEvent) {
     pressed = undefined
     hold.stop()
-    if (slide.up(event)) rest(event)
+    if (slide?.up(event)) rest(event)
   }
   function drop(event: globalThis.Event) {
     pressed = undefined
     cancel(event)
     hold.stop()
-    slide.cancel()
+    slide?.cancel()
   }
 </script>
 
 {#snippet symbol()}
   <span class="symbol" class:pending>
-    {#if activation}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
       Run
     {:else}
       <svg viewBox="0 0 24 24" aria-hidden="true" data-device-icon={icon.name}><path class:filled={icon.filled} d={icon.path} /></svg>
@@ -143,19 +145,19 @@
 {#snippet caption()}
   <span class="caption">
     <span class="name">{entry.label}</span>
-    {#if activation}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && activation}
       <span class="value" role="status">{activation.pending ? 'Activating…' : activation.note || (entry.state === 'unknown' ? 'Ready' : status)}</span>
     {:else}
       <span class="value">{status}</span>
     {/if}
-    {#if !activation && note}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !activation && note}
       <span class="action-note" role="status">{note}</span>
     {/if}
   </span>
 {/snippet}
 
 {#snippet part(name: 'lead' | 'body' | 'whole')}
-  {@const switches = !!action && (name === 'whole' || (name === 'lead') === !!iconSwitch)}
+  {@const switches = import.meta.env.VITE_PANEL_CONTROLS === '1' && !!action && (name === 'whole' || (name === 'lead') === !!iconSwitch)}
   {@const run = switches ? toggle : open}
   <button type="button" class="{name} {switches ? 'power' : 'tile-detail'}"
     data-testid="entry-{entry.key}{activation ? '-activate' : switches ? '-power' : ''}" data-tone={reading.tone}
@@ -163,7 +165,7 @@
     aria-pressed={switches && !activation ? on : undefined} aria-busy={switches ? action?.pending : undefined}
     disabled={switches && !toggle}
     onpointerdown={event => down(event, name, run)} onpointermove={moved} onpointerup={up}
-    onpointercancel={drop} onblur={drop} onlostpointercapture={slide.lost} oncontextmenu={event => hold.menu(event, open)}
+    onpointercancel={drop} onblur={drop} onlostpointercapture={slide?.lost} oncontextmenu={event => hold.menu(event, open)}
     onkeydown={event => keyPress(event, run)} onclick={event => invoke(event, run)}>
     {#if name !== 'body'}{@render symbol()}{/if}{#if name !== 'lead'}{@render caption()}{/if}
     {#if humidity >= 0 && humidity <= 100}<span class="aside"><b>{Math.round(humidity)}%</b> humidity</span>{/if}
@@ -188,10 +190,10 @@
     <span class="level" data-testid="level-{entry.key}" aria-hidden="true"><span style:width="{level}%"></span></span>
   {/if}
   <div class="main" class:sided={side.length > 2}>
-    {#if action && !activation}{@render part('lead')}{@render part('body')}{:else}{@render part('whole')}{/if}
-    {#each side as item (item.id)}{@render control(item)}{/each}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && action && !activation}{@render part('lead')}{@render part('body')}{:else}{@render part('whole')}{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}{#each side as item (item.id)}{@render control(item)}{/each}{/if}
   </div>
-  {#if scenes.length}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && scenes.length}
     <div class="presets">
       {#each scenes as item (item.id)}{@render control(item, item.look[1])}{/each}
     </div>
