@@ -479,7 +479,7 @@ async def test_revoke_queued_read_before_awaiting_the_new_view() -> None:
         entered, resume = asyncio.Event(), asyncio.Event()
         refresh = r.gateway.refresh_scope
 
-        async def transition(needed: frozenset[str] | None = None) -> None:
+        async def transition() -> None:
             # Model the mount hook after the epoch is invalidated, before I/O.
             assert b.epoch is None
             r.views.refresh()

@@ -32,7 +32,7 @@
 .home .group[data-slot='home.music'] { --glance-tint: light-dark(#77609c, #c5b1e8); }
 .home .group[data-slot='home.lunch'] { --glance-tint: var(--attention); }
 
-:root:not([data-palette='glass']):not([data-palette='christmas']) .home .place > .group[data-slot]:not(:has(.vb, .event .art), .tint, .warn, .fail) {
+:root:not([data-palette='glass']):not([data-palette='christmas']) .home .place > .group[data-slot]:not(:has(.vb), .tint, .warn, .fail) {
   background: linear-gradient(145deg, color-mix(in srgb, var(--glance-tint) 6%, var(--surface)), var(--surface) 78%);
 }
 
@@ -56,23 +56,9 @@
 /* The day a menu is for matters as much as the menu. */
 .home .group .meal-date { font-size: clamp(12px, 0.89em, 16px); white-space: nowrap; }
 
-/* Image edges and captions share the same restrained rhythm as the text cards. */
-.home .place > .group > .art + .note {
-  margin-top: 0.55em;
-  font-size: 0.93em;
-  line-height: 1.4;
-}
-.home .place > .group[data-slot='home.notifications'] > .note:not(.art + .note) {
-  line-height: 1.45;
-}
 .home .group [data-tone='na'] .val {
   font-weight: 400;
   font-style: normal;
-}
-.home .place > .group.hero .lead[data-tone='na'] .big {
-  font-size: 1.4em;
-  font-weight: 400;
-  letter-spacing: 0;
 }
 
 @media (max-height: 850px) {

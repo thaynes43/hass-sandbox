@@ -276,16 +276,10 @@ class Gateway:
         return len(self._sessions)
 
     def scope(self) -> frozenset[str]:
-        """Entities the authorised, active views of connected displays need right now.
-
-        Home counts for as long as a display that opened it stays connected, also while
-        it shows a room. Its readings stay live, so the way back needs nothing from HA.
-        """
+        """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
-        if self.home_kept:
-            scope |= self.config.policy.view_entities("home")
         if self._home_players and self.config.lan_controls is not None and any(
-            s.keeps_home and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
+            s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
         ):
             return scope | self._home_players
@@ -295,14 +289,6 @@ class Gateway:
     def home_active(self) -> bool:
         """Whether an admitted display currently has Home open."""
         return any(session.view_id == "home" for session in self._sessions)
-
-    @property
-    def home_kept(self) -> bool:
-        """Whether Home's readings stay subscribed: a display has it open, or can return to it.
-
-        This never makes Home active. Pictures and actions still need it open.
-        """
-        return any(session.keeps_home for session in self._sessions)
 
     def view_active(self, view_id: str) -> bool:
         """Whether an admitted display has ``view_id`` open with a ready snapshot HA still backs."""
@@ -314,25 +300,15 @@ class Gateway:
             return False
         return self.upstream.scope_ready(self.config.policy.view_entities(view_id))
 
-    def measure_weather(self) -> None:
-        """Take the temperature behind a room, where nothing projects Home, so today's range has no gap."""
-        for entity in self._forecast_entities:
-            self._weather.observe(entity, self.upstream.attributes.get(entity, {}).get("temperature"), self._wall())
-
-    def home_pending(self) -> bool:
-        """Whether Home still waits for the first answer about its forecast or a calendar."""
-        return self.upstream.forecasts_pending() or (self.calendar is not None and self.calendar.pending)
-
-    async def refresh_scope(self, needed: frozenset[str] | None = None) -> None:
-        """Move HA's subscriptions to what displays need. With ``needed``, wait only for those."""
+    async def refresh_scope(self) -> None:
         scope = self.scope()
-        # Rooms can bind the same entities. Only Home needs their detail.
-        home = self.home_kept
+        # Rooms can bind the same entities. Only an active Home view needs their detail.
+        home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
         await self.upstream.set_scope(
             scope, forecast_demand=self._forecast_entities if home else frozenset(),
-            optional=self.locks.helpers(("home" if home else None, *(s.view_id for s in self._sessions))), needed=needed,
+            optional=self.locks.helpers(s.view_id for s in self._sessions),
         )
 
     def next_epoch(self) -> int:
@@ -431,7 +407,6 @@ class Session:
         limits = gw.config.limits
         self.limits = limits
         self.view_id: str | None = None
-        self._opened_home = False
         self._opening: asyncio.Task[None] | None = None
         self.request_id: str | None = None
         self.epoch: int | None = None
@@ -445,7 +420,6 @@ class Session:
         self._wake = asyncio.Event()
         self._availability_changed = False
         self._state_changed = asyncio.Event()
-        self._news = asyncio.Event()  # like _state_changed, and also set by a calendar read
         self._probes: OrderedDict[str, None] = OrderedDict()
         self._probe_ids = itertools.count(1)
         self._last_refresh_minute = int(gw.clock.now() // 60)
@@ -463,9 +437,7 @@ class Session:
     def upstream_changed(self) -> None:
         self._state_changed.set()
         self._state_changed = asyncio.Event()
-        if self.keeps_home and self.view_id != "home":
-            self.gw.measure_weather()
-        self.model_changed()
+        self._wake.set()
 
     def upstream_availability(self, available: bool) -> None:
         self._availability_changed = True
@@ -473,8 +445,6 @@ class Session:
 
     def model_changed(self) -> None:
         """Derived content changed (calendar feed, a lock's request): re-project, without touching confirmations."""
-        self._news.set()
-        self._news = asyncio.Event()
         self._wake.set()
 
     # -- lifecycle -------------------------------------------------------------------
@@ -606,11 +576,6 @@ class Session:
             and self._view_allowed(self.view_id) and self._view_allowed("home")
         )
 
-    @property
-    def keeps_home(self) -> bool:
-        """This display opened Home, is still connected and may still see it."""
-        return self._opened_home and not self._closed and self._view_allowed("home")
-
     def _view_scope(self) -> frozenset[str]:
         assert self.view_id is not None
         scope = self.gw.config.policy.view_entities(self.view_id)
@@ -655,32 +620,11 @@ class Session:
 
     async def _activate(self, view_id: str, request_id: str) -> None:
         self.view_id = view_id
-        self._opened_home = self._opened_home or view_id == "home"
         self.request_id = request_id
         self.epoch = None  # no command is valid while the scope moves
-        self._news.set()  # a cold Home that still waits for its calendar gives way
-        self._news = asyncio.Event()
         async with self._send_lock:
-            await self.gw.refresh_scope(self._view_scope())
-            await self._settle_home()
+            await self.gw.refresh_scope()
             await self._snapshot()
-
-    async def _settle_home(self) -> None:
-        """Give a cold Home a moment to get its forecast and calendars, so it appears once, whole.
-
-        It is cold for the first display, after a restart and after a lost connection. A kept
-        Home has both and never waits. A slow or missing answer holds nothing back for long.
-        Caller holds the send lock.
-        """
-        clock = self.gw.clock
-        deadline = clock.now() + self.limits.home_settle
-        while self.view_id == "home" and not self._closed and self._scope_ready() and self.gw.home_pending():
-            remaining = deadline - clock.now()
-            if remaining <= 0:
-                return
-            news = self._news
-            with contextlib.suppress(TimeoutError):
-                await wait_for(clock, news.wait(), remaining)
 
     async def _snapshot(self) -> None:
         """Send a snapshot of the current view under a new epoch. Caller holds the send lock.
@@ -777,10 +721,7 @@ class Session:
                     return False
             elif self.ready and self.generation == self.gw.upstream.generation:
                 return False
-            asked = self.request_id
-            await self._settle_home()
-            if self.request_id == asked:  # else a newer request answers for itself
-                await self._snapshot()
+            await self._snapshot()
             return True
 
     async def _emit_diff(self) -> None:

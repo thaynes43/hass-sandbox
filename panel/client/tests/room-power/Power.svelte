@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PanelSession } from '../../src/core/session.ts'
+  import type { PanelSession } from '../../src/core/commands.ts'
   import { heldPress } from '../held-press.ts'
   import { createPower, type Power, type PowerView } from './power.ts'
 

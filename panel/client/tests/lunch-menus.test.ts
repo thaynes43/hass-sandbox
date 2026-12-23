@@ -137,7 +137,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf
 const source = read('../src/views/LunchDetail.svelte')
 
 /** The component's own server render. `tab` stands in for a tap on that school. */
-async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices: number[] = []): Promise<string> {
+async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices: number[] = [], build = '1'): Promise<string> {
   const start = "let tab = $state.raw('')"
   assert.ok(source.includes(start))
   // SSR cannot mount or request data. Seed the exact result of the granted read
@@ -145,6 +145,7 @@ async function drawn(menus: LunchMenus, tab = '', access?: LunchAccess, indices:
   const seeded = source.replace(start, `let tab = $state.raw(${JSON.stringify(tab)})`)
     .replace('$state.raw<LunchAccess>()', `$state.raw<LunchAccess>(${JSON.stringify(access)})`)
     .replace('$state.raw<number[]>([])', `$state.raw<number[]>(${JSON.stringify(indices)})`)
+    .replaceAll('import.meta.env.VITE_PANEL_CONTROLS', `'${build}'`)
   const { js, warnings } = compile(seeded, { filename: 'LunchDetail.svelte', generate: 'server' })
   assert.deepEqual(warnings, [])
   const code = js.code.replace(/from '(svelte[^']*|\.\.[^']*)'/g, (_, name: string) =>
@@ -186,6 +187,8 @@ test('local browsing stays available without controls and the view has no direct
   const viewer = await drawn(MENUS, 'North')
   assert.doesNotMatch(viewer, /lunch-load-|lunch-settings-|lunch-save-|type="checkbox"/)
   assert.match(viewer, /lunch-next-menu/)
+  // The viewer build has no settings, whatever it is given.
+  assert.equal(await drawn(MENUS, 'North', ACCESS, [], '0'), await drawn(MENUS, 'North', undefined, [], '0'))
   const browse = source.match(/function browse[^{]+\{[^}]+\}/)?.[0]
   assert.ok(browse)
   assert.doesNotMatch(browse, /run\(|request\(/)

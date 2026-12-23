@@ -43,7 +43,7 @@ const calendarCard = readFileSync(new URL('../src/views/CalendarGlance.svelte', 
 const calendarSize = (selector: string): string => new RegExp(`\\n  \\${selector} \\{[^}]*font-size: ([^;]+);`).exec(calendarCard)?.[1] ?? assert.fail(selector)
 
 const TITLE = '.home .place > .group .title'
-const HERO = ".home .place > .group[data-slot='home.weather'].hero .lead .big"
+const HERO = '.hero .lead .big'
 
 for (const [name, size] of Object.entries(DISPLAYS)) {
   test(`${name}: a card has a quiet label, a readable value and one large highlight`, () => {
@@ -60,7 +60,7 @@ for (const [name, size] of Object.entries(DISPLAYS)) {
     assert.ok(digits.length > 4 && Math.min(...digits) >= text * 1.5, `${digits} over ${text}`)
     assert.ok(pixels(value('.cal-open', 'font-size'), size, text) >= 12)
     for (const selector of ['.cal-time', '.cal-date']) assert.ok(pixels(calendarSize(selector), size, event) >= 12, selector)
-    assert.ok(pixels(value('.home .group.hero .lead .muted', 'font-size'), size, text) >= 12)
+    assert.ok(pixels(value('.hero .lead .muted', 'font-size'), size, text) >= 12)
     // A smaller caption never takes the touch target with it.
     assert.ok(pixels(value('.frame header .chip', 'min-height'), size) >= 48)
   })
@@ -69,11 +69,11 @@ for (const [name, size] of Object.entries(DISPLAYS)) {
 test('size and ink carry the hierarchy, with a medium label and regular large numerals', () => {
   assert.equal(value(TITLE, 'font-weight'), '500')
   assert.equal(value(TITLE, 'color'), 'var(--muted)')
-  assert.match(value('.clock', 'font'), /^400 /)
+  assert.equal(value('.clock', 'font-weight'), '400')
   assert.equal(value('.forecast .range + span', 'font-weight'), '500')
   // Secondary text on the weather card keeps its own ink.
   stylesheet.walkRules((rule) => {
-    if (!rule.selectors.some((selector) => /\.hero \.muted$/.test(selector))) return
+    if (!rule.selectors.some((selector) => /\.(hero|lead) \.muted$/.test(selector))) return
     rule.walkDecls('color', () => assert.fail(rule.selector))
   })
 })

@@ -196,7 +196,7 @@ test('the music views compile without warnings and reach nothing but the card ro
   assert.match(view('MusicControls'), /home && detail\.get\(\) === layer && !assistant\.get\(\) \? cardEpoch\(\) : undefined/)
   assert.match(readFileSync(join(client, 'src/core/music-home.ts'), 'utf8'), /assistant\.get\(\) \? undefined : tileEpoch\(\)/)
   assert.match(view('VolumeSlider'), /onpointercancel=\{cancel\} onlostpointercapture=\{cancel\} onblur=\{cancel\}/)
-  assert.match(view('VolumeSlider'), /const cancel = \(\) => pass\(drag => drag\.cancel\(\)\)/)
+  assert.match(view('VolumeSlider'), /const cancel = \(\) => step\(drag => drag\.cancel\(\)\)/)
   assert.ok(view('VolumeSlider').includes('<span class="volume-fill" style:width="{shown}%"></span>'))
 })
 

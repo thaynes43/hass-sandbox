@@ -10,7 +10,7 @@ Rules:
 
 * Only Home items with group ``calendar``, an HA ``calendar.*`` entity and all of
   ``message``, ``start_time`` and ``end_time`` declared are fed. Rooms never are.
-* A source is read only while Home is in the scope (see Gateway.scope) and HA
+* A source is read only while a display has Home open (the effective scope) and HA
   has sent a usable state for it on the current connection. A reading is served
   only while that is still true, on the same HA connection, for the same local day
   and within ``max_age``. Otherwise the item falls back to its entity state.
@@ -444,11 +444,6 @@ class CalendarFeed:
             self._wanted = wanted
             self._sync_eligibility()
 
-    @property
-    def pending(self) -> bool:
-        """Whether a wanted, usable source has not been read yet on this connection."""
-        return not self._epochs.keys() <= self._attempts.keys()
-
     def upstream_changed(self) -> None:
         self._sync_eligibility()
 
@@ -536,8 +531,8 @@ class CalendarFeed:
         if reason is not None:
             self.failures += 1
             log.info("calendar read failed reason=%s", reason)
-            self._readings.pop(entity, None)
-            self._on_change()
+            if self._readings.pop(entity, None) is not None:
+                self._on_change()
             return
         self._readings[entity] = _Reading(today, generation, started, events)
         self._on_change()

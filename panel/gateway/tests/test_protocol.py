@@ -8,6 +8,7 @@ import logging
 import pytest
 from websockets.exceptions import ConnectionClosed
 
+from panel_gateway.connected import VIEW_IDS, load_policy
 from panel_gateway.fixture import LAMP_SET
 from panel_gateway.gateway import Session, _Queued
 from panel_gateway.policy import ServiceCall
@@ -714,14 +715,55 @@ async def test_scope_is_shared_and_released_with_last_display() -> None:
 
 
 @async_test
+async def test_a_room_left_before_it_is_answered_is_never_answered() -> None:
+    rows = {view: ("light.fixture_lamp" if view == "home" else "light.fixture_other") for view in VIEW_IDS}
+    async with Harness(policy=load_policy({"version": 1, "views": {
+        view: [{"id": f"lamp_{n}", "entity": entity, "group": "health" if view == "home" else "lights", "label": "Lamp", "attributes": []}]
+        for n, (view, entity) in enumerate(rows.items())
+    }})) as h:
+        h.ha.states["light.fixture_other"] = "on"
+        c = await h.client(view="home")
+        c.drain()
+        h.ha.hold_sub_events = True  # Home Assistant is slow to answer about the room
+        await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
+        await h.clock.advance(0)
+        assert c.drain() == []
+        (session,) = h.gateway._sessions
+        assert session.epoch is None  # nothing can be commanded meanwhile
+        await c.send({"type": "view", "viewId": "home", "requestId": "r-home"})
+        await h.clock.advance(0)
+        assert (session.view_id, session.request_id) == ("home", "r-home")  # read while the room still waits
+        h.ha.hold_sub_events = False
+        h.ha.release_sub_events()
+        await h.clock.advance(0)
+        (home,) = of_type(c.drain(), "snapshot")
+        assert (home["viewId"], home["requestId"], home["available"]) == ("home", "r-home", True)
+        assert h.ha.active_scopes() == [["light.fixture_lamp"]]
+
+
+@async_test
+async def test_a_view_that_fails_ends_the_session_so_the_display_can_reconnect() -> None:
+    async with Harness() as h:
+        c = await h.client(view="home")
+
+        async def broken() -> None:
+            raise RuntimeError("made up")
+
+        h.gateway.refresh_scope = broken  # type: ignore[method-assign]
+        await c.send({"type": "view", "viewId": "rooms", "requestId": "r-room"})
+        del h.gateway.refresh_scope
+        await h.clock.advance(0)
+        assert c.task is not None and c.task.done()
+
+
+@async_test
 async def test_upstream_reconnect_subscribes_only_current_scope() -> None:
     async with Harness() as h:
-        home = await h.client(view="home")
-        c = await h.client(view="rooms", request_id="r-rooms")
+        c = await h.client(view="home")
         c.drain()
         h.ha.go_down()
         await h.clock.advance(0)
-        await home.disconnect()  # scope shrinks while down
+        await c.send({"type": "view", "viewId": "rooms", "requestId": "r1"})  # scope shrinks while down
         await h.tick(c, 3)
         h.ha.up = True
         await h.tick(c, 3)

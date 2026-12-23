@@ -129,7 +129,7 @@ test('a picture is asked for in device pixels, and never beyond what the gateway
 test('the gateway never sends a photo larger than the carousel accepts', () => {
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
   const sent = /^_MAX_BYTES: Final = ([\d_]+)$/m.exec(read('../../gateway/panel_gateway/photo_frame.py'))?.[1]
-  const accepted = /fetchPicture\(\w+, ([\d_]+)/.exec(read('../src/views/Carousel.svelte'))?.[1]
+  const accepted = /const shared = pictures\(([\d_]+), ''/.exec(read('../src/views/Carousel.svelte'))?.[1]
   assert.ok(sent && accepted && Number(sent.replaceAll('_', '')) <= Number(accepted.replaceAll('_', '')), `${sent} of ${accepted}`)
 })
 

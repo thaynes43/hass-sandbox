@@ -13,7 +13,7 @@ import {
 import { createModuleSlot } from '../src/core/modules.ts'
 import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.ts'
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
-import { PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
 import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
 import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
 import {

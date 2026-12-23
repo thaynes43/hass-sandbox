@@ -130,7 +130,9 @@ additional events. All test events are made up.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
   appear. A picture that cannot be had leaves its caption over a placeholder and
-  is asked for again. The pictures come from a store in `core/posters.ts`, so the
+  is asked for again, after two seconds and then every ten, without holding up any
+  other. One that is only slow holds its caption back for three seconds at most.
+  The pictures come from a store in `core/posters.ts`, so the
   pop-up shows what Home already has. Notices have their own, with a lower limit.
   The props are described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
@@ -333,14 +335,17 @@ detail preserves room scroll and focus. The shade behind a sheet follows it. The
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
-**Back to Home.** Home stays drawn behind a room with its last readings, and
-the way back shows them at once: no notice, no other layout, every control in
-its place. The gateway keeps Home's readings live meanwhile, so its whole
-answer follows within a frame or two. Until then the controls do nothing and
-the lock and garage cards are dimmed, because their old state may be wrong.
-An answer that takes more than a second (`GRACE_MS`) is announced with the
-usual notice. Reconnecting, a silent Home Assistant and a sign-out are told at
-once, and each of them drops the Home readings held behind a room.
+**Back to Home.** Home stays drawn behind a room with the readings it had when
+the room opened. Nothing updates them there, because the gateway releases what
+no display shows. The way back shows them at once: no notice, no other layout,
+every control in its place. Until Home answers they are as old as the visit, so
+the controls do nothing, the lock and garage cards are dimmed, no timer rings,
+and the health card keeps the ages it was left with. A running timer counts on
+from the end time it was sent. An answer that takes more than a second
+(`GRACE_MS`) is announced with the usual notice, and after more than ten minutes
+away (`HELD_MS`) the notice is there at once. Reconnecting, a silent Home
+Assistant and a sign-out are told at once, and each of them drops the Home
+readings held behind a room.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
@@ -521,8 +526,9 @@ time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
-The controls build uses `ConnectedPanelSession` and checks the current view's
-grants before submitting a device command. Diagnostics offers no commands.
+The controls build uses `HomePanelSession`, which keeps the current view's
+grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
+command. It loads with the first controls that need it. Diagnostics offers no commands.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
@@ -625,9 +631,10 @@ Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
 shared sheet file, that sheet's group and the one file that holds the styles of
-all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
-of their own. The editors use the current wall session and fall back to readings
-on other browsers.
+all sheets. What a press on a card does is in the file `acts`, which the first
+touch loads. Rooms, Diagnostics, Theme, the running timers, the ring and the
+countdown editor keep files of their own. The editors use the current wall session
+and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

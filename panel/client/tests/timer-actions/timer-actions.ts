@@ -1,4 +1,5 @@
-import type { FeedbackReason, PanelSession, SessionState } from '../../src/core/session.ts'
+import type { PanelSession } from '../../src/core/commands.ts'
+import type { FeedbackReason, SessionState } from '../../src/core/session.ts'
 import { writable, type Readable } from '../../src/core/store.ts'
 
 /**

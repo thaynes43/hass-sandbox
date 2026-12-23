@@ -2,7 +2,7 @@
   import { pictures } from '../core/posters.ts'
 
   // For the cards that bring no store of their own. A few pictures stay for the way back.
-  const shared = pictures(96_000, '', 8)
+  const shared = pictures(96_000, '', 8, true)
 </script>
 
 <script lang="ts" generics="T extends Slide">
@@ -80,8 +80,15 @@
   let track: globalThis.HTMLElement | undefined = $state.raw()
 
   const { held, want, clear } = untrack(() => store ?? shared)
-  // A slide someone asked for shows its words after a second, with or without its picture.
+  // A slide shows its words after a second when someone asked for it, and after three when the
+  // publisher turned to it, with or without its picture. News does not wait for an illustration.
   let late: string | undefined = $state.raw()
+  const due = $derived(goal?.key !== shown?.key ? goal?.key : undefined)
+  $effect(() => {
+    const key = due
+    const timer = setTimeout(() => (late = key), 3000)
+    return () => clearTimeout(timer)
+  })
 
   // The slide on screen, the one to show and its neighbours, in the newest wording.
   const mounted = $derived.by(() => {
@@ -134,7 +141,9 @@
     } else if (x) glide(0)
   })
 
-  function ask(step: 1 | -1, from = at): void {
+  // A step counts from the slide on screen, or from the one already asked for or moving in. The
+  // publisher's own turn does not count while its picture is still on the way.
+  function ask(step: 1 | -1, from = asked || coming ? at : here()): void {
     const to = beside(slides, from, step)
     asked = step
     setTimeout(() => (late = to?.key), 1000)
@@ -243,8 +252,7 @@
   .deck-track { position: absolute; inset: 0 -1px; will-change: transform; }
   .deck-slide { position: absolute; inset: 0; padding: 0 1px; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
   .deck-slide > :global(*) { grid-area: 2 / 1; }
-  .deck-none, .deck-slide > img { grid-area: 1 / 1; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
-  .deck-slide > img { position: relative; }
+  .deck-none, .deck-slide > img { position: relative; grid-area: 1 / 1; width: 100%; height: 100%; min-height: 0; object-fit: cover; }
   .deck-none { display: grid; place-items: center; color: var(--muted); background: linear-gradient(140deg, var(--high), var(--surface)); }
   .deck-none > :global(svg) { width: 56px; height: 56px; opacity: .4; }
   .deck-bar { display: flex; align-items: center; }

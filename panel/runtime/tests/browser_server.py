@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
+from panel_gateway.gateway import Gateway
 from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import ServerConnection, serve
@@ -251,7 +252,7 @@ async def main() -> None:
             response.headers["Content-Length"] = str(len(source))
             return response
         if week and (request.path in images or request.path in {
-            "/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"
+            f"/local/photo-frame/live/{album}/photo_000{number}.jpg" for album in (5, 6) for number in (1, 2)
         }):
             # Exercise the real reader and thumbnailer, with distinct shapes to prove rotation.
             assert "Authorization" not in request.headers
@@ -424,12 +425,24 @@ async def main() -> None:
                     probes.append({"request": request, "result": json.loads(await probe.recv())})
             assert len(frames) == len(probes)
             frames.clear()  # Only the two probes have run so far.
+            if controls is not None:
+                # The browser answers the card route itself, so only the names of what may act are set.
+                build = Gateway.__init__
+
+                def named(self, *args, **kwargs) -> None:
+                    build(self, *args, **kwargs)
+                    self.card_names = ("timer",)
+
+                patcher = patch.object(Gateway, "__init__", named)
+                patcher.start()
             if video_fixture:
                 assert camera_fixture
                 with patch("panel_gateway.camera_video.CameraVideoReader", SyntheticVideoReader):
                     app = create_app()
             else:
                 app = create_app()
+            if controls is not None:
+                patcher.stop()
 
             async def simulated_ingress(scope, receive, send):
                 nonlocal refused
@@ -681,7 +694,7 @@ async def main() -> None:
                         elif cmd == "week" and args[0] == "new_album":
                             assert week
                             key = PHOTO_FRAME
-                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/5/photo_0001.jpg"}
+                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/6/photo_0001.jpg"}
                             records[key]["a"].update(attrs)
                             change = {"a": attrs}
                         elif cmd == "week" and args[0] in ("portrait", "landscape", "no_photo"):

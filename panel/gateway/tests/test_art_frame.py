@@ -613,14 +613,30 @@ async def test_actual_ha_attribute_and_state_changes_revoke_cached_notice_art() 
             art.close()
 
 
+@pytest.mark.parametrize(("reason", "reads"), [("timeout", 2), ("transport", 2), ("status", 1), ("image", 1)])
+def test_a_slow_or_broken_read_is_tried_once_more_at_once(published: _Published, reason: str, reads: int) -> None:
+    for recovers in (True, False):
+        art, _, reader, _ = _art()
+
+        async def fail(_: str) -> None:
+            if not recovers or len(reader.calls) == 1:  # noqa: B023 - called within this turn
+                raise CameraReadError(reason)
+
+        reader.hook = fail
+        assert _reason(art, _rev(A)) == ("ok" if recovers and reads == 2 else "not_found")
+        assert len(reader.calls) == reads
+        art.close()
+
+
 @pytest.mark.parametrize("data", [b"", b"not an image", b"GIF89a" + b"\x00" * 64, ValueError("boom /local/secret")])
 def test_failed_source_can_recover_after_a_short_cooldown(published: _Published, data: bytes | Exception) -> None:
     art, _, reader, clock = _art(data)
-    assert _reason(art, _rev(A)) == "unavailable"
+    # Only this picture is missing: "unavailable" would hold up every other one on the display.
+    assert _reason(art, _rev(A)) == "not_found"
     reader.data = _image("PNG")
-    clock.t = 4.9
-    assert _reason(art, _rev(A)) == "unavailable" and reader.calls == [A]
-    clock.t = 5.0
+    clock.t = 1.9
+    assert _reason(art, _rev(A)) == "not_found" and reader.calls == [A]
+    clock.t = 2.0
     assert _reason(art, _rev(A)) == "ok" and reader.calls == [A, A]
     art.close()
 

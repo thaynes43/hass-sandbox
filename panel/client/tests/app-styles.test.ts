@@ -21,7 +21,7 @@ test('the browser suites load every stylesheet of the app, in its order', () => 
 test('the shared sheet rules are in the component the suites load for them', () => {
   assert.ok(imports(read('tests/app-styles.ts')).includes('../src/views/Detail.svelte'))
   const style = read('src/views/Detail.svelte').split('<style>')[1]
-  for (const rule of ['.sheets {', '.fact {', '.device-sheet {', '.sheet-handle {', '.home > .detail > .access-sheets {']) {
+  for (const rule of ['.sheets {', '.fact {', '.device-sheet {', '.sheet-handle {']) {
     assert.ok(style.includes(rule), `${rule} moved: load its new home in app-styles.ts`)
   }
 })

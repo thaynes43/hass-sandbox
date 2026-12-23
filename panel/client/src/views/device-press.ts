@@ -66,4 +66,5 @@ export function firstTouch<T>(load: () => Promise<T>, show: (state: '' | 'waitin
     },
   }
 }
-const LATE_MS = 5000
+/** How old a press may be when it is sent. */
+export const LATE_MS = 5000
