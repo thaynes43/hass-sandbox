@@ -137,7 +137,9 @@ async function faultyBoard(wall) {
     board: { rev, source: 'clock', frame: ' '.repeat(132), sleeping: false, manual: false }, grants: ['schedule'],
     autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 } }],
   }), async () => {
-    const cards = page.locator('.home-layer [data-testid^="group-"]')
+    // The sheet is drawn beside the cards, inside the same layer.
+    const home = page.locator('.home-layer .wide')
+    const cards = home.locator('[data-testid^="group-"]')
     const before = await cards.count()
     assert.ok(before > 5, 'Home is behind the sheet')
     await button(id('board-tabs'), 'Automations').tap()
@@ -145,7 +147,7 @@ async function faultyBoard(wall) {
     const fault = id('detail').getByRole('alert')
     await fault.getByText('Everything else keeps working.').waitFor()
     assert.equal(await cards.count(), before, 'every card of Home stays')
-    assert.equal(await page.locator('.home-layer [role="alert"]').count(), 0)
+    assert.equal(await home.getByRole('alert', { includeHidden: true }).count(), 0)
     await fault.getByRole('button', { name: 'Try again' }).tap()
     await button(id('board-tabs'), 'Automations').waitFor()
     assert.equal(await fault.count(), 0)
