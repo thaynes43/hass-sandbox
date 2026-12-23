@@ -7,7 +7,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import {
-  MAX_COUNTDOWNS, countdownFace, countdownPin, countdownScenes, countdownSheets, countdownStep, countdownTurns, sceneAt,
+  MAX_COUNTDOWNS, countdownFace, countdownPin, countdownScenes, countdownSheets, countdownStep, countdownTurns, sceneAt, sceneOf,
   targetText, type Countdown, type CountdownEntry, type CountdownFace, type CountdownPin,
 } from '../src/core/countdown-view.ts'
 import { describe, parseEntry } from '../src/core/view-model.ts'
@@ -348,6 +348,13 @@ test('a subtitle is optional: a bad one is left out and the countdown stays', ()
   }
 })
 
+test('the sheet features the chosen countdown, and twins share one picture', () => {
+  const twin = countdown('Twin')
+  const { rows } = sheet([LIST[0], twin, LIST[1], twin])
+  const slides = scenes([LIST[0], twin, LIST[1], twin])
+  assert.deepEqual([slides.length, ...rows.map((row) => sceneOf(slides, row))], [3, 0, 1, 2, 1])
+})
+
 test('the countdowns take the card only while no timer runs, and send nothing', () => {
   const read = (name: string) => readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
   const card = read('GroupCard')
@@ -360,14 +367,15 @@ test('the countdowns take the card only while no timer runs, and send nothing', 
   }
 })
 
-/** Compile the view with stubs for child components that need a browser. */
-async function compiledView(name: string): Promise<unknown> {
+/** Compile the view with stubs for child components that need a browser. The words of a picture are the real ones. */
+function compiledSource(name: string): string {
   const file = new URL(`../src/views/${name}.svelte`, import.meta.url)
   const inline = (code: string) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
-  const stub = (child: string) => inline(child === 'Carousel'
-    ? `export default (out, { slides, at, label, icon, children }) => {
+  const stub = (child: string) => child === 'CountdownWords' ? compiledSource(child) : inline(child === 'Carousel'
+    ? `export default (out, { slides, at, label, icon, children, foot }) => {
         out.push('<b data-at="' + at + '" data-label="' + label + '" data-icon="' + icon + '"></b>')
         for (const slide of slides) { out.push('<i data-src="' + (slide.src ?? '') + '">'); children(out, slide); out.push('</i>') }
+        foot?.(out)
       }`
     : `export default (out, props) => out.push('<i data-child="${child}">' + (props.revision ?? props.reading?.value ?? '') + '</i>')`)
   const source = readFileSync(file, 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
@@ -377,8 +385,10 @@ async function compiledView(name: string): Promise<unknown> {
       const child = /(\w+)\.svelte$/.exec(path)?.[1]
       return `from ${quote}${child ? stub(child) : path.startsWith('.') ? new URL(path, file).href : import.meta.resolve(path)}${quote}`
     })
-  return import(inline(code))
+  return inline(code)
 }
+
+const compiledView = (name: string): Promise<unknown> => import(compiledSource(name))
 
 async function drawn(name: string, props: Record<string, unknown>): Promise<string> {
   const view = await compiledView(name) as { default: Component<Record<string, unknown>> }
@@ -426,7 +436,7 @@ test('the card sets each title and time where the household put them, at their s
 test('neither card names an element as a shared stylesheet does, so no shared rule restyles it', () => {
   // `.title` and `.bar` did: the countdown's title lost its size, and a ringing timer's heading was squashed to a line.
   const shared = new Set([...stylesheet.toString().matchAll(/\.([a-z][\w-]*)/g)].map((match) => match[1]))
-  for (const name of ['CountdownGlance', 'TimerAlarm']) {
+  for (const name of ['CountdownGlance', 'CountdownWords', 'TimerAlarm']) {
     const [markup, style] = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8').split('<style>')
     const own = new Set([...style.replace(/:global\([^)]*\)/g, '').matchAll(/\.([a-z][\w-]*)/g)].map((match) => match[1]))
     assert.deepEqual([...own].filter((word) => shared.has(word)), [], name)
@@ -439,9 +449,11 @@ test('neither card names an element as a shared stylesheet does, so no shared ru
 test('the detail draws the active countdown, a button for each row, and no controls when readings are lost', async () => {
   const detail = (reported: unknown, state?: string | null) => drawn('CountdownDetail', { entries: [entry(reported, state)], now: NOW })
   const page = await detail(LIST)
-  assert.match(page, /Active countdown/)
+  assert.match(page, /data-testid="countdown-position">On Home now · 1 of 3</)
+  // The feature is the Home card's own picture and words.
+  assert.match(page, /data-label="Sample countdown selection"/)
+  assert.match(page, new RegExp(`data-src="./assets/art/${ART}"><span class="words`))
   assert.doesNotMatch(page, /CountdownSettings|countdown-manage/)
-  assert.match(page, /data-testid="countdown-position">1 of 3</)
   assert.equal(page.match(/<button[^>]*data-testid="countdown-row"/g)?.length, 3)
   assert.deepEqual([...page.matchAll(/aria-pressed="(\w+)"/g)].map((match) => match[1]), ['true', 'false', 'false'])
   assert.doesNotMatch(page, /countdown-live|countdown-lost/)

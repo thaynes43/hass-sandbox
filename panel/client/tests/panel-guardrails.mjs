@@ -12,7 +12,7 @@ const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
 const ALARM = 'src/views/TimerAlarm.svelte'
 const TIMER_DETAIL = 'src/views/TimerDetail.svelte'
-const SCENES = 'src/views/CountdownGlance.svelte'
+const SCENES = 'src/views/CountdownWords.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
 const CAROUSEL = 'src/views/Carousel.svelte'
@@ -95,11 +95,6 @@ function previewStyle(file, owner, directive) {
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
     return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
       'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
-  }
-  if (file === COUNTDOWN_EDITOR && owner.name === 'div' && classes(owner).includes('caption')) {
-    return ["style:top={draft.style.titlePosition+'%'}", "style:top={draft.style.position+'%'}",
-      "style:font-size={draft.style.titleSize+'px'}", "style:font-size={draft.style.size+'px'}",
-      'style:color={draft.style.color}'].includes(directive)
   }
   return false
 }

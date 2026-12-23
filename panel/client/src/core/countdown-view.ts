@@ -167,6 +167,11 @@ export function countdownScenes(entries: readonly Entry[], now: number): Scene[]
   return scenes
 }
 
+/** The scene of one countdown. Twins with the same title, target and picture share one. */
+export function sceneOf(scenes: readonly Scene[], { title, target, art }: CountdownRow): number {
+  return Math.max(scenes.findIndex(({ row }) => row.title === title && row.target === target && row.art === art), 0)
+}
+
 /** The scene to show: the one a reader turned to while it is listed, else the publisher's, else the first. */
 export function sceneAt(scenes: readonly Scene[], held?: string): number {
   const at = scenes.findIndex(({ key }) => key === held)

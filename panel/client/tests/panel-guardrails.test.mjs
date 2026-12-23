@@ -47,7 +47,7 @@ const regressions = [
   ['a dynamic board cursor asset', 'src/views/BoardDraw.svelte', 'style:left=', 'style:background=', /R11.*BoardDraw.*StyleDirective/],
   ['a changed countdown editor import', 'src/views/CountdownSettings.svelte', "await import('./CountdownEditor.svelte')", "await import('./Other.svelte')", /R11.*untraced component CountdownEditor/],
   ['a countdown editor without permission', 'src/views/CountdownSettings.svelte', 'active && allowed', 'active', /R11.*untraced component CountdownEditor/],
-  ['an arbitrary countdown caption color', 'src/views/CountdownEditor.svelte', 'style:color={draft.style.color}', 'style:color={draft.title}', /R11.*CountdownEditor.*StyleDirective/],
+  ['an arbitrary countdown caption color', 'src/views/CountdownWords.svelte', 'style:--ink={style?.color}', 'style:color={title}', /R11.*CountdownWords.*StyleDirective/],
   ['a changed garage preview import', 'src/views/AccessDetail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
   ['a garage preview without an epoch', 'src/views/AccessDetail.svelte', '{#if camera && epoch}', '{#if camera}', /R11.*untraced component CameraDetail/],
   ['a changed board import', 'src/views/Detail.svelte', "void import('./BoardDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component BoardDetail/],
