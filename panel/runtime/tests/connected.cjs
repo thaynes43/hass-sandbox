@@ -2197,7 +2197,7 @@ async function checkWeek(display) {
   assert.equal(await id('movie-glance').count(), 0)
   const doors = () => id('group-garage').locator('.doors > span').evaluateAll(items =>
     items.map(item => item.innerText.trim().replace(/\s+/g, ' ')))
-  const namedDoors = state => ['Side Entrance Garage Door Unknown', 'Main Workshop Garage Door ' + state, 'Passenger Side Garage Door Closed']
+  const namedDoors = state => ['Side Entrance · Unknown', 'Main Workshop · ' + state, 'Passenger Side · Closed']
   assert.deepEqual(await doors(), namedDoors('Opening'))
   await id('group-garage').tap()
   await id('access-detail').waitFor()

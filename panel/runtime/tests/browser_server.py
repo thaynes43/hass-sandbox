@@ -137,10 +137,16 @@ async def main() -> None:
     if camera_fixture:
         assert lan
         home = views["home"]
-        home[:] = [item for item in home if item["group"] != "cameras"]
+        home[:] = [item for item in home if item["group"] not in {"cameras", "garage"}]
+        for side in ("left", "right"):
+            entity = f"cover.test_{side}"
+            home.append({"entity": entity, "id": side, "label": f"{side.title()} Garage Door",
+                         "group": "garage", "attributes": ["device_class", "current_position"]})
+            records[entity] = {"s": "closed", "a": {"device_class": "garage", "current_position": 0}}
         for index in range(1, 10):
             key = f"qa_cam_{index}"
-            entity = f"camera.browser_fixture_{index}"
+            # Exercise the exact garage projection with synthetic upstream bytes.
+            entity = "camera.garage_g5_dome_medium_resolution_channel" if index == 9 else f"camera.browser_fixture_{index}"
             home.append({"entity": entity, "id": key, "label": f"Camera {index}", "group": "cameras", "attributes": []})
             records[entity] = {"s": "idle", "a": {"entity_picture": "/local/NeverShowCamera.png"}}
             buffer = io.BytesIO()

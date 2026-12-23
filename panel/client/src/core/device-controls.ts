@@ -26,18 +26,36 @@ export interface DeviceControls {
   playback(entry: Entry): Playback | undefined
 }
 
-export const entryVerbs = { lock: 'Lock', unlock: 'Unlock', open_door: 'Open', close_door: 'Close', stop_door: 'Stop' }
+const lockButtons = [
+  ['unlock', 'Unlock', 'lock-open', 'unlocked', 'unlocking'],
+  ['lock', 'Lock', 'locks', 'locked', 'locking'],
+] as const
+const doorButtons = [
+  ['close_door', 'Close', 'entry-down', 'closed', 'closing'],
+  ['stop_door', 'Stop', 'entry-stop'],
+  ['open_door', 'Open', 'entry-up', 'open', 'opening'],
+] as const
 
-// Motion or a new endpoint can reverse the next intent before the result arrives.
-// Read the exact grants for this entry, without returning a second command handle.
-export function entryFeedback(controls: DeviceControls | undefined, entry: Entry) {
-  const operations: Access[] = entry.kind === 'lock' ? ['lock', 'unlock'] : ['stop_door', 'open_door', 'close_door']
-  for (const operation of operations) {
-    const action = controls?.action(entry, operation)
-    if (action?.pending || action?.note) {
-      return { verb: entryVerbs[operation], pending: action.pending, note: action.note }
-    }
-  }
+// An observed direction can outlive the command or come from another panel.
+// A local Stop takes precedence while both it and the original move are pending.
+export function entryButtons(controls: DeviceControls | undefined, entry: Entry) {
+  // The gateway omits attributes when a cover is offline. Keep the granted
+  // Home row for failure feedback. ready() still requires a live garage class.
+  const garage = entry.kind === 'cover' && (entry.attributes.device_class === 'garage' ||
+    (entry.group === 'garage' && !entry.state))
+  if (!controls?.has(entry) || (entry.kind !== 'lock' && !garage)) return
+  const layout = entry.kind === 'lock' ? lockButtons : doorButtons
+  const buttons = layout.map(([op, verb, icon, endpoint, motion]) => ({
+    op, verb, icon, current: entry.state === endpoint, moving: entry.state === motion, action: controls.action(entry, op),
+  }))
+  const moving = buttons.find(b => b.moving)
+  const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
+  const pending = stop ?? buttons.find(b => b.action?.pending)
+  const result = buttons.find(b => b.action?.note) ?? pending
+  const feedback = result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
+  // Never animate over a fault or a missing reading, or suggest reverse motion.
+  const busy = moving ? stop ?? moving : buttons.some(b => b.current) ? pending : undefined
+  return { buttons, next: buttons.find(b => b.action?.enabled), feedback, busy }
 }
 
 function levelOf(entry: Entry): number | null {

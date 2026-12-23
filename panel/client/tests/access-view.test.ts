@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { ACCESS_ORDER, accessView, type AccessStatus } from '../src/core/access-view.ts'
+import { ACCESS_ORDER, accessSheet, accessView, doorTime, garageName, type AccessStatus } from '../src/core/access-view.ts'
 import { planCard } from '../src/core/card.ts'
 import { attributeRows, describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
@@ -436,4 +436,44 @@ test('the complete entry group compares each lock to its own expected state and 
   assert.equal(summary({ door4: { ...model.door4, expectUnlocked: 'true' } }).counts[0].text, '1 unlocked')
   assert.equal(summary({ door5: raw('lock', 'locked') }).counts[0].text, '1 unlocked')
   assert.equal(accessView(entriesOf({ door4: model.door4 }, 'locks'), NOW).counts[0].text, '1 unlocked')
+})
+
+test('garage buttons keep their display order as the second door starts and stops', () => {
+  const at = new Date(NOW - 61 * 60_000).toISOString().replace('.000Z', 'Z')
+  const cover = (name: string, state: string) =>
+    raw('cover', state, { device_class: 'garage', last_changed: at }, 'garage', name)
+  for (const state of ['closed', 'opening', 'open', 'closing', 'unavailable']) {
+    const entries = entriesOf({ first: cover('East Garage Door', 'closed'), second: cover('West Garage Door', state) }, 'garage')
+    const { tiles } = accessSheet(entries, NOW)
+    assert.deepEqual(tiles.map(t => garageName(t.entry)), ['East', 'West'])
+    assert.equal(tiles[1].entry.state, state)
+    assert.equal(doorTime(tiles[0], NOW), 'at ' + tiles[0].rows.find(([key]) => key === 'Last changed')?.[1])
+    if (state === 'open') {
+      assert.equal(doorTime(tiles[1], NOW), 'for 1h 1m')
+      assert.equal(doorTime(tiles[1], Date.parse(at) + 1000), 'for <1m')
+      assert.equal(doorTime(tiles[1], Date.parse(at) - 1000), '')
+    } else if (state !== 'closed') {
+      assert.equal(doorTime(tiles[1], NOW), '')
+    }
+  }
+  assert.equal(garageName(entriesOf({ door: cover('Garage Door', 'closed') }, 'garage')[0]), 'Garage Door')
+})
+
+test('the four-lock sheet puts controls first and keeps warnings and sensor states without helper cards', () => {
+  const model = {
+    contact: raw('binary_sensor', 'on', { device_class: 'door' }),
+    a: raw('lock', 'locked'),
+    b: raw('lock', 'locked'),
+    c: raw('lock', 'jammed'),
+    d: { ...raw('lock', 'unlocked'), expectUnlocked: true },
+    helper: raw('input_text', 'All OK'),
+    pending: raw('input_select', 'idle'),
+  }
+  const entries = entriesOf(model, 'locks')
+  const { tiles, counts } = accessSheet(entries, NOW)
+  assert.deepEqual(tiles.map(t => t.entry.key), ['a', 'b', 'c', 'd', 'contact'])
+  assert.equal(tiles.at(-1)?.status, 'open')
+  assert.equal(counts[0].text, 'Jammed')
+  assert.equal(counts[0].count, 2)
+  assert.equal(accessSheet(entries.filter(e => e.kind === 'input_text'), NOW).tiles[0].value, 'All OK')
 })

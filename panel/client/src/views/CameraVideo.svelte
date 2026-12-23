@@ -4,10 +4,11 @@
   import { session } from '../shell/runtime.ts'
   import { playCamera, type CameraPhase } from './camera-video.ts'
 
-  let { cameraKey, wallKeys, wallEnabled, epoch, onphase }: {
+  let { cameraKey, wallKeys, wallEnabled, inline, epoch, onphase }: {
     cameraKey: string
     wallKeys: string
     wallEnabled: boolean
+    inline: boolean
     epoch: number
     onphase: (phase: CameraPhase) => void
   } = $props()
@@ -30,7 +31,7 @@
   // failures leave the player idle until another tap.
   $effect(() => {
     if (!current || !epoch || !(cameraKey || wallKeys)) return
-    if (wallEnabled) untrack(() => start(switching))
+    if (inline || wallEnabled) untrack(() => start(switching))
     return () => {
       switching = active
       cancel?.()
@@ -54,7 +55,7 @@
       <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
     {/if}
     <button type="button" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
-      {active ? 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
+      {active ? inline ? 'Pause video' : 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
     </button>
   </div>
 {/if}

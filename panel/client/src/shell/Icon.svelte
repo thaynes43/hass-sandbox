@@ -62,6 +62,9 @@
   path[data-icon="garage-open"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 12h12M3 21h18"); }
   path[data-icon="garage-opening"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 13h12m-6 3v6m-3-3 3-3 3 3"); }
   path[data-icon="garage-closing"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 13h12m-6 3v6m-3-3 3 3 3-3"); }
+  path[data-icon="entry-down"] { d: path("M12 4v16m-7-7 7 7 7-7"); }
+  path[data-icon="entry-stop"] { d: path("M5 5h14v14H5Z"); }
+  path[data-icon="entry-up"] { d: path("M12 20V4m-7 7 7-7 7 7"); }
   path[data-icon="door-open"] { d: path("M3 21h18M6 21V3h12v18M8 5l7 3v14l-7-3V5Zm4 8h.1"); }
   path[data-icon="access-note"] { d: path("M6 3h12v18H6V3Zm3 5h6m-6 4h6m-6 4h4"); }
 

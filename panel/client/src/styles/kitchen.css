@@ -184,30 +184,36 @@
 }
 .home .place[data-fit='compact'] .counts { justify-content: flex-end; }
 .home .place[data-fit='compact'] .group:has(.doors) {
-  padding-inline: 0.5vw;
-  gap: 0.2em;
+  padding: 3px .6vw;
+  gap: .4em;
+  border-radius: var(--pill);
   align-items: safe center;
 }
+.home .place[data-fit='compact'] .group:has(.doors) .head { margin: 0; gap: .38em; }
+.home .place[data-fit='compact'] .group:has(.doors) .title { font-size: 1em; color: var(--ink); }
+@media (max-width: 1430px) {
+  .home .place[data-fit='compact'] .group:has(.doors) .title { max-width: 4em; }
+}
 .doors {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.6em), 1fr));
+  display: flex;
   gap: 4px;
-  flex: 1;
   min-width: 0;
   font-size: max(12px, 0.84em);
-  line-height: 1.1;
+  line-height: 1.12;
   text-align: center;
   overflow-wrap: anywhere;
 }
-.doors > span { display: flex; flex-direction: column; justify-content: end; }
-.doors > span > span { border-radius: var(--pill); font-weight: 500; }
-.doors .quiet { color: var(--muted); }
-.home .place[data-fit='compact'] .group:has(.doors):not([data-arr]) .title {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
+.doors > span {
+  display: grid;
+  place-items: center;
+  padding: .6em .47em;
+  border-radius: var(--pill);
 }
+.doors > span:not(.warn, .fail) { background: var(--high); }
+.doors .quiet { color: var(--muted); }
+.home .group:has(.doors.many):not([data-arr]) .title { display: none; }
+.doors.many > span { padding: 0 .25em; border-radius: var(--control); }
+.home .place[data-fit='half'] .doors { flex-direction: column; }
 .home .place[data-fit='compact'] .group[data-arr] .doors { display: none; }
 .home .place[data-fit='half'] .group .badge { width: 1.5em; height: 1.5em; }
 .home .place[data-fit='half'] .group .title { font-size: 1em; }
@@ -260,7 +266,7 @@ main {
 .room .sheets.single,
 .home > .detail > .access-sheets { flex: 0 1 auto; }
 .home > .detail:has(> .access-sheets.single) { max-width: 760px; }
-.home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 1080px; }
+.home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 75vw; }
 .room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
 /* Direct entries already have a title above and a named percentage in Facts. */
 .room .detail[data-entry] .fact > h2,
@@ -454,12 +460,6 @@ main > .close {
 .reading .art { flex: 1 0 6vh; height: 0; }
 .reading .art + .grow { flex: none; min-height: 2lh; }
 
-@media (max-height: 790px) {
-  /* Leave two lines for each full garage label plus one for its state. */
-  .home .place[data-fit='compact'] .group:has(.doors) { padding: 3px; }
-  .home .place[data-fit='compact'] .doors { gap: 2px; letter-spacing: -0.01em; }
-}
-
 /* Shorter displays still need space for each status row and tap target. */
 @media (max-height: 980px) {
   .home .place[data-place='3'] { grid-row: 1 / span 5; }
@@ -468,5 +468,3 @@ main > .close {
   .home .place[data-keep='timers'] { grid-row: 18 / span 10; }
   .home .place[data-keep='lunch'] { grid-row: 28 / span 14; }
 }
-/* Keep three lines of text inside the compact garage row at large type sizes. */
-.home .place[data-fit='compact'] > .group:has(.doors) { padding-block: 3px; }

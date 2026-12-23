@@ -496,7 +496,7 @@ function inspectHome(files, components, scripts, report) {
             if (file === CAMERA && wall && classes(wall).includes('camera-wall') && wall.fragment.nodes.includes(branch) &&
                 branch?.consequent.nodes.includes(node) &&
                 compact(component.source.slice(branch.test.start, branch.test.end)) === 'videoEnabled&&frames&&epoch&&(selected||wallKeys)' &&
-                compact(component.source.slice(node.start, node.end)) === '<CameraVideocameraKey={selected}{wallKeys}{wallEnabled}{epoch}{onphase}/>' &&
+                compact(component.source.slice(node.start, node.end)) === '<CameraVideocameraKey={selected}{wallKeys}{wallEnabled}{inline}{epoch}{onphase}/>' &&
                 videoSlots === 0) videoSlots += 1
             else complain(file, 'CameraVideo must mount once on the camera wall with active demand and a live epoch')
           }

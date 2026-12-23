@@ -13,18 +13,21 @@
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
   let paused = $state(false)
-  const keys = $derived(!paused && visible ? demand : '')
+  // The garage sheet has no grid. Only its one marked Home key can play.
+  const keys = $derived((!inline || (entries.length === 1 && entries[0].garageCamera && entries[0].key === demand))
+    && !paused && visible ? demand : '')
   let selection = $state.raw<CameraSelection | null>(null)
-  const selected = $derived(selection?.key ?? '')
+  const selected = $derived(inline ? keys : selection?.key ?? '')
   const feedKeys = $derived(cameraFeedKeys(keys, selection))
   let frames = $state.raw<ReadonlyMap<string, string> | null>()
   let grant = $state.raw<{ epoch: number; keys: string; wall: boolean }>()
   const videoEnabled = $derived(!!grant && grant.epoch === epoch && grant.keys === feedKeys)
   const wallEnabled = $derived(videoEnabled && !!grant?.wall)
-  const wallKeys = $derived(wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
+  const wallKeys = $derived(!inline && wallEnabled && feedKeys.split(',').length === 9 ? feedKeys : '')
   let phase = $state.raw<CameraPhase>('idle')
   let feed: ReturnType<typeof watchCameras>
   let idle: ReturnType<typeof setTimeout>
+  let wall: globalThis.HTMLElement
 
   function onphase(next: CameraPhase) {
     phase = next
@@ -33,15 +36,17 @@
   }
 
   function touch(event?: globalThis.Event) {
+    if (event && (!event.isTrusted || document.hidden)) return
+    if (inline && event?.type === 'click') paused = false
     clearTimeout(idle)
     // Pausing the garage feed must not dismiss a door confirmation.
     idle = inline ? setTimeout(() => paused = true, 120_000) : setTimeout(() => detail.set(null), 120_000)
-    if (event?.isTrusted && !document.hidden && videoEnabled && phase === 'playing') feed.activity()
+    if (event && videoEnabled && phase === 'playing') feed.activity()
   }
 
   function onkeydown(event: globalThis.KeyboardEvent) {
     if ($themeOpen || event.defaultPrevented || event.repeat) return
-    if (event.key === 'Escape' && selected) {
+    if (!inline && event.key === 'Escape' && selected) {
       // App handles the next Escape. Keep focus on this camera when the grid returns.
       event.preventDefault()
       document.querySelector<globalThis.HTMLButtonElement>('.camera-wall .back')?.focus({ preventScroll: true })
@@ -51,8 +56,18 @@
   }
 
   $effect(() => {
+    // Include trusted taps on sibling door and confirmation controls. Only
+    // user activity extends the lease, never a sensor update or video frame.
+    const target = inline ? wall.closest('.access-sheets') : wall
+    const controller = new globalThis.AbortController()
+    for (const type of ['pointerdown', 'focusin', 'click']) {
+      target?.addEventListener(type, touch, { capture: true, signal: controller.signal })
+    }
     touch()
-    return () => clearTimeout(idle)
+    return () => {
+      controller.abort()
+      clearTimeout(idle)
+    }
   })
 
   $effect(() => {
@@ -74,7 +89,7 @@
 
 <svelte:document {onkeydown} onvisibilitychange={() => visible = !document.hidden} />
 
-<section class="camera-wall" class:inline data-selected={selected} data-testid="cameras" aria-label={inline ? 'Garage camera' : 'Cameras'} onpointerdown={touch} onfocusin={touch}>
+<section bind:this={wall} class="camera-wall" class:inline data-selected={selected} data-testid="cameras" aria-label={inline ? 'Garage camera' : 'Cameras'}>
   {#if paused}
     <button type="button" class="resume" onclick={() => { paused = false; touch() }}>Show camera</button>
   {/if}
@@ -88,23 +103,29 @@
       {:else}
         <span class="notice">{url === '' || frames === null || !available ? 'Preview unavailable' : 'Loading…'}</span>
       {/if}
-      <button type="button" class:back={!!selected} data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
-        aria-label={selected ? inline ? 'Back to preview' : 'Back to all cameras' : 'Enlarge ' + label}
-        disabled={!selected && (!available || frames === null)}
-        onclick={() => selection = selection ? null : { key: entry.key, gridKeys: keys }}>
-        {#if selected}
-          <Icon name="back" />Back
-        {:else}
-          <span class="name">{label}</span>
-        {/if}
-      </button>
-      {#if selected}<span class="name">{label}</span>{/if}
+      {#if !inline}
+        <button type="button" class:back={!!selected} data-testid={selected ? 'camera-back' : 'camera-' + entry.key}
+          aria-label={selected ? 'Back to all cameras' : 'Enlarge ' + label}
+          disabled={!selected && (!available || frames === null)}
+          onclick={() => selection = selection ? null : { key: entry.key, gridKeys: keys }}>
+          {#if selected}
+            <Icon name="back" />Back
+          {:else}
+            <span class="name">{label}</span>
+          {/if}
+        </button>
+        {#if selected}<span class="name">{label}</span>{/if}
+      {/if}
     </article>
   {/each}
   {#if videoEnabled && frames && epoch && (selected || wallKeys)}
-    <CameraVideo cameraKey={selected} {wallKeys} {wallEnabled} {epoch} {onphase} />
+    <CameraVideo cameraKey={selected} {wallKeys} {wallEnabled} {inline} {epoch} {onphase} />
   {/if}
-  {#if !selected && frames && phase !== 'playing'}
+  {#if inline}
+    {#if phase === 'playing' || frames?.get(selected)}
+      <span class="wall-status" role="status">{phase === 'playing' ? 'Live' : 'Snapshots'}</span>
+    {/if}
+  {:else if !selected && frames && phase !== 'playing'}
     <span class="wall-status" role="status">
       {phase === 'stalled' ? 'Playback stalled. Retrying…' : phase === 'starting' ? 'Starting live…' : 'Snapshots'}
     </span>
@@ -127,9 +148,8 @@
   .camera-wall:not([data-selected=""]) { grid-template: 1fr / 1fr; }
   .camera-wall.inline {
     grid-template: 1fr / 1fr;
-    height: clamp(160px, 31vh, 320px);
+    height: 100%;
   }
-  .camera-wall.inline:not([data-selected=""]) { height: min(52vh, 550px); }
   .inline .resume {
     position: absolute;
     z-index: 3;
