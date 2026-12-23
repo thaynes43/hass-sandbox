@@ -75,17 +75,17 @@ export function accessSheet(entries: readonly Entry[], now: number): AccessView 
   return view
 }
 
-/** A cover's own validated timestamp is the only source of elapsed time. */
+/** A door's or a lock's own validated timestamp is the only source of elapsed time. */
 export function doorTime({ entry, rows }: AccessTile, now: number): string {
   const changed = entry.attributes.last_changed
   if (typeof changed !== 'string') return ''
   const seconds = Math.floor((now - Date.parse(changed)) / 1000)
   if (!(seconds >= 0)) return ''
-  if (entry.state === 'open') {
+  if (entry.state === 'open' || entry.state === 'unlocked') {
     if (seconds < 60) return 'for <1m'
     const minutes = Math.floor(seconds / 60)
     return 'for ' + (minutes < 60 ? '' : Math.floor(minutes / 60) + 'h ') + minutes % 60 + 'm'
   }
   const at = rows.find(([name]) => name === 'Last changed')?.[1]
-  return at && entry.state === 'closed' ? 'at ' + at : ''
+  return at && (entry.state === 'closed' || entry.state === 'locked') ? 'at ' + at : ''
 }

@@ -388,6 +388,32 @@ test('media actions stay independent and use bounded, reported volume', () => {
   assert.equal(unknown.buttons[0].enabled, false)
 })
 
+test('a speaker volume slider sends one whole percent and refuses everything else', () => {
+  const key = 'item_' + 'c'.repeat(24)
+  const allowed = [key + '.volume']
+  const speaker = (state: string | null, volume_level: unknown) =>
+    ({ [key]: { label: 'Speaker', group: 'media', kind: 'media_player', state, attributes: { volume_level } } })
+  const { update, calls } = setup(speaker('paused', 0.254))
+  const { controls, entries } = update(live(speaker('paused', 0.254)), allowed)
+  const volume = controls.volume(get(entries, key))
+  assert.equal(volume?.value, 25)
+  assert.equal(volume?.enabled, true)
+  for (const percent of [25, -1, 101, 30.5, NaN, Infinity]) volume?.invoke(percent)
+  assert.deepEqual(calls, [])
+  volume?.invoke(0)
+  volume?.invoke(100)
+  assert.deepEqual(calls, [0, 100].map(percent => ({ id: key + '.volume', args: { percent } })))
+  // Another speaker's or another control's grant gives no slider.
+  for (const grants of [[], [key + '.play'], [lightKey + '.volume']]) {
+    const next = update(live(speaker('paused', 0.25)), grants)
+    assert.equal(next.controls.volume(get(next.entries, key)), undefined)
+  }
+  for (const [state, level] of [['off', 0.2], ['unknown', 0.2], [null, 0.2], ['playing', 1.2], ['playing', -0.1], ['playing', '0.2'], ['playing', undefined]] as const) {
+    const next = update(live(speaker(state, level)), allowed)
+    assert.equal(next.controls.volume(get(next.entries, key)), undefined, `${state} ${level}`)
+  }
+})
+
 test('shades, scenes and switches each require their own grant and reading', () => {
   const ops = ['shade_open', 'shade_close', 'shade_stop']
   const moving = device('cover', 'covers', 'opening', {}, ops)

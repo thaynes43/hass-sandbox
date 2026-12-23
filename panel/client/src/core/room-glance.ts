@@ -7,7 +7,12 @@ type Gauge = 'illuminance' | 'temperature' | 'humidity' | 'carbon_dioxide' | 'vo
 export interface GlanceItem {
   id: Gauge | 'lights' | 'covers' | 'media' | `fact-${string}`
   text: string
-  tone: Tone
+  /** `warm` is a light that is on. */
+  tone: Tone | 'warm'
+  /** The Connect card's bold heading for this reading. */
+  group?: string
+  /** The same heading where it starts `text`, on the first reading shown of a group. */
+  head?: string
 }
 
 const GLANCE_TEXT = 32
@@ -57,18 +62,33 @@ function measurement(state: string | null, span?: Span): number | null {
 /** Use the bank's words for states. A named meter still needs a real reading.
  * A unitless reading keeps its number without guessing a scale from its label. */
 function roomFact(entry: Entry): GlanceItem {
-  const { kind, state, attributes } = entry
-  let { value, tone } = describe(entry, 0)
+  const { kind, state, attributes, raw } = entry
+  const reading = describe(entry, 0)
+  let { value } = reading
+  let tone: GlanceItem['tone'] = reading.tone
   if (tone !== 'na' && kind === 'sensor') {
     const gauge = GAUGES.find(([id]) => id === attributes.device_class)
     const unit = brief(attributes.unit_of_measurement)
     const span = gauge?.[2] ? gauge[2].find(([name]) => name === unit) : gauge && NO_SPAN
-    if ((gauge || unit) && measurement(state, span) === null) {
+    const measured = measurement(state, span)
+    if ((gauge || unit) && measured === null) {
       value = 'Unknown'
       tone = 'na'
-    }
+    } else if (measured !== null && (unit === '°F' || unit === '%')) value = Math.round(measured) + unit
   }
-  return { id: `fact-${entry.key}`, text: `${entry.glanceLabel ?? brief(entry.label, 26)} ${brief(value) || 'Unknown'}`, tone }
+  value = brief(value) || 'Unknown'
+  const id = `fact-${entry.key}` as const
+  const label = entry.glanceLabel ?? brief(entry.label, 26)
+  // The card's own phrase, for example "Kitchen: Shade {}". The gateway has already put "Vacant" or
+  // "Daylight" in place of {} where the card has a word for the state.
+  const phrase = typeof raw?.glanceText === 'string' && /^([A-Z][a-z]+): ([A-Za-z0-9 {}]{2,40})$/.exec(raw.glanceText)
+  if (!phrase) return { id, text: `${label} ${value}`, tone }
+  const [, group, words] = phrase
+  // A missing reading names what is missing. Its words around the value may not.
+  if (tone === 'na') return { id, group, text: `${label} ${value}`, tone }
+  // Colour marks what is lit, moving, playing, occupied or unlocked, not an open shade or a dark evening.
+  const quiet = kind === 'sensor' || /(Dark|Connected)$/.test(words) || (kind === 'cover' && attributes.device_class !== 'garage' && state === 'open')
+  return { id, group, text: words.replace('{}', value), tone: quiet ? 'idle' : kind === 'light' && tone === 'on' ? 'warm' : tone }
 }
 
 /** Keep whole facts in gateway order. The shell carries the stale warning. */
@@ -76,7 +96,13 @@ export function roomGlance(entries: readonly Entry[]): GlanceItem[] {
   const selected = entries.filter(e => e.glanceOrder && e.glanceLabel)
   if (selected.length) {
     selected.sort((a, b) => Number(a.glanceOrder) - Number(b.glanceOrder))
-    return selected.slice(0, 12).map(roomFact)
+    let last: string | undefined
+    return selected.slice(0, 12).map((entry) => {
+      const item = roomFact(entry)
+      if (!item.group || item.group === last || item.tone === 'na') return item
+      const head = last = item.group
+      return { ...item, head, text: `${head} ${item.text}` }
+    })
   }
 
   // Keep the names of individual covers beside a lock or garage door, even

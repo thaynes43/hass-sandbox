@@ -1,0 +1,51 @@
+import { beside, type Slide } from './carousel.ts'
+import type { Entry } from './view-model.ts'
+
+/** What the photo frame does for a hand on the picture. A photo is named, so a repeat never skips one. */
+export type Playback = { op: 'show'; photo: string } | { op: 'pause'; paused: boolean } | { op: 'next' | 'previous' }
+
+/**
+ * The slides of one frame at the picture's size in device pixels. `at` is the photo `held` by the
+ * reader while the frame has yet to report it, else the one on display. A long album is a window
+ * around the display's photo: its ends are not neighbors, so a step over them has no slide.
+ */
+export function photoReel(entry: Entry, size: string, held?: string, near = true): { slides: Slide[]; at: number; ends: boolean } {
+  const { photoRevision: shown = '', photoRail: rail } = entry
+  const goal = held && rail?.photos.includes(held) ? held : shown
+  const photos = rail && near ? rail.photos : [goal]
+  const slides = photos.map((key) => ({ key, src: `./assets/frame/${key}-${size}` }))
+  return { slides, at: photos.indexOf(goal), ends: !!rail && rail.of > photos.length }
+}
+
+/** The photo one step along, or nothing at the end of the window. */
+export function photoStep({ slides, at, ends }: ReturnType<typeof photoReel>, step: number): string | undefined {
+  return ends && !slides[at + step] ? undefined : beside(slides, at, step)?.key
+}
+
+/** "10 of 20", and the paused state. The place is the display's own, so a held photo adds its distance. */
+export function photoPlace(entry: Entry, held: string | undefined, paused: boolean): string {
+  const { photoRevision: shown = '', photoRail: rail } = entry
+  const moved = rail && held && rail.photos.includes(held) ? rail.photos.indexOf(held) - rail.photos.indexOf(shown) : 0
+  const place = rail && `${((rail.place - 1 + moved + rail.of) % rail.of) + 1} of ${rail.of}`
+  return [place, paused && 'Paused'].filter(Boolean).join(' · ')
+}
+
+/**
+ * Asks the frame. True once it reports the change. The gateway checks this display again, so a
+ * display that may no longer act (`admitted` answers undefined) does not even ask.
+ */
+export async function playPhoto(body: Playback, admitted: () => number | undefined): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const epoch = admitted()
+    if (epoch === undefined) return false
+    const response = await fetch('./assets/photo-settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Panel-Epoch': String(epoch) },
+      mode: 'same-origin', redirect: 'error', cache: 'no-store', body: JSON.stringify(body),
+      signal: globalThis.AbortSignal.timeout(9000),
+    }).catch(() => null)
+    // Another display is moving the frame. It answers within a moment.
+    if (response?.status !== 429) return !!response?.ok
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  return false
+}

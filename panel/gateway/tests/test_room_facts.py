@@ -22,9 +22,12 @@ from panel_gateway.room_facts import (
     MAX_ORDER,
     ORDER_KEY,
     ROOM_VIEWS,
+    TEXT_KEY,
     glance_fact,
+    glance_words,
     references,
 )
+from panel_gateway.room_icons import ICON_KEY, room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
 from tests.fakes import settle
@@ -105,6 +108,68 @@ def test_rows_are_exactly_the_unifi_connect_summary_references_in_reading_order(
     assert (view_id in ROOM_VIEWS) is bool(expected)
 
 
+def _summary_phrases(filename: str) -> list[tuple[str, str]]:
+    """``(entity, phrase)`` read from the card's own summary, with units left to the display."""
+    text = (_DOCK_CARDS / filename).read_text(encoding="utf-8").replace("&deg;", "°")
+    found: list[tuple[str, str]] = []
+    for heading, body in re.findall(r"<strong>(\w+)</strong>(.*?)(?=&nbsp;•|</p>)", text):
+        for part in re.findall(r"(?:\{\{.*?\}\}|[^,{])+", body):
+            slots = re.findall(r"\{\{ (.*?) \}\}", part)
+            for slot in slots:
+                match = re.search(r"\(\s*['\"]([a-z_]+\.[a-z0-9_]+)['\"]", slot)
+                assert match is not None
+                states = re.fullmatch(r"'(\w+)' if is_state\([^)]*'(\w+)'\) else (?:'(\w+)'|states\(.*)", slot)
+                mark = "{}" if states is None else (
+                    f"{{{states[1]}/{states[3]}}}" if states[3] else f"{{{states[2]}={states[1]}}}"
+                )
+                words = re.sub(r"\{\{.*\}\}", mark, part)
+                words = re.sub(r"(?:°F| lx|%| ppm| ppb)(?= |$)", "", " ".join(words.split()))
+                found.append((match[1], f"{heading}: {words}"))
+    return found
+
+
+@pytest.mark.parametrize("view_id", sorted(ROOM_VIEWS))
+def test_phrases_are_the_cards_own_words(view_id: str) -> None:
+    raw = {f"{domain}.{name}": phrase for domain, name, _, phrase in room_facts._ROOMS[view_id]}
+    expected = dict(_summary_phrases(_ROOM_CARDS[view_id]))
+    # The card writes both Foyer night lights as one unlabelled pair, "Off/On".
+    for floor in ("downstairs", "upstairs"):
+        entity = f"light.{floor}_foyer_night_light"
+        if entity in expected:
+            assert expected[entity] == "Foyer: Night Lights {}"
+            expected[entity] = f"Foyer: {floor.title()} Night Light {{}}"
+    assert raw == expected
+
+
+@pytest.mark.parametrize(
+    ("view_id", "entity", "said"),
+    [
+        ("rooms/back-yard", "binary_sensor.back_yard_ai_pro_is_dark", {"on": "Cameras: Dark", "off": "Cameras: Daylight"}),
+        ("rooms/back-yard", _SPA_REFERENCE, {"on": "Systems: Spa Connected", "off": "Systems: Spa Offline"}),
+        ("rooms/entrance", "binary_sensor.downstairs_entrance_inovelli_presence_occupancy", {"off": "Entrance: Vacant"}),
+        ("rooms/driveway-garage", "binary_sensor.driveway_g6_pro_bullet_motion", {"off": "Driveway: Idle"}),
+        ("rooms/bed-bath-beyond", "sensor.washer_current_status", {"end": "Laundry: Washer Ready", "run": "Laundry: Washer {}"}),
+        ("rooms/primary", "sensor.primary_bathroom_vocs", {"12": "Bathroom: {} VOC", None: "Bathroom: {} VOC"}),
+    ],
+)
+def test_words_name_only_the_states_the_card_names(view_id: str, entity: str, said: dict[str | None, str]) -> None:
+    words = glance_words(view_id, entity)
+    assert words is not None
+    assert {state: words.text(state) for state in said} == said
+    assert words.text(None) == words.phrase == words.text("on\n")
+
+
+def test_a_finished_machine_says_ready_on_its_tile_and_in_the_summary() -> None:
+    data = binding()
+    washer = "sensor.washer_current_status"
+    data["views"]["rooms/bed-bath-beyond"] = [_item("washer", washer, "sensors")]
+    policy = load_policy(data)
+    for state, shown in (("end", "Ready"), ("rinse", "rinse"), ("unavailable", None)):
+        row = project_view(policy, "rooms/bed-bath-beyond", {washer: state}, {})["washer"]
+        assert row["state"] == shown
+        assert row[TEXT_KEY] == ("Laundry: Washer Ready" if state == "end" else "Laundry: Washer {}")
+
+
 def test_front_yard_and_home_have_no_rows() -> None:
     assert ROOM_VIEWS == frozenset(VIEW_IDS[1:]) - {"rooms/front-yard"}
     assert references("rooms/front-yard") == () and references("home") == ()
@@ -172,18 +237,22 @@ def test_anything_but_an_exact_room_domain_and_entity_has_no_fact(view_id: objec
 @pytest.mark.parametrize(
     ("rows", "reason"),
     [
-        ({"home": (("sensor", "a", "Label"),)}, "room_facts_view"),
+        ({"home": (("sensor", "a", "Label", "Room: {}"),)}, "room_facts_view"),
         ({"rooms/a": ()}, "room_facts_view"),
-        ({"rooms/a": tuple(("sensor", f"a{n}", f"Label {n}") for n in range(13))}, "room_facts_view"),
-        ({"rooms/a": (("switch", "a", "Label"),)}, "room_facts_entity"),
-        ({"rooms/a": (("sensor", "a.b", "Label"),)}, "room_facts_entity"),
-        ({"rooms/a": (("sensor", "a__b", "Label"),)}, "room_facts_entity"),
-        ({"rooms/a": (("sensor", "a", "x" * 27),)}, "room_facts_label"),
-        ({"rooms/a": (("sensor", "a", "Twenty seven characters xxx"),)}, "room_facts_label"),
-        ({"rooms/a": (("sensor", "a", "sensor.a"),)}, "room_facts_label"),
-        ({"rooms/a": (("sensor", "a", "Café"),)}, "room_facts_label"),
-        ({"rooms/a": (("sensor", "a", "Label"), ("sensor", "b", "Label"))}, "room_facts_label"),
-        ({"rooms/a": (("sensor", "a", "Label"), ("sensor", "a", "Other"))}, "room_facts_repeat"),
+        ({"rooms/a": tuple(("sensor", f"a{n}", f"Label {n}", "Room: {}") for n in range(13))}, "room_facts_view"),
+        ({"rooms/a": (("switch", "a", "Label", "Room: {}"),)}, "room_facts_entity"),
+        ({"rooms/a": (("sensor", "a.b", "Label", "Room: {}"),)}, "room_facts_entity"),
+        ({"rooms/a": (("sensor", "a__b", "Label", "Room: {}"),)}, "room_facts_entity"),
+        ({"rooms/a": (("sensor", "a", "x" * 27, "Room: {}"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Twenty seven characters xxx", "Room: {}"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "sensor.a", "Room: {}"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Café", "Room: {}"),)}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Label", "Room: {}"), ("sensor", "b", "Label", "Room: {}"))}, "room_facts_label"),
+        ({"rooms/a": (("sensor", "a", "Label", "Room: {}"), ("sensor", "a", "Other", "Room: {}"))}, "room_facts_repeat"),
+        ({"rooms/a": (("sensor", "a", "Label", "Room {}"),)}, "room_facts_phrase"),
+        ({"rooms/a": (("sensor", "a", "Label", "Room: value"),)}, "room_facts_phrase"),
+        ({"rooms/a": (("sensor", "a", "Label", "Room: {} <b>"),)}, "room_facts_phrase"),
+        ({"rooms/a": (("sensor", "a", "Label", "Room: {Open/Closed}"),)}, "room_facts_phrase"),
     ],
 )
 def test_a_malformed_table_fails_closed_with_a_fixed_reason(rows: dict[str, Any], reason: str) -> None:
@@ -217,7 +286,12 @@ def test_bound_rows_gain_exact_fact_and_direct_card_fields_in_any_binding_order_
             }
             if (card := _DIRECT_CARDS.get((view_id, entity))) is not None:
                 expected["label"], expected["roomSection"], expected["roomOrder"] = card
-            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY)} == expected
+            words = glance_words(view_id, entity)
+            assert words is not None
+            assert row[TEXT_KEY] == words.text(expected["state"])
+            if (icon := room_icon(view_id, entity)) is not None:
+                expected[ICON_KEY] = icon
+            assert {key: value for key, value in row.items() if key not in (LABEL_KEY, ORDER_KEY, TEXT_KEY)} == expected
         served = json.dumps(model)
         assert not any(entity in served or entity.split(".")[1] in served for entity in entities)
         assert "://" not in served
@@ -235,7 +309,7 @@ def test_existing_fields_of_a_matched_row_are_unchanged() -> None:
         "label": "Synthetic lux", "group": "sensors", "kind": "sensor", "state": "12",
         "attributes": {"unit_of_measurement": "lx", "device_class": "illuminance"},
     }
-    assert after["row_a"] == before["row_a"] | {LABEL_KEY: "Kitchen light level", ORDER_KEY: 1}
+    assert after["row_a"] == before["row_a"] | {LABEL_KEY: "Kitchen light level", ORDER_KEY: 1, TEXT_KEY: "Kitchen: {}"}
     assert list(after["row_a"])[:5] == list(before["row_a"])
 
 

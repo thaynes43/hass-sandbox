@@ -56,23 +56,6 @@
   font-display: swap;
 }
 
-.photo-frame {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 0;
-  display: grid;
-  place-items: center;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-}
-/* Size portraits by height. Wider photos fit the same transparent frame. */
-.photo-frame > .photo {
-  height: 100%;
-  width: auto;
-  max-width: 100%;
-  object-fit: contain;
-  border-radius: var(--inner);
-}
 .portrait { display: flex; height: min(62vh, 650px); }
 
 /* Short fields take their own lines. Longer reports and menus can scroll. */
@@ -122,7 +105,7 @@
 /* Garage, Locks, Cameras and Climate state facts: a quiet name with its reading under it, and a cell
  * for each door or floor. In a short place the icon tile stands beside both lines, at one inset. */
 .fact[data-active='Heating'] { color: var(--warm); }
-.fact[data-active='Cooling'] { color: var(--primary); }
+.fact[data-active='Cooling'] { color: var(--cool); }
 .fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
 .cells > span > :first-child { color: var(--muted); font-size: 0.89em; font-weight: 500; line-height: 1.2; }
 .cells > :is(.tint, .warn, .fail) > span { color: inherit; }
@@ -224,8 +207,6 @@ main {
 .home .place[data-fit='half'] .group[data-arr='picked'] > :not(.head) { display: none; }
 .home .place[data-fit='half'] .group .reading { gap: 3px; font-size: max(12px, 0.89em); }
 .home .place:is([data-fit='half'], [data-fit='compact']) .group > .reading ~ .reading { display: none; }
-.home .place[data-fit='half'] .group:has(.photo) .reading { display: none; }
-.home .group .photo.muted { display: grid; place-items: center; }
 .home .place[data-fit='half'] .group .reading.tall .sub .muted,
 .home .place[data-fit='half'] .group .head > .muted { display: none; }
 .home .place[data-fit='half'] .group .reading.tall { flex-direction: row; align-items: baseline; justify-content: space-between; }

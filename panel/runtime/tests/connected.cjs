@@ -536,6 +536,40 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
 // can return 200 even when the gateway refuses the third WebSocket.
+// Chromium keeps a script that failed to load failed for the life of the page. Lose the
+// network for one tap, then expect the display to recover by itself and the next tap to work.
+async function checkFailedLoad({ origin, page, id, home, requests }) {
+  await page.goto(origin + '/')
+  await home()
+  let loads = 0
+  page.on('load', () => loads += 1)
+  const lost = route => route.abort('internetdisconnected')
+  await page.route('**/assets/*.js', lost)
+  await page.route('**/version.json', lost)
+  const failed = page.getByText('Could not open this card. Return Home and try again.', { exact: true })
+  await id('group-weather').tap()
+  await failed.waitFor()
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
+  await failed.waitFor({ state: 'detached' })
+  // Without a server the page must stay: a reload would leave the display on an error page.
+  const before = requests.filter(url => url === origin + '/version.json').length
+  while (requests.filter(url => url === origin + '/version.json').length < before + 2) await delay(250)
+  assert.equal(loads, 0)
+  assert.ok(await id('group-weather').isVisible())
+
+  await page.unroute('**/assets/*.js', lost)
+  const loaded = page.waitForEvent('load', { timeout: 12_000 })
+  await page.unroute('**/version.json', lost)
+  await loaded
+  await home()
+  assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
+  await id('group-weather').tap()
+  await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
+  await delay(3000)
+  assert.equal(loads, 1, 'one failure reloads once')
+  assert.ok(await id('detail').isVisible())
+}
+
 async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
@@ -1953,85 +1987,79 @@ async function checkWeek(display) {
     assert.equal(await id(surface).locator('img, picture, video, audio, canvas').count(), 0)
   }
   await photoShows('group-photos', 'Playing', initialFilter)
-  // The real same-origin endpoint follows only the current frame. No browser
-  // access to HA, filenames or an album. Never keep obsolete frames on screen.
+  // The gateway draws each photo at the picture's exact size, so nothing on the display scales,
+  // letterboxes or blurs one. No browser access to HA, filenames or an album.
   const photoCardBefore = await photos.boundingBox()
-  const currentFrame = async (portrait) => {
-    await page.waitForFunction((portrait) => {
-      const frame = document.querySelector('img.photo')
-      return frame?.complete && frame.naturalWidth > 0 && frame.naturalHeight > 0 &&
-        (frame.naturalHeight > frame.naturalWidth) === portrait
-    }, portrait)
-    assert.equal(await page.locator('img').count(), 1)
-    assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
-    assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
-    const fit = await page.locator('img.photo').evaluate(image => {
-      const stage = image.parentElement.getBoundingClientRect()
-      const box = image.getBoundingClientRect()
-      const ratio = image.naturalWidth / image.naturalHeight
+  const photoRequests = () => requests.filter((url) => url.includes('/assets/frame/'))
+  const picture = (surface) => page.locator(`[data-testid="${surface}"] .deck-slide[aria-hidden="false"] img`)
+  const currentFrame = async (surface) => {
+    const revision = photoReading.photoRevision
+    assert.match(revision, /^[a-f0-9]{24}$/)
+    await page.waitForFunction(({ surface, revision }) => {
+      const view = document.querySelector(`[data-testid="${surface}"] .deck-view`)
+      const image = view?.querySelector('.deck-slide[aria-hidden="false"] img')
+      return view?.dataset.key === revision && image?.complete && image.naturalWidth > 0
+    }, { surface, revision })
+    const fit = await picture(surface).evaluate(image => {
+      const view = image.closest('.deck-view')
       return {
-        stage: stage.toJSON(), box: box.toJSON(), ratio,
-        background: getComputedStyle(image).backgroundColor,
-        stageBackground: getComputedStyle(image.parentElement).backgroundColor,
-        objectFit: getComputedStyle(image).objectFit,
-        position: getComputedStyle(image).objectPosition,
+        source: image.getAttribute('src'), natural: [image.naturalWidth, image.naturalHeight],
+        view: [view.clientWidth, view.clientHeight].map(side => Math.round(side * devicePixelRatio)),
+        gap: Math.max(...['left', 'top', 'right', 'bottom'].map(side =>
+          Math.abs(image.getBoundingClientRect()[side] - view.getBoundingClientRect()[side]))),
+        filter: getComputedStyle(image).filter, slides: view.querySelectorAll('img').length,
       }
     })
-    const expectedWidth = Math.min(fit.stage.width, fit.stage.height * fit.ratio)
-    assert.ok(Math.abs(fit.box.width - expectedWidth) < 1, 'photo uses the largest proportional fit')
-    // Landscape images are letterboxed within the full-height transparent box.
-    assert.ok(Math.abs(fit.box.height - fit.stage.height) < 1, 'photo can use the entire frame height')
-    assert.equal(fit.position, '50% 50%')
-    assert.ok(Math.abs((fit.box.left + fit.box.right) - (fit.stage.left + fit.stage.right)) < 1, 'photo centres horizontally')
-    assert.ok(Math.abs((fit.box.top + fit.box.bottom) - (fit.stage.top + fit.stage.bottom)) < 1, 'photo centres vertically')
-    assert.equal(fit.background, 'rgba(0, 0, 0, 0)')
-    assert.equal(fit.stageBackground, 'rgba(0, 0, 0, 0)')
-    assert.equal(fit.objectFit, 'contain')
+    assert.match(fit.source, /^blob:/)
+    assert.deepEqual(fit.natural, fit.view, 'the photo has the exact size of its picture')
+    assert.ok(fit.gap < 1, 'the photo fills its picture to every edge')
+    assert.equal(fit.filter, 'none')
+    assert.equal(fit.slides, 1, 'a display that cannot turn photos never loads the others')
+    assert.ok(photoRequests().some((url) => url.endsWith(`/assets/frame/${revision}-${fit.view.join('x')}`)))
+    return fit.source
   }
-  let portraitBytes
-  await page.route('**/assets/frame/*', async route => {
-    const response = await route.fetch()
-    portraitBytes = await response.body()
-    await route.fulfill({ response })
-  }, { times: 1 })
   await send('week portrait')
-  await currentFrame(true)
-  assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a portrait preserves the Home card geometry')
-  assert.ok(portraitBytes.length)
+  const portraitOnCard = await currentFrame('group-photos')
+  assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a photo preserves the Home card geometry')
+  for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
+    assert.equal(await photos.getByRole('button', { name, exact: true }).count(), 0, 'a viewer only looks')
+  }
   const firstRevision = photoReading.photoRevision
-  await photos.tap()
+  await photos.getByTitle('Photo settings').tap()
   await id('detail').waitFor()
-  await currentFrame(true)
+  await currentFrame('detail')
   const fetcher = id('detail-fetcher')
   await fetcher.getByText('Last fetch', {exact: true}).waitFor()
   await fetcher.getByText('Next fetch', {exact: true}).waitFor()
   await fetcher.getByText('12', {exact: true}).waitFor()
   assert.doesNotMatch(await fetcher.innerText(), /NeverShow/)
-  // During a transient failure, keep the last good image until the bounded retry.
-  const oldFrame = await page.locator('img.photo').getAttribute('src')
+  assert.equal(photoRequests().length, 2, 'one for the card and one for the larger picture')
+  // During a transient failure, keep the last good photo until the bounded retry.
+  const oldFrame = await picture('detail').getAttribute('src')
   await page.route('**/assets/frame/*', route => route.fulfill({ status: 503 }), { times: 1 })
   const transient = page.waitForResponse(r => r.url().includes('/assets/frame/') && r.status() === 503)
   await send('week landscape')
   await transient
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  assert.equal(await page.locator('img.photo').getAttribute('src'), oldFrame)
-  await currentFrame(false)
+  assert.equal(await picture('detail').getAttribute('src'), oldFrame)
+  assert.notEqual(await currentFrame('detail'), oldFrame)
   assert.notEqual(photoReading.photoRevision, firstRevision)
+  assert.equal(photoRequests().length, 4)
+  assert.equal(await picture('group-photos').getAttribute('src'), portraitOnCard, 'the covered card rests')
   await id('back').tap()
-  await currentFrame(false)
+  await currentFrame('group-photos')
+  assert.equal(photoRequests().length, 5)
   await send('week no_photo')
-  await photos.locator('img.photo').waitFor({ state: 'detached' })
+  await photos.locator('img').waitFor({ state: 'detached' })
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
-  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 5)
-  // Changing albums clears the old photo even if the next image has not
-  // arrived. A late name for the same revision must not fetch it again.
+  // A late name for the photo on display needs no new request.
   await send('week portrait')
-  await currentFrame(true)
-  const samePhoto = await page.locator('img.photo').getAttribute('src')
+  const samePhoto = await currentFrame('group-photos')
   await send('week photo_rename')
-  await photos.getByText(renamedFilter, { exact: false }).first().waitFor()
-  assert.equal(await page.locator('img.photo').getAttribute('src'), samePhoto)
+  await photos.getByText(renamedFilter, { exact: true }).waitFor()
+  assert.equal(await picture('group-photos').getAttribute('src'), samePhoto)
+  // A photo that is slow to arrive never blanks the picture.
   let release
   const pending = new Promise(resolve => { release = resolve })
   await page.route('**/assets/frame/*', async route => { await pending; await route.continue() }, { times: 1 })
@@ -2039,37 +2067,17 @@ async function checkWeek(display) {
   try {
     await send('week landscape')
     await loading
-    assert.equal(await page.locator('img.photo').getAttribute('src'), samePhoto)
-    await send('week photo_clear')
-    await photos.locator('img.photo').waitFor({ state: 'detached' })
+    assert.equal(await picture('group-photos').getAttribute('src'), samePhoto)
   } finally {
     release()
   }
-  await currentFrame(false)
-  await photos.tap()
-  await currentFrame(false)
-  let resumeFrame
-  const pendingDetail = new Promise(resolve => { resumeFrame = resolve })
-  // Replay the first real response for the same revision so the fast test
-  // sequence does not exhaust the gateway's three-image burst allowance.
-  await page.route('**/assets/frame/*', async route => {
-    await pendingDetail
-    await route.fulfill({ contentType: 'image/jpeg', body: portraitBytes })
-  }, { times: 1 })
-  const switching = page.waitForRequest(r => r.url().includes('/assets/frame/'))
-  try {
-    await send('week new_album')
-    await switching
-    await id('detail-frame').getByText(initialFilter, { exact: false }).first().waitFor()
-    assert.equal(await page.locator('img.photo').count(), 0)
-  } finally {
-    resumeFrame()
-  }
-  await currentFrame(true)
+  assert.notEqual(await currentFrame('group-photos'), samePhoto)
+  assert.equal(photoRequests().length, 7)
+  await send('week new_album')
+  await currentFrame('group-photos')
+  await photos.getByText(initialFilter, { exact: true }).waitFor()
   await send('week no_photo')
-  await page.locator('img.photo').waitFor({ state: 'detached' })
-  await id('back').tap()
-  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 9)
+  await photos.locator('img').waitFor({ state: 'detached' })
   await photoShows('group-photos', 'Playing', initialFilter)
   await photos.tap()
   await photoShows('detail-frame', 'Playing', initialFilter)
@@ -2421,9 +2429,9 @@ async function checkWeek(display) {
   await id('back').tap()
   await id('group-movies').waitFor()
   assert.equal(await id('movie-glance').count(), 0)
-  const doors = () => id('group-garage').locator('.doors > span').evaluateAll(items =>
+  const doors = () => id('group-garage').locator('.cells > span').evaluateAll(items =>
     items.map(item => item.innerText.trim().replace(/\s+/g, ' ')))
-  const namedDoors = state => ['Side Entrance · Unknown', 'Main Workshop · ' + state, 'Passenger Side · Closed']
+  const namedDoors = state => ['Side Entrance Unknown', 'Main Workshop ' + state, 'Passenger Side Closed']
   assert.deepEqual(await doors(), namedDoors('Opening'))
   await id('group-garage').tap()
   await id('access-detail').waitFor()
@@ -2433,7 +2441,7 @@ async function checkWeek(display) {
   assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
   await checkDoorTime(display)
   await id('back').tap()
-  assert.deepEqual(await doors(), namedDoors('Unavailable'))
+  assert.deepEqual(await doors(), namedDoors('Offline'))
 
   const locks = id('group-locks')
   assert.match(await locks.innerText(), /1 jammed/i)
@@ -2468,7 +2476,7 @@ async function checkWeek(display) {
   await id('group-garage').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
-  assert.match(await climate.locator('.head').innerText(), /2 more/)
+  assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
   for (const row of [range, id('entry-zone_1')]) {
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   }
@@ -2488,7 +2496,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await send('week range_lost')
   await id('climate-mode-dual').filter({hasText: 'Unavailable'}).waitFor()
-  await reading('dual', '—', '—')
+  await reading('dual', '—', 'Offline')
   for (const stale of ['64°', '74°', '68°']) assert.equal(await range.getByText(stale).count(), 0)
   await reading('zone_1', '66', '70°')
   await send('week range_back')
@@ -2921,6 +2929,7 @@ if (require.main === module) (async () => {
     )
     await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
+    await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

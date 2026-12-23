@@ -1,4 +1,4 @@
-"""GET /assets/frame/{revision} over loopback (OP1310): synthetic HA, synthetic pixels, no network."""
+"""GET /assets/frame/{revision}-{size} over loopback (OP1310): synthetic HA, synthetic pixels, no network."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from panel.runtime.tests.test_serve import (  # noqa: F401
 FRAME = "sensor.wall_display_photo_frame_status"
 FIRST = "/local/photo-frame/live/7/photo_0002.jpg"
 SECOND = "/local/photo-frame/live/8/photo_0000.jpg"
+SIZE = "-432x554"
 GOOD = {"X-Panel-Frame": "1", "Sec-Fetch-Site": "same-origin"}
 
 
@@ -113,7 +114,7 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                 ws.send_json({"type": "hello", "version": 1, "viewId": "home", "requestId": "hello"})
                 rev = snapshot_rev(ws)
                 assert re.fullmatch(r"[0-9a-f]{24}", rev)
-                path = f"/assets/frame/{rev}"
+                path = f"/assets/frame/{rev}{SIZE}"
                 # Cross-origin and header-less fetches are refused without an upstream fetch.
                 for headers in (
                     {}, {"X-Panel-Frame": "0"}, {"Sec-Fetch-Site": "same-origin"},
@@ -125,9 +126,10 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                     assert not refused.content and "access-control-allow-origin" not in refused.headers
                 assert client.get(path + "?v=1", headers=GOOD).status_code == 400
                 assert client.post(path, headers=GOOD).status_code == 405
-                assert client.get("/assets/frame/" + rev.upper(), headers=GOOD).status_code == 404
-                assert client.get("/assets/frame/" + rev[:-1], headers=GOOD).status_code == 404
+                assert client.get("/assets/frame/" + rev.upper() + SIZE, headers=GOOD).status_code == 404
+                assert client.get("/assets/frame/" + rev[:-1] + SIZE, headers=GOOD).status_code == 404
                 assert client.get("/assets/frame/%2e%2e%2flocal", headers=GOOD).status_code == 404
+                assert client.get("/assets/frame/" + rev, headers=GOOD).status_code == 404  # no size
                 assert fetched == []
 
                 refused = [
@@ -143,9 +145,9 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                 assert ok.headers["x-content-type-options"] == "nosniff"
                 assert ok.headers["cross-origin-resource-policy"] == "same-origin"
                 assert "access-control-allow-origin" not in ok.headers and "location" not in ok.headers
-                assert len(ok.content) <= 24_000 and b"SyntheticCam" not in ok.content
+                assert len(ok.content) <= 44_100 and b"SyntheticCam" not in ok.content
                 im = Image.open(io.BytesIO(ok.content))
-                assert im.width <= 600 and im.height <= 800
+                assert im.size == (432, 554)
                 assert client.get(path, headers=GOOD).content == ok.content
                 assert [p for p, _ in fetched] == [FIRST]
                 sent = fetched[0][1]
@@ -156,7 +158,7 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                 asyncio.run_coroutine_threadsafe(publish["send"](SECOND), loop).result(5)
                 new = snapshot_rev(ws, want_change_from=rev)
                 assert client.get(path, headers=GOOD).status_code in (404, 429)
-                fresh = client.get(f"/assets/frame/{new}", headers=GOOD)
+                fresh = client.get(f"/assets/frame/{new}{SIZE}", headers=GOOD)
                 assert fresh.status_code == 200 and fresh.content != ok.content
                 assert [p for p, _ in fetched] == [FIRST, SECOND]
                 # The room still subscribes to the publisher, but has no photo demand.
@@ -170,9 +172,9 @@ def test_current_frame_is_read_only_for_admitted_same_origin_home(config: Path, 
                         break
                 else:
                     pytest.fail("no shed snapshot")
-                assert client.get(f"/assets/frame/{new}", headers=GOOD).status_code in (404, 429)
+                assert client.get(f"/assets/frame/{new}{SIZE}", headers=GOOD).status_code in (404, 429)
             # Closing the socket also releases the room subscription.
-            assert client.get(f"/assets/frame/{new}", headers=GOOD).status_code in (404, 429)
+            assert client.get(f"/assets/frame/{new}{SIZE}", headers=GOOD).status_code in (404, 429)
 
     async def exercise() -> None:
         async with serve(synthetic_ha, "127.0.0.1", 0, process_request=http) as server:
@@ -189,10 +191,10 @@ def test_lan_frame_requires_ingress_identity(config: Path, monkeypatch: pytest.M
     (config.parent / "displays.json").write_text(json.dumps({"192.168.1.2": "wall"}))
     client = TestClient(create_app(), base_url=ORIGIN, follow_redirects=False)
     rev = "a" * 24
-    assert client.get(f"/assets/frame/{rev}", headers=GOOD).status_code == 403
-    assert client.get(f"/assets/frame/{rev}", headers={**GOOD, "X-Forwarded-For": "192.168.1.9"}).status_code == 403
+    assert client.get(f"/assets/frame/{rev}{SIZE}", headers=GOOD).status_code == 403
+    assert client.get(f"/assets/frame/{rev}{SIZE}", headers={**GOOD, "X-Forwarded-For": "192.168.1.9"}).status_code == 403
     # Admitted but no current frame (upstream unavailable): not found, no bytes.
-    r = client.get(f"/assets/frame/{rev}", headers={**GOOD, "X-Forwarded-For": "192.168.1.2"})
+    r = client.get(f"/assets/frame/{rev}{SIZE}", headers={**GOOD, "X-Forwarded-For": "192.168.1.2"})
     assert r.status_code == 404 and not r.content
-    statuses = [client.get(f"/assets/frame/{rev}", headers=GOOD).status_code for _ in range(40)]
+    statuses = [client.get(f"/assets/frame/{rev}{SIZE}", headers=GOOD).status_code for _ in range(40)]
     assert statuses[-1] == 429  # repeated denials are clamped
