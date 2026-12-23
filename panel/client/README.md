@@ -135,10 +135,12 @@ unavailable calendar is counted in a notice. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
-- Lunch opens a Monday-to-Friday comparison. Tap a school for its published
-  months, then pick a date for the full menu. Warnings identify stale menus
-  and missing schools. If the full menus are unavailable, the detail can
-  still show the seven-day rows.
+- Lunch shows the selected schools together. If the cutoff date has no
+  listings, Home labels the next published menu with its date. Tap Lunch
+  for the Monday-to-Friday comparison, then a school for its published
+  months and a date for the full menu. Warnings identify stale menus and
+  missing schools. If the full menus are unavailable, the detail can still
+  show the seven-day rows.
 - Schedule opens the six-day rotation by period when available. Choose a
   date to see that day's note, classes and reported times. **Rotation**
   returns to the grid. A partial report carries a warning.

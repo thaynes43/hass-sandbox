@@ -19,7 +19,7 @@ registerHooks({
   load(url, context, next) {
     const { pathname, searchParams } = new URL(url)
     // Month demand starts only on mount. Server rendering never touches the network.
-    if (pathname.endsWith('/core/calendar-access.ts')) {
+    if (pathname.endsWith('/core/card-actions.ts')) {
       return { format: 'module', shortCircuit: true, source:
         "export function calendarEpoch() { throw new Error('No browser') } export const calendarRequest = calendarEpoch" }
     }

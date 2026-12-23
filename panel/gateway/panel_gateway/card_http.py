@@ -194,7 +194,9 @@ def mount_card_actions(
         handler = viewer if calendar_view else modules.get(name)
         if handler is None:
             return _deny(422)
-        if name in busy:
+        # Browsing on another device must never displace a wall's pending edit.
+        slot = CALENDAR_VIEW_PATH if calendar_view else name
+        if slot in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
         if calendar_view:
@@ -205,7 +207,7 @@ def mount_card_actions(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
             _restricted=calendar_view or name in {"music", "climate"},
         )
-        busy.add(name)
+        busy.add(slot)
         try:
             async with asyncio.timeout(12):
                 result = await handler.handle(ctx, body)
@@ -225,7 +227,7 @@ def mount_card_actions(
             return _deny(504)
         finally:
             active = False
-            busy.remove(name)
+            busy.remove(slot)
 
     # The route chooses the admission policy before the body is consumed.
     async def action(request: Request) -> Response:

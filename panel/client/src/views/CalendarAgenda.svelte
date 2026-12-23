@@ -2,7 +2,7 @@
   import { onMount, tick } from 'svelte'
   import CalendarBrowser from './CalendarBrowser.svelte'
   import CalendarEvent from './CalendarEvent.svelte'
-  import { calendarEpoch, calendarRequest } from '../core/calendar-access.ts'
+  import { calendarEpoch, calendarRequest } from '../core/card-actions.ts'
   import { calendarSession, type CalendarSession } from '../core/calendar-session.ts'
   import type { Page } from '../core/calendar-range.ts'
   import { isEmptySource, weekAgenda, type AgendaItem } from '../core/agenda.ts'

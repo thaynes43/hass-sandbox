@@ -14,7 +14,16 @@ from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.room_power import item_key
 from tests.fakes import settle
 from tests.harness import async_test
-from tests.test_calendar_actions import MONTH, SAVED, SLOT, SOURCES, TARGET, TARGETS, FixedClockCard, rest_event
+from tests.test_calendar_actions import (
+    MONTH,
+    SAVED,
+    SLOT,
+    SOURCES,
+    TARGET,
+    TARGETS,
+    FixedClockCard,
+    rest_event,
+)
 from tests.test_calendar_feed import CAL_ATTRS, FakeFetcher, body
 from tests.test_card_http import Cards, module
 from tests.test_lan_controls import FIRST, READER, SECOND, approval, identities
@@ -143,6 +152,9 @@ async def test_live_same_origin_home_required_even_for_viewers(monkeypatch: pyte
         await settle()
         assert len(fetcher.calls) == 1
         assert (await r.request(epoch, address=READER, path=PATH, raw=request())).status_code == 429
+        # The controller path stays usable during an unrelated viewer's slow read.
+        _, controller = await r.display_epoch(FIRST)
+        assert (await r.request(controller, raw=request(op="invalid"))).status_code == 422
         await client.send({"type": "view", "viewId": ROOM, "requestId": "leave"})
         fetcher.gate.set()
         assert (await pending).status_code == 403
