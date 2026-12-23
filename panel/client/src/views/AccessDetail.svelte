@@ -36,7 +36,7 @@
   function symbol({ entry, status }: AccessTile): string {
     if (status === 'unavailable') return 'access-unavailable'
     if (status === 'unknown') return 'access-unknown'
-    if (status === 'jammed') return 'alert'
+    if (status === 'jammed' || status === 'failed') return 'alert'
     if (status === 'moving') {
       if (entry.kind === 'lock') return 'lock-moving'
       if (entry.attributes.device_class !== 'garage') return 'covers'

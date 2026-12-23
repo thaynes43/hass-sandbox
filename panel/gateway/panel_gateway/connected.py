@@ -29,6 +29,9 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 The Home locks group may mark the lock expected to be unlocked with
 ``expectUnlocked: true`` when it binds the complete wall-display entry lock set.
+Each lock of that set may also carry attributes.last_changed, as the garage covers do,
+and ``pending`` (locking, unlocking or error) from its own request helper, only when
+Home binds that helper too (see lock_pending).
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
@@ -260,6 +263,15 @@ _ENTRY_LOCK_EXPECTATIONS = {
     "lock.bulkhead_lock": "locked",
     "lock.mudroom_door_lock": "unlocked",
 }
+# The request helper of each lock in wall_display_entry_locks_pending.yaml: it reads
+# "locking" or "unlocking" until the lock arrives, and "error" after a minute without it.
+_ENTRY_LOCK_PENDING = {
+    "lock.front_door_lock": "input_select.front_door_lock_pending",
+    "lock.side_door_lock": "input_select.side_door_lock_pending",
+    "lock.bulkhead_lock": "input_select.bulkhead_lock_pending",
+    "lock.mudroom_door_lock": "input_select.mudroom_lock_pending",
+}
+_LOCK_ARRIVAL = {"locking": "locked", "unlocking": "unlocked"}
 # ImmichFetcherApp publishes this sensor with state "idle", "fetching" or "error" and
 # timezone-aware ISO last_fetch / next_fetch beside an int last_fetch_count, people,
 # album, filter and path details. Only these three keys are retained (OP1311).
@@ -300,6 +312,7 @@ class ConnectedFeature(FeatureSpec):
     timer_name: str | None = None
     yard_position: int | None = None
     expect_unlocked: bool = False
+    pending_helper: str | None = None
     glance: GlanceFact | None = None
     glance_words: GlanceWords | None = None
     icon: str | None = None
@@ -357,7 +370,7 @@ class ConnectedFeature(FeatureSpec):
                         value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
-            if self.last_changed and self.group == "garage" and self.kind == "cover":
+            if self.last_changed and self.kind in ("cover", "lock"):
                 changed = last_changed_text(reported.get(LAST_CHANGED_MARKER))
                 if changed is not None:
                     attrs["last_changed"] = changed
@@ -430,6 +443,13 @@ class ConnectedFeature(FeatureSpec):
             result["garageCamera"] = True
         if self.expect_unlocked:
             result["expectUnlocked"] = True
+        if self.pending_helper is not None:
+            asked = lock_pending(
+                state, (attributes or {}).get(self.entity, {}).get(LAST_CHANGED_MARKER),
+                states.get(self.pending_helper), (attributes or {}).get(self.pending_helper, {}).get(LAST_CHANGED_MARKER),
+            )
+            if asked is not None:
+                result["pending"] = asked
         if self.glance is not None:
             result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
         if self.glance_words is not None:
@@ -509,6 +529,23 @@ def last_changed_text(value: object) -> str | None:
     if seconds is None:
         return None
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def lock_pending(state: str | None, moved: object, request: str | None, asked: object) -> str | None:
+    """What a lock's request helper adds to its reading: locking, unlocking, error or ``None``.
+
+    A jammed, moving or missing lock already says more. A request ends when the lock
+    arrives, even before the helper is reset. An error ends when the lock reports a
+    change after it, because only the wall dashboard resets the helper.
+    """
+    if state not in _LOCK_ARRIVAL.values():
+        return None
+    if request in _LOCK_ARRIVAL:
+        return None if _LOCK_ARRIVAL[request] == state else request
+    if request != "error":
+        return None
+    changed, failed = last_changed_seconds(moved), last_changed_seconds(asked)
+    return None if changed is not None and failed is not None and changed > failed else request
 
 
 def fetch_time(value: object) -> str | None:
@@ -714,6 +751,7 @@ def load_policy(data: object) -> Policy:
             and len(lock_entities) == len(_ENTRY_LOCK_EXPECTATIONS)
             and set(lock_entities) == _ENTRY_LOCK_EXPECTATIONS.keys()
         )
+        lock_helpers = {f.entity for f in declared if f.group == "locks" and f.kind == "input_select"}
         selectors = [f.entity for f in declared if f.kind == "input_text" and f.group == "lunch"]
         seasons = [f.entity for f in declared if f.kind == "binary_sensor" and f.group == "lunch"]
         bound = Counter(f.entity for f in declared)
@@ -747,11 +785,15 @@ def load_policy(data: object) -> Policy:
                 )
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
-            if (
-                entry_locks_match and feature.group == "locks"
-                and _ENTRY_LOCK_EXPECTATIONS.get(feature.entity) == "unlocked"
-            ):
-                feature = replace(feature, expect_unlocked=True)
+            if entry_locks_match and feature.group == "locks":
+                if feature.kind == "lock":
+                    helper = _ENTRY_LOCK_PENDING.get(entity)
+                    feature = replace(
+                        feature, last_changed=True, expect_unlocked=_ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
+                        pending_helper=helper if helper in lock_helpers and bound[helper] == 1 else None,
+                    )
+                elif entity in _ENTRY_LOCK_PENDING.values():
+                    feature = replace(feature, last_changed=True)  # Compared with the lock's own time, never sent.
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:
