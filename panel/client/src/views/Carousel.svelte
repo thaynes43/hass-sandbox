@@ -44,8 +44,8 @@
     tap?: () => void
     /** The words of one slide, which move with it. */
     children?: Snippet<[slide: T]>
-    /** The start of the button bar, in place of the dots. */
-    foot?: Snippet
+    /** The start of the button bar, in place of the dots, which it is given to place or leave out. */
+    foot?: Snippet<[dots: Snippet]>
   } = $props()
 
   const live = session.state
@@ -215,6 +215,20 @@
   })
 </script>
 
+{#snippet dots()}
+  {#if turns}
+    <span class="deck-dots" role="img" aria-label="{at + 1} of {slides.length}">
+      {#if slides.length > 12}{at + 1} of {slides.length}{:else}
+        {#each slides as slide, place (slide.key)}<span class:on={place === at}></span>{/each}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet step(label: string, name: string, act: () => void)}
+  <button type="button" class="deck-step" aria-label={label} onclick={act}><Icon {name} /></button>
+{/snippet}
+
 <div class="deck" role="group" aria-roledescription="carousel" aria-label={label}>
   <button type="button" class="deck-view" data-testid="carousel-view" data-key={shown?.key}
     onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}
@@ -241,16 +255,10 @@
   </button>
   {#if turns || pause || foot}
     <div class="deck-bar">
-      {#if foot}{@render foot()}{:else}
-        <span class="deck-dots" role="img" aria-label="{at + 1} of {slides.length}">
-          {#if slides.length > 12}{at + 1} of {slides.length}{:else}
-            {#each slides as slide, place (slide.key)}<span class:on={place === at}></span>{/each}
-          {/if}
-        </span>
-      {/if}
-      {#if turns}<button type="button" class="deck-step" aria-label="Previous" onclick={() => ask(-1)}><Icon name="back" /></button>{/if}
-      {#if pause}<button type="button" class="deck-step" aria-label={paused ? 'Play' : 'Pause'} onclick={pause}><Icon name={paused ? 'play' : 'pause'} /></button>{/if}
-      {#if turns}<button type="button" class="deck-step" aria-label="Next" onclick={() => ask(1)}><Icon name="next" /></button>{/if}
+      {#if foot}{@render foot(dots)}{:else}{@render dots()}{/if}
+      {#if turns}{@render step('Previous', 'back', () => ask(-1))}{/if}
+      {#if pause}{@render step(paused ? 'Play' : 'Pause', paused ? 'play' : 'pause', pause)}{/if}
+      {#if turns}{@render step('Next', 'next', () => ask(1))}{/if}
     </div>
   {/if}
 </div>

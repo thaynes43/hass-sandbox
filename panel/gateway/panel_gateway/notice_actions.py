@@ -4,15 +4,19 @@ The only call is ``script.dashboard_notify_relay`` with a fixed command:
 
 * ``toggle_pause`` flips the shared rotation. A request names the state it wants, and
   nothing is sent when the publisher already reports it.
+* ``next`` and ``previous`` move the shared rotation, as the deployed card's arrows do. They
+  are sent only while it is paused, so a turn cannot slip in between.
 * ``dismiss_if_current`` carries the publisher's key for the notice the screen confirmed.
   DashboardNotify checks again at removal that this occurrence is still paused and
   current. Older publishers lack the key and ignore the command. The gateway never
   sends the legacy positional ``dismiss``.
 
-Requests are exactly ``{"op": "read"}``, ``{"op": "pause", "paused": <bool>}`` or
-``{"op": "dismiss", "notice": <token>}``. The token names one notice, never a position.
-It is compared with the publisher's current list immediately before the call, with
-nothing awaited in between.
+Requests are exactly ``{"op": "read"}``, ``{"op": "pause", "paused": <bool>}``,
+``{"op": "dismiss", "notice": <token>}``, or ``show`` and ``clear`` with the ``text`` and
+``createdAt`` of one notice as Home shows it. ``show`` pauses and puts that notice on every
+display. ``clear`` does the same, dismisses it and gives back a rotation it paused. A token or
+those words name one notice, never a position. They are compared with the publisher's
+current list immediately before the call, with nothing awaited in between.
 
 ``conflict`` always means nothing was sent. An acknowledged call proves nothing: a reply
 says ``confirmed`` only once the publisher's own state shows the result, and otherwise the
@@ -29,6 +33,7 @@ import math
 import re
 import secrets
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -53,6 +58,9 @@ RESUME_SOON = 4.0
 # counted in checks so that it ends whatever the clock does.
 CHECKS = 60
 CHECK_SECONDS = 0.1
+
+# The most turns one request may stand for.
+MAX_TURNS = 16
 
 _CODES = frozenset({"rejected", "unavailable", "conflict", "unconfirmed", "busy"})
 _TOKEN = re.compile(r"[0-9a-f]{32}", re.ASCII)
@@ -232,6 +240,54 @@ async def _dismiss(ctx: CardContext, token: str) -> dict[str, Any]:
     raise ValueError("unconfirmed")
 
 
+def _named(ctx: CardContext, text: str, created: int | None) -> str:
+    """The publisher's own ID of the one notice Home shows with exactly these words and time."""
+    _current(ctx)
+    found = [
+        item["id"]
+        for item in ctx.attributes[SENSOR]["notifications"]
+        for row in notification_rows({"notifications": [item], "active_index": 0})
+        if row["text"] == text and row.get("createdAt") == created
+    ]
+    if len(found) != 1:
+        raise ValueError("conflict")
+    return str(found[0])
+
+
+async def _show(ctx: CardContext, text: str, created: int | None) -> dict[str, Any]:
+    _named(ctx, text, created)
+    await _pause(ctx, True)
+    name, before = _named(ctx, text, created), _current(ctx)
+    names = list(before.expiries)
+    ahead = (names.index(name) - before.index) % len(names)
+    turns, command = min((ahead, "next"), (len(names) - ahead, "previous"))
+    if turns > MAX_TURNS:
+        raise ValueError("conflict")
+    for _ in range(turns):
+        await _send(ctx, command)
+    for check in range(CHECKS + 1):
+        if not ctx.valid():
+            break
+        after = read_notices(ctx)
+        if after is not None and after.paused and list(after.expiries)[after.index : after.index + 1] == [name]:
+            return {"confirmed": True, **_snapshot(after, ctx.now)}
+        if check < CHECKS:
+            await asyncio.sleep(CHECK_SECONDS)
+    raise ValueError("unconfirmed")
+
+
+async def _clear(ctx: CardContext, text: str, created: int | None) -> dict[str, Any]:
+    rotating = not _current(ctx).paused
+    try:
+        shown = await _show(ctx, text, created)
+        # _dismiss reads the list again and compares this token and the publisher's key with it.
+        return await _dismiss(ctx, str(shown["notice"]["token"]))
+    finally:
+        if rotating:
+            with suppress(ValueError):  # the publisher also resumes by itself
+                await _pause(ctx, False)
+
+
 async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     """Answers one request, or raises ``ValueError`` with one of the fixed codes."""
     if type(body) is not dict or type(body.get("op")) is not str:
@@ -243,4 +299,8 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         return await _pause(ctx, body["paused"])
     if op == "dismiss" and keys == {"op", "notice"} and type(body["notice"]) is str and _TOKEN.fullmatch(body["notice"]):
         return await _dismiss(ctx, body["notice"])
+    if op in ("show", "clear") and keys == {"op", "text", "createdAt"}:
+        text, created = body["text"], body["createdAt"]
+        if type(text) is str and 0 < len(text) <= 512 and (created is None or type(created) is int):
+            return await (_show if op == "show" else _clear)(ctx, text, created)
     raise ValueError("rejected")
