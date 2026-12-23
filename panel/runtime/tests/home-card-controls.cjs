@@ -30,6 +30,7 @@ async function checkCard(wall, name, group, reply, exercise) {
     }
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = reply(payload.body)
+    if (result === 'offline') return route.abort()
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
   }
   await page.route(endpoint, intercept)
@@ -379,8 +380,9 @@ async function calendar(wall) {
   const selected = 'b'.repeat(32)
   const moved = 'd'.repeat(32)
   const event = { title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: bounds.end }
-  // The first add is not seen in time, the second meets a calendar that moved on, the third is saved.
-  const adds = [504, 409, { confirmed: true }]
+  // Sent but not seen in time, lost on the way, refused because the calendar moved on, and saved.
+  const adds = [{ confirmed: false }, 'offline', 409, { confirmed: true }]
+  const deletions = [504, 409]
   let saved = false
   let current = revision
   let refused = false
@@ -388,12 +390,13 @@ async function calendar(wall) {
     if (body.op === 'create') {
       const reply = adds.shift()
       if (reply === 409) current = moved
-      saved = typeof reply === 'object'
+      saved = reply.confirmed === true
       return reply
     }
     if (body.op === 'delete') {
-      refused = true
-      return 409
+      const reply = deletions.shift()
+      refused = reply === 409
+      return reply
     }
     if (refused) {
       refused = false
@@ -427,8 +430,9 @@ async function calendar(wall) {
     await editor.getByLabel('Location', { exact: true }).fill(event.location)
     const add = { ...bounds, op: 'create', source: 'family', revision, event }
     for (const [notice, sent] of [
-      [/^Sent, but not in the calendar yet/, [add]],
-      ['Not saved. Calendar changed or event already exists.', [add, add, { ...read, ...bounds }]],
+      ['Not confirmed. It was sent and may still appear. Trying again only checks.', [add]],
+      ['Not confirmed. Check the calendar, then try again.', [add, add]],
+      ['Not saved. Calendar changed or event already exists.', [add, add, add, { ...read, ...bounds }]],
     ]) {
       await id('calendar-submit').tap()
       await browser.getByText(notice, { exact: true }).waitFor()
@@ -442,21 +446,25 @@ async function calendar(wall) {
     await button(editor, 'Delete…').tap()
     await editor.getByRole('alert').waitFor()
     await button(editor, 'Cancel').tap()
-    assert.deepEqual(calls().slice(4), [{ ...add, revision: moved }, { ...read, ...bounds }])
+    assert.deepEqual(calls().slice(5), [{ ...add, revision: moved }, { ...read, ...bounds }])
     await button(editor, 'Delete…').tap()
     await button(editor, 'Confirm delete').tap()
+    // Nothing here may say that a deletion will still appear, or that it was not sent.
+    await browser.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
+    await button(editor, 'Confirm delete').tap()
     await browser.getByText('Not saved. Calendar changed or event already exists.', { exact: true }).waitFor()
-    assert.deepEqual(calls().slice(6), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
+    const deletion = { ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }
+    assert.deepEqual(calls().slice(7), [deletion, deletion])
     assert.equal(await id('calendar-submit').count(), 1, 'a refusal keeps the event open')
     // Leaving it reads the dates again. When that fails too, the open day is hidden,
     // so the arrows must load dates instead of moving that day.
     await button(editor, 'Cancel').tap()
     await button(editor, 'Back to dates').tap()
     await browser.getByText(/Could not load these dates/).waitFor()
-    assert.deepEqual(calls().slice(7), [{ ...read, ...bounds }])
+    assert.deepEqual(calls().slice(9), [{ ...read, ...bounds }])
     await button(browser, 'Next').tap()
     await id('calendar-day-2028-02-29').waitFor()
-    assert.deepEqual(calls().slice(8), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.deepEqual(calls().slice(10), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
     assert.equal(await browser.getByText(/Not saved/).count(), 0)
   })
 }

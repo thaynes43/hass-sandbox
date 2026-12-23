@@ -100,20 +100,19 @@
     if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    // Undefined is success. An answer this form does not know can follow a finished write.
-    const error = await session.request<{ confirmed: boolean }>(body)
-      .then(reply => reply.confirmed === true ? undefined : '', (cause: Error) => cause.message)
+    const result = await session.request<{ confirmed: boolean }>(body)
+      .then(reply => reply.confirmed, (cause: Error) => cause.message)
     pending = false
     // A successful write is followed by a view refresh, never another write.
-    if (error === undefined) return load(page, monthly, picked, body.op === 'delete' ? 'Event deleted.' : 'Event saved.')
+    if (result === true) return load(page, monthly, picked, body.op === 'delete' ? 'Event deleted.' : 'Event saved.')
     // Otherwise the form stays open as it was typed, and leaving it reads the dates again.
-    // The gateway sends a change it has not seen yet only once.
+    // Only the gateway knows that it sent a new event, and then looks for it before another one.
     failed = true
-    notice = error === 'conflict' ? 'Not saved. Calendar changed or event already exists.'
-      : error === 'rejected' ? 'Not saved. Check the date and use plain text without links.'
-        : error === 'unavailable' || error === 'busy' ? 'Not saved. Check the calendar, then try again.'
-          : 'Sent, but not in the calendar yet. It may still appear. Trying again only checks.'
-    if (error === 'conflict' && !opened.event) await load(page, monthly, picked, notice, opened.calendar)
+    notice = result === false ? 'Not confirmed. It was sent and may still appear. Trying again only checks.'
+      : result === 'conflict' ? 'Not saved. Calendar changed or event already exists.'
+        : result === 'rejected' ? 'Not saved. Check the date and use plain text without links.'
+          : 'Not confirmed. Check the calendar, then try again.'
+    if (result === 'conflict' && !opened.event) await load(page, monthly, picked, notice, opened.calendar)
   }
 </script>
 
@@ -135,7 +134,7 @@
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
     <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live}
       calendars={writable} choose={calendar => opened = { calendar }} {save}
-      back={() => failed ? load(page, monthly, picked, notice) : opened = undefined} />
+      back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">
       <button type="button" class="chip" id="calendar-return" onclick={() => select('')} onkeydown={back}>

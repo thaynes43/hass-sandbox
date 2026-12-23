@@ -210,6 +210,9 @@ def mount_card_actions(
             slot = f"climate {id(request)}"
             if body["op"] != "read":
                 turn = climate_turn
+        elif slot == "calendar" and body["op"] == "read":
+            # A change can wait 10 seconds to show. Meanwhile every wall can open its calendar.
+            slot = f"calendar {id(request)}"
         if slot in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)

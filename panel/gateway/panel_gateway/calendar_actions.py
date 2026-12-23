@@ -347,21 +347,20 @@ def _draft(value: object, today: date, *, create: bool) -> tuple[dict[str, str],
 # request. The answer must leave before the card request ends at 12 seconds.
 _PAUSES = (0, 1, 1, 2, 2, 2, 2)
 _LAST_READ = 10.0
-# HA polls Google every 15 minutes. Until then a change its first sync missed can still appear.
+# HA polls Google every 15 minutes. Until then an event its first sync missed can still appear.
 _MAY_APPEAR = 16 * 60
 
 
 @dataclass(frozen=True)
 class _Sent:
-    """A change that went to HA once and was not seen in the calendar yet."""
+    """A change that went to HA once, and how to see that it arrived."""
     at: float
     target: str
-    op: str
     window: Window
     arrived: Callable[[list[_Event]], bool]
 
 
-async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, target: str, change: _Sent, started: float) -> None:
+async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, target: str, change: _Sent, started: float) -> bool:
     loop = asyncio.get_running_loop()
     for pause in _PAUSES:
         if loop.time() + pause > started + _LAST_READ:
@@ -376,8 +375,8 @@ async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, target: str, chan
                 break
             continue
         if change.arrived(events):
-            return
-    raise ValueError("unconfirmed")
+            return True
+    return False
 
 
 async def _handle(
@@ -413,18 +412,16 @@ async def _handle(
 
     if not _features(ctx, target) & bit:
         raise ValueError("rejected")
-    for key in [key for key, change in sent.items() if change.at + _MAY_APPEAR < ctx.now]:
-        del sent[key]
-    # A change is its whole request, except for the dates on show. A new event is the same one on
-    # every display, whatever its page showed.
-    aside = {"start", "end", "event", *(("revision",) if op == "create" else ())}
-    key = _digest([{name: value for name, value in body.items() if name not in aside}, expected])
-    # Asking again for a change that is already on its way only reads.
-    if key not in sent:
+    for old in [old for old, event in sent.items() if event.at + _MAY_APPEAR < ctx.now]:
+        del sent[old]
+    # A new event is sent once from any display, whatever its page showed. Asking again only looks for
+    # it. An edit or a deletion can be sent twice without harm, so a failed one never has to wait.
+    key = _digest([source, expected]) if op == "create" else ""
+    change = sent.get(key)
+    if change is None:
         before = await _fetch(ctx, fetcher, target, window)
         # What has arrived is an ordinary event again. It may be deleted and then added once more.
-        for seen in [seen for seen, change in sent.items()
-                     if change.target == target and change.op != "delete" and change.arrived(before)]:
+        for seen in [seen for seen, event in sent.items() if event.target == target and event.arrived(before)]:
             del sent[seen]
         view = _project(source, window, before, _features(ctx, target))
         identity: Identity | None = None
@@ -459,21 +456,29 @@ async def _handle(
             return remaining == prior and all(row.identity() is not None for row in after)
 
         # Exactly one attempt. Even an ACK is not a confirmed result.
-        sent[key] = _Sent(ctx.now, target, op, after_window, arrived)
+        change = _Sent(ctx.now, target, after_window, arrived)
+        if op == "create":
+            sent[key] = change
         try:
             if op == "create":
                 await ctx.call("calendar", "create_event", target, data)
             else:
                 assert identity is not None
                 await ctx.change_calendar_event(target, op, *identity, data if op == "edit" else None)
-        except Refused:
-            del sent[key]
-            raise ValueError("unavailable") from None
+        except Refused as exc:
+            # An unexpected error can follow a finished write. It answers nothing, as silence does.
+            if exc.code not in (None, "unknown_error"):
+                sent.pop(key, None)
+                raise ValueError("unavailable") from None
         except ValueError as exc:
-            # Without an answer the change may be there all the same. Any other error came before the write.
+            # Any other error came before the write.
             if str(exc) != "unconfirmed":
-                del sent[key]
+                sent.pop(key, None)
                 raise
-    await _confirm(ctx, fetcher, target, sent[key], started)
-    del sent[key]
-    return {"confirmed": True}
+    confirmed = await _confirm(ctx, fetcher, target, change, started)
+    if confirmed:
+        sent.pop(key, None)
+    elif op != "create":
+        raise ValueError("unconfirmed")
+    # False is a promise: this event was sent, and trying again only looks for it.
+    return {"confirmed": confirmed}

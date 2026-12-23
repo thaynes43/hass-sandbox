@@ -155,6 +155,14 @@ class Context:
         with asyncio.Runner(loop_factory=Skipping) as runner:
             return runner.run(timed())
 
+    def unseen(self, **body: Any) -> None:
+        """The change went out and the calendar does not show it. Only a new event may promise to be sent once."""
+        if body["op"] == "create":
+            assert self.run(**body) == {"confirmed": False}
+        else:
+            with pytest.raises(ValueError, match="^unconfirmed$"):
+                self.run(**body)
+
     @property
     def writes(self) -> list[str]:
         return [kind for kind, _ in self.calls if kind != "GET"]
@@ -283,8 +291,7 @@ def test_stale_revision_or_expired_epoch_stops_before_write(op: str) -> None:
 @pytest.mark.parametrize("op", ["create", "edit", "delete"])
 def test_ack_alone_does_not_confirm_or_retry(op: str) -> None:
     ctx = Context(ROW)
-    with pytest.raises(ValueError, match="^unconfirmed$"):
-        ctx.run(**ctx.request(op))
+    ctx.unseen(**ctx.request(op))
     assert len(ctx.writes) == 1
     assert ctx.calls[0][0] == ctx.calls[-1][0] == "GET"
 
@@ -538,8 +545,7 @@ def test_display_substitution_cannot_confirm_a_different_event() -> None:
     ctx.after = [{**SAVED, "summary": "Class > Practice > Time"}]
     request = ctx.request("create")
     request["event"] = {**DRAFT, "title": "Class › Practice › Time"}
-    with pytest.raises(ValueError, match="^unconfirmed$"):
-        ctx.run(**request)
+    ctx.unseen(**request)
     assert ctx.writes == ["call_service"]
 
 
@@ -568,8 +574,7 @@ def test_a_change_is_sent_once_and_awaited(name: str, delay: float, acks: bool) 
     ctx, request = changing(name, delay)
     ctx.acks = acks
     if delay > 4:
-        with pytest.raises(ValueError, match="^unconfirmed$"):
-            ctx.run(**request)
+        ctx.unseen(**request)
         # Well inside the 12 seconds of a card request.
         assert 8 <= ctx.took <= 10.1
     else:
@@ -581,28 +586,36 @@ def test_a_change_is_sent_once_and_awaited(name: str, delay: float, acks: bool) 
     assert len(ctx.writes) == 1
 
 
-@pytest.mark.parametrize("name", CHANGES)
-def test_asking_again_for_an_unseen_change_only_reads(name: str) -> None:
-    ctx, request = changing(name, float("inf"))
-    for _ in range(2):
-        with pytest.raises(ValueError, match="^unconfirmed$"):
-            ctx.run(**request)
-    # Another display, or the same one after a refresh, sends a new event with another revision.
-    if name == "create":
-        request = {**request, "revision": "0" * 32}
-        with pytest.raises(ValueError, match="^unconfirmed$"):
-            ctx.run(**request)
-    assert len(ctx.writes) == 1
+def test_asking_again_for_an_unseen_event_only_reads() -> None:
+    ctx, request = changing("create", float("inf"))
+    ctx.unseen(**request)
+    ctx.unseen(**request)
+    # Another display, or the same one after a refresh, asks with another revision.
+    request = {**request, "revision": "0" * 32}
+    ctx.unseen(**request)
+    assert ctx.writes == ["call_service"]
     ctx.shows_at = 0
     assert ctx.run(**request) == {"confirmed": True}
     assert len(ctx.writes) == 1 and not ctx.sent
 
 
+@pytest.mark.parametrize("reply", [None, "unknown_error"])
+@pytest.mark.parametrize("name", [name for name in CHANGES if name != "create"])
+def test_an_unseen_edit_or_deletion_can_be_sent_again_at_once(name: str, reply: str | None) -> None:
+    ctx, request = changing(name, float("inf"))
+    # A deletion that Google refuses arrives as an unexpected error.
+    ctx.reply = reply and {"id": 1, "type": "result", "success": False, "error": {"code": reply, "message": "private"}}
+    ctx.unseen(**request)
+    assert len(ctx.writes) == 1 and not ctx.sent
+    ctx.reply, ctx.delay = None, 0
+    assert ctx.run(**request) == {"confirmed": True}
+    assert len(ctx.writes) == 2
+
+
 def test_another_event_is_not_held_back_by_an_unseen_one() -> None:
     ctx, request = changing("create", float("inf"))
     for title in ("Lunch", "Dinner"):
-        with pytest.raises(ValueError, match="^unconfirmed$"):
-            ctx.run(**{**request, "event": {**DRAFT, "title": title}})
+        ctx.unseen(**{**request, "event": {**DRAFT, "title": title}})
     assert len(ctx.writes) == 2
 
 
@@ -610,8 +623,7 @@ def test_an_unseen_event_can_be_sent_again_once_ha_has_polled_google() -> None:
     ctx, request = changing("create", float("inf"))
     for minutes, writes in ((0, 1), (15, 1), (17, 2)):
         ctx.card.later[0] = minutes
-        with pytest.raises(ValueError, match="^unconfirmed$"):
-            ctx.run(**request)
+        ctx.unseen(**request)
         assert len(ctx.writes) == writes
 
 
@@ -626,20 +638,18 @@ def test_a_change_ha_refused_is_not_awaited_and_may_be_sent_again(name: str) -> 
     assert ctx.run(**request) == {"confirmed": True}
 
 
-@pytest.mark.parametrize("name", CHANGES)
-def test_an_unexpected_error_can_follow_a_finished_write(name: str) -> None:
-    ctx, request = changing(name, float("inf"))
-    ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": "unknown_error", "message": "private"}}
-    for _ in range(2):
-        with pytest.raises(ValueError, match="^unconfirmed$"):
-            ctx.run(**request)
+@pytest.mark.parametrize("error", [{"code": "unknown_error", "message": "private"}, {}, None])
+def test_an_unexpected_error_can_follow_a_saved_event(error: object) -> None:
+    ctx, request = changing("create", float("inf"))
+    ctx.reply = {"id": 1, "type": "result", "success": False, "error": error}
+    ctx.unseen(**request)
+    ctx.unseen(**request)
     assert len(ctx.writes) == 1
 
 
 def test_an_event_that_arrived_late_can_be_deleted_and_added_again() -> None:
     ctx, request = changing("create", float("inf"))
-    with pytest.raises(ValueError, match="^unconfirmed$"):
-        ctx.run(**request)
+    ctx.unseen(**request)
     late = {**SAVED, "uid": "new"}
     ctx.events, ctx.after, ctx.delay = [ROW, late], [ROW], 0
     assert ctx.run(**ctx.request("delete", 1)) == {"confirmed": True}
@@ -671,8 +681,7 @@ def test_a_failed_read_does_not_end_the_wait_but_a_closed_sheet_does() -> None:
         return await fetch(entity_id, start, end)
 
     ctx.fetch = closing  # type: ignore[method-assign]
-    with pytest.raises(ValueError, match="^unconfirmed$"):
-        ctx.run(**request)
+    ctx.unseen(**request)
     assert [kind for kind, _ in ctx.calls] == ["GET", "call_service", "GET"]
     # The change went out all the same, so the next display to ask still only reads.
     ctx.active, ctx.fetch = True, fetch  # type: ignore[method-assign]
