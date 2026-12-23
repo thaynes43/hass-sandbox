@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { musicSheet, playerEntry, type Player } from '../src/core/music-sheet.ts'
+import { musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
 import { nowPlaying } from '../src/core/now-playing.ts'
 
 const first: Player = {
@@ -12,9 +12,8 @@ const second: Player = {
   ...first, id: 'item_' + 'c'.repeat(24), home: 'item_' + 'd'.repeat(24), label: 'Speaker B',
   state: 'off', revision: '2'.repeat(32), percent: null, muted: null, actions: ['on'],
 }
-type Sheet = ReturnType<typeof musicSheet>
-function view(sheet: Sheet) {
-  let value!: Parameters<Parameters<Sheet['subscribe']>[0]>[0]
+function view(sheet: ReturnType<typeof musicSheet>) {
+  let value!: Sheet
   sheet.subscribe(current => value = current)()
   return value
 }
@@ -151,6 +150,8 @@ test('confirmation is limited to the same player and revision within ten seconds
   const start = view(sheet).current!
   await sheet.act(start, 'off')
   assert.equal(view(sheet).confirming, true)
+  await sheet.act(start, 'next')
+  assert.deepEqual(writes(), [])
   input.time += 10000
   await sheet.act(start, 'off')
   assert.deepEqual(writes(), [])
@@ -194,4 +195,17 @@ test('late reads and writes cannot repopulate a dismissed sheet', async () => {
   await sending
   assert.equal(view(sheet).current, undefined)
   assert.equal(calls.length, 2)
+})
+
+test('a grant change cancels confirmation even if the reading revision is reused', async () => {
+  const { sheet, input, writes } = setup()
+  await sheet.read()
+  const start = view(sheet).current!
+  await sheet.act(start, 'off')
+  input.players[0] = { ...first, actions: ['pause'] }
+  await sheet.read()
+  assert.equal(view(sheet).confirming, false)
+  await sheet.act(start, 'off')
+  await sheet.act(view(sheet).current!, 'off')
+  assert.deepEqual(writes(), [])
 })

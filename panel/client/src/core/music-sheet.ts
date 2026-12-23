@@ -18,7 +18,7 @@ export interface Player {
   artist: string | null
   actions: Operation[]
 }
-interface Sheet {
+export interface Sheet {
   players: Player[]
   current?: Player
   pending: boolean
@@ -90,13 +90,16 @@ export function musicSheet(
       const selected = before.current ? players.find(p => p.id === before.current?.id) : opening
       // Never fall through to a different room if a binding disappears.
       if (!opening || !selected) return close()
-      const unchanged = before.current?.revision === selected.revision
+      const unchanged = before.current?.id === selected.id && before.current.revision === selected.revision &&
+        before.current.actions.join() === selected.actions.join()
       const current = unchanged ? before.current : selected
       const pending = unchanged && waitingUntil > now()
       const confirming = unchanged && confirmUntil > now()
       if (!pending) waitingUntil = 0
       if (!confirming) confirmUntil = 0
-      const note = before.pending && !pending ? (unchanged ? 'No confirmation' : 'Player updated') : before.note
+      // A changed reading can come from another controller. Show the reading
+      // itself without attributing it to our request.
+      const note = before.pending && !pending ? (unchanged ? 'No confirmation' : '') : before.note
       model.set({ players, current, pending, confirming, note })
     } catch {
       if (live()) close('Controls unavailable')
@@ -117,6 +120,7 @@ export function musicSheet(
   async function act(player: Player, op: Operation, percent?: number) {
     const view = model.get()
     if (!live() || epoch === undefined || view.current !== player || view.pending || !player.actions.includes(op)) return
+    if (view.confirming && op !== 'off') return
     if (inFlight) {
       model.set({ ...view, note: 'Refreshing · try again' })
       return
