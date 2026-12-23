@@ -222,16 +222,24 @@ when the controller grants those actions. Open a copy from Library to edit a
 draft. Sending the draft or saving a new item is a separate step. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
 
-Photos follows the published Immich frame. With photo settings enabled, tapping
-the card opens the frame and Immich Fetcher together on a control display.
+Photos follows the published Immich frame. Every photo is shown whole. The
+gateway draws one of another shape over a blurred copy of itself, at the exact
+size of the picture, so the display scales and filters nothing. A control
+display can swipe the picture or use previous, pause and next. All of them move
+the shared frame, and a step pauses it, as on the original dashboard. The
+neighbors load a moment after the photo itself, so a swipe already has its
+picture. A viewer gets the picture alone and never loads a neighbor.
+
+With photo settings enabled, tapping the photo or its name opens the frame and
+Immich Fetcher together on a control display.
 The current filter stays at the top of the list with its saved position.
 Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
 and explicit fetches apply immediately. Filter and preference edits wait for
 Save changes. The editor loads on demand and stores no settings on the device.
 Other browsers can view the frame without access to the private settings.
-During a brief retry, the previous image can stay visible within the same
-album. A new album clears that image while its own frame loads.
+The previous photo stays until the next one is loaded and decoded, also when a
+new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
 a wall can stop that alarm directly on Home. After sound has been enabled
