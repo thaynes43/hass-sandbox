@@ -6,9 +6,9 @@ const interactive = 'a,button,input,select,textarea,label,canvas,video,audio,ifr
 
 /**
  * What would be lost with the sheet: the words in a field, or changes a form says are not saved.
- * A number box alone is a setting on show, as on the first page of Photos.
+ * A number box or a choice alone is a setting on show, as on the first page of Photos.
  */
-const typing = 'textarea,select,input:not([type=range],[type=checkbox],[type=number]),[data-unsaved]'
+const typing = 'textarea,input:not([type=range],[type=checkbox],[type=number]),[data-unsaved]'
 
 /** Deliberately local: scrolling, sliders, shelves and drawing retain their own gestures. */
 export function sheetSpace(target: Element, root: HTMLElement): boolean {

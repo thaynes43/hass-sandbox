@@ -9,6 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { garageStop } = require('./garage-stop.cjs')
+const { lockRetry } = require('./lock-retry.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -379,6 +380,20 @@ async function photoEditor(wall) {
     await flickKeeps(wall, every, '30', 'a changed filter is kept, with no field of it on the page')
     await editor.getByTestId('photo-edit-0').filter({ hasText: 'Synthetic change' }).waitFor()
     await rename('Synthetic filter')
+    // A choice on its own, with nothing typed, is kept on both pages that have one.
+    await editor.getByTestId('photo-edit-0').tap()
+    const from = editor.getByLabel(/^Choose photos from/)
+    await from.selectOption('search')
+    await flickKeeps(wall, from, 'search', 'a choice of a filter is kept')
+    await from.selectOption('all_photos')
+    await editor.getByRole('button', { name: /^Filters/ }).tap()
+    await editor.getByRole('button', { name: /^Preferences/ }).tap()
+    const favorite = editor.getByLabel(/^Add a favorite person/)
+    await favorite.selectOption('Synthetic person')
+    await flickKeeps(wall, favorite, 'Synthetic person', 'a person who is not added yet is kept')
+    await favorite.selectOption('')
+    await editor.getByRole('button', { name: /^Filters/ }).tap()
+    await every.waitFor()
     await flickCloses(wall)
   } finally {
     await wall.page.unroute(pattern, intercept)
@@ -852,7 +867,9 @@ async function check(browser, fixture, send) {
 async function keys(browser, { origin, controls: { wallAgent, garage, entries } }, send) {
   const wall = await display(browser, origin, wallAgent, false, true)
   try {
-    await garageStop(wall, garage, entries.find(entry => entry.group === 'locks'), send, process.argv[3] === 'all')
+    const lock = entries.find(entry => entry.group === 'locks')
+    await lockRetry(wall, lock, send)
+    await garageStop(wall, garage, lock, send, process.argv[3] === 'all')
     assert.deepEqual(wall.observed.diagnostics().errors, [])
   } finally { await wall.context.close() }
 }

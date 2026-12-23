@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import postcss from 'postcss'
-import { EVERYDAY_LAYOUT, layoutKey, loadOrder, resetOrder, saveOrder, type StorageLike } from '../src/core/layout.ts'
+import { resetOrder, saveOrder } from '../src/core/layout-change.ts'
+import { EVERYDAY_LAYOUT, layoutKey, loadOrder, type StorageLike } from '../src/core/layout.ts'
 import {
   DEFAULT_THEME,
   THEME_KEY,

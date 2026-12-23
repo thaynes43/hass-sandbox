@@ -91,8 +91,17 @@ class MockHAConnection:
                 self.ha.connections.remove(self)
 
 
+# HA forgets a call's context after this (CONTEXT_RECENT_TIME_SECONDS). What the target reports
+# later has a context of its own, also while it still does what the call asked for.
+CONTEXT_LIFE = 5.0
+
+
 class MockHA:
-    """Synthetic HA-compatible websocket at /api/websocket with a test-only identity."""
+    """Synthetic HA-compatible websocket at /api/websocket with a test-only identity.
+
+    With a ``clock`` a target loses the context of its call after ``CONTEXT_LIFE``, as in HA,
+    whatever context a test gives a later change.
+    """
 
     def __init__(self, states: dict[str, str] | None = None) -> None:
         self.states: dict[str, str] = dict(states or {"light.fixture_lamp": "off"})
@@ -117,6 +126,10 @@ class MockHA:
         self._held_unsub_acks: list[tuple[MockHAConnection, dict[str, Any]]] = []
         self._held: list[tuple[MockHAConnection, dict[str, Any]]] = []
         self._held_sub_events: list[tuple[MockHAConnection, int]] = []
+        self.clock: FakeClock | None = None
+        self._called: dict[str, float] = {}  # per target, when its last call arrived
+        self._issued: dict[str, float] = {}  # per context of a call, when that call arrived
+        self._reported: dict[str, object] = {}  # per target, the context of its last change
         self._ctx = itertools.count(1)
         self.attributes: dict[str, dict[str, Any]] = {}  # initial-event attributes per entity
         self.last_changed: dict[str, Any] = {}  # initial-event top-level ``lc`` per entity
@@ -181,6 +194,8 @@ class MockHA:
                 conn.push(reply)
         elif kind == "call_service":
             self.service_calls.append(msg)
+            if self.clock is not None and "target" in msg:
+                self._called[msg["target"]["entity_id"]] = self.clock.now()
             if self.hold_acks:
                 self._held.append((conn, msg))
             else:
@@ -221,6 +236,8 @@ class MockHA:
     def _ack(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
         context = self.ack_context or self.new_context()
         self.ack_context = None
+        if (called := self._called.get(msg.get("target", {}).get("entity_id"))) is not None:
+            self._issued[context] = called
         ack = {
             "id": msg["id"],
             "type": "result",
@@ -246,8 +263,8 @@ class MockHA:
         if self.states.get(entity_id) == state:
             return
         self.states[entity_id] = state
-        self.contexts[entity_id] = context or self.new_context()
-        change = {"+": {"s": state, "c": self.contexts[entity_id]}}
+        change = {"+": self._aged(entity_id, {"s": state, "c": context or self.new_context()})}
+        self.contexts[entity_id] = change["+"]["c"]
         for conn in list(self.connections):
             for sub_id, ids in list(conn.subs.items()):
                 if entity_id in ids:
@@ -259,7 +276,25 @@ class MockHA:
                         }
                     )
 
+    def _aged(self, entity_id: str, plus: dict[str, Any]) -> dict[str, Any]:
+        """The change as HA sends it now: without the context of a call that is too long ago."""
+        context = plus.get("c", self._reported.get(entity_id))
+        name = context.get("id") if isinstance(context, dict) else context
+        called = self._issued.get(name) if isinstance(name, str) else None
+        if self.clock is not None and called is not None and self.clock.now() - called > CONTEXT_LIFE:
+            context = self.new_context()
+            plus = {**plus, "c": context}
+        self._reported[entity_id] = context
+        return plus
+
     def push_raw_event(self, event: dict[str, Any]) -> None:
+        changed = event.get("c")
+        if isinstance(changed, dict):
+            event = {**event, "c": {
+                eid: {**data, "+": self._aged(eid, data["+"])}
+                if isinstance(data, dict) and isinstance(data.get("+"), dict) else data
+                for eid, data in changed.items()
+            }}
         for conn in list(self.connections):
             for sub_id in list(conn.subs):
                 conn.push({"id": sub_id, "type": "event", "event": event})

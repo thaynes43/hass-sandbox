@@ -1,7 +1,10 @@
-import { detail } from '../shell/runtime.ts'
+import { detail, session } from '../shell/runtime.ts'
 import { cardEpoch, openEpoch, tileEpoch, timerEpoch } from './card-epoch.ts'
 
 export { cardEpoch, tileEpoch, timerEpoch }
+
+/** Tells of every change after which an epoch can be another one. */
+export const link = session.state
 
 /** Viewers can browse dates, without access to the card action route. */
 export const calendarEpoch = () => detail.get()?.group === 'calendar' ? openEpoch(true, true) : undefined

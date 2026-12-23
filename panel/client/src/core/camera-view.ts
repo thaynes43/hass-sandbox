@@ -23,21 +23,17 @@ async function demand(epoch: number, keys: string[], signal: AbortSignal) {
   return response
 }
 
-function getStill(epoch: number, key: string, signal: AbortSignal) {
-  return fetch(path + '/' + key, {
-    ...direct, signal, headers: { Accept: 'image/jpeg', 'X-Panel-Epoch': String(epoch) },
-  })
-}
-
 // Same transport as the connected fixture. Read into a fixed-size buffer so
 // even a misleading length cannot turn a still into an unbounded download.
 async function still(epoch: number, key: string, signal: AbortSignal) {
-  const { status, headers, body } = await getStill(epoch, key, signal)
+  const { status, headers, body } = await fetch(path + '/' + key, {
+    ...direct, signal, headers: { Accept: 'image/jpeg', 'X-Panel-Epoch': String(epoch) },
+  })
   const size = Number(headers.get('content-length'))
   if (status !== 200 || headers.get('content-type') !== 'image/jpeg' || headers.has('content-encoding') ||
       headers.get('cache-control') !== 'no-store' || !Number.isInteger(size) || size < 4 || size > 300_000 || !body) {
     await body?.cancel()
-    return
+    return status === 403 ? null : undefined
   }
   const bytes = new Uint8Array(size)
   let offset = 0
@@ -67,12 +63,10 @@ export function watchCameras(
   const expiry = new Map<string, ReturnType<typeof setTimeout>>()
   let timer: ReturnType<typeof setTimeout>
   let poller: AbortController | undefined
-  let playback: AbortController | undefined
-  let renewAt = 0
   let video = false
   let sent = false
 
-  function replace(key: string, blob?: Blob) {
+  function replace(key: string, blob?: Blob | null) {
     clearTimeout(expiry.get(key))
     const old = pictures.get(key)
     if (old) URL.revokeObjectURL(old)
@@ -84,20 +78,28 @@ export function watchCameras(
 
   // One transfer at a time. Selection narrows refresh, never the binding.
   async function next(round: AbortSignal) {
+    let refused = false
     for (const key of keys) {
       const focus = selected()
       const now = performance.now()
       if ((focus && key !== focus) || (due.get(key) ?? 0) > now) continue
       due.set(key, now + 5000)
-      renewAt = now + 25_000
       try {
         const blob = await still(epoch, key, AbortSignal.any([round, timeout()]))
         if (round.aborted) return
+        refused ||= blob === null
         replace(key, blob)
       } catch {
         if (round.aborted) return
         replace(key)
       }
+    }
+    // A display that slept can lose its demand while its session lives on. Ask once a round,
+    // in turn with the release, which has the last word.
+    if (refused) {
+      pending = pending.then(async () => {
+        if (!signal.aborted) await demand(epoch, keys, request()).catch(() => {})
+      })
     }
     timer = setTimeout(() => next(round), 5000)
   }
@@ -112,29 +114,11 @@ export function watchCameras(
 
   function setPlaying(playing: boolean) {
     if (signal.aborted || !sent) return
-    if (playing && video) {
-      pause()
-      playback ??= new AbortController()
-    } else if (!poller) {
-      playback?.abort()
-      playback = undefined
+    if (playing && video) pause()
+    else if (!poller) {
       poller = new AbortController()
       void next(poller.signal)
     }
-  }
-
-  // An admitted media GET renews the 150s grant. Activity can extend the
-  // client idle deadline by 120s, so allow a new GET after 25s of playback.
-  // No background refresh and no extra picture to decode or display.
-  function activity() {
-    const now = performance.now()
-    if (!playback || signal.aborted || now < renewAt) return
-    const key = selected() || keys[0]
-    if (!key || !keys.includes(key) || (due.get(key) ?? 0) > now) return
-    renewAt = now + 25_000
-    due.set(key, now + 5000)
-    void getStill(epoch, key, AbortSignal.any([playback.signal, timeout()]))
-      .then(response => response.body?.cancel()).catch(() => {})
   }
 
   async function release() {
@@ -162,7 +146,6 @@ export function watchCameras(
   })
 
   return {
-    activity,
     setPlaying,
     failed(key: string, url = pictures.get(key)) {
       if (!signal.aborted && url === pictures.get(key)) replace(key)
@@ -170,7 +153,6 @@ export function watchCameras(
     stop() {
       if (signal.aborted) return
       controller.abort()
-      playback?.abort()
       setVideoEnabled(false, false)
       pause()
       for (const key of keys) replace(key)

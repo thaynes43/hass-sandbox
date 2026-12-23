@@ -25,6 +25,8 @@ KEYS: dict[str, frozenset[str]] = {
     "lunch": frozenset({"schools", "show_tomorrow_after"}),
     "schedule": frozenset({"today", "next"}),
 }
+# Read for the Schedule sheet only: the rotation day of each date, closures and the state of both sources.
+SCHOOL_FACTS = frozenset({"dates", "closures", "sources"})
 
 _INTERNAL_NAME = re.compile(r"\b[a-z_][a-z0-9_]*\.[a-z0-9_]+\b", re.ASCII | re.IGNORECASE)
 _SCHOOL_ZONE = ZoneInfo("America/New_York")
@@ -339,6 +341,24 @@ def _schedule_visible(entry: Mapping[str, object]) -> bool:
     """Use one disclosure rule for the schedule summary, weekly detail and icons."""
     private = entry.get("private", False)
     return _visible(entry) and (private is False or private == "false")
+
+
+def _sheet_visible(entry: Mapping[str, object]) -> bool:
+    """The rule for one class on the Schedule sheet.
+
+    The publisher sets ``hidden`` on Lunch and Advisory so that the compact card can
+    leave them out. The full timetable shows them, muted. The two private flags still
+    withhold a class everywhere, and an unknown flag counts as private.
+    """
+    return is_quiet(entry) is not None and _schedule_visible({**entry, "hidden": False})
+
+
+def is_quiet(entry: Mapping[str, object]) -> bool | None:
+    """Whether the compact card leaves this class out. ``None`` when the mark is not one we know."""
+    hidden = entry.get("hidden", False)
+    if hidden is True or hidden == "true":
+        return True
+    return False if hidden is False or hidden == "false" else None
 
 
 def _schedule_row(value: object, attrs: Mapping[str, object]) -> str:

@@ -521,16 +521,12 @@ async def test_join_after_restart_times_out_if_old_init_cannot_be_excluded() -> 
 
 
 @async_test
-async def test_stalled_source_and_stream_lifetime_are_bounded() -> None:
+async def test_stalled_source_is_bounded() -> None:
     async with _ha() as fake:
         fake.playlist = lambda n: _playlist(7, 8, 9)
         reader, pauses = _reader(fake, stall_timeout=0.05)
         assert await _fails(reader) == [CODEC_LINE, fake.init, _media(9)]
         assert 2 <= len(pauses) < 40
-    async with _ha() as fake:
-        reader, _ = _reader(fake, max_seconds=0.08)
-        items = await _fails(reader)
-        assert items[:3] == [CODEC_LINE, fake.init, _media(9)] and len(items) < 40
 
 
 @pytest.mark.parametrize("name", ["master_playlist.m3u8", "playlist.m3u8", "init.mp4", "segment/9.m4s"])
@@ -606,7 +602,7 @@ async def test_cancel_during_the_socket_exchange_drops_the_socket() -> None:
         ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"timeout": 0}),
         ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"start_timeout": float("inf")}),
         ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"stall_timeout": float("nan")}),
-        ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"max_seconds": -1}),
+        ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"stall_timeout": -1}),
         ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"max_segment_bytes": 0}),
         ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"max_segment_bytes": MAX_SEGMENT_BYTES + 1}),
         ("ws://127.0.0.1:8123/api/websocket", SYNTHETIC_HA_TOKEN, {"timeout": "5"}),

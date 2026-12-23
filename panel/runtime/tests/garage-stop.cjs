@@ -47,6 +47,9 @@ async function garageStop(wall, garage, lock, send, all) {
   const { page } = wall
   const hand = await wall.context.newCDPSession(page)
   const pass = ms => page.clock.runFor(ms)
+  // From here on only `pass` moves the panel's clock. It also runs by itself, and a loaded machine then turns a tap
+  // after 1 s into one after more than 1.5 s, which counts. The jump is for what such a machine takes to stop it.
+  const freeze = async () => page.clock.pauseAt(await page.evaluate(() => Date.now() + 3000))
   const now = () => page.evaluate(() => performance.now())
   const sent = () => wall.observed.messages('sent', 'command').length
   const services = async () => (await send('controls stats')).controlCalls.map(call => call.service)
@@ -64,8 +67,9 @@ async function garageStop(wall, garage, lock, send, all) {
     await delivered(place.key, seen)
   }
   async function delivered(key, seen) {
-    for (let n = 0; reports(key) === seen && n < 200; n++) await delay(5)
-    assert.ok(reports(key) > seen, 'the panel gets the report')
+    const { epoch } = wall.observed.current(), end = performance.now() + 5000
+    while (reports(key) === seen && performance.now() < end) await delay(5)
+    assert.ok(reports(key) > seen, `the panel gets the report, on link ${epoch} and now ${wall.observed.current().epoch}`)
     await page.evaluate(() => {})
   }
   /**
@@ -161,6 +165,7 @@ async function garageStop(wall, garage, lock, send, all) {
       }, label + ' Stop, tapped twice')
       await closes(place, 'stop_door', ['closing', 40], () => reading(place, 'unavailable', 40), label + ' Stop, reading lost')
     }
+    await wholeWay(place)
     await hammerDoor(place)
   }
   await hammerLock()
@@ -181,14 +186,26 @@ async function garageStop(wall, garage, lock, send, all) {
   assert.ok(last > 8_500, 'the question stays for its usual time')
   assert.equal(sent(), before)
 
-  // A lost link takes the question with it, and here the sheet too. The same door still moves on the new link.
+  // A lost link takes the question with it, and here the sheet too. A sheet opened again before the link is back
+  // stays. It has no keys, and the new link brings those for what the door reports by then.
   const { epoch } = wall.observed.current()
-  await closes(home, 'stop_door', ['opening', 40], () => send('disconnect'), 'Stop, link lost')
-  await wall.observed.wait('received', message => message.type === 'snapshot' && message.available && message.epoch !== epoch, 'a new link')
+  await reading(home, 'opening', 40)
+  await pass(HOLD + 100)
+  await act(home, 'stop_door').tap()
+  await question(home).waitFor()
+  await wall.context.setOffline(true)
+  await send('disconnect')
+  await question(home).waitFor({ state: 'detached' })
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   assert.equal(await home.sheet.count(), 0)
   await openPlace(wall, home)
-  await act(home, 'stop_door').waitFor()
+  assert.equal(await home.sheet.locator('button:enabled').count(), 0, 'no key works while the link is down')
+  await send('controls door open 100')
+  assert.equal(wall.observed.current().epoch, epoch, 'the link is still down')
+  await wall.context.setOffline(false)
+  await act(home, 'close_door').waitFor()
+  assert.notEqual(wall.observed.current().epoch, epoch)
+  assert.equal(await act(home, 'stop_door').count(), 0, 'the key goes by the new reading')
   assert.equal(await question(home).count(), 0, 'a new link does not bring the question back')
   assert.equal(sent(), before, 'nor send it')
   await closes(home, 'stop_door', ['opening', 42], () => send('unlist'), 'Stop, permission lost')
@@ -197,7 +214,7 @@ async function garageStop(wall, garage, lock, send, all) {
   /** Somebody taps on while a door or a lock gets there, at the same spots of its row whatever they have become. */
   async function hammer(place, { label, moving, rest, first, then, pace, end, next, verb }) {
     await moving()
-    await pass(HOLD + 100)
+    await freeze()
     const box = await row(place).boundingBox()
     const tap = async part => {
       taps++
@@ -229,6 +246,29 @@ async function garageStop(wall, garage, lock, send, all) {
     await tap(at)
     assert.equal(await question(place).count(), 0)
     await nothing({ commands: from.commands + calls.length, calls: [...from.calls, ...calls] }, label)
+  }
+
+  /** One command all the way, for longer than Home Assistant knows whose it was. */
+  async function wholeWay(place) {
+    await reading(place, 'closed', 0)
+    for (const [op, service, way, by, end, back] of [
+      ['open_door', 'open_cover', 'opening', 1, 'open', 'close_door'], ['close_door', 'close_cover', 'closing', -1, 'closed', 'open_door'],
+    ]) {
+      await pass(HOLD + 100)
+      await wall.observed.pace()
+      const { commands, calls } = await mark()
+      await act(place, op).tap()
+      await question(place).tap()
+      await send('controls wait ' + (calls.length + 1))
+      await reading(place, way, 50)
+      await send('controls forget')
+      await travel(place, way, 50, by, 2 * EVERY)
+      await reading(place, end, end === 'open' ? 100 : 0)
+      // The way back is there as soon as the keys have waited for late taps, and nothing says "Not confirmed".
+      await act(place, back).waitFor({ timeout: 5000 })
+      assert.equal(await place.sheet.getByRole('status').innerText(), '', `${place.name}, ${end}: a door that arrived has answered`)
+      await nothing({ commands: commands + 1, calls: [...calls, service] }, `${place.name}, ${end}: the whole way`)
+    }
   }
 
   async function hammerDoor(place) {
@@ -293,6 +333,7 @@ async function garageStop(wall, garage, lock, send, all) {
       }
       for (const late of LATE[end]) {
         await reading(place, way, 60)
+        await freeze()
         const from = await mark()
         await tap(STOP)
         assert.equal(await question(place).count(), 1)
@@ -310,6 +351,7 @@ async function garageStop(wall, garage, lock, send, all) {
       // also where a key that starts something has come under it.
       for (const rest of [HOLD - 500, HOLD + 500]) {
         await reading(place, way, 50)
+        await freeze()
         const from = await mark()
         await act(place, 'stop_door').tap()
         await hand.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(through[0])] })
@@ -331,6 +373,7 @@ async function garageStop(wall, garage, lock, send, all) {
       await tap(STOP)
       assert.equal(await question(place).count(), 0)
     }
+    await page.clock.resume()
   }
 
   async function hammerLock() {
@@ -354,6 +397,7 @@ async function garageStop(wall, garage, lock, send, all) {
         }
       }
     }
+    await page.clock.resume()
   }
 }
 

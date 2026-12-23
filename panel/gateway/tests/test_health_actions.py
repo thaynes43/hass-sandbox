@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -21,9 +23,10 @@ from panel_gateway.checker_rows import (
 )
 from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.room_power import item_key
-from tests.harness import async_test
+from tests.fakes import MockHAConnection, settle
+from tests.harness import async_test, of_type
 from tests.test_card_http import Cards
-from tests.test_lan_controls import SECOND, approval, identities
+from tests.test_lan_controls import FIRST, SECOND, approval, identities
 from tests.test_room_device_policy import binding
 
 NOW = datetime(2031, 12, 15, 9, 30, 20, tzinfo=ZoneInfo("America/New_York"))
@@ -87,6 +90,20 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ha, "CHECK_SECONDS", 0)
 
 
+def walls(monkeypatch: pytest.MonkeyPatch, house: House, *, repair: bool = True) -> Cards:
+    """The whole gateway with its two control displays, on a Home Assistant that has this house."""
+    monkeypatch.setattr(CardContext, "now", NOW.timestamp())
+    data = binding()
+    for entity in (PUBLISHER, ha.HEARTBEAT):
+        data["views"]["home"].append({
+            "id": item_key("home", entity), "entity": entity, "label": "Fixture", "group": "health", "attributes": [],
+        })
+    r = Cards(result=compile_lan_controls(data, identities(), approval()), health=ha.for_home(repair=repair))
+    r.ha.states |= house.states
+    r.ha.attributes |= house.attributes
+    return r
+
+
 def test_reading_calls_nothing_and_names_no_checker() -> None:
     house = House()
     assert house.run("read") == {"actions": ["recheck", "clear", "mute", "unmute"]}
@@ -100,19 +117,12 @@ def test_reading_calls_nothing_and_names_no_checker() -> None:
 async def test_a_wall_opens_health_while_another_ones_recheck_waits(monkeypatch: pytest.MonkeyPatch, repair: bool) -> None:
     monkeypatch.setattr(ha, "CHECKS", 500)
     monkeypatch.setattr(ha, "CHECK_SECONDS", 0.01)
-    monkeypatch.setattr(CardContext, "now", NOW.timestamp())
-    data, house = binding(), House()
-    for entity in (PUBLISHER, ha.HEARTBEAT):
-        data["views"]["home"].append({
-            "id": item_key("home", entity), "entity": entity, "label": "Fixture", "group": "health", "attributes": [],
-        })
+    house = House()
 
     def body(op: str) -> bytes:
         return json.dumps({"name": "health", "body": {"op": op}}).encode()
 
-    async with Cards(result=compile_lan_controls(data, identities(), approval()), health=ha.for_home(repair=repair)) as r:
-        r.ha.states |= house.states
-        r.ha.attributes |= house.attributes
+    async with walls(monkeypatch, house, repair=repair) as r:
         _, first = await r.display_epoch()
         _, second = await r.display_epoch(SECOND)
         recheck = asyncio.create_task(r.request(first, raw=body("recheck")))
@@ -313,13 +323,23 @@ def test_an_unanswered_repair_holds_every_copy_of_the_tap(monkeypatch: pytest.Mo
     house, module = plant(), ha.for_home(repair=True)
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ask(module, house, **REPAIR)
-    house.now += ha.SPENT_SECONDS - 1
-    house.states[ha.HEARTBEAT] = datetime.fromtimestamp(house.now, NOW.tzinfo).strftime("%Y-%m-%d %H:%M:%S")
-    refused(module, house, "conflict", **REPAIR)
-    house.now += 1
+    # The controller may still be about to act: its heartbeat is from before the tap, or from just after it.
+    house.now += 140
+    refused(module, house, "busy", **REPAIR)
+    house.states[ha.HEARTBEAT] = wall(ha.HEARD_SECONDS)
+    refused(module, house, "busy", **REPAIR)
+    assert len(house.calls) == 1
+    # It was there after the tap, and started nothing. So the command was lost, and the next tap counts, once.
+    house.states[ha.HEARTBEAT] = wall(ha.HEARD_SECONDS + 1)
     with pytest.raises(ValueError, match="^unconfirmed$"):
         ask(module, house, **REPAIR)
+    refused(module, house, "busy", **REPAIR)
     assert len(house.calls) == 2
+    # A clock that was set back holds nobody.
+    house.now -= 160
+    house.states[ha.HEARTBEAT] = wall(-30)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(module, house, **REPAIR)
 
 
 @pytest.mark.parametrize(("fault", "again"), [("rejected", True), ("unavailable", False), ("busy", False)])
@@ -333,7 +353,7 @@ def test_only_a_call_that_certainly_never_left_can_be_tried_again(fault: str, ag
     if again:
         assert ask(module, house, **REPAIR) == {"confirmed": True}
     else:
-        refused(module, house, "conflict", **REPAIR)
+        refused(module, house, "busy", **REPAIR)
 
 
 def test_a_repair_needs_the_controllers_offer() -> None:
@@ -446,6 +466,11 @@ def test_auto_repair_keeps_to_the_published_limits() -> None:
     house = plant(auto_repair_delay_min=120, auto_repair_delay_bounds=limits)
     for delay in (5, 14, 20, 361, 375):
         refused(module, house, "rejected", **AUTO | {"delay": delay})
+    # A delay between two steps, set in Home Assistant, does not lock the switch.
+    odd = plant(auto_repair_delay_min=100, auto_repair_delay_bounds=limits)
+    odd.relay = lambda: odd.checkers.update(
+        printer=repairable(auto_repair_enabled=False, auto_repair_delay_min=100, auto_repair_delay_bounds=limits))
+    assert ask(module, odd, **AUTO | {"delay": 100}) == {"confirmed": True}
     refused(module, house, "conflict", **AUTO | {"on": True, "delay": 120})
     house.relay = lambda: house.checkers.update(
         printer=repairable(auto_repair_enabled=False, auto_repair_delay_min=135, auto_repair_delay_bounds=limits))
@@ -462,7 +487,7 @@ def test_the_published_repair_carries_no_free_text() -> None:
     assert printer["healthReport"]["repair"] == {
         "status": "pending", "due": int(NOW.timestamp()) + 90, "last": LAST, "auto": True, "delay": 5, "min": 1, "max": 60, "step": 1,
     }
-    assert "Private text" not in json.dumps(rows)
+    assert "Private" not in json.dumps(rows)
     assert all("repair" not in row["healthReport"] for row in rows.values() if row["label"] == "Cloud")
 
 
@@ -482,3 +507,311 @@ def test_published_values_survive_appdaemons_own_changes(change: dict[str, Any],
 ])
 def test_a_repair_state_that_does_not_add_up_offers_nothing(change: dict[str, Any]) -> None:
     assert repair_state(repairable(**change)) is None
+
+
+def printer_repair(**changes: Any) -> dict[str, Any]:
+    rows = checker_rows("critical", compact_checkers({"printer": repairable(**changes)}), "hc")
+    repair: dict[str, Any] = next(iter(rows.values()))["healthReport"]["repair"]
+    return repair
+
+
+@pytest.mark.parametrize(("written", "shown"), [
+    ("Power cycling...", "Power cycling…"),
+    ("Restarting ESP32 (ESPHome software restart)...", "Restarting ESP32 (ESPHome software restart)…"),
+    ("Waiting for recovery... 30s/300s", "Waiting for recovery… 30s/300s"),
+    ("Recovered after 34s", "Recovered after 34s"),
+    ("Events resumed 34s after reload (binary_sensor.private_door)", "Events resumed 34s after reload (private door)"),
+    ("switch.private_outlet did not turn back on — check the outlet", "private outlet did not turn back on — check the outlet"),
+    ("Did not recover after 300s (attempt 2; retry at 14:05)", "Did not recover after 300s (attempt 2; retry at 2:05 PM)"),
+    ("Repair error: http://private.example refused", "Repair error: connection refused"),
+    ("Repair error: <Private at 0x7f3a5c> (attempt 12; retry at 00:05)", "Repair error (attempt 12; retry at 12:05 AM)"),
+    ("Cap reached: 3/3 restarts in 24h (next allowed 2031-12-16T09:05:00)",
+     "Cap reached: 3/3 restarts in 24h (next allowed Dec 16, 9:05 AM)"),
+    ("No loaded 'private_domain' config entry found", "No loaded 'private domain' config entry found"),
+    ("Study: Did not recover after 300s (attempt 2; retry at 14:05); Pink Room: Recovered after 34s\n",
+     "Study: Did not recover after 300s (attempt 2; retry at 2:05 PM); Pink Room: Recovered after 34s"),
+])
+def test_the_words_about_a_repair_are_shown(written: str, shown: str) -> None:
+    for status in ("in_progress", "success", "failed"):
+        assert printer_repair(status=status, detail=written)["says"] == shown
+    # The deployed card has no such line for a repair that rests or waits.
+    assert all("says" not in printer_repair(status=status, detail=written) for status in ("idle", "pending"))
+
+
+@pytest.mark.parametrize(("written", "shown"), [
+    ("Did not recover after 300s (attempt 2; retry at 14:05)", "Did not recover after 300s (attempt 2)"),
+    ("Repair error (attempt 2; next retry at 2031-12-16T09:05:00)", "Repair error (attempt 2)"),
+    ("Auto-heal failed; retry at 2031-12-16T09:05:00", "Auto-heal failed"),
+    # A limit of the controller holds for a tap as well.
+    ("Rate limited: next restart allowed 2031-12-16T09:05:00", "Rate limited: next restart allowed Dec 16, 9:05 AM"),
+])
+def test_no_next_try_is_promised_while_auto_repair_is_off(written: str, shown: str) -> None:
+    repair = printer_repair(
+        status="failed", detail=written, auto_repair_enabled=False, device_repairs={"Pink Room": {"status": "failed", "detail": written}},
+    )
+    assert repair["auto"] is False
+    assert (repair["says"], repair["devices"][0]["says"]) == (shown, shown)
+
+
+@pytest.mark.parametrize("written", [
+    "https://private.example/status", "192.0.2.7", "@", "Rate limited: next restart allowed 2031-13-16T09:05:00",
+    "Did not recover after 300s (attempt 2; retry at 25:05)", "x" * 300, "", None, 5, ["Power cycling..."],
+])
+def test_a_repair_with_nothing_to_read_says_nothing(written: object) -> None:
+    repair = printer_repair(status="failed", detail=written, device_repairs={"Pink Room": {"status": "failed", "detail": written}})
+    assert "says" not in repair
+    assert repair["devices"] == [{"name": "Pink Room", "status": "failed", "says": None}]
+
+
+def test_each_fan_has_its_own_repair() -> None:
+    fan = {"last_repair_attempt": LAST, "attempts": 2, "next_retry_at": wall(600)}
+    repair = printer_repair(status="in_progress", detail="Repairing Pink Room", device_repairs={
+        "Study": fan | {"status": "failed", "detail": "Did not recover after 300s (attempt 2; retry at 09:40)"},
+        "Pink Room": fan | {"status": "in_progress", "detail": "Waiting for recovery... 15s/300s"},
+        "Blue Room": fan | {"status": "idle", "detail": ""}, "White Room": fan | {"status": "odd"}, "Living Room": "odd",
+        "Private Room": fan | {"status": "failed", "detail": "Private"},
+    })
+    assert repair["says"] == "Repairing Pink Room"
+    assert repair["devices"] == [
+        {"name": "Pink Room", "status": "in_progress", "says": "Waiting for recovery… 15s/300s"},
+        {"name": "Study", "status": "failed", "says": "Did not recover after 300s (attempt 2; retry at 9:40 AM)"},
+    ]
+    nothing: tuple[object, ...] = (None, [], {}, {"Study": fan | {"status": "idle"}})
+    assert all("devices" not in printer_repair(device_repairs=raw) for raw in nothing)
+
+
+SOURCES = Path(__file__).resolve().parents[3] / "appdaemon" / "apps" / "health_checks" / "checker_apps"
+# What a checker writes beside a repair that rests or waits.
+RESTING = ("Auto-repair at ", "Auto-restart at ", "Auto-repair pending", "Cancelled by user — deferred ")
+
+
+def written(node: ast.AST) -> str:
+    """The sentence of a source line, with something plausible in each of its gaps."""
+    if isinstance(node, ast.Constant):
+        return node.value if type(node.value) is str else ""
+    if isinstance(node, ast.Call) and ast.unparse(node.func) == "with_note":
+        return written(node.args[0]) + " (the outlet never reported off — it may not have been power cycled)"
+    text = ""
+    for part in node.values if isinstance(node, ast.JoinedStr) else ():
+        gap = "" if isinstance(part, ast.Constant) else ast.unparse(part)
+        text += str(part.value) if isinstance(part, ast.Constant) else next(value for name, value in {
+            "isoformat": "2031-12-16T09:05:00", "strftime": "09:05", "active_fan": "Study", "_domain": "'unifiprotect'",
+            "fresh_entity": "binary_sensor.door", "{detail}": "Did not recover after 300s", "exc": "Private", "": "3",
+        }.items() if name in gap)
+    return text
+
+
+def test_no_sentence_a_repairable_checker_writes_loses_a_word() -> None:
+    if not SOURCES.is_dir():
+        pytest.skip("the AppDaemon apps are not part of this checkout")
+    found = set()
+    for name in ("fan_health_checker", "repairable_device_checker", "repairable_network_protocol_checker",
+                 "protect_health_checker", "shade_gateway_checker", "spa_health_checker"):
+        for node in ast.walk(ast.parse(next(SOURCES.glob(f"*/{name}.py")).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in ("self._repair_detail", "fr['detail']"):
+                found.add(written(node.value))
+            elif isinstance(node, ast.Call) and ast.unparse(node.func).endswith("_repair_failure"):
+                found.add(written(node.args[-1]))
+    told = {text for text in found if text and not text.startswith(RESTING)}
+    assert len(told) > 25
+    # Something left out would leave a mark that the checker did not write.
+    assert {text for text in told if printer_repair(status="failed", detail=text).get("says", "…").count("…") != text.count("...")} == set()
+
+
+@pytest.mark.parametrize("name", [
+    "repairable_network_protocol_checker", "repairable_device_checker", "fan_health_checker", "shade_gateway_checker", "spa_health_checker",
+    "protect_health_checker",
+])
+def test_every_checker_ignores_a_start_while_its_repair_runs(name: str) -> None:
+    """HEARD_SECONDS is only this short because of it."""
+    if not SOURCES.is_dir():
+        pytest.skip("the AppDaemon apps are not part of this checkout")
+    tree = ast.parse(next(SOURCES.glob(f"*/{name}.py")).read_text(encoding="utf-8"))
+    starts = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in ("_start_repair", "_start_manual_repair")]
+    (guard,) = [next(part for part in start.body if isinstance(part, ast.If)) for start in starts]
+    assert ast.unparse(guard.test) in ("self._repair_status == REPAIR_IN_PROGRESS", "self._is_any_repair_active()")
+    assert isinstance(guard.body[-1], ast.Return)
+
+
+# --- The whole way, from two walls to a stand-in for AppDaemon ---
+
+
+class Printer:
+    """The controller with its printer checker, as deployed. A start while a repair runs is ignored, but published."""
+
+    def __init__(self, house: House, r: Cards) -> None:
+        self.house = house
+        self.state: dict[str, Any] = dict(house.checkers["printer"]["repair_state"])
+        self.cycles = 0
+        self.deaf = self.late = False
+        self.join(r)
+
+    def join(self, r: Cards) -> None:
+        self.r, relayed = r, r.ha.handle
+
+        def handle(conn: MockHAConnection, msg: dict[str, Any]) -> None:
+            relayed(conn, msg)
+            if msg["type"] == "call_service" and not self.deaf:
+                self.hear(msg["service_data"]["command"])
+
+        r.ha.handle = handle  # type: ignore[method-assign]
+
+    def hear(self, command: str) -> None:
+        assert command == "start_repair"
+        if self.state["status"] != "in_progress":
+            self.cycles += 1
+            self.state |= {"status": "in_progress", "detail": "Power cycling...", "last_repair_attempt": wall(self.cycles)}
+            if self.late:  # AppDaemon has acted, and Home Assistant does not know it yet.
+                return
+        self.publish()
+
+    def publish(self, **changes: Any) -> None:
+        self.state |= changes
+        self.house.checkers["printer"] = repairable(**self.state)
+        self.r.ha.push_raw_event({"c": {PUBLISHER: {"+": {"a": self.house.attributes[PUBLISHER]}}}})
+
+    @property
+    def commands(self) -> int:
+        return len(self.r.ha.service_calls)
+
+
+def tap(last: str | None = LAST) -> bytes:
+    return json.dumps({"name": "health", "body": REPAIR | {"last": last}}).encode()
+
+
+@async_test
+async def test_two_walls_at_once_start_one_repair(monkeypatch: pytest.MonkeyPatch) -> None:
+    house = plant()
+    async with walls(monkeypatch, house) as r:
+        printer = Printer(house, r)
+        _, first = await r.display_epoch()
+        _, second = await r.display_epoch(SECOND)
+        codes = [answer.status_code for answer in await asyncio.gather(
+            r.request(first, raw=tap()), r.request(second, address=SECOND, raw=tap()), r.request(first, raw=tap()))]
+        assert codes.count(200) == 1 and set(codes) <= {200, 409, 429}
+        # The same tap once more from either wall, while it runs and when it is over.
+        for status in ("in_progress", "failed", "success", "idle"):
+            printer.publish(status=status)
+            await settle()
+            for epoch, address in ((first, FIRST), (second, SECOND)):
+                assert (await r.request(epoch, address=address, raw=tap())).status_code == 409
+        assert (printer.commands, printer.cycles) == (1, 1)
+
+
+@pytest.mark.parametrize("heard", [True, False])
+@async_test
+async def test_a_lost_answer_is_not_asked_for_again(monkeypatch: pytest.MonkeyPatch, heard: bool) -> None:
+    house = plant()
+    async with walls(monkeypatch, house) as r:
+        printer = Printer(house, r)
+        printer.deaf = not heard
+        r.ha.hold_acks = True
+        one, first = await r.display_epoch()
+        two, second = await r.display_epoch(SECOND)
+        waiting = asyncio.create_task(r.request(first, raw=tap()))
+        while not printer.commands:
+            await asyncio.sleep(0)
+        while not waiting.done():
+            # The walls stay connected while they wait.
+            await r.clock.advance(1)
+            for display in (one, two):
+                for beat in of_type(display.drain(), "heartbeat"):
+                    await display.send(beat)
+        assert (await waiting).status_code == 504
+        r.ha.hold_acks = False
+        # A person taps again, on either wall. Whether or not the first one arrived, nothing more is sent.
+        # The list shows a repair that runs. It shows nothing of one that was lost, so that is no conflict.
+        for epoch, address in ((first, FIRST), (second, SECOND)):
+            assert (await r.request(epoch, address=address, raw=tap())).status_code == (409 if heard else 429)
+        assert (printer.commands, printer.cycles) == (1, int(heard))
+
+
+@pytest.mark.parametrize("lost", [True, False])
+@async_test
+async def test_a_start_with_no_answer_can_be_repeated_after_the_next_heartbeat(monkeypatch: pytest.MonkeyPatch, lost: bool) -> None:
+    """Also when the first one did arrive and only its report is late, the printer loses its power once."""
+    monkeypatch.setattr(ha, "CHECKS", 1)
+    monkeypatch.setattr(ha, "CHECK_SECONDS", 0)
+    house = plant()
+    async with walls(monkeypatch, house) as r:
+        printer = Printer(house, r)
+        printer.deaf, printer.late = lost, not lost
+        _, first = await r.display_epoch()
+        _, second = await r.display_epoch(SECOND)
+        assert (await r.request(first, raw=tap())).status_code == 504
+        for epoch, address in ((first, FIRST), (second, SECOND)):
+            assert (await r.request(epoch, address=address, raw=tap())).status_code == 429
+        assert printer.commands == 1
+        printer.deaf = printer.late = False
+        r.ha.push_raw_event({"c": {ha.HEARTBEAT: {"+": {"s": wall(40).replace("T", " ")}}}})
+        await settle()
+        answers = [(await r.request(epoch, address=address, raw=tap())).status_code for epoch, address in ((second, SECOND), (first, FIRST))]
+        assert answers == [200, 409]
+        assert (printer.commands, printer.cycles) == (2, 1)
+
+
+@pytest.mark.parametrize("told", [True, False])
+@async_test
+async def test_a_gateway_that_restarts_in_the_middle_repairs_once(monkeypatch: pytest.MonkeyPatch, told: bool) -> None:
+    """The new one has no memory of the tap. The published repair tells it, and before that the checker ignores a second start."""
+    house = plant()
+    async with walls(monkeypatch, house) as r:
+        printer = Printer(house, r)
+        printer.late = not told
+        r.ha.hold_acks = True
+        _, epoch = await r.display_epoch()
+        waiting = asyncio.create_task(r.request(epoch, raw=tap()))
+        while not printer.commands:
+            await asyncio.sleep(0)
+        waiting.cancel()
+    assert printer.cycles == 1 and house.checkers["printer"]["repair_state"]["status"] == ("in_progress" if told else "idle")
+    async with walls(monkeypatch, house) as r:
+        printer.join(r)
+        # The old epoch opens nothing on the new gateway, so a wall that has not noticed cannot repeat its tap.
+        assert (await r.request(epoch, raw=tap())).status_code == 403
+        _, epoch = await r.display_epoch()
+        answers = [(await r.request(epoch, raw=tap())).status_code for _ in range(2)]
+        assert (answers, printer.commands) == (([409, 409], 0) if told else ([200, 409], 1))
+        printer.publish(status="success", detail="Recovered after 34s")
+        await settle()
+        assert (await r.request(epoch, raw=tap())).status_code == 409
+        assert printer.cycles == 1
+
+
+@async_test
+async def test_a_repair_that_fails_says_why_and_can_be_asked_for_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    house = plant()
+    async with walls(monkeypatch, house) as r:
+        printer = Printer(house, r)
+        client, epoch = await r.display_epoch()
+        assert (await r.request(epoch, raw=tap())).json() == {"confirmed": True}
+        printer.publish(status="failed", detail="Did not recover after 300s")
+        await settle()
+        shown = json.dumps(client.drain())
+        assert "Power cycling" in shown and "Did not recover after 300s" in shown
+        assert (await r.request(epoch, raw=tap())).status_code == 409
+        assert (await r.request(epoch, raw=tap(wall(1)))).json() == {"confirmed": True}
+        assert (printer.commands, printer.cycles) == (2, 2)
+
+
+def test_a_repair_the_controller_refuses_is_answered_and_can_be_asked_for_again() -> None:
+    house, module = plant(), ha.for_home(repair=True)
+
+    def refuse(detail: str) -> Callable[[], None]:
+        return lambda: house.checkers.update(printer=repairable(status="failed", detail=detail))
+
+    limited = f"Rate limited: next restart allowed {wall(600)}"
+    # The same reason again is no news, but its limit still holds, so nobody waits for an answer.
+    for detail in (f"Rate limited: next restart allowed {wall(300)}", limited, limited, "No repair button configured", "No repair button configured"):
+        house.relay = refuse(detail)
+        assert ask(module, house, **REPAIR) == {"confirmed": True}
+    assert len(house.calls) == 5
+    # Without a limit, or once it is over, the old reason answers nothing, and the tap stays held.
+    for old in (f"Cap reached: 3/3 restarts in 24h (next allowed {wall(-60)})", "Did not recover after 300s"):
+        module = ha.for_home(repair=True)
+        house.relay = refuse(old)
+        house.relay()
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ask(module, house, **REPAIR)
+        refused(module, house, "busy", **REPAIR)
+    assert len(house.calls) == 7

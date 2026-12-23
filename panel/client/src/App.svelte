@@ -1,6 +1,5 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { EVERYDAY_LAYOUT } from './core/layout.ts'
   import { dropEarly, opening } from './core/opening.ts'
   import { hrefFor } from './core/router.ts'
   import { bannerText, paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
@@ -21,13 +20,11 @@
     homeView,
     now,
     openTheme,
-    resetLayout,
     route,
     session,
     theme,
     themeOpen,
     toggleArrange,
-    undoArrange,
     version,
     view,
   } from './shell/runtime.ts'
@@ -68,9 +65,11 @@
     }
     return $view.viewId === $route.viewId ? staleNotice($live, $route.viewId) : null
   })
-  const pickedLabel = $derived(EVERYDAY_LAYOUT.slots.find((slot) => slot.id === $arrange.picked)?.label)
-  // Keep room for a connection notice even when a card is selected.
-  const hint = $derived(pickedLabel ? `Tap the card to swap with ${pickedLabel}.` : 'Tap two cards to swap them.')
+  // The line with Undo and Reset loads with what moves the cards. If that cannot load, Arrange ends (runtime.ts).
+  let ArrangeBar = $state.raw<typeof import('./views/ArrangeBar.svelte').default>()
+  $effect(() => {
+    if ($arrange.on && !ArrangeBar) void import('./views/ArrangeBar.svelte').then(module => ArrangeBar = module.default, () => {})
+  })
 
   // Back, Escape and a second tap on Theme all close the picker and hand focus back to the Theme button.
   function shutTheme(): void {
@@ -161,15 +160,9 @@
         <Icon name="alert" /><span class="grow clamp2">{banner}</span>
       </div>
     {/if}
-    {#if $arrange.on}
-      <div class="banner tint grow" role="status" data-testid="arrange-bar">
-        <span class="grow clamp2">{hint}</span>
-        <button type="button" class="chip" data-testid="arrange-undo" disabled={$arrange.undo.length === 0} onclick={undoArrange}>
-          <Icon name="undo" />Undo
-        </button>
-        <button type="button" class="chip" data-testid="arrange-reset" onclick={resetLayout}>Reset</button>
-      </div>
-    {:else if !banner}
+    {#if $arrange.on && ArrangeBar}
+      <ArrangeBar />
+    {:else if $arrange.on || !banner}
       <span class="grow"></span>
     {/if}
     <div class="row">

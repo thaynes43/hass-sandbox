@@ -65,6 +65,10 @@
   rotate: -45deg;
   margin-bottom: 0.12em;
 }
+/* A dependency that is well shows what it is, as on the original card. */
+.checkers [data-state='ok'] [role='img']:has(svg) { background: none; color: light-dark(#006959, #79e1b2); }
+.checkers [role='img'] svg { width: 1.2em; height: 1.2em; stroke-width: 2.4; }
+.checkers :has(> svg)::before { display: none; }
 .checkers :is([data-state='warning'], [data-state='degraded']) [role='img'] {
   background: var(--caution);
 }
@@ -75,7 +79,7 @@
 .checkers [data-state='critical'] [role='img']::before { content: '×'; }
 
 /* How long the fault has lasted, as on the original card. */
-.checkers .failing { font-weight: 400; }
+.checkers .failing { font-weight: 400; white-space: nowrap; }
 /* Half a column says how the checks are in one line. They stay in the page, for the ring round a fault. */
 [data-fit='half'] .checkers, .checkers .rest, .failing:empty { display: none; }
 

@@ -24,6 +24,8 @@ const startedBy = {
     'src/views/MusicAssistant.svelte', 'acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
     'src/core/timer-send.ts',
   ].map((source) => [source, 'a tap on a card'])),
+  // Holds src/shell/arrange.ts. Home starts it with its Arrange button only, and Theme and Diagnostics take it along.
+  common: 'a tap on the Arrange button',
   'src/views/Theme.svelte': 'a tap on the theme button, or a saved palette with a dress',
   'src/views/Room.svelte': 'the address of a room',
   'src/views/ConnectedRoom.svelte': 'the address of a room',
@@ -359,11 +361,11 @@ export function measureBundle(directory) {
  * Without either it was merged into another file.
  */
 const independent = {
-  both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte'],
+  both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte', 'src/shell/arrange.ts'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const groupOf = { 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'chime' }
-const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime', 'parts', 'timers']
+const groupOf = { 'src/shell/arrange.ts': 'common', 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'timers' }
+const sharedFiles = ['index', 'rolldown-runtime', 'common', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
