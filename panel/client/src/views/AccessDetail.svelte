@@ -165,7 +165,7 @@
     border-radius: var(--card);
     overflow: hidden;
     background: var(--canvas);
-    color: white;
+    color: var(--muted);
   }
   .access-sheets.watch {
     grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
@@ -187,7 +187,7 @@
     color: var(--ink);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 45%, transparent);
   }
-  .access-card[data-status='locked'], .access-card[data-status='closed'] { --access-accent: var(--good); }
+  .access-card[data-status='locked'], .access-card[data-status='closed'] { --access-accent: var(--ok); }
   .access-card.moving { --access-accent: var(--ink); background: color-mix(in srgb, var(--moving) 45%, var(--surface)); }
   .access-card.warn { --access-accent: var(--on-attention); background: color-mix(in srgb, var(--attention) 42%, var(--surface)); }
   .access-card.fail { --access-accent: var(--on-error); background: color-mix(in srgb, var(--error) 50%, var(--surface)); }

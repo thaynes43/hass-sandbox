@@ -97,7 +97,7 @@
 
 <article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
   {#if kind === 'light' || kind === 'fan'}
-    <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'light-dark(#f0a63a, #e9b25c)' : null}>
+    <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'var(--glow)' : null}>
       <Slider {level} {of} {shown} ondraft={value => draft = value} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
     </div>
   {:else if kind === 'cover'}

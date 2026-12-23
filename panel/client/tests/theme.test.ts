@@ -124,7 +124,8 @@ test('applying a choice sets the two attributes the stylesheet reads and nothing
 
 // The stylesheet's palettes
 
-const ROLES = [
+/** What every palette defines in its own block. */
+const PALETTE_ROLES = [
   'canvas',
   'surface',
   'high',
@@ -135,11 +136,20 @@ const ROLES = [
   'on-primary',
   'selected',
   'on-selected',
-  'attention',
-  'on-attention',
-  'error',
-  'on-error',
 ]
+
+/** What a color means. The root block gives each one a value; a palette sets the ones its own colors need. */
+const MEANING_ROLES = [
+  'ok', 'caution', 'critical', 'unknown',
+  'attention', 'on-attention', 'error', 'on-error', 'moving',
+  'warm', 'cool', 'lit', 'glow',
+  'alarm', 'on-alarm', 'alarm-edge',
+  'cue-house', 'cue-plans', 'cue-kitchen', 'cue-media',
+  'sky-cloud', 'sky-sun', 'sky-rain', 't10', 't32', 't52', 't70', 't85', 't100',
+  'sheen', 'rim', 'shade', 'scrim',
+]
+
+const ROLES = [...PALETTE_ROLES, ...MEANING_ROLES]
 
 /** Text on its fill, for every place the stylesheet puts one role on another. */
 const TEXT_PAIRS: readonly (readonly [text: string, fill: string])[] = [
@@ -158,24 +168,51 @@ const TEXT_PAIRS: readonly (readonly [text: string, fill: string])[] = [
   ['on-selected', 'surface'],
   ['on-attention', 'attention'],
   ['on-error', 'error'],
+  ['ink', 'moving'],
+  ['on-alarm', 'alarm'],
+  // Words in a state's or a reading's color: a healthy check, heating and cooling, a light that is on.
+  ['ok', 'surface'],
+  ['warm', 'surface'],
+  ['cool', 'surface'],
+  ['lit', 'surface'],
 ]
 
-type Tokens = Record<string, { light: string; dark: string; raw: string }>
+/** Marks: a state's sign, a family's icon and the sky. Each keeps 3:1 on the card. */
+const SIGNS = ['ok', 'caution', 'critical', 'unknown', 'cue-house', 'cue-plans', 'cue-kitchen', 'cue-media', 'sky-cloud', 'sky-sun', 'sky-rain']
+const STATES = ['ok', 'caution', 'critical', 'unknown']
+const SCALE = ['t10', 't32', 't52', 't70', 't85', 't100']
+const SCHEMES = ['light', 'dark'] as const
+type Scheme = (typeof SCHEMES)[number]
 
-function tokensOf(rule: postcss.Rule): Tokens {
-  const tokens: Tokens = {}
-  rule.walkDecls(/^--/, (declaration) => {
-    const pair = /^light-dark\((#[0-9a-f]{6}),\s*(#[0-9a-f]{6})\)$/.exec(declaration.value)
-    tokens[declaration.prop.slice(2)] = { light: pair?.[1] ?? '', dark: pair?.[2] ?? '', raw: declaration.value }
-  })
-  return tokens
+/** Each custom property as written, from the root block and then the palette's own. */
+function declared(rule: postcss.Rule): Record<string, string> {
+  const values: Record<string, string> = {}
+  rule.walkDecls(/^--/, (declaration) => void (values[declaration.prop.slice(2)] = declaration.value))
+  return values
 }
 
+/** The flat color a role ends up as on the page root, in one scheme: light-dark() picks, var() follows. */
+function resolve(values: Record<string, string>, role: string, scheme: Scheme, seen: string[] = []): string {
+  assert.ok(!seen.includes(role), `a loop through ${[...seen, role].join(' > ')}`)
+  let value = values[role]?.trim() ?? ''
+  const pair = /^light-dark\(\s*([^,]+?)\s*,\s*([^,]+?)\s*\)$/.exec(value)
+  if (pair) value = scheme === 'light' ? pair[1] : pair[2]
+  const reference = /^var\(--([\w-]+)\)$/.exec(value)
+  if (reference) return resolve(values, reference[1], scheme, [...seen, role])
+  assert.match(value, /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/, `${role} ${scheme}: ${values[role]}`)
+  return value
+}
+
+const rgbOf = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+const linear = (channel: number) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+const gamma = (channel: number) => {
+  const c = Math.min(1, Math.max(0, channel))
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055
+}
+const hexOf = (rgb: number[]) => `#${rgb.map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255).toString(16).padStart(2, '0')).join('')}`
+
 function luminance(hex: string): number {
-  const [r, g, b] = [1, 3, 5].map((at) => {
-    const channel = Number.parseInt(hex.slice(at, at + 2), 16) / 255
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
-  })
+  const [r, g, b] = rgbOf(hex).map(linear)
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
@@ -184,77 +221,221 @@ function contrast(first: string, second: string): number {
   return (high + 0.05) / (low + 0.05)
 }
 
-// A role stands in the palette's own block, or in the root block when every palette may share it.
+/** color-mix(in srgb, first share%, second), as the stylesheet writes it. */
+function mix(first: string, share: number, second: string): string {
+  const [a, b] = [rgbOf(first), rgbOf(second)]
+  return hexOf(a.map((channel, at) => channel * share + b[at] * (1 - share)))
+}
+
+/** CIELAB, D65. */
+function lab(hex: string): [number, number, number] {
+  const [r, g, b] = rgbOf(hex).map(linear)
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116)
+  const [x, y, z] = [
+    f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047),
+    f(0.2126 * r + 0.7152 * g + 0.0722 * b),
+    f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883),
+  ]
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)]
+}
+
+const difference = (first: string, second: string) => Math.hypot(...lab(first).map((value, at) => value - lab(second)[at]))
+const chroma = (hex: string) => Math.hypot(lab(hex)[1], lab(hex)[2])
+
+/** How a color looks without red or without green cones (Machado, Oliveira and Fernandes 2009, full severity). */
+const VISION = {
+  normal: null,
+  protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.01182, 0.04294, 0.968881]],
+} as const
+
+function seenWith(vision: keyof typeof VISION, hex: string): string {
+  const matrix = VISION[vision]
+  if (!matrix) return hex
+  const rgb = rgbOf(hex).map(linear)
+  return hexOf(matrix.map((row) => gamma(row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])))
+}
+
 const root = rulesFor(':root').find((rule) => rule.selector === ':root')
 assert.ok(root)
-const shared = Object.fromEntries(Object.entries(tokensOf(root)).filter(([name]) => ROLES.includes(name)))
-const palettes = new Map([...paletteRules].map(([id, rule]) => [id, { rule, tokens: { ...shared, ...tokensOf(rule) } }]))
+const rootValues = declared(root)
+const palettes = new Map([...paletteRules].map(([id, rule]) => {
+  const own = declared(rule)
+  const values = { ...rootValues, ...own }
+  const color = (role: string, scheme: Scheme) => resolve(values, role, scheme)
+  return [id, { rule, own, values, color }]
+}))
 
-test('every palette defines every color role once, as a light and a dark flat color', () => {
-  for (const [id, { tokens }] of palettes) {
-    for (const role of ROLES) {
-      assert.match(tokens[role]?.light ?? '', /^#[0-9a-f]{6}$/, `${id} ${role} light (${tokens[role]?.raw})`)
-      assert.match(tokens[role]?.dark ?? '', /^#[0-9a-f]{6}$/, `${id} ${role} dark (${tokens[role]?.raw})`)
+test('every palette defines its own colors once, and sets a meaning only where it needs its own', () => {
+  for (const [id, { own }] of palettes) {
+    for (const role of PALETTE_ROLES) {
+      assert.match(own[role] ?? '', /^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/, `${id} ${role}`)
     }
-    // The only other per-palette values are the two corner radii.
-    assert.deepEqual(Object.keys(tokens).sort(), [...ROLES, 'card', 'control'].sort(), id)
-    assert.match(tokens.card.raw, /^\d+px$/, id)
-    assert.match(tokens.control.raw, /^\d+px$/, id)
+    for (const name of Object.keys(own)) assert.ok([...ROLES, 'card', 'control'].includes(name), `${id} sets --${name}, which no role names`)
+    assert.match(own.card ?? '', /^\d+px$/, id)
+    assert.match(own.control ?? '', /^\d+px$/, id)
+  }
+  // The root block holds every meaning and none of a palette's own colors.
+  for (const role of MEANING_ROLES) assert.ok(role in rootValues, `the root block lacks --${role}`)
+  for (const role of PALETTE_ROLES) assert.ok(!(role in rootValues) || paletteRules.get('noctis') === root, role)
+})
+
+test('every role is a flat color in every palette and mode, and the states and the page are opaque', () => {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      for (const role of ROLES) {
+        const value = color(role, scheme)
+        if (!['sheen', 'rim', 'shade', 'scrim'].includes(role)) assert.equal(value.length, 7, `${id} ${scheme} ${role} is see-through`)
+      }
+    }
   }
 })
 
 test('text meets 4.5:1 on every fill it is drawn on, muted text included, in light and dark', () => {
-  for (const [id, { tokens }] of palettes) {
-    for (const scheme of ['light', 'dark'] as const) {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
       for (const [text, fill] of TEXT_PAIRS) {
-        const ratio = contrast(tokens[text][scheme], tokens[fill][scheme])
+        const ratio = contrast(c(text), c(fill))
         assert.ok(ratio >= 4.5, `${id} ${scheme}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`)
       }
+      // A ringing timer's words hold at the dark end of its gradient too (timers.css).
+      const deep = mix(c('alarm'), 0.8, '#000000')
+      assert.ok(contrast(c('on-alarm'), deep) >= 4.5, `${id} ${scheme}: on-alarm at the end of the ring`)
+      // A device in fault mixes its fill into the card (DeviceTile), and its words stay readable.
+      assert.ok(contrast(c('on-error'), mix(c('error'), 0.48, c('surface'))) >= 4.5, `${id} ${scheme}: on-error on a faulted tile`)
       // The selected outline and the warning fill stand out from the card they sit on or beside.
-      assert.ok(contrast(tokens.primary[scheme], tokens.surface[scheme]) >= 3, `${id} ${scheme}: selected outline`)
-      assert.notEqual(tokens.attention[scheme], tokens.selected[scheme], `${id} ${scheme}: warning and selected`)
-      assert.notEqual(tokens.attention[scheme], tokens.error[scheme], `${id} ${scheme}: warning and error`)
+      assert.ok(contrast(c('primary'), c('surface')) >= 3, `${id} ${scheme}: selected outline`)
+      assert.notEqual(c('attention'), c('selected'), `${id} ${scheme}: warning and selected`)
+      assert.notEqual(c('attention'), c('error'), `${id} ${scheme}: warning and error`)
     }
   }
 })
 
-test('amber is one color in every palette, and red is, except where the palette itself is red', () => {
-  for (const [id, { rule }] of palettes) {
-    const own = Object.keys(tokensOf(rule)).filter((name) => name in shared)
-    assert.deepEqual(own, id === 'christmas' ? ['error', 'on-error'] : [], id)
+test('every sign keeps 3:1 on its card, and the mark drawn inside a state keeps 3:1 on it', () => {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      for (const sign of SIGNS) {
+        const ratio = contrast(c(sign), c('surface'))
+        assert.ok(ratio >= 3, `${id} ${scheme}: ${sign} on surface is ${ratio.toFixed(2)}:1`)
+      }
+      // Health draws its tick, "!", "–", "×" and "?" in the card's color on the state's (checkers.css).
+      for (const state of STATES) {
+        const ratio = contrast(c('surface'), c(state))
+        assert.ok(ratio >= 3, `${id} ${scheme}: the mark on ${state} is ${ratio.toFixed(2)}:1`)
+      }
+    }
   }
-  assert.deepEqual(Object.keys(shared).sort(), ['attention', 'error', 'on-attention', 'on-error'])
 })
 
-test('Christmas headings and readings stay legible at the cranberry end of the gradients', () => {
-  const tokens = palettes.get('christmas')?.tokens
-  assert.ok(tokens)
-  for (const scheme of ['light', 'dark'] as const) {
+test('an untinted key has a visible shape on a card and on a sheet in every palette', () => {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      // Sheets are the canvas mixed into the surface (kitchen.css).
+      const sheet = mix(c('canvas'), 0.6, c('surface'))
+      assert.ok(contrast(c('high'), c('surface')) >= 1.4, `${id} ${scheme}: a key on a card is ${contrast(c('high'), c('surface')).toFixed(2)}:1`)
+      assert.ok(contrast(c('high'), sheet) >= 1.25, `${id} ${scheme}: a key on a sheet is ${contrast(c('high'), sheet).toFixed(2)}:1`)
+    }
+  }
+})
+
+test('the four states stay apart in every palette and mode, also without red or green cones', () => {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      for (const vision of Object.keys(VISION) as (keyof typeof VISION)[]) {
+        for (const [at, first] of STATES.entries()) {
+          for (const second of STATES.slice(at + 1)) {
+            const apart = difference(seenWith(vision, color(first, scheme)), seenWith(vision, color(second, scheme)))
+            assert.ok(apart >= 15, `${id} ${scheme} ${vision}: ${first} and ${second} differ by ${apart.toFixed(1)}`)
+          }
+        }
+      }
+    }
+  }
+})
+
+test('a fault and a ringing timer are the strongest colors on the page, and a fault is never decoration', () => {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const c = (role: string) => color(role, scheme)
+      const page = ['canvas', 'surface', 'high', 'selected', 'line']
+      for (const loud of ['critical', 'alarm']) {
+        for (const fill of page) assert.ok(chroma(c(loud)) > chroma(c(fill)), `${id} ${scheme}: ${fill} is as strong as ${loud}`)
+        for (const fill of [...page, 'primary']) {
+          assert.ok(difference(c(loud), c(fill)) >= 25, `${id} ${scheme}: ${loud} is near ${fill} (${difference(c(loud), c(fill)).toFixed(1)})`)
+        }
+      }
+      for (const cue of ['cue-plans', 'cue-media']) {
+        assert.ok(difference(c('critical'), c(cue)) >= 15, `${id} ${scheme}: critical is near ${cue}`)
+      }
+      assert.ok(difference(c('alarm'), c('caution')) >= 10, `${id} ${scheme}: a ringing timer looks like a warning`)
+    }
+  }
+})
+
+test('the temperature scale reads cold to warm in every palette, and no step looks like a state', () => {
+  for (const [id, { color }] of palettes) {
+    for (const scheme of SCHEMES) {
+      const step = SCALE.map((role) => color(role, scheme))
+      const [, , b10] = lab(step[0])
+      const [, , b32] = lab(step[1])
+      const [, , b70] = lab(step[3])
+      const [, a85] = lab(step[4])
+      const [, a100] = lab(step[5])
+      assert.ok(b10 < -5 && b32 < -5, `${id} ${scheme}: the cold end is not blue`)
+      assert.ok(b70 > 35, `${id} ${scheme}: 70 °F is not golden`)
+      assert.ok(a85 > 20 && a100 > 30 && a100 > a85, `${id} ${scheme}: the warm end does not redden`)
+      for (const [at, value] of step.entries()) {
+        if (at) assert.ok(difference(value, step[at - 1]) >= 12, `${id} ${scheme}: ${SCALE[at - 1]} and ${SCALE[at]} look alike`)
+        for (const state of ['ok', 'critical']) {
+          assert.ok(difference(value, color(state, scheme)) >= 10, `${id} ${scheme}: ${SCALE[at]} looks like ${state}`)
+        }
+      }
+    }
+  }
+})
+
+test('Christmas sets its own states in its first-frame block, and its fault is never the cranberry of the dress', () => {
+  const christmas = palettes.get('christmas')
+  assert.ok(christmas)
+  for (const role of ['ok', 'caution', 'critical', 'unknown', 'error', 'on-error', 'alarm', 'on-alarm', 'alarm-edge']) {
+    assert.ok(role in christmas.own, `Christmas inherits --${role}`)
+  }
+  for (const scheme of SCHEMES) {
+    const c = (role: string) => christmas.color(role, scheme)
+    // Headings and readings stay legible at the cranberry end of the gradients.
     for (const role of ['ink', 'muted', 'primary']) {
-      assert.ok(contrast(tokens[role][scheme], tokens.selected[scheme]) >= 4.5, `${scheme} ${role} on selected`)
+      assert.ok(contrast(c(role), c('selected')) >= 4.5, `${scheme} ${role} on selected`)
     }
+    // The fault is vermilion, apart from the cranberry, in hue and in lightness.
+    for (const deco of ['primary', 'selected', 'cue-plans']) {
+      assert.ok(difference(c('critical'), c(deco)) >= 25, `${scheme}: critical is near ${deco}`)
+    }
+    assert.ok(difference(c('error'), c('selected')) >= 12, `${scheme}: a fault's fill is near the selected fill`)
+    // The ok tick is a Christmas green, a green the card already has: pine in light, a soft pine in dark.
+    const [, a, b] = lab(c('ok'))
+    assert.ok(a < -15 && b > 0, `${scheme}: ok is not a pine green`)
   }
 })
 
 test('the palettes look different, and Noctis keeps its navy and a tighter card', () => {
-  for (const scheme of ['light', 'dark'] as const) {
+  for (const scheme of SCHEMES) {
     for (const role of ['canvas', 'primary', 'selected']) {
-      const seen = new Set([...palettes.values()].map(({ tokens }) => tokens[role][scheme]))
+      const seen = new Set([...palettes.values()].map(({ color }) => color(role, scheme)))
       assert.equal(seen.size, PALETTES.length, `${role} ${scheme}`)
     }
   }
-  const noctis = palettes.get('noctis')?.tokens
+  const noctis = palettes.get('noctis')
   assert.ok(noctis)
-  assert.equal(noctis.canvas.dark, '#101827')
-  assert.equal(noctis.surface.dark, '#1c2b40')
-  assert.equal(noctis.ink.dark, '#ffffff')
-  assert.equal(noctis.muted.dark, '#bacbdf')
-  const radius = (id: string) => Number.parseInt(palettes.get(id as 'noctis')?.tokens.card.raw ?? '', 10)
+  assert.deepEqual(['canvas', 'surface', 'ink', 'muted'].map((role) => noctis.color(role, 'dark')), ['#101827', '#1c2b40', '#ffffff', '#bacbdf'])
+  const radius = (id: string) => Number.parseInt(palettes.get(id as 'noctis')?.own.card ?? '', 10)
   assert.ok(radius('noctis') < radius('everyday'))
   // Everyday keeps the colors and corners it shipped with.
-  const everyday = palettes.get('everyday')?.tokens
+  const everyday = palettes.get('everyday')?.own
   assert.deepEqual(
-    [everyday?.canvas.raw, everyday?.primary.raw, everyday?.card.raw, everyday?.control.raw],
+    [everyday?.canvas, everyday?.primary, everyday?.card, everyday?.control],
     ['light-dark(#eff1eb, #101817)', 'light-dark(#006958, #81d9c3)', '28px', '16px'],
   )
 })

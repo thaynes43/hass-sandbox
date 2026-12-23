@@ -51,11 +51,11 @@
   font-weight: 800;
   line-height: 1;
   color: var(--surface);
-  background: var(--muted);
+  background: var(--unknown);
 }
 .checkers [role='img']::before { content: '?'; }
 .checkers [data-state='unknown'] { color: var(--muted); }
-.checkers [data-state='ok'] [role='img'] { background: light-dark(#006959, #79e1b2); }
+.checkers [data-state='ok'] [role='img'] { background: var(--ok); }
 .checkers [data-state='ok'] [role='img']::before {
   content: '';
   width: 0.5em;
@@ -66,12 +66,12 @@
   margin-bottom: 0.12em;
 }
 .checkers :is([data-state='warning'], [data-state='degraded']) [role='img'] {
-  background: light-dark(#894b06, #ffca83);
+  background: var(--caution);
 }
 .checkers [data-state='warning'] [role='img']::before { content: '!'; }
 .checkers [data-state='degraded'] [role='img']::before { content: '–'; }
 .checkers [data-state='critical'] { font-weight: 600; }
-.checkers [data-state='critical'] [role='img'] { background: light-dark(#a52953, #ff97a5); }
+.checkers [data-state='critical'] [role='img'] { background: var(--critical); }
 .checkers [data-state='critical'] [role='img']::before { content: '×'; }
 
 /* How long the fault has lasted, as on the original card. */
@@ -80,8 +80,8 @@
 [data-fit='half'] .checkers, .checkers .rest, .failing:empty { display: none; }
 
 /* The worst fault rings the card, so it is seen from across the room. */
-.home .place > .group:has(> .checkers :is([data-state='warning'], [data-state='degraded'])):not([data-arr]) { box-shadow: inset 0 0 0 2px light-dark(#894b06, #ffca83); }
-.home .place > .group:has(> .checkers [data-state='critical']):not([data-arr]) { box-shadow: inset 0 0 0 2px light-dark(#a52953, #ff97a5); }
+.home .place > .group:has(> .checkers :is([data-state='warning'], [data-state='degraded'])):not([data-arr]) { box-shadow: inset 0 0 0 2px var(--caution); }
+.home .place > .group:has(> .checkers [data-state='critical']):not([data-arr]) { box-shadow: inset 0 0 0 3px var(--critical); }
 
 @media (max-height: 850px) {
   .checkers .dependency { justify-content: start; column-gap: 14px; }

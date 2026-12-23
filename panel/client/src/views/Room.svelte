@@ -204,6 +204,6 @@
   /* A room taller than its sheet says so. The list itself stops between rows. */
   .bank-window { position: relative; }
   .more { position: absolute; bottom: 0; left: 50%; display: flex; align-items: center; gap: 6px; padding: 5px 14px 5px 18px; border-radius: 20px;
-    transform: translateX(-50%); background: var(--high); color: var(--ink); font: 500 15px/1.2 var(--font); box-shadow: 0 2px 14px #0008; pointer-events: none; }
+    transform: translateX(-50%); background: var(--high); color: var(--ink); font: 500 15px/1.2 var(--font); box-shadow: 0 2px 14px var(--scrim); pointer-events: none; }
   .more :global(svg) { width: 18px; height: 18px; transform: rotate(90deg); }
 </style>

@@ -33,7 +33,7 @@
 .room-facts span { white-space: nowrap; }
 .room-facts span + span::before { content: '\00b7'; padding: 0 .45em; color: var(--muted); }
 .room-facts b { color: var(--ink); font-weight: 600; }
-.room-facts [data-tone='warm'] { color: light-dark(#875005, #ffd08a); }
+.room-facts [data-tone='warm'] { color: var(--lit); }
 
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 

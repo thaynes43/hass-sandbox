@@ -202,7 +202,6 @@
   .board {
     --quiet: var(--muted);
     --rule: var(--line);
-    --good: light-dark(#006959, #79e1b2);
     display: grid;
     flex: 1;
     grid-template-rows: auto minmax(0, 1fr);
@@ -230,7 +229,7 @@
   }
 
   .pulse[data-rank='ok'] {
-    background: linear-gradient(105deg, color-mix(in srgb, var(--good) 12%, var(--surface)), var(--surface));
+    background: linear-gradient(105deg, color-mix(in srgb, var(--ok) 12%, var(--surface)), var(--surface));
   }
 
   .pulse .chip {
@@ -272,7 +271,7 @@
   .pulse[data-rank='ok'] .mark,
   .pulse[data-rank='ok'] .word,
   .tick {
-    color: var(--good);
+    color: var(--ok);
   }
 
   .beat {
@@ -515,7 +514,7 @@
 
   .status[data-status='ok'] {
     padding-inline: 0;
-    color: var(--good);
+    color: var(--ok);
   }
 
   .status:is([data-status='warning'], [data-status='degraded']) {

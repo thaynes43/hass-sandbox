@@ -36,15 +36,51 @@
   /* The one corner of every Home card, room tile and sheet. The cap keeps the
    * shortest card a rectangle: a larger corner would turn it into a pill. */
   --radius: min(var(--card) + 4px, 24px);
-  /* These mean the same in every palette, whose own accent may be red or green. Amber: look at it. Red: a fault. */
+  /*
+   * Roles that carry a meaning. Every palette inherits these and sets the ones it needs,
+   * so a state means the same everywhere while its colors belong to the palette.
+   * Signs (a mark, an icon, a ring, a colored word) keep 3:1 on the surface. Each state also
+   * has its own shape: a tick, "!", "–", "×" or "?", and a ring for a fault.
+   */
+  --ok: light-dark(#006959, #80dfc9);
+  --caution: light-dark(#b86200, #ffca83);
+  --critical: light-dark(#a93726, #ff5468);
+  --unknown: light-dark(#8a8f95, #7f868f);
+  /* Fills: a whole card or chip in that state, with its own ink. Amber: look at it. Red: a fault. */
   --attention: light-dark(#ffdc9c, #75500f);
   --on-attention: light-dark(#573300, #ffe7bd);
   --error: light-dark(#ffdad6, #7a2d35);
   --on-error: light-dark(#861c19, #ffdcdb);
+  --moving: light-dark(#c2dcff, #245892);
+  /* Readings: heating and cooling, a light that is on and its level. */
   --warm: light-dark(#a1401f, #ffb08f);
   --cool: light-dark(#0b57a8, #9cc8ff);
-  --moving: light-dark(#c2dcff, #245892);
-  --good: light-dark(#006959, #80dfc9);
+  --lit: light-dark(#875005, #ffd08a);
+  --glow: light-dark(#ffbd43, #ffab40);
+  /* A ringing timer, the loudest thing on the page. */
+  --alarm: #c2410c;
+  --on-alarm: #ffffff;
+  --alarm-edge: #fcd34d;
+  /* One small cue per family of cards, on its icon. */
+  --cue-house: var(--ok);
+  --cue-plans: light-dark(#674196, #c9afff);
+  --cue-kitchen: light-dark(#8d4f0b, #ffca83);
+  --cue-media: light-dark(#a52953, #ffabc1);
+  /* The sky, and one temperature scale: the color of 10, 32, 52, 70, 85 and 100 °F. */
+  --sky-cloud: light-dark(#4f6276, #dbe6f3);
+  --sky-sun: light-dark(#a86a00, #ffc94d);
+  --sky-rain: light-dark(#1c6fb5, #7cc4ff);
+  --t10: #8f9bff;
+  --t32: #62b5f7;
+  --t52: #56cfa6;
+  --t70: #f2cf55;
+  --t85: #ff9a4a;
+  --t100: #f4604f;
+  /* A card's lit top edge, its rim and its shadow, and the shade behind a sheet. */
+  --sheen: light-dark(#ffffff, #ffffff14);
+  --rim: light-dark(#182d491a, #ffffff14);
+  --shade: light-dark(#17294117, #00000044);
+  --scrim: #00000099;
   /* Pictures, rows and tiles inside a card. */
   --inner: 10px;
 }
@@ -66,7 +102,7 @@
 [data-palette='noctis'] {
   --canvas: light-dark(#e8ecf4, #101827);
   --surface: light-dark(#ffffff, #1c2b40);
-  --high: light-dark(#d7dfed, #35445f);
+  --high: light-dark(#d1d9e7, #35445f);
   --ink: light-dark(#18212f, #ffffff);
   --muted: light-dark(#465369, #bacbdf);
   --line: light-dark(#c3cddd, #4a5b7c);
@@ -82,7 +118,7 @@
 [data-palette='ha'] {
   --canvas: light-dark(#eceff1, #111111);
   --surface: light-dark(#ffffff, #1c1c1c);
-  --high: light-dark(#dde2e5, #2a2a2a);
+  --high: light-dark(#d3d8db, #363636);
   --ink: light-dark(#212121, #e1e1e1);
   --muted: light-dark(#555b60, #ababab);
   --line: light-dark(#cbd2d6, #3d3d3d);
@@ -98,7 +134,7 @@
 [data-palette='graphite'] {
   --canvas: light-dark(#ececee, #17181a);
   --surface: light-dark(#ffffff, #232527);
-  --high: light-dark(#dbdce0, #303336);
+  --high: light-dark(#d5d6da, #3c3f42);
   --ink: light-dark(#1d1e20, #f1f2f3);
   --muted: light-dark(#54575c, #b3b6ba);
   --line: light-dark(#cbcdd2, #474b50);
@@ -114,9 +150,9 @@
 [data-palette='everyday'] {
   --canvas: light-dark(#eff1eb, #101817);
   --surface: light-dark(#ffffff, #1c2726);
-  --high: light-dark(#e4eae4, #2c3a38);
+  --high: light-dark(#d1d7d1, #344240);
   --ink: light-dark(#192d29, #ecf2ed);
-  --muted: light-dark(#4f635f, #b4c5bf);
+  --muted: light-dark(#4b5e5a, #b4c5bf);
   --line: light-dark(#d5dfd9, #40504c);
   --primary: light-dark(#006958, #81d9c3);
   --on-primary: light-dark(#ffffff, #00382e);
@@ -130,7 +166,7 @@
 [data-palette='glass'] {
   --canvas: light-dark(#e8f1f7, #080c11);
   --surface: light-dark(#f9fcff, #1d242d);
-  --high: light-dark(#dce9f7, #303b47);
+  --high: light-dark(#c7d4e2, #343f4b);
   --ink: light-dark(#102236, #f4faff);
   --muted: light-dark(#344660, #d1ddee);
   --line: light-dark(#acbfd5, #647582);
@@ -146,7 +182,7 @@
 [data-palette='christmas'] {
   --canvas: light-dark(#e5ebdd, #041c19);
   --surface: light-dark(#fffcf3, #0e362e);
-  --high: light-dark(#dce9df, #21493e);
+  --high: light-dark(#cad7cd, #285045);
   --ink: light-dark(#12382e, #fff9eb);
   --muted: light-dark(#435949, #c4d9ca);
   --line: light-dark(#c3c9b1, #527264);
@@ -154,9 +190,34 @@
   --on-primary: light-dark(#ffffff, #39230a);
   --selected: light-dark(#ffd8db, #881c37);
   --on-selected: light-dark(#68162e, #fff4df);
-  /* Its own red: the shared one is too near to its selected color. */
-  --error: light-dark(#ffdad0, #812817);
-  --on-error: light-dark(#751709, #ffe6d9);
+  /* States: a pine tick, an amber warning, a vermilion fault that is never the cranberry of the dress. */
+  --ok: light-dark(#14462f, #9fdcaa);
+  --caution: light-dark(#c26a00, #fbc837);
+  --critical: light-dark(#cf513c, #f26847);
+  --unknown: light-dark(#7d827f, #868f88);
+  --error: light-dark(#ffcbb8, #b3321c);
+  --on-error: light-dark(#751709, #fff3ec);
+  /* A ringing timer is a gold bell tied with cranberry. */
+  --alarm: light-dark(#e0a420, #ec9a30);
+  --on-alarm: #2b1a00;
+  --alarm-edge: light-dark(#952037, #a3243f);
+  /* Pine, cranberry, gold and frost. */
+  --cue-plans: light-dark(#952037, #ffa5b3);
+  --cue-kitchen: light-dark(#8c5c00, #f5cd6a);
+  --cue-media: light-dark(#2b5d86, #a9d1f0);
+  --sky-cloud: light-dark(#5b6b63, #dfe9e2);
+  --sky-sun: light-dark(#9a6400, #ffd25e);
+  --sky-rain: light-dark(#2e6a9a, #9fd0f5);
+  /* Frost, ice and eucalyptus, then gold, ember and cranberry. */
+  --t10: #c9def0;
+  --t32: #7db4dc;
+  --t52: #79c2b2;
+  --t70: #e9c45e;
+  --t85: #e08e45;
+  --t100: #b8344f;
+  --rim: light-dark(#905c223d, #ffdc934d);
+  --shade: light-dark(#12382e1f, #00000077);
+  --scrim: #021512a8;
   --card: 16px;
   --control: 14px;
 }
@@ -712,12 +773,12 @@ main.theming > :not(.theme) {
 /* A small color cue distinguishes each family without recoloring its readings. */
 .group[data-slot='home.calendar'] .badge,
 .group[data-slot='home.schedule'] .badge,
-.group[data-slot='home.music'] .badge { color: light-dark(#674196, #c9afff); }
+.group[data-slot='home.music'] .badge { color: var(--cue-plans); }
 .group[data-slot='home.timers'] .badge,
 .group[data-slot='home.notifications'] .badge,
-.group[data-slot='home.lunch'] .badge { color: light-dark(#8d4f0b, #ffca83); }
+.group[data-slot='home.lunch'] .badge { color: var(--cue-kitchen); }
 .group[data-slot='home.health'] .badge,
 .group[data-slot='home.photos'] .badge,
-.brief .badge { color: var(--good); }
+.brief .badge { color: var(--cue-house); }
 .group[data-slot='home.movies'] .badge,
-.group[data-slot='home.board'] .badge { color: light-dark(#a52953, #ffabc1); }
+.group[data-slot='home.board'] .badge { color: var(--cue-media); }

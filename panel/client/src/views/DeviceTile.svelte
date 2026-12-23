@@ -229,7 +229,7 @@
   }
   .main { display: flex; flex: 1; align-items: stretch; min-width: 0; border-radius: inherit; }
   .tall .main { flex: 0 0 auto; min-height: var(--row); }
-  .warm { --device-accent: light-dark(#875005, #ffd08a); }
+  .warm { --device-accent: var(--lit); }
   .active {
     background: color-mix(in srgb, var(--device-accent) 13%, var(--surface));
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--device-accent) 17%, transparent);
@@ -273,7 +273,7 @@
   .metered .value { color: color-mix(in srgb, var(--device-accent) 72%, var(--ink)); }
   .level { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; pointer-events: none; }
   .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
-  .warm .level > span { background: light-dark(#ffbd43, #ffab40); opacity: .26; }
+  .warm .level > span { background: var(--glow); opacity: .26; }
   /* The button is the full height of the tile. Only its face is inset. */
   .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
     background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 var(--value)/1.1 var(--font); }

@@ -88,6 +88,7 @@ test('the healthy checks are muted and every check that needs a look takes the f
 
 test('Christmas keeps its gold rim and the other palettes share a quieter one', () => {
   assert.ok(paletteRules.has('christmas'))
-  assert.equal(value("[data-palette='christmas'] .home .group", '--rim'), 'light-dark(#905c223d, #ffdc934d)')
-  assert.match(value('.home .place > .group:not([aria-disabled], [data-arr])', 'box-shadow'), /0 0 0 1px var\(--rim, light-dark\(/)
+  assert.equal(value("[data-palette='christmas']", '--rim'), 'light-dark(#905c223d, #ffdc934d)')
+  assert.notEqual(value(':root', '--rim'), value("[data-palette='christmas']", '--rim'))
+  assert.match(value('.home .place > .group:not([aria-disabled], [data-arr])', 'box-shadow'), /0 0 0 1px var\(--rim\)/)
 })
