@@ -10,7 +10,7 @@ export type Setting = number | boolean | string[]
 export interface BoardAuto { auto: string; name: string; rev: string; on: boolean; next: number; settings: Record<string, Setting> }
 export interface BoardArt { token: string; subject: string; frame?: string }
 export interface BoardRead {
-  board: { rev: string; shown: string; source: string; frame?: string; sleeping: boolean; manual: boolean; failed: boolean }
+  board: { rev: string; source: string; frame?: string; sleeping: boolean; manual: boolean }
   library?: { message: number; art: number }
   art?: BoardArt
   autos: BoardAuto[]
@@ -56,11 +56,24 @@ function settingsOf(raw: unknown) {
 
 export const isTime = (value: unknown): value is string => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 
-/** One request at a time, in order: the gateway refuses a second while one is open. */
-export function serial(ask: Ask): Ask {
+/**
+ * One request at a time, in order: the gateway refuses a second while one is open, here or on
+ * another screen. Only a reading that was refused for that is asked again.
+ */
+export function serial(ask: Ask, tick = second): Ask {
   let last: Promise<unknown> = Promise.resolve()
+  async function patient(body: Model) {
+    for (let tries = 4; ; tries -= 1) {
+      try {
+        return await ask(body)
+      } catch (error) {
+        if (!tries || failure(error) !== 'busy' || body.op !== 'read' && body.op !== 'library') throw error
+        await tick()
+      }
+    }
+  }
   return body => {
-    const next = last.then(() => ask(body))
+    const next = last.then(() => patient(body))
     last = next.catch(() => {})
     return next
   }
@@ -69,8 +82,8 @@ export function serial(ask: Ask): Ask {
 /** The gateway's reading, or undefined when any part the controls rest on is missing. */
 export function readBoard(raw: unknown): BoardRead | undefined {
   if (!isModel(raw) || !isModel(raw.board) || !Array.isArray(raw.autos) || !Array.isArray(raw.grants)) return
-  const { rev, shown, source, frame, sleeping, manual, wrote } = raw.board
-  if (!isToken(rev) || !isToken(shown) || typeof source !== 'string' || typeof sleeping !== 'boolean' || typeof manual !== 'boolean') return
+  const { rev, source, frame, sleeping, manual } = raw.board
+  if (!isToken(rev) || typeof source !== 'string' || typeof sleeping !== 'boolean' || typeof manual !== 'boolean') return
   const autos: BoardAuto[] = []
   for (const row of raw.autos) {
     if (!isModel(row) || typeof row.auto !== 'string' || typeof row.name !== 'string' || !isToken(row.rev) || typeof row.on !== 'boolean') return
@@ -79,7 +92,7 @@ export function readBoard(raw: unknown): BoardRead | undefined {
   const { library, art } = raw
   const grants = new Set(raw.grants)
   return {
-    board: { rev, shown, source, frame: frameOf(frame), sleeping, manual, failed: wrote === false },
+    board: { rev, source, frame: frameOf(frame), sleeping, manual },
     library: isModel(library) && isCount(library.message) && isCount(library.art) ? { message: library.message, art: library.art } : undefined,
     art: isModel(art) && isToken(art.token) && typeof art.subject === 'string' ? { token: art.token, subject: art.subject, frame: frameOf(art.frame) } : undefined,
     autos,
@@ -122,11 +135,11 @@ export function settingsChanges(auto: BoardAuto, draft: Record<string, Setting>)
 
 // Whether a later reading shows the change. None of these accepts the relay's own answer.
 type Seen = (read: BoardRead) => boolean
-/** A hand-sent frame. Give the cells when they are known; a live item is filled in by the controller. */
+/** A hand-sent frame, by its cells. A live item is filled in by the controller, so any new one counts. */
 export const showsSent = (before: BoardRead, frame?: string): Seen =>
-  ({ board }) => board.manual && board.shown !== before.board.shown && (!frame || board.frame === frame)
+  ({ board }) => board.manual && (frame ? board.frame === frame : !before.board.manual || board.frame !== before.board.frame)
 export const showsAuto = (before: BoardRead, auto: string): Seen =>
-  ({ board }) => board.source === auto && board.shown !== before.board.shown
+  ({ board }) => board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)
 export const hasArt = (before: BoardRead): Seen => ({ art }) => !!art && art.token !== before.art?.token
 export const isSet = (auto: string, settings: Record<string, Setting>, on?: boolean): Seen => ({ autos }) => {
   const now = autos.find(row => row.auto === auto)

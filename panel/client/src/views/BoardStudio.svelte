@@ -190,8 +190,7 @@
   {#if busy}<p class="muted">{busy}</p>
   {:else if note}<p class:warn={note.bad} class:tint={!note.bad}>{note.text}</p>
     {#if note.bad}<button type="button" class="chip" disabled={locked} onclick={refresh}>Check again</button>{/if}
-  {:else if offline}<p class="warn">Offline. Changes are paused.</p>
-  {:else if read.board.failed}<p class="warn">The controller's last write to the board failed.</p>{/if}
+  {:else if offline}<p class="warn">Offline. Changes are paused.</p>{/if}
 </div>
 
 <style>

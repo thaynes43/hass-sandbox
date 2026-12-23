@@ -17,7 +17,7 @@ const alive = () => true
 
 function raw(board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) {
   return {
-    board: { rev: token('a'), shown: token('b'), source: 'clock', frame: BLANK, sleeping: false, manual: false, wrote: true, ...board },
+    board: { rev: token('a'), source: 'clock', frame: BLANK, sleeping: false, manual: false, ...board },
     library: { message: 2, art: 1 }, art: null, grants: ['send', 'library'],
     autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: 1800000000, settings: { ttl_minutes: 60, should_expire: true, time_list: ['07:30', '15:00'] } }],
     ...patch,
@@ -75,12 +75,10 @@ test('a reading missing anything the controls rest on gives none', () => {
   assert.equal(good.can('send'), true)
   assert.equal(good.can('art'), false)
   assert.equal(good.autos[0].next, 1800000000000)
-  for (const bad of [null, [], {}, raw({ rev: 'x' }), raw({ shown: null }), raw({ sleeping: 'no' }), raw({ manual: undefined }), raw({}, { autos: {} }), raw({}, { autos: [{}] }), raw({}, { grants: null })]) {
+  for (const bad of [null, [], {}, raw({ rev: 'x' }), raw({ sleeping: 'no' }), raw({ manual: undefined }), raw({}, { autos: {} }), raw({}, { autos: [{}] }), raw({}, { grants: null })]) {
     assert.equal(readBoard(bad), undefined)
   }
   assert.equal(read({ frame: 'broken' }).board.frame, undefined)
-  assert.equal(read({ wrote: null }).board.failed, false)
-  assert.equal(read({ wrote: false }).board.failed, true)
   assert.equal(read({}, { library: null }).library, undefined)
   assert.equal(readPage({ category: 'art', page: 0, pages: 1, items: [{ item: 'raw-id', name: 'x', rating: 0 }] }), undefined)
   assert.equal(readPage({ category: 'art', page: 0, pages: 1, items: [{ item: token('d'), name: 'x', rating: 0, frame: null, live: false }] })?.items[0].frame, undefined)
@@ -88,14 +86,17 @@ test('a reading missing anything the controls rest on gives none', () => {
 
 test('only a reading that shows the change is success', () => {
   const before = read()
-  assert.equal(showsSent(before, HELLO)(read({ shown: token('e'), manual: true, frame: HELLO })), true)
-  // The same frame that was already there, another person's message, and a clock tick.
-  assert.equal(showsSent(before, HELLO)(read({ manual: true, frame: HELLO })), false)
-  assert.equal(showsSent(before, HELLO)(read({ shown: token('e'), manual: true })), false)
-  assert.equal(showsSent(before, HELLO)(read({ shown: token('e'), frame: HELLO })), false)
+  assert.equal(showsSent(before, HELLO)(read({ manual: true, frame: HELLO })), true)
+  // Another person's message, and an automation that happens to show the same cells.
+  assert.equal(showsSent(before, HELLO)(read({ manual: true })), false)
+  assert.equal(showsSent(before, HELLO)(read({ frame: HELLO })), false)
+  const held = read({ manual: true, frame: HELLO })
+  assert.equal(showsSent(held)(held), false)
+  assert.equal(showsSent(held)(read({ manual: true })), true)
   assert.equal(showsAuto(before, 'clock')(before), false)
-  assert.equal(showsAuto(before, 'clock')(read({ shown: token('e') })), true)
-  assert.equal(showsAuto(before, 'weather')(read({ shown: token('e') })), false)
+  assert.equal(showsAuto(before, 'clock')(read({ frame: HELLO })), true)
+  assert.equal(showsAuto(before, 'weather')(read({ frame: HELLO })), false)
+  assert.equal(showsAuto(before, 'weather')(read({ source: 'weather' })), true)
   const art = { token: token('f'), subject: 'kite', frame: HELLO }
   assert.equal(hasArt(before)(read({}, { art })), true)
   assert.equal(hasArt(read({}, { art }))(read({}, { art })), false)
@@ -106,7 +107,7 @@ test('only a reading that shows the change is success', () => {
 
 test('a write is sent once and then only read', async () => {
   const sent: string[] = []
-  const replies = [raw(), raw(), raw({ shown: token('e'), manual: true, frame: HELLO })]
+  const replies = [raw(), raw(), raw({ manual: true, frame: HELLO })]
   const ask = async (body: Record<string, unknown>) => {
     sent.push(String(body.op))
     return body.op === 'read' ? replies.shift() : { status: 'sent' }
@@ -122,7 +123,7 @@ test('an answer that was lost is looked for and never repeated', async () => {
     const outcome = await settle(async body => {
       sent.push(body.op)
       if (body.op !== 'read') throw new Error('timeout')
-      return landed ? raw({ shown: token('e'), manual: true, frame: HELLO }) : raw()
+      return landed ? raw({ manual: true, frame: HELLO }) : raw()
     }, { op: 'send' }, showsSent(read(), HELLO), [1, 1], alive, now)
     assert.equal(outcome.done, done)
     assert.equal(outcome.code, done ? undefined : 'unconfirmed')
@@ -165,6 +166,18 @@ test('requests run one at a time and a failure does not hold the next', async ()
   const results = await Promise.allSettled(['a', 'b', 'c'].map(op => ask({ op })))
   assert.deepEqual(results.map(({ status }) => status), ['fulfilled', 'rejected', 'fulfilled'])
   assert.deepEqual(order, ['a', 'b', 'c'])
+})
+
+test('a reading waits for another screen, and a write never does', async () => {
+  const sent: unknown[] = []
+  const ask = serial(async body => {
+    sent.push(body.op)
+    if (sent.length < 3 || body.op === 'send') throw new Error('busy')
+    return body.op
+  }, now)
+  assert.equal(await ask({ op: 'read' }), 'read')
+  await assert.rejects(ask({ op: 'send' }), /busy/)
+  assert.deepEqual(sent, ['read', 'read', 'read', 'send'])
 })
 
 test('settings keep to the gateway bounds and send only what changed', () => {
