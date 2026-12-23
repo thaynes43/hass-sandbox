@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import FactCard from './FactCard.svelte'
-  import { tileRequest, timerEpoch } from '../core/card-actions.ts'
+  import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls } from '../core/timer-actions.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import { timerFacts, timerName } from '../core/timer-facts.ts'
@@ -19,7 +19,7 @@
   const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && timerEpoch() !== undefined ? pageChime({ view, session, storage }) : null
   // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
   const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createTimerControls({
-    epoch: timerEpoch(), current: timerEpoch, onStop: chime?.quiet, request: (epoch, body) => tileRequest('timer', epoch, body),
+    epoch: timerEpoch(), current: timerEpoch, onStop: chime?.quiet, request: timerRequest,
   }) : null
   const panel = controls?.view
   const sound = chime?.status

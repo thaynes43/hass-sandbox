@@ -38,7 +38,7 @@ async function drawn(entries: SlottedEntry[], view: Partial<TimerControlsView> =
   Object.assign(globalThis, { [key]: { mode: 'ready', slots: can, ...view } })
   const stubs: Record<string, string> = {
     'runtime.ts': `${store} export const session = { state: still({}) }, foreground = still(true), detail = still(null), now = still(${at}), storage = null, view = null`,
-    'card-actions.ts': 'export const timerEpoch = () => 1, tileRequest = null',
+    'card-actions.ts': 'export const timerEpoch = () => 1, timerRequest = null',
     'timer-actions.ts': `${store} export const createTimerControls = () => ({ view: still(globalThis['${key}']), observe() {}, destroy() {} })`,
     'timer-chime.ts': `${store} export const pageChime = () => ({ status: still('${sound}'), quiet() {}, tap() {} })`,
     'Icon.svelte': "export default (out, { name }) => out.push('<svg data-icon=\"' + name + '\"></svg>')",

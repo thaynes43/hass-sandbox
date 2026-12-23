@@ -1,9 +1,9 @@
-// Which session a card may act for. Home needs only this. The requests load with the sheets.
 // Admission is checked again by the gateway for each request. Do not give an
 // old sheet the epoch of a replacement session, even on the same display.
+// Home's cards read these before anyone acts, so this file stays free of the request code.
 import { session, route, detail, themeOpen, arrange } from '../shell/runtime.ts'
 
-function homeEpoch(viewer = false): number | undefined {
+export function homeEpoch(viewer = false): number | undefined {
   if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home' || document.hidden) return
   let epoch: number | undefined
   const unsubscribe = session.state.subscribe(state => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tileRequest, timerEpoch } from '../core/card-actions.ts'
+  import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls, type SlotControls, type TimerOp } from '../core/timer-actions.ts'
   import { timerFacts, timerName } from '../core/timer-facts.ts'
   import { pageChime } from '../core/timer-chime.ts'
@@ -17,9 +17,7 @@
   const sound = chime.status
   // A new connection needs new buttons, so a press never acts on what an old one reported.
   const epoch = $derived($live && $foreground ? timerEpoch() : undefined)
-  const controls = $derived(createTimerControls({
-    epoch, current: timerEpoch, onStop: chime.quiet, request: (epoch, body) => tileRequest('timer', epoch, body),
-  }))
+  const controls = $derived(createTimerControls({ epoch, current: timerEpoch, onStop: chime.quiet, request: timerRequest }))
   const panel = $derived(controls.view)
   const acts = $derived($panel.mode !== 'view')
   const muted = $derived(acts && ($sound === 'off' || $sound === 'blocked'))
