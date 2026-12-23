@@ -14,7 +14,7 @@
  *
  * Every palette's colors are here, so a saved palette is right in the first frame
  * and its swatch is right before it is chosen. What a palette adds beyond its
- * colors is its dress (glass.css, christmas.css): it loads with the theme picker,
+ * colors is its dress (glass.css, christmas.css, princess.css): it loads with the theme picker,
  * and at startup when that palette is saved (core/theme.ts `dressed`). A dress only
  * decorates: it moves nothing, and without it the page is the same palette in flat
  * colors.
@@ -227,9 +227,56 @@
   --control: 14px;
 }
 
-/* The part of Liquid Glass that takes room, here so that its dress moves nothing when it arrives. */
+/* Princess: rose, blush, lavender and gold, with a bedtime plum. Weather, Movies and Health are raspberry from the
+ * first frame; its castle, crown, amethyst dock and small colors (cues, sky, scale, calendars, rim) are its dress,
+ * princess.css. */
+[data-palette='princess'] {
+  --canvas: light-dark(#f8e3ee, #1e0c24);
+  --surface: light-dark(#ffffff, #331a3b);
+  --high: light-dark(#ebd0e9, #533060);
+  --ink: light-dark(#3b1034, #ffffff);
+  --muted: light-dark(#6e3d66, #e7c4dc);
+  --line: light-dark(#e8bcd6, #6c4573);
+  --primary: light-dark(#a82a68, #ff9fcd);
+  --on-primary: light-dark(#ffffff, #470b31);
+  --selected: light-dark(#ffd6e8, #76285f);
+  --on-selected: light-dark(#66124b, #ffeaf5);
+  /* States: an amethyst tick, the gold warning, and a ruby fault that is never a pink of the page.
+   * An unknown check keeps the shared gray. A warning fill is gold; at bedtime the dress shows it as by day. */
+  --ok: light-dark(#6d3cb4, #d9c2ff);
+  --critical: light-dark(#a3111b, #ff5a52);
+  --attention: light-dark(#ffd36b, #75500f);
+  /* A fault is a scarlet with white words in both modes and fills its tile whole, as far from the raspberry,
+   * rose and plum as an alarm can be. */
+  --error: #c0361a;
+  --on-error: #fff4f0;
+  --faults: solid;
+  /* A ringing timer is a hot pink bell, with the shared white words and gold edge: as loud as any
+   * alarm, and never the ruby of a fault. */
+  --alarm: #d8109a;
+  --alarm-deep: #a00a72;
+  /* Raspberry cards with white words, gold links and a white fault. */
+  --islands: on;
+  --island-scheme: dark;
+  --island-surface: #981054;
+  --island-high: #680838;
+  --island-line: #c0447f;
+  --island-muted: #ffd9ea;
+  --island-primary: #ffd66e;
+  --island-selected: #76285f;
+  --island-critical: #ffffff;
+  --island-unknown: #d9a9c1;
+  /* Rooms and sheets open under a band (the dress draws it). */
+  --heads: band;
+  --card: 22px;
+  --control: 18px;
+}
+
+/* The parts of a dress that take room or place, here so that the dress moves nothing when it arrives. */
 [data-palette='glass'] .rail { gap: 0.45vw; }
 [data-palette='glass'] .clock { font-weight: 400; }
+[data-palette='princess'] .clock { position: relative; }
+[data-palette='princess'] header > span.grow { align-self: stretch; position: relative; }
 /* A palette that sets --heads: band has its dress draw room and sheet heads as bands edge to edge with the
  * tiles. The band sits as close to what follows as the tiles of a room sit to each other, and words at its
  * end keep clear of its edge. This takes room, so it is here and not in a dress. */

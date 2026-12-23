@@ -8,6 +8,7 @@
   // the rest is here so that Home never loads it. App.svelte loads this file at startup when one is saved.
   import '../styles/glass.css'
   import '../styles/christmas.css'
+  import '../styles/princess.css'
 
   let { onclose }: { onclose: () => void } = $props()
 
@@ -124,9 +125,11 @@
     gap: var(--gap);
   }
 
+  /* Seven palettes: four across, and each row as tall as its swatch and name need. On a small
+   * screen the picker scrolls rather than squeeze a swatch. */
   .palettes {
-    flex: 1 0 470px;
-    min-height: 0;
+    flex: 1 0 auto;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .pick {
@@ -209,9 +212,10 @@
     margin-top: auto;
   }
 
+  /* Round at any width: a narrow swatch makes them smaller, never oval. */
   .dot {
-    width: 36px;
-    height: 36px;
+    flex: 0 1 36px;
+    aspect-ratio: 1;
     border-radius: var(--control);
     background: var(--primary);
   }

@@ -298,7 +298,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('theme-noctis').waitFor()
   assert.equal(await page.evaluate(() => document.activeElement.id), 'theme-noctis')
   const colors = new Set()
-  for (const palette of ['noctis', 'ha', 'everyday', 'glass', 'christmas', 'graphite']) {
+  for (const palette of ['noctis', 'ha', 'everyday', 'glass', 'christmas', 'princess', 'graphite']) {
     await id('theme-' + palette).tap()
     await id('mode-dark').tap()
     const dark = await canvas()
@@ -313,7 +313,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
     await page.emulateMedia({ colorScheme: 'light' })
     assert.equal(await canvas(), light)
   }
-  assert.equal(colors.size, 6)
+  assert.equal(colors.size, 7)
   await id('mode-dark').tap()
   const graphite = await canvas()
   await close.tap()

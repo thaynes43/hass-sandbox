@@ -7,7 +7,7 @@
 import type { StorageLike } from './layout.ts'
 
 // Only these IDs are needed to restore a saved choice at startup. `theme-choices.ts` names them.
-const colors = ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas'] as const
+const colors = ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas', 'princess'] as const
 const modes = ['auto', 'light', 'dark'] as const
 export type PaletteId = (typeof colors)[number]
 export type ModeId = (typeof modes)[number]

@@ -42,8 +42,8 @@ const denied: StorageLike = {
 
 // The choice and its storage
 
-test('there are six palettes and three modes, and a new browser starts on Noctis Dark', () => {
-  assert.deepEqual(PALETTES.map((palette) => palette.id), ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas'])
+test('there are seven palettes and three modes, and a new browser starts on Noctis Dark', () => {
+  assert.deepEqual(PALETTES.map((palette) => palette.id), ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas', 'princess'])
   assert.deepEqual(MODES.map((mode) => mode.id), ['auto', 'light', 'dark'])
   assert.deepEqual(DEFAULT_THEME, { palette: 'noctis', mode: 'dark' })
   assert.deepEqual(loadTheme(memoryStorage()), DEFAULT_THEME)
@@ -51,6 +51,7 @@ test('there are six palettes and three modes, and a new browser starts on Noctis
   assert.equal(themeLabel({ palette: 'ha', mode: 'auto' }), 'Home Assistant, Auto')
   assert.equal(themeLabel({ palette: 'glass', mode: 'light' }), 'Liquid Glass, Light')
   assert.equal(themeLabel({ palette: 'christmas', mode: 'dark' }), 'Christmas, Dark')
+  assert.equal(themeLabel({ palette: 'princess', mode: 'light' }), 'Princess, Light')
 })
 
 test('a saved palette and mode come back, every palette in every mode', () => {
@@ -265,7 +266,7 @@ const rootValues = declared(root)
 
 // The dresses: what a palette adds beyond its colors. One may also hold a block of the small colors that need
 // not be right in the first frame; the first frame, before it arrives, has to hold with the root's.
-const DRESSED = ['glass', 'christmas']
+const DRESSED = ['glass', 'christmas', 'princess']
 const dressOf = (id: string) => postcss.parse(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'))
 const LATE = ['cue-house', 'cue-plans', 'cue-kitchen', 'cue-media', 'cal-family', 'cal-holiday', 'cal-tub',
   'sky-cloud', 'sky-sun', 'sky-rain', 't10', 't32', 't52', 't70', 't85', 't100', 'rim', 'shade', 'scrim']
@@ -655,6 +656,72 @@ test('a sign a dress paints in its own color keeps 3:1 on every color of the fil
   }
 })
 
+test('Princess sets its own states and alarm: a fault is a red, and a ringing timer a hot pink that is neither a fault nor the page', () => {
+  const princess = palettes.get('princess')
+  assert.ok(princess)
+  for (const role of ['ok', 'critical', 'attention', 'error', 'on-error', 'alarm', 'alarm-deep']) {
+    assert.ok(role in princess.own, `Princess inherits --${role}`)
+  }
+  for (const role of ['cue-house', 'cue-plans', 'cue-media', 'cal-family', 'cal-holiday', 'cal-tub']) {
+    assert.ok(role in princess.late, `Princess inherits --${role}`)
+  }
+  const hue = (hex: string) => {
+    const [, a, b] = lab(hex)
+    return ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360
+  }
+  for (const scheme of SCHEMES) {
+    const c = (role: string) => princess.color(role, scheme)
+    // Headings and readings stay legible on the selected blush.
+    for (const role of ['ink', 'muted', 'primary']) {
+      assert.ok(contrast(c(role), c('selected')) >= 4.5, `${scheme} ${role} on selected`)
+    }
+    const turn = (first: string, second: string) => {
+      const apart = Math.abs(hue(c(first)) - hue(c(second)))
+      return Math.min(apart, 360 - apart)
+    }
+    // A fault and its fill are reds: well clear of the rose, blush and plum of the page.
+    for (const loud of ['critical', 'error']) {
+      for (const page of ['primary', 'selected', 'line', 'high', 'cue-house', 'cue-media']) {
+        assert.ok(turn(loud, page) >= 20, `${scheme}: ${loud} is the hue of ${page}`)
+      }
+    }
+    // The alarm is pink on purpose, but a hot pink: far brighter in color than the rose of the page, and
+    // never the red of a fault.
+    for (const fault of ['critical', 'error']) assert.ok(turn('alarm', fault) >= 20, `${scheme}: alarm is the hue of ${fault}`)
+    assert.ok(chroma(c('alarm')) >= chroma(c('primary')) + 15, `${scheme}: alarm is no brighter than the page's rose`)
+  }
+})
+
+test('Princess puts its colored cards on raspberry and its dock on amethyst, with white words and gold', () => {
+  const princess = palettes.get('princess')
+  assert.ok(princess)
+  assert.equal(princess.own.islands, 'on')
+  assert.equal(princess.own['island-scheme'], 'dark')
+  const card = islandColor(princess.values, 'dark')
+  // Raspberry, not the page's rose: a deeper, redder pink that white words hold on.
+  const [, a, b] = lab(card('surface'))
+  assert.ok(a > 45 && b < 0 && lab(card('surface'))[0] < 40, `the colored cards are ${card('surface')}`)
+  assert.ok(contrast(card('ink'), card('surface')) >= 7, 'white words on raspberry')
+  // Gold on them: the links and the selected outline.
+  const [, , gold] = lab(card('primary'))
+  assert.ok(gold > 40, `the colored cards' primary is ${card('primary')}`)
+  // The dock is one amethyst, set where its color-scheme is (the dress), with gold icons.
+  const dock = dressOf('princess').nodes.flatMap((node) => (node.type === 'rule' && node.selector === "[data-palette='princess'] .rail a:not([aria-current])" ? [node] : []))
+  assert.equal(dock.length, 1)
+  const set: Record<string, string> = {}
+  dock[0].walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
+  assert.equal(set['color-scheme'], 'dark')
+  assert.ok(lab(set.background)[2] < -25, `the dock is ${set.background}`)
+  // Its icons are gold, each on a deeper amethyst pill like the one under the open room's icon.
+  const icons = dressOf('princess').nodes.flatMap((node) => (node.type === 'rule' && node.selector === "[data-palette='princess'] .rail a:not([aria-current]) span:first-child" ? [node] : []))
+  assert.equal(icons.length, 1)
+  const icon: Record<string, string> = {}
+  icons[0].walkDecls((declaration) => void (icon[declaration.prop] = declaration.value))
+  assert.ok(lab(icon.color)[2] > 40, `the dock's icons are ${icon.color}`)
+  assert.ok(lab(icon.background)[2] < -25 && lab(icon.background)[0] < lab(set.background)[0], `the icon pill is ${icon.background}`)
+  assert.ok(contrast(icon.color, icon.background) >= 4.5, 'gold icons on their pill')
+})
+
 test('the palettes look different, and Noctis keeps its navy and a tighter card', () => {
   for (const scheme of SCHEMES) {
     for (const role of ['canvas', 'primary', 'selected']) {
@@ -753,7 +820,7 @@ test('every palette paints its colors from Home itself, and only a dress waits f
 })
 
 test('a dress only decorates: when it arrives nothing takes room or moves, and nothing moves on its own', () => {
-  const layout = /^(display|position|inset|top|right|bottom|left|width|height|min-|max-|margin|padding|gap|row-gap|column-gap|grid|flex|order|font|line-height|letter-spacing|border(-(top|right|bottom|left))?(-width|-style)?$|transform|translate|scale|rotate|zoom|overflow|box-sizing|aspect-ratio|white-space|text-)/
+  const layout = /^(display|position|inset|align-self|justify-self|place-self|vertical-align|top|right|bottom|left|width|height|min-|max-|margin|padding|gap|row-gap|column-gap|grid|flex|order|font|line-height|letter-spacing|border(-(top|right|bottom|left))?(-width|-style)?$|transform|translate|scale|rotate|zoom|overflow|box-sizing|aspect-ratio|white-space|text-)/
   for (const id of DRESSED) {
     const dress = dressOf(id)
     dress.walkRules((rule) => {
@@ -762,6 +829,8 @@ test('a dress only decorates: when it arrives nothing takes room or moves, and n
       for (const [prop, value] of set) {
         if (!layout.test(prop)) continue
         // Christmas's lights hang in the empty header spacer, which holds nothing else.
+        // A drawing placed absolutely on its own pseudo-element takes no room.
+        if (/::(before|after)$/.test(rule.selector) && set.get('position') === 'absolute' && /^(position|inset|top|right|bottom|left|width|height|rotate)$/.test(prop)) continue
         if (prop === 'height' && rule.selector === "[data-palette='christmas'] header > span.grow") continue
         // A margin given back as padding leaves the content where it was.
         const back = (margin: string) => margin.split(/\s+/).map((part) => (part === '0' ? part : part.replace(/^-/, ''))).join(' ')
@@ -786,4 +855,23 @@ test('a dress loads after Home, and the warnings of Home still win where a dress
   assert.match(app, /\[data-palette='glass'\] \.rail \{ gap: 0\.45vw; \}/)
   assert.match(app, /\[data-palette='glass'\] \.clock \{ font-weight: 400; \}/)
   assert.match(app, /\[data-palette='glass'\] \.home \.place > \.group\[data-slot\]:not\(\[data-arr='fixed'\], :has\(\.vb\)\),[^{]*\{\n {2}border: 1px solid/)
+})
+
+test('a dress draws only small inline pictures, and never on a photo, a camera picture or a poster', () => {
+  for (const id of DRESSED) {
+    dressOf(id).walkRules((rule) => {
+      for (const selector of rule.selectors) assert.doesNotMatch(selector, /(^|[\s>+~(])(img|video|picture|canvas)\b|poster|photo|camera|carousel/i, `${id}: ${selector}`)
+      rule.walkDecls((declaration) => {
+        for (const [, address] of declaration.value.matchAll(/url\(\s*["']?([^"')]{0,40})/g)) {
+          assert.match(address, /^data:image\/svg\+xml,/, `${id}: ${declaration.prop}`)
+        }
+      })
+    })
+    assert.ok(readFileSync(join(src, 'styles', `${id}.css`)).byteLength < 12_000, `${id} stays small`)
+  }
+  // Princess leaves alert states as they are: its card rules skip every warning, fault and tinted state.
+  dressOf('princess').walkRules((rule) => {
+    if (!rule.selector.includes('.group') || !rule.some((node) => node.type === 'decl' && node.prop.startsWith('background'))) return
+    assert.ok(rule.selector.includes('.tint, .warn, .fail)'), rule.selector)
+  })
 })

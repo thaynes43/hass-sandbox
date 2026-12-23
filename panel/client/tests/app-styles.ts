@@ -15,3 +15,4 @@ import '../src/styles/yard.css'
 // The palettes' dresses, which the theme picker brings.
 import '../src/styles/glass.css'
 import '../src/styles/christmas.css'
+import '../src/styles/princess.css'

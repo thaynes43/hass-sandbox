@@ -232,7 +232,8 @@ function usesRegistry(tree, file, name) {
 
 // The theme picker brings the dresses of the palettes that have one (core/theme.ts `dressed`): plain
 // stylesheets of this client, which the style rules below inspect like every other .css file.
-const DRESSES = new Set(['../styles/glass.css', '../styles/christmas.css'])
+const DRESSES = new Set(['../styles/glass.css', '../styles/christmas.css', '../styles/princess.css'])
+const DRESS_STYLES = new Set([...DRESSES].map((name) => name.replace('../', 'src/')))
 const dress = (node, file) => file === 'src/views/Theme.svelte' && ts.isImportDeclaration(node) && !node.importClause &&
   DRESSES.has(node.moduleSpecifier.text)
 
@@ -734,6 +735,8 @@ function inspectStyles(file, root, home, report) {
     const tokens = value.replace(cssStringsAndComments, '')
     if (home && /\b(?:url|(?:-webkit-)?image-set|image)\s*\(/i.test(tokens)) {
       if (prop === 'src' && localFont(declaration.parent)) return
+      // A palette's dress may draw small inline SVG: it never loads on Home, and makes no request.
+      if (DRESS_STYLES.has(file) && /^url\("data:image\/svg\+xml,[^"]{1,3000}"\)(?:\s(?:(?!url\(|[\w-]*image|cross-fade|element\()[^"])*)?$/.test(declaration.value)) return
       report('R11', file, `CSS asset in ${declaration.prop}`)
     }
     if (prop === 'backdrop-filter' || /\bblur\s*\(/i.test(tokens)) {
