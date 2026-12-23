@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from pathlib import Path
 
 from panel_gateway.connected import _FRONT_YARD_POSITIONS, load_policy, project_view
 from panel_gateway.room_exterior import ROOMS as EXTERIOR_ROOMS
-from panel_gateway.room_icons import _DRAWN, _ICONS, _KITCHEN, ICONS, room_icon
+from panel_gateway.room_icons import _DRAWN, _ICONS, _KITCHEN, _PATHS, ICONS, room_icon
 from panel_gateway.room_main import ROOMS as MAIN_ROOMS
 from panel_gateway.room_upstairs import ROOMS as UPSTAIRS_ROOMS
 from tests.test_connected import _item, binding
@@ -51,7 +52,7 @@ def test_every_row_repeats_the_icon_its_connect_card_sets() -> None:
 
 def test_kitchen_keeps_its_approved_icons() -> None:
     assert "rooms/kitchen-dining" not in _ICONS
-    said = {label: room_icon("rooms/kitchen-dining", entity) for entity, _, label in MAIN_ROOMS["rooms/kitchen-dining"]}
+    said = {label: ICONS.get(("rooms/kitchen-dining", entity)) for entity, _, label in MAIN_ROOMS["rooms/kitchen-dining"]}
     assert {label: icon for label, icon in said.items() if icon} == {
         "Kitchen Main Lights": "ceiling", "Dining Main Light": "chandelier", "Island Lights": "pendant",
         "Under Cabinet": "strip", "Night Light": "night", "Backyard Spotlight": "spot", "Cove Lights": "strip",
@@ -70,13 +71,27 @@ def test_rows_name_only_devices_of_their_own_room() -> None:
 
 def test_the_client_draws_every_icon_sent() -> None:
     source = _CLIENT_ICONS.read_text(encoding="utf-8")
-    drawn = set(re.findall(r"^  ([a-zA-Z]+): (?:'|machine|filledIcons)", source, re.MULTILINE))
-    assert set(_DRAWN.values()) | set(_KITCHEN.values()) <= drawn
+    drawn = set(re.findall(r"^  ([a-zA-Z]+): '", source, re.MULTILINE))
+    names = set(_DRAWN.values()) | set(_KITCHEN.values())
+    # Each has one home: the client's drawing for a kind, or a path that is sent. No path is left over.
+    assert names - drawn == set(_PATHS)
+    # The client's own rule for what may go into the page, read from its source.
+    accepted = re.search(r"^const PATH = /(.+)/$", source, re.MULTILINE)
+    assert accepted is not None
+    assert [name for name, path in _PATHS.items() if not re.search(accepted[1], path)] == []
+    # The name of a drawing must never pass for one.
+    assert [name for name in names | drawn if re.search(accepted[1], name)] == []
+
+
+def test_the_approved_drawings_are_unchanged() -> None:
+    digest = hashlib.sha256("\n".join(f"{name} {path}" for name, path in sorted(_PATHS.items())).encode()).hexdigest()
+    assert (len(_PATHS), digest[:16]) == (25, "0f81866b721fc25e")
 
 
 def test_an_icon_follows_the_entity_in_its_room_and_never_a_label() -> None:
     lamp, vanity = "light.upstairs_primary_nightstand_lights", "light.upstairs_primary_bath_vanity_inovelli_presence"
-    assert room_icon("rooms/primary", lamp) == "lamp" and room_icon("rooms/primary", vanity) == "mirror"
+    assert room_icon("rooms/primary", lamp) == _PATHS["lamp"] and room_icon("rooms/primary", vanity) == _PATHS["mirror"]
+    assert room_icon("rooms/primary", "fan.primary_bedroom_fan_fan") == "fan"
     assert room_icon("home", lamp) is None and room_icon("rooms/cloffice", lamp) is None
     data = binding()
     data["views"]["home"] = [_item("home_lamp", lamp, "climate", label="Nightstands")]
@@ -88,5 +103,5 @@ def test_an_icon_follows_the_entity_in_its_room_and_never_a_label() -> None:
     ]
     policy = load_policy(data)
     rows = project_view(policy, "rooms/primary", {}, {})
-    assert {key: row.get("icon") for key, row in rows.items()} == {"lamp": "lamp", "other": None, "twice_a": None, "twice_b": None}
+    assert {key: row.get("icon") for key, row in rows.items()} == {"lamp": _PATHS["lamp"], "other": None, "twice_a": None, "twice_b": None}
     assert "icon" not in project_view(policy, "home", {}, {})["home_lamp"]
