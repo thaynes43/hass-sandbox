@@ -1,3 +1,11 @@
+<script module lang="ts">
+  /** What this display may open, in the order a frame is made, kept and scheduled. `cut` starts a new group. */
+  export const boardTabs = (can: (grant: string) => boolean) => ([
+    ['', 'Now', true], ['message', 'Message', can('send'), 'cut'], ['art', 'Artwork', can('send')],
+    ['ai', 'AI', can('art') || can('message')], ['library', 'Library', can('library'), 'cut'], ['schedule', 'Automations', can('schedule')],
+  ] as [string, string, boolean, string?][]).filter(row => row[2])
+</script>
+
 <script lang="ts">
   import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
@@ -19,13 +27,17 @@
   let first = $state.raw<BoardRead | undefined>()
   let Studio = $state.raw<typeof import('./BoardStudio.svelte').default>()
   let tab = $state.raw('')
-  const tabs = $derived(first ? [
-    ['', 'Status', true], ['message', 'Message', first.can('send')], ['art', 'Artwork', first.can('send')], ['library', 'Library', first.can('library')],
-    ['ai', 'AI', first.can('art') || first.can('message')], ['schedule', 'Schedule', first.can('schedule')],
-  ].filter(row => row[2]) as [string, string, boolean][] : [])
+  let failed = $state.raw(false)
+  let open = true
+  const tabs = $derived(first ? boardTabs(first.can) : [])
+  function load() {
+    failed = false
+    void ask?.({ op: 'read' }).then(raw => {
+      if (open) failed = !(first = readBoard(raw))
+    }, () => failed = open)
+  }
   $effect(() => {
-    let open = true
-    void ask?.({ op: 'read' }).then(raw => { if (open) first = readBoard(raw) }, () => {})
+    load()
     return () => { open = false }
   })
   function choose(next: string) {
@@ -35,42 +47,48 @@
 </script>
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && tabs.length}
-  <div class="tabs" role="group" aria-label="Board" data-testid="board-tabs">
-    {#each tabs as [id, label] (id)}
-      <button type="button" class="chip" aria-pressed={tab === id} onclick={() => choose(id)}>{label}</button>
-    {/each}
+  <div class="tabs">
+    <div class="tabs grow" role="group" aria-label="Board" data-testid="board-tabs">
+      {#each tabs as [id, label, , cut] (id)}
+        <button type="button" class="chip {cut}" aria-pressed={tab === id} onclick={() => choose(id)}>{label}</button>
+      {/each}
+    </div>
+    {#if tab}
+      <button type="button" class="live" aria-label="Back to what is on the board now" data-testid="board-live" onclick={() => choose('')}>
+        <span class="grow"><span class="ell name">{report.source ?? 'Unavailable'}</span><span class="ell">{offline ? 'Last reported' : report.sleep || 'On the board now'}</span></span>
+        {#if frame}<BoardFrame {frame} />{/if}
+      </button>
+    {/if}
   </div>
+{:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && failed}
+  <div class="tabs" role="status"><p>Board controls did not load. This view is read only.</p><button type="button" class="chip" onclick={load}>Try again</button></div>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <div class="controls" hidden={!tab}><Studio {ask} {first} {tab} {offline} {now} source={report.source} /></div>
+  <div class="controls" hidden={!tab}><Studio {ask} {first} {tab} {offline} {now} source={report.source} go={choose} /></div>
 {/if}
 {#if !tab || !Studio}
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
     <div class="row">
-      <h2 class="grow">{offline ? 'Last reported frame' : 'Controller preview'}</h2>
-      <button type="button" class="chip tint" data-testid="board-info" onclick={more}>More info</button>
+      <div class="grow"><p class="muted">{offline ? 'Last reported frame' : 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
+      <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
     {#if frame}
       <BoardFrame {frame} />
     {:else}
       <p class="grow muted">No frame available</p>
     {/if}
-    <div class="line">
-      <div><p class="muted">Source</p><h2>{report.source ?? 'Unavailable'}</h2></div>
-      <div data-testid="board-ttl">
-        <p class="muted">TTL</p>
-        <p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p>
-      </div>
+    <div class="row">
+      {#if report.sleep}<p class="warn">{report.sleep}</p>{/if}
+      <span class="grow"></span>
+      <button type="button" class="chip" data-testid="board-info" onclick={more}>More info</button>
     </div>
-    {#if report.sleep}<p class="warn">{report.sleep}</p>{/if}
   </section>
   <section class="card stack">
-    <button type="button" class="chip tint" data-testid="board-queue" aria-expanded={expanded}
+    <button type="button" class="chip" data-testid="board-queue" aria-expanded={expanded}
       disabled={!report.sequence?.length && !scheduled?.length}
       onclick={() => expanded = !expanded}>
-      Queue status {report.sequence && scheduled ? '· ' + (report.sequence.length + scheduled.length) : ''}
-      <span class="grow"></span>{expanded ? 'Collapse' : 'Expand'}
+      <span class="grow">Queue {report.sequence && scheduled ? '· ' + (report.sequence.length + scheduled.length) : ''}</span>{expanded ? 'Show less' : 'Show all'}
     </button>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="scroll" tabindex="0" role="region" aria-label="Upcoming frames" data-testid="board-schedule">
@@ -80,7 +98,7 @@
           <div class="unit">
             <div class="grow">
               <p>{slot.source}</p>
-              <p class="muted">{slot.zone ? (index + 1) + ' · ' + slot.zone + ' · ' : ''}{boardTime(slot.at, now, offline, !!slot.zone)}</p>
+              <p class="muted">{[slot.zone && index + 1, slot.zone, boardTime(slot.at, now, offline, !!slot.zone)].filter(Boolean).join(' · ')}</p>
             </div>
           </div>
         {:else}
@@ -93,27 +111,27 @@
 {/if}
 
 <style>
-  .tabs { display: flex; flex: none; flex-wrap: wrap; gap: 10px; }
-  .tabs .chip[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
-  .controls { flex: 1; display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
+  .tabs { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .chip { min-height: 48px; padding: 0 16px; background: var(--high); font: 500 16px/20px var(--font); }
+  .chip[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
+  .cut { margin-left: 14px; }
+  .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; font: 400 14px/18px var(--font); text-align: right; }
+  .live .ell { display: block; }
+  .live .name { font: 600 16px/20px var(--font); }
+  .live :global(.vb) { width: 118px; }
+  .controls { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .controls[hidden] { display: none; }
-  .board-panel {
-    flex: 1;
-    display: grid;
-    grid-template: minmax(0, 1fr) / minmax(0, 1.45fr) minmax(370px, 1fr);
-    gap: var(--gap);
-    min-height: 0;
-  }
+  .board-panel { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.7fr) minmax(320px, 1fr); gap: var(--gap); min-height: 0; }
+  .card { padding: 14px; gap: 10px; }
   .preview :global(.vb) { container-type: size; flex: 1; min-height: 0; }
-  .chip { min-height: 52px; }
-  .line > div:last-child { text-align: right; }
-  .muted { font: var(--detail); }
-  .warn { border-radius: var(--control); padding: 8px 14px; }
-  .scroll h2 { margin: 8px 0; color: var(--primary); }
-  @media (max-height: 800px) {
-    .card { padding: 12px; gap: 8px; }
-    h2, .line { font: var(--label); }
-  }
+  .end { text-align: right; }
+  h2 { font: 600 19px/24px var(--font); }
+  p { font: 500 16px/20px var(--font); }
+  .muted { font: 400 14px/18px var(--font); }
+  .warn { border-radius: var(--control); padding: 6px 12px; }
+  .unit { min-height: 52px; }
+  .scroll { flex: 1; min-height: 0; }
+  .scroll h2 { margin: 6px 0; font: 600 16px/20px var(--font); color: var(--primary); }
   @media (max-width: 860px) {
     .board-panel { grid-template: 420px 380px / 1fr; overflow-y: auto; }
   }
