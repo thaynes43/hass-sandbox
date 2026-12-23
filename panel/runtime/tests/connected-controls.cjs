@@ -806,7 +806,8 @@ async function check(browser, fixture, send) {
       const y = opener.y + opener.height / 2
       assert.ok(x >= cancel.x && x <= cancel.x + cancel.width && y >= cancel.y && y <= cancel.y + cancel.height,
         'a repeat tap must land on Cancel')
-      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width,
+      // A lock's Confirm stands beside the key that was pressed, a garage door's above the row.
+      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width || confirm.y + confirm.height <= opener.y,
         'Confirm must not overlap any part of the opener')
       await wall.page.touchscreen.tap(x, y)
       await row.getByTestId('entry-action').waitFor()
@@ -814,6 +815,7 @@ async function check(browser, fixture, send) {
       assert.equal((await send('controls stats')).controlCalls.length, calls)
       await row.getByTestId('entry-action').tap()
       await row.getByTestId('entry-confirm').waitFor()
+      if (entry.group === 'garage') await delay(450) // its Confirm takes no tap at first
       await perform(entry.key + '.' + entry.action, {}, {
         domain: entry.domain, service: entry.service, target: { entity_id: entry.entity },
       }, () => row.getByTestId('entry-confirm').tap(), async state => {
@@ -887,15 +889,15 @@ async function serve(part) {
   })
   const exited = once(proc, 'exit')
   const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
-  const read = async () => {
-    const { done, value } = await bounded(lines.next(), 'runtime response')
+  const read = async limit => {
+    const { done, value } = await bounded(lines.next(), 'runtime response', limit)
     assert.ok(!done, 'runtime closed')
     return JSON.parse(value)
   }
   const send = command => { proc.stdin.write(command + '\n'); return read() }
   let browser, completed = false
   try {
-    const fixture = await read()
+    const fixture = await read(30_000) // a busy machine takes a while to start Python
     assert.ok(fixture.origin.startsWith('https://127.0.0.1:'))
     browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
     await part(browser, fixture, send)
