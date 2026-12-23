@@ -505,7 +505,8 @@ test('on a colored card every word, sign and key holds against that card, and th
       const c = islandColor(set, scheme)
       const at = `${id} ${frame}, on its colored cards`
       for (const role of ISLAND) assert.equal(c(role).length, 7, `${at}: ${role} is see-through`)
-      for (const [text, fill] of TEXT_PAIRS) {
+      // The page itself is never drawn inside a card.
+      for (const [text, fill] of TEXT_PAIRS.filter(([, fill]) => fill !== 'canvas')) {
         assert.ok(contrast(c(text), c(fill)) >= 4.5, `${at}: ${text} on ${fill} is ${contrast(c(text), c(fill)).toFixed(2)}:1`)
       }
       for (const sign of SIGNS) assert.ok(contrast(c(sign), c('surface')) >= 3, `${at}: ${sign} is ${contrast(c(sign), c('surface')).toFixed(2)}:1`)
@@ -551,6 +552,21 @@ test('a dress that puts a surface in its own color-scheme keeps its words and ic
   }
   // Christmas's fir dock is one.
   assert.ok(surfaces >= 1)
+})
+
+test('a sign a dress paints in its own color keeps 3:1 on every color of the fill it paints under it', () => {
+  for (const id of DRESSED) {
+    dressOf(id).walkRules((rule) => {
+      const set: Record<string, string> = {}
+      rule.walkDecls((declaration) => void (set[declaration.prop] = declaration.value))
+      if (!/^#[0-9a-f]{6}$/.test(set.color ?? '')) return
+      const fills = `${set.background ?? ''} ${set['background-image'] ?? ''}`.match(/#[0-9a-f]{6}\b/g) ?? []
+      assert.ok(fills.length, `${id}: ${rule.selector} sets a color with no fill of its own`)
+      for (const fill of fills) {
+        assert.ok(contrast(set.color ?? '', fill) >= 3, `${id}: ${set.color} on ${fill} in ${rule.selector}`)
+      }
+    })
+  }
 })
 
 test('the palettes look different, and Noctis keeps its navy and a tighter card', () => {

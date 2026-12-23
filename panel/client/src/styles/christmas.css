@@ -82,6 +82,40 @@
   color: var(--ink);
 }
 
+/* A lit light's bulb glows in a gold disc. */
+[data-palette='christmas'] .device-tile.warm.active .symbol {
+  background: radial-gradient(circle closest-side, #fff0bf, #f6c445 62%, #e7a92f);
+  color: #3a2400;
+}
+
+/* Rooms open under a fir head, as the dock tile they come from; sheets under a cranberry one. Snow-white words,
+ * gold accents, and the band reaches past the row by a shadow, so nothing in it moves. The calendar keeps its
+ * own toolbar, whose chips carry its filters' state. */
+[data-palette='christmas'] .room .roomhead {
+  color-scheme: dark;
+  background: #1d4a38;
+  color: var(--ink);
+  border-radius: var(--control);
+  box-shadow: 0 0 0 6px #1d4a38;
+}
+[data-palette='christmas'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line {
+  color-scheme: dark;
+  background: #7a1a2d;
+  color: var(--ink);
+  border-radius: var(--control);
+  box-shadow: 0 0 0 6px #7a1a2d;
+}
+[data-palette='christmas'] .room .roomhead .chip {
+  color-scheme: dark;
+  background: #2c5f49;
+  color: var(--ink);
+}
+[data-palette='christmas'] .detail:not(.theme, .cctv, :has(> .browser > .tools)) > .line .chip {
+  color-scheme: dark;
+  background: #95354c;
+  color: var(--ink);
+}
+
 /* The empty header spacer disappears when a banner or Arrange takes its place. */
 [data-palette='christmas'] header > span.grow {
   --gold: #fffde1, #ffcd5c 85%, #ffbb385e 100%, transparent 320%;
