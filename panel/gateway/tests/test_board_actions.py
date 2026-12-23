@@ -1,0 +1,449 @@
+"""Board card actions (OP1417). Every frame, name and automation state here is made up."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from panel_gateway import board_actions as board
+from panel_gateway.board_frame import board_frame
+from panel_gateway.board_status import board_field
+
+NOW = 1_800_000_000.0
+APPS = Path(__file__).resolve().parents[3] / "appdaemon/apps/vestaboard_apps"
+HELLO = ("MADE UP" + "a" * 3).ljust(132)
+OTHER = "ANOTHER".ljust(132)
+
+
+def grid(frame: str) -> list[list[int]]:
+    return board._grid(frame)
+
+
+def saved(key: str, name: str, frame: str = HELLO, **extra: Any) -> dict[str, Any]:
+    return {
+        "frame_id": key, "characters": grid(frame), "creator": "Someone", "created_at": NOW - 10, "rating": 3,
+        "name": name, "category": "message", "template": None, "refresh_interval_minutes": None, **extra,
+    }
+
+
+def automation(key: str, on: bool = True, **config: Any) -> dict[str, Any]:
+    return {
+        "id": key, "name": "Raw name", "description": "Raw text", "enabled": on, "next_fire_time": NOW + 600.5,
+        "preview_frame": json.dumps(grid(HELLO)), "config_schema": {"private": {"type": "text"}},
+        "config": {"ttl_minutes": 10, "should_expire": True, "private": "keep out", **config},
+    }
+
+
+class Context:
+    def __init__(self) -> None:
+        self.states = {board.CONFIGURATION: "ok"}
+        self.library: list[Any] = [saved("id-one", "First"), saved("id-two", "Picture", OTHER, category="art", created_at=NOW)]
+        self.published: dict[str, Any] = {
+            "current_frame": json.dumps(grid(OTHER)), "current_source": "calendar_clock", "sleeping": False, "ai_art_preview": None,
+            "automations": [
+                automation("calendar_clock", ttl_minutes=None, update_interval_minutes=1),
+                automation("art_from_library", frequency_min_minutes=60, frequency_max_minutes=240, min_stars=2),
+                automation("art_generated_by_ai"), automation("message_generated_by_ai"),
+                automation("weather_schedule", time_list=["15:00:00", "07:30:00"]), automation("someone_elses_app"),
+            ],
+        }
+        self.entities = frozenset({board.CONFIGURATION})
+        self.now = NOW
+        self.live = True
+        self.calls: list[tuple[Any, ...]] = []
+        self.failure: Exception | None = None
+
+    @property
+    def attributes(self) -> dict[str, dict[str, Any]]:
+        return {board.CONFIGURATION: {"library": json.dumps(self.library), **self.published}}
+
+    def valid(self) -> bool:
+        return self.live
+
+    async def call(self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False) -> dict[str, Any]:
+        self.calls.append((domain, service, target, data, response))
+        if self.failure:
+            raise self.failure
+        return {"context": {"id": "made-up"}}
+
+
+def ask(ctx: Context, **body: Any) -> dict[str, Any]:
+    return asyncio.run(board.handle(ctx, body))
+
+
+def refused(ctx: Context, code: str, **body: Any) -> None:
+    with pytest.raises(ValueError) as error:
+        ask(ctx, **body)
+    assert str(error.value) == code
+    assert ctx.calls == []
+
+
+def sent(ctx: Context, **body: Any) -> tuple[str, dict[str, Any]]:
+    assert ask(ctx, **body) == {"status": "sent"}
+    assert len(ctx.calls) == 1
+    domain, service, target, data, response = ctx.calls.pop()
+    assert ((domain, service), target, response) == (board.RELAY, None, False)
+    assert (domain, service) in board.SERVICES and data.keys() == {"command", "payload"}
+    return data["command"], json.loads(data["payload"])
+
+
+def rev(ctx: Context) -> str:
+    return str(ask(ctx, op="read")["board"]["rev"])
+
+
+def auto(ctx: Context, name: str) -> dict[str, Any]:
+    return next(row for row in ask(ctx, op="read")["autos"] if row["auto"] == name)
+
+
+def item(ctx: Context, category: str = "message") -> dict[str, Any]:
+    return dict(ask(ctx, op="library", category=category, page=0)["items"][0])
+
+
+def test_read_reports_screen_values_and_no_source_identifiers() -> None:
+    ctx = Context()
+    result = ask(ctx, op="read")
+    assert result["board"]["frame"] == OTHER and result["board"]["manual"] is False
+    assert result["board"]["source"] == "clock"
+    assert result["library"] == {"message": 1, "art": 1}
+    assert result["grants"] == ["send", "library", "art", "message", "schedule"]
+    assert [row["auto"] for row in result["autos"]] == ["clock", "art", "ai-art", "ai-message", "weather"]
+    weather = auto(ctx, "weather")
+    assert weather["settings"] == {"ttl_minutes": 10, "should_expire": True, "time_list": ["07:30", "15:00"]}
+    assert weather["next"] == int(NOW + 600)
+    text = json.dumps([result, ask(ctx, op="library", category="message", page=0)])
+    for private in ("sensor.", "calendar_clock", "id-one", "Someone", "keep out", "Raw", "someone_elses"):
+        assert private not in text
+    assert ctx.calls == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda c: setattr(c, "live", False),
+    lambda c: setattr(c, "entities", frozenset()),
+    lambda c: c.states.update({board.CONFIGURATION: "unavailable"}),
+    lambda c: c.states.clear(),
+    lambda c: c.published.pop("sleeping"),
+    lambda c: c.published.pop("current_source"),
+    lambda c: c.published.pop("current_frame"),
+    lambda c: c.published.update(current_frame=None, current_source="none"),  # before controller sync
+    lambda c: c.published.update(current_frame=None),
+    lambda c: c.published.update(current_source=None),
+    lambda c: c.published.update(current_frame="broken", current_source="user"),
+    lambda c: c.published.update(current_source=board_field("current_source", "user")),
+    lambda c: c.published.update(sleeping=board_field("sleeping", False)),
+])
+def test_a_missing_publisher_or_lost_session_is_unavailable(change: Any) -> None:
+    ctx = Context()
+    current, chosen, clock = rev(ctx), item(ctx), auto(ctx, "clock")
+    change(ctx)
+    refused(ctx, "unavailable", op="read")
+    refused(ctx, "unavailable", op="send", rev=current, frame=HELLO, minutes=5, stay=False)
+    refused(ctx, "unavailable", op="delete", item=chosen["item"])
+    refused(ctx, "unavailable", op="toggle", auto="clock", rev=clock["rev"], on=False)
+
+
+def test_an_explicitly_idle_controller_accepts_a_message() -> None:
+    ctx = Context()
+    ctx.published.update(current_source=None, current_frame=None)
+    idle = ask(ctx, op="read")["board"]
+    assert (idle["frame"], idle["source"], idle["manual"]) == (None, "", False)
+    sent(ctx, op="send", rev=idle["rev"], frame=HELLO, minutes=5, stay=False)
+
+
+@pytest.mark.parametrize("library", ["{", "null", '"text"', "[" * 5000, "x" * (board.FIELD_LIMITS["library"] + 1)])
+def test_a_broken_library_leaves_the_editor_working(library: str) -> None:
+    ctx = Context()
+
+    class Broken(Context):
+        @property
+        def attributes(self) -> dict[str, dict[str, Any]]:
+            return {board.CONFIGURATION: {"library": library, **self.published}}
+
+    ctx = Broken()
+    result = ask(ctx, op="read")
+    assert result["library"] is None and "library" not in result["grants"]
+    refused(ctx, "unavailable", op="library", category="message", page=0)
+    # Without the library a repeated name cannot be ruled out.
+    refused(ctx, "unavailable", op="save", frame=HELLO, name="New", category="message", rating=0)
+    sent(ctx, op="send", rev=rev(ctx), frame=HELLO, minutes=5, stay=False)
+
+
+def test_send_carries_exactly_the_previewed_cells() -> None:
+    ctx = Context()
+    command, payload = sent(ctx, op="send", rev=rev(ctx), frame=HELLO, minutes=30, stay=False)
+    assert command == "push_frame"
+    assert payload == {"frame": grid(HELLO), "ttl_minutes": 30, "should_expire": True}
+    assert board_frame(json.dumps(payload["frame"])) == HELLO
+    assert sent(ctx, op="send", rev=rev(ctx), frame=HELLO, minutes=30, stay=True)[1]["should_expire"] is False
+
+
+@pytest.mark.parametrize("patch", [
+    {"frame": " " * 132}, {"frame": HELLO[1:]}, {"frame": HELLO + " "}, {"frame": HELLO.lower()}, {"frame": None},
+    {"frame": grid(HELLO)}, {"frame": "{sensor.private}".ljust(132)}, {"frame": HELLO[:-1] + "\n"},
+    {"minutes": 0}, {"minutes": 1441}, {"minutes": True}, {"minutes": 5.0}, {"minutes": "5"}, {"minutes": None},
+    {"stay": 1}, {"stay": None}, {"rev": ""}, {"rev": None}, {"rev": "A" * 24}, {"rev": ["0" * 24]},
+    {"template": "{sensor.private}"}, {"service": "script.other"}, {"op": "push_frame"}, {"op": ["send"]}, {"op": None},
+])
+def test_send_refuses_anything_but_the_exact_request(patch: dict[str, Any]) -> None:
+    ctx = Context()
+    refused(ctx, "rejected", **{"op": "send", "rev": rev(ctx), "frame": HELLO, "minutes": 5, "stay": False, **patch})
+
+
+def test_every_operation_needs_its_exact_keys() -> None:
+    ctx = Context()
+    for op, keys in board._KEYS.items():
+        refused(ctx, "rejected", op=op, **dict.fromkeys(keys), extra=1)
+        if keys:
+            refused(ctx, "rejected", op=op, **dict.fromkeys(sorted(keys)[1:]))
+    bodies: tuple[Any, ...] = (None, [], "read")
+    for body in bodies:
+        with pytest.raises(ValueError, match="^rejected$"):
+            asyncio.run(board.handle(ctx, body))
+
+
+def test_a_clock_tick_keeps_the_revision_and_a_new_message_changes_it() -> None:
+    ctx = Context()
+    before = rev(ctx)
+    ctx.published["current_frame"] = json.dumps(grid(HELLO))
+    assert rev(ctx) == before
+    ctx.published["current_source"] = "user"
+    first = rev(ctx)
+    assert ask(ctx, op="read")["board"]["source"] == "manual"
+    assert first != before and ask(ctx, op="read")["board"]["manual"] is True
+    refused(ctx, "conflict", op="send", rev=before, frame=HELLO, minutes=5, stay=False)
+    ctx.published["current_frame"] = json.dumps(grid(OTHER))
+    refused(ctx, "conflict", op="send", rev=first, frame=HELLO, minutes=5, stay=False)
+    current = rev(ctx)
+    ctx.published["sleeping"] = True
+    refused(ctx, "conflict", op="send", rev=current, frame=HELLO, minutes=5, stay=False)
+
+
+def test_a_saved_item_is_sent_by_its_own_record() -> None:
+    ctx = Context()
+    chosen = item(ctx)
+    assert sent(ctx, op="send_saved", rev=rev(ctx), item=chosen["item"], minutes=15) == (
+        "push_library_frame", {"frame_id": "id-one", "ttl_minutes": 15})
+    ctx.library[0]["characters"] = grid("CHANGED".ljust(132))
+    refused(ctx, "conflict", op="send_saved", rev=rev(ctx), item=chosen["item"], minutes=15)
+    refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item="id-one", minutes=15)
+
+
+def test_an_item_the_screen_cannot_preview_is_never_sent() -> None:
+    ctx = Context()
+    unknown = grid(HELLO)
+    unknown[0][0] = 62
+    ctx.library = [saved("id-odd", "Odd", characters=unknown)]
+    odd = item(ctx)
+    assert odd["frame"] is None
+    refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item=odd["item"], minutes=5)
+    ctx.library = [saved("id-blank", "Blank", " " * 132)]
+    refused(ctx, "rejected", op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
+    ctx.library = [saved("id-live", "Live", " " * 132, template="LOAD {sensor.made_up}")]
+    assert item(ctx)["live"] is True
+    sent(ctx, op="send_saved", rev=rev(ctx), item=item(ctx)["item"], minutes=5)
+
+
+def test_library_pages_are_bounded_and_malformed_rows_are_left_out() -> None:
+    ctx = Context()
+    ctx.library = [saved(f"id-{at}", f"Item {at}", created_at=NOW + at) for at in range(19)] + [None, {}, {"frame_id": 3}]
+    first = ask(ctx, op="library", category="message", page=0)
+    assert (first["pages"], len(first["items"]), first["items"][0]["name"]) == (3, 8, "Item 18")
+    last = ask(ctx, op="library", category="message", page=99)
+    assert (last["page"], len(last["items"])) == (2, 3)
+    assert ask(ctx, op="library", category="art", page=0)["items"] == []
+    for category, page in (("other", 0), ("message", -1), ("message", True), (["art"], 0)):
+        refused(ctx, "rejected", op="library", category=category, page=page)
+
+
+def test_save_edit_and_delete() -> None:
+    ctx = Context()
+    fresh = "NEW".ljust(132)
+    command, payload = sent(ctx, op="save", frame=fresh, name="Café 🎉", category="art", rating=4)
+    assert (command, payload) == ("save_frame", {
+        "frame": grid(fresh), "name": "Café 🎉", "creator": "Anonymous", "rating": 4, "category": "art"})
+    # The app would rename the item that already holds these cells, or drop a repeated name.
+    refused(ctx, "conflict", op="save", frame=HELLO, name="New", category="message", rating=0)
+    refused(ctx, "conflict", op="save", frame=fresh, name="fIRST", category="message", rating=0)
+    for name in ("", " First", "a\nb", "x" * 41, None, 4, "\u200b"):
+        refused(ctx, "rejected", op="save", frame=fresh, name=name, category="message", rating=0)
+    chosen = item(ctx)["item"]
+    assert sent(ctx, op="edit", item=chosen, name="First", rating=5) == (
+        "update_frame", {"frame_id": "id-one", "name": "First", "rating": 5})
+    refused(ctx, "conflict", op="edit", item=chosen, name="picture", rating=5)
+    refused(ctx, "rejected", op="edit", item=chosen, name="First", rating=6)
+    assert sent(ctx, op="delete", item=chosen) == ("delete_frame", {"frame_id": "id-one"})
+    ctx.library[0]["rating"] = 1
+    refused(ctx, "conflict", op="delete", item=chosen)
+
+
+def test_the_payload_survives_ha_reading_it_as_a_python_literal() -> None:
+    ctx = Context()
+    ask(ctx, op="save", frame="NEW".ljust(132), name='Say "hi" \\ 🎉', category="art", rating=0)
+    raw = ctx.calls[0][3]["payload"]
+    assert ast.literal_eval(raw)["name"] == json.loads(raw)["name"] == 'Say "hi" \\ 🎉'
+
+
+def test_ai_art_is_a_preview_until_it_is_sent() -> None:
+    ctx = Context()
+    assert sent(ctx, op="art", art=None, subject="a red kite") == ("generate_art", {"subject": "a red kite"})
+    preview = {"characters": json.dumps(grid(HELLO)), "subject": "a red kite", "generated_at": NOW}
+    ctx.published["ai_art_preview"] = json.dumps(preview)
+    art = ask(ctx, op="read")["art"]
+    assert (art["frame"], art["subject"]) == (HELLO, "a red kite")
+    refused(ctx, "conflict", op="art", art=None, subject="a boat")
+    refused(ctx, "conflict", op="art_clear", art="0" * 24)
+    refused(ctx, "rejected", op="art_clear", art=None)
+    for subject in ("", " a", "a\nb", "x" * 121, None):
+        refused(ctx, "rejected", op="art", art=art["token"], subject=subject)
+    assert sent(ctx, op="art_clear", art=art["token"]) == ("clear_art_preview", {})
+    ctx.published["ai_art_preview"] = json.dumps({**preview, "characters": json.dumps(grid(" " * 132))})
+    assert ask(ctx, op="read")["art"]["frame"] is None
+
+
+@pytest.mark.parametrize("bad", [None, "null", "{", "{}", "x" * 4097])
+def test_a_lost_preview_does_not_authorize_replacement_or_discard(bad: str | None) -> None:
+    ctx = Context()
+    if bad is None:
+        ctx.published.pop("ai_art_preview")
+    else:
+        ctx.published["ai_art_preview"] = bad
+    result = ask(ctx, op="read")
+    assert "art" not in result["grants"] and "send" in result["grants"]
+    refused(ctx, "unavailable", op="art", art=None, subject="a boat")
+    refused(ctx, "unavailable", op="art_clear", art="0" * 24)
+
+
+def test_ai_needs_its_own_app() -> None:
+    ctx = Context()
+    current = rev(ctx)
+    assert sent(ctx, op="message", rev=current) == ("generate_ai_message", {})
+    refused(ctx, "conflict", op="message", rev="0" * 24)
+    ctx.published["automations"] = []
+    assert ask(ctx, op="read")["grants"] == ["send", "library"]
+    refused(ctx, "unavailable", op="message", rev=current)
+    refused(ctx, "unavailable", op="art", art=None, subject="a boat")
+
+
+def test_automations_change_only_from_the_state_that_was_read() -> None:
+    ctx = Context()
+    clock = auto(ctx, "clock")
+    assert sent(ctx, op="toggle", auto="clock", rev=clock["rev"], on=False) == (
+        "toggle_automation", {"automation_id": "calendar_clock", "enabled": False})
+    refused(ctx, "rejected", op="toggle", auto="clock", rev=clock["rev"], on=True)
+    refused(ctx, "rejected", op="toggle", auto="clock", rev=clock["rev"], on=0)
+    assert sent(ctx, op="show", auto="clock", rev=clock["rev"], board=rev(ctx)) == (
+        "preview_automation", {"automation_id": "calendar_clock"})
+    refused(ctx, "conflict", op="show", auto="clock", rev=clock["rev"], board="0" * 24)
+    for name in ("calendar_clock", "someone_elses_app", "", None, ["clock"]):
+        refused(ctx, "rejected", op="toggle", auto=name, rev=clock["rev"], on=False)
+    refused(ctx, "unavailable", op="toggle", auto="holidays", rev=clock["rev"], on=False)
+    ctx.published["automations"][0]["next_fire_time"] = NOW + 5
+    assert auto(ctx, "clock")["rev"] == clock["rev"]
+    ctx.published["automations"][0]["enabled"] = False
+    refused(ctx, "conflict", op="toggle", auto="clock", rev=clock["rev"], on=False)
+
+
+def test_settings_are_typed_bounded_and_ordered() -> None:
+    ctx = Context()
+    art, weather = auto(ctx, "art")["rev"], auto(ctx, "weather")["rev"]
+    assert sent(ctx, op="settings", auto="art", rev=art, set={"min_stars": 0, "should_expire": False}) == (
+        "set_automation_config", {"automation_id": "art_from_library", "config": {"min_stars": 0, "should_expire": False}})
+    assert sent(ctx, op="settings", auto="weather", rev=weather, set={"time_list": ["18:05", "06:00"]})[1]["config"] == {
+        "time_list": ["06:00:00", "18:05:00"]}
+    invalid: tuple[Any, ...] = (
+        {}, None, [], {"enabled": False}, {"private": 1}, {"automation_id": "calendar_clock"}, {"min_stars": 6}, {"min_stars": True},
+        {"ttl_minutes": None}, {"ttl_minutes": 0}, {"should_expire": 1}, {"time_list": ["06:00"]},
+        # Checked against the published other half of the pair.
+        {"frequency_min_minutes": 241}, {"frequency_max_minutes": 59}, {"frequency_min_minutes": 5, "frequency_max_minutes": 4},
+    )
+    for changes in invalid:
+        refused(ctx, "rejected", op="settings", auto="art", rev=art, set=changes)
+    for times in ([], ["6:00"], ["24:00"], ["06:00", "06:00:00"], [600], "06:00", ["06:00\n"], [f"{hour:02}:00" for hour in range(13)]):
+        refused(ctx, "rejected", op="settings", auto="weather", rev=weather, set={"time_list": times})
+
+
+def test_authorization_is_checked_at_dispatch_and_after_the_reply() -> None:
+    class Expiring(Context):
+        remaining = 0
+
+        def valid(self) -> bool:
+            self.remaining -= 1
+            return self.remaining >= 0
+
+    ctx = Expiring()
+    ctx.remaining = 1
+    request = {"op": "send", "rev": rev(ctx), "frame": HELLO, "minutes": 5, "stay": False}
+    ctx.remaining = 1
+    refused(ctx, "unavailable", **request)
+    ctx.remaining = 2
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(ctx, **request)
+    assert len(ctx.calls) == 1
+
+
+def test_a_failed_call_is_not_retried_and_says_nothing_more() -> None:
+    for failure, code in ((ValueError("rejected"), "rejected"), (ValueError("unavailable"), "unconfirmed"), (ValueError("script.private failed"), "unconfirmed")):
+        ctx = Context()
+        current = rev(ctx)
+        ctx.failure = failure
+        with pytest.raises(ValueError) as error:
+            ask(ctx, op="send", rev=current, frame=HELLO, minutes=5, stay=False)
+        assert str(error.value) == code and error.value.__cause__ is None and len(ctx.calls) == 1
+
+
+def test_reading_and_refusing_leave_the_cache_alone() -> None:
+    ctx = Context()
+    before = copy.deepcopy(ctx.published)
+    ask(ctx, op="read")
+    refused(ctx, "rejected", op="settings", auto="weather", rev=auto(ctx, "weather")["rev"], set={"time_list": []})
+    assert ctx.published == before
+
+
+# The deployed apps. A changed command, bound or ID there must fail here first.
+
+
+def _literal(node: ast.expr | None) -> Any:
+    assert node is not None
+    return ast.literal_eval(node)
+
+
+def test_commands_and_relay_match_the_configuration_app() -> None:
+    source = (APPS / "vestaboard_configuration/vestaboard_configuration_app.py").read_text()
+    tree = ast.parse(source)
+    dispatch = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_dispatch_command")
+    handlers = next(n for n in ast.walk(dispatch) if isinstance(n, ast.Dict))
+    assert board._COMMANDS <= {_literal(key) for key in handlers.keys if key}
+    assert f'RELAY_SCRIPT_ID = "{board.RELAY[1]}"' in source
+    assert f'SENSOR_ENTITY = "{board.CONFIGURATION}"' in source
+    assert board.FIELDS == {board.CONFIGURATION: frozenset(Context().attributes[board.CONFIGURATION])}
+    publisher = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_publish_status")
+    attrs = next(n.value for n in ast.walk(publisher) if isinstance(n, ast.Assign)
+                 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "attrs")
+    assert isinstance(attrs, ast.Dict)
+    assert board.FIELDS[board.CONFIGURATION] <= {_literal(k) for k in attrs.keys if k}
+
+
+def test_settings_match_each_apps_schema() -> None:
+    production = (APPS.parent / "apps-prod.yaml").read_text()
+    modules = {
+        "clock": "calendar_clock/calendar_clock", "messages": "messages_from_library/messages_from_library",
+        "art": "art_from_library/art_from_library", "ai-art": "ai_art_generator/ai_art_generator",
+        "ai-message": "ai_message_generator/ai_message_generator", "family": "calendar_summary/calendar_summary",
+        "hot-tub": "calendar_summary/calendar_summary", "holidays": "calendar_summary/calendar_summary",
+        "weather": "weather_schedule/weather_schedule",
+    }
+    assert modules.keys() == board._KINDS.keys()
+    for name, module in modules.items():
+        kind = board._KINDS[name]
+        assert f"\n{kind.id}:\n" in production
+        tree = ast.parse((APPS / f"automations/{module}_app.py").read_text())
+        method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "get_config_schema")
+        schema = _literal(next(n for n in ast.walk(method) if isinstance(n, ast.Return)).value)
+        assert schema.pop("enabled")["type"] == "bool"
+        assert (schema.pop("time_list", {}).get("type") == "time_list") is kind.times
+        assert {key: (field["min"], field["max"]) if field["type"] == "int" else None for key, field in schema.items()} == dict(kind.settings), name

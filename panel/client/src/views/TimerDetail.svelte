@@ -1,17 +1,32 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import FactCard from './FactCard.svelte'
+  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { createTimerControls } from '../core/timer-actions.ts'
+  import { pageChime } from '../core/timer-chime.ts'
   import { timerBoard } from '../core/timer-view.ts'
   import { type Entry } from '../core/view-model.ts'
+  import { session, storage, view } from '../shell/runtime.ts'
 
   // Takes the place of the sheets in the detail area, under its header.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   const board = $derived(timerBoard(entries, now))
+
+  // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
+  const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createTimerControls({
+    epoch: cardEpoch(), current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('timer', epoch, body),
+  }) : null
+  const panel = controls?.view
+  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' ? pageChime({ view, session, storage }) : null
+  const sound = chime?.status
+  $effect(() => controls?.observe(board.slots))
+  if (controls) onDestroy(controls.destroy)
 </script>
 
 <div class="board" data-testid="timer-detail" data-slots={board.slots.length}>
   {#if board.slots.length > 0}
-    <div class="slots">
+    <div class="slots" class:tall={!!$panel && $panel.mode !== 'view'}>
       {#each board.slots as slot (slot.slot)}
         <section class="card slot" data-timer={slot.slot} data-status={slot.status}>
           <article class="main" data-testid="detail-{slot.timer.key}" data-tone={slot.tone}>
@@ -21,13 +36,37 @@
           </article>
           <article class="ring" data-testid="detail-{slot.ring.key}">
             <h2 class="grow ell">Timer {slot.slot}</h2>
-            <p>{slot.status === 'ringing' ? 'Alarm on' : slot.ringText}</p>
+            <p class="ell" role="status" data-testid="timer{slot.slot}-note">{$panel?.slots[slot.slot].note || (slot.status === 'ringing' ? 'Alarm on' : slot.ringText)}</p>
           </article>
+          {#if controls && $panel && $panel.mode !== 'view'}
+            {@const { ops, armed, sending } = $panel.slots[slot.slot]}
+            <div class="actions">
+              {#if slot.status === 'ringing'}
+                <button type="button" class="chip primary" data-testid="timer{slot.slot}-stop" aria-busy={sending === 'stop'}
+                  disabled={!ops.includes('stop')} onclick={() => void controls.press(slot.slot, 'stop')}>{sending ? 'Stopping…' : 'Stop'}</button>
+              {:else if slot.status === 'active' || slot.status === 'paused'}
+                <button type="button" class="chip tint" data-testid="timer{slot.slot}-add" aria-busy={sending === 'add'}
+                  disabled={!ops.includes('add')} onclick={() => void controls.press(slot.slot, 'add')}>{sending === 'add' ? 'Adding…' : '+1 min'}</button>
+                <button type="button" class="chip cancel" class:fail={armed} data-testid="timer{slot.slot}-cancel" aria-busy={sending === 'cancel'}
+                  disabled={!ops.includes('cancel')} onclick={() => void controls.press(slot.slot, 'cancel')}>{sending === 'cancel' ? 'Canceling…' : armed ? 'Tap again' : 'Cancel'}</button>
+              {/if}
+            </div>
+          {/if}
         </section>
       {/each}
     </div>
-    <!-- No display is granted a timer action, so say so instead of drawing buttons that cannot work. -->
-    <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not set up on this screen.</p>
+    <div class="row">
+      {#if chime && $sound !== 'unsupported'}
+        <button type="button" class="chip" class:tint={$sound === 'on'} class:warn={$sound === 'blocked'} data-testid="timer-sound"
+          aria-pressed={$sound === 'on'} onclick={chime.tap}>
+          {$sound === 'on' ? 'Sound on' : $sound === 'blocked' ? 'Tap for sound' : 'Turn on sound'}
+        </button>
+        <p class="muted">Chimes on this screen while Home is open.</p>
+      {/if}
+      {#if !$panel || $panel.mode === 'view'}
+        <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not available here.</p>
+      {/if}
+    </div>
   {/if}
   <div class="others">
     {#each board.others as entry (entry.key)}
@@ -57,6 +96,26 @@
     grid-template-rows: minmax(0, 1fr);
     gap: var(--gap);
     height: 304px;
+  }
+
+  .slots.tall {
+    height: 392px;
+  }
+
+  /* Its height is held in every state, so the readings above never move. */
+  .actions {
+    display: flex;
+    flex: none;
+    gap: 12px;
+    height: var(--tap);
+  }
+
+  .actions > button {
+    flex: 1;
+  }
+
+  .cancel:not(.fail) {
+    background: var(--high);
   }
 
   .slot {

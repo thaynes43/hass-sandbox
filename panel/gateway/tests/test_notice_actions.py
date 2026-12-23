@@ -1,0 +1,396 @@
+"""Shared pause, resume and dismiss against a simulated publisher (OP1419). Synthetic notices only."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from panel_gateway import notice_actions as na
+
+NOW = 1_900_000_000.0
+
+
+class Publisher:
+    """``DashboardNotifyApp``'s command handling, publishing into the context the handler reads."""
+
+    def __init__(self, *names: str, index: int = 0, paused: bool = False) -> None:
+        self.items = [self.item(name) for name in names]
+        self.index, self.paused = index, paused
+        self.resume_after: float = 600.0
+        self.resume_at: float | None = NOW + 600 if paused else None
+        self.now = NOW
+        self.live = True
+        self.entities = frozenset({na.SENSOR})
+        self.calls: list[tuple[Any, ...]] = []
+        self.before_command: Callable[[], None] = lambda: None
+        self.deliver = True
+        self.error: str | None = None
+        self.publish()
+
+    @staticmethod
+    def item(name: str, **extra: Any) -> dict[str, Any]:
+        return {"id": f"id-{name}", "source_id": f"source-{name}", "text": f"Sample {name}", "class": "BasicTextImage",
+                "priority": 50, "created_at": NOW - 60, "expires_at": NOW + 3600, **extra}
+
+    @staticmethod
+    def dismiss_key(item: dict[str, Any]) -> str:
+        facts = json.dumps([item["id"], item["created_at"], item["text"]]).encode()
+        return hashlib.sha256(facts).hexdigest()
+
+    def publish(self) -> None:
+        count = len(self.items)
+        self.index = min(self.index, max(count - 1, 0))
+        self.states = {na.SENSOR: f"{count} notification{'s' if count != 1 else ''}"}
+        rows = [dict(item, dismiss_key=self.dismiss_key(item)) for item in self.items]
+        attrs = {"notifications": rows, "active_index": self.index, "paused": self.paused,
+                 "pause_auto_resume_s": self.resume_after, "pause_resume_at": self.resume_at}
+        # The gateway's cache drops nulls.
+        self.attributes: dict[str, dict[str, Any]] = {na.SENSOR: {k: v for k, v in attrs.items() if v is not None}}
+
+    def valid(self) -> bool:
+        return self.live
+
+    def command(self, name: str, payload: str = "{}") -> None:
+        if name == "toggle_pause":
+            self.paused = not self.paused
+            self.resume_at = self.now + self.resume_after if self.paused and self.resume_after else None
+        elif name in ("dismiss", "dismiss_if_current") and self.items:
+            if name == "dismiss_if_current":
+                current = self.items[self.index]
+                if not self.paused or json.loads(payload) != {"key": self.dismiss_key(current)}:
+                    return
+            del self.items[self.index]
+            if self.index >= len(self.items):
+                self.index = 0
+        self.publish()
+
+    async def call(self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False) -> dict[str, Any]:
+        self.calls.append((domain, service, target, data, response))
+        if self.error:
+            raise ValueError(self.error)
+        self.before_command()
+        if self.deliver:
+            self.command(data["command"], data["payload"])
+        return {"context": {"id": "synthetic"}}
+
+    @property
+    def commands(self) -> list[str]:
+        return [call[3]["command"] for call in self.calls]
+
+    @property
+    def names(self) -> list[str]:
+        return [item["text"].removeprefix("Sample ") for item in self.items]
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], None]]:
+    """Each check runs the next queued change instead of waiting."""
+    steps: list[Callable[[], None]] = []
+
+    async def sleep(_seconds: float) -> None:
+        if steps:
+            steps.pop(0)()
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return steps
+
+
+def run(ctx: Publisher, **body: Any) -> dict[str, Any]:
+    return asyncio.run(na.handle(ctx, body))
+
+
+def refused(ctx: Publisher, **body: Any) -> str:
+    with pytest.raises(ValueError) as caught:
+        run(ctx, **body)
+    return str(caught.value)
+
+
+def token(ctx: Publisher) -> str:
+    value = run(ctx, op="read")["notice"]["token"]
+    assert isinstance(value, str)
+    return value
+
+
+def test_the_declaration_is_one_targetless_relay_and_two_extra_fields() -> None:
+    assert na.SERVICES == {("script", "dashboard_notify_relay")} and na.TARGETS == frozenset()
+    assert na.FIELDS == {"sensor.dashboard_notify_status": {"pause_resume_at", "pause_auto_resume_s"}}
+
+
+def test_read_reports_the_notice_on_display_without_any_publisher_identifier() -> None:
+    ctx = Publisher("a", "b", index=1, paused=True)
+    result = run(ctx, op="read")
+    assert result == {"paused": True, "resumeAt": int(NOW) + 600, "count": 2, "notice": {
+        "text": "Sample b", "createdAt": int(NOW) - 60, "expiresAt": int(NOW) + 3600,
+        "token": result["notice"]["token"], "dismissible": True}}
+    assert "id-" not in json.dumps(result) and "source-" not in json.dumps(result) and ctx.calls == []
+    assert ctx.dismiss_key(ctx.items[1]) not in json.dumps(result)
+
+
+@pytest.mark.parametrize("key", [None, 123, "", "a" * 63, "g" * 64, "A" * 64, "a" * 64 + "\n"])
+def test_missing_or_invalid_publisher_key_disables_only_dismissal(key: Any) -> None:
+    ctx = Publisher("a", paused=True)
+    item = ctx.attributes[na.SENSOR]["notifications"][0]
+    if key is None:
+        del item["dismiss_key"]  # previous publisher
+    else:
+        item["dismiss_key"] = key
+    result = run(ctx, op="read")
+    assert result["notice"]["dismissible"] is False
+    assert refused(ctx, op="dismiss", notice=result["notice"]["token"]) == "conflict" and not ctx.calls
+    assert run(ctx, op="pause", paused=False)["confirmed"] is True
+    assert ctx.commands == ["toggle_pause"]
+
+
+def test_the_confirmed_token_cannot_be_reused_with_another_publisher_key() -> None:
+    ctx = Publisher("a", paused=True)
+    target = token(ctx)
+    ctx.attributes[na.SENSOR]["notifications"][0]["dismiss_key"] = "0" * 64
+    assert refused(ctx, op="dismiss", notice=target) == "conflict" and not ctx.calls
+
+
+def test_an_empty_list_reads_as_empty() -> None:
+    assert run(Publisher(), op="read") == {"paused": False, "resumeAt": None, "count": 0, "notice": None}
+
+
+@pytest.mark.parametrize("body", [
+    {}, {"op": None}, {"op": "read", "x": 1}, {"op": "toggle_pause"}, {"op": "next"}, {"op": "pause"},
+    {"op": "pause", "paused": 1}, {"op": "pause", "paused": "true"}, {"op": "pause", "paused": True, "command": "dismiss"},
+    {"op": "dismiss"}, {"op": "dismiss", "notice": 0}, {"op": "dismiss", "notice": "id-a"}, {"op": "dismiss", "notice": "A" * 32},
+    {"op": "dismiss", "notice": "0" * 32 + "\n"}, {"op": "dismiss", "notice": "0" * 32, "index": 0},
+    {"op": ["dismiss"], "notice": "0" * 32},
+])
+def test_any_other_request_is_rejected_and_sends_nothing(body: dict[str, Any]) -> None:
+    ctx = Publisher("a", paused=True)
+    assert refused(ctx, **body) == "rejected" and ctx.calls == []
+
+
+@pytest.mark.parametrize("body", [None, [], "read", [("op", "read")]])
+def test_a_body_that_is_not_an_object_is_rejected(body: Any) -> None:
+    with pytest.raises(ValueError, match="^rejected$"):
+        asyncio.run(na.handle(Publisher("a"), body))
+
+
+def _set(**changes: Any) -> Callable[[Publisher], None]:
+    def change(ctx: Publisher) -> None:
+        for key, value in changes.items():
+            attrs = ctx.attributes[na.SENSOR]
+            attrs.pop(key) if value is None else attrs.__setitem__(key, value)
+    return change
+
+
+def _item(**changes: Any) -> Callable[[Publisher], None]:
+    return lambda ctx: ctx.attributes[na.SENSOR]["notifications"][1].update(changes)
+
+
+@pytest.mark.parametrize("damage", [
+    lambda ctx: setattr(ctx, "live", False),
+    lambda ctx: setattr(ctx, "entities", frozenset()),
+    lambda ctx: ctx.states.clear(),
+    lambda ctx: ctx.states.update({na.SENSOR: "unavailable"}),
+    lambda ctx: ctx.states.update({na.SENSOR: "3 notifications"}),
+    lambda ctx: ctx.attributes.clear(),
+    _set(notifications=None), _set(notifications={}), _set(active_index=None), _set(active_index=True), _set(active_index=-1),
+    _set(active_index=2), _set(active_index=0.0), _set(paused=None), _set(paused="true"), _set(paused=1),
+    _set(pause_resume_at=None), _set(pause_resume_at="soon"), _set(pause_resume_at=float("nan")),
+    _set(pause_auto_resume_s=None), _set(pause_auto_resume_s=True),
+    _item(id=None), _item(id=""), _item(id="id-a"), _item(id=7), _item(expires_at=None), _item(expires_at=float("inf")),
+    _item(expires_at=10**400), _item(expires_at=True),
+], ids=str)
+def test_an_unreadable_publisher_is_unavailable_for_every_request(damage: Callable[[Publisher], None]) -> None:
+    ctx = Publisher("a", "b", paused=True)
+    target = token(ctx)
+    damage(ctx)
+    for body in ({"op": "read"}, {"op": "pause", "paused": False}, {"op": "dismiss", "notice": target}):
+        assert refused(ctx, **body) == "unavailable"
+    assert ctx.calls == []
+
+
+def test_pause_and_resume_send_one_toggle_and_report_the_publisher_state() -> None:
+    ctx = Publisher("a", "b")
+    paused = run(ctx, op="pause", paused=True)
+    assert paused["confirmed"] is True and paused["paused"] is True and paused["resumeAt"] == int(NOW) + 600
+    assert ctx.calls == [("script", "dashboard_notify_relay", None, {"command": "toggle_pause", "payload": "{}"}, False)]
+    assert run(ctx, op="pause", paused=False)["paused"] is False
+    assert ctx.commands == ["toggle_pause"] * 2
+
+
+@pytest.mark.parametrize("state", [True, False])
+def test_a_state_another_display_already_set_is_never_toggled_back(state: bool) -> None:
+    ctx = Publisher("a", "b", paused=state)
+    assert run(ctx, op="pause", paused=state)["paused"] is state and ctx.calls == []
+
+
+def test_an_empty_rotation_is_not_paused_but_can_be_resumed() -> None:
+    assert refused(Publisher(), op="pause", paused=True) == "conflict"
+    assert run(Publisher(paused=True), op="pause", paused=False)["paused"] is False
+
+
+def test_an_acknowledged_toggle_that_changes_nothing_is_unconfirmed_and_not_repeated() -> None:
+    ctx = Publisher("a", "b")
+    ctx.deliver = False
+    assert refused(ctx, op="pause", paused=True) == "unconfirmed" and ctx.commands == ["toggle_pause"]
+
+
+def test_crossed_toggles_from_two_displays_are_reported_not_fought() -> None:
+    ctx = Publisher("a", "b")
+    ctx.before_command = lambda: ctx.command("toggle_pause")
+    assert refused(ctx, op="pause", paused=True) == "unconfirmed" and ctx.commands == ["toggle_pause"]
+
+
+def test_a_late_publisher_update_still_confirms(no_waiting: list[Callable[[], None]]) -> None:
+    ctx = Publisher("a", "b")
+    ctx.deliver = False
+    no_waiting += [lambda: None, lambda: ctx.command("toggle_pause")]
+    assert run(ctx, op="pause", paused=True)["paused"] is True
+
+
+@pytest.mark.parametrize("left", [3.0, -1.0])
+def test_a_resume_that_is_about_to_happen_by_itself_is_awaited(left: float, no_waiting: list[Callable[[], None]]) -> None:
+    ctx = Publisher("a", "b", paused=True)
+    ctx.resume_at = NOW + left
+    ctx.publish()
+    no_waiting.append(lambda: ctx.command("toggle_pause"))  # the publisher's own timer
+    assert run(ctx, op="pause", paused=False)["paused"] is False and ctx.calls == []
+
+
+def test_dismiss_removes_exactly_the_confirmed_notice_once() -> None:
+    ctx = Publisher("a", "b", "c", index=1, paused=True)
+    key = ctx.dismiss_key(ctx.items[1])
+    result = run(ctx, op="dismiss", notice=token(ctx))
+    assert result["confirmed"] is True and result["count"] == 2 and result["paused"] is True
+    assert ctx.names == ["a", "c"] and result["notice"]["text"] == "Sample c"
+    assert ctx.calls == [("script", "dashboard_notify_relay", None,
+                          {"command": "dismiss_if_current", "payload": json.dumps({"key": key})}, False)]
+
+
+def test_dismissing_the_last_notice_confirms_an_empty_list() -> None:
+    ctx = Publisher("a", paused=True)
+    result = run(ctx, op="dismiss", notice=token(ctx))
+    assert result["confirmed"] is True and result["count"] == 0 and result["notice"] is None
+
+
+def test_a_dismissal_works_when_the_publisher_never_resumes_by_itself() -> None:
+    ctx = Publisher("a", paused=True)
+    ctx.resume_after, ctx.resume_at = 0, None
+    ctx.publish()
+    assert run(ctx, op="dismiss", notice=token(ctx))["count"] == 0
+
+
+def _next(ctx: Publisher) -> None:
+    ctx.index = (ctx.index + 1) % len(ctx.items)
+
+
+def _arrive_and_follow(ctx: Publisher) -> None:
+    """One arrives above and the display is turned back: the index moved, the notice did not."""
+    ctx.items.insert(0, ctx.item("new"))
+    _next(ctx)
+
+
+def _change(**changes: Any) -> Callable[[Publisher], None]:
+    return lambda ctx: ctx.items[ctx.index].update(changes)
+
+
+@pytest.mark.parametrize("change", [
+    _next,
+    lambda ctx: ctx.items.insert(0, ctx.item("new")),  # arrives above: the same index is another notice
+    lambda ctx: ctx.items.pop(0),  # an earlier one goes: the same index is another notice
+    lambda ctx: ctx.command("dismiss"),
+    lambda ctx: ctx.command("toggle_pause"),
+    lambda ctx: setattr(ctx, "resume_at", NOW + na.QUIET),
+    lambda ctx: setattr(ctx, "resume_at", NOW - 60),
+    lambda ctx: ctx.items[0].update(expires_at=NOW + na.QUIET),
+    _change(expires_at=NOW + na.QUIET), _change(expires_at=NOW - 1),
+    _change(created_at=NOW - 1), _change(text="Sample other"), _change(id="id-z"),
+    _change(private=True), _change(text="Visit https://example.test"),
+], ids=str)
+def test_a_change_before_the_tap_arrives_sends_nothing(change: Callable[[Publisher], None]) -> None:
+    ctx = Publisher("a", "b", "c", index=1, paused=True)
+    target = token(ctx)
+    change(ctx)
+    ctx.publish()
+    assert refused(ctx, op="dismiss", notice=target) == "conflict" and ctx.calls == []
+
+
+@pytest.mark.parametrize("change", [
+    lambda ctx: ctx.items.append(ctx.item("new")),
+    lambda ctx: ctx.items[2].update(expires_at=NOW + 1),  # a later one: the index cannot move
+    _arrive_and_follow,
+], ids=str)
+def test_a_change_that_leaves_the_same_notice_on_display_does_not_block(change: Callable[[Publisher], None]) -> None:
+    ctx = Publisher("a", "b", "c", index=1, paused=True)
+    target = token(ctx)
+    change(ctx)
+    ctx.publish()
+    assert run(ctx, op="dismiss", notice=target)["confirmed"] is True and "b" not in ctx.names
+
+
+def test_two_notices_with_the_same_words_have_different_tokens() -> None:
+    ctx = Publisher("a", "a2", paused=True)
+    ctx.items[1]["text"] = ctx.items[0]["text"]
+    ctx.publish()
+    first = token(ctx)
+    _next(ctx)
+    ctx.publish()
+    assert token(ctx) != first and refused(ctx, op="dismiss", notice=first) == "conflict"
+
+
+def test_a_rotating_or_hidden_notice_is_never_offered_for_dismissal() -> None:
+    assert run(Publisher("a"), op="read")["notice"]["dismissible"] is False
+    ctx = Publisher("a", "b", paused=True)
+    ctx.items[0]["private"] = True
+    ctx.publish()
+    result = run(ctx, op="read")
+    assert result["notice"] is None and result["count"] == 2
+
+
+@pytest.mark.parametrize("race", [
+    _next, lambda ctx: ctx.items.insert(0, ctx.item("new")), lambda ctx: ctx.items.pop(0),
+    lambda ctx: ctx.command("toggle_pause"), _change(created_at=NOW), _change(text="Edited"),
+], ids=["next", "arrival", "expiry", "resume", "reused id", "edit"])
+def test_a_race_after_the_last_check_cannot_remove_the_replacement(race: Callable[[Publisher], None]) -> None:
+    ctx = Publisher("a", "b", "c", index=1, paused=True)
+    target = token(ctx)
+    survivors: list[str] = []
+
+    def before() -> None:
+        race(ctx)
+        ctx.publish()
+        survivors.extend(ctx.names)
+
+    ctx.before_command = before
+    assert refused(ctx, op="dismiss", notice=target) == "unconfirmed"
+    assert ctx.names == survivors and ctx.commands == ["dismiss_if_current"]
+
+
+def test_another_display_dismissing_first_confirms_the_result_and_spares_the_next_notice() -> None:
+    ctx = Publisher("a", "b", "c", index=1, paused=True)
+    ctx.before_command = lambda: ctx.command("dismiss")
+    assert run(ctx, op="dismiss", notice=token(ctx))["confirmed"] is True
+    assert ctx.names == ["a", "c"] and ctx.commands == ["dismiss_if_current"]
+
+
+def test_an_acknowledged_dismissal_that_changes_nothing_is_unconfirmed_and_not_repeated() -> None:
+    ctx = Publisher("a", "b", paused=True)
+    ctx.deliver = False
+    assert refused(ctx, op="dismiss", notice=token(ctx)) == "unconfirmed" and ctx.commands == ["dismiss_if_current"]
+
+
+def test_losing_the_session_or_the_reading_after_the_call_is_unconfirmed() -> None:
+    for lose in (lambda ctx: setattr(ctx, "live", False), lambda ctx: ctx.states.clear()):
+        ctx = Publisher("a", "b", paused=True)
+        target = token(ctx)
+        ctx.deliver = False
+        ctx.before_command = lambda ctx=ctx, lose=lose: lose(ctx)  # type: ignore[misc]
+        assert refused(ctx, op="dismiss", notice=target) == "unconfirmed" and len(ctx.calls) == 1
+
+
+@pytest.mark.parametrize(("error", "code"), [("unavailable", "unavailable"), ("unconfirmed", "unconfirmed"), ("private detail", "unconfirmed")])
+def test_a_failed_call_passes_on_a_fixed_code_only(error: str, code: str) -> None:
+    ctx = Publisher("a", "b", paused=True)
+    ctx.error = error
+    assert refused(ctx, op="dismiss", notice=token(ctx)) == code and len(ctx.calls) == 1

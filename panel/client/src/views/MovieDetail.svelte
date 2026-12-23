@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
   import FactCard from './FactCard.svelte'
@@ -14,11 +16,106 @@
   // refresh updates them, and a title that leaves the list is no longer shown.
   let pick = $state.raw<MoviePick | null>(null)
   const chosen = $derived(pick && chosenTitle(entries, pick))
-  const facts = $derived(chosen?.row ? titleFacts(chosen.row) : null)
   let sheet: globalThis.HTMLDivElement
+
+  // A display without an epoch only looks. Everything below stays empty for it, as it
+  // does when the first read fails, and the sheet is then the plain list it always was.
+  const interactive = import.meta.env.VITE_PANEL_CONTROLS === '1'
+  const epoch = interactive ? cardEpoch() : undefined
+  const requests = !interactive || epoch === undefined ? null
+    : movieRequests(cardRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
+  let held = $state.raw<MovieLists | null>(null)
+  let extra = $state.raw<MovieExtra | null>(null)
+  let loading = $state.raw(false)
+  let missing = $state.raw('')
+  let pending = $state.raw<Write | null>(null)
+  let note = $state.raw('')
+  let asking = $state.raw(false)
+  let showHidden = $state.raw(false)
+  let day = $state.raw('')
+  const mine = $derived(interactive ? titleOf(held, chosen?.row) : undefined)
+  const more = $derived(extra && extra.key === mine?.key ? extra : null)
+  const facts = $derived(chosen?.row ? titleFacts(interactive ? withExtra(chosen.row, more) : chosen.row) : null)
+  const days = $derived(interactive ? daysLeft(more, now) : [])
+  const can = (action: string) => !!held?.actions.includes(action)
+
+  // Home's titles changing is the sign that the keys, likes and hidden titles did too.
+  if (interactive) {
+    const mark = $derived(listMark(entries.find(entry => entry.movieRows)?.movieRows))
+    $effect(() => {
+      void mark
+      untrack(() => void read())
+    })
+    onMount(() => () => requests?.close())
+  }
+
+  async function read() {
+    if (!requests) return
+    try {
+      const next = await requests.read()
+      if (next) held = next
+    } catch {
+      held = null
+    }
+  }
+
+  // The chosen title's own request, sent once its key is known.
+  const wanted = $derived(can('detail') ? mine?.key : undefined)
+  if (interactive) {
+    $effect(() => {
+      const key = wanted
+      if (key) untrack(() => void look(key))
+    })
+  }
+
+  async function look(key: string) {
+    if (!requests || extra?.key === key) return
+    loading = true
+    missing = ''
+    try {
+      const found = await requests.detail(key, () => wanted === key)
+      if (found && wanted === key) {
+        extra = found
+        day = found.showtimes.days[0]?.date ?? ''
+      }
+    } catch (error) {
+      if (wanted === key) missing = failure(error, 'detail')
+    }
+    if (wanted === key || !wanted) loading = false
+  }
+
+  async function ask() {
+    asking = true
+    await tick()
+    sheet.querySelector<globalThis.HTMLButtonElement>('[data-testid="movie-keep"]')?.focus({ preventScroll: true })
+  }
+
+  async function write(op: Write, key?: string, on?: boolean) {
+    if (!requests || pending) return
+    const was = pick
+    pending = op
+    asking = false
+    note = ''
+    try {
+      const next = await requests.write({ op, ...(key && { key }), ...(on !== undefined && { on }) })
+      if (next) held = next
+      if (op === 'dismiss') {
+        note = 'Dismissed. Hidden titles can bring it back.'
+        if (was && pick === was) void close()
+      } else if (op === 'restore') note = 'Restored.'
+      else if (op === 'refresh') note = 'Refresh requested. New titles appear here as they arrive.'
+    } catch (error) {
+      note = failure(error, op)
+      // Whatever became of it, show what the publisher has now.
+      await read()
+    }
+    pending = null
+  }
 
   async function open(row: MovieRow) {
     pick = pickOf(row)
+    asking = false
+    note = ''
     await tick()
     sheet.scrollTop = 0
     sheet.querySelector<globalThis.HTMLButtonElement>('.back')?.focus({ preventScroll: true })
@@ -28,6 +125,7 @@
     // Return to the film that was open, wherever a refresh has moved it.
     const film = sheet.querySelector<globalThis.HTMLButtonElement>('.film[aria-pressed="true"]')
     pick = null
+    asking = false
     await tick()
     const target = film?.isConnected ? film : document.getElementById('detail-back')
     target?.focus()
@@ -41,7 +139,27 @@
   }
 </script>
 
-<div class="movies" class:illustrated class:open={!!chosen} data-testid="movie-detail" role="presentation" {onkeydown} bind:this={sheet}>
+<div class="movies" class:illustrated class:open={!!chosen || !!held || !!note} data-testid="movie-detail" role="presentation" {onkeydown} bind:this={sheet}>
+  <!-- What became of a write stays on screen, even when the lists cannot be read after it. -->
+  {#if interactive && (held || note)}
+    <div class="tools" data-testid="movie-tools">
+      {#if can('refresh')}<button type="button" class="chip" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>Refresh</button>{/if}
+      {#if held?.hidden.length}
+        <button type="button" class="chip" data-testid="movie-hidden" aria-expanded={showHidden} onclick={() => showHidden = !showHidden}>Hidden titles {held.hidden.length}</button>
+      {/if}
+      <span class="muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
+    </div>
+    {#if showHidden && held?.hidden.length}
+      <section class="card hidden" aria-label="Hidden titles">
+        {#each held.hidden as title, index (index)}
+          <div class="gone">
+            <span>{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
+            <button type="button" class="chip" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+          </div>
+        {/each}
+      </section>
+    {/if}
+  {/if}
   {#if chosen}
     <section class="card chosen" aria-label="Title details" data-testid="movie-title">
       <button type="button" class="chip back" data-testid="movie-back" onclick={close}><Icon name="back" />Back to titles</button>
@@ -62,9 +180,42 @@
               <p>{line}</p>
             {/each}
             {#if facts.tagline}<p class="muted">“{facts.tagline}”</p>{/if}
-            {#if facts.showing}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+            {#if interactive && more?.facts.summary}<p data-testid="movie-summary">{more.facts.summary}</p>{/if}
+            {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
+            {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
+            {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+            {#if interactive && mine}
+              <div class="tools">
+                {#if asking}
+                  <span>Dismiss this title?</span>
+                  <!-- Keep comes first: a double tap on Dismiss must not land on the second one. -->
+                  <button type="button" class="chip" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
+                  <button type="button" class="chip fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                {:else}
+                  <button type="button" class="chip" data-testid="movie-like" aria-pressed={mine.liked} disabled={!!pending} onclick={() => write('like', mine.key, !mine.liked)}>{#if mine.liked}<Icon name="check" />Liked{:else}Like{/if}</button>
+                  <button type="button" class="chip" data-testid="movie-dismiss" disabled={!!pending} onclick={ask}>Dismiss</button>
+                {/if}
+              </div>
+            {/if}
           </div>
         </div>
+        {#if interactive && more && (days.length || more.showtimes.note)}
+          <div class="shows" data-testid="movie-showtimes">
+            <h2>Showtimes</h2>
+            {#if more.showtimes.note}<p class="muted">{more.showtimes.note}</p>{/if}
+            {#each days as each (each.date)}
+              <button type="button" class="chip dayhead" aria-expanded={day === each.date} onclick={() => day = day === each.date ? '' : each.date}>
+                {showDay(each.date, now)}
+              </button>
+              {#if day === each.date}
+                {#each each.theaters as theater (theater.name)}
+                  <p>{theater.name}</p>
+                  <p class="ratings">{#each theater.times as time (time)}<span>{time}</span>{/each}</p>
+                {/each}
+              {/if}
+            {/each}
+          </div>
+        {/if}
       {:else}
         <p class="muted" role="status">
           {chosen.reported ? 'This title is no longer listed.' : 'This list is not reported right now.'}
@@ -141,7 +292,16 @@
   h2 span { margin-left: 8px; font: var(--detail); padding: 2px 9px; border-radius: 18px; background: var(--high); }
   .shelfhead button { display: grid; place-items: center; width: 50px; height: 50px; background: var(--high); border-radius: 50%; }
 
-  .chosen { margin-bottom: var(--gap); }
+  .chosen, .hidden { margin-bottom: var(--gap); }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .movies > .tools { margin-bottom: var(--gap); }
+  .card .chip:not(.fail) { background: var(--high); }
+  .card .chip[aria-pressed='true'], .card .chip[aria-expanded='true'] { background: var(--selected); color: var(--on-selected); }
+  .chip:disabled { opacity: 0.6; }
+  .gone { display: flex; align-items: center; gap: var(--gap); }
+  .gone > span { flex: 1; font: var(--label); overflow-wrap: anywhere; }
+  .shows { display: flex; flex-direction: column; gap: 10px; }
+  .dayhead { justify-content: flex-start; }
   .back { align-self: flex-start; background: var(--high); }
   .about { display: grid; gap: 20px; }
   .pictured { grid-template-columns: minmax(110px, 20%) minmax(0, 1fr); }

@@ -150,7 +150,7 @@ async function idleHome(page) {
 async function measureHome(display) {
   const { checkBundle } = await import('../../client/scripts/check-bundle.mjs')
   const { loadViolations } = await import('../../tools/budget.mjs')
-  const bundle = checkBundle('panel/client/dist')
+  const bundle = checkBundle('panel/client/dist', { packagedLimit: 180000 })
   const cold = await loadHome(display, false)
   const { js, css } = await measureInitialAssets(display.origin, cold, bundle)
   const warm = await loadHome(display, true)

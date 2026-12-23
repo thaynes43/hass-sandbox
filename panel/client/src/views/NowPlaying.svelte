@@ -1,30 +1,38 @@
 <script lang="ts">
   import { nowPlaying } from '../core/now-playing.ts'
   import type { Entry } from '../core/view-model.ts'
-  import DeviceActions from './DeviceActions.svelte'
+  import type { Snippet } from 'svelte'
+  import MusicControls from './MusicControls.svelte'
 
   // One media player's board under the detail header.
   let { entry }: { entry: Entry } = $props()
-
-  const playing = $derived(nowPlaying(entry))
 </script>
 
-<article class="card board" data-testid="detail-{entry.key}" data-tone={playing.tone}>
-  <h2 class="ell">{entry.label}</h2>
-  <div class="now" data-testid="now-playing" data-state={playing.status}>
-    <p class="state ell">{playing.state}</p>
-    {#if playing.title}
-      <p class="track clamp2">{playing.title}</p>
+{#snippet board(shown: Entry, controls?: Snippet)}
+  {@const playing = nowPlaying(shown)}
+  <article class="card board" data-testid="detail-{entry.key}" data-tone={playing.tone}>
+    <h2 class="ell">{shown.label}</h2>
+    <div class="now" data-testid="now-playing" data-state={playing.status}>
+      <p class="state ell">{playing.state}</p>
+      {#if playing.title}
+        <p class="track clamp2">{playing.title}</p>
+      {/if}
+      {#if playing.artist}
+        <p class="artist ell">{playing.artist}</p>
+      {/if}
+    </div>
+    {#if playing.volume}
+      <p class="volume"><span class="muted">Volume</span> {playing.volume}</p>
     {/if}
-    {#if playing.artist}
-      <p class="artist ell">{playing.artist}</p>
-    {/if}
-  </div>
-  {#if playing.volume}
-    <p class="volume"><span class="muted">Volume</span> {playing.volume}</p>
-  {/if}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}<DeviceActions {entry} />{/if}
-</article>
+    {#if controls}{@render controls()}{/if}
+  </article>
+{/snippet}
+
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+  <MusicControls {entry} {board} />
+{:else}
+  {@render board(entry)}
+{/if}
 
 <style>
   /* One board over the rest of the detail. Nothing scrolls: text that does not fit is cut. Colors come from the role tokens. */
@@ -32,8 +40,8 @@
     display: flex;
     flex: 1;
     flex-direction: column;
-    gap: 16px;
-    padding: 32px 40px;
+    gap: 8px;
+    padding: 16px 24px;
     overflow: hidden;
   }
 
@@ -49,7 +57,7 @@
     flex: 1;
     flex-direction: column;
     justify-content: center;
-    gap: 16px;
+    gap: 6px;
     min-height: 0;
     overflow: hidden;
     overflow-wrap: anywhere;
@@ -67,6 +75,18 @@
     letter-spacing: -3px;
   }
 
+  .board .track {
+    overflow: hidden;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .board .artist, .board h2 {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
   .track {
     flex: none;
     font: var(--display);
@@ -82,7 +102,7 @@
 
   .volume {
     flex: none;
-    padding-top: 16px;
+    padding-top: 8px;
     border-top: 1px solid var(--line);
     font: var(--value);
     letter-spacing: -1px;
@@ -100,5 +120,18 @@
   [data-state='unknown'] > .state {
     color: var(--muted);
     font-style: italic;
+  }
+  @media (max-height: 850px) {
+    .board { padding: 12px 20px; gap: 6px; }
+    .board h2, .board .volume, .board .artist, .board .state {
+      font-size: 24px;
+      line-height: 30px;
+      letter-spacing: -.5px;
+    }
+    .board .track, .board .state:last-child {
+      font-size: 34px;
+      line-height: 40px;
+      letter-spacing: -1px;
+    }
   }
 </style>

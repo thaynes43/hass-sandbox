@@ -86,6 +86,7 @@ class GatewayConfig:
     lan_displays: Mapping[str, DisplayIdentity] = field(default_factory=dict)
     lan_controls: LanControls | None = None
     photo_settings: bool = False
+    card_actions: bool = False
 
     def via_ingress(self, forwarded: list[str]) -> DisplayIdentity | None:
         if len(forwarded) != 1:
@@ -100,6 +101,8 @@ class GatewayConfig:
             raise ConfigError("ha_url must not carry credentials or parameters")
         if not self.allowed_origins or not all(_ORIGIN.match(o) for o in self.allowed_origins):
             raise ConfigError("allowed_origins must list exact origins")
+        if type(self.card_actions) is not bool or (self.card_actions and self.lan_controls is None):
+            raise ConfigError("Card actions require the LAN controls profile")
         if type(self.photo_settings) is not bool or (self.photo_settings and self.lan_controls is None):
             raise ConfigError("Photo settings require explicit LAN display controls")
         if self.lan_controls is not None:

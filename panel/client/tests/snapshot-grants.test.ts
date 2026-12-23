@@ -276,6 +276,7 @@ test('connected command deadlines include service acknowledgement and the device
     ['lock', 'locks', 'locked', 'unlock', 17_000],
     ['cover', 'garage', 'closed', 'open_door', 37_000],
     ['cover', 'garage', 'open', 'close_door', 37_000],
+    ['cover', 'garage', 'opening', 'stop_door', 37_000],
   ] as const) {
     const { net, session, state } = boot()
     const home = group !== 'covers'

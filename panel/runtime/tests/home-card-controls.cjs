@@ -1,0 +1,291 @@
+// Exercise the built Home sheets against synthetic replies. The same-origin
+// session, snapshot, projected readings and touch gestures are real.
+const assert = require('node:assert/strict')
+
+const endpoint = '**/assets/card-actions'
+const read = { op: 'read' }
+const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+
+async function back(display) {
+  await display.id('detail').getByTestId('back').tap()
+  await display.id('detail').waitFor({ state: 'detached' })
+}
+
+// Keep the command assertions outside the route callback so failures surface
+// directly in the browser runner, even if the UI handles a failed fetch.
+async function checkCard(wall, name, group, reply, exercise) {
+  const { id, page, observed } = wall
+  const epoch = String(observed.current().epoch)
+  const calls = []
+  const intercept = async route => {
+    const request = route.request()
+    const payload = request.postDataJSON()
+    calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
+    const result = reply(payload.body)
+    await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
+  }
+  await page.route(endpoint, intercept)
+  try {
+    await id('group-' + group).tap()
+    const bodies = () => calls.map(call => call.payload.body)
+    await exercise(bodies)
+    await back(wall)
+    assert.deepEqual(bodies()[0], read, name + ' starts with a read')
+    assert.deepEqual(calls, bodies().map(body => ({ method: 'POST', epoch, payload: { name, body } })))
+  } catch (error) {
+    console.error('Home card check failed:', name, calls.map(call => call.payload.body.op).slice(-12))
+    throw error
+  } finally {
+    await page.unroute(endpoint, intercept)
+  }
+}
+
+async function board(wall) {
+  const { id } = wall
+  const rev = 'a'.repeat(24)
+  const frame = ' '.repeat(53) + 'TEST' + ' '.repeat(75)
+  let sent = false
+  await checkCard(wall, 'board', 'board', body => {
+    if (body.op === 'send') {
+      sent = true
+      return { requested: true }
+    }
+    return {
+      board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
+        frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
+      grants: ['send'], autos: [],
+    }
+  }, async calls => {
+    await button(id('board-tabs'), 'Message').tap()
+    const submit = button(id('board-compose'), 'Send to board')
+    assert.ok(await submit.isDisabled(), 'an empty frame cannot be sent')
+    await id('board-text').fill('Test')
+    await button(id('board-compose'), '5 min').tap()
+    await submit.tap()
+    await id('board-note').getByText('The controller is now showing it.').waitFor()
+    assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
+    assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
+  })
+}
+
+async function countdown(wall) {
+  const { id } = wall
+  const revision = 'a'.repeat(24)
+  let saved = false
+  await checkCard(wall, 'countdown', 'timers', body => {
+    if (body.op === 'interval') {
+      saved = true
+      return { requested: true }
+    }
+    return { revision: saved ? 'b'.repeat(24) : revision, seconds: saved ? 31 : 30, rows: [], canAdd: true }
+  }, async calls => {
+    await id('countdown-manage').tap()
+    const editor = id('countdown-editor')
+    const save = button(editor, 'Save interval')
+    assert.ok(await save.isDisabled())
+    await editor.getByRole('slider').press('ArrowRight')
+    await save.tap()
+    await editor.getByText(/Interval saved/).waitFor()
+    assert.ok(await save.isDisabled())
+    assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
+  })
+}
+
+async function timer(wall, spectator, send) {
+  const { id } = wall
+  await send('week pause')
+  for (const display of [wall, spectator]) {
+    await display.id('group-timers').locator('[data-status="paused"]').waitFor()
+  }
+  const viewerRequests = []
+  const deny = route => {
+    viewerRequests.push(route.request().method())
+    return route.fulfill({ status: 403, body: '' })
+  }
+  await spectator.page.route(endpoint, deny)
+  try {
+    await spectator.id('group-timers').tap()
+    await spectator.id('timer-view-only').waitFor()
+    assert.equal(await spectator.id('timer1-cancel').count(), 0)
+    await back(spectator)
+    assert.deepEqual(viewerRequests, [], 'a viewer never asks for timer grants')
+  } finally {
+    await spectator.page.unroute(endpoint, deny)
+  }
+
+  const episode = 'c'.repeat(32)
+  const slots = [
+    { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] },
+    ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] })),
+  ]
+  await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
+    await id('timer1-cancel').tap()
+    await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
+    assert.deepEqual(calls(), [read])
+    await Promise.all([
+      wall.page.waitForResponse(response =>
+        response.url().endsWith('/assets/card-actions') && response.request().postDataJSON().body.op === 'read'),
+      id('timer1-cancel').tap(),
+    ])
+    await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
+    await wall.page.locator('[data-testid="timer1-cancel"]:enabled').waitFor()
+    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }, read])
+  })
+}
+
+async function notices(wall) {
+  const { id } = wall
+  const notice = { text: 'Recycling day', token: 'd'.repeat(32), dismissible: true }
+  let paused = false
+  await checkCard(wall, 'notice', 'notifications', body => {
+    if (body.op === 'pause') paused = body.paused
+    if (body.op === 'dismiss') return 409
+    return { paused, notice }
+  }, async calls => {
+    const hold = { op: 'pause', paused: true }
+    const release = { op: 'pause', paused: false }
+    await id('notice-dismiss').tap()
+    await id('notice-confirm').getByText(notice.text).waitFor()
+    assert.deepEqual(calls(), [read, read, hold])
+    await id('notice-keep').tap()
+    await id('notice-dismiss').tap()
+    await id('notice-dismiss-confirm').tap()
+    await id('notice-action-note').filter({ hasText: 'The display changed first, so nothing was sent.' }).waitFor()
+    assert.deepEqual(calls(), [read, read, hold, release, read, hold, { op: 'dismiss', notice: notice.token }, release])
+  })
+}
+
+async function movies(wall) {
+  const { id } = wall
+  const key = 'e'.repeat(24)
+  const title = { key, category: 'in_theaters', title: 'Paper Birds', year: '2026', liked: false }
+  const date = await wall.page.evaluate(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10))
+  let hidden = false
+  await checkCard(wall, 'movie', 'movies', body => {
+    if (body.op === 'detail') return {
+      key, facts: { summary: 'A test screening.' },
+      showtimes: { note: '', days: [{ date, theaters: [{ name: 'Local cinema', times: ['6:15 PM'] }] }] },
+    }
+    if (body.op === 'like') title.liked = body.on
+    if (body.op === 'dismiss') hidden = true
+    if (body.op === 'restore') hidden = false
+    if (body.op === 'refresh') return 429
+    return {
+      titles: hidden ? [] : [title], hidden: hidden ? [title] : [], updated: null,
+      actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
+    }
+  }, async calls => {
+    await id('movie-refresh').waitFor()
+    await id('movie-shelf-in_theaters').getByText(title.title, { exact: true }).tap()
+    await id('movie-showtimes').getByText('6:15 PM').waitFor()
+    assert.equal(await id('movie-summary').innerText(), 'A test screening.')
+    await id('movie-like').tap()
+    await button(id('movie-title'), 'Liked').waitFor()
+    await id('movie-dismiss').tap()
+    await id('movie-keep').tap()
+    assert.deepEqual(calls(), [read, { op: 'detail', key }, { op: 'like', key, on: true }])
+    await id('movie-dismiss').tap()
+    await id('movie-dismiss-yes').tap()
+    await id('movie-hidden').tap()
+    await button(id('movie-detail'), 'Restore Paper Birds').tap()
+    await id('movie-tools').getByText('Restored.', { exact: true }).waitFor()
+    await id('movie-refresh').tap()
+    await id('movie-tools').getByText('The lists were refreshed within the last minute.').waitFor()
+    assert.deepEqual(calls().slice(3), [{ op: 'dismiss', key }, { op: 'restore', key }, { op: 'refresh' }, read])
+  })
+}
+
+async function calendar(wall) {
+  const { id } = wall
+  const bounds = { start: '2028-02-01', end: '2028-03-01' }
+  const revision = 'a'.repeat(32)
+  const selected = 'b'.repeat(32)
+  const event = { title: 'Family picnic', location: '', notes: '', start: '2028-02-29', end: bounds.end }
+  let saved = false
+  await checkCard(wall, 'calendar', 'calendar', body => {
+    if (body.op === 'create') {
+      saved = true
+      return { confirmed: true }
+    }
+    if (body.op === 'delete') return 409
+    return {
+      ...bounds, today: '2028-02-01',
+      calendars: [{
+        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : revision,
+        events: saved ? [{ ...event, revision: selected, recurring: false, edit: true, remove: true }] : [],
+      }],
+    }
+  }, async calls => {
+    const browser = id('calendar-browser')
+    const editor = id('calendar-editor')
+    await id('agenda-month').tap()
+    await id('calendar-day-2028-02-29').tap()
+    await button(browser, '+ Add to Family').tap()
+    assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
+    await editor.getByLabel('Title', { exact: true }).fill('Family picnic')
+    await id('calendar-submit').tap()
+    await browser.getByText('Event saved.', { exact: true }).waitFor()
+    await browser.getByText('Family picnic', { exact: true }).tap()
+    await button(editor, 'Delete…').tap()
+    await editor.getByRole('alert').waitFor()
+    await button(editor, 'Cancel').tap()
+    assert.deepEqual(calls(), [read, { ...bounds, op: 'create', source: 'family', revision, event }, { ...read, ...bounds }])
+    await button(editor, 'Delete…').tap()
+    await button(editor, 'Confirm delete').tap()
+    await browser.getByText(/Calendar changed or event already exists/).waitFor()
+    assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
+    assert.equal(await id('calendar-submit').count(), 0)
+  })
+}
+
+async function music(wall) {
+  const { id, page } = wall
+  const model = wall.observed.current().model
+  const home = Object.keys(model).find(key => model[key].group === 'music')
+  const first = {
+    home, id: 'item_' + 'a'.repeat(24), revision: '1'.repeat(32), label: 'Kitchen',
+    state: 'playing', title: 'Paper Sails', artist: 'Test Artist', percent: 25, muted: false, actions: ['volume', 'pause'],
+  }
+  const other = {
+    ...first, home: 'item_' + 'b'.repeat(24), id: 'item_' + 'c'.repeat(24), label: 'Dining room',
+    revision: '2'.repeat(32), percent: 40, actions: ['volume', 'off'],
+  }
+  let updated = false
+  await checkCard(wall, 'music', 'music', body => {
+    if (body.op === 'volume') {
+      updated = true
+      return { sent: true }
+    }
+    return { players: [first, updated ? { ...other, revision: '3'.repeat(32), percent: 41 } : other] }
+  }, async calls => {
+    const writes = () => calls().filter(body => body.op !== 'read')
+    await id('music-choose').tap()
+    await button(id('detail'), other.label).tap()
+    await id('media-off').tap()
+    await button(id('detail'), 'Turn off Dining room?').waitFor()
+    await id('music-cancel').tap()
+    const slider = id('volume-slider')
+    await slider.focus()
+    await page.keyboard.down('ArrowRight')
+    assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
+    assert.deepEqual(writes(), [], 'choosing, cancelling and previewing must all stay local')
+    await page.keyboard.up('ArrowRight')
+    await page.locator('[data-testid="volume-slider"][aria-busy="false"][aria-valuenow="41"]').waitFor()
+    assert.equal(await id('volume-preview').innerText(), '', 'a refreshed reading does not attribute a change to our command')
+    assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
+    assert.deepEqual(writes(), [{ op: 'volume', player: other.id, revision: other.revision, percent: 41 }])
+    assert.deepEqual(calls().at(-1), read)
+  })
+}
+
+async function homeCards(wall, spectator, send) {
+  await board(wall)
+  await countdown(wall)
+  await timer(wall, spectator, send)
+  await notices(wall)
+  await movies(wall)
+  await calendar(wall)
+  await music(wall)
+}
+
+module.exports = { homeCards }
