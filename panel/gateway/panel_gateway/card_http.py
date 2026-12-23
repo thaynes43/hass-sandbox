@@ -36,7 +36,7 @@ from panel_gateway.room_power import item_key
 
 PATH = "/assets/card-actions"
 CALENDAR_VIEW_PATH = "/assets/calendar-view"
-_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch"})
+_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch", "health"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_BODY = 65_536

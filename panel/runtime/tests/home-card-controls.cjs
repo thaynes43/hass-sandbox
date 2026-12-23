@@ -896,6 +896,47 @@ async function musicViewer(display) {
   await back(display)
 }
 
+/** A note after a press moves nothing on the sheet, however long it is, and stays on its page. */
+async function health(wall) {
+  const { id, page } = wall
+  const sheet = id('health-detail')
+  const note = id('health-note')
+  // Within the sheet, which may still be on its way up.
+  const places = () => sheet.evaluate(el => {
+    const from = el.getBoundingClientRect()
+    return Array.from(el.querySelectorAll('.pulse, .pulse > *, .pulse button, .ledger, .check'), item => {
+      const { x, y, width, height } = item.getBoundingClientRect()
+      return [x - from.x, y - from.y, width, height].map(Math.round).join(' ')
+    })
+  })
+  const recheck = { op: 'recheck' }
+  let answer
+  await checkCard(wall, 'health', 'health', body => body.op === 'read' ? { actions: ['recheck'] }
+    : new Promise(resolve => { answer = resolve }), async calls => {
+    const key = id('health-recheck')
+    await key.waitFor()
+    const before = await places()
+    assert.ok(before.length > 5)
+    await key.tap()
+    await key.filter({ hasText: 'Checking…' }).waitFor()
+    await page.waitForFunction(() => !document.querySelector('[data-testid="health-recheck"]')?.matches(':active'))
+    assert.deepEqual(await places(), before)
+    answer(503)
+    await note.filter({ hasText: 'Not available now. Close Health and open it again.' }).waitFor()
+    assert.deepEqual(await places(), before)
+    const [words, room] = await note.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return [range, el.closest('.pulse')].map(item => item.getBoundingClientRect()).map(({ top, bottom }) => ({ top, bottom }))
+    })
+    assert.ok(words.top >= room.top && words.bottom <= room.bottom, 'the whole note is inside its card')
+    await sheet.locator('.drill').first().tap()
+    await id('health-results').waitFor()
+    assert.equal(await note.count(), 0)
+    assert.deepEqual(calls(), [read, recheck])
+  })
+}
+
 async function homeCards(wall, spectator, send) {
   await board(wall)
   await countdown(wall)
@@ -908,6 +949,7 @@ async function homeCards(wall, spectator, send) {
   await lunch(wall, send)
   await music(wall)
   await musicViewer(spectator)
+  await health(wall)
 }
 
 module.exports = { homeCards, musicRoot, speaker }

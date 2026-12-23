@@ -213,7 +213,22 @@ additional events. All test events are made up.
   heartbeat or lost connection clears the results, including passing counts.
   Alert history shows up to 20 recent transitions across the published
   checks. The list identifies muted alerts and a check can report when
-  its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
+  its mute ends. A control display has the buttons of the Home Assistant
+  sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
+  **Mute** and **Unmute** in a check, and **Clear Alert History**, which
+  takes a second tap. Each is sent once. What the sheet shows afterwards is
+  the controller's own report, so a change that never happened never looks
+  done. If a tap did not do what it says, a line in the place of the
+  heartbeat gives the reason for eight seconds. A viewer sees the same
+  readings without buttons.
+  Where the gateway allows repairs, a check that its controller can repair
+  also has **Repair**, which takes a second tap that names what it restarts,
+  the **Auto-repair** switch and its delay. The controller counts from the
+  start of an outage, so on a check that is not OK, turning auto-repair on or
+  shortening its delay can start the repair at the next check. That takes a
+  second tap, after a line that says so and names the device. A pending repair
+  shows its countdown and a one-tap **Cancel** on every page of the sheet. A
+  Cancel that arrives after the start says that it is too late.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a
