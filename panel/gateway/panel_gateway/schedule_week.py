@@ -115,17 +115,51 @@ def _names(block: Mapping[str, object]) -> set[str]:
     }
 
 
+def _withheld(attrs: Mapping[str, object]) -> set[str]:
+    """The names of every class that is private somewhere in the publication."""
+    rows = [*_row(attrs.get("days")).values(), attrs.get("today"), attrs.get("next")]
+    lists = [*_row(attrs.get("cycle")).values(), *(_row(row).get("classes") for row in rows)]
+    return {
+        name for blocks in lists if isinstance(blocks, list)
+        for block in blocks if isinstance(block, Mapping) and not _sheet_visible(block)
+        for name in _names(block)
+    }
+
+
+def withhold(attrs: Mapping[str, object]) -> Mapping[str, object]:
+    """The publication with every unmarked copy of a private class marked private as well.
+
+    Home, its icons and both parts of the sheet read this one. The copy keeps its place in
+    its list, because an emptied list would hand its date to the rotation.
+    """
+    names = _withheld(attrs)
+    if not names:
+        return attrs
+
+    def marked(blocks: object) -> object:
+        return [
+            {**block, "private": True} if isinstance(block, Mapping) and names & _names(block) else block for block in blocks
+        ] if isinstance(blocks, list) else blocks
+
+    def row(value: object) -> object:
+        return {**value, "classes": marked(value["classes"])} if isinstance(value, Mapping) and "classes" in value else value
+
+    result = {key: row(value) if key in ("today", "next") else value for key, value in attrs.items()}
+    for key, each in (("days", row), ("cycle", marked)):
+        if isinstance(rows := attrs.get(key), Mapping):
+            result[key] = {name: each(value) for name, value in rows.items()}
+    return result
+
+
 def rotation_blocks(attrs: Mapping[str, object]) -> list[list[Mapping[str, object]]] | None:
     """The classes of the six rotation days that the sheet may show, in published order.
 
-    A hidden date suppresses the whole rotation. A private class cannot reappear via an
-    unmarked copy with the same short or course name.
+    A hidden date suppresses the whole rotation. ``withhold`` has marked the copies of a private class.
     """
     cycle = attrs.get("cycle")
     dated = attrs.get("days", {})
     if not isinstance(cycle, Mapping) or not isinstance(dated, Mapping) or len(dated) > 366:
         return None
-    withheld: set[str] = set()
     columns = [cycle.get(str(day), []) for day in range(1, 7)]
     sources = list(columns)
     for row in [*dated.values(), attrs.get("today", {}), attrs.get("next", {})]:
@@ -135,14 +169,10 @@ def rotation_blocks(attrs: Mapping[str, object]) -> list[list[Mapping[str, objec
     for blocks in sources:
         if not isinstance(blocks, list) or len(blocks) > 32:
             return None
-        for block in blocks:
-            if isinstance(block, Mapping) and not _sheet_visible(block):
-                withheld.update(_names(block))
     return [
         [
             block for block in blocks
-            if isinstance(block, Mapping) and _sheet_visible(block) and not withheld & _names(block)
-            and class_label(block) and period_code(block)
+            if isinstance(block, Mapping) and _sheet_visible(block) and class_label(block) and period_code(block)
         ]
         for blocks in columns
     ]
