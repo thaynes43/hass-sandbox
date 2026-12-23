@@ -362,7 +362,8 @@ first failure, "The panel cannot reach the house" after it, and "This display
 is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.
 Retries continue in every state. A refused HTTP upgrade reaches a browser as
 close code 1006. The client checks `HEAD /session` on that failure. A 401
-clears held readings. An unreachable server leaves the stale warning in place.
+clears held readings. An unreachable server, an error or a page from a proxy
+leaves the stale warning in place.
 An unsigned first visit opens the activation form. While values are on screen but may be
 old, the header says so and the last values stay: while reconnecting, while
 Home Assistant is not answering, and while a full model is awaited after it
@@ -527,13 +528,20 @@ for the epoch they were sent in.
 
 **Liveness and reconnect.** Any valid frame counts as liveness. Eight seconds
 without one marks the session stale, closes the socket and reconnects; the
-banner shows at once. A connect or view request with no accepted snapshot
-within five seconds is abandoned the same way. Retries wait 250 ms, doubling to
-a cap of 2 s; jitter only shortens the wait. Retries continue without any
-browser event. `online`, `pageshow` and becoming visible retry immediately,
-and replace an open socket whose liveness is overdue. One socket exists at a
-time and frames from an earlier socket are ignored. While stale the last model
-stays on screen with controls disabled.
+banner shows at once. A connect or view request with no accepted snapshot within
+five seconds is abandoned the same way. Retries wait 250 ms, doubling to a cap
+of 2 s; jitter only shortens the wait, and only for the first 40 attempts, about
+a minute. Retries continue without any browser event. `online`, `pageshow`,
+becoming visible and a touch retry immediately, and replace an open socket whose
+liveness is overdue. The first attempt of a page is a socket. After a refused
+one, `HEAD /session` decides: a 204 lets the next attempt open a socket, and
+after any other answer or a failed request the next attempt asks again first.
+Chromium holds new sockets back by up to five seconds after a row of failed
+ones, even once the link is back, and does not hold plain requests. A request
+without an answer within 1.5 s (`ASK_MS`) means a silent link, and the next
+attempt opens a socket: Chromium would give the next request the same unanswered
+connection. One socket exists at a time and frames from an earlier socket are
+ignored. While stale the last model stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
 The controls build uses `HomePanelSession`, which keeps the current view's

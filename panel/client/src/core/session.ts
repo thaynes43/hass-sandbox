@@ -397,8 +397,9 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     const { backoffBaseMs, backoffCapMs } = this.timings
     const ceiling = Math.min(backoffCapMs, backoffBaseMs * 2 ** Math.min(this.#failedAttempts, 16))
     this.#failedAttempts += 1
-    // Jitter only ever shortens the wait, so the cap holds with jitter included.
-    const delay = ceiling * (0.5 + 0.5 * Math.min(1, Math.max(0, this.#random())))
+    // Jitter only ever shortens the wait, so the cap holds with jitter included. After about a minute the wait
+    // is always full: displays that dropped together are spread out by then, and a long outage is asked about less.
+    const delay = ceiling * (this.#failedAttempts > 40 ? 1 : (1 + this.#random()) / 2)
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null
       this.#connectNow()

@@ -145,8 +145,12 @@ awaiting a snapshot for the latest view or resync request. Show the stale
 banner within ten seconds of lost liveness.
 The gateway retries its HA connection and the client retries its gateway
 connection on bounded timers. Cap backoff, including jitter, at two seconds
-between attempts and time out stalled attempts. Keep retrying without a browser
-network event. Retry immediately when notified of link return or wake. On HA
+between attempts and time out stalled attempts. While the gateway is refused or
+answers with an error, ask it with a plain request and open a WebSocket only
+after it has said yes: Chromium delays new sockets by up to five seconds after a
+row of failed ones. On a link that does not answer at all, open a socket for each
+attempt, because a repeated request waits on its old connection. Keep retrying without a browser network event. Retry immediately when
+notified of link return or wake, and at a touch. On HA
 restart, the gateway rebuilds the subscription and signals recovery so the
 connected client can request a resync. Apply a fresh authoritative snapshot
 within ten seconds of HA answering (OP1024 and OP1013 R10). After a 60-second
