@@ -11,6 +11,9 @@ these shapes, and never sends it to a browser:
 * DashboardNotifyApp ``notifications[*].image_url``:
   ``/local/dashboard-notify/<name>.png`` then an optional ``?v=<mtime>``
 
+A fourth shape is HA's own cover proxy for one media player, without its access token:
+``/api/media_player_proxy/media_player.<name>?cache=<hash of the cover>``.
+
 Anything else is rejected whole (never trimmed or repaired): another directory, a hidden
 or nested file, a path segment over 128 characters, an encoded or non-ASCII character,
 or an unknown query. Placeholder names beginning with ``no_notifications_`` are also
@@ -51,6 +54,7 @@ _NOTICE = re.compile(
     rf"(?:\?v={_NUMBER})?",
     re.ASCII,
 )
+_PLAYER = re.compile(r"/api/media_player_proxy/media_player\.[a-z0-9_]{1,64}\?cache=[0-9a-f]{8,64}", re.ASCII)
 _MAX_VERSION = 999_999_999_999
 _MAX_LISTED = 1024  # entries read from one published list when collecting current paths
 
@@ -71,6 +75,11 @@ def notice_art(value: object) -> str | None:
     return _match(_NOTICE, value)
 
 
+def player_art(value: object) -> str | None:
+    """A media player's cover on HA's proxy, with the cover's hash and no token, else ``None``."""
+    return _match(_PLAYER, value)
+
+
 def countdown_art(entry: object) -> str | None:
     """One countdown's image path, joined from ``image_url`` and ``image_version`` as its card does.
 
@@ -87,9 +96,14 @@ def countdown_art(entry: object) -> str | None:
     return f"{path}?v={version}" if version else path
 
 
+def countdown_path(value: object) -> bool:
+    """True for a countdown's image, with or without its version."""
+    return _match(_COUNTDOWN, value) is not None
+
+
 def art_reference(value: object) -> str | None:
     """The exact approved publisher path, or ``None`` for anything else (fail closed, never trimmed)."""
-    for pattern in (_POSTER, _COUNTDOWN, _NOTICE):
+    for pattern in (_POSTER, _COUNTDOWN, _NOTICE, _PLAYER):
         path = _match(pattern, value)
         if path is not None:
             return path
