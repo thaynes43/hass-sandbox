@@ -53,6 +53,9 @@
 /* A state that needs a look fills the whole card, in every palette. */
 .home .place > .group:is(.tint, .warn, .fail) :is(.title, .badge) { color: inherit; }
 
+/* The day a menu is for matters as much as the menu. */
+.home .group .meal-date { font-size: clamp(12px, 0.89em, 16px); white-space: nowrap; }
+
 .home .place > .group .event .remaining {
   font-size: clamp(23px, min(2vw, 3.6vh), 38px);
   font-weight: 450;
