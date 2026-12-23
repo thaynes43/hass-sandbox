@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from panel_gateway import lunch_actions as lunch
+from panel_gateway.card_context import Refused
 
 MENU = "sensor.school_lunch_menu"
 SEASON = "binary_sensor.school_lunch_in_season"
@@ -317,7 +318,7 @@ def test_a_menu_after_twenty_seconds_is_followed_without_a_second_command(monkey
     assert len(wall.ctx.calls) == 1
 
 
-def test_a_menu_that_never_comes_gives_the_arrows_back_after_a_minute(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_menu_that_never_comes_gives_the_buttons_back_after_thirty_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
     wall = Wall(monkeypatch)
     result = wall.tap()
     rounds = 0
@@ -326,7 +327,7 @@ def test_a_menu_that_never_comes_gives_the_arrows_back_after_a_minute(monkeypatc
         result = wall.follow()
         rounds += 1
     assert result == {**wall.ctx.run("read"), **LOST}
-    assert 60 <= wall.passed < 60.5 and rounds == 5
+    assert 30 <= wall.passed < 30.5 and rounds == 2
     assert len(wall.ctx.calls) == 1
     # A display that opens Lunch afterwards did not ask, and is told nothing.
     assert not {"waiting", "note"} & wall.ctx.run("read").keys()
@@ -399,6 +400,31 @@ def test_a_command_that_was_not_sent_leaves_nothing_to_wait_for(monkeypatch: pyt
     with pytest.raises(ValueError, match="^unavailable$"):
         wall.tap()
     assert wall.ctx.calls == [] and "waiting" not in wall.ctx.run("read")
+
+
+def test_a_menu_that_comes_after_all_is_shown_and_ends_the_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    wall = Wall(monkeypatch)
+    result = wall.tap()
+    while "waiting" in result:
+        result = wall.follow()
+    assert result["note"] == LOST["note"]
+    january(wall.ctx)()
+    for later in (wall.ctx.run("read"), wall.follow()):
+        assert month(later) == "2032-01" and not {"waiting", "note"} & later.keys()
+    assert len(wall.ctx.calls) == 1
+
+
+def test_a_refused_command_fails_at_once_and_leaves_nothing_to_wait_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    wall = Wall(monkeypatch)
+    wall.ctx.dispatched = True
+    wall.ctx.failure = Refused("unconfirmed")
+    with pytest.raises(ValueError, match="^rejected$"):
+        wall.tap()
+    assert wall.passed == 0 and not {"waiting", "note"} & wall.ctx.run("read").keys()
+    # The next tap is a new one.
+    wall.ctx.failure = None
+    wall.ctx.move = (2032, 1)
+    assert month(wall.tap()) == "2032-01"
 
 
 def test_a_lost_answer_is_watched_and_never_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:

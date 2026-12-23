@@ -378,7 +378,7 @@ async function lunch(wall, send) {
   const sheet = id('detail')
   const part = name => sheet.locator(`[data-testid^="lunch-${name}-"]`)
   const [older, newer, settings, heading] = ['load-previous', 'load-next', 'settings', 'month'].map(part)
-  const arrows = [older, newer, part('previous'), part('next')]
+  const [back, on] = ['previous', 'next'].map(part)
   const line = sheet.getByRole('status')
   const [year, month] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()).split('-').map(Number)
   let steps = 0
@@ -393,8 +393,8 @@ async function lunch(wall, send) {
     steps += moved
     asked.shift()(typeof value === 'number' ? value : report(value))
   }
-  const greyed = async () => {
-    for (const arrow of arrows) assert.ok(await arrow.isDisabled(), 'an arrow is grey in place')
+  const greyed = async (keys = [older, newer]) => {
+    for (const key of keys) assert.ok(await key.isDisabled(), 'a button is grey in place')
     assert.ok(await settings.isDisabled(), 'Settings stay in place')
     // A second tap lands on a grey button and sends nothing.
     await newer.tap({ force: true })
@@ -428,7 +428,7 @@ async function lunch(wall, send) {
     await older.tap()
     await line.filter({ hasText: 'Loading menu…' }).waitFor()
     await sheet.locator('.lunch-month[aria-busy="true"]').waitFor()
-    await greyed()
+    await greyed([older, newer, back, on])
     await answer({}, -1)
     await shows()
     // Late: the line changes, another view can be opened, and the menu appears by itself.
@@ -447,12 +447,43 @@ async function lunch(wall, send) {
     await answer({}, 1)
     await shows()
     assert.equal(await line.count(), 0)
-    // Never: the month that was there stays, and the arrows come back.
+    // Late, and the person browses on meanwhile: the menu is there, and nobody is taken away from a page.
+    sent.push(more(), wait)
+    const reading = new Date(Date.UTC(year, month - 1)).toISOString().slice(0, 7)
+    await newer.tap()
+    await answer(waiting)
+    await line.filter({ hasText: waiting.note }).waitFor()
+    await back.tap()
+    await answer({}, 1)
+    await page.locator('[data-testid^="lunch-load-next-"]:enabled').waitFor()
+    assert.equal(await heading.getAttribute('data-month'), reading)
+    assert.equal(await line.count(), 0)
+    await on.tap()
+    await shows()
+    // Never: the month that was there stays, and the buttons come back.
     sent.push(more(), wait)
     await newer.tap()
     await answer(waiting)
     await answer({ note: 'The menu did not arrive. Try again.' })
     await line.filter({ hasText: 'The menu did not arrive. Try again.' }).waitFor()
+    await shows()
+    // It comes after all: it opens by itself and the line goes.
+    sent.push(read)
+    steps += 1
+    await send('week lunch_long')
+    await page.locator(`[data-testid^="lunch-month-"][data-month="${at()}"]`).waitFor()
+    await shows()
+    assert.equal(await line.count(), 0)
+    // Only the school a menu was sent for is dimmed.
+    sent.push(more())
+    await newer.tap()
+    await sheet.locator('.lunch-month[aria-busy="true"]').waitFor()
+    await button(sheet, 'East').tap()
+    await sheet.locator('.lunch-month[aria-busy="false"]').waitFor()
+    await line.filter({ hasText: 'Loading menu…' }).waitFor()
+    await button(sheet, 'West').tap()
+    await sheet.locator('.lunch-month[aria-busy="true"]').waitFor()
+    await answer({}, 1)
     await shows()
     // A lost answer: the panel looks once, and never sends the command again.
     sent.push(more(), read)
@@ -461,7 +492,7 @@ async function lunch(wall, send) {
     await line.filter({ hasText: 'Could not confirm the new menu.' }).waitFor()
     await shows()
     // A save that is not confirmed keeps Settings, and shows the schools as they are.
-    const titles = ['West', 'Selected school 1', 'North']
+    const titles = ['West', 'East', 'North']
     sent.push({ op: 'settings' }, { op: 'save', revision: at(), indices: [0, 1, 2] }, read)
     await settings.tap()
     await answer({ choices: titles.map((title, index) => ({ title, selected: index < 2 })) })

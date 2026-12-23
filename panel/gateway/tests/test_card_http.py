@@ -466,7 +466,10 @@ def climate_cards(home_grants: frozenset[str], *, lunch: bool = False) -> Cards:
             "id": item_key("home", entity), "entity": entity, "label": "Lunch", "group": "lunch", "attributes": [],
         })
     compiled = compile_lan_controls(data, identities(), approval() | {"device_grants": grants})
-    cards = Cards(result=compiled, climate=climate_actions, **({"lunch": lunch_actions} if lunch else {}))
+    cards = (
+        Cards(result=compiled, climate=climate_actions, lunch=lunch_actions) if lunch
+        else Cards(result=compiled, climate=climate_actions)
+    )
     if lunch:
         cards.ha.states |= {_MENU: "ok", _SELECTED: '["North"]', _SEASON: "on"}
         cards.ha.attributes[_MENU] = {"schools": [

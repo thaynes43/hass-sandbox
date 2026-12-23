@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from panel_gateway.card_context import Refused
 from panel_gateway.lunch_week import _fits
 from panel_gateway.summaries import (
     _MAX_SCHOOLS,
@@ -37,7 +38,7 @@ SHARED = frozenset({"read", "settings"})
 _CONFIRM_SECONDS = 11.0
 # AppDaemon fetches one menu at a time, behind a running refresh, and says
 # nothing when a fetch fails. After this long a person may ask again.
-_GIVE_UP_SECONDS = 60.0
+_GIVE_UP_SECONDS = 30.0
 _clock = time.monotonic
 
 
@@ -264,6 +265,10 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     _fetch = _Fetch(source.title, source.month, body["direction"] == "next", pointer, _clock())
     try:
         await _send(ctx, "fetch_month", {"school": source.title, "menu_id": pointer})
+    except Refused:
+        # An answer, unlike silence: no menu is on its way.
+        _fetch = None
+        raise ValueError("rejected") from None
     except ValueError:
         # A lost answer proves nothing: the menu may still come.
         if not ctx.dispatched:

@@ -186,11 +186,12 @@ additional events. All test events are made up.
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows. On a control display a school's page can also load
   the menu before or after the published one, and **Settings** chooses the
-  schools. Both change every display. A menu can take a while: the arrows
+  schools. Both change every display. A menu can take a while: the buttons
   stay in place and grey, first with **Loading menu…** and then with a line
-  that it is still on its way. It appears by itself. After a minute without
-  one the arrows come back. A tap is sent once, and only a refusal or a lost
-  connection takes the controls away.
+  that it is still on its way. After 30 seconds without one they come back
+  with a line that says so. The menu opens by itself when it comes, also after
+  that, unless the person has gone to another month. A tap is sent once, and
+  only a refused read or a lost connection takes the controls away.
 - Schedule shows today and the next school day with their dates. An amber
   clock marks an early release or a delay. On a day off the first row gives
   the calendar's reason, such as a holiday. **Schedule is not updating** or
