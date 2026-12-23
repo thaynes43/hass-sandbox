@@ -195,7 +195,7 @@ class Report(NamedTuple):
 
 _EMPTY: Mapping[str, object] = {}
 _Forecast = tuple[str, str]  # weather entity, and sun, daily or hourly
-_KEPT_FORECAST = 900.0  # as old as a calendar reading may get
+_KEPT_FORECAST = 6 * 3600.0  # for the way back to Home only: HA's answer, moments later, replaces them
 Reading = tuple[str, int | None]  # a state, and when HA last changed it
 
 

@@ -517,8 +517,8 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   `unavailable`/`unknown` entity, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
   is replayed after recovery. Leaving Home stops the reads and keeps the last reading
-  within those same limits: the next Home has it in its first answer, reads again at
-  once, and a failure of that read drops it. The client keeps the last view under a stale
+  of the day: the next Home has it in its first answer, whatever its age, reads again
+  at once, and a failure of that read, after 10 s at most, drops it. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
   a late result is discarded.
 
@@ -614,7 +614,7 @@ supplies an entity ID, upstream URL or service name.
   `0.6 in`. Snow gets none: sources report melted water, not depth.
   Recovery requests a fresh forecast. Unsupported sources keep current state.
   Leaving Home ends every forecast subscription, but the gateway keeps the last
-  rows for up to 15 minutes. The first answer to the next Home has them, so the
+  rows for up to six hours. The first answer to the next Home has them, so the
   card is whole at once. HA's own answer, a refusal, an unusable state or a lost
   connection ends them.
   Today's high and low also cover the temperatures measured since midnight at
