@@ -5,6 +5,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { lunchChoice, lunchMonth, lunchWeek, type LunchAccess } from '../src/core/school-view.ts'
+import { readSchool } from '../src/core/school-wire.ts'
 import { readView, type LunchMenus } from '../src/core/view-model.ts'
 
 // Synthetic menus only. Wednesday 2031-10-29 10:00 in New York is 14:00 UTC.
@@ -28,7 +29,7 @@ const [NORTH, SOUTH, EAST] = MENUS.schools
 const base = { label: 'School', group: 'lunch', kind: 'sensor', state: null, attributes: {} }
 
 function parsed(lunchMenus: unknown, changes = {}) {
-  return readView('home', { menu: { ...base, ...changes, lunchMenus } }).entries[0].lunchMenus
+  return readSchool(readView('home', { menu: { ...base, ...changes, lunchMenus } }).entries[0]).lunchMenus
 }
 
 test('the wire value keeps only approved fields and only on a lunch sensor', () => {
@@ -50,7 +51,7 @@ test('any malformed part drops the optional value and leaves the seven-day rows 
     one({ days: [{ ...day, date: '2031-10-32' }] }), one({ days: [{ ...day, options: 'Soup' }] }), one({ days: [{ ...day, options: [1] }] }),
     one({ days: [{ ...day, notice: 'a\nb' }] }), one({ days: [{ ...day, includes: ['a\u202eb'] }] }), one({ days: Array(257).fill(day) }),
   ]) {
-    const [entry] = readView('home', { menu: { ...base, state: 'Current menu', schoolDays: rows, lunchMenus: bad } }).entries
+    const entry = readSchool(readView('home', { menu: { ...base, state: 'Current menu', schoolDays: rows, lunchMenus: bad } }).entries[0])
     assert.equal(entry.lunchMenus, undefined)
     assert.deepEqual(entry.schoolDays, rows)
     assert.equal(entry.state, 'Current menu')
@@ -67,8 +68,21 @@ test('the week is Monday to Friday of the target week for every school, with bla
     ['East', 'unavailable', [null, null, null, null, null]],
   ])
   // A week that spans two months or years, and a clock that cannot be read.
-  assert.deepEqual(lunchWeek({ ...MENUS, target: '2032-01-01' }, Number.NaN).days.map((day) => day.date),
+  assert.deepEqual(lunchWeek({ schools: [], target: '2032-01-01' }, Number.NaN).days.map((day) => day.date),
     ['2031-12-29', '2031-12-30', '2031-12-31', '2032-01-01', '2032-01-02'])
+})
+
+test('a week with no menu left opens on the week of the next one, as on Home', () => {
+  const schools = [{ title: 'North', status: 'normal' as const, days: [{ date: '2031-10-27', options: ['Pasta'] }, { date: '2031-11-10', options: ['Soup'] }] }]
+  const at = (now: string, target: string) => lunchWeek({ target, schools }, Date.parse(now))
+  const after = at('2031-10-29T12:00:00-04:00', '2031-10-29')
+  assert.deepEqual([after.label, after.target, after.days[0].date], ['Week of Nov 10', '2031-11-10', '2031-11-10'])
+  assert.deepEqual(after.schools[0].cells.map((cell) => [cell.target, cell.day?.options?.[0] ?? null])[0], [true, 'Soup'])
+  assert.deepEqual([at('2031-10-27T08:00:00-04:00', '2031-10-27')].map((week) => [week.label, week.target]), [['This Week', '2031-10-27']])
+  // Friday after lunch: the target is Monday, so this week is no longer the one shown.
+  assert.equal(at('2031-11-07T13:00:00-05:00', '2031-11-10').label, 'Week of Nov 10')
+  // Nothing listed at all keeps the target's own week.
+  assert.deepEqual([at('2031-11-12T12:00:00-05:00', '2031-11-12')].map((week) => [week.label, week.target]), [['This Week', '2031-11-12']])
 })
 
 test('the month opens on the target and browses only reported months and their dates', () => {

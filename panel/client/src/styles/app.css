@@ -33,6 +33,7 @@
   --warm: light-dark(#a1401f, #ffb08f);
   --cool: light-dark(#0b57a8, #9cc8ff);
   --moving: light-dark(#c2dcff, #245892);
+  --good: light-dark(#006959, #80dfc9);
   /* Pictures, rows and tiles inside a card. */
   --inner: 10px;
 }
@@ -796,49 +797,6 @@ main.theming > :not(.theme) {
   color: var(--ink);
 }
 
-/* The rail: twelve rooms, always on screen. */
-.rail {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  border-radius: var(--card);
-}
-
-.rail a {
-  display: grid;
-  grid-template-rows: auto auto;
-  justify-items: center;
-  align-content: center;
-  min-height: 54px;
-  min-width: 0;
-  padding: 4px 3px;
-  font: 400 clamp(11px, .71vw, 14px)/1.2 var(--font);
-  text-wrap: balance;
-  text-align: center;
-}
-
-.rail .room-label { min-width: 0; }
-
-.rail span:first-child {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 60px;
-  border-radius: var(--pill);
-}
-
-.rail a[aria-current],
-.rail a:active {
-  background: var(--selected);
-  color: var(--on-selected);
-}
-
-.rail a[aria-current] { border-color: var(--primary); }
-
-.rail a[aria-current] span:first-child {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
 .busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.78; } }
@@ -896,6 +854,6 @@ main.theming > :not(.theme) {
 .group[data-slot='home.lunch'] .badge { color: light-dark(#8d4f0b, #ffca83); }
 .group[data-slot='home.health'] .badge,
 .group[data-slot='home.photos'] .badge,
-.brief .badge { color: light-dark(#006959, #80dfc9); }
+.brief .badge { color: var(--good); }
 .group[data-slot='home.movies'] .badge,
 .group[data-slot='home.board'] .badge { color: light-dark(#a52953, #ffabc1); }

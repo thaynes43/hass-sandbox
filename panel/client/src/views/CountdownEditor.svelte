@@ -1,16 +1,19 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, newDraft, PROMPT_LIMIT, sliders, validDraft,
+    changed, cleanDraft, failure, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Icon from '../shell/Icon.svelte'
   import CountdownWords from './CountdownWords.svelte'
   import Photo from './Photo.svelte'
+  import { now } from '../shell/runtime.ts'
 
-  let { initial, channel, close }: {
+  let { initial, channel, when, close }: {
     initial: Settings
     channel: EditorChannel
+    /** A target in the words of the sheet. */
+    when: (target: string) => string | null
     close: () => void
   } = $props()
 
@@ -179,7 +182,7 @@
             <span class="thumb">{#if row.art && !row.expired}<Photo art revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
             <span class="grow">
               <span class="title">{row.draft.title}</span>
-              <span class="muted">{row.draft.target.replace('T', ' ')}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
+              <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
             </span>
             <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
             <span class="action">{row.promptTooLong ? 'Prompt too long to edit here' : 'Edit'}</span>
@@ -194,7 +197,7 @@
   {:else if confirming && selected && current}
     <div class="card stack confirm">
       <h2>Delete “{current.draft.title}” and its image?</h2>
-      <p>{current.draft.target.replace('T', ' ')} · This cannot be undone.</p>
+      <p>{when(current.draft.target)} · This cannot be undone.</p>
       <div class="row">
         <button class="chip" type="button" onclick={() => confirming = false}>Keep countdown</button>
         <button class="chip danger" type="button" data-testid="countdown-confirm-delete" disabled={disabled}
@@ -228,7 +231,7 @@
         <div class="preview" aria-label="Image preview" role="group">
           {#if current?.art && !current.expired}<Photo art revision={current.art} />{/if}
           <CountdownWords row={{ title: draft.title, subtitle: draft.subtitle, style: draft.style,
-            text: current && current.draft.target === draft.target && current.remaining ? current.remaining : draft.target.replace('T', ' ') }} />
+            text: current && current.draft.target === draft.target && current.remaining ? current.remaining : previewText(draft.target, $now) }} />
         </div>
         <div class="controls">
           {#each sliders as [key, title, min, max, unit] (key)}

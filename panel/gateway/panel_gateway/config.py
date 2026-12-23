@@ -56,6 +56,8 @@ class Limits:
     max_sessions: int = 16
     max_sessions_per_display: int = 2
     hello_timeout: float = 5.0
+    # The most a cold Home waits for its first forecast and calendar, so it appears whole.
+    home_settle: float = 1.0
     heartbeat_interval: float = 5.0
     heartbeat_timeout: float = 15.0
     inbound_burst: int = 40

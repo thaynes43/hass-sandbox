@@ -12,6 +12,7 @@ const source = view('MusicGlance')
 const group = view('GroupCard')
 const deck = view('MusicDeck')
 const tile = view('MusicTile')
+const acts = readFileSync(join(client, 'src/core/music-home.ts'), 'utf8')
 const css = (text: string) => postcss.parse(parse(text, { modern: true }).css?.content.styles ?? '')
 
 function rule(text: string, selector: string, within = '') {
@@ -48,8 +49,7 @@ test('a cover comes from the gateway and stays until the next one is here', () =
 
 test('the front card has the launch and every control, on 48px keys, for a display with grants only', () => {
   for (const key of ['previous', 'toggle', 'next', 'mute']) assert.ok(deck.includes(`'${key}')}`), key)
-  assert.match(tile, /\{#if \$sheet\.launcher \|\| !\$sheet\.current\}<MusicLaunch url=\{\$sheet\.launcher\} \/>\{\/if\}/,
-    'the launch does not depend on what the speaker is doing')
+  assert.match(tile, /^<MusicLaunch address=\{launcher\} wake=\{touch\.wake\} \/>$/m, 'the launch does not depend on what the speaker is doing')
   assert.match(deck, /<VolumeSlider/)
   assert.equal(rule(deck, '.deck')['--key'], '48px')
   assert.equal(rule(view('MusicLaunch'), '.launch')['min-height'], '48px')
@@ -67,8 +67,11 @@ test('a press shows at once and stays marked until the speaker reports it', () =
 })
 
 test('a covered or offline card sends nothing and looks it', () => {
-  assert.match(tile, /'grants' in \$live && \$sheet\.current \|\| idlePlayer\(entry\)/)
-  assert.match(tile, /\[live, detail, themeOpen, arrange, foreground, assistant\]\.map\(layer => layer\.subscribe\(sheet\.sync\)\)/)
+  assert.match(tile, /'grants' in \$live && view\.current \|\| restingPlayer\(entry, 'grants' in \$live\)/)
+  assert.match(acts, /\[session\.state, detail, themeOpen, arrange, foreground, assistant\]\.map\(layer => layer\.subscribe\(next\.sync\)\)/)
+  // A press counts only in the session it was made in.
+  assert.match(tile, /at !== undefined && at === tileEpoch\(\)/)
+  assert.equal(tile.match(/touch\.press\(.*, here\(\)\)/g)?.length, 2)
   const actions = readFileSync(join(client, 'src/core/card-actions.ts'), 'utf8')
   assert.match(actions, /^ {2}music: \['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'\],$/m, 'power stays in the sheet, with its confirmation')
   assert.match(actions, /if \(!tileOps\[name\]\.includes\(String\(body\.op\)\)\) throw new Error\('rejected'\)/)

@@ -49,6 +49,13 @@ export interface Timings {
   feedbackMs: number
 }
 
+/**
+ * How long a view asked for on a healthy link may take before the display says that it waits.
+ * The gateway answers from memory within a frame or two. This is far past that, and far short
+ * of a dropped link.
+ */
+export const GRACE_MS = 1000
+
 export const DEFAULT_TIMINGS: Timings = {
   backoffBaseMs: 250,
   backoffCapMs: 2000,
@@ -95,6 +102,8 @@ export interface ReadOnlySessionState {
   available: boolean
   /** Liveness to the gateway is lost, so the model may be out of date. */
   stale: boolean
+  /** Another view was just asked for, and no outage came before it, so its answer is not overdue yet. */
+  asking?: boolean
   /**
    * The gateway closed the last connection with a refusal code and no snapshot
    * has been accepted since. Retries continue, so it clears by itself.
@@ -106,6 +115,8 @@ export interface ReadOnlySessionState {
 export interface SessionState extends ReadOnlySessionState {
   /** Exact actions from this view's accepted snapshot, absent once revoked. */
   readonly grants?: readonly string[]
+  /** The card actions this Home may use, such as `timer`. They come and go with the grants. */
+  readonly cards?: readonly string[]
   /**
    * The model with optimistic values of commands still in flight laid over it.
    * Once a command ends, however it ends, this is the model again.
@@ -203,6 +214,8 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
 
   #retryTimer: Timer = null
   #syncTimer: Timer = null
+  /** Runs for GRACE_MS after a view was asked for, or until its answer. */
+  #graceTimer: Timer = null
   #recoveryTimer: Timer = null
   #livenessTimer: Timer = null
 
@@ -242,8 +255,13 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     if (viewId === this.#requestedViewId) return
     this.onAuthorityInvalidated?.()
     this.#requestedViewId = viewId
-    if (this.#open) this.#requestView()
-    else this.publish()
+    if (!this.#open) return this.publish()
+    cancel(this.#graceTimer)
+    this.#graceTimer = setTimeout(() => {
+      this.#graceTimer = null
+      this.publish()
+    }, GRACE_MS)
+    this.#requestView()
   }
 
   /** Call on link return, page show or wake. Safe to call at any time. */
@@ -344,6 +362,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     this.#socket = null
     closeQuietly(socket)
     this.#syncTimer = cancel(this.#syncTimer)
+    this.#graceTimer = cancel(this.#graceTimer)
     this.#recoveryTimer = cancel(this.#recoveryTimer)
     this.#livenessTimer = cancel(this.#livenessTimer)
     this.#latestRequestId = null
@@ -480,6 +499,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
     }
     this.#awaitingSnapshot = false
     this.#syncTimer = cancel(this.#syncTimer)
+    this.#graceTimer = cancel(this.#graceTimer)
     this.#recoveryTimer = cancel(this.#recoveryTimer)
     // A snapshot taken while upstream is down is not one to send commands on.
     this.recovering = !message.available
@@ -554,6 +574,7 @@ abstract class GatewaySession<State extends ReadOnlySessionState> {
       model: this.#model,
       available: this.available,
       stale: this.stale,
+      asking: !!this.#graceTimer && !this.recovering,
       denied: this.#denied,
       stats: { ...this.#stats },
     }
@@ -582,22 +603,37 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
   const home = view === 'home'
   const garage = view === 'rooms/driveway-garage'
   switch (kind) {
-    case 'light': case 'fan': return !home && group === kind + 's' && (action === 'set' || action === 'level')
+    case 'light': case 'fan': return !home && group === kind + 's' && /^(set|level|warmth|color)$/.test(action)
     case 'switch': return !home && group === 'switches' && action === 'set'
     case 'scene': return !home && group === 'scenes' && action === 'activate'
     case 'climate': return group === 'climate' && action === 'temperature'
-    case 'media_player': return group === (home ? 'music' : 'media') && ['play', 'pause', 'volume'].includes(action)
+    case 'media_player': return group === (home ? 'music' : 'media') &&
+      (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|next|previous|mute)$/).test(action)
     case 'lock': return (home || garage || view === 'rooms/entrance') &&
       group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
     case 'cover': return group === (home ? 'garage' : 'covers') && (
-      ((home || garage) && (action === 'open_door' || action === 'close_door' || action === 'stop_door')) ||
-      (!home && ['shade_open', 'shade_close', 'shade_stop'].includes(action)))
+      ((home || garage) && /^(open|close|stop)_door$/.test(action)) ||
+      (!home && /^(shade_(open|close|stop)|position|tilt)$/.test(action)))
     default: return false
   }
 }
 
-export function doorMotion(id: string): boolean {
-  return id.endsWith('.open_door') || id.endsWith('.close_door')
+const MOTIONS: Record<string, RegExp | undefined> = {
+  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|tilt)$/,
+}
+
+/** Whether this operation is the Stop for that action: a garage's or a shade's own. */
+export function stops(operation: string, id: string): boolean {
+  return !!MOTIONS[operation]?.test(id)
+}
+
+const SWITCHED = /^{"on":(true|false)}$/
+const PERCENT = /^{"percent":(\d\d?|100)}$/
+/** The exact arguments each granted command takes, as they go on the wire. Any other takes none. */
+const ARGUMENTS: Record<string, RegExp | undefined> = {
+  set: SWITCHED, mute: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
+  temperature: /^{"step":([1-3]?\d|40)}$/, warmth: /^{"step":(\d\d?|100)}$/,
+  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([2-9]\d|100)}$/,
 }
 
 /** The connected client can only submit an action from a live snapshot. */
@@ -609,6 +645,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   #feedbackId = 0
   #feedbackTimer: Timer = null
   #grants: readonly string[] | undefined
+  #cards: readonly string[] | undefined
   readonly #kinds = new Map<string, unknown>()
 
   constructor(options: SessionOptions) {
@@ -630,16 +667,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   sendGranted(actionId: string, args: Model): string | null {
     if (!this.#grants?.includes(actionId)) return null
     const op = actionId.split('.')[1]
-    const fields = Object.keys(args)
-    const { percent, step } = args
-    if (op === 'set') {
-      if (fields.length !== 1 || typeof args.on !== 'boolean') return null
-    } else if (op === 'level' || op === 'volume') {
-      if (fields.length !== 1 || typeof percent !== 'number' || !Number.isInteger(percent) ||
-          percent < (op === 'level' ? 1 : 0) || percent > 100) return null
-    } else if (op === 'temperature') {
-      if (fields.length !== 1 || typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > 40) return null
-    } else if (fields.length) return null
+    if (!(ARGUMENTS[op] ?? /^{}$/).test(JSON.stringify(args))) return null
     return this.submit(actionId, args, {}, op)
   }
 
@@ -654,7 +682,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     for (const entry of this.#pending.values()) {
       if (entry.actionId === actionId) return null
       if (this.#grants && entry.actionId.split('.')[0] === actionId.split('.')[0] &&
-          !(grantedOperation === 'stop_door' && doorMotion(entry.actionId))) return null
+          !stops(grantedOperation ?? '', entry.actionId)) return null
     }
     if (this.#feedback?.actionId === actionId || this.#activated === actionId) this.#clearFeedback()
     const requestId = this.newRequestId()
@@ -662,8 +690,8 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
     // 30s/25s/10s/3s for observation and 2s for delivery. ACK never restarts it.
     const expire = () => this.#onCommandDeadline(requestId)
     const timer = !grantedOperation ? setTimeout(expire, this.timings.commandTimeoutMs) :
-      grantedOperation === 'open_door' || grantedOperation === 'close_door' || grantedOperation === 'stop_door' ? setTimeout(expire, 37_000) :
-      grantedOperation === 'shade_open' || grantedOperation === 'shade_close' ? setTimeout(expire, 32_000) :
+      grantedOperation === 'stop_door' || stops('stop_door', actionId) ? setTimeout(expire, 37_000) :
+      stops('shade_stop', actionId) ? setTimeout(expire, 32_000) :
       grantedOperation === 'lock' || grantedOperation === 'unlock' ? setTimeout(expire, 17_000) : setTimeout(expire, 10_000)
     this.#pending.set(requestId, { requestId, actionId, epoch: this.epoch, status: 'pending', overlay, timer })
     this.#sendCommand({ type: 'command', requestId, epoch: this.epoch, actionId, args })
@@ -705,7 +733,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
       this.#pending.clear()
       this.#clearFeedback()
     }
-    this.#grants = undefined
+    this.#grants = this.#cards = undefined
     this.#kinds.clear()
   }
 
@@ -719,6 +747,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
       this.#kinds.set(key, entry.kind)
     }
     this.#grants = message.grants
+    this.#cards = message.cards
   }
 
   protected override onResult(message: ResultMessage): boolean {
@@ -740,12 +769,16 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
         break
       case 'interrupted':
       case 'rejected':
-      case 'error':
-        if (message.status === 'interrupted' && !doorMotion(entry.actionId)) return false
+      case 'error': {
+        const ended = message.status === 'interrupted'
+        const shade = stops('shade_stop', entry.actionId)
+        if (ended && !shade && !stops('stop_door', entry.actionId)) return false
         clearTimeout(entry.timer)
         this.#pending.delete(entry.requestId)
-        this.#showFeedback(entry.actionId, message.status)
+        // Home Assistant took the shade's Stop. That is no proof that the shade stands still, so say nothing.
+        if (!ended || !shade) this.#showFeedback(entry.actionId, message.status)
         break
+      }
     }
     this.publish()
     return true
@@ -794,6 +827,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
       feedback: this.#feedback,
       ...(this.#activated ? { activated: this.#activated } : {}),
       ...(this.#grants === undefined ? {} : { grants: this.#grants }),
+      ...(this.#cards ? { cards: this.#cards } : {}),
     }
   }
 }

@@ -193,10 +193,10 @@ class _CameraGateway(Gateway):
         finally:
             await super().stop()
 
-    async def refresh_scope(self) -> None:
+    async def refresh_scope(self, needed: frozenset[str] | None = None) -> None:
         # A view change has cleared the old epoch; drop its demand before any scope await.
         self.views.upstream_changed()  # the listener form of refresh(): it never raises
-        await super().refresh_scope()
+        await super().refresh_scope(needed)
 
     def project(self, view_id: str) -> dict[str, Any]:
         # Every snapshot takes a new epoch before it projects.
@@ -376,6 +376,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
                 raise PolicyError("controls_shape")
             controls = compile_lan_controls(
                 bindings, displays, document, garage_stop=_opt_in("PANEL_GARAGE_STOP"),
+                room_details=_opt_in("PANEL_ROOM_DETAILS"),
             )
         except (PolicyError, ValueError):
             raise ConfigError("PANEL_CONTROLS_FILE contains invalid grants") from None
@@ -569,6 +570,10 @@ def create_app() -> FastAPI:
         from panel_gateway.photo_http import mount_photo_settings
 
         mount_photo_settings(app, gateway)
+    if config.lan_displays:
+        from panel_gateway.room_history import mount_room_history
+
+        mount_room_history(app, gateway)
 
     @app.head("/session")
     async def session_status(request: Request) -> Response:

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls, type SlotControls, type TimerOp } from '../core/timer-actions.ts'
-  import { timerFacts } from '../core/timer-facts.ts'
+  import { timerFacts, timerName } from '../core/timer-facts.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import type { TimerBoard, TimerSlot, TimerSlotView } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, foreground, now, session, storage, view } from '../shell/runtime.ts'
+  import { detail, foreground, homeActs, homeHeld, now, session, storage, view } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
 
   // The whole Timers card while a timer runs, waits or rings: one row for each, with its buttons
@@ -19,7 +19,8 @@
   const epoch = $derived($live && $foreground ? timerEpoch() : undefined)
   const controls = $derived(createTimerControls({ epoch, current: timerEpoch, onStop: chime.quiet, request: timerRequest }))
   const panel = $derived(controls.view)
-  const acts = $derived($panel.mode !== 'view')
+  // Behind a room, and until Home answers after it, the buttons keep their places and take no press.
+  const acts = $derived($panel.mode !== 'view' || ($homeHeld && $homeActs))
   const muted = $derived(acts && ($sound === 'off' || $sound === 'blocked'))
   const lone = $derived(board.rows.length === 1)
   const firstRing = $derived(board.rows.find(({ status }) => status === 'ringing')?.slot)
@@ -37,9 +38,7 @@
   function open() {
     if (!$detail) detail.set({ title: 'Timers', group: 'timers' })
   }
-  // A timer nobody named is "Timer 3" here, as in what people say to it.
-  const called = (name: string) => name.replace(/^Kitchen timer (?=\d)/, 'Timer ')
-  const done = (name: string) => /\btimer( \d+)?$/i.test(name) ? `${called(name)} done` : `${name} timer done`
+  const done = (name: string) => /\btimer( \d+)?$/i.test(name) ? `${timerName(name)} done` : `${name} timer done`
 </script>
 
 {#snippet button(slot: TimerSlot, op: TimerOp, name: string, text: string, act?: () => void, busy = false, armed = false)}
@@ -81,9 +80,9 @@
           {@const facts = timerFacts(row, $now)}
           <span class="kt-head">
             {#if lone}<span class="badge tint"><Icon name="timers" /></span>{/if}
-            <span class="kt-name">{called(row.name)}</span>
+            <span class="kt-name">{timerName(row.name)}</span>
             <span class="kt-meta" role="status">
-              {#if note}<span>{note}</span>{:else}{#if facts.total}<span>{facts.total}{#if facts.note}&nbsp;·&nbsp;{/if}</span>{/if}<span>{facts.note}</span>{/if}
+              {#if note}<span>{armed && !lone ? 'Tap once more' : note}</span>{:else}{#if facts.total}<span>{facts.total}{#if facts.note}&nbsp;·&nbsp;{/if}</span>{/if}<span>{facts.note}</span>{/if}
             </span>
           </span>
           <span class="kt-digits">{row.value}</span>
@@ -186,22 +185,26 @@
   .kt-bar { position: absolute; inset: auto 0 0; height: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 12%, transparent); }
   .kt-bar > span { display: block; height: 100%; background: #f59e0b; transform-origin: 0 0; }
 
+  /* The name has the whole width, and what a tap does stands under it. */
   .kt-ring {
     position: absolute;
     inset: 0;
     min-height: 0;
-    display: flex;
+    display: grid;
+    grid-template: auto auto / auto minmax(0, 1fr);
+    place-content: center stretch;
     align-items: center;
-    gap: clamp(6px, 0.6vw, 12px);
+    column-gap: clamp(6px, 0.6vw, 12px);
+    text-align: left;
     padding-inline: clamp(8px, 0.65vw, 12px);
     border: 2px solid #fcd34d;
     border-radius: inherit;
     background: linear-gradient(160deg, #c2410c, #9a3412);
     color: #fff;
   }
-  .kt-ring > :global(svg) { width: clamp(20px, 2.8vh, 30px); height: clamp(20px, 2.8vh, 30px); color: #fde68a; animation: kt-ring 1s ease-in-out infinite; }
-  .kt-ring > .kt-name { flex: 1; font-size: clamp(15px, 2.1vh, 23px); }
-  .kt-hint { font-size: clamp(12px, 1.4vh, 15px); font-weight: 700; }
+  .kt-ring > :global(svg) { width: clamp(20px, 2.8vh, 30px); height: clamp(20px, 2.8vh, 30px); grid-row: 1 / 3; color: #fde68a; animation: kt-ring 1s ease-in-out infinite; }
+  .kt-ring > .kt-name { font-size: clamp(15px, 2vh, 22px); }
+  .kt-hint { font-size: clamp(12px, 1.4vh, 15px); font-weight: 700; line-height: 1.2; }
   .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 88px; }
   .kt-sound {
     position: absolute;
@@ -237,18 +240,18 @@
   .kt-lone .kt-digits { grid-column: 1 / -1; text-align: center; }
   .kt-lone .kt-bar { position: static; grid-area: 3 / 1 / 4 / -1; height: 8px; border-radius: 4px; }
   .kt-lone .kt-button { grid-row: 4; max-height: none; font-size: 16px; }
-  .kt-lone .kt-ring { flex-direction: column; justify-content: center; inset: calc(-1 * var(--pad)); padding: 8px; border-radius: var(--radius); gap: clamp(2px, 0.7vh, 8px); }
+  .kt-lone .kt-ring { display: flex; flex-direction: column; justify-content: center; text-align: center; inset: calc(-1 * var(--pad)); padding: 8px; border-radius: var(--radius); gap: clamp(2px, 0.7vh, 8px); }
   .kt-lone .kt-ring > :global(svg) { width: clamp(28px, 5vh, 54px); height: clamp(28px, 5vh, 54px); }
-  .kt-lone .kt-ring > .kt-name { flex: none; max-width: 100%; font-size: clamp(22px, 3.7vh, 40px); }
+  .kt-lone .kt-ring > .kt-name { max-width: 100%; font-size: clamp(22px, 3.7vh, 40px); }
   .kt-lone .kt-hint { font-size: clamp(13px, 1.7vh, 18px); }
   .kt-lone .kt-sound { top: 4px; right: 0; }
   .kt-say { font-size: clamp(12px, 1.4vh, 15px); opacity: 0.8; }
 
   @media (max-height: 850px) {
     .kt-wide { display: none; }
-    .kt-rows:not(.kt-lone) .kt-ring { display: grid; grid-template: auto auto / auto minmax(0, 1fr); align-content: center; row-gap: 0; }
-    .kt-rows:not(.kt-lone) .kt-ring > :global(svg) { grid-row: 1 / 3; }
-    .kt-hint { line-height: 1.2; text-align: left; }
+    /* The end time stays whole beside the buttons. */
+    [data-rows='2'] { --digits: 3.75vh; }
+    [data-rows] > .kt-long { --digits: 2.72vh; }
     .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 78px; }
     .kt-sound { right: 6px; width: 68px; font-size: 12px; }
     .kt-lone > .kt-row { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto auto; gap: 6px; }

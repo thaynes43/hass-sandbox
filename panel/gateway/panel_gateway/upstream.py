@@ -11,6 +11,7 @@ import random
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from panel_gateway.art_reference import COVER_KEYS, IDLE_URL_KEY, idle_art, player_cover
@@ -74,6 +75,14 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def color_text(value: object) -> str | None:
+    """HA's ``[hue, saturation]`` as whole-number text, or ``None`` when it is not one."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or any(type(n) not in (int, float) for n in value):
+        return None
+    hue, saturation = value
+    return f"{round(hue)},{round(saturation)}" if 0 <= hue <= 360 and 0 <= saturation <= 100 else None
+
+
 def _json_size(value: object) -> int | None:
     try:
         return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
@@ -83,6 +92,10 @@ def _json_size(value: object) -> int | None:
 
 def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
+    if key == "hs_color":
+        return color_text(raw)
+    if key == "supported_color_modes":
+        return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.
@@ -254,7 +267,8 @@ class Upstream:
         # cancelled mid-move (a display's ASGI task) never abandons an HA-side transaction.
         self._scope_version = 0  # bumped by every set_scope
         self._scope_kick: asyncio.Event | None = None
-        self._scope_waiters: list[tuple[int, asyncio.Future[None]]] = []
+        # (version to handle, entities enough to go on with, caller)
+        self._scope_waiters: list[tuple[int, frozenset[str] | None, asyncio.Future[None]]] = []
         self._scope_worker_conn: Connection | None = None
         # Each ready upstream connection is a new generation; state and commands are bound to it.
         self.generation = 0
@@ -292,6 +306,7 @@ class Upstream:
         self._optional_sub: tuple[int, frozenset[str]] | None = None
         self._optional_refused: frozenset[str] = frozenset()
         self.optional: dict[str, Reading] = {}
+        self._fc_answered: set[_Forecast] = set()  # HA sent or refused it during that period
 
     def configure_card_fields(self, fields: Mapping[str, frozenset[str]]) -> None:
         """Opt in only already mapped entities. This never changes subscription scope."""
@@ -337,10 +352,14 @@ class Upstream:
     async def set_scope(
         self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None,
         optional: frozenset[str] = frozenset(),
+        needed: frozenset[str] | None = None,
     ) -> None:
         """Set every scope before yielding to the worker.
 
         Forecast demand may further restrict the configured forecast entities in scope.
+        With ``needed`` this returns as soon as HA has initialised those entities, at once
+        when it already had: another display's move and the end of the old subscription
+        go on without the caller.
         """
         self._optional_desired = optional & self._optional_entities
         self.desired = entities & self.entity_ids
@@ -358,9 +377,11 @@ class Upstream:
         kick = self._scope_kick
         if self._conn is None or not self.available or kick is None:
             return  # the next connection subscribes the desired scope
-        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        self._scope_waiters.append((self._scope_version, fut))
         kick.set()
+        if needed is not None and self.scope_ready(needed):
+            return
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._scope_waiters.append((self._scope_version, needed, fut))
         # Shielded: cancelling the caller never cancels the worker's subscribe/unsubscribe,
         # which converges on whatever scope is desired by the time it runs.
         await asyncio.shield(fut)
@@ -421,6 +442,23 @@ class Upstream:
         }, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
+
+    async def five_minute_means(self, entity_id: str, start: int, generation: int) -> object:
+        """HA's own means of one subscribed sensor since ``start`` (epoch seconds). Reads only."""
+        conn = self._conn
+        if (
+            conn is None or generation != self.generation or not entity_id.startswith("sensor.")
+            or not self.scope_ready(frozenset({entity_id}))
+        ):
+            raise UpstreamError("unavailable")
+        reply = await self._request(conn, {
+            "type": "recorder/statistics_during_period", "statistic_ids": [entity_id], "period": "5minute", "types": ["mean"],
+            "start_time": datetime.fromtimestamp(start, UTC).isoformat(),
+        }, self._limits.service_timeout)
+        found = reply.get("result")
+        if reply.get("type") != "result" or reply.get("success") is not True or not isinstance(found, dict):
+            raise UpstreamError("history_failed")
+        return found.get(entity_id, [])
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.
@@ -576,13 +614,15 @@ class Upstream:
 
     def _release_scope_waiters(self, version: int | None) -> None:
         """Wake callers whose requested scope version has been handled (all, when ``None``)."""
-        keep: list[tuple[int, asyncio.Future[None]]] = []
-        for wanted, fut in self._scope_waiters:
-            if version is None or wanted <= version:
-                if not fut.done():
-                    fut.set_result(None)
-            else:
-                keep.append((wanted, fut))
+        self._wake_scope_waiters(lambda wanted, needed: version is None or wanted <= version)
+
+    def _wake_scope_waiters(self, served: Callable[[int, frozenset[str] | None], bool]) -> None:
+        keep: list[tuple[int, frozenset[str] | None, asyncio.Future[None]]] = []
+        for wanted, needed, fut in self._scope_waiters:
+            if not served(wanted, needed):
+                keep.append((wanted, needed, fut))
+            elif not fut.done():
+                fut.set_result(None)
         self._scope_waiters = keep
 
     async def _scope_worker(self, conn: Connection, kick: asyncio.Event) -> None:
@@ -751,6 +791,7 @@ class Upstream:
                     self._sub_id, self.subscribed = nxt[0], nxt[1]
                     self._replace(msg["event"])
                     nxt[2].set_result(None)
+                    self._wake_scope_waiters(lambda _, needed: needed is not None and self.scope_ready(needed))
                 elif mid == self._sub_id:
                     self._apply(msg["event"])
                 else:
@@ -888,6 +929,10 @@ class Upstream:
     def _forecast_wanted(self) -> frozenset[str]:
         return frozenset(eid for eid in self._forecast_demand if self._forecast_eligible(eid))
 
+    def forecasts_pending(self) -> bool:
+        """Whether HA still owes its first answer for a wanted daily forecast. The hours show only in a sheet."""
+        return any((eid, "daily") not in self._fc_answered for eid in self._forecast_wanted())
+
     def _drop_forecast(self, eid: str) -> bool:
         # Retain the old ID for unsubscribe. Messages for it are invalid immediately,
         # including when demand or a usable state returns before the worker runs.
@@ -897,6 +942,7 @@ class Upstream:
             if sub_id is not None:
                 self._fc_ids.pop(sub_id, None)
             self._fc_unsupported.discard((eid, kind))
+            self._fc_answered.discard((eid, kind))
             had |= self._fc_rows[kind].pop(eid, None) is not None
         return had
 
@@ -908,6 +954,7 @@ class Upstream:
         self._fc_subs.clear()
         self._fc_ids.clear()
         self._fc_unsupported.clear()
+        self._fc_answered.clear()
         return had
 
     async def _sync_forecasts(self, conn: Connection) -> None:
@@ -1009,16 +1056,19 @@ class Upstream:
                 del self._fc_ids[sub_id]
                 self._fc_subs.pop(held, None)
                 self._fc_unsupported.add(held)
-                if store.pop(eid, None) is not None:
-                    self._notify()
+                self._fc_answered.add(held)
+                store.pop(eid, None)
+                self._notify()
             return
         if kind != "event":
             return
         event = msg.get("event")
         rows = (sun_row(store.get(eid), event) if forecast == "sun"
                 else sanitize_daily(event) if forecast == "daily" else sanitize_hourly(event))
+        first = held not in self._fc_answered
+        self._fc_answered.add(held)
         if rows is None or not self._forecast_eligible(eid):
-            if store.pop(eid, None) is not None:
+            if store.pop(eid, None) is not None or first:
                 self._notify()
         elif store.get(eid) != rows:
             store[eid] = rows

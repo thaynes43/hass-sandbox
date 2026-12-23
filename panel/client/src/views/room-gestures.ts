@@ -108,6 +108,9 @@ export function tileHold(root: () => EventTarget = () => window) {
   return { down, move, menu, stop }
 }
 
+/** What a slide sets: the level of a light or fan, or a speaker's volume. */
+export type Dial = Pick<DeviceControls, 'level' | 'power'> & { zero?: boolean }
+
 interface Drag {
   entry: Entry
   pointer: number
@@ -118,6 +121,7 @@ interface Drag {
   steps?: readonly number[]
   set(percent: number): void
   off?: () => void
+  zero: boolean
   percent: number | null
 }
 
@@ -131,7 +135,7 @@ export function levelAt(x: number, { left, width }: Pick<DOMRect, 'left' | 'widt
 /**
  * Slide across a tile to set its level, sent once on release. The first
  * movement picks the axis, so a scroll that starts on a tile stays a scroll.
- * Zero turns the device off through its power grant. All handles come from the
+ * Zero turns the device off through its power grant; on a speaker it is a level like any other. All handles come from the
  * press, so a newer reading or grant makes the release do nothing. `sent`
  * hears the level just before it goes out, so the tile need not fall back to
  * its old reading while it waits.
@@ -143,7 +147,7 @@ export function levelSlide(show: (percent: number | null) => void, sent?: (perce
     if (drag?.percent != null) show(null)
     drag = undefined
   }
-  function down(event: PointerEvent, entry: Entry, controls: DeviceControls | undefined, box: Drag['box'] | undefined) {
+  function down(event: PointerEvent, entry: Entry, controls: Dial | undefined, box: Drag['box'] | undefined) {
     cancel()
     if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !box) return
     const level = controls?.level(entry)
@@ -152,7 +156,7 @@ export function levelSlide(show: (percent: number | null) => void, sent?: (perce
     drag = {
       entry, box, pointer: event.pointerId, x: event.clientX, y: event.clientY,
       source: level.value, steps: level.steps, set: level.invoke,
-      off: power?.enabled ? power.invoke : undefined, percent: null,
+      off: power?.enabled ? power.invoke : undefined, zero: !!(power?.enabled || controls?.zero), percent: null,
     }
   }
   function move(event: PointerEvent) {
@@ -171,7 +175,7 @@ export function levelSlide(show: (percent: number | null) => void, sent?: (perce
     } else if (event.clientY < drag.box.top - SLIDE_EXIT || event.clientY > drag.box.bottom + SLIDE_EXIT) {
       return cancel()
     }
-    drag.percent = levelAt(event.clientX, drag.box, drag.steps, !!drag.off)
+    drag.percent = levelAt(event.clientX, drag.box, drag.steps, drag.zero)
     show(drag.percent)
   }
   function lost(event: PointerEvent) {
@@ -187,12 +191,12 @@ export function levelSlide(show: (percent: number | null) => void, sent?: (perce
     cancel()
     if (!done || done.percent === null || done.percent === done.source) return false
     sent?.(done.percent)
-    if (done.percent === 0) done.off?.()
+    if (done.percent === 0 && done.off) done.off()
     else done.set(done.percent)
     return true
   }
   /** Drop the preview as soon as its reading or permission changes. */
-  function check(entry: Entry, controls: DeviceControls | undefined) {
+  function check(entry: Entry, controls: Dial | undefined) {
     if (!drag) return
     const level = controls?.level(entry)
     if (drag.entry !== entry || !level?.enabled || level.pending || level.value !== drag.source) cancel()

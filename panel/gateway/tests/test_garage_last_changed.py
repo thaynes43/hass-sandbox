@@ -244,13 +244,13 @@ async def test_reconnect_and_rescope_take_the_fresh_snapshot_only() -> None:
         assert snap["model"]["door"]["attributes"] == {"current_position": 0, "last_changed": LC2_TEXT}
         assert snap["model"]["side"]["attributes"] == {}  # no stale time survives a reconnect
 
-        # Leaving scope drops the time; returning takes only what the new snapshot carries.
-        await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-away"})
-        await h.tick(c, 1)
+        # The last display leaving drops the time; the next one takes only what the new snapshot carries.
+        await c.disconnect()
+        await h.clock.advance(1)
         assert all(LAST_CHANGED_MARKER not in a for a in h.gateway.upstream.attributes.values())
         h.ha.last_changed.pop(DOOR)
         h.ha.last_changed[OTHER_DOOR] = LC
-        await c.send({"type": "view", "viewId": "home", "requestId": "r-back"})
+        c = await h.client(view="home", request_id="r-back")
         await h.tick(c, 1)
         model = h.gateway.project("home")
         assert model["door"]["attributes"] == {"current_position": 0}
