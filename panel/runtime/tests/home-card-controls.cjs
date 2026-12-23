@@ -19,9 +19,15 @@ async function checkCard(wall, name, group, reply, exercise) {
   const { id, page, observed } = wall
   const epoch = String(observed.current().epoch)
   const calls = []
+  const beside = []
   const intercept = async route => {
     const request = route.request()
     const payload = request.postDataJSON()
+    // The speaker card on Home reads its controls again each time it is uncovered.
+    if (payload.name !== name) {
+      beside.push(payload)
+      return route.fulfill({ json: { players: [] } })
+    }
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
@@ -36,6 +42,7 @@ async function checkCard(wall, name, group, reply, exercise) {
     await exercise(bodies)
     await back(wall)
     assert.deepEqual(bodies()[0], read, name + ' starts with a read')
+    assert.deepEqual(beside, beside.map(() => ({ name: 'music', body: read })), 'no other card acts')
     assert.deepEqual(calls, bodies().map(body => ({ method: 'POST', epoch, payload: { name, body } })))
   } catch (error) {
     console.error('Home card check failed:', name, calls.map(call => call.payload.body.op).slice(-12))
