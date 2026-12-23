@@ -17,9 +17,9 @@ WebP only. It carries no credential, except for a media player's cover, which HA
 only to an authenticated caller. Whatever arrives is decoded within fixed byte and pixel
 limits and re-encoded as a JPEG of at most 48000 bytes with every metadata block dropped:
 480x300 for a notice, 320x480 for a 2:3 poster, 360x360 for a cover. A countdown picture is
-composed instead (``render_wide``): the whole picture in the middle of an 880x320 canvas
-whose sides carry its own edges outward, so a card of any width can be covered without
-cutting the picture.
+composed instead (``render_wide``), at most 64000 bytes: the whole picture in the middle of
+an 880x320 canvas that carries its own edges outward, so a card of any width can be covered
+without cutting the picture.
 
 A path is treated as immutable: once rendered, a revision is not fetched again while it
 stays cached, and every display and tab shares it. Posters are many and paged through, so
@@ -86,7 +86,7 @@ _SAFE_PATH: Final = re.compile(
 _MAX_PATH: Final = 512
 _MAX_CURRENT: Final = 256
 _EMPTY_ART: Final[Mapping[str, str]] = MappingProxyType({})
-_MAX_PENDING: Final = 64
+_MAX_PENDING: Final = 96  # one full burst of posters; a waiting load holds no image
 _MAX_FAILED: Final = 64
 _FAILURE_COOLDOWN: Final = 5.0
 ART_LIMITS: Final = StillLimits(
@@ -99,8 +99,12 @@ ART_LIMITS: Final = StillLimits(
 )
 POSTER_LIMITS: Final = replace(ART_LIMITS, max_width=320, max_height=480)
 COVER_LIMITS: Final = replace(ART_LIMITS, max_width=360, max_height=360)
-# The widest card is a little under 2.75 times its height (1280x720).
-WIDE_LIMITS: Final = replace(ART_LIMITS, max_width=880, max_height=320, max_output_bytes=80_000)
+# The widest card is a little under 2.75 times its height (1280x720). The client refuses more
+# bytes than this: change ``Photo.svelte`` with it.
+WIDE_LIMITS: Final = replace(
+    ART_LIMITS, max_width=880, max_height=320, max_output_bytes=64_000, quality=80, fallback_quality=60,
+)
+_SHAPE: Final = 1.5  # a card is at least this many times as wide as it is high
 _SEAM: Final = 24  # columns over which the picture gives way to its extension
 _SHADE: Final = 90  # columns over which the extension darkens to _DEPTH of black
 _DEPTH: Final = 0.6
@@ -164,12 +168,33 @@ def _columns(size: tuple[int, int], span: int, end: int) -> Image.Image:
     return row.resize(size)
 
 
-def render_wide(source: bytes, limits: StillLimits = WIDE_LIMITS) -> bytes:
-    """The whole picture, centered on the full canvas, with its edges drawn out to the sides.
+def _drawn_out(picture: Image.Image, canvas: int) -> Image.Image:
+    """The picture centered on ``canvas`` columns. Each side stretches its outermost ones, softened and darkened."""
+    width, height = picture.size
+    left = (canvas - width) // 2
+    if left <= _SEAM or width <= 4 * _SEAM:
+        return picture
+    out = Image.new("RGB", (canvas, height))
+    size = (canvas - width - left + _SEAM, height)
+    shade = _columns(size, _SHADE, round(255 * _DEPTH))
+    for flip in (True, False):
+        edge = picture.crop((0, 0, _SEAM, height)) if flip else picture.crop((width - _SEAM, 0, width, height))
+        # Outermost column first, as it leaves the picture on the right.
+        edge = edge if flip else ImageOps.mirror(edge)
+        edge = edge.resize(size, Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(height / 20))
+        edge.paste((6, 9, 16), mask=shade)
+        out.paste(ImageOps.mirror(edge) if flip else edge, (left + _SEAM - size[0] if flip else canvas - size[0], 0))
+    fade = _columns((width, height), _SEAM, 255)
+    fade.paste(ImageOps.mirror(fade).crop((width // 2, 0, width, height)), (width // 2, 0))
+    out.paste(picture, (left, 0), fade)
+    return out
 
-    The picture keeps its shape and loses nothing. Each side stretches the outermost columns,
-    softened and darkened, so ``object-fit: cover`` fills a card of any shape between the
-    picture's own and the canvas's.
+
+def render_wide(source: bytes, limits: StillLimits = WIDE_LIMITS) -> bytes:
+    """The whole picture, centered on the full canvas, with its edges drawn out around it.
+
+    The picture keeps its shape and loses nothing: ``object-fit: cover`` fills a card of any
+    shape between ``_SHAPE`` and the canvas's. A wider picture is drawn out above and below first.
     """
     if not isinstance(source, bytes):
         raise TypeError("source must be bytes")
@@ -180,24 +205,9 @@ def render_wide(source: bytes, limits: StillLimits = WIDE_LIMITS) -> bytes:
     elif not source.startswith((_JPEG, _PNG)):
         raise ValueError(MALFORMED)
     picture = _decode(source, limits)
-    width, height = picture.size
-    canvas = round(height * limits.max_width / limits.max_height)
-    left = (canvas - width) // 2
-    if left > _SEAM and width > 4 * _SEAM:
-        out = Image.new("RGB", (canvas, height))
-        size = (canvas - width - left + _SEAM, height)
-        shade = _columns(size, _SHADE, round(255 * _DEPTH))
-        for flip in (True, False):
-            edge = picture.crop((0, 0, _SEAM, height)) if flip else picture.crop((width - _SEAM, 0, width, height))
-            # Outermost column first, as it leaves the picture on the right.
-            edge = edge if flip else ImageOps.mirror(edge)
-            edge = edge.resize(size, Image.Resampling.BICUBIC).filter(ImageFilter.GaussianBlur(height / 50))
-            edge.paste((6, 9, 16), mask=shade)
-            out.paste(ImageOps.mirror(edge) if flip else edge, (left + _SEAM - size[0] if flip else canvas - size[0], 0))
-        fade = _columns((width, height), _SEAM, 255)
-        fade.paste(ImageOps.mirror(fade).crop((width // 2, 0, width, height)), (width // 2, 0))
-        out.paste(picture, (left, 0), fade)
-        picture = out
+    turned = _drawn_out(picture.transpose(Image.Transpose.ROTATE_90), round(picture.width / _SHAPE))
+    picture = turned.transpose(Image.Transpose.ROTATE_270)
+    picture = _drawn_out(picture, round(picture.height * limits.max_width / limits.max_height))
     buf = io.BytesIO()
     picture.save(buf, "PNG", compress_level=1)
     return render_still(buf.getvalue(), limits)
@@ -302,7 +312,7 @@ class ArtFrame:
         self._reader = reader
         self._render = render
         self._clock = clock or MonotonicClock()
-        # At most 96 x 48 kB and 48 x 80 kB: under 9 MB in all. A picture is read once and
+        # At most 96 x 48 kB and 48 x 64 kB: under 8 MB in all. A picture is read once and
         # kept, so a burst covers a gateway start: every poster of a full sheet, and for the
         # cards on Home the shown picture with both neighbors, before a finger asks for one.
         self._posters = _Lane(self._clock, cached=96, burst=96, per_second=4.0)
@@ -436,13 +446,14 @@ class ArtFrame:
     async def _load(self, lane: _Lane, revision: str, path: str) -> bytes:
         data: bytes | None = None
         try:
+            # A body holds its place until it is rendered, so few wait in memory for the one worker.
             async with lane.reads:
                 raw = await self._reader(path) if self._is_current(revision, path) else None
-            if raw is not None and self._is_current(revision, path):
-                loop = asyncio.get_running_loop()
-                # One worker: images are transformed strictly one at a time.
-                render, limits = self._shape(path)
-                data = await loop.run_in_executor(self._worker, render, bytes(raw), limits)
+                if raw is not None and self._is_current(revision, path):
+                    loop = asyncio.get_running_loop()
+                    # One worker: images are transformed strictly one at a time.
+                    render, limits = self._shape(path)
+                    data = await loop.run_in_executor(self._worker, render, bytes(raw), limits)
         except Exception:  # noqa: BLE001 - reader and decoder faults are not logged or exposed
             data = None
         if not self._is_current(revision, path):
