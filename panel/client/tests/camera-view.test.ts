@@ -368,6 +368,7 @@ test('Cameras stay on screen: no view closes, pauses or watches for touches, onl
   assert.match(view, /onvisibilitychange=.*!document.hidden/)
   // The wall follows the session, so a restarted gateway brings it back. A camera on screen stays the same one.
   assert.match(detail, /<CameraDetail entries=\{cameras\} epoch=\{\$live\.epoch\} demand=\{cameraDemand\(cameras, \$live, \$live\.epoch, !\$themeOpen\)\}/)
+  assert.match(view, /epoch: current,[^\n]+\$props\(\)[\s\S]+const epoch = \$derived\(current\)/, 'a new reading must not restart the picture')
   assert.equal(view.match(/selection = /g)?.length, 3, 'only its declaration, a tap and Escape change what is enlarged')
   assert.match(view, /visible \? demand : ''/)
   assert.match(view, /feed\.stop\(\)/)

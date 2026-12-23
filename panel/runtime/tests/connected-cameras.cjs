@@ -231,7 +231,7 @@ async function checkEnabled(display) {
 function installVideoDriver() {
   // Chromium opens the MediaSource itself. Supply the codec and buffering behavior
   // here so this lane does not require a proprietary H.264 decoder.
-  const mime = 'video/mp4; codecs="avc1.64001F"'
+  const mimes = ['video/mp4; codecs="avc1.64001F"', 'video/mp4; codecs="avc1.64001F,mp4a.40.2"']
   const sources = new Map()
   const runs = window.cameraVideoRuns = []
   const create = URL.createObjectURL
@@ -240,11 +240,11 @@ function installVideoDriver() {
 
   class FixtureMediaSource extends MediaSource {
     static isTypeSupported(type) {
-      return type === mime
+      return mimes.includes(type)
     }
 
     addSourceBuffer(type) {
-      if (type !== mime) throw new TypeError('unexpected camera MIME type')
+      if (!mimes.includes(type)) throw new TypeError('unexpected camera MIME type')
       const run = this.run
       const buffer = new EventTarget()
       buffer.appendBuffer = (part) => {
@@ -346,6 +346,7 @@ async function checkVideo(display) {
   })))
   const bytes = '0000000c6674797066616b650000000c6d6f6f6666616b65'
   const closed = count => until(async () => (await stats()).videoClosed.length === count, 'live reader did not close')
+  // Every failed player asks again by itself, so the first wait of two seconds is all there is to see this.
   const fallback = async (selected) => {
     await selected.getByText('Video unavailable', { exact: true }).waitFor()
     await selected.getByRole('button', { name: 'Retry live', exact: true }).waitFor()
@@ -401,19 +402,33 @@ async function checkVideo(display) {
   await send('video unsupported')
   await start(4)
   await fallback(selected)
-  await closed(2)
   assert.equal((await runState()).length, 1, 'the unsupported codec must never initialize playback')
+  assert.equal(await id('camera-sound').count(), 0)
+
+  // The camera recovers, now with sound, and its picture starts without a tap. It opens muted.
+  await send('video sound')
+  await playing(selected).waitFor({ timeout: 15_000 })
+  const video = playing(selected)
+  const sound = id('camera-sound')
+  assert.equal(await sound.innerText(), 'Unmute')
+  assert.equal(await video.evaluate(el => el.muted), true)
+  const target = await sound.boundingBox()
+  assert.ok(target.width >= 48 && target.height >= 48, 'the sound key needs a full touch target')
+  await sound.tap()
+  await sound.getByText('Mute', { exact: true }).waitFor()
+  assert.equal(await video.evaluate(el => el.muted), false)
+
+  // A stream that ends comes back by itself, with the sound as it was left.
+  const lost = await video.getAttribute('src')
+  await send('video end')
+  await until(async () => await video.count() && await video.getAttribute('src') !== lost, 'the ended stream did not come back', 15_000)
+  assert.equal(await video.evaluate(el => el.muted), false)
+  assert.equal(await sound.innerText(), 'Mute')
+  assert.deepEqual((await runState()).at(-2), { hex: bytes, played: true, revoked: true })
+  const { videoOpened: tries } = await stats()
+  await closed(tries.length - 1)
 
   await send('video supported')
-  await start(4)
-  await playing(selected).waitFor()
-  await send('video end')
-  await fallback(selected)
-  await closed(3)
-  assert.deepEqual((await runState()).at(-1), { hex: bytes, played: true, revoked: true })
-
-  await start(4)
-  await playing(selected).waitFor()
   const [withdrawal] = await Promise.all([
     page.waitForResponse(response => trace.demand(response) && response.request().postDataJSON().keys.length === 0),
     id('back').tap(),
@@ -422,7 +437,7 @@ async function checkVideo(display) {
   assert.deepEqual(withdrawal.request().postDataJSON(), { epoch, keys: [] })
   await home()
   await id('detail').waitFor({ state: 'hidden' })
-  await closed(4)
+  await closed(tries.length)
   assert.deepEqual((await runState()).at(-1), { hex: bytes, played: true, revoked: true })
   const denied = await probe(keys[4])
   assert.equal(denied.status(), 403, 'returning Home withdraws live demand')
@@ -444,12 +459,25 @@ async function checkVideo(display) {
       ['x', 'y', 'width', 'height'].every(k => Math.abs(stage[k] - video[k]) <= 1),
     `Garage playback must fill the stage at ${width}×${height}: ${JSON.stringify({ stage, video })}`)
   }
-  await id('access-detail').locator('article[data-testid^="detail-"]').first().tap()
+  // Enlarge grows the running picture over the whole screen and covers the doors. Escape returns to them.
+  const doors = id('access-detail').locator('article[data-testid^="detail-"]')
+  await garage.getByRole('button', { name: /^Enlarge / }).tap()
+  await until(async () => {
+    const box = await playing(garage).boundingBox()
+    return box && box.x === 0 && box.y === 0 && box.width === 1920 && box.height === 1080
+  }, 'the garage picture did not fill the screen')
+  assert.equal(await doors.first().isVisible(), false, 'nothing under the enlarged picture may be reached')
+  assert.equal(await id('back').isVisible(), false)
+  await page.keyboard.press('Escape')
+  await doors.first().waitFor()
+  assert.ok((await playing(garage).boundingBox()).width < 1920)
+  assert.equal(await playing(garage).getAttribute('src'), playingUrl, 'enlarging restarted the player')
+  await doors.first().tap()
   await send(`camera-state ${keys[0]} unavailable`)
   await id('group-cameras').getByText('1 offline', { exact: true }).waitFor({ state: 'attached' })
   assert.equal(await playing(garage).getAttribute('src'), playingUrl, 'a sibling tap or Home diff restarted the player')
   await garage.getByRole('button', { name: 'Pause video' }).tap()
-  await closed(5)
+  await closed(tries.length + 1)
   await garage.getByText('Snapshots', { exact: true }).waitFor()
   assert.equal(await garage.getByText('Live', { exact: true }).count(), 0)
   await garage.getByRole('button', { name: 'Play live' }).tap()
@@ -458,10 +486,11 @@ async function checkVideo(display) {
   assert.deepEqual(release.request().postDataJSON(), { epoch, keys: [] })
   await id('detail').waitFor({ state: 'hidden' })
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  await closed(6)
+  await closed(tries.length + 2)
   assert.ok(!trace.reads().some(({ path }) => path.endsWith('/mosaic')), 'Garage must never open a wall')
   const { videoOpened, videoClosed, commands } = await stats()
-  const selections = [keys[2], keys[4], keys[4], keys[4], keys[8], keys[8]]
+  assert.ok(tries.length >= 4 && tries.length <= 7, `the camera was asked for at growing waits, not ${tries.length} times`)
+  const selections = [keys[2], ...Array(tries.length - 1).fill(keys[4]), keys[8], keys[8]]
   assert.deepEqual(videoOpened, selections)
   assert.deepEqual(videoClosed, selections)
   assert.deepEqual(liveRequests().map(({ request }) => request.url()), selections.map(key => origin + livePath(key)))

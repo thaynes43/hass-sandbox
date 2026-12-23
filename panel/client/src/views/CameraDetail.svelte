@@ -7,8 +7,10 @@
   import type { CameraPhase } from './camera-video.ts'
 
   interface Named { cameraName?: string }
-  let { entries, epoch, demand, inline }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
+  let { entries, epoch: current, demand, inline }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
   const live = session.state
+  // A reading that changes leaves the session as it is. Without this, each one would restart the picture.
+  const epoch = $derived(current)
   let visible = $state.raw(!document.hidden)
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
