@@ -117,12 +117,12 @@
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A touch holds the shelf shown for a while, on the same clock. The row itself scrolls natively.
   let held: ShelfHold | null = $state.raw(null)
-  // Under a sheet, a room or the picker the shelf stays, and for one whole turn after a room closes.
+  // Under a sheet, a room or the picker the shelf stays, and for one whole turn after they close.
   let turned = now.get()
-  let resume = 1
+  let resume = 0
   const movieTime = $derived.by(() => {
-    if ($route.kind !== 'home') resume = 0
-    else if (!$detail && !$themeOpen && $now >= (resume ||= $now + GLANCE_MS)) turned = $now
+    if ($detail || $themeOpen || $route.kind !== 'home') resume = 0
+    else if ($now >= (resume ||= $now + GLANCE_MS)) turned = $now
     return turned
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
