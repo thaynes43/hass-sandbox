@@ -255,8 +255,6 @@ export function goHome(): void {
 }
 
 export const pickGroup = (group: string) => arranging((how) => how.pickGroup(group))
-export const undoArrange = () => arranging((how) => how.undoArrange())
-export const resetLayout = () => arranging((how) => how.resetLayout())
 
 // Event Timing's threshold is missing from the DOM typings in use.
 type ObserverInit = PerformanceObserverInit & { durationThreshold?: number }
