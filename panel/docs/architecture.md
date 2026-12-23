@@ -243,8 +243,13 @@ The countdown comparison is the first publisher contract check (OP1012 note 1141
 OP1022 extends OP1017 with the chosen stack and integration contract. OP1013's
 R1–R14 remain provisional. The overall provisional R1 first-load limits are
 60 kB gzip for initial JS, 15 kB gzip for CSS and 150 kB total transfer.
-The build separately checks initial assets, each dynamic import's on-demand
-dependencies and total gzipped output (OP1336). The desktop R1 check uses
+The build applies those same three ceilings to Home and to each navigation
+after Home (OP1336, OP1416). Each loader branch includes its co-loaded
+targets, preloads and transitive eager dependencies. Only eager Home assets
+count as cached. Nested loaders get their own checks. Unproven output counts
+against Home. A separate [package ceiling](../client/README.md) covers every
+file in the build and defaults to 150,000 gzip bytes. It can be set
+independently of the per-load limits. The desktop R1 check uses
 actual cold Home requests and rejects on-demand fetches through a full
 60-second idle observation and subsequent HTTP settle.
 The component share remains open until allocated with OP1026. OP1027 owns

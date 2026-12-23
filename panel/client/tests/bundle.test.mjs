@@ -157,3 +157,146 @@ for (const [name, fail] of [
     assert.throws(() => checkBundle(split.directory), /(?:Missing or invalid bundle asset|Unresolved bundle JavaScript import)/)
   })
 }
+
+function navigationFixture(t) {
+  const split = splitFixture(t)
+  const { write, manifest, saveManifest } = split
+  manifest['index.html'].dynamicImports.push('room')
+  manifest.detail.imports.push('index.html')
+  manifest.room = { file: 'assets/room.js', imports: ['index.html', 'child'], css: ['assets/room.css'] }
+  write('assets/main.js', `
+    export { shared } from "./shared.js"
+    export const detail = () => import("./view.js")
+    export const room = () => import("./room.js")
+  `)
+  write('assets/view.js', 'import "./main.js"; import "./child.js"')
+  write('assets/room.js', 'import "./main.js"; import "./child.js"')
+  write('assets/room.css', 'section {}')
+  saveManifest()
+  return split
+}
+
+function script(bytes) {
+  return `export const value = "${randomBytes(bytes).toString('base64')}"`
+}
+
+test('a static cycle through Home excludes sibling loaders but charges shared lazy dependencies on both paths', (t) => {
+  const { directory, write, gzip, input } = navigationFixture(t)
+  write('assets/view.js', `import "./main.js"; import "./child.js"; ${script(35_000)}`)
+  write('assets/room.js', `import "./main.js"; import "./child.js"; ${script(35_000)}`)
+  const { initial, packaged, onDemand } = checkBundle(directory)
+  assert.equal(initial.total, gzip('index.html', '.vite/manifest.json', 'assets/main.js', 'assets/main.css', 'assets/shared.js'))
+  assert.equal(packaged.total, [...input.values()].reduce((sum, bytes) => sum + bytes, 0))
+  assert.ok(packaged.js > 60_000)
+  assert.equal(onDemand.size, 2)
+  assert.equal(onDemand.get('assets/view.js').total, gzip('assets/view.js', 'assets/child.js', 'assets/view.css', 'assets/view.woff2'))
+  assert.equal(onDemand.get('assets/room.js').total, gzip('assets/room.js', 'assets/child.js', 'assets/room.css'))
+})
+
+test('checks nested loaders independently and charges transitive eager dependencies and stylesheet imports', (t) => {
+  const { directory, write, gzip, manifest, saveManifest } = navigationFixture(t)
+  write('assets/main.js', 'export const open = () => import("./view.js")')
+  write('assets/view.js', 'import "./main.js"; export const more = () => import("./room.js")')
+  write('assets/child.js', 'export * from "./leaf.js"')
+  write('assets/leaf.js', 'export const leaf = 1')
+  write('assets/room.css', '@import "./leaf.css";')
+  write('assets/leaf.css', 'button{}')
+  manifest['index.html'].dynamicImports = ['detail']
+  manifest.detail.dynamicImports = ['room']
+  manifest.leaf = { file: 'assets/leaf.js' }
+  saveManifest()
+  const { onDemand } = checkBundle(directory)
+  assert.equal(onDemand.get('assets/view.js').js, gzip('assets/view.js', 'assets/child.js', 'assets/leaf.js'))
+  assert.equal(onDemand.get('assets/room.js').total, gzip('assets/room.js', 'assets/room.css', 'assets/leaf.css', 'assets/child.js', 'assets/leaf.js'))
+  write('assets/room.css', `/*${randomBytes(17_000).toString('base64')}*/`)
+  assert.throws(() => checkBundle(directory), /On-demand bundle css is .*room.js/)
+})
+
+test('separate loader branches keep their own eager dependencies and share unconditional imports', (t) => {
+  const { directory, write, gzip, manifest, saveManifest } = navigationFixture(t)
+  write('assets/main.js', `
+    export const open = (room) => {
+      import("./always.js")
+      if (room) import("./room.js")
+      else import("./view.js")
+    }
+  `)
+  write('assets/always.js', 'export {}')
+  manifest.always = { file: 'assets/always.js' }
+  saveManifest()
+  const { onDemand } = checkBundle(directory)
+  assert.equal(onDemand.get('assets/always.js + assets/room.js').js, gzip('assets/always.js', 'assets/room.js', 'assets/child.js'))
+  assert.equal(onDemand.get('assets/always.js + assets/view.js').js, gzip('assets/always.js', 'assets/view.js', 'assets/child.js'))
+})
+
+test('one gesture loading two chunks counts the union once and rejects combined excess', (t) => {
+  const { directory, write, gzip } = navigationFixture(t)
+  write('assets/main.js', 'export const open = () => Promise.all([import("./view.js"), import("./room.js")])')
+  const { onDemand } = checkBundle(directory)
+  assert.equal(onDemand.size, 1)
+  assert.equal(onDemand.get('assets/room.js + assets/view.js').js, gzip('assets/room.js', 'assets/view.js', 'assets/child.js'))
+  write('assets/view.js', script(34_000))
+  write('assets/room.js', script(34_000))
+  assert.throws(() => checkBundle(directory), /On-demand bundle js is .*room.js.*view.js/)
+})
+
+test('a Vite loader charges its preload table, including dependencies from another call site', (t) => {
+  const { directory, write, gzip } = navigationFixture(t)
+  const table = 'const __vite__mapDeps=(i,m=__vite__mapDeps,d=m.f||(m.f=["./room.js","./room.css"]))=>i.map(i=>d[i]);'
+  write('assets/main.js', `${table}
+    export const detail = () => import("./view.js")
+    export const other = () => load(() => import("./view.js"), __vite__mapDeps([0,1]), import.meta.url)
+  `)
+  const { onDemand } = checkBundle(directory)
+  assert.equal(onDemand.get('assets/view.js').js, gzip('assets/view.js', 'assets/room.js', 'assets/child.js'))
+  write('assets/main.js', `${table} export const bad = () => load(() => import("./view.js"), __vite__mapDeps([2]), import.meta.url)`)
+  assert.throws(() => checkBundle(directory), /Invalid bundle preload index/)
+})
+
+test('a second HTML entry, top-level Vite imports and immediate imports stay on Home', (t) => {
+  const { directory, write, manifest, saveManifest } = navigationFixture(t)
+  write('index.html', '<script src="./assets/main.js"></script><script src="./assets/boot.js"></script>')
+  write('assets/boot.js', 'load(() => import("./room.js"), [], import.meta.url); (() => import("./view.js"))()')
+  manifest.boot = { file: 'assets/boot.js' }
+  saveManifest()
+  const { initialFiles, lazyFiles } = checkBundle(directory)
+  assert.ok(initialFiles.has('assets/view.css') && initialFiles.has('assets/room.css'))
+  assert.equal(lazyFiles.size, 0)
+})
+
+test('an incomplete or missing manifest reserves all output on Home', (t) => {
+  const { directory, write } = splitFixture(t)
+  write('assets/child.js', script(35_000))
+  write('assets/shared.js', script(35_000))
+  write('.vite/manifest.json', '{}')
+  assert.throws(() => checkBundle(directory), /Bundle js is/)
+  rmSync(join(directory, '.vite/manifest.json'))
+  assert.throws(() => checkBundle(directory), /Bundle js is/)
+})
+
+test('enforces a separate packaged ceiling, defaulting to 150000 even with independently small loads', (t) => {
+  const { directory, write } = splitFixture(t)
+  write('assets/other.bin', randomBytes(80_000))
+  write('assets/view.woff2', randomBytes(80_000))
+  assert.throws(() => checkBundle(directory), /Packaged bundle total is .*limit 150000/)
+  const { initial, packaged, onDemand } = checkBundle(directory, { packagedLimit: 170_000 })
+  assert.equal(packaged.total, initial.total + onDemand.get('assets/view.js').total)
+  assert.equal(checkBundle(directory, { packagedLimit: packaged.total }).total, packaged.total)
+  assert.throws(() => checkBundle(directory, { packagedLimit: packaged.total - 1 }), /Packaged bundle total is/)
+})
+
+test('the packaged override cannot bypass the Home or navigation transfer limits', (t) => {
+  const { directory, write } = splitFixture(t)
+  const check = () => checkBundle(directory, { packagedLimit: 400_000 })
+  write('assets/view.woff2', randomBytes(155_000))
+  assert.throws(check, /On-demand bundle total is .*limit 150000/)
+  write('assets/other.bin', randomBytes(155_000))
+  assert.throws(check, /Bundle total is .*limit 150000/)
+})
+
+test('rejects invalid packaged limits', (t) => {
+  const directory = fixture(t)
+  for (const packagedLimit of [null, 0, -1, 1.5, NaN, Infinity, '150000']) {
+    assert.throws(() => checkBundle(directory, { packagedLimit }), /positive packaged byte limit/)
+  }
+})
