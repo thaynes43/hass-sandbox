@@ -259,6 +259,55 @@ def test_all_26_reports_are_bounded_before_serialization() -> None:
     assert len(json.dumps(rows, separators=(",", ":"))) < 80_000
 
 
+# --- recent transitions and paging status (OP1432) ------------------------------------
+
+def _event(**extra: object) -> dict[str, object]:
+    return {
+        "timestamp": CHECKED, "check": "Ping", "from_status": "unknown", "to_status": "critical",
+        "detail": "https://synthetic.invalid/private", "previous_state_duration_s": 325.7, **extra,
+    }
+
+
+def test_history_keeps_only_public_transitions_and_current_mute() -> None:
+    alerts = [
+        _event(check="sensor.private", previous_state_duration_s=True),
+        _event(timestamp=CHANGED, is_mute_event=True, from_status="unmuted", to_status="muted"),
+        _event(is_repair_event=True, from_status="in_progress", to_status="failed"),
+        _event(is_note_event=True, check="private"),
+        _event(to_status="synthetic"), _event(from_status=[]),
+        _event(timestamp="2026-02-29T00:00:00"), None, 10,
+    ]
+    raw = {"movie_room_sonos": _entry(alert_history=alerts, muted=True, muted_until=CHECKED)}
+    model = _model("warning", raw)
+    (row,) = _health(model).values()
+    data = row["healthReport"]
+    assert data["muted"] is True and data["until"] == CHECKED
+    assert data["history"] == [
+        {"time": CHECKED, "name": "Check", "before": "unknown", "after": "critical", "seconds": None},
+        {"time": CHECKED, "name": "Auto-repair", "before": "in_progress", "after": "failed", "seconds": 325},
+        {"time": CHANGED, "name": "Alerts", "before": "unmuted", "after": "muted", "seconds": 325},
+    ]
+    for private in ("ynthetic", "movie_room_sonos", "private", "https:", "2026-02-29"):
+        assert private not in repr(upstream_value(ATTRIBUTE, raw)) and private not in json.dumps(model)
+    assert _rows(raw, "unavailable") == {}
+    assert _details(muted=False, muted_until=CHECKED)["healthReport"]["until"] is None
+    assert _details(muted=True, muted_until="invalid")["healthReport"]["until"] is None
+    assert "muted" not in _details(muted="true")["healthReport"]
+
+
+def test_history_is_limited_across_the_board_before_retention_and_transfer() -> None:
+    alerts = [_event(timestamp=CHANGED)] * 5000
+    raw = {key: _entry(alert_history=alerts, last_check=CHECKED, muted=False) for key in IDS}
+    raw["spa"] = _entry(alert_history=[_event()], last_check=CHECKED, muted=False)
+    report = compact_checkers(raw)
+    assert report and len(report.history) == 20
+    rows = checker_rows("ok", report, "hc")
+    assert rows[_by_label(rows)["Spa"]]["healthReport"]["history"][0]["time"] == CHECKED
+    assert sum(len(row["healthReport"].get("history", [])) for row in rows.values()) == 20
+    baseline = _rows({key: _entry(last_check=CHECKED) for key in IDS})
+    assert len(json.dumps(rows)) - len(json.dumps(baseline)) < 4096
+
+
 # --- rows ------------------------------------------------------------------------------
 
 
