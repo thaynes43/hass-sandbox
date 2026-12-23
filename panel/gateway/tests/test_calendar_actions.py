@@ -52,12 +52,12 @@ def rest_event(row: dict[str, Any]) -> dict[str, Any]:
 
 
 class FixedClockCard(CardContext):
-    # Minutes added by a test. A frozen card keeps them in this one list.
+    # Minutes added by a test. Other tests lend ``now`` to the real card, which has no such field.
     later: ClassVar = [0.0]
 
     @property
     def now(self) -> float:
-        return datetime.fromisoformat("2026-04-01T01:00:00Z").timestamp() + self.later[0] * 60
+        return datetime.fromisoformat("2026-04-01T01:00:00Z").timestamp() + FixedClockCard.later[0] * 60
 
 
 class Skipping(asyncio.SelectorEventLoop):
