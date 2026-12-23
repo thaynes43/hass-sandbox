@@ -26,6 +26,7 @@ from panel_gateway.connected import (
     kitchen_alarm_pairs,
     overlay_checker_rows,
 )
+from panel_gateway.entry_locks import Ask, EntryLocks
 from panel_gateway.policy import (
     ActionSpec,
     FeatureSpec,
@@ -36,7 +37,7 @@ from panel_gateway.policy import (
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
-from panel_gateway.weather_home import SUN, SUN_FIELDS, HomeWeather, utc_now
+from panel_gateway.weather_home import HomeWeather, utc_now
 
 log = logging.getLogger("panel_gateway")
 
@@ -73,6 +74,8 @@ class _Queued:
     confirming: bool = False
     initial_value: Any = None
     interrupted: bool = False
+    answer: str | None = None  # the last result sent to the display
+    asked: Ask | None = None  # what every display shows of a lock command
 
     @property
     def door_stop(self) -> bool:
@@ -125,11 +128,8 @@ class Gateway:
         # Read for Home's weather only. The projection still carries just the approved fields.
         self._wall = wall
         self._weather = HomeWeather()
-        self._sky = frozenset({SUN}) if self._forecast_entities else frozenset()
         for entity in self._forecast_entities:
             attribute_keys[entity] = attribute_keys.get(entity, frozenset()) | WEATHER_FIELDS
-        for entity in self._sky:
-            attribute_keys[entity] = attribute_keys.get(entity, frozenset()) | SUN_FIELDS
         if config.photo_settings:
             from panel_gateway.config import ConfigError
             from panel_gateway.photo_config import FETCH_FIELDS
@@ -168,7 +168,7 @@ class Gateway:
             transport=transport,
             url=config.ha_url,
             token=config.ha_token,
-            entity_ids=config.policy.entity_ids | self._sky,  # allowlist; the live scope follows active views
+            entity_ids=config.policy.entity_ids,  # allowlist; the live scope follows active views
             allowed_calls=config.policy.allowed_calls,
             attribute_keys=attribute_keys,
             photo_settings=config.photo_settings,
@@ -176,12 +176,14 @@ class Gateway:
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
             forecast_entities=self._forecast_entities,
-            hourly_forecasts=True,
+            weather_extras=True,
             observed_attributes=config.policy.confirm_attributes,
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
             last_changed_entities=changed,
         )
+        self.locks = EntryLocks(policy, self.upstream, self.clock, wall, self._model_changed)
+        self.upstream.add_listener(self.locks)
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
         self.calendar: CalendarFeed | None = None
         if calendar_fetcher is not None:
@@ -190,7 +192,7 @@ class Gateway:
                 config.policy,
                 self.upstream,
                 self.clock,
-                self._calendar_changed,
+                self._model_changed,
                 wall=calendar_wall,
                 limits=calendar_limits,
             )
@@ -215,13 +217,14 @@ class Gateway:
             await self.calendar.stop()
         await self.upstream.stop()
 
-    def _calendar_changed(self) -> None:
+    def _model_changed(self) -> None:
         for session in list(self._sessions):
             session.model_changed()
 
     def project(self, view_id: str) -> dict[str, Any]:
         """The policy projection with any authorised Home detail available now."""
         model = self.config.policy.project(view_id, self.upstream.states, self.upstream.attributes)
+        self.locks.overlay(view_id, model)
         if view_id == "home":
             for feature in self._forecast_features:
                 item = model.get(feature.key)
@@ -231,8 +234,7 @@ class Gateway:
                         daily=self.upstream.forecasts.get(feature.entity),
                         hourly=self.upstream.hourly.get(feature.entity),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
-                        sun=self.upstream.states.get(SUN),
-                        sun_attributes=self.upstream.attributes.get(SUN, {}),
+                        sun=self.upstream.sun.get(feature.entity, {}),
                         now=self._wall(),
                     )
             if self._checker_prefix is not None:
@@ -249,8 +251,6 @@ class Gateway:
     def scope(self) -> frozenset[str]:
         """Entities the authorised, active views of connected displays need right now."""
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
-        if self.home_active:
-            scope |= self._sky
         if self._home_players and self.config.lan_controls is not None and any(
             s.view_id == "home" and not s._closed and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions
@@ -413,7 +413,7 @@ class Session:
         self.upstream_changed()
 
     def model_changed(self) -> None:
-        """Derived content changed (calendar feed): re-project, without touching confirmations."""
+        """Derived content changed (calendar feed, a lock's request): re-project, without touching confirmations."""
         self._wake.set()
 
     # -- lifecycle -------------------------------------------------------------------
@@ -546,7 +546,7 @@ class Session:
 
     def _view_scope(self) -> frozenset[str]:
         assert self.view_id is not None
-        scope = self.gw.config.policy.view_entities(self.view_id)
+        scope = self.gw.config.policy.view_entities(self.view_id) | self.gw.locks.helpers(self.view_id)
         return scope | self.gw._alarm_entities if self._room_alarms() else scope
 
     def _scope_ready(self) -> bool:
@@ -707,8 +707,9 @@ class Session:
                 self.deny("heartbeat_timeout")
                 return await self.close(p.CLOSE_TIMEOUT)
             await self._probe()
-            # A menu can roll over even if its source posts no event at the daily cutoff.
-            if self.view_id == "home" and self._clock_refresh_due():
+            # A menu can roll over even if its source posts no event at the daily cutoff,
+            # and a lock's request fails or is dropped by time alone.
+            if (self.view_id == "home" or self.view_id in self.gw.locks.views) and self._clock_refresh_due():
                 self._wake.set()
 
     def _clock_refresh_due(self) -> bool:
@@ -744,6 +745,8 @@ class Session:
             self._queue.put_nowait(item)
             if target is not None:
                 self._reserved_targets.setdefault(target, []).append(item)
+                if call.domain == "lock":
+                    item.asked = self.gw.locks.ask(target, call.service)
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
@@ -805,7 +808,7 @@ class Session:
                     type(exc).__name__,
                     self.identity.display_id,
                 )
-                await self._send(p.result(item.request_id, "error"))
+                await self._answer(item, "error")
             finally:
                 if not item.confirming:
                     self._release_target(item)
@@ -816,6 +819,12 @@ class Session:
             held.remove(item)
             if not held:
                 del self._reserved_targets[target]
+            if item.asked is not None:
+                self.gw.locks.answer(target, item.asked, item.answer)
+
+    async def _answer(self, item: _Queued, status: str) -> None:
+        item.answer = status
+        await self._send(p.result(item.request_id, status))
 
     def _interrupt_motion(self, entity_id: str, generation: int) -> None:
         # An ACK, a timeout or an unrelated change is never proof of a stop.
@@ -830,7 +839,7 @@ class Session:
         if self._closed:
             return
         if item.interrupted:
-            return await self._send(p.result(item.request_id, "interrupted"))
+            return await self._answer(item, "interrupted")
         # A previously queued Open/Close must not restart a stopped door
         # while the Stop is still awaiting its own correlated observation.
         if item.door_motion and (target := item.reserved_target) is not None and any(
@@ -838,47 +847,47 @@ class Session:
             for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("target_pending")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if item.epoch != self.epoch:
             self.deny("stale_epoch_at_dispatch")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if item.action.action_id not in self.profile.actions:
             self.deny("action_not_allowed")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if not self.gw.upstream.available:
             self.deny("upstream_unavailable")
-            return await self._send(p.result(item.request_id, "error"))
+            return await self._answer(item, "error")
         if item.generation != self.gw.upstream.generation or item.generation != self.generation:
             self.deny("stale_generation_at_dispatch")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if not self._scope_ready():
             self.deny("scope_not_ready_at_dispatch")
-            return await self._send(p.result(item.request_id, "error"))
+            return await self._answer(item, "error")
         try:
             call = item.action.service_call(item.args)
             if item.call is not None and item.call != call:
                 raise PolicyError("call_changed")
             if not self.gw.upstream.controllable(call.entity_id, allow_unknown=item.action.allow_unknown):
                 self.deny("target_unavailable_at_dispatch")
-                return await self._send(p.result(item.request_id, "rejected"))
+                return await self._answer(item, "rejected")
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
             if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=item.action.allow_unknown)) or not (
                 self._admits(item.action, item.args)
             ):
                 self.deny("target_ineligible_at_dispatch")
-                return await self._send(p.result(item.request_id, "rejected"))
+                return await self._answer(item, "rejected")
             if item.action.confirm_observation is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
             dispatch = await self.gw.upstream.call_service(call, item.generation)
         except PolicyError as exc:
             self.deny(str(exc))
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         except UpstreamError as exc:
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
-            return await self._send(p.result(item.request_id, "error"))
-        await self._send(p.result(item.request_id, "accepted"))
+            return await self._answer(item, "error")
+        await self._answer(item, "accepted")
         self._spawn(self._confirm(item, call.entity_id, dispatch))
         item.confirming = True
 
@@ -897,7 +906,7 @@ class Session:
         deadline = clock.now() + timeout
         while not self._closed:
             if item.interrupted:
-                return await self._send(p.result(item.request_id, "interrupted"))
+                return await self._answer(item, "interrupted")
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
             observed_rule = item.action.confirm_observation
@@ -905,14 +914,14 @@ class Session:
                 for states, reported in upstream.correlated_observations(entity_id, dispatch, item.action.require_context):
                     attributes = {key: value for key, value in reported.items() if key in item.action.confirm_attributes}
                     if observed_rule(item.args, item.initial_value, states.get(entity_id), attributes):
-                        return await self._send(p.result(item.request_id, "confirmed"))
+                        return await self._answer(item, "confirmed")
             else:
                 for value in self._correlated_values(item.action, feature, entity_id, dispatch):
                     # Judge this observation, never a mix with the cache now.
                     if item.action.confirm(item.args, value):
                         if item.door_stop:
                             self._interrupt_motion(entity_id, dispatch.generation)
-                        return await self._send(p.result(item.request_id, "confirmed"))
+                        return await self._answer(item, "confirmed")
             remaining = deadline - clock.now()
             if remaining <= 0:
                 break
@@ -923,7 +932,7 @@ class Session:
             "command error kind=confirmation_timeout display=%s",
             self.identity.display_id,
         )
-        await self._send(p.result(item.request_id, "error"))
+        await self._answer(item, "error")
 
     def _correlated_values(
         self, action: ActionSpec, feature: FeatureSpec, entity_id: str, dispatch: Dispatch

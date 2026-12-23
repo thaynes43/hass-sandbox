@@ -36,9 +36,18 @@ class ForecastHA(MockHA):
         self.hours: list[Any] | None = None
         self.fc_subs: dict[tuple[int, int], str] = {}  # (connection, subscription id) -> entity, daily
         self.hour_subs: dict[tuple[int, int], str] = {}
+        # What HA does with an extra: "refuse" or "silent". Without either it answers.
+        self.extras: dict[str, str] = {}  # "sun" or "hourly" -> behaviour
 
     def handle(self, conn: MockHAConnection, msg: dict[str, Any]) -> None:
         mid = msg.get("id")
+        sun = msg.get("type") == "subscribe_entities" and "sun.sun" in msg["entity_ids"]
+        behaviour = self.extras.get("sun" if sun else str(msg.get("forecast_type")))
+        if behaviour is not None:
+            (self.subscriptions.append(msg["entity_ids"]) if sun else self.forecast_requests.append(msg))
+            if behaviour == "refuse":
+                conn.push({"id": mid, "type": "result", "success": False, "error": {"code": "refused"}})
+            return
         if conn.authed and msg.get("type") == "weather/subscribe_forecast":
             self.forecast_requests.append(msg)
             eid = msg.get("entity_id")
@@ -107,7 +116,7 @@ def make(
         rng=random.Random(1),
         limits=Limits(),
         forecast_entities=forecast,
-        hourly_forecasts=hourly,
+        weather_extras=hourly,
     )
 
 

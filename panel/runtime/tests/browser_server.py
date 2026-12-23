@@ -34,6 +34,7 @@ from panel.runtime.tests.week_fixture import (
     lunch_schools,
     notice_attributes,
     schedule_attributes,
+    sun_record,
 )
 
 LAN_DISPLAY = b"10.254.123.10"
@@ -282,7 +283,7 @@ async def main() -> None:
         if outage:
             await ws.close(code=1012)
             return
-        daily = set()
+        extras = {}  # Home's weather extras on this socket: subscription id to kind, each kind once at a time.
         clients.add(ws)
         try:
             await send({"type": "auth_required"})
@@ -304,11 +305,19 @@ async def main() -> None:
                     await controls.acknowledge(ws, msg)
                     continue
                 if week and kind == "weather/subscribe_forecast":
-                    assert msg["entity_id"] == weather and msg["forecast_type"] == "daily"
-                    assert not daily
-                    daily.add(mid)
+                    wanted = msg["forecast_type"]
+                    assert msg["entity_id"] == weather and wanted in ("daily", "hourly")
+                    assert wanted not in extras.values()
+                    extras[mid] = wanted
                     await send({"type": "result", "id": mid, "success": True})
-                    await send({"type": "event", "id": mid, "event": forecast_event()})
+                    await send({"type": "event", "id": mid, "event": forecast_event(wanted)})
+                    continue
+                if week and kind == "subscribe_entities" and msg.get("entity_ids") == ["sun.sun"]:
+                    # Read beside Home, never inside a view's own subscription, which stays exact below.
+                    assert "sun" not in extras.values()
+                    extras[mid] = "sun"
+                    await send({"type": "result", "id": mid, "success": True})
+                    await send({"type": "event", "id": mid, "event": {"a": {"sun.sun": sun_record()}}})
                     continue
                 if kind.startswith("subscribe_"):
                     ids = msg.get("entity_ids")
@@ -329,9 +338,7 @@ async def main() -> None:
                     seen.add(matching[0])
                     active[(ws, mid)] = ids
                 elif kind == "unsubscribe_events":
-                    if msg["subscription"] in daily:
-                        daily.remove(msg["subscription"])
-                    else:
+                    if extras.pop(msg["subscription"], None) is None:
                         del active[(ws, msg["subscription"])]
                     await send({"type": "result", "id": mid, "success": True})
                 else:
