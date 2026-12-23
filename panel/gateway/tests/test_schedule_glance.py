@@ -362,7 +362,7 @@ def test_invalid_partial_or_hidden_sources_omit_the_whole_glance(damage: Any) ->
 def test_a_day_off_or_an_unknown_rotation_is_a_reading_and_nothing_at_all_is_not() -> None:
     # The last day of the year: a day off, and the publisher's own words for no next day.
     off = {"date": "2025-03-10", "note": "No school"}
-    attrs = {"days": {}, "cycle": {}, "today": off, "next": {"date": "", "note": "No school days scheduled"}}
+    attrs: dict[str, Any] = {"days": {}, "cycle": {}, "today": off, "next": {"date": "", "note": "No school days scheduled"}}
     assert _glance(attrs) == [{"date": "2025-03-10", "day": None, "note": "No school", "icons": []}]
     # A rotation the calendar missed keeps its classes without a number.
     attrs = {
