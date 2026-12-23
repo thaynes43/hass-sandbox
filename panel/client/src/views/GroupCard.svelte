@@ -268,7 +268,7 @@
       <span class="note l{row.lines}" class:dense={row.dense} data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         {reading.value}
       </span>
-    {:else if plan.tall}
+    {:else if plan.tall && EVERYDAY_LAYOUT.places[place]?.fit !== 'half'}
       <span class="reading tall" data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         <span class="ell">{reading.title}</span>
         <span class="sub">
