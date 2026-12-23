@@ -124,7 +124,7 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   }
   // A sheet, a room and the picker cover the card. The shelf outlives the card, which leaves the page behind a room.
   assert.match(source, /<script module lang="ts">[^<]*const turn: ShelfTurn = \{ time: 0, next: 0 \}\s*<\/script>/)
-  assert.match(source, /\n  turn\.next = 0\n  const movieTime = \$derived\.by\(\(\) => \{\s*void held\s*return turnShelf\(turn, \$now, !!\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\)\s*\}\)/)
+  assert.match(source, /\n {2}turn\.next = 0\n {2}const movieTime = \$derived\.by\(\(\) => \{\s*void held\s*return turnShelf\(turn, \$now, !!\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\)\s*\}\)/)
   assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))
@@ -255,7 +255,8 @@ test('the next posters are here before a turn, and a turn waits for them', () =>
 test('the place in the row survives the clock, and a title that moves to the front is shown', () => {
   // Not `shelf.id` itself: the shelf is rebuilt at every tick, which would forget the page.
   assert.match(carousel, /const id = \$derived\(shelf\.id\)\s+\$effect\.pre\(\(\) => \{\s+void id\s+at = aim = 0\s+\}\)/)
-  assert.match(carousel, /void lead\s+if \(!movies\.held \|\| !untrack\(\(\) => at\)\) row\?\.scrollTo\(\{ left: aim = 0, behavior: movies\.held \? 'instant' : 'smooth' \}\)/)
+  // Only the first title counts. A touch renews the hold, and must not send a row back that an arrow just started.
+  assert.match(carousel, /\$effect\(\(\) => \{\s*void lead\s+if \(!aim && !untrack\(\(\) => at\)\) row\?\.scrollTo\(0, 0\)\s*\}\)/)
 })
 
 test('dismissing from Home is offered only to a display with grants, and asks on the poster it names', () => {
