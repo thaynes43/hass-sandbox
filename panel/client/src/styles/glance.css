@@ -53,28 +53,8 @@
 /* A state that needs a look fills the whole card, in every palette. */
 .home .place > .group:is(.tint, .warn, .fail) :is(.title, .badge) { color: inherit; }
 
-/* Weather has one hero value; the forecast stays a quiet, aligned list. */
-.home .place > .group[data-slot='home.weather'].hero .lead .big {
-  font-size: clamp(36px, 5.2vh, 57px);
-  font-weight: 350;
-  line-height: 1;
-  letter-spacing: -0.03em;
-}
-
-.home .group.hero .lead .muted { font-size: max(12px, 0.84em); }
-
-.home .place > .group.hero:has(.forecast) {
-  column-gap: 0.85em;
-}
-
-.home .group.hero:has(.forecast) .badge {
-  width: clamp(28px, 3.6vh, 39px);
-  height: clamp(26px, 3.4vh, 37px);
-  background: none;
-}
-
-.home .group.hero:has(.forecast) .title { font-size: max(12px, 0.82em); }
-.home .group .forecast .range { height: 0.4em; align-self: center; }
+/* The day a menu is for matters as much as the menu. */
+.home .group .meal-date { font-size: clamp(12px, 0.89em, 16px); white-space: nowrap; }
 
 .home .place > .group .event .remaining {
   font-size: clamp(23px, min(2vw, 3.6vh), 38px);

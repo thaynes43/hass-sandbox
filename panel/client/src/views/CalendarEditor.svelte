@@ -38,7 +38,7 @@
     <button type="button" class="chip" disabled={pending} onclick={dismiss}>
       {editing || confirming ? 'Cancel' : 'Back to dates'}
     </button>
-    <h2>{calendar.label}{event?.recurring ? ' · Repeats' : ''}</h2>
+    <h2>{calendar.label}{event?.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</h2>
     {#if pending}<span role="status">Checking calendar…</span>{/if}
   </div>
   {#if editing}
@@ -55,7 +55,7 @@
       {/if}
       <label>Location <input maxlength="120" autocomplete="off" bind:value={() => form.location, location => change({ location })} disabled={pending} /></label>
       <label>Notes <input maxlength="120" autocomplete="off" bind:value={() => form.notes, notes => change({ notes })} disabled={pending} /></label>
-      {#if !fields}
+      {#if form.title && !fields}
         <p class="wide muted">Enter a title and 1 to 42 days. End after the start and avoid skipped or repeated clock times.</p>
       {:else if !body && !event}
         <p class="wide muted">Start within the displayed dates.</p>
@@ -66,7 +66,7 @@
       <span class="muted">Event</span><h2>{event.title || 'Untitled event'}</h2>
       <span class="muted">When</span><p>{when(event)}</p>
       {#if event.location}<span class="muted">Location</span><p>{event.location}</p>{/if}
-      {#if event.notes}<span class="muted">Notes</span><p>{event.notes}</p>{/if}
+      {#if event.notes}<span class="muted">Notes</span><p class="notes">{event.notes}</p>{/if}
     </article>
     {#if confirming}
       <p role="alert">{event.recurring ? 'Delete only this occurrence?' : 'Delete this event?'} This cannot be undone.</p>
@@ -80,7 +80,7 @@
         {#if event.remove}
           <button type="button" class="chip danger" disabled={!live} onclick={() => confirming = true}>Delete…</button>
         {/if}
-        {#if !event.edit && !event.remove}<p class="muted">View only</p>{/if}
+        {#if !event.edit}<p class="muted">{calendar.source === 'family' ? 'Use Google Calendar to change it.' : 'View only'}</p>{/if}
       </div>
     {/if}
   {/if}
@@ -108,6 +108,7 @@
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; align-items: center;
   }
   .fields button { justify-self: end; }
+  .notes { white-space: pre-line; }
   .wide { grid-column: 1 / -1; }
   label { display: grid; gap: 4px; font: var(--detail); }
   input {

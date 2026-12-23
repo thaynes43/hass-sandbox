@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -73,6 +74,36 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PANEL_BINDINGS_FILE", str(bindings))
     monkeypatch.setenv("PANEL_DISPLAYS_FILE", str(displays))
     return dist
+
+
+@pytest.mark.parametrize(("missing", "level", "line"), [
+    (None, logging.INFO, "Home locks: 4 bound, 4 with a pending helper"),
+    ("input_select.synthetic_gate_b_pending", logging.WARNING, "Home locks: 4 bound, 3 with a pending helper"),
+    ("lock.synthetic_gate_b", logging.WARNING, "Home locks: 3 bound, 3 with a pending helper"),
+    ("all", logging.WARNING, "Home locks: 0 bound, 0 with a pending helper"),
+])
+def test_startup_counts_the_entry_locks_and_their_helpers(
+    config: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+    missing: str | None, level: int, line: str,
+) -> None:
+    from panel_gateway import connected
+
+    locks = [f"lock.synthetic_gate_{slot}" for slot in "abcd"]
+    helpers = {lock: f"input_select.synthetic_gate_{lock[-1]}_pending" for lock in locks}
+    monkeypatch.setattr(connected, "_ENTRY_LOCK_EXPECTATIONS", dict.fromkeys(locks, "locked"))
+    monkeypatch.setattr(connected, "_ENTRY_LOCK_PENDING", helpers)
+    bindings = config.parent / "bindings.json"
+    document = json.loads(bindings.read_text())
+    document["views"]["home"] += [
+        {"id": f"gate_{i:03}", "entity": entity, "label": f"Private name {i}", "group": "locks", "attributes": []}
+        for i, entity in enumerate([*locks, *helpers.values()]) if missing not in (entity, "all")
+    ]
+    bindings.write_text(json.dumps(document))
+    with caplog.at_level(logging.INFO):
+        create_app()
+    noted = [r for r in caplog.records if "lock" in r.getMessage().lower()]
+    assert [(r.name, r.levelno, r.getMessage()) for r in noted] == [("uvicorn.error", level, line)]
+    assert not any(secret in caplog.text for secret in ("synthetic", "Private name", HA_TOKEN))
 
 
 @pytest.fixture

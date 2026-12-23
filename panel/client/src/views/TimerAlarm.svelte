@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { timerTileEpoch, timerTileRequest } from '../core/card-actions.ts'
+  import { tileEpoch, tileRequest } from '../core/card-actions.ts'
   import { createTimerControls } from '../core/timer-actions.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import type { TimerBoard } from '../core/timer-view.ts'
@@ -11,7 +11,7 @@
   const chime = pageChime({ session, storage, view })
   const sound = chime.status
   const controls = createTimerControls({
-    epoch: timerTileEpoch(), current: timerTileEpoch, onStop: chime.quiet, request: timerTileRequest,
+    epoch: tileEpoch(), current: tileEpoch, onStop: chime.quiet, request: (epoch, body) => tileRequest('timer', epoch, body),
   })
   const panel = controls.view
   const { press, move, cancel, keyPress, invoke } = devicePress()

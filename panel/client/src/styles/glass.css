@@ -77,8 +77,3 @@
 [data-palette='glass'] .clock {
   font-weight: 400;
 }
-
-[data-palette='glass'] .home .group:has(.vb):not([data-arr]) {
-  background: #171717;
-  border: 1px solid var(--line);
-}

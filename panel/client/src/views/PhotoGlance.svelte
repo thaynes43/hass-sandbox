@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { cardEpoch, timerTileEpoch } from '../core/card-actions.ts'
-  import { photoPlace, photoQueue, photoReel, photoSize, photoStep, playPhoto, type Playback } from '../core/photo-reel.ts'
+  import { cardEpoch, tileEpoch } from '../core/card-actions.ts'
+  import { photoPlace, photoQueue, photoReel, photoSize, photoStep, type Playback } from '../core/photo-reel.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, session } from '../shell/runtime.ts'
@@ -50,20 +50,24 @@
 
   let queued: Playback[] = []
   let busy = false
+  let settled: ReturnType<typeof setTimeout> | undefined
   async function send(next: Playback): Promise<void> {
     queued = photoQueue(queued, next)
     failed = false
+    clearTimeout(settled)
     if (busy) return
     busy = true
+    let done: boolean | undefined
     for (let body; (body = queued.shift());) {
-      const done = await playPhoto(body, () => cardEpoch() ?? timerTileEpoch())
-      if (queued.length) continue
-      failed = !done
-      // The answer can come just before the published state.
-      if (done) await new Promise((resolve) => setTimeout(resolve, 1000))
-      if (!queued.length) held = wish = undefined
+      const { playPhoto } = await import('../core/photo-play.ts').catch(() => ({ playPhoto: undefined }))
+      done = await playPhoto?.(body, () => cardEpoch() ?? tileEpoch())
     }
     busy = false
+    failed = !done
+    const settle = () => { held = wish = undefined }
+    // The answer can come just before the published state.
+    if (done) settled = setTimeout(settle, 1000)
+    else settle()
   }
 
   function turn(step: 1 | -1): void {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -13,9 +14,10 @@ from panel_gateway.connected import VIEW_IDS, load_policy
 from panel_gateway.forecast import MAX_DAYS
 from panel_gateway.gateway import Gateway
 from panel_gateway.server import create_app
+from panel_gateway.weather_home import amount_words, sun_row, wind_words
 from tests.fakes import FakeClock, PanelClient
 from tests.harness import Harness, async_test, make_config, of_type
-from tests.test_forecast import LAMP, OTHER_WEATHER, WEATHER, ForecastHA, day
+from tests.test_forecast import LAMP, OTHER_WEATHER, WEATHER, ForecastHA, day, hour
 
 TEMP = "sensor.synthetic_temp"
 ROOM = "rooms/shed"
@@ -49,7 +51,8 @@ class ForecastHarness(Harness):
         self.ha: ForecastHA = ForecastHA({WEATHER: "sunny", OTHER_WEATHER: "cloudy", TEMP: "20", LAMP: "off"})
         self.ha.attributes[WEATHER] = {"temperature": 21}
         self.config = make_config(load_policy({"version": 1, "views": views}))
-        self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7))
+        self.wall = datetime(2026, 11, 30, 17, tzinfo=UTC)  # before every made-up day
+        self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7), wall=lambda: self.wall)
         self.app = create_app(self.gateway)
         self.clients: list[PanelClient] = []
 
@@ -60,7 +63,7 @@ async def test_home_forecast_uses_only_the_approved_feature_and_bounded_fields()
         h.ha.initial = [day(n, summary="private text", humidity=92, entity_id=WEATHER) for n in range(1, 10)]
         home = await h.client()
         model = h.gateway.project("home")
-        assert [(m["entity_id"], m["forecast_type"]) for m in h.ha.forecast_requests] == [(WEATHER, "daily")]
+        assert [(m["entity_id"], m["forecast_type"]) for m in h.ha.forecast_requests] == [(WEATHER, "daily"), (WEATHER, "hourly")]
         assert [key for key, value in model.items() if "forecast" in value] == ["item_001"]
         assert model["item_001"] == {
             "label": "Reading", "group": "weather", "kind": "weather", "state": "sunny",
@@ -114,7 +117,8 @@ async def test_room_alias_keeps_state_scope_without_demanding_forecast() -> None
         assert h.ha.live_forecast_subs() == {}
         assert h.gateway.upstream.forecasts == {}
         assert "forecast" not in h.gateway.project("home")["item_001"]
-        assert h.ha.subscriptions == initial_scopes
+        # Home reads the sun beside its own entities, never in their subscription. A room does not read it.
+        assert h.ha.subscriptions == [*initial_scopes, ["sun.sun"]]
         h.ha.push_forecast(WEATHER, [day(9)], sub=sub)
         await h.clock.advance(0)
         assert h.gateway.upstream.forecasts == {}
@@ -123,7 +127,7 @@ async def test_room_alias_keeps_state_scope_without_demanding_forecast() -> None
         await home.send({"type": "view", "requestId": "to-home", "viewId": "home"})
         assert h.ha.live_forecast_subs()[WEATHER] != sub
         assert h.gateway.project("home")["item_001"]["forecast"][0]["date"] == "2026-12-02"
-        assert h.ha.subscriptions == initial_scopes
+        assert h.ha.subscriptions == [*initial_scopes, ["sun.sun"], ["sun.sun"]]
 
 
 @async_test
@@ -181,3 +185,135 @@ async def test_rapid_reentry_ignores_inflight_rows_even_when_entity_scope_is_unc
         assert h.ha.live_forecast_subs()[WEATHER] != sub
         assert "forecast" not in h.gateway.project("home")["item_001"]
         assert h.gateway.upstream.forecasts == {}
+
+
+@async_test
+async def test_home_weather_carries_amounts_wind_hours_night_and_credit_in_words() -> None:
+    async with ForecastHarness() as h:
+        h.wall = datetime(2026, 12, 1, 22, 30, tzinfo=UTC)  # 5:30 PM at the house
+        h.ha.states["sun.sun"] = "below_horizon"
+        h.ha.attributes["sun.sun"] = {
+            "next_rising": "2026-12-02T12:00:00+00:00", "next_setting": "2026-12-02T21:30:00+00:00", "azimuth": 250,
+        }
+        h.ha.attributes[WEATHER] = {
+            "temperature": 41, "wind_speed": 7.6, "wind_bearing": 310, "wind_speed_unit": "mph", "precipitation_unit": "in",
+            "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        }
+        h.ha.initial = [
+            day(1, "partlycloudy", 38, 27, None), day(2, "rainy", 45, 36, None, precipitation=0.61),
+            day(3, "snowy", 33, 24, None, precipitation=0.4), day(4, "rainy", 40, 30, None, precipitation=0.02),
+        ]
+        h.ha.hours = [
+            hour(23, "partlycloudy", 40), hour(24 + 11, "sunny", 30), hour(24 + 12, "sunny", 31, precipitation_probability=0),
+            hour(24 + 14, "rainy", 33, precipitation=0.054), hour(24 + 22, "partlycloudy", 36, precipitation_probability=35),
+        ]
+        home = await h.client()
+        weather = h.gateway.project("home")["item_001"]
+        assert weather["state"] == "sunny" and weather["night"] is True and weather["attributes"] == {"temperature": 41}
+        assert [row.get("amount") for row in weather["forecast"]] == [None, "0.6 in", None, None]
+        assert weather["more"]["wind"] == "Wind 8 mph NW" and weather["more"]["source"] == "Forecast: MET Norway"
+        assert [(row["hour"], row["condition"], row.get("precipitation")) for row in weather["more"]["hours"]] == [
+            ("6 PM", "partlycloudy-night", None), ("6 AM", "clear-night", None), ("7 AM", "sunny", None),
+            ("9 AM", "rainy", "0.05 in"), ("5 PM", "partlycloudy-night", "35%"),
+        ]
+        sent = json.dumps(home.drain())
+        for private in ("azimuth", "sun.sun", "Norwegian", "wind_speed", "next_rising"):
+            assert private not in sent
+        # Only the approved feature gets any of it.
+        assert all(not {"more", "night"} & value.keys() for key, value in h.gateway.project("home").items() if key != "item_001")
+
+
+@async_test
+async def test_todays_range_keeps_what_was_measured_and_starts_again_at_midnight() -> None:
+    async with ForecastHarness() as h:
+        h.wall = datetime(2026, 12, 1, 12, tzinfo=UTC)
+        h.ha.attributes[WEATHER] = {"temperature": 25}
+        h.ha.initial = [day(1, high=38, low=27), day(2, high=44, low=30)]
+        await h.client()
+
+        def ranges() -> list[tuple[object, object]]:
+            return [(row["low"], row["high"]) for row in h.gateway.project("home")["item_001"]["forecast"]]
+
+        assert ranges() == [(25, 38), (30, 44)]
+        for temperature in (46, 33):
+            h.ha.push_raw_event({"c": {WEATHER: {"+": {"a": {"temperature": temperature}}}}})
+            await h.clock.advance(0)
+        # By evening the source only forecasts the hours left. The day still ran from 25 to 46.
+        h.ha.push_forecast(WEATHER, [day(1, high=34, low=31), day(2, high=44, low=30)])
+        await h.clock.advance(0)
+        assert ranges() == [(25, 46), (30, 44)]
+        h.ha.push_forecast(WEATHER, [day(1, high=None, low=31), day(2, high=44, low=30)])
+        await h.clock.advance(0)
+        assert ranges()[0] == (25, None)  # a value the source leaves out is not filled in
+        h.wall = datetime(2026, 12, 2, 5, 1, tzinfo=UTC)  # one minute past midnight at the house
+        assert ranges() == [(31, None), (30, 44)]
+
+
+def test_words_need_a_known_unit_and_say_nothing_for_nothing() -> None:
+    assert [amount_words(v, "in", "rainy") for v in (0.04, 0.05001, 1, None, True, "2")] == [None, "0.1 in", "1.0 in", None, None, None]
+    assert [amount_words(v, "mm", "rainy") for v in (0.4, 12.4)] == [None, "12 mm"]
+    assert amount_words(0.4, "mm", "rainy", hourly=True) == "0.4 mm"
+    assert amount_words(2, "furlong", "rainy") is None and amount_words(2, "in", "snowy") is None
+    mph = {"wind_speed_unit": "mph"}
+    assert wind_words({**mph, "wind_speed": 0.3, "wind_bearing": 90}) == "Calm"
+    assert wind_words({**mph, "wind_speed": 12}) == "Wind 12 mph"
+    assert [wind_words({**mph, "wind_speed": 5, "wind_bearing": b}) for b in (0, 22, 23, 359)] == [
+        "Wind 5 mph N", "Wind 5 mph N", "Wind 5 mph NE", "Wind 5 mph N"]
+    assert wind_words({"wind_speed": 5, "wind_speed_unit": "parsec"}) is None and wind_words(mph) is None
+
+
+@pytest.mark.parametrize("sun", ["answer", "missing", "refuse", "silent"])
+@pytest.mark.parametrize("hourly", ["answer", "refuse", "silent"])
+@async_test
+async def test_the_extras_never_hold_back_or_break_a_live_home(sun: str, hourly: str) -> None:
+    """The sun and the hours are extras. Whatever HA does with them, Home is live at once and stays so."""
+    async with ForecastHarness() as h:
+        h.wall = datetime(2026, 12, 1, 22, 30, tzinfo=UTC)
+        h.ha.extras = {kind: how for kind, how in (("sun", sun), ("hourly", hourly)) if how in ("refuse", "silent")}
+        if sun != "missing":  # HA leaves an entity it may not show out of its first event
+            h.ha.states["sun.sun"] = "below_horizon"
+        h.ha.hours = [hour(23, "partlycloudy"), hour(24)]
+        home = await h.client()
+        # No time has passed, and Home's own request names Home's entities and nothing else.
+        (snapshot,) = of_type(home.drain(), "snapshot")
+        assert snapshot["available"] and snapshot["model"]["item_001"]["forecast"]
+        assert h.ha.subscriptions == [sorted({WEATHER, OTHER_WEATHER, TEMP}), ["sun.sun"]]
+        asked = len(h.ha.forecast_requests)
+        later = await h.tick(home, 180)
+        weather = h.gateway.project("home")["item_001"]
+        assert weather.get("night") is (True if sun == "answer" else None)
+        assert bool(weather.get("more", {}).get("hours")) is (hourly == "answer")
+        # Not asked again, not reconnected, and never shown as unavailable.
+        assert (asked, len(h.ha.forecast_requests), len(h.ha.subscriptions), len(h.ha.connections)) == (2, 2, 2, 1)
+        assert h.gateway.upstream.reconnects == 0 and not [m for m in later if m.get("available") is False]
+
+
+@async_test
+async def test_the_sun_is_followed_beside_home_and_forgotten_with_it() -> None:
+    async with ForecastHarness() as h:
+        h.ha.states["sun.sun"] = "above_horizon"
+        home = await h.client()
+        h.ha.states[WEATHER] = "partlycloudy"
+        assert "night" not in h.gateway.project("home")["item_001"]
+        h.ha.set_state("sun.sun", "below_horizon")
+        await h.clock.advance(0)
+        assert h.gateway.project("home")["item_001"]["night"] is True
+        h.ha.push_raw_event({"r": ["sun.sun"]})
+        await h.clock.advance(0)
+        assert "night" not in h.gateway.project("home")["item_001"]
+        await home.send({"type": "view", "requestId": "to-room", "viewId": ROOM})
+        await h.clock.advance(0)
+        assert h.gateway.upstream.sun == {} and h.gateway.upstream.available
+        assert not [ids for conn in h.ha.connections for ids in conn.subs.values() if "sun.sun" in ids]
+
+
+def test_only_a_usable_sun_is_read() -> None:
+    first = sun_row(None, {"a": {"sun.sun": {"s": "above_horizon", "a": {"next_rising": "r", "next_setting": "s", "azimuth": 9}}}})
+    assert first == {"state": "above_horizon", "next_rising": "r", "next_setting": "s"}
+    assert sun_row(first, {"c": {"sun.sun": {"+": {"a": {"azimuth": 10, "next_setting": "t"}}}}}) == {**first, "next_setting": "t"}
+    assert sun_row(first, {"c": {"sun.sun": {"+": {"s": "below_horizon"}}}}) == {**first, "state": "below_horizon"}
+    assert first["state"] == "above_horizon"  # the row handed in is not changed
+    unusable: tuple[object, ...] = ({"a": {}}, {"a": {"sun.sun": {"s": "unavailable"}}}, {"a": {"sun.sun": "x"}}, {"a": None}, None)
+    for event in unusable:
+        assert sun_row(None, event) is None
+    assert sun_row(first, {"c": {"sun.sun": {"+": {"s": "unknown"}}}}) is None and sun_row(first, {"r": ["sun.sun"]}) is None

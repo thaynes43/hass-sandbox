@@ -352,11 +352,13 @@ async function photoPlayback(wall, spectator, send) {
   const pattern = '**/assets/photo-settings'
   const card = wall.id('group-photos'), posts = []
   const button = name => card.getByRole('button', { name, exact: true })
+  let slow
   const intercept = async route => {
     const request = route.request()
     assert.equal(request.method(), 'POST')
     assert.equal(request.headers()['x-panel-epoch'], String(wall.observed.current().epoch))
     posts.push(request.postDataJSON())
+    await slow
     await route.fulfill({ status: posts.length === 1 ? 503 : 200, contentType: 'application/json', body: '{}' })
   }
   for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
@@ -380,6 +382,16 @@ async function photoPlayback(wall, spectator, send) {
     assert.deepEqual(posts, [{ op: 'pause', paused: true }, { op: 'pause', paused: true }])
     assert.deepEqual(steps.map(({ op }) => op), ['show', 'show'])
     assert.ok(steps.every(({ photo }) => /^[0-9a-f]{24}$/.test(photo)) && steps[0].photo !== steps[1].photo)
+    // Play, then Pause, while Next is still on its way. The frame must end as the card says.
+    let answer
+    slow = new Promise(resolve => { answer = resolve })
+    await button('Next').tap()
+    await button('Play').tap()
+    await button('Pause').tap()
+    await button('Play').waitFor()
+    answer()
+    await button('Pause').waitFor()
+    assert.deepEqual(posts.slice(2).map(({ op, paused }) => [op, paused]), [['show', undefined], ['pause', true]])
     await wall.id('detail').waitFor({ state: 'detached' })
   } finally {
     await wall.page.unroute(pattern, intercept)
@@ -452,6 +464,13 @@ async function check(browser, fixture, send) {
     assert.deepEqual(powerCall, { type: 'call_service', domain: 'light', service: 'turn_on', target: { entity_id: entity } })
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'accepted', 'power service acknowledgement')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="true"][aria-pressed="false"]:disabled`).waitFor()
+    // As on the original: the name switched it. A second tap meanwhile sends nothing.
+    const name = wall.id('entry-' + key + '-power').locator('.name')
+    assert.equal(await wall.id('entry-' + key).locator('.name').count(), 0, 'the icon alone opens details')
+    await wall.id('entry-' + key + '-power').getByText('Turning on…').waitFor()
+    const again = await name.boundingBox()
+    await wall.page.touchscreen.tap(again.x + again.width / 2, again.y + again.height / 2)
+    assert.equal(wall.observed.messages('sent', 'command').length, 1, 'a double tap is one command')
     assert.equal(stats.controlState, 'off', 'service ACK must not change the authoritative state')
     assert.equal(stats.controlBrightness, 128, 'the off lamp retains a 50% reading')
     await roomTileLevel(wall, key, null)
@@ -537,7 +556,7 @@ async function check(browser, fixture, send) {
     await wall.visit(room)
     // Start on nested text. Real touch capture moves from that span to the
     // button on drag, which a mouse or a synthetic pointer event won't test.
-    const tile = wall.id('entry-' + key)
+    const tile = wall.id('entry-' + key + '-power')
     await tile.scrollIntoViewIfNeeded()
     const touch = await wall.context.newCDPSession(wall.page)
     const finger = (type, x, y) => touch.send('Input.dispatchTouchEvent', {

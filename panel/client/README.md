@@ -52,16 +52,20 @@ time with an offset goes on its New York local day, even on a PC set to UTC. A f
 end is exclusive. An end that is missing, unreadable or not after the start is
 left out, not guessed.
 
-- **Home** shows up to four complete events without scrolling. The heading
-  counts anything that did not fit. When all four fit and their last day
-  has more events, it separates that day's extras from later dates.
-  **Check feeds** flags source notices or unavailable calendars. Tap
-  anywhere on the card to open Family Calendar.
+- **Home** lists whole days with each event's start and end. It begins another
+  day while fewer than four events are listed. Within a day, hot tub chores
+  come after everything else. The rows grow when there are few events. When
+  space is short, chore titles shorten first, and rows that do not fit are left
+  out and counted in the heading. A calendar that cannot be read is named on
+  the card. Tap anywhere on the card to open Family Calendar.
 - **Month** requests the current New York month from Home Assistant when
-  the calendar opens. The colors match the calendar filters. Tap a calendar
+  the calendar opens. Whole weeks are shown, with the days of the months
+  before and after it dimmed. The colors match the calendar filters. Tap a calendar
   to hide or show its events, or tap a date to see every reported event
   for that day on the visible calendars, including those behind **+N more**.
-  Use the arrows to move between months, **Today** to return to the current
+  A long title takes a second line when its day has room.
+  Swipe sideways or use the arrows to move between months, or between days
+  while a day is open. Use **Today** to return to the current
   month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
   again. Reopen the calendar after a disconnect.
 - **Week** uses the live Home feed for today and the next six days. It
@@ -81,8 +85,11 @@ additional events. All test events are made up.
 ### Connected Home details
 
 - Weather uses the current reading and up to seven daily forecasts. The card
-  adapts to its position. Open it to see high, low and precipitation chance.
-  A missing daily feed leaves the ordinary reading in place.
+  adapts to its position. Each day's bar shows its low to its high on one scale.
+  A color always means the same temperature (the scale is in °F), and a ring
+  marks the reading now. Open the card for the wind, the next 24 hours and every
+  forecast day. A source that reports no chance of rain shows the amount instead.
+  Without a daily feed the current reading stands alone in the same large layout.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
@@ -107,11 +114,19 @@ additional events. All test events are made up.
   enabled, tap **Play live** in an enlarged view. Hiding the view stops media.
   The wall closes after two minutes without pointer or focus activity.
   See [runtime settings](../runtime/README.md#home-cameras).
-- Notifications follows the active message. Swipe horizontally, use Previous
-  and Next, or press the arrow keys to read another one. Back to live follows
-  rotation again. A removed selection also returns to live. On Home and in the
-  single-publisher pop-up the illustration follows the selected notice.
+- Notifications follows the active message on Home. Swipe, tap Previous or Next,
+  or press the arrow keys to read another one, and Pause to stay on it. On a
+  control display these move every display, as the deployed card does, and the bin
+  dismisses the notice shown everywhere. A viewer turns only its own card. Either
+  way the choice ends after ten minutes, or with Play. With no notices the card
+  shows the publisher's idle picture. It never shows a bare count. In the pop-up,
+  Back to live follows rotation again, and so does a removed selection.
   A missing image leaves the full caption available.
+- `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
+  follows the finger, and the next one is fetched and decoded before it can
+  appear. A picture that cannot be had leaves its caption over a placeholder and
+  is asked for again after 2, 6, 18, then every 54 seconds. Its props are
+  described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
@@ -144,16 +159,27 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
-- Lunch shows the selected schools together. If the cutoff date has no
-  listings, Home labels the next published menu with its date. Tap Lunch
+- Lunch shows the selected schools together, whole and without a touch. It
+  takes the largest type that fits. A crowded day runs its dishes together
+  before the type gets small, and only a menu too long for the smallest
+  size scrolls. The heading says which day the menu is for: today,
+  tomorrow, or the next listed one. On a day off it says **No school today**
+  and shows the first menu after the break. Tap Lunch
   for the Monday-to-Friday comparison, then a school for its published
   months and a date for the full menu. Warnings identify stale menus and
   missing schools. If the full menus are unavailable, the detail can still
   show the seven-day rows.
-- Schedule opens the six-day rotation by period when available. Choose a
+- Schedule shows today and the next school day with their dates. An amber
+  clock marks an early release or a delay. On a day off the first row gives
+  the calendar's reason, such as a holiday. **Schedule is not updating** or
+  **School lunch is not updating** means the source failed; a day off never
+  uses those words. Tap it for the six-day rotation by period. Choose a
   date to see that day's note, classes and reported times. **Rotation**
   returns to the grid. A partial report carries a warning.
-- Health shows the heartbeat age and groups checks that need attention.
+- Health on Home lists every dependency and check, faults first with how
+  long they have failed, and rings the card in the color of the worst one.
+  The 1280 x 720 display keeps every fault and counts the healthy checks it
+  leaves out. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
   passing count and individual results. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
@@ -269,9 +295,15 @@ that recreates an earlier default stays as chosen.
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
 group's. Device tiles show reported levels as a percentage and a background
-fill. Tap a power icon to switch it, or its caption to open details.
-Slide across a dimmable light or fan and release to set the level. A tap
-activates a granted scene. Hold for details. On the Front Yard map a tap
+fill. As on the original dashboard, tap a light, fan or switch by its name to
+switch it, and tap its icon to open details. The original wires one tile the
+other way round, and the gateway marks it with `iconSwitch`. Slide across a
+dimmable light or fan and release to set the level. Hold for details. The tile
+shows the press at once and what was asked for until the device answers. A
+second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
+nothing to switch, such as on a viewer display or an unavailable device, the
+whole tile opens details. Garage doors and locks open details first and ask for
+confirmation there. A tap activates a granted scene. On the Front Yard map a tap
 toggles a granted light. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
@@ -303,7 +335,8 @@ shows the pane and none of the earlier readings.
 | `panel-home`, `panel-room` (with `data-room`), `panel-diagnostics` | The view on screen. |
 | `nav-home`, `nav-<slug>`, `nav-diagnostics`, `rail` | Navigation. The current one has `aria-current="page"`. |
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
-| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). |
+| `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
+| `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
@@ -513,6 +546,17 @@ version is served, which starts again at one. A page reloads at most once in
 its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
+
+**A script that did not load.** Chromium keeps a failed script failed for as long
+as the page lives, also when only a file that it imports failed. A later tap
+cannot load it, so `runtime.ts` watches for a failed script of any view and
+hands it to the same watcher. The watcher reads `version.json` at once, and
+every 5 seconds while the server does not answer. When it answers, the page
+reloads by the rules above, with one difference: it waits for 2 seconds without
+a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
+then opens the card. The same limit of four spaced reloads applies, and a page
+that ran for half an hour starts again at one. A file that is cut off halfway
+is not seen, because the browser reports it as delivered.
 
 ## Checks
 

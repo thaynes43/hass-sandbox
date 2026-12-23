@@ -10,7 +10,7 @@
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
-  import { healthReadings, type Entry } from '../core/view-model.ts'
+  import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
   let sheetNode = $state.raw<globalThis.HTMLElement>()
   let behavior: ReturnType<typeof sheet> | undefined
@@ -101,7 +101,7 @@
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
-  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) : undefined)
+  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) ?? entries[0] : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
@@ -147,7 +147,7 @@
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
-      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
+      {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks', 'weather'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
   {#if PhotoSettings && photoLive && epoch}
@@ -162,7 +162,7 @@
   {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
-    <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
+    <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
@@ -182,7 +182,7 @@
     <CountdownDetail {entries} now={$now} />
   {:else if homeGroup === 'timers' && TimerDetail && useTimerBoard(entries)}
     <TimerDetail {entries} now={$now} />
-  {:else if homeGroup === 'weather' && WeatherDetail && entries.some((entry) => entry.forecast?.length)}
+  {:else if homeGroup === 'weather' && WeatherDetail && entries.length}
     <WeatherDetail {entries} now={$now} />
   {:else if homeGroup === 'notifications' && NoticeDetail}
     <NoticeDetail {entries} now={$now} />

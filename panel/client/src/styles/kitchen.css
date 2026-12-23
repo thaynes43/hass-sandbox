@@ -124,9 +124,6 @@
 }
 .home .group .timer .time { line-height: 1.1; }
 .home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
-.home .group > .vb { width: 100%; }
-.home .group[data-slot='home.board']:has(.vb):not([data-arr]) .head { display: none; }
-.home .group[data-slot='home.board']:has(.vb) { background: #171717; }
 .home .group[data-slot='home.weather'].hero {
   background: linear-gradient(145deg, color-mix(in srgb, var(--selected), var(--surface) 34%), var(--surface));
   color: var(--ink);
@@ -138,7 +135,7 @@
 /* Garage, Locks, Cameras and Climate state facts: a quiet name with its reading under it, and a cell
  * for each door or floor. In a short place the icon tile stands beside both lines, at one inset. */
 .fact[data-active='Heating'] { color: var(--warm); }
-.fact[data-active='Cooling'] { color: var(--primary); }
+.fact[data-active='Cooling'] { color: var(--cool); }
 .fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
 .cells > span > :first-child { color: var(--muted); font-size: 0.89em; font-weight: 500; line-height: 1.2; }
 .cells > :is(.tint, .warn, .fail) > span { color: inherit; }

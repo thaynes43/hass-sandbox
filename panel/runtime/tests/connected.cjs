@@ -536,6 +536,40 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
 // can return 200 even when the gateway refuses the third WebSocket.
+// Chromium keeps a script that failed to load failed for the life of the page. Lose the
+// network for one tap, then expect the display to recover by itself and the next tap to work.
+async function checkFailedLoad({ origin, page, id, home, requests }) {
+  await page.goto(origin + '/')
+  await home()
+  let loads = 0
+  page.on('load', () => loads += 1)
+  const lost = route => route.abort('internetdisconnected')
+  await page.route('**/assets/*.js', lost)
+  await page.route('**/version.json', lost)
+  const failed = page.getByText('Could not open this card. Return Home and try again.', { exact: true })
+  await id('group-weather').tap()
+  await failed.waitFor()
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
+  await failed.waitFor({ state: 'detached' })
+  // Without a server the page must stay: a reload would leave the display on an error page.
+  const before = requests.filter(url => url === origin + '/version.json').length
+  while (requests.filter(url => url === origin + '/version.json').length < before + 2) await delay(250)
+  assert.equal(loads, 0)
+  assert.ok(await id('group-weather').isVisible())
+
+  await page.unroute('**/assets/*.js', lost)
+  const loaded = page.waitForEvent('load', { timeout: 12_000 })
+  await page.unroute('**/version.json', lost)
+  await loaded
+  await home()
+  assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
+  await id('group-weather').tap()
+  await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
+  await delay(3000)
+  assert.equal(loads, 1, 'one failure reloads once')
+  assert.ok(await id('detail').isVisible())
+}
+
 async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
@@ -1201,10 +1235,12 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
     assert.equal(boardReading?.boardFrame, expected)
     assert.deepEqual(boardReading.attributes, {})
   }
-  const showsReadings = async (surface, prefix, status) => {
-    await surface.getByTestId('board-frame').waitFor({ state: 'detached' })
-    await surface.getByTestId(prefix + '-board_status').getByText(status, { exact: true }).waitFor()
-    await surface.getByTestId(prefix + '-board_image').getByText(/^ok$/i).waitFor()
+  // Without a frame the flaps stay, blank, and one line on them says why. No raw reading shows.
+  const showsNote = async (surface, note) => {
+    const frame = surface.getByTestId('board-frame')
+    await frame.locator('.say').getByText(note, { exact: true }).waitFor()
+    assert.deepEqual(await frame.locator('span:not(.say)').evaluateAll(cells => cells.map(cell => cell.textContent)), Array(132).fill(' '))
+    assert.equal(await surface.getByText(/^ok$|\d{4}-\d\d-\d\dT/i).count(), 0)
     assert.equal(Object.hasOwn(boardReading, 'boardFrame'), false)
   }
   const fitsHome = async () => {
@@ -1280,15 +1316,13 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await id('board-ttl').getByText('Expired').waitFor()
   // An idle controller still reports sleep and upcoming automations.
   await send('board idle')
-  await detail.getByTestId('board-frame').waitFor({ state: 'detached' })
-  await detail.getByText('No frame available').waitFor()
-  await detail.getByText('Sleeping until 7:30 AM').waitFor()
+  await showsNote(detail, 'Sleeping until 7:30 AM')
   await id('board-ttl').getByText('No expiry reported').waitFor()
   await id('board-schedule').getByText('Nothing queued').waitFor()
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
   await id('board-info').tap()
-  await showsReadings(detail, 'detail', /^ok$/i)
+  await id('detail-board_status').getByText(/^ok$/i).waitFor()
   await back.tap()
   await card.tap()
   await id('board-schedule').waitFor()
@@ -1317,18 +1351,17 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await page.setViewportSize({ width: 1920, height: 1080 })
 
   await send('board malformed')
-  await showsReadings(card, 'entry', /^ok$/i)
+  await showsNote(card, 'No frame available')
   await card.tap()
-  await detail.getByText('No frame available').waitFor()
+  await showsNote(detail, 'No frame available')
   await detail.getByText('Manual', { exact: true }).waitFor()
-  assert.equal(await detail.getByTestId('board-frame').count(), 0)
   await send('board update')
   await showsFrame(detail, updated)
   assert.equal(await detail.getByText('No frame available').count(), 0)
   await send('board lost')
-  await showsReadings(detail, 'detail', 'Unavailable')
+  await showsNote(detail, 'Vestaboard is not reporting')
   await back.tap()
-  await showsReadings(card, 'entry', 'Unavailable')
+  await showsNote(card, 'Vestaboard is not reporting')
 
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
@@ -1487,10 +1520,10 @@ async function checkArtwork(display) {
   const start = Math.floor(Date.now() / 60_000) * 60_000
   await setPanelTime(page, start + 1000)
   await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
-  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art, .notices img')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
-  const notice = id('group-notifications').locator('img.art')
-  assert.ok(await id('notice-glance').evaluate(text => {
+  const notice = id('group-notifications').locator('img')
+  assert.ok(await id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]').evaluate(text => {
     const card = text.closest('.group').getBoundingClientRect()
     const image = text.previousElementSibling.getBoundingClientRect()
     const note = text.getBoundingClientRect()
@@ -2077,18 +2110,18 @@ async function checkWeek(display) {
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  // H3: the Home card browses one notice at a time without changing the publisher.
+  // H3: a viewer turns and holds its own Home card without changing the publisher.
   const notices = id('group-notifications')
-  const glance = notices.getByTestId('notice-glance')
-  const paused = notices.getByTestId('notice-paused')
-  const allNotices = ['Recycling day', 'Pool reopening', 'Delivery expected']
-  const noticeShows = async (message, browsing) => {
-    await glance.filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
-    await notices.getByTestId('notice-browsing').waitFor({ state: browsing ? 'attached' : 'detached' })
-    const displayed = await notices.innerText()
-    assert.deepEqual(allNotices.filter(item => displayed.includes(item)), [message])
-    assert.doesNotMatch(displayed, /NeverShow/)
+  const noticeView = notices.getByTestId('carousel-view')
+  const noticePress = (name) => notices.getByRole('button', { name, exact: true }).tap()
+  const noticeShows = async (message, held) => {
+    await notices.locator('[aria-hidden=false] [data-testid=notice-glance]')
+      .filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
+    await notices.getByRole('button', { name: held ? 'Play' : 'Pause', exact: true }).waitFor()
+    assert.equal(await notices.locator('[aria-hidden=false]').count(), 1)
+    assert.doesNotMatch(await notices.innerText(), /NeverShow/)
     assert.equal(await id('notice-detail').count(), 0)
+    assert.equal(await id('notice-clear').count(), 0, 'a viewer cannot dismiss')
   }
   const swipeNotice = async (from, to) => {
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -2102,33 +2135,31 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await noticeShows('Recycling day', false)
-  assert.equal(await paused.count(), 0)
-  await notices.press('ArrowRight')
+  await noticeView.press('ArrowRight')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowLeft')
+  await noticeView.press('ArrowLeft')
+  await noticeShows('Recycling day', true)
+  await noticePress('Play')
   await noticeShows('Recycling day', false)
   await swipeNotice(0.8, 0.2)
   await noticeShows('Pool reopening', true)
+  // A held notice stays through the publisher's own turn. Play goes to the one on display.
   await send('week notice_rotate_paused')
-  // The pause marker confirms the same publisher update that changed the active notice arrived.
-  await paused.waitFor()
-  assert.equal((await paused.innerText()).trim(), 'Paused')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowRight')
+  await noticePress('Play')
   await noticeShows('Delivery expected', false)
-  await notices.press('ArrowLeft')
+  await noticePress('Previous')
   await noticeShows('Pool reopening', true)
   await send('week notice_remove')
   await noticeShows('Delivery expected', false)
   await send('week notice_restore')
   await noticeShows('Recycling day', false)
-  await paused.waitFor({ state: 'detached' })
-  await notices.press('ArrowRight')
+  await noticePress('Next')
   await noticeShows('Pool reopening', true)
   await swipeNotice(0.2, 0.8)
-  await noticeShows('Recycling day', false)
+  await noticeShows('Recycling day', true)
 
-  await glance.tap()
+  await noticeView.tap()
   await id('notice-detail').waitFor()
   await id('notice-following').waitFor()
   await text('Recycling day')
@@ -2382,9 +2413,9 @@ async function checkWeek(display) {
   await id('back').tap()
   await id('group-movies').waitFor()
   assert.equal(await id('movie-glance').count(), 0)
-  const doors = () => id('group-garage').locator('.doors > span').evaluateAll(items =>
+  const doors = () => id('group-garage').locator('.cells > span').evaluateAll(items =>
     items.map(item => item.innerText.trim().replace(/\s+/g, ' ')))
-  const namedDoors = state => ['Side Entrance · Unknown', 'Main Workshop · ' + state, 'Passenger Side · Closed']
+  const namedDoors = state => ['Side Entrance Unknown', 'Main Workshop ' + state, 'Passenger Side Closed']
   assert.deepEqual(await doors(), namedDoors('Opening'))
   await id('group-garage').tap()
   await id('access-detail').waitFor()
@@ -2394,7 +2425,7 @@ async function checkWeek(display) {
   assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
   await checkDoorTime(display)
   await id('back').tap()
-  assert.deepEqual(await doors(), namedDoors('Unavailable'))
+  assert.deepEqual(await doors(), namedDoors('Offline'))
 
   const locks = id('group-locks')
   assert.match(await locks.innerText(), /1 jammed/i)
@@ -2429,7 +2460,7 @@ async function checkWeek(display) {
   await id('group-garage').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
-  assert.match(await climate.locator('.head').innerText(), /2 more/)
+  assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
   for (const row of [range, id('entry-zone_1')]) {
     assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
   }
@@ -2449,7 +2480,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await send('week range_lost')
   await id('climate-mode-dual').filter({hasText: 'Unavailable'}).waitFor()
-  await reading('dual', '—', '—')
+  await reading('dual', '—', 'Offline')
   for (const stale of ['64°', '74°', '68°']) assert.equal(await range.getByText(stale).count(), 0)
   await reading('zone_1', '66', '70°')
   await send('week range_back')
@@ -2553,9 +2584,10 @@ async function checkWeek(display) {
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
   assert.equal(await menu.getAttribute('data-date'), date)
-  assert.equal(await menu.getByTestId('lunch-date').innerText(), new Intl.DateTimeFormat('en-US', {
+  // The card's heading names the day the menu is for.
+  assert.match(await lunch.getByTestId('lunch-date').innerText(), new RegExp('^(?:Today|Tomorrow|Next) · ' + new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
-  }).format(new Date(date + 'T12:00:00Z')))
+  }).format(new Date(date + 'T12:00:00Z')) + '$'))
   assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
   const sections = menu.getByTestId('lunch-school-section')
   const ports = menu.getByTestId('lunch-menu-scroll')
@@ -2727,23 +2759,24 @@ async function checkWeek(display) {
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
   assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
   assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
-  for (const { date, day, icons } of expectedSchedule) {
+  for (const { date, day, icons, note } of expectedSchedule) {
     const row = scheduleRow(date)
     assert.deepEqual(await row.locator('.rotation-day > span').allTextContents(), ['Day', String(day)])
     await row.locator(`[data-icon="${icons[0]}"]`).waitFor()
-    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)), icons)
+    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)),
+      note ? [...icons, 'clock-alert'] : icons)
   }
   const dense = scheduleRow(today)
-  assert.doesNotMatch(await scheduleGlance.innerText(), /Early release/,
-    'descriptive notes stay in the detail instead of taking space from Home icons')
+  assert.equal(await dense.getByTestId('schedule-note').textContent(), 'Early release',
+    'an early release is marked beside the classes, with its words for assistive technology')
   assert.ok(await dense.locator('.rotation-icons').evaluate(el => {
     const clip = el.getBoundingClientRect()
     const icons = [...el.querySelectorAll('svg')].map(icon => icon.getBoundingClientRect())
-    return icons.length === 9 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
+    return icons.length === 10 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
       icon.width >= 16 && icon.height >= 16 && icon.left >= clip.left - 1 && icon.right <= clip.right + 1 &&
       icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1) &&
       Math.max(...icons.map(icon => icon.width)) - Math.min(...icons.map(icon => icon.width)) <= 1
-  }), 'all nine icons remain fully visible with equal sizes')
+  }), 'all nine classes and the note remain fully visible with equal sizes')
   await schedule.getByText(/^Partial$/i).waitFor()
   assert.ok(await within(schedule), 'the two schedule rows fit the fixed slot')
   assert.doesNotMatch(await schedule.innerText(), /NeverShow/)
@@ -2780,16 +2813,16 @@ async function checkWeek(display) {
   assert.doesNotMatch(await detail.innerText(), /NeverShow/)
   await id('school-rotation-rotation').tap()
   await matrix.waitFor()
+  // Out of season the summary goes, and what the calendar lists stays, so Home can say when school is back.
   await send('week summer')
-  await matrix.waitFor({ state: 'detached' })
-  await text('Lab', false)
-  assert.equal(Object.hasOwn(rotationReport, 'scheduleCycle'), false)
+  await page.waitForFunction(() => !/Partial/.test(document.querySelector('[data-testid="school-detail"]')?.innerText ?? 'Partial'))
   assert.equal(rotationReport?.state, null)
-  assert.equal(Object.hasOwn(rotationReport, 'scheduleGlance'), false)
-  assert.equal(Object.hasOwn(rotationReport, 'schoolDays'), false)
+  assert.equal(rotationReport?.schoolOut, true)
+  assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
   await id('back').tap()
   await home()
-  await scheduleGlance.waitFor({ state: 'detached' })
+  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  assert.doesNotMatch(await schedule.innerText(), /Unavailable|not updating/)
   await setPanelTime(page, null)
 
   // The shared clock checks the heartbeat on Home and inside the open sheet.
@@ -2882,6 +2915,7 @@ if (require.main === module) (async () => {
     )
     await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
+    await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

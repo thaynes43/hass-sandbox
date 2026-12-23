@@ -11,7 +11,7 @@ detail remain the panel's only schedule display.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TypedDict
 
 from .schedule_week import _ID_IN_TEXT
@@ -136,12 +136,17 @@ def _published(value: object, attrs: Mapping[str, object], *, today: date, is_ne
         raise _Omit
     stamp = row.get("date")
     if stamp in (None, ""):
-        # A dateless row ("No school days scheduled") is either empty or unplaceable.
-        if any(row.get(key) not in (None, "", []) for key in ("day", "note", "classes")):
+        # A dateless row ("No school days scheduled") has nothing to place.
+        if any(row.get(key) not in (None, "", []) for key in ("day", "classes")):
             raise _Omit
         return None
     when = _date(stamp)
-    if (when <= today) if is_next else (when != today):
+    # The publisher moves to the new date some seconds after midnight. Until then
+    # its "today" is over and its "next" may be today; both are still true by date.
+    turned = _mapping(attrs.get("today")).get("date") == (today - timedelta(days=1)).isoformat()
+    if turned and not is_next:
+        return None
+    if (when < today if turned else when <= today) if is_next else (when != today):
         raise _Omit  # a stale or misplaced publication is never shown as current
     iso = when.isoformat()
 
@@ -195,6 +200,5 @@ def schedule_glance(
         ]
     except (_Omit, ValueError, OverflowError, RecursionError):
         return None
-    if not any(row["day"] is not None and row["icons"] for row in rows):
-        return None
-    return rows
+    # A day off with no later school day listed is still a reading.
+    return rows or None

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, mock, test } from 'node:test'
-import { MAX_PIXELS, photoFrame, photoPlace, photoQueue, photoReel, photoSize, photoStep, playPhoto, type Playback } from '../src/core/photo-reel.ts'
+import { MAX_PIXELS, photoFrame, photoPlace, photoQueue, photoReel, photoSize, photoStep, type Playback } from '../src/core/photo-reel.ts'
+import { playPhoto } from '../src/core/photo-play.ts'
 import { parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Made-up names. A real one is the gateway's opaque 24 hex characters.

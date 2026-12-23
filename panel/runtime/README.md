@@ -81,6 +81,13 @@ activation time. It does not prove physical travel.
 To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
+
+At startup the runtime logs one line of counts, for example
+`Home locks: 4 bound, 4 with a pending helper`. It is a WARNING when either
+number is below four: a lock without its bound `input_select.*_lock_pending`
+helper reads Locked while an unlock is pending or has failed. The line has no
+names or states.
+
 OP1378 adds a separate, default-off Photos editor. It requires the LAN controls
 profile and the two existing Home publishers. Route GET and POST for
 `/assets/photo-settings` to the application without caching. The browser sends
