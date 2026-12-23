@@ -28,9 +28,11 @@ up a countdown, notice or cover. A lookup drops entries that are known to be wit
 While Home is closed or HA is away nothing is served and the answer is ``unavailable``,
 but the rendered bytes stay: reading every picture again is what left cards without one
 after each visit to a room. Reads of one revision share a fetch, and one image is
-transformed at a time. A failed revision can be tried again after five seconds. Fetches
-and refusals draw on separate token buckets, so refusals cannot delay a valid read.
-Errors carry a fixed reason only, and nothing here logs a path, URL or upstream error text.
+transformed at a time. A read that times out or breaks is tried once more at once. A picture
+that still fails is ``not_found``, so a display goes on with the others, and can be tried again
+after five seconds. Fetches and refusals draw on separate token buckets, so refusals cannot
+delay a valid read. Errors carry a fixed reason only, and nothing here logs a path, URL or
+upstream error text.
 """
 
 from __future__ import annotations
@@ -404,7 +406,7 @@ class ArtFrame:
             return hit[1]
         if (retry_at := self._failed_until.get(revision)) is not None:
             if self._clock.now() < retry_at:
-                raise FrameError("unavailable")
+                raise FrameError("not_found")
             del self._failed_until[revision]
         pending = lane.inflight.get(revision)
         if pending is not None and pending[0] == path:
@@ -444,12 +446,21 @@ class ArtFrame:
             return self._render, POSTER_LIMITS
         return self._render, COVER_LIMITS if player_art(path) else ART_LIMITS
 
+    async def _read(self, path: str) -> bytes:
+        """Read the source. A slow or broken connection is tried once more at once."""
+        try:
+            return await self._reader(path)
+        except CameraReadError as exc:
+            if str(exc) not in ("timeout", "transport"):
+                raise
+            return await self._reader(path)
+
     async def _load(self, lane: _Lane, revision: str, path: str) -> bytes:
         data: bytes | None = None
         try:
             # A body holds its place until it is rendered, so few wait in memory for the one worker.
             async with lane.reads:
-                raw = await self._reader(path) if self._is_current(revision, path) else None
+                raw = await self._read(path) if self._is_current(revision, path) else None
                 if raw is not None and self._is_current(revision, path):
                     loop = asyncio.get_running_loop()
                     # One worker: images are transformed strictly one at a time.
@@ -465,7 +476,8 @@ class ArtFrame:
             while len(self._failed_until) >= _MAX_FAILED:
                 del self._failed_until[next(iter(self._failed_until))]
             self._failed_until[revision] = now + _FAILURE_COOLDOWN
-            raise FrameError("unavailable")
+            # "unavailable" would make a display wait with every picture. This is about one.
+            raise FrameError("not_found")
         lane.keep(revision, path, data)
         return data
 
