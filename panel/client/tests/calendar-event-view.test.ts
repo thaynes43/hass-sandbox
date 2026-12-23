@@ -102,7 +102,8 @@ test('viewer month shows the event, its time and overflow, with the full day ava
   const day = await browse('day')
   assert.match(day, /Also listed/)
   assert.match(day, /5:30.PM – 6:00.PM/)
-  assert.doesNotMatch(day, /Add to|calendar-editor|calendar-submit|<Practice>/)
+  assert.doesNotMatch(day, /Add event|calendar-editor|calendar-submit|<Practice>/)
+  assert.doesNotMatch(month, /Add event/)
 })
 
 test('a week row is as tall as its longest day, so days never cover each other', () => {
