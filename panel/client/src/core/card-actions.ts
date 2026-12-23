@@ -27,14 +27,16 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
 /** The only card actions a Home tile may use outside an open sheet. */
 const tileOps = {
   timer: ['read', 'stop'],
+  // Dismissing asks first, on the card.
+  movie: ['read', 'dismiss'],
   notice: ['show', 'clear', 'pause'],
   // Power stays in the Music sheet, which asks first.
   music: ['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'],
 }
 
-export async function tileRequest(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<unknown> {
+export async function tileRequest<T = unknown>(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
-  return post(name, epoch, body, tileEpoch)
+  return post<T>(name, epoch, body, tileEpoch)
 }
 
 async function post<T>(

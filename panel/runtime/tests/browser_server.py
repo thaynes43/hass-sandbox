@@ -611,6 +611,10 @@ async def main() -> None:
                             record = records[key]
                             if args[0] == "lost":
                                 value = "unavailable"
+                            elif args[0] == "image":
+                                # Home Assistant reports when an image last changed as its state.
+                                key = BOARD_IMAGE
+                                value = "2025-01-01T11:58:42.123456+00:00"
                             else:
                                 attr = {
                                     "update": board_frame(updated=True),

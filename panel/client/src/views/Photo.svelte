@@ -1,12 +1,11 @@
 <script lang="ts">
   import { fetchPicture } from '../core/carousel.ts'
-  import type { PosterQueue } from '../core/movie-posters.ts'
   import { staleNotice } from '../core/status.ts'
   import { route, session, themeOpen } from '../shell/runtime.ts'
 
   // An illustration (`art`) or the yard background. The photo frame has its own carousel.
   // `keep` leaves the previous picture up until the next one is here.
-  let { revision, art, yard, keep, queue }: { revision: string; art?: boolean; yard?: boolean; keep?: boolean; queue?: PosterQueue } = $props()
+  let { revision, art, yard, keep }: { revision: string; art?: boolean; yard?: boolean; keep?: boolean } = $props()
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
@@ -54,12 +53,8 @@
     const signal = controller.signal
     let retry: ReturnType<typeof setTimeout> | undefined
     let limit: ReturnType<typeof setTimeout> | undefined
-    function start() {
-      if (queue) queue(path, signal, load)
-      else void load()
-    }
     async function load() {
-      // Only time work after the sheet admits it, including a transient retry.
+      // One limit for the work, including a transient retry.
       limit ??= setTimeout(() => { controller.abort(); show('') }, 18_000)
       try {
         const image = await fetchPicture(path, yard ? 275_000 : art ? 64_000 : 48_000, signal)
@@ -70,13 +65,12 @@
         if (signal.aborted) return
         if (retry) return show('')
         // One retry for a transient fault, after the gateway's failure cache.
-        retry = setTimeout(start, 6000)
+        retry = setTimeout(load, 6000)
         return
       }
       clearTimeout(limit)
-      return !!owned
     }
-    start()
+    void load()
     return () => {
       clearTimeout(limit)
       clearTimeout(retry)

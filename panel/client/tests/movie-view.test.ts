@@ -130,7 +130,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     'data-testid="movie-detail"',
     'data-testid="movie-row"',
     '{#each shelves as shelf (shelf.id)}',
-    '{#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}',
+    '{#if illustrated}<Poster revision={row.art} />{/if}',
     'let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()',
   ]) {
     assert.ok(source.includes(hook), `the view keeps ${hook}`)
@@ -142,16 +142,12 @@ test('the sheet uses only approved poster revisions, and its only requests are t
   assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
   assert.match(facts, /<dl class="facts">\s*\{#each rows as row \(row\[0\]\)\}\s*<dt class:muted>\{row\[0\]\}<\/dt>\s*<dd>\{row\[1\]\}<\/dd>/)
   const poster = readFileSync(new URL('../src/views/Poster.svelte', import.meta.url), 'utf8')
-  assert.match(poster, /\{#if visible && revision\}<Photo art \{revision\} \{queue\} \/>\{\/if\}/)
-  assert.match(poster, /if \(!revision\) return/)
-  assert.match(poster, /:empty::before/)
-  assert.match(poster, /content: attr\(data-title\)/)
-  assert.match(poster, /padding-top: 150%/)
-  assert.match(poster, /observer\.disconnect\(\)/)
-  assert.doesNotMatch(poster, /<img|fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
+  assert.match(poster, /const src = \$derived\(revision && \$held\.get\(revision\)\?\.src\)/)
+  assert.match(poster, /\{#if src\}<img class="art" \{src\} alt="" decoding="sync" draggable="false" \/>\{:else\}<Icon name="movies" \/>\{\/if\}/)
+  assert.doesNotMatch(poster, /fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
   // Every button is listed here. A write names a fixed command and the gateway's own key, never an ID.
   const inputs = [
-    /<button type="button" class="arrow" aria-label=[^\n]+\n\s*onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
+    /<button type="button" class="arrow" aria-label=[^\n]+ disabled=\{direction === \(moved\[shelf.id\] \?\? -1\)\}\n\s*onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
     /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
     '<button type="button" class="back" data-testid="movie-back" onclick={close}>',
     '<button type="button" data-testid="movie-keep" onclick={() => asking = false}>',
@@ -159,17 +155,20 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     /<button type="button" data-testid="movie-refresh" disabled=\{!!pending\} onclick=\{\(\) => write\('refresh'\)\}>/,
     /<button type="button" aria-label="Restore \{title.title\}" disabled=\{!!pending\} onclick=\{\(\) => write\('restore', title.key\)\}>/,
     /<button type="button" data-testid=\{row \? 'movie-shelf-like' : 'movie-like'\} aria-label=\{row && 'Like ' \+ item.title\}\s+aria-pressed=\{item.liked\} disabled=\{!!pending\} onclick=\{\(\) => write\('like', item.key, !item.liked\)\}>/,
-    /<button type="button" data-testid=\{row \? 'movie-shelf-dismiss' : 'movie-dismiss'\} aria-label=\{row && 'Dismiss ' \+ item.title\}\s+disabled=\{!!pending\} onclick=\{\(\) => row \? open\(row, true\) : ask\(\)\}>/,
+    /<button type="button" data-testid=\{row \? 'movie-shelf-dismiss' : 'movie-dismiss'\} aria-label=\{row && 'Dismiss ' \+ item.title\}\s+disabled=\{!!pending\} onclick=\{\(\) => row \? open\(row, true\) : confirm\(\)\}>/,
     /<button type="button" class="dayhead" aria-expanded=\{openDay\}\s+onclick=\{\(\) => expanded = openDay \? expanded.filter\(d => d !== day.date\) : \[\.\.\.expanded, day.date\]\}>/,
     /<button type="button" class="hidden" data-testid="movie-hidden" aria-expanded=\{showHidden === shelf.id\}\s+onclick=\{\(\) => showHidden = showHidden === shelf.id \? '' : shelf.id\}>/,
-    'bind:this={lists[shelf.id]}',
+    'bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)}',
     'bind:this={sheet}',
-    // What is kept: the open title, the gateway's last answers, and what is folded, asked or under way.
+    // What is kept: the open title, the gateway's last answers, and what is folded, scrolled, asked or under way.
     'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', 'let held = $state.raw<MovieLists | null>(null)',
     'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
     'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
-    "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
-    // Two effects: read the lists when the titles change, and the open title when its key is known.
+    'let moved = $state.raw<Record<string, number>>({})', "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
+    // Four effects: see which posters are in view, ask for them, read the lists when the titles change,
+    // and the open title when its key is known.
+    'let inView = $state.raw<readonly string[]>([])', '$effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))',
+    /\$effect\(\(\) => \{\s*void shelves\s*const here[^]*?watch\.observe\(tile\)\s*return \(\) => watch\.disconnect\(\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => void read\(\)\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,
     // The pause before a busy read is asked for its second and last time.
@@ -183,7 +182,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     return rest
   }, source)
   for (const [text, allowedImports] of [
-    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/movie-posters.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
+    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/posters.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/attribute-rows.ts', '../core/view-model.ts']],
     [facts, []],
   ] as const) {

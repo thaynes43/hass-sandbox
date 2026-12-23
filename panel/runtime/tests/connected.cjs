@@ -1347,7 +1347,13 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
   await id('board-info').tap()
-  await id('detail-board_status').getByText(/^ok$/i).waitFor()
+  await id('detail-board_status').getByText('Board connection', { exact: true }).waitFor()
+  await id('detail-board_status').getByText('Working', { exact: true }).waitFor()
+  assert.equal(await id('detail-board_status').getByText(/^ok$/i).count(), 0)
+  // The image's own reading is a time to read, never the raw timestamp.
+  await send('board image')
+  await id('detail-board_image').getByText(/\b\d{1,2}:58 [AP]M\b/).waitFor()
+  assert.doesNotMatch(await id('detail-board_image').innerText(), /\d{4}-\d\d-\d\d|T\d\d:|\+00/)
   await back.tap()
   await card.tap()
   await id('board-schedule').waitFor()
@@ -1564,6 +1570,11 @@ async function checkArtwork(display) {
   const first = await src(posters)
   const current = await src(notice)
   const trip = await src(timer)
+  // Home also fetches the first page of every other shelf, ahead of its turn, and then nothing more.
+  for (let seen = -1; seen !== count();) {
+    seen = count()
+    await page.waitForTimeout(1000)
+  }
   const initial = count()
   for (const seconds of [2, 3, 4]) {
     await setPanelTime(page, start + seconds * 1000)
@@ -1585,7 +1596,7 @@ async function checkArtwork(display) {
     const poster = document.querySelector('[data-testid="group-movies"] img.art')
     return poster?.naturalWidth && poster.src !== url
   }, first)
-  assert.equal(count(), initial + 1)
+  assert.equal(count(), initial, 'a turn shows posters that are already here')
   const plex = await src(posters)
 
   // Open the photo shelves while the Home movie stays on Plex. Keep the
@@ -1594,7 +1605,6 @@ async function checkArtwork(display) {
   await stable()
   assert.equal(await src(posters), plex, 'a refresh on another shelf keeps the current poster')
   const beforeOpen = requests.length
-  const started = performance.now()
   const artSince = at => requests.slice(at).filter(url => url.startsWith(origin + '/assets/art/'))
   await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
@@ -1611,21 +1621,17 @@ async function checkArtwork(display) {
   await decoded(firstFilm)
   await stable()
   assert.equal(await lastFilm.locator('img').count(), 0)
-  const burst = new Set(artSince(beforeOpen))
-  assert.ok(burst.size > 0 && burst.size <= 8 + Math.floor((performance.now() - started) / 1000),
-    'first eight cold posters then at most one additional poster per second')
-  // A wider shelf fills past the initial burst at the existing one-per-second rate.
-  const loadedShelf = () => page.waitForFunction(() => {
+  const loadedShelf = many => page.waitForFunction(many => {
     const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
-    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
-  }, null, { timeout: 20_000 })
-  await loadedShelf()
-  // The other three shelves each have one poster on this screen. The queue admits one
-  // read per second in no fixed order, so any of the three can be the last. Let all of
-  // them finish before measuring additional reads for paging.
-  for (const shelf of ['plex_movies', 'plex_shows', 'coming_soon']) {
-    await decoded(sheet.getByTestId('movie-shelf-' + shelf).locator('.film').first())
-  }
+    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === many
+  }, many, { timeout: 20_000 })
+  await loadedShelf(14)
+  // The other two visible shelves each have one poster on this screen.
+  // Let both finish before measuring additional reads for paging.
+  await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
+  await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
+  const opened = artSince(beforeOpen)
+  assert.ok(opened.length <= 14 && new Set(opened).size === opened.length, 'only posters in view, each asked for once')
   const reads = count()
   await setPanelTime(page, start + 20_000)
   await stable()
@@ -1637,15 +1643,13 @@ async function checkArtwork(display) {
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   await next.tap()
-  // IntersectionObserver can still report the first fourteen on the tap frame.
-  await firstFilm.locator('img').waitFor({ state: 'detached' })
-  await loadedShelf()
+  await loadedShelf(20)
   await decoded(lastFilm)
   assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
   assert.equal(await src(cinema.locator('.film').nth(9).locator('img.art')), kept)
   const lastPage = artSince(beforeLast)
+  assert.equal(lastPage.length, 6)
   assert.equal(new Set(lastPage).size, 6)
-  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
@@ -2401,10 +2405,27 @@ async function checkWeek(display) {
   const preview = id('movie-glance')
   const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
+  // The row holds every title and scrolls. Only whole tiles inside it count as shown.
+  const inRow = () => preview.locator('.titles').evaluate(row => {
+    const frame = row.getBoundingClientRect()
+    return [...row.querySelectorAll('.tile')].filter(tile => {
+      const box = tile.getBoundingClientRect()
+      return box.left >= frame.left - 2 && box.right <= frame.right + 2
+    }).map(tile => Number(/Test feature number (\d+)/.exec(tile.textContent)[1]))
+  })
+  const settled = async wanted => {
+    const limit = Date.now() + 8000
+    let titles
+    do {
+      await page.waitForTimeout(100)
+      titles = await inRow()
+    } while (!wanted(titles) && Date.now() < limit)
+    assert.ok(wanted(titles), 'titles shown: ' + titles)
+    return titles
+  }
   const pageOf = async (number, label = 'In theaters') => {
     await glanceShows(page, label, 'Test feature number ' + number, [])
-    const titles = (await preview.innerText()).match(/Test feature number \d+/g)
-    assert.deepEqual(titles, [number, number + 1, number + 2, number + 3].map(n => 'Test feature number ' + n))
+    await settled(titles => titles.join() === [number, number + 1, number + 2, number + 3].join())
     assert.ok(await within(movies))
     assert.equal(await id('movie-detail').count(), 0)
   }
@@ -2419,10 +2440,29 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await pageOf(1)
+  // A line of a caption is whole or absent, never cut through its letters.
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    assert.deepEqual(await preview.locator('.caption').evaluateAll(all => all.flatMap(caption => {
+      const box = caption.getBoundingClientRect()
+      return [...caption.children].filter(line => {
+        const text = line.getBoundingClientRect()
+        return text.height && text.left < box.right - 1 && text.bottom > box.bottom + 1
+      }).map(line => line.textContent)
+    })), [], 'whole caption lines at ' + width)
+  }
+  await pageOf(1)
+  // The posters follow the finger and come to rest on whole tiles, as far on as it went.
   await swipe(0.8, 0.2)
-  await pageOf(5)
+  const moved = await settled(titles => titles.length === 4 && titles[0] > 1)
+  assert.deepEqual(moved, moved.map((_, at) => moved[0] + at))
   await setPanelTime(page, first + 20_000)
-  await pageOf(5)
+  await page.waitForTimeout(300)
+  assert.deepEqual(await inRow(), moved)
+  assert.ok(await movies.getByRole('button', { name: 'Previous titles' }).isEnabled(), 'the way back stays while the clock runs')
+  await swipe(0.2, 0.8)
+  await swipe(0.2, 0.8)
+  await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
   await pageOf(1)
   await movies.getByRole('button', { name: 'Next titles' }).tap()

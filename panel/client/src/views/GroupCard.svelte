@@ -6,7 +6,7 @@
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
-  import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
+  import { movieGlance, type ShelfHold } from '../core/movie-view.ts'
   import { keyStep, noticeCard, swipeStep } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, boardNote, describe, healthReadings } from '../core/view-model.ts'
@@ -108,21 +108,21 @@
   const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
   const blank = $derived(group === 'board' ? boardNote(board) : '')
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
-  // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
+  // A touch holds the shelf shown for a while, on the same clock. The row itself scrolls natively.
   let held: ShelfHold | null = $state.raw(null)
   // When a sheet covers the shelf, a ticking timer must not advance it.
   let movieTime = $state.raw(now.get())
   $effect.pre(() => {
     if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
   })
-  const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, room, held) : null)
+  const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
   // Countdown: a swipe or an arrow key shows another countdown for a while, then the card follows the
   // publisher again. A timer that takes the card ends the choice. Nothing is sent.
   let chosen: CountdownHold | null = $state.raw(null)
   const countdowns = $derived(timers?.stand ? countdownGlance(timers.stand.rows.map((row) => row.entry), $now, chosen) : null)
   const reel = $derived(countdowns?.find(countdownTurns))
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label ?? countdownMark(reel))
+  const mark = $derived(countdownMark(reel))
 
   $effect(() => {
     if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
@@ -145,7 +145,6 @@
     if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
     if (reel) chosen = countdownTurn(reel, step, movieDeadline())
-    else held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
   function press(event: Gesture): void {
@@ -164,7 +163,6 @@
     // Chromium may suppress the synthetic click of a tap right after a swipe.
     // Handle a stationary touch here on the paging cards, exactly once.
     if (!step) {
-      if (movies && mark !== start.label && event.cancelable) event.preventDefault()
       if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
         event.preventDefault()
         tap(event)
@@ -186,12 +184,6 @@
 
   function tap(event: { target: unknown }): void {
     if ($detail) return
-    // A stationary touch on the carousel follows the target's native action.
-    // release() already suppressed the synthetic click.
-    if (movies && !$arrange.on && event.target instanceof globalThis.Element) {
-      const button = event.target.closest('button')
-      if (button) return button.click()
-    }
     // Arranging always concerns the card's own group, whatever it shows.
     if ($arrange.on) pickGroup(group)
     else open(event.target, face)
@@ -211,8 +203,7 @@
   {/key}
 {:else if movies && !$arrange.on}
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
-    {press} {release} {turn} cancel={() => from = undefined}
-    select={label => held = { label, page: 0, until: movieDeadline() }} />
+    hold={label => held = { label, until: movieDeadline() }} />
 {:else if music && !$arrange.on}
   <MusicGlance entry={music} count={entries.length} />
 {:else if group === 'notifications' && entries.length && !$arrange.on}
@@ -303,7 +294,7 @@
     <span class="note" data-testid="notice-glance">{card?.slides[card.at].text}</span>
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
-    <span class="reading muted">{movies.label}</span>
+    <span class="reading muted">{movies.shelf.label}</span>
   {:else if room > 3 || !(fact || doors.length)}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}

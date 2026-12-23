@@ -796,49 +796,6 @@ main.theming > :not(.theme) {
   color: var(--ink);
 }
 
-/* The rail: twelve rooms, always on screen. */
-.rail {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  border-radius: var(--card);
-}
-
-.rail a {
-  display: grid;
-  grid-template-rows: auto auto;
-  justify-items: center;
-  align-content: center;
-  min-height: 54px;
-  min-width: 0;
-  padding: 4px 3px;
-  font: 400 clamp(11px, .71vw, 14px)/1.2 var(--font);
-  text-wrap: balance;
-  text-align: center;
-}
-
-.rail .room-label { min-width: 0; }
-
-.rail span:first-child {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 60px;
-  border-radius: var(--pill);
-}
-
-.rail a[aria-current],
-.rail a:active {
-  background: var(--selected);
-  color: var(--on-selected);
-}
-
-.rail a[aria-current] { border-color: var(--primary); }
-
-.rail a[aria-current] span:first-child {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
 .busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.78; } }

@@ -9,6 +9,7 @@
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
@@ -88,7 +89,8 @@
     }
     if (target.key) return $view.entries.filter((entry) => entry.key === target.key)
     const rows = $view.byGroup[target.group ?? ''] ?? []
-    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live)) : rows
+    return target.group === 'health' ? healthReadings(rows, $now, !!bannerText($live))
+      : target.boardInfo ? rows.map(boardFact) : rows
   })
   const instrument = $derived(device && $detail?.key && entries.length === 1 &&
     (entries[0].roomOrder || controls?.has(entries[0])) &&
@@ -126,7 +128,7 @@
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cinema={homeGroup === 'movies'} class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
@@ -245,39 +247,6 @@
 
     .fact .facts:empty {
       display: none;
-    }
-
-    /* A neutral background lets the poster art carry the color. Keep one close
-       button and a central grabber without using extra height for the grabber. */
-    .frame main .home > .detail.cinema:not(.cctv) {
-      --ink: light-dark(#1e2333, #eef1fa);
-      --muted: light-dark(#545c6c, #b6bdce);
-      --surface: light-dark(#fff, #282a32);
-      --high: light-dark(#dce3ed, #383c47);
-      --line: light-dark(#c2c8d1, #ffffff24);
-      --primary: light-dark(#175997, #75baff);
-      --on-primary: light-dark(#fff, #07192c);
-      --sheet-pad: clamp(12px, 1.2vw, 20px);
-      padding-top: 6px;
-      padding-bottom: max(6px, env(safe-area-inset-bottom));
-      background: light-dark(#f0f3f8, #1c1d21);
-      color: var(--ink);
-      border-radius: 16px 16px 0 0;
-      gap: 4px;
-    }
-
-    .detail.cinema > .sheet-handle { position: absolute; top: 0; z-index: 1; }
-
-    .detail.cinema > .line {
-      --tap: 48px;
-      border-bottom: 1px solid var(--line);
-      padding-bottom: 6px;
-    }
-
-    .home .detail.cinema > .line h1 {
-      font: 700 clamp(13px, 1.4vh, 16px)/1.3 var(--font);
-      letter-spacing: .12em;
-      text-transform: uppercase;
     }
 
     /* Center single readings and short access lists. Keep longer lists scrollable. */
