@@ -4,11 +4,14 @@ import { cover, coverOpening } from './press-shield.ts'
 interface Options { close(): void; enabled?: boolean }
 const interactive = 'a,button,input,select,textarea,label,canvas,video,audio,iframe,img,svg,[contenteditable],[role="button"],[role="slider"],[role="switch"],[role="textbox"],[role="application"],[tabindex],[data-sheet-no-drag]'
 
+/** A field whose words would be lost with the sheet. */
+const typing = 'textarea,select,input:not([type=range],[type=checkbox])'
+
 /** Deliberately local: scrolling, sliders, shelves and drawing retain their own gestures. */
 export function sheetSpace(target: Element, root: HTMLElement): boolean {
   if (target.closest('[data-sheet]') !== root) return false
   if (target.closest('[data-sheet-handle]')) return true
-  if (target.closest(interactive)) return false
+  if (target.closest(interactive) || root.querySelector(typing)) return false
   for (let at: Element | null = target; at && at !== root; at = at.parentElement) {
     const style = getComputedStyle(at)
     if (/(auto|scroll)/.test(style.overflowX + style.overflowY) &&

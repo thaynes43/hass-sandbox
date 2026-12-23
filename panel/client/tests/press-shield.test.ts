@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { dropEarly, opening, OPENING_MS } from '../src/core/opening.ts'
 import { cover, coverOpening } from '../src/views/press-shield.ts'
-import { sheet } from '../src/views/sheet.ts'
+import { sheet, sheetSpace } from '../src/views/sheet.ts'
 
 // Only what the shield and the sheet use of a page.
 interface Motion {
@@ -25,6 +25,8 @@ class Node extends EventTarget {
   setAttribute() {}
   closest(selector: string): Node | null { return this.within ? this.within[selector] ?? null : this }
   within?: Record<string, Node>
+  fields: string[] = []
+  querySelector(selector: string) { return selector.split(/,(?![^(]*\))/).some(part => this.fields.includes(part)) || null }
   removeAttribute(name: string) { if (name === 'style') this.style = {} }
   animate(frames: Record<string, string[]>, timing: KeyframeAnimationOptions) {
     let done = () => {}
@@ -253,6 +255,21 @@ test('a sheet is a layer of its own only while a finger on it may move it', () =
   node.within = { '[data-sheet]': new Node(), '[data-sheet-close]': close }
   touch(node, 'touchstart')
   assert.ok(!node.style.willChange, 'a room never holds the detail in it')
+})
+
+test('while there is something to type, a swipe starts at the handle alone', () => {
+  const root = new Node()
+  const free = new Node()
+  const handle = new Node()
+  free.within = { '[data-sheet]': root }
+  handle.within = { '[data-sheet]': root, '[data-sheet-handle]': handle }
+  const space = (target: Node) => sheetSpace(target as unknown as Element, root as unknown as HTMLElement)
+  Object.assign(free, { parentElement: root })
+  assert.deepEqual([space(free), space(handle)], [true, true])
+  for (const field of ['textarea', 'select', 'input:not([type=range],[type=checkbox])']) {
+    root.fields = [field]
+    assert.deepEqual([space(free), space(handle)], [false, true], field)
+  }
 })
 
 test('a page in the background never keeps a shield', () => {
