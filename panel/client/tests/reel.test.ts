@@ -199,8 +199,8 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
   assert.ok(carousel.includes('onpointerdown={() => hold(shelf.label)}'))
   assert.ok(markup.includes('hold={label => held = { label, until: movieDeadline() }}'))
   // The arrow keys and the arrows share one path. The frame around the cards turns none of them.
-  assert.ok(carousel.includes('const step = keyStep(event)') && carousel.includes('go(step)'))
-  assert.doesNotMatch(source, /swipeStep|keyStep|ontouch/)
+  assert.ok(carousel.includes('const step = arrowStep(event)') && carousel.includes('go(step)'))
+  assert.doesNotMatch(source, /swipeStep|keyStep|arrowStep|ontouch/)
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state.raw(null)'))

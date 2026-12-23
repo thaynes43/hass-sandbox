@@ -18,7 +18,10 @@
     $live.viewId === (yard ? 'rooms/front-yard' : 'home') && $live.requestedViewId === $live.viewId)
 
   let shown = ''
-  const url = $derived(shown = (current ? $held.get(revision)?.src ?? (keep && shown) : '') || '')
+  const url = $derived.by(() => {
+    shown = (current && ($held.get(revision)?.src ?? (keep && shown))) || ''
+    return shown
+  })
 
   // A room or the theme picker covers Home without starting hidden work. What is here stays.
   const me = {}
