@@ -8,7 +8,7 @@
   import { useTimerBoard } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
-  import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
+  import { detail, noteFault, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { boardFact } from '../core/board-detail.ts'
   import { bannerText } from '../core/status.ts'
   import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
@@ -139,6 +139,13 @@
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
     : homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
+
+  // A fault takes the content of this sheet only. Its Close stays, and so do Home or the room behind it.
+  function onContentFault(error: unknown): void {
+    noteFault()
+    console.error('Panel sheet faulted', error)
+  }
+  const retryOf = (_error: unknown, reset: () => void) => reset
 </script>
 
 <div class="detail" class:cctv class:compact={instrument} bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
@@ -160,6 +167,9 @@
       {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
+  <!-- One sheet holds Timers and Countdown in turn. A fault in one is not a fault in the other. -->
+  {#key homeGroup}
+  <svelte:boundary onerror={onContentFault}>
   {#if PhotoSettings && photoLive && epoch}
     <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
   {/if}
@@ -219,6 +229,14 @@
       {/each}
     </div>
   {/if}
+  {#snippet failed(error, reset)}
+    <div class="card stack fail" role="alert">
+      <p>This part of the panel stopped. Everything else keeps working.</p>
+      <button type="button" class="chip" onclick={retryOf(error, reset)}>Try again</button>
+    </div>
+  {/snippet}
+  </svelte:boundary>
+  {/key}
 </div>
 
 <style>
