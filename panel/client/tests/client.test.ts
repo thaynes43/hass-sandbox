@@ -1025,7 +1025,7 @@ test('nothing under src is a fixture, demo or sample, and only the gated binding
     assert.doesNotMatch(text, /createFixtureGateway|fixture-gateway|VITE_PANEL_TRANSPORT|lamp\.set|\bdemo\b|sample data/i, path)
     // Generic command API stays in the isolated harness. Only the view binding
     // calls the connected session's grant-checked sender.
-    if (!path.endsWith(join('core', 'session.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
+    if (!path.endsWith(join('core', 'commands.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
     grantedCalls.push(...Array.from(text.matchAll(/\.sendGranted\s*\(/g), () => path))
     // Same origin only: no address is written into the client.
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)

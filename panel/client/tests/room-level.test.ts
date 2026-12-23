@@ -516,9 +516,9 @@ test('the component compiles clean, keeps the agreed hooks and props and uses th
 
 test('the list stays test code with no I/O and no timer of its own, and nothing in src imports it', () => {
   const allowed: Record<string, string[]> = {
-    'Levels.svelte': ['../../src/core/session.ts', './levels.ts'],
-    'levels.ts': ['../../src/core/session.ts', '../../src/core/store.ts'],
-    'mount.ts': ['svelte', '../../src/core/session.ts', './Levels.svelte'],
+    'Levels.svelte': ['../../src/core/commands.ts', './levels.ts'],
+    'levels.ts': ['../../src/core/commands.ts', '../../src/core/session.ts', '../../src/core/store.ts'],
+    'mount.ts': ['svelte', '../../src/core/commands.ts', './Levels.svelte'],
   }
   assert.deepEqual(readdirSync(dir).sort(), Object.keys(allowed).sort())
   for (const [name, imports] of Object.entries(allowed)) {
@@ -527,8 +527,9 @@ test('the list stays test code with no I/O and no timer of its own, and nothing 
     assert.doesNotMatch(source, /\bfetch\b|WebSocket|XMLHttpRequest|EventSource|setTimeout|setInterval|requestAnimationFrame|queueMicrotask|localStorage|sessionStorage|callService|\blocation\b|import\(|console\.|process\.env|https?:\/\//, name)
   }
   // The session is only ever a type here: the list runs no session code of its own.
-  assert.match(sourceOf('levels.ts'), /^import type \{ FeedbackReason, PanelSession, SessionState \} from '..\/..\/src\/core\/session.ts'$/m)
-  assert.match(sourceOf('Levels.svelte'), /^ {2}import type \{ PanelSession \} from '..\/..\/src\/core\/session.ts'$/m)
+  assert.match(sourceOf('levels.ts'), /^import type \{ PanelSession \} from '..\/..\/src\/core\/commands.ts'$/m)
+  assert.match(sourceOf('levels.ts'), /^import type \{ FeedbackReason, SessionState \} from '..\/..\/src\/core\/session.ts'$/m)
+  assert.match(sourceOf('Levels.svelte'), /^ {2}import type \{ PanelSession \} from '..\/..\/src\/core\/commands.ts'$/m)
   const src = new URL('../src/', import.meta.url)
   const files = readdirSync(src, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())
   assert.ok(files.length > 20)

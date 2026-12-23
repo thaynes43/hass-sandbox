@@ -205,14 +205,12 @@ export class CommandDesk {
 /** A session with its commands from the start, as the feature harnesses and the tests use it. */
 export class ConnectedPanelSession extends HomePanelSession {
   readonly #desk: CommandDesk
+  readonly sendGranted: CommandDesk['sendGranted']
 
   constructor(options: SessionOptions) {
     super(options)
     this.#desk = this.equip((host) => new CommandDesk(host))
-  }
-
-  sendGranted(actionId: string, args: Model): string | null {
-    return this.#desk.sendGranted(actionId, args)
+    this.sendGranted = this.#desk.sendGranted.bind(this.#desk)
   }
 
   dismissFeedback(): void {

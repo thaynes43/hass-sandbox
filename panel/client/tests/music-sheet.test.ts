@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { idlePlayer, musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
+import { restingPlayer } from '../src/core/music-rest.ts'
+import { musicSheet, playerEntry, type Player, type Sheet } from '../src/core/music-sheet.ts'
 import { nowPlaying } from '../src/core/now-playing.ts'
 
 const first: Player = {
@@ -392,10 +393,109 @@ test('the launch stays offered while idle, unavailable or briefly unreadable, an
   assert.equal(view(sheet).launcher, undefined)
 })
 
-test('until the first read the card shows what Home knows and offers no operation', () => {
-  const player = idlePlayer({
-    key: first.home, label: 'Speaker A', group: 'music', kind: 'media_player', state: 'idle', muted: true,
-    attributes: { volume_level: 0.58 },
-  })
+const resting = (patch: Partial<Parameters<typeof restingPlayer>[0]>, acts = true) => restingPlayer({
+  key: first.home, label: 'Speaker A', group: 'music', kind: 'media_player', state: 'playing', attributes: { volume_level: 0.58 }, ...patch,
+}, acts)
+
+test('before the first touch the card draws what Home knows, and offers nothing without a grant', () => {
+  const player = resting({ state: 'idle', muted: true }, false)
   assert.deepEqual([player.percent, player.muted, player.actions, player.state], [58, true, [], 'idle'])
+  const offers = (patch: Parameters<typeof resting>[0]) => [...resting(patch).actions].sort().join()
+  assert.equal(offers({}), 'mute,next,pause,previous,volume')
+  assert.equal(offers({ state: 'paused', muted: true }), 'next,play,previous,unmute,volume')
+  assert.equal(offers({ state: 'idle' }), 'mute,play,volume')
+  assert.equal(offers({ state: 'idle', attributes: {} }), 'mute,play')
+  for (const state of ['unavailable', 'unknown', 'off', 'standby', 'buffering']) assert.equal(offers({ state }), '', state)
+})
+
+/** The card as it is on the first touch: its code is there, and the first reading is on its way. */
+function touched(prepare: Partial<ReturnType<typeof setup>['input']> = {}) {
+  const all = setup()
+  Object.assign(all.input, prepare)
+  all.sheet.sync()
+  assert.deepEqual(all.calls, [{ op: 'read' }])
+  return all
+}
+
+test('the first press shows at once, follows the first reading, and is sent exactly once', async () => {
+  const { sheet, writes, calls, change, pass } = touched()
+  void sheet.first('volume', 40, () => true)
+  assert.deepEqual([view(sheet).pending, view(sheet).sending, view(sheet).wanted], ['volume', true, 40])
+  await settled()
+  assert.deepEqual(writes(), [{ op: 'volume', player: first.id, revision: first.revision, percent: 40 }])
+  assert.equal(calls[0].op, 'read')
+  assert.equal(calls.filter(call => call.op === 'read').length, 2, 'one reading before the press and one after')
+  assert.equal(view(sheet).pending, 'volume', 'not claimed before the speaker reports it')
+  change({ percent: 40 })
+  await pass(1000)
+  assert.deepEqual([view(sheet).pending, view(sheet).current?.percent, view(sheet).note], [undefined, 40, ''])
+  assert.equal(writes().length, 1)
+})
+
+test('a second tap while the first waits is not a second command', async () => {
+  const { sheet, writes } = touched()
+  void sheet.first('pause', undefined, () => true)
+  void sheet.first('pause', undefined, () => true)
+  void sheet.first('next', undefined, () => true)
+  await settled()
+  assert.deepEqual(writes(), [{ op: 'pause', player: first.id, revision: first.revision }])
+})
+
+test('a first press that the reading does not support is not sent, and says so', async () => {
+  const cases: [Player['actions'][number], boolean, Partial<Player>, string][] = [
+    ['mute', true, { actions: ['pause', 'next'] }, 'Not possible now'],
+    ['next', false, {}, 'Player changed · try again'],
+  ]
+  for (const [op, same, patch, note] of cases) {
+    const { sheet, writes, pass } = touched({ players: [{ ...first, ...patch }, second] })
+    void sheet.first(op, undefined, () => same)
+    await settled()
+    assert.deepEqual([writes(), view(sheet).pending, view(sheet).sending, view(sheet).note], [[], undefined, false, note])
+    await pass(8000)
+    assert.equal(view(sheet).note, '', 'the artist comes back')
+  }
+  // A pause means the speaker, not the track.
+  const { sheet, writes } = touched()
+  void sheet.first('pause', undefined, () => false)
+  await settled()
+  assert.equal(writes().length, 1)
+})
+
+test('a first press ends with the session, the surface or the reading it was made for', async () => {
+  const other = touched()
+  void other.sheet.first('pause', undefined, () => true)
+  other.input.epoch = 8
+  other.sheet.sync()
+  await settled()
+  assert.deepEqual([other.writes(), view(other.sheet).pending], [[], undefined])
+  const covered = touched()
+  void covered.sheet.first('pause', undefined, () => true)
+  covered.input.epoch = undefined
+  covered.sheet.sync()
+  await settled()
+  assert.deepEqual([covered.writes(), view(covered.sheet).pending], [[], undefined])
+  const failed = touched({ readError: 'unavailable' })
+  void failed.sheet.first('pause', undefined, () => true)
+  await settled()
+  assert.deepEqual([failed.writes(), view(failed.sheet).pending, view(failed.sheet).note, failed.sheet.ended()], [[], undefined, 'Controls unavailable', false])
+  const lost = touched({ players: [second] })
+  void lost.sheet.first('pause', undefined, () => true)
+  await settled()
+  assert.deepEqual([lost.writes(), view(lost.sheet).pending, view(lost.sheet).note, lost.sheet.ended()], [[], undefined, 'Controls unavailable', true])
+})
+
+test('the launch gets the address of a reading made for it, and none for another session', async () => {
+  const { input, sheet } = touched()
+  input.launcher = 'https://music.test/'
+  await settled()
+  assert.equal(await sheet.address(), input.launcher)
+  input.launcher = undefined
+  assert.equal(await sheet.address(), undefined, 'an older address is not used')
+  input.launcher = 'https://music.test/'
+  const late = sheet.address()
+  input.epoch = 8
+  sheet.sync()
+  assert.equal(await late, undefined)
+  input.epoch = undefined
+  assert.equal(await sheet.address(), undefined)
 })

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { parseServerMessage, type Model } from '../src/core/protocol.ts'
-import { ConnectedPanelSession } from '../src/core/commands.ts'
-import { ReadOnlyPanelSession } from '../src/core/session.ts'
+import { CommandDesk, ConnectedPanelSession } from '../src/core/commands.ts'
+import { HomePanelSession, ReadOnlyPanelSession } from '../src/core/session.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 const ROOM = 'rooms/kitchen-dining'
@@ -96,6 +96,65 @@ test('only the connected control session retains immutable accepted grants', () 
   assert.equal('command' in reader, false)
   assert.equal('sendGranted' in reader, false)
   assert.deepEqual(read(reader.state).model, { [KEY]: LIGHT })
+})
+
+/** Home's session, which gets its command code only when the first controls load. */
+function bootHome() {
+  const net = new MockNet()
+  let id = 0
+  const session = new HomePanelSession({
+    connect: net.connect, initialViewId: ROOM, newRequestId: () => `r${++id}`, random: () => 1,
+  })
+  session.start()
+  net.last.open()
+  const commands = () => net.last.sent.filter(message => message.type === 'command')
+  return { session, net, commands, state: () => read(session.state), equip: () => session.equip(host => new CommandDesk(host)) }
+}
+
+test('a session without its command code keeps and withdraws grants, and sends nothing', () => {
+  const { net, commands, state } = bootHome()
+  net.last.push(frame())
+  assert.deepEqual(state().grants, GRANTS)
+  assert.equal(state().controlsEnabled, true)
+  assert.deepEqual([state().pendingActions, state().feedback, state().display], [[], null, { [KEY]: LIGHT }])
+  net.last.push(frame(2, { grants: undefined }))
+  assert.equal(state().grants, undefined)
+  net.last.push(frame(3))
+  assert.deepEqual(state().grants, GRANTS)
+  net.last.drop()
+  assert.equal(state().grants, undefined)
+  assert.equal(state().feedback, null)
+  assert.deepEqual(commands(), [])
+})
+
+test('command code that loads late acts on the grants already here, once for every surface', () => {
+  const { net, commands, state, equip } = bootHome()
+  net.last.push(frame())
+  const desk = equip()
+  assert.equal(equip(), desk)
+  assert.deepEqual(state().grants, GRANTS)
+  const requestId = desk.sendGranted(GRANTS[0], { on: false })
+  assert.notEqual(requestId, null)
+  assert.deepEqual(state().pendingActions, [GRANTS[0]])
+  assert.equal(commands().length, 1)
+  assert.equal(desk.sendGranted(GRANTS[0], { on: false }), null, 'still pending')
+  net.last.push({ v: 1, type: 'result', requestId, status: 'rejected' })
+  assert.equal(state().feedback?.reason, 'rejected')
+  assert.deepEqual(state().pendingActions, [])
+  net.last.push(frame(2, { grants: undefined }))
+  assert.equal(desk.sendGranted(GRANTS[0], { on: false }), null)
+  assert.equal(commands().length, 1)
+})
+
+test('command code that loads late withdraws a grant it does not accept before it can be used', async () => {
+  const { net, commands, state, equip } = bootHome()
+  net.last.push(frame(1, { model: { [KEY]: { ...LIGHT, kind: 'switch' } } }))
+  assert.deepEqual(state().grants, GRANTS)
+  const desk = equip()
+  assert.equal(desk.sendGranted(GRANTS[0], { on: false }), null)
+  assert.deepEqual(commands(), [])
+  await Promise.resolve()
+  assert.equal(state().grants, undefined)
 })
 
 test('accepted snapshots with omitted or malformed grants revoke authority while updating the model', () => {

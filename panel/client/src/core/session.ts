@@ -116,6 +116,8 @@ export interface ReadOnlySessionState {
 export interface SessionState extends ReadOnlySessionState {
   /** Exact actions from this view's accepted snapshot, absent once revoked. */
   readonly grants?: readonly string[]
+  /** The card actions this Home may use, such as `timer`. They come and go with the grants. */
+  readonly cards?: readonly string[]
   /**
    * The model with optimistic values of commands still in flight laid over it.
    * Once a command ends, however it ends, this is the model again.
@@ -632,8 +634,12 @@ export class HomePanelSession extends GatewaySession<SessionState> {
         epoch: () => this.#controlsEnabled() ? this.epoch : null,
         grants: () => this.#granted?.grants,
       })
-      // Withdraws grants that the command code does not accept, before one can be used.
-      this.snapshotState(this.connectionState())
+      // A grant that the command code does not accept goes before it can be used. The display
+      // hears of it a moment later, because this can run while a view reads its state.
+      if (this.#granted && !this.#desk.accepts(this.#granted, this.connectionState())) {
+        this.onAuthorityInvalidated()
+        queueMicrotask(() => this.publish())
+      }
     }
     return this.#desk
   }
@@ -687,6 +693,7 @@ export class HomePanelSession extends GatewaySession<SessionState> {
       pendingActions: [],
       feedback: null,
       ...(this.#granted && { grants: this.#granted.grants }),
+      ...(this.#granted?.cards && { cards: this.#granted.cards }),
       ...this.#desk?.report(state),
     }
   }

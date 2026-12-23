@@ -87,16 +87,19 @@ const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte
 const fields = /\/svelte\/src\/internal\/client\/dom\/elements\/bindings\/(input|select)\.js$/
 export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
-  // A ring needs its sound at once, and nothing else that opens.
+  // The sound of a ring, and nothing else that opens.
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
-  // Small parts that Home's buttons, Theme and Diagnostics share with the sheets. Those
-  // must keep working when a sheet cannot load.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|timer-facts|notice-tile)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
-  // The running timers, which Home loads with nothing tapped. All of it counts as Home.
+  // What Home loads by itself after it has painted: the running timers and the speaker card.
+  // All of it counts as Home. The sheets draw some of the same parts, which are apart so that
+  // a sheet loads neither card.
+  { name: 'parts', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/device-press\.ts)$/ },
   { name: 'timers', priority: 3, test: views('TimerAlarm') },
-  // The speaker card loads its controls after Home has painted. The Music sheet uses the same ones.
-  // Music Assistant's own page is apart from them: it waits for a tap.
-  { name: 'music', priority: 3, test: /\/src\/(core\/music-(sheet|volume)\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
+  { name: 'music', priority: 3, test: /\/src\/(core\/music-rest\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
+  // What a press on Home does: it sends and follows the finger. It waits for the first touch.
+  { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
+  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
+  // when a sheet cannot load.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
   // The styles of all sheets, in one file: apart they are many small ones. A view that a
   // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
   // which a room loads too.

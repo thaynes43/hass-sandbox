@@ -27,8 +27,21 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   for (const view of ['Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CountdownEditor']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   assert.equal(groupOf('views/TimerAlarm.svelte'), 'timers')
   // Nor do they share a file with a sheet through the parts they have in common.
-  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'core/timer-facts.ts', 'core/notice-tile.ts', 'views/device-press.ts', 'views/Facts.svelte']) {
-    assert.equal(groupOf(file), 'common', file)
+  for (const file of ['core/theme-choices.ts', 'views/Facts.svelte']) assert.equal(groupOf(file), 'common', file)
+  for (const file of ['core/timer-facts.ts', 'views/device-press.ts']) assert.equal(groupOf(file), 'parts', file)
+  // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
+  for (const file of ['core/music-rest.ts', 'views/MusicTile.svelte', 'views/MusicDeck.svelte', 'views/VolumeSlider.svelte', 'views/MusicLaunch.svelte']) {
+    assert.equal(groupOf(file), 'music', file)
+  }
+  for (const name of ['card-actions', 'timer-send', 'timer-actions', 'notice-share', 'notice-tile', 'music-home', 'music-sheet', 'music-volume']) {
+    assert.equal(groupOf(`core/${name}.ts`), 'acts', name)
+  }
+  assert.equal(groupOf('views/MusicAssistant.svelte'), undefined)
+  for (const name of ['MusicTile', 'MusicDeck', 'VolumeSlider', 'MusicLaunch']) {
+    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name + '.svelte'), 'utf8')
+    for (const [, type, file] of text.matchAll(/import (type )?[^\n]*from '\.\.\/core\/([\w-]+)\.ts'/g)) {
+      assert.ok(type || ['card-epoch', 'music-rest'].includes(file), `${name} loads ${file} with Home`)
+    }
   }
   // Home keeps all it imports, but for the two Svelte modules that only a form field uses.
   const binding = (name: string) => `/panel/client/node_modules/svelte/src/internal/client/dom/elements/bindings/${name}.js`
