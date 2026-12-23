@@ -5,8 +5,9 @@
   } from '../core/calendar-range.ts'
   import { devicePress } from './device-press.ts'
 
-  let { page, calendar, event, date, pending, live, save, back }: {
-    page: Page; calendar: CalendarSource; event?: CalendarEvent; date: string
+  let { page, calendar, calendars, event, date, pending, live, choose, save, back }: {
+    page: Page; calendar: CalendarSource; calendars: CalendarSource[]; event?: CalendarEvent; date: string
+    choose: (calendar: CalendarSource) => void
     pending: boolean; live: boolean; save: (body: Record<string, unknown>) => Promise<void>; back: () => void
   } = $props()
 
@@ -38,12 +39,21 @@
     <button type="button" class="chip" disabled={pending} onclick={dismiss}>
       {editing || confirming ? 'Cancel' : 'Back to dates'}
     </button>
-    <h2>{calendar.label}{event?.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</h2>
+    <h2>{!event ? 'Add event' : calendar.label}{event?.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</h2>
     {#if pending}<span role="status">Checking calendar…</span>{/if}
   </div>
   {#if editing}
     <div class="card fields">
-      <h2>{event ? (event.recurring ? 'Edit this occurrence' : 'Edit event') : 'Add event'}</h2>
+      {#if event}
+        <h2>{event.recurring ? 'Edit this occurrence' : 'Edit event'}</h2>
+      {:else}
+        <div class="tools" role="group" aria-label="Calendar">
+          {#each calendars as item (item.source)}
+            <button type="button" class="chip" class:tint={item === calendar} aria-pressed={item === calendar} disabled={pending}
+              onclick={() => choose(item)}>{item.label}</button>
+          {/each}
+        </div>
+      {/if}
       <button type="button" class="chip" class:tint={form.allDay} aria-pressed={form.allDay} disabled={pending}
         onclick={() => change({ allDay: !form.allDay })}>All day {form.allDay ? 'on' : 'off'}</button>
       <label class="wide">Title <input maxlength="120" autocomplete="off" bind:value={() => form.title, title => change({ title })} disabled={pending} /></label>
@@ -55,10 +65,9 @@
       {/if}
       <label>Location <input maxlength="120" autocomplete="off" bind:value={() => form.location, location => change({ location })} disabled={pending} /></label>
       <label>Notes <input maxlength="120" autocomplete="off" bind:value={() => form.notes, notes => change({ notes })} disabled={pending} /></label>
-      {#if form.title && !fields}
-        <p class="wide muted">Enter a title and 1 to 42 days. End after the start and avoid skipped or repeated clock times.</p>
-      {:else if !body && !event}
-        <p class="wide muted">Start within the displayed dates.</p>
+      {#if form.title && (!fields || (!body && !event))}
+        <p class="wide muted">{fields ? 'Open the month of that date first.'
+          : 'Enter 1 to 42 days. End after the start and avoid skipped or repeated clock times.'}</p>
       {/if}
     </div>
   {:else if event}
@@ -107,7 +116,7 @@
   .fields {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; align-items: center;
   }
-  .fields button { justify-self: end; }
+  .fields > button { justify-self: end; }
   .notes { white-space: pre-line; }
   .wide { grid-column: 1 / -1; }
   label { display: grid; gap: 4px; font: var(--detail); }
@@ -117,5 +126,7 @@
     font: var(--label);
   }
   .chip { min-height: 52px; }
+  .fields .chip:not(.tint) { background: var(--high); }
+  .chip:disabled { opacity: .45; }
   .danger { background: var(--error); color: var(--on-error); }
 </style>

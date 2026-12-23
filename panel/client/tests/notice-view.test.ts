@@ -2,29 +2,30 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { holdPin, lifetimeText, priorityText } from '../src/core/notice-detail.ts'
 import {
   MAX_NOTICES,
   MAX_NOTICE_CHARS,
-  SWIPE_MIN_PX,
-  glanceFit,
-  keyStep,
+  holdPin,
   locate,
-  noticeGlance,
-  noticeMark,
   noticeScale,
   noticeSheet,
-  noticeTurn,
   noticesOf,
   pinAt,
+  priorityText,
   stepPin,
-  swipeStep,
-  type Notice,
   type NoticeEntry,
-  type NoticeHold,
   type Pin,
+} from '../src/core/notice-detail.ts'
+import { noticeTile } from '../src/core/notice-tile.ts'
+import {
+  keyStep,
+  lifetimeText,
+  noticeCard,
+  type Notice,
+  type NoticeHold,
 } from '../src/core/notice-view.ts'
-import { formatClock, type Entry } from '../src/core/view-model.ts'
+import { SWIPE_MIN_PX, swipeStep } from '../src/core/swipe.ts'
+import { formatClock, parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -247,11 +248,10 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   for (const hook of [
     'data-testid="notice-detail"',
     'data-testid="detail-{entry.key}"',
-    '<h2 class="grow ell">{entry.label}</h2>',
+    '{#if sheets.length > 1}<h2 class="ell">{entry.label}</h2>{/if}',
     '<h2>{entry.label}</h2>',
-    'data-testid="notice-previous"',
-    'data-testid="notice-next"',
     'data-testid="notice-live"',
+    'data-testid="notice-lost"',
     'data-testid="notice-position"',
     'data-testid="notice-active"',
     'data-testid="notice-text"',
@@ -265,191 +265,219 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|fetch\(|WebSocket|localStorage|sessionStorage|onMount/)
   assert.doesNotMatch(source, /https?:|\/\/[a-z]|<a\b|<img|\{@html|href=|\bsend\(|session\b|runtime\.ts/i)
   assert.equal(source.match(/\$effect\(/g)?.length, 1, 'one reactive cleanup for removed selections')
-  // Steps and Back to live are chips, and a chip is at least the 64px touch target.
-  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 6)
-  assert.match(source, /\.top,\s*nav \{[^}]*min-height: var\(--tap\)/)
-  // The stage leaves a vertical move to the page, so a swipe never blocks scrolling the text.
-  assert.match(source, /\.stage \{[^}]*touch-action: pan-y/)
-  assert.match(source, /class="words scroll"/)
+  // Hold, Back to live and OK are chips, and a chip is at least the 64px touch target. So are the steps here.
+  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 3)
+  assert.match(source, /\.notice :global\(\.deck-step\) \{\s*width: var\(--tap\);\s*height: var\(--tap\)/)
+  // Turning is the carousel's, as on Home: a picture stays until the next one is ready. It never reaches the publisher.
+  assert.match(source, /<Carousel \{slides\} at=\{sheet\.index\}[^]*?turn=\{\(_, to\) => \{ if \(to\) place\(entry\.key, pinAt\(sheet\.notices, slides\.indexOf\(to\)\)\) \}\}>/)
+  assert.doesNotMatch(source, /Photo|swipeStep/)
+  // The words leave a vertical move to the page, so a long notice scrolls.
+  assert.match(source, /\.words \{[^}]*touch-action: pan-y/)
+  assert.match(source, /class="words scroll" class:alone=\{!notice\?\.art\}/)
 })
 
-// The Home card. A step is 1 or -1, as a swipe or an arrow key gives it.
+// The Home card: slides of the carousel, and a reader's place among them.
 
-/** Steps taken one after another on the same entries, and what the card then shows. */
-function browse(entries: readonly Entry[], steps: readonly number[], hold: NoticeHold | null = null) {
-  for (const step of steps) {
-    const sheet = noticeGlance(entries, NOW, hold)
-    hold = sheet ? noticeTurn(sheet, hold, step) : null
-  }
-  return { hold, sheet: noticeGlance(entries, NOW, hold) }
+const text = (entries: readonly Entry[], hold?: NoticeHold | null, last?: string, now = NOW) => {
+  const card = noticeCard(entries, now, hold, last)
+  return card?.slides[card.at].text
+}
+
+/** The hold a reader's turn to one position leaves, as the card makes it. */
+function chosen(entry: Entry, index: number, until = NOW + 600_000): NoticeHold {
+  const slide = noticeCard([entry], NOW)?.slides[index]
+  assert.ok(slide)
+  return { key: entry.key, id: slide.id, until }
 }
 
 test('the Home card follows the text on the display, from the first list that has one', () => {
-  const live = noticeGlance([sensor(THREE)], NOW)
-  assert.equal(live?.shown?.text, 'Sample two')
-  assert.equal(live?.live, true)
-  // The publisher moves on and the card moves with it.
-  assert.equal(noticeGlance([sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)])], NOW)?.shown?.text, 'Sample three')
-  // A sensor with no list, an empty one or none on the display is passed over for the first that has one.
+  assert.equal(text([sensor(THREE)]), 'Sample two')
+  assert.equal(text([sensor([notice('Sample one'), notice('Sample two'), notice('Sample three', true)])]), 'Sample three')
   const second = sensor([notice('Sample four', true)], { key: 'notice_002' })
-  for (const first of [sensor(), sensor([]), sensor([notice('Sample one')]), sensor(THREE, { state: 'unavailable' })]) {
-    assert.equal(noticeGlance([first, second], NOW)?.entry.key, 'notice_002')
+  for (const first of [sensor(), sensor([]), sensor(THREE, { state: 'unavailable' })]) {
+    assert.equal(noticeCard([first, second], NOW)?.entry.key, 'notice_002')
   }
-  assert.equal(noticeGlance([sensor(THREE), second], NOW)?.entry.key, 'notice_001')
+  assert.equal(noticeCard([sensor(THREE), second], NOW)?.entry.key, 'notice_001')
+  assert.equal(noticeCard([], NOW), null)
 })
 
-test('with no text on the display the Home card keeps its usual readings and shows nothing of its own', () => {
-  for (const entries of [[], [sensor()], [sensor([])], [sensor([notice('Sample one')])], [sensor(THREE, { state: null })],
-    [sensor([{ text: 7, active: true }])], [sensor(undefined, { notificationPaused: true })]]) {
-    assert.equal(noticeGlance(entries, NOW), null)
-    assert.equal(browse(entries, [1, -1]).hold, null)
-  }
-})
-
-test('a step on the Home card reads the next or the previous text and goes round either end', () => {
-  const entries = [sensor(THREE)]
-  const next = browse(entries, [1])
-  assert.equal(next.sheet?.shown?.text, 'Sample three')
-  assert.equal(next.sheet?.live, false)
-  assert.deepEqual(next.hold, { key: 'notice_001', pin: { text: 'Sample three', index: 2 } })
-  assert.equal(browse(entries, [-1]).sheet?.shown?.text, 'Sample one')
-  // Past either end it goes round, and a full turn is back on the display.
-  assert.equal(browse(entries, [1, 1]).sheet?.shown?.text, 'Sample one')
-  assert.equal(browse(entries, [-1, -1]).sheet?.shown?.text, 'Sample three')
-  assert.equal(browse(entries, [1, 1, 1]).hold, null)
-  // A list of one has nowhere to step.
-  const one = [sensor([notice('Sample one', true)])]
-  assert.equal(browse(one, [1]).hold, null)
-  assert.equal(browse(one, [-1]).sheet?.live, true)
-})
-
-test('a step back onto the text on the display follows it again', () => {
-  const entries = [sensor(THREE)]
-  for (const steps of [[1, -1], [-1, 1], [1, 1, 1], [-1, 1, 1, -1]]) {
-    const back = browse(entries, steps)
-    assert.equal(back.hold, null)
-    assert.equal(back.sheet?.live, true)
-    assert.equal(back.sheet?.shown?.text, 'Sample two')
+test('a count, a status word or an unlisted place is never a slide', () => {
+  // The publisher is on a notice the gateway withheld, so none of the listed ones is active.
+  const withheld = sensor([notice('Sample one'), notice('Sample two'), notice('Sample three')], { state: '4 notifications' })
+  const card = noticeCard([withheld], NOW)
+  assert.deepEqual(card?.slides.map((slide) => slide.text), ['Sample one', 'Sample two', 'Sample three'])
+  assert.equal(card?.activeAt, -1)
+  // The card stays on what it showed before, and starts at the first when it showed nothing.
+  assert.equal(text([withheld], null, card?.slides[2].key), 'Sample three')
+  assert.equal(text([withheld]), 'Sample one')
+  for (const state of ['4 notifications', '0 notifications', 'on', 'error', 'unavailable', null]) {
+    for (const list of [undefined, []]) {
+      const [slide, ...rest] = noticeCard([sensor(list, { state })], NOW)?.slides ?? []
+      assert.deepEqual(rest, [])
+      assert.equal(slide.notice, undefined)
+      assert.ok(['No new notifications', 'Notifications unavailable', 'Nothing to show right now'].includes(slide.text), slide.text)
+    }
   }
 })
 
-test('the text chosen on Home stays through rotation, growth and reordering', () => {
-  const { hold } = browse([sensor(THREE)], [1])
+test('a list with one unreadable notice never reaches the card', () => {
+  const parsed = (notices: unknown) => parseEntry('notice_001', { ...sensor(notices), attributes: {} }, new Set(['notifications']))
+  assert.equal(parsed(THREE)?.notices?.length, 3)
+  for (const wrong of [notice(''), notice('   '), { text: 7, active: true }, { text: 'Sample' }, notice('Sample four', true), null]) {
+    const entry = parsed([...THREE, wrong])
+    assert.ok(entry)
+    assert.equal(entry.notices, undefined, JSON.stringify(wrong))
+    assert.equal(noticeCard([entry], NOW)?.slides[0].notice, undefined)
+  }
+})
+
+test('with nothing to show the card has the idle picture, and only an empty list reads as no notifications', () => {
+  const idleArt = 'c'.repeat(24)
+  const idle = (state: string | null, art?: string) => noticeCard([sensor([], { state, ...(art && { idleArt: art }) })], NOW)?.slides[0]
+  assert.equal(idle('0 notifications', idleArt)?.src, './assets/art/' + idleArt)
+  assert.equal(idle('0 notifications', idleArt)?.text, 'No new notifications')
+  assert.equal(idle('2 notifications', idleArt)?.text, 'Nothing to show right now')
+  assert.equal(idle('unavailable')?.text, 'Notifications unavailable')
+  assert.equal(idle('0 notifications')?.src, undefined)
+  // A new idle picture is another slide, so it glides in and the old one stays until it is ready.
+  assert.notEqual(idle('0 notifications', idleArt)?.key, idle('0 notifications', 'd'.repeat(24))?.key)
+})
+
+test('every slide has its own key, which changes with its words, time or picture', () => {
+  const keys = (list: Notice[]) => noticeCard([sensor(list)], NOW)?.slides.map((slide) => slide.key) ?? []
+  assert.equal(new Set(keys([notice('Same', true), notice('Same'), notice('Same')])).size, 3)
+  const [base] = keys([dated('Same', true, MADE, 'a'.repeat(24))])
+  for (const other of [dated('Other', true, MADE, 'a'.repeat(24)), dated('Same', true, MADE + 1, 'a'.repeat(24)),
+    dated('Same', true, MADE, 'b'.repeat(24))]) assert.notEqual(keys([other])[0], base)
+  assert.equal(keys([dated('Same', false, MADE, 'a'.repeat(24))])[0], base, 'the rotation itself never remounts a picture')
+})
+
+test('the notice chosen on Home stays through rotation, growth and reordering, for ten minutes', () => {
+  const hold = chosen(sensor(THREE), 2)
   const rotated = [sensor([notice('Sample one', true), notice('Sample two'), notice('Sample three')])]
   const grown = [sensor([notice('Sample zero'), notice('Sample one'), notice('Sample two'), notice('Sample three'), notice('Sample four', true)])]
   for (const entries of [rotated, grown]) {
-    const sheet = noticeGlance(entries, NOW, hold)
-    assert.equal(sheet?.shown?.text, 'Sample three')
-    assert.equal(sheet?.live, false)
+    assert.equal(text(entries, hold), 'Sample three')
+    assert.equal(noticeCard(entries, NOW, hold)?.held, true)
+    // Then the card follows the display again.
+    assert.equal(noticeCard(entries, hold.until, hold)?.held, false)
   }
-  // From there the steps count from where the text is now, and reaching the display follows it.
-  assert.equal(browse(grown, [1], hold).hold, null)
-  assert.equal(browse(grown, [-1], hold).sheet?.shown?.text, 'Sample two')
-  assert.equal(browse(rotated, [-1, -1], hold).hold, null)
+  assert.equal(text(rotated, hold, undefined, hold.until), 'Sample one')
+  assert.equal(text(grown, hold, undefined, hold.until), 'Sample four')
 })
 
-test('a visible choice survives a filtered active row or an earlier sensor becoming active', () => {
+test('a choice survives its picture arriving, and tells two notices with the same words apart', () => {
+  const twins = [dated('Same', true, MADE), dated('Same', false, MADE + 60), dated('Same', false, MADE + 60)]
+  for (const index of [1, 2]) {
+    const hold = chosen(sensor(twins), index)
+    const drawn = twins.map((item) => ({ ...item, art: 'a'.repeat(24) }))
+    const card = noticeCard([sensor(drawn)], NOW, hold)
+    assert.deepEqual([card?.at, card?.held], [index, true])
+    assert.notEqual(card?.slides[index].key, noticeCard([sensor(twins)], NOW)?.slides[index].key, 'the picture is a new slide')
+  }
+})
+
+test('a choice survives a filtered active row or an earlier sensor becoming active', () => {
   const selected = sensor(THREE, { key: 'notice_002' })
-  const { hold } = browse([selected], [1])
+  const hold = chosen(selected, 2)
   const filtered = sensor([notice('Sample three')], { key: selected.key })
   const earlier = sensor(THREE)
   for (const entries of [[filtered], [earlier, selected], [earlier, filtered]]) {
-    const sheet = noticeGlance(entries, NOW, hold)
-    assert.equal(sheet?.entry.key, selected.key)
-    assert.equal(sheet?.shown?.text, 'Sample three')
-    assert.equal(sheet?.live, false)
+    assert.equal(noticeCard(entries, NOW, hold)?.entry.key, selected.key)
+    assert.equal(text(entries, hold), 'Sample three')
   }
-  assert.equal(noticeGlance([earlier, { ...filtered, state: null }], NOW, hold)?.entry.key, earlier.key)
+  assert.equal(noticeCard([earlier, { ...filtered, state: null }], NOW, hold)?.entry.key, earlier.key)
 })
 
-test('a swipe can only finish on the same source, row and text', () => {
-  const mark = (active: number, key = 'notice_001', text = 'Same') =>
-    noticeMark(noticeGlance([sensor([notice(text, active === 0), notice('Other'), notice(text, active === 2)], { key })], NOW))
-  assert.equal(noticeMark(null), undefined)
-  assert.equal(mark(0), mark(0))
-  assert.notEqual(mark(0), mark(2))
-  assert.notEqual(mark(0), mark(0, 'notice_002'))
-  assert.notEqual(mark(0), mark(0, 'notice_001', 'Changed'))
+test('a chosen notice that is no longer listed gives way to the display', () => {
+  const hold = chosen(sensor(THREE), 2)
+  const gone = noticeCard([sensor([notice('Sample one'), notice('Sample two', true), notice('Sample five')])], NOW, hold)
+  assert.equal(gone?.held, false)
+  assert.equal(gone?.slides[gone.at].text, 'Sample two')
+  // The same words under another sensor are not the reader's place.
+  assert.equal(noticeCard([sensor(THREE, { key: 'notice_002' })], NOW, hold)?.held, false)
+  assert.equal(noticeCard([sensor([])], NOW, hold)?.held, false)
 })
 
-test('a chosen text that is no longer listed gives way to the display, and a step from there starts afresh', () => {
-  const { hold } = browse([sensor(THREE)], [1])
-  const gone = [sensor([notice('Sample one'), notice('Sample two', true), notice('Sample five')])]
-  const sheet = noticeGlance(gone, NOW, hold)
-  assert.equal(sheet?.live, true)
-  assert.equal(sheet?.lost, true)
-  assert.equal(sheet?.shown?.text, 'Sample two')
-  // The stale place is never handed back, moved or not.
-  assert.deepEqual(browse(gone, [1], hold).hold, { key: 'notice_001', pin: { text: 'Sample five', index: 2 } })
-  assert.equal(browse([sensor([notice('Sample two', true)])], [1], hold).hold, null)
-  // A place belongs to its sensor: the same words under another sensor are not the reader's place.
-  const other = noticeGlance([sensor(THREE, { key: 'notice_002' })], NOW, hold)
-  assert.equal(other?.live, true)
-  assert.equal(other?.shown?.text, 'Sample two')
-  // Nothing is made up when the list clears.
-  assert.equal(noticeGlance([sensor([])], NOW, hold), null)
-})
-
-test('browsing reads the entries it is handed and changes none of them', () => {
-  const entries = Object.freeze([Object.freeze(sensor(Object.freeze(THREE.map((item) => Object.freeze(item)))))])
+test('the publisher pause is reported apart from a hold, and the entries are only read', () => {
+  const entries = Object.freeze([Object.freeze(sensor(Object.freeze(THREE.map((item) => Object.freeze(item))), { notificationPaused: true }))])
   const before = JSON.stringify(entries)
-  const { hold, sheet } = browse(entries, [1, -1, -1])
-  assert.equal(sheet?.shown?.text, 'Sample one')
+  const card = noticeCard(entries, NOW)
+  assert.deepEqual([card?.paused, card?.held, card?.activeAt, card?.at], [true, false, 1, 1])
   assert.equal(JSON.stringify(entries), before)
-  assert.deepEqual(noticeGlance(entries, NOW, hold), sheet)
 })
 
-test('the text fits the rows of every place on Home, with and without the line under it', () => {
-  // The rows of each place as the card counts them, and the letters to a line there.
-  const perLine = 32
-  for (const room of [2, 3, 4, 5, 6]) {
-    for (const marked of [false, true]) {
-      for (const text of ['Sample', 'x'.repeat(perLine * room), 'x'.repeat(MAX_NOTICE_CHARS)]) {
-        const { lines, dense } = glanceFit(text, room, perLine, marked)
-        assert.ok(Number.isInteger(lines) && lines >= 1 && lines <= 9, `a line class exists for ${lines}`)
-        assert.ok(lines * (dense ? 22 : 30) + (marked ? 30 : 0) <= room * 30, `${lines} lines in ${room} rows`)
-        assert.equal(dense, text.length > (room - (marked ? 1 : 0)) * perLine)
-      }
-    }
+test('shared actions go one at a time, only the last of several quick turns is sent, and none is repeated', async () => {
+  const sent: Record<string, unknown>[] = []
+  let answer: (() => void) | undefined
+  const faults: string[] = []
+  const tile = noticeTile((body) => {
+    sent.push(body)
+    return new Promise((resolve, reject) => { answer = () => faults.length ? reject(new Error(faults[0])) : resolve({}) })
+  })
+  const settle = async () => {
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
+    answer?.()
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
   }
-  // A place the card cannot count still shows one line.
-  assert.deepEqual(glanceFit('Sample', 0, 22, true), { lines: 1, dense: false })
+  void tile.show(notice('Sample one'))
+  await settle()
+  answer = undefined
+  assert.deepEqual(sent, [{ op: 'show', text: 'Sample one', createdAt: null }])
+
+  sent.length = 0
+  for (const words of ['Sample one', 'Sample two', 'Sample three']) void tile.show({ ...notice(words), createdAt: 7 })
+  await settle()
+  await settle()
+  assert.deepEqual(sent, [{ op: 'show', text: 'Sample three', createdAt: 7 }], 'turns that were passed over are not sent')
+
+  // Play and dismiss drop a turn that is still waiting.
+  sent.length = 0
+  void tile.show(notice('Sample one'))
+  void tile.play()
+  const cleared = tile.clear({ ...notice('Sample two'), createdAt: 9 })
+  for (let turn = 0; turn < 3; turn += 1) await settle()
+  assert.deepEqual(sent, [{ op: 'pause', paused: false }, { op: 'clear', text: 'Sample two', createdAt: 9 }])
+  assert.equal(await cleared, '')
+
+  // A refusal is worded for the reader. It neither blocks the queue nor is tried again.
+  sent.length = 0
+  faults.push('conflict')
+  const refused = tile.clear(notice('Sample two'))
+  await settle()
+  assert.match(await refused, /display changed first/)
+  assert.equal(sent.length, 1)
 })
 
 const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
-const cardMarkup = card.replace(/<script[\s\S]*?<\/script>/, '')
+const glance = readFileSync(new URL('../src/views/NoticeGlance.svelte', import.meta.url), 'utf8')
 
-test('the Home card wraps the notice in the agreed hooks, as text only', () => {
-  assert.deepEqual(compile(card, { filename: 'GroupCard.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
-  assert.ok(card.includes("group === 'notifications' ? noticeGlance(entries, $now, pinned) : null"))
-  const glance = /\{:else if notice\?\.shown && fit\}([\s\S]*?)\{:else if movies\}/.exec(cardMarkup)?.[1]
-  assert.ok(glance, 'the notice is one branch of the card, before the usual rows')
-  for (const hook of ['notice-glance', 'notice-browsing', 'notice-paused']) {
-    assert.equal(card.split(`data-testid="${hook}"`).length - 1, 1, hook)
-    assert.ok(glance.includes(`data-testid="${hook}"`), hook)
+test('Home shows notices only through the carousel, never through the generic rows', () => {
+  for (const [filename, code] of [['GroupCard.svelte', card], ['NoticeGlance.svelte', glance]]) {
+    assert.deepEqual(compile(code, { filename, generate: 'client' }).warnings.map((warning) => warning.code), [])
   }
-  // The words are the published text and nothing else, and the pause line says only what the publisher reports.
-  assert.match(glance, /data-testid="notice-glance">\{notice\.shown\.text\}<\/span>/)
-  assert.match(glance, /\{#if paused\}\s*<span[^>]*data-testid="notice-paused">Paused<\/span>/)
-  assert.match(glance, /\{#if !notice\.live\}\s*<span data-testid="notice-browsing">/)
-  assert.ok(card.includes('notice?.entry.notificationPaused === true'))
-  // Text only: spans inside the card's one button, with no picture, action or link of its own.
-  assert.deepEqual([...new Set([...glance.matchAll(/<([a-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
-  assert.doesNotMatch(glance, /\bon[a-z]+=|href|tabindex|role=|style=|url\(|\{@html/)
-})
-
-test('browsing on Home is kept in the card only: no timer, storage, request or command, and a tap still opens the detail', () => {
-  assert.doesNotMatch(card, /Date\.now|setTimeout|setInterval|requestAnimationFrame|\bfetch\b|callService|import\((?!'\.\/TimerAlarm\.svelte'\))|localStorage|sessionStorage|\bsend\(|WebSocket/)
-  assert.equal(cardMarkup.match(/<button\b/g)?.length, 1)
-  assert.equal(card.match(/\bonclick=/g)?.length, 1)
-  assert.ok(card.includes('if (entries.length > 0) detail.set({ title: label, group })'))
-  // One gesture path serves both cards, and Arrange turns neither.
-  assert.ok(card.includes('if (!step || mark === undefined || $arrange.on) return'))
-  assert.ok(card.includes('if (notice) pinned = noticeTurn(notice, pinned, step)'))
-  assert.ok(card.includes('else held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
-  assert.ok(card.includes('if (pinned && notice?.live !== false) pinned = null'))
-  assert.equal(card.match(/\bontouchend=/g)?.length, 1)
-  assert.equal(card.match(/\bonkeydown=/g)?.length, 1)
+  assert.match(card, /\{:else if group === 'notifications' && entries\.length && !\$arrange\.on\}\s*<NoticeGlance data-testid="group-notifications"/)
+  assert.doesNotMatch(card + glance, /browsing/i)
+  // The request code loads with a tap, never at start, and never on a viewer.
+  assert.match(glance, /const acts = \$derived\(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && 'grants' in \$live/)
+  assert.equal(glance.split("'../core/notice-share.ts'").length - 1, 2, 'its type and one import')
+  assert.match(glance, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\) return await act\(await import\('\.\.\/core\/notice-share\.ts'\)\)/)
+  assert.doesNotMatch(/\$effect\(\(\) => \{[^]*?\n {2}\}\)/.exec(glance)?.[0] ?? 'share', /share|import/)
+  assert.doesNotMatch(glance, /card-actions|tileRequest/)
+  assert.match(glance, /\{#if acts && slide\?\.notice\}[\s\S]*data-testid="notice-clear"/)
+  // The notice is bound when the finger lands, and one that has only just come up asks for a second tap.
+  assert.match(glance, /onpointerdown=\{\(\) => aim = !card\.held && Date\.now\(\) - turned < SETTLE_MS \? undefined : slide\} onclick=\{dismiss\}/)
+  // Words and buttons go by the slide the carousel reports on screen, not by the publisher's, whose picture can be late.
+  assert.match(glance, /let slide: NoticeSlide \| undefined = \$state\.raw\(\)/)
+  assert.match(glance, /if \(next\.key !== last\) turned = Date\.now\(\)\n\s+slide = next\n/)
+  assert.match(glance, /<Carousel [^]*?\{seen\}/)
+  assert.doesNotMatch(glance, /slides\[card\.at\]/)
+  const deck = readFileSync(new URL('../src/views/Carousel.svelte', import.meta.url), 'utf8')
+  assert.equal(deck.split('seen?.(').length - 1, 2)
+  assert.match(deck, /\} else if \(ready\(goal\)\) \{\n\s+const next = coming = goal\n\s+seen\?\.\(next\)/, 'only once its picture is ready')
+  // A key press names the notice on screen, never one a finger left behind.
+  assert.match(glance, /const to = event\.detail \? aim : slide\n/)
+  assert.doesNotMatch(glance, /setTimeout|setInterval|\bfetch\b|localStorage|sessionStorage|href|url\(|\{@html/)
 })
 
 // Priority, lifetime and holding: what the deployed card shows or does, without its write path.
@@ -515,6 +543,6 @@ test('the detail sends nothing itself, leaves shared actions to a live epoch, an
   assert.doesNotMatch(source.replaceAll("import.meta.env.VITE_PANEL_CONTROLS === '1'", ''), /cardRequest|toggle_pause|sendGranted|controls\b/i)
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}[\s\S]{0,120}<NoticeActions/)
   assert.equal(source.match(/<NoticeActions/g)?.length, 1)
-  assert.match(source, /\{#if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
+  assert.match(source, /\{:else if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
   assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => place\(entry\.key, holdPin\(sheet\)\)\}/)
 })

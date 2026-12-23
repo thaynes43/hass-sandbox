@@ -9,6 +9,7 @@ import { bindRoom } from '../src/core/device-controls.ts'
 import type { Model } from '../src/core/protocol.ts'
 import type { SessionState } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
@@ -355,6 +356,119 @@ test('as on the original, the name switches a device and the icon opens its deta
   assert.match(busy, /data-testid="entry-item_a+-power"[^>]*disabled/)
 })
 
+const SHADE = key('d')
+const SPEAKER = key('e')
+const PRESETS = ['f', '0', '1', '2'].map(key)
+const SHADES: Model = {
+  [SHADE]: { label: 'Made-up shade', group: 'covers', kind: 'cover', state: 'closed', roomOrder: 1, roomSection: '', attributes: { current_position: 0, device_class: 'shade' } },
+  ...Object.fromEntries(([['close', 4], ['tilt_open', 1], ['privacy', 3], ['open', 2]] as const).map(([shadeAction, shadeOrder], i) => [PRESETS[i], {
+    label: 'Made-up · ' + shadeAction, group: 'scenes', kind: 'scene', state: null, unknown: true, attributes: {}, shade: SHADE, shadeOrder, shadeAction,
+  }])),
+}
+const MOVES = ['shade_open', 'shade_stop', 'shade_close'].map(op => SHADE + '.' + op)
+/** The part of each button after its device, whether it is off, and its words. */
+const controlsOf = (html: string) => [...html.matchAll(/<button[^>]*class="control[^>]*>[\s\S]*?<\/button>/g)].map(([button]) => [
+  /data-testid="entry-[^-]+-([^"]+)"/.exec(button)?.[1], / disabled/.test(button), button.replace(/<[^>]+>/g, '').trim(),
+])
+
+test('a grouped shade carries its own scene buttons in the original order, and the room lists them nowhere else', () => {
+  const grants = [...MOVES, ...PRESETS.map(id => id + '.activate')]
+  const { update } = room(grants, SHADES)
+  const now = update()
+  const view = readView(ROOM, SHADES)
+  const presets = shadePresets(view)
+  assert.deepEqual(presets.get(SHADE)?.map(p => p.button), ['tilt_open', 'open', 'privacy', 'close'])
+  assert.deepEqual(roomLayout(view, grants, presets).map(s => [s.id, s.entries.length]), [['overview', 1]])
+  const scenes = presets.get(SHADE)!.map(p => ({ ...p, entry: now.get(p.entry.key) }))
+  const html = render(DeviceTile, { props: { entry: now.get(SHADE), controls: now.controls, presets: scenes, span: 2 } }).body
+  assert.deepEqual(controlsOf(html), [['tilt_open', false, 'Tilt Open'], ['open', false, 'Open'], ['privacy', false, 'Privacy'], ['close', false, 'Close']])
+  assert.match(html, /aria-label="Tilt Open Made-up shade"/)
+  assert.doesNotMatch(html, /class="device-tile[^"]* (active|metered)/, 'a closed shade does not look active')
+  // A viewer gets no buttons, and a scene whose shade is not in the room stays an item.
+  const viewer = update(SHADES, {}, [])
+  assert.deepEqual(controlsOf(render(DeviceTile, { props: { entry: viewer.get(SHADE), controls: viewer.controls, presets: scenes } }).body), [])
+  const orphans = Object.fromEntries(PRESETS.map(id => [id, SHADES[id]]))
+  assert.equal(shadePresets(readView(ROOM, orphans)).size, 0)
+  const bad = { ...SHADES, [PRESETS[0]]: { ...(SHADES[PRESETS[0]] as Model), shadeAction: 'launch' } }
+  assert.equal(shadePresets(readView(ROOM, bad)).get(SHADE)?.length, 3)
+})
+
+test('a single shade has open, stop and close on its tile, each only when it can run', () => {
+  const { update } = room(MOVES, SHADES)
+  const tile = (state: string, position: number) => {
+    const now = update({ ...SHADES, [SHADE]: { ...(SHADES[SHADE] as Model), state, attributes: { current_position: position, device_class: 'shade' } } })
+    return render(DeviceTile, { props: { entry: now.get(SHADE), controls: now.controls } }).body
+  }
+  assert.deepEqual(controlsOf(tile('closed', 0)).map(([id]) => id), ['shade_open', 'shade_stop', 'shade_close'])
+  assert.deepEqual(controlsOf(tile('opening', 40)).map(([, off]) => off), [true, false, false])
+  assert.match(tile('open', 60), /class="device-tile[^"]* active[^"]* metered/)
+  assert.match(tile('open', 60), /Open · 60%/)
+})
+
+test('a speaker has its volume and play or pause on the tile, and slides from silent to full', () => {
+  const speaker = (state: string): Model => ({ [SPEAKER]: { label: 'Made-up speaker', group: 'media', kind: 'media_player', state, attributes: { volume_level: 0.25 } } })
+  const { calls, update } = room(['play', 'pause', 'volume'].map(op => SPEAKER + '.' + op), speaker('paused'))
+  const tile = (state: string) => {
+    const now = update(speaker(state))
+    return render(DeviceTile, { props: { entry: now.get(SPEAKER), controls: now.controls } }).body
+  }
+  assert.deepEqual(controlsOf(tile('paused')).map(([id]) => id), ['volume', 'playback'])
+  assert.match(tile('paused'), /aria-label="Play Made-up speaker"/)
+  assert.match(tile('playing'), /aria-label="Pause Made-up speaker"/)
+  assert.doesNotMatch(tile('playing'), /data-testid="level-/, 'the volume shows only while it is being set')
+  const now = update(speaker('playing'))
+  const dial = { level: now.controls.volume, power: () => undefined, zero: true }
+  for (const [x, percent] of [[100, 0], [500, 100]] as const) {
+    const slide = levelSlide(() => {})
+    slide.down(at(300), now.get(SPEAKER), dial, BOX)
+    slide.move(at(x))
+    slide.up(at(x))
+    assert.deepEqual(calls.splice(0), [[SPEAKER + '.volume', { percent }]])
+  }
+})
+
+test('a lock tile says what Home says while the lock moves and when it did not', () => {
+  const LOCK = key('9')
+  const tile = (pending?: Entry['pending']) => {
+    const now = room([], { [LOCK]: { label: 'Made-up lock', group: 'doors', kind: 'lock', state: 'locked', attributes: {} } }).update()
+    return render(DeviceTile, { props: { entry: { ...now.get(LOCK), pending }, controls: now.controls } }).body
+  }
+  assert.match(tile(), />Locked</)
+  assert.doesNotMatch(tile(), /class="symbol[^"]* pending|class="issue[ "]/)
+  const moving = tile('unlocking')
+  assert.match(moving, />Unlocking</)
+  assert.match(moving, /class="symbol[^"]* pending/)
+  assert.doesNotMatch(moving, /class="issue[ "]/)
+  const failed = tile('error')
+  assert.match(failed, />Error</)
+  assert.match(failed, /class="issue[ "]/)
+  assert.doesNotMatch(failed, /class="symbol[^"]* pending/)
+})
+
+test('a button without its own grant is not shown at all', () => {
+  const buttons = (grants: string[], model: Model = SHADES, id = SHADE) => {
+    const now = room(grants, model).update()
+    const presets = shadePresets(readView(ROOM, model)).get(id)?.map(p => ({ ...p, entry: now.get(p.entry.key) }))
+    return controlsOf(render(DeviceTile, { props: { entry: now.get(id), controls: now.controls, presets } }).body).map(([name]) => name)
+  }
+  const [close, tilt] = PRESETS.map(id => id + '.activate')
+  assert.deepEqual(buttons([tilt, close]), ['tilt_open', 'close'])
+  assert.deepEqual(buttons([close]), ['close'])
+  // With no scene granted, the shade's own granted moves take their place.
+  assert.deepEqual(buttons([MOVES[0], MOVES[2]]), ['shade_open', 'shade_close'], 'no Stop without its grant')
+  assert.deepEqual(buttons([SHADE + '.position', SHADE + '.tilt']), [], 'the extra room commands add no button to a tile')
+  const speaker: Model = { [SPEAKER]: { label: 'Made-up speaker', group: 'media', kind: 'media_player', state: 'paused', attributes: { volume_level: 0.25 } } }
+  assert.deepEqual(buttons([SPEAKER + '.volume'], speaker, SPEAKER), ['volume'])
+  assert.deepEqual(buttons([SPEAKER + '.play', SPEAKER + '.pause'], speaker, SPEAKER), ['playback'])
+  assert.deepEqual(buttons([SPEAKER + '.mute'], speaker, SPEAKER), [])
+})
+
+test('the climate tile keeps the humidity the original shows', () => {
+  const id = key('3')
+  const { update } = room([], { [id]: { label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } } })
+  assert.match(render(DeviceTile, { props: { entry: update().get(id) } }).body.replace(/<!--.*?-->/g, ''), /70° → 68°[\s\S]*<b[^>]*>39%<\/b> humidity/)
+})
+
 test('the yard map toggles only with a grant and reports what it cannot show', () => {
   const { update } = room()
   const map = (now: ReturnType<typeof update>) => render(YardMap, {
@@ -363,6 +477,20 @@ test('the yard map toggles only with a grant and reports what it cannot show', (
   assert.match(map(update()), /aria-pressed="true"/)
   assert.doesNotMatch(map(update(MODEL, {}, [])), /aria-pressed|yard-note/)
   assert.match(map(update(MODEL, { pendingActions: [LAMP + '.set'] })), /Made-up lamp · Updating…/)
+})
+
+test('each yard marker shows its own plant, level and state', () => {
+  const { update } = room()
+  const map = (yard: number, state: string, brightness?: number) => {
+    const lamp = { ...(MODEL[LAMP] as Model), group: 'lights', yard, state, attributes: brightness ? { brightness } : {} }
+    return render(YardMap, { props: { entries: [update({ ...MODEL, [LAMP]: lamp }).get(LAMP)], revision: 'dusk' } }).body
+  }
+  const kinds = Array.from({ length: 19 }, (_, i) => map(i + 1, 'off').match(/data-kind="(\w+)"/)?.[1])
+  assert.deepEqual(kinds, ['lily', 'calla', 'porch', 'door', 'post', ...Array<string>(8).fill('calla'), ...Array<string>(6).fill('lily')])
+  assert.deepEqual([1, 2, 3, 4, 5].map(i => map(i, 'off').match(/All lilies|All callas|Porch|Front door/)?.[0]),
+    ['All lilies', 'All callas', 'Porch', 'Front door', undefined], 'only the four shortcuts have a caption')
+  assert.match(map(6, 'on', 51), /--level: 20%/)
+  assert.match(map(6, 'unavailable'), /data-state="unknown"/)
 })
 
 test('the room views compile without warnings', () => {

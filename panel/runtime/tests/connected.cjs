@@ -534,42 +534,67 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
   assert.deepEqual(faults, [])
 }
 
-// Multiple browsers on one LAN computer share a display identity. The HTML
-// can return 200 even when the gateway refuses the third WebSocket.
 // Chromium keeps a script that failed to load failed for the life of the page. Lose the
 // network for one tap, then expect the display to recover by itself and the next tap to work.
-async function checkFailedLoad({ origin, page, id, home, requests }) {
-  await page.goto(origin + '/')
-  await home()
+async function checkFailedLoad({ origin, page, id, home }) {
   let loads = 0
   page.on('load', () => loads += 1)
-  const lost = route => route.abort('internetdisconnected')
-  await page.route('**/assets/*.js', lost)
-  await page.route('**/version.json', lost)
   const failed = page.getByText('Could not open this card. Return Home and try again.', { exact: true })
-  await id('group-weather').tap()
-  await failed.waitFor()
+  const version = origin + '/version.json'
+  async function fail(answer) {
+    await page.goto(origin + '/')
+    await home()
+    loads = 0
+    await page.route('**/assets/*.js', answer)
+    await id('group-weather').tap()
+    await failed.waitFor()
+  }
+  async function recover(loaded) {
+    await loaded
+    await home()
+    assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
+    await id('group-weather').tap()
+    await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
+    await delay(3000)
+    assert.equal(loads, 1, 'one failure reloads once')
+    assert.ok(await id('detail').isVisible())
+  }
+
+  const lost = route => route.abort('internetdisconnected')
+  await page.route('**/version.json', lost)
+  await fail(lost)
   await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await failed.waitFor({ state: 'detached' })
   // Without a server the page must stay: a reload would leave the display on an error page.
-  const before = requests.filter(url => url === origin + '/version.json').length
-  while (requests.filter(url => url === origin + '/version.json').length < before + 2) await delay(250)
+  for (let read = 0; read < 2; read += 1) await page.waitForRequest(version, { timeout: 12_000 })
   assert.equal(loads, 0)
   assert.ok(await id('group-weather').isVisible())
-
+  // Typing is activity like a touch. The reload is due 2 seconds after the last of it.
   await page.unroute('**/assets/*.js', lost)
-  const loaded = page.waitForEvent('load', { timeout: 12_000 })
+  const answered = page.waitForResponse(version, { timeout: 12_000 }).then(() => Date.now())
+  let known = Infinity
+  void answered.then(at => { known = at }, () => {})
   await page.unroute('**/version.json', lost)
-  await loaded
-  await home()
-  assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
-  await id('group-weather').tap()
-  await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
-  await delay(3000)
-  assert.equal(loads, 1, 'one failure reloads once')
-  assert.ok(await id('detail').isVisible())
+  for (const limit = Date.now() + 16_000; Date.now() < Math.min(known + 4000, limit);) {
+    await page.keyboard.press('Shift')
+    await delay(500)
+    await page.evaluate(() => document.body.dispatchEvent(new InputEvent('input', { bubbles: true })))
+    await delay(500)
+  }
+  await answered
+  assert.equal(loads, 0, 'no reload under someone who types')
+  await recover(page.waitForEvent('load', { timeout: 12_000 }))
+
+  // A restart of the same build: the proxy answers for one file with a page of its own.
+  const restarting = route => route.fulfill({ status: 503, contentType: 'text/html', body: '<!doctype html><p>Service unavailable</p>'.padEnd(2048) })
+  await fail(restarting)
+  const again = page.waitForEvent('load', { timeout: 12_000 })
+  await page.unroute('**/assets/*.js', restarting)
+  await recover(again)
 }
 
+// Multiple browsers on one LAN computer share a display identity. The HTML
+// can return 200 even when the gateway refuses the third WebSocket.
 async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
@@ -750,8 +775,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     await touch('touchMove', distance)
+    // What is behind the sheet comes back as it goes down.
+    const shade = await layer.evaluate(node => {
+      const scrim = document.querySelector('.scrim:not(.under-sheet)')
+      return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
+    })
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
     if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
     else await touch('touchEnd')
+    if (shade && !trace && distance < 50) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
@@ -1055,6 +1087,13 @@ async function checkLan(display) {
       // source row in the Week fallback, after the month request settles.
       await id('agenda-sources').getByTestId(row).getByText(label, { exact: true }).waitFor()
       await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    } else if (group === 'board') {
+      // The board has a sheet of its own, and the plain row is never drawn before it.
+      // This fixture has no frame. More info lists the source.
+      await id('board-detail').getByText('Vestaboard is not reporting', { exact: true }).waitFor()
+      assert.equal(await detailRows.count(), 0, 'no plain row beside the board')
+      await id('board-info').tap()
+      await detail.getByTestId(row).getByRole('heading', { name: 'Board connection', exact: true }).waitFor()
     } else {
       await detail.getByTestId(row).getByRole('heading', { name: label, exact: true }).waitFor()
     }
@@ -1322,7 +1361,13 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
   await id('board-info').tap()
-  await id('detail-board_status').getByText(/^ok$/i).waitFor()
+  await id('detail-board_status').getByText('Board connection', { exact: true }).waitFor()
+  await id('detail-board_status').getByText('Working', { exact: true }).waitFor()
+  assert.equal(await id('detail-board_status').getByText(/^ok$/i).count(), 0)
+  // The image's own reading is a time to read, never the raw timestamp.
+  await send('board image')
+  await id('detail-board_image').getByText(/\b\d{1,2}:58 [AP]M\b/).waitFor()
+  assert.doesNotMatch(await id('detail-board_image').innerText(), /\d{4}-\d\d-\d\d|T\d\d:|\+00/)
   await back.tap()
   await card.tap()
   await id('board-schedule').waitFor()
@@ -1520,17 +1565,17 @@ async function checkArtwork(display) {
   const start = Math.floor(Date.now() / 60_000) * 60_000
   await setPanelTime(page, start + 1000)
   await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
-  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art, .notices img, .scenes img')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
-  const notice = id('group-notifications').locator('img.art')
-  assert.ok(await id('notice-glance').evaluate(text => {
+  const notice = id('group-notifications').locator('img')
+  assert.ok(await id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]').evaluate(text => {
     const card = text.closest('.group').getBoundingClientRect()
     const image = text.previousElementSibling.getBoundingClientRect()
     const note = text.getBoundingClientRect()
     return image.height > 0 && image.bottom <= note.top && note.bottom <= card.bottom + 1 &&
       text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1
   }), 'illustration leaves the entire notice visible')
-  const timer = id('group-timers').locator('img.art')
+  const timer = id('group-timers').locator('[aria-hidden=false] img')
   const src = async (el) => {
     const url = await el.getAttribute('src')
     assert.ok(url.startsWith('blob:' + origin + '/'))
@@ -1539,6 +1584,11 @@ async function checkArtwork(display) {
   const first = await src(posters)
   const current = await src(notice)
   const trip = await src(timer)
+  // Home also fetches the first page of every other shelf, ahead of its turn, and then nothing more.
+  for (let seen = -1; seen !== count();) {
+    seen = count()
+    await page.waitForTimeout(1000)
+  }
   const initial = count()
   for (const seconds of [2, 3, 4]) {
     await setPanelTime(page, start + seconds * 1000)
@@ -1560,7 +1610,7 @@ async function checkArtwork(display) {
     const poster = document.querySelector('[data-testid="group-movies"] img.art')
     return poster?.naturalWidth && poster.src !== url
   }, first)
-  assert.equal(count(), initial + 1)
+  assert.equal(count(), initial, 'a turn shows posters that are already here')
   const plex = await src(posters)
 
   // Open the photo shelves while the Home movie stays on Plex. Keep the
@@ -1569,7 +1619,6 @@ async function checkArtwork(display) {
   await stable()
   assert.equal(await src(posters), plex, 'a refresh on another shelf keeps the current poster')
   const beforeOpen = requests.length
-  const started = performance.now()
   const artSince = at => requests.slice(at).filter(url => url.startsWith(origin + '/assets/art/'))
   await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
@@ -1586,19 +1635,17 @@ async function checkArtwork(display) {
   await decoded(firstFilm)
   await stable()
   assert.equal(await lastFilm.locator('img').count(), 0)
-  const burst = new Set(artSince(beforeOpen))
-  assert.ok(burst.size > 0 && burst.size <= 8 + Math.floor((performance.now() - started) / 1000),
-    'first eight cold posters then at most one additional poster per second')
-  // A wider shelf fills past the initial burst at the existing one-per-second rate.
-  const loadedShelf = () => page.waitForFunction(() => {
+  const loadedShelf = many => page.waitForFunction(many => {
     const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
-    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
-  }, null, { timeout: 20_000 })
-  await loadedShelf()
+    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === many
+  }, many, { timeout: 20_000 })
+  await loadedShelf(14)
   // The other two visible shelves each have one poster on this screen.
   // Let both finish before measuring additional reads for paging.
   await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
   await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
+  const opened = artSince(beforeOpen)
+  assert.ok(opened.length <= 14 && new Set(opened).size === opened.length, 'only posters in view, each asked for once')
   const reads = count()
   await setPanelTime(page, start + 20_000)
   await stable()
@@ -1610,15 +1657,13 @@ async function checkArtwork(display) {
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   await next.tap()
-  // IntersectionObserver can still report the first fourteen on the tap frame.
-  await firstFilm.locator('img').waitFor({ state: 'detached' })
-  await loadedShelf()
+  await loadedShelf(20)
   await decoded(lastFilm)
   assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
   assert.equal(await src(cinema.locator('.film').nth(9).locator('img.art')), kept)
   const lastPage = artSince(beforeLast)
+  assert.equal(lastPage.length, 6)
   assert.equal(new Set(lastPage).size, 6)
-  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
@@ -1636,47 +1681,61 @@ async function checkArtwork(display) {
   const homeReads = count()
   await id('group-notifications').tap()
   const message = id('notice-detail')
-  await decoded(message)
+  const reading = message.locator('[aria-hidden=false]')
+  const wording = words => reading.getByTestId('notice-text').filter({ hasText: words }).waitFor()
+  await reading.locator('img').waitFor()
+  await reading.locator('img').evaluate(img => img.decode())
   assert.ok(await id('theme-open').evaluate(node => !!node.closest('[inert]')))
-  await decoded(message)
   assert.equal(count(), homeReads + 1)
-  assert.equal(await id('notice-text').innerText(), 'Recycling day')
-  await id('notice-next').tap()
-  await id('notice-text').filter({ hasText: 'Pool reopening' }).waitFor()
-  await message.locator('img.art').waitFor({ state: 'detached' })
-  assert.equal(count(), homeReads + 1)
+  await wording('Recycling day')
+  await message.getByRole('button', { name: 'Next', exact: true }).tap()
+  await wording('Pool reopening')
+  assert.equal(await reading.locator('img').count(), 0)
+  await message.getByRole('button', { name: 'Previous', exact: true }).tap()
+  await wording('Recycling day')
+  await reading.locator('img').waitFor()
+  assert.equal(count(), homeReads + 1, 'a turn asks for no picture that is already here')
+  await id('notice-live').tap()
   // An art failure cannot suppress the notice or reuse the prior image.
-  await page.route('**/assets/art/*', route => route.fulfill({ status: 404 }), { times: 1 })
+  const fail = route => route.fulfill({ status: 404 })
+  await page.route('**/assets/art/*', fail)
   const missing = page.waitForResponse(r => r.url().includes('/assets/art/') && r.status() === 404)
-  await id('notice-previous').tap()
+  await send('week notice_new')
   await missing
+  await wording('Side gate open')
   await stable()
-  assert.equal(await message.locator('img.art').count(), 0)
-  assert.equal(await id('notice-text').innerText(), 'Recycling day')
+  assert.equal(await reading.locator('img').count(), 0)
+  await send('week notice_drop')
+  await wording('Recycling day')
+  await page.unroute('**/assets/art/*', fail)
   await id('back').tap()
   await home()
   assert.equal(await src(notice), current)
   await id('group-timers').tap()
-  const feature = id('countdown-active')
-  await decoded(feature)
-  assert.match(await feature.innerText(), /Day trip/)
+  // The sheet shows the same whole picture, on the same carousel.
+  const feature = id('countdown-active').locator('[aria-hidden=false]')
+  const framed = async () => {
+    await feature.locator('img').waitFor()
+    await feature.locator('img').evaluate(img => img.decode())
+  }
+  await framed()
+  assert.match(await feature.innerText(), /Day trip/i)
   await id('back').tap()
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   const covered = count()
   await send('week art_revision')
-  await feature.locator('img.art').waitFor({ state: 'detached' })
   await stable()
   assert.equal(count(), covered)
   await id('theme-close').tap()
   await id('group-timers').tap()
-  await decoded(feature)
+  await framed()
   await send('week birthday')
   await feature.getByText('Birthday').waitFor()
-  await feature.locator('img.art').waitFor({ state: 'detached' })
+  assert.equal(await feature.locator('img').count(), 0)
   assert.match(await feature.innerText(), /NOW/)
   await id('back').tap()
-  await id('group-timers').getByText('Birthday').waitFor()
+  await id('group-timers').locator('[aria-hidden=false]').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
   await checkYard(display)
   await checkCuratedSummary(display)
@@ -1702,16 +1761,37 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
     assert.ok(await map.evaluate(img => {
       const box = img.getBoundingClientRect()
       const room = document.querySelector('.bank-window').getBoundingClientRect()
-      return box.width > room.width / 2 && box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
+      // The picture fills its sheet in one direction, as the original map does.
+      return (box.width > room.width * 0.97 || box.height > room.height * 0.97) &&
+        box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
         [...document.querySelectorAll('[data-yard]')].every(button => {
           const b = button.getBoundingClientRect()
           const x = b.left + b.width / 2
           const y = b.top + b.height / 2
-          return b.width >= 36 && b.height >= 36 && document.elementFromPoint(x, y) === button &&
+          return b.width >= 48 && b.height >= 48 && button.contains(document.elementFromPoint(x, y)) &&
             b.left >= box.x - 1 && b.right <= box.right + 1 && b.top >= box.y - 1 && b.bottom <= box.bottom + 1
         })
     }), 'visible map and reachable controls at ' + width)
   }
+  // Every state looks different, and an unlit flower keeps its own tint.
+  const look = n => page.locator(`[data-yard="${n}"] .mark`).evaluate(mark => {
+    const { color, borderStyle, backgroundImage } = getComputedStyle(mark)
+    return [color, borderStyle, backgroundImage === 'none'].join()
+  })
+  assert.equal(await look(6), 'rgb(255, 217, 241),solid,true', 'an unlit calla is pale pink')
+  assert.match(await look(1), /dashed,true$/, 'an unknown light is dashed')
+  assert.match(await look(5), /none,false$/, 'a lit lamp is filled')
+  // The map has the sheet to itself. One press brings the named list beside it.
+  const listed = id('entry-yard_5')
+  const toggle = page.locator('.yard-list')
+  assert.equal(await listed.isVisible(), false)
+  await toggle.tap()
+  await listed.waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  const [beside, picture] = [await listed.boundingBox(), await map.boundingBox()]
+  assert.ok(beside.x >= picture.x + picture.width, 'the list sits beside the map')
+  await toggle.tap()
+  await listed.waitFor({ state: 'hidden' })
   await lamp.tap()
   await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -1743,7 +1823,10 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const refused = page.waitForResponse(r => r.url().endsWith('/assets/yard/day') && r.status() === 404)
   await id('nav-front-yard').tap()
   await refused
-  const row = id('entry-yard_5')
+  // The markers hold their places for a moment, then the full-width list stands in.
+  await lamp.waitFor()
+  assert.equal(await listed.isVisible(), false)
+  const row = listed
   await row.waitFor()
   assert.equal(await map.count(), 0)
   assert.equal(await lamp.isVisible(), false)
@@ -2018,7 +2101,16 @@ async function checkWeek(display) {
     assert.ok(photoRequests().some((url) => url.endsWith(`/assets/frame/${revision}-${fit.view.join('x')}`)))
     return fit.source
   }
-  await send('week portrait')
+  // The browser hears of a new photo a moment after the fixture publishes it.
+  const publishPhoto = async (command) => {
+    const before = photoReading?.photoRevision
+    await send(command)
+    for (const end = Date.now() + 5000; !photoReading?.photoRevision || photoReading.photoRevision === before;) {
+      assert.ok(Date.now() < end, `${command} did not reach the browser`)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  await publishPhoto('week portrait')
   const portraitOnCard = await currentFrame('group-photos')
   assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a photo preserves the Home card geometry')
   for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
@@ -2054,7 +2146,7 @@ async function checkWeek(display) {
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
   // A late name for the photo on display needs no new request.
-  await send('week portrait')
+  await publishPhoto('week portrait')
   const samePhoto = await currentFrame('group-photos')
   await send('week photo_rename')
   await photos.getByText(renamedFilter, { exact: true }).waitFor()
@@ -2073,7 +2165,7 @@ async function checkWeek(display) {
   }
   assert.notEqual(await currentFrame('group-photos'), samePhoto)
   assert.equal(photoRequests().length, 7)
-  await send('week new_album')
+  await publishPhoto('week new_album')
   await currentFrame('group-photos')
   await photos.getByText(initialFilter, { exact: true }).waitFor()
   await send('week no_photo')
@@ -2101,18 +2193,18 @@ async function checkWeek(display) {
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  // H3: the Home card browses one notice at a time without changing the publisher.
+  // H3: a viewer turns and holds its own Home card without changing the publisher.
   const notices = id('group-notifications')
-  const glance = notices.getByTestId('notice-glance')
-  const paused = notices.getByTestId('notice-paused')
-  const allNotices = ['Recycling day', 'Pool reopening', 'Delivery expected']
-  const noticeShows = async (message, browsing) => {
-    await glance.filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
-    await notices.getByTestId('notice-browsing').waitFor({ state: browsing ? 'attached' : 'detached' })
-    const displayed = await notices.innerText()
-    assert.deepEqual(allNotices.filter(item => displayed.includes(item)), [message])
-    assert.doesNotMatch(displayed, /NeverShow/)
+  const noticeView = notices.getByTestId('carousel-view')
+  const noticePress = (name) => notices.getByRole('button', { name, exact: true }).tap()
+  const noticeShows = async (message, held) => {
+    await notices.locator('[aria-hidden=false] [data-testid=notice-glance]')
+      .filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
+    await notices.getByRole('button', { name: held ? 'Play' : 'Pause', exact: true }).waitFor()
+    assert.equal(await notices.locator('[aria-hidden=false]').count(), 1)
+    assert.doesNotMatch(await notices.innerText(), /NeverShow/)
     assert.equal(await id('notice-detail').count(), 0)
+    assert.equal(await id('notice-clear').count(), 0, 'a viewer cannot dismiss')
   }
   const swipeNotice = async (from, to) => {
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -2126,53 +2218,54 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await noticeShows('Recycling day', false)
-  assert.equal(await paused.count(), 0)
-  await notices.press('ArrowRight')
+  await noticeView.press('ArrowRight')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowLeft')
+  await noticeView.press('ArrowLeft')
+  await noticeShows('Recycling day', true)
+  await noticePress('Play')
   await noticeShows('Recycling day', false)
   await swipeNotice(0.8, 0.2)
   await noticeShows('Pool reopening', true)
+  // A held notice stays through the publisher's own turn. Play goes to the one on display.
   await send('week notice_rotate_paused')
-  // The pause marker confirms the same publisher update that changed the active notice arrived.
-  await paused.waitFor()
-  assert.equal((await paused.innerText()).trim(), 'Paused')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowRight')
+  await noticePress('Play')
   await noticeShows('Delivery expected', false)
-  await notices.press('ArrowLeft')
+  await noticePress('Previous')
   await noticeShows('Pool reopening', true)
   await send('week notice_remove')
   await noticeShows('Delivery expected', false)
   await send('week notice_restore')
   await noticeShows('Recycling day', false)
-  await paused.waitFor({ state: 'detached' })
-  await notices.press('ArrowRight')
+  await noticePress('Next')
   await noticeShows('Pool reopening', true)
   await swipeNotice(0.2, 0.8)
-  await noticeShows('Recycling day', false)
+  await noticeShows('Recycling day', true)
 
-  await glance.tap()
+  await noticeView.tap()
   await id('notice-detail').waitFor()
-  await id('notice-following').waitFor()
-  await text('Recycling day')
+  const noticeSlide = id('notice-detail').locator('[aria-hidden=false]')
+  const readingTurn = name => id('notice-detail').getByRole('button', { name, exact: true }).tap()
+  const readingIs = words => noticeSlide.getByTestId('notice-text').filter({ hasText: words }).waitFor()
+  const following = () => id('notice-detail').locator('[data-view=live]').waitFor()
+  await following()
+  await readingIs('Recycling day')
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  await id('notice-next').tap()
-  await text('Pool reopening')
-  await id('notice-inactive').waitFor()
-  await id('notice-previous').tap()
-  await id('notice-active').waitFor()
+  await readingTurn('Next')
+  await readingIs('Pool reopening')
+  await noticeSlide.getByTestId('notice-inactive').waitFor()
+  await readingTurn('Previous')
+  await noticeSlide.getByTestId('notice-active').waitFor()
   await send('week rotate')
-  await id('notice-inactive').waitFor()
-  assert.equal(await id('notice-text').innerText(), 'Recycling day')
-  await id('notice-next').tap()
-  await text('Pool reopening')
-  assert.equal(await id('notice-text').innerText(), 'Pool reopening')
+  await noticeSlide.getByTestId('notice-inactive').waitFor()
+  await readingIs('Recycling day')
+  await readingTurn('Next')
+  await readingIs('Pool reopening')
   await page.keyboard.press('ArrowLeft')
-  await text('Recycling day')
-  const stage = await id('notice-stage').boundingBox()
+  await readingIs('Recycling day')
+  const stage = await id('notice-detail').getByTestId('carousel-view').boundingBox()
   const touch = (x) => ({ x: Math.round(stage.x + stage.width * x), y: Math.round(stage.y + stage.height / 2) })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch(0.7)] })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.5)] })
@@ -2181,18 +2274,18 @@ async function checkWeek(display) {
   await delay(160)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.30)] })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await text('Pool reopening')
+  await readingIs('Pool reopening')
   await id('notice-live').tap()
-  await id('notice-following').waitFor()
-  assert.equal(await id('notice-text').innerText(), 'Delivery expected')
-  await id('notice-previous').tap()
-  await text('Pool reopening')
+  await following()
+  await readingIs('Delivery expected')
+  await readingTurn('Previous')
+  await readingIs('Pool reopening')
   await send('week remove')
   await id('notice-lost').waitFor()
-  await id('notice-following').waitFor()
+  await following()
   await send('week return')
   await id('notice-position').filter({ hasText: '3 of 3' }).waitFor()
-  assert.equal(await id('notice-text').innerText(), 'Delivery expected')
+  await readingIs('Delivery expected')
   await id('notice-lost-ok').tap()
   await send('week clear')
   await text('Unavailable')
@@ -2204,22 +2297,20 @@ async function checkWeek(display) {
   const homeMusic = id('music-glance')
   await homeMusic.getByText('Paper Sails').waitFor()
   await homeMusic.getByText('Test Artist').waitFor()
-  assert.equal(await homeMusic.getByTestId('music-volume').innerText(), 'Vol. 25%')
   const beforeMusic = page.viewportSize()
   await page.setViewportSize({ width: 1280, height: 720 })
   assert.ok(await homeMusic.locator('.words').evaluate(words => {
     const title = words.querySelector('.track')
     const original = title.textContent
+    const line = title.getBoundingClientRect().height
     title.textContent = original.repeat(20)
-    words.scrollTop = words.scrollHeight
-    const reached = words.scrollTop > 0 && words.scrollWidth <= words.clientWidth + 1 &&
-      words.lastElementChild.getBoundingClientRect().bottom <= words.getBoundingClientRect().bottom + 1
+    const whole = title.getBoundingClientRect().height >= 1.9 * line && words.scrollWidth <= words.clientWidth + 1 &&
+      words.lastElementChild.getBoundingClientRect().bottom <= words.closest('.card').getBoundingClientRect().bottom
     title.textContent = original
-    words.scrollTop = 0
-    return reached
-  }), 'long tracks still allow reaching the artist')
+    return whole
+  }), 'a long track takes a second line and keeps its artist on the card')
   await page.setViewportSize(beforeMusic)
-  await id('group-music').tap()
+  await homeMusic.locator('.words').tap()
   await id('now-playing').waitFor()
   await text('Paper Sails')
   await text('Test Artist')
@@ -2354,10 +2445,27 @@ async function checkWeek(display) {
   const preview = id('movie-glance')
   const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
+  // The row holds every title and scrolls. Only whole tiles inside it count as shown.
+  const inRow = () => preview.locator('.titles').evaluate(row => {
+    const frame = row.getBoundingClientRect()
+    return [...row.querySelectorAll('.tile')].filter(tile => {
+      const box = tile.getBoundingClientRect()
+      return box.left >= frame.left - 2 && box.right <= frame.right + 2
+    }).map(tile => Number(/Test feature number (\d+)/.exec(tile.textContent)[1]))
+  })
+  const settled = async wanted => {
+    const limit = Date.now() + 8000
+    let titles
+    do {
+      await page.waitForTimeout(100)
+      titles = await inRow()
+    } while (!wanted(titles) && Date.now() < limit)
+    assert.ok(wanted(titles), 'titles shown: ' + titles)
+    return titles
+  }
   const pageOf = async (number, label = 'In theaters') => {
     await glanceShows(page, label, 'Test feature number ' + number, [])
-    const titles = (await preview.innerText()).match(/Test feature number \d+/g)
-    assert.deepEqual(titles, [number, number + 1, number + 2, number + 3].map(n => 'Test feature number ' + n))
+    await settled(titles => titles.join() === [number, number + 1, number + 2, number + 3].join())
     assert.ok(await within(movies))
     assert.equal(await id('movie-detail').count(), 0)
   }
@@ -2372,10 +2480,29 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await pageOf(1)
+  // A line of a caption is whole or absent, never cut through its letters.
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    assert.deepEqual(await preview.locator('.caption').evaluateAll(all => all.flatMap(caption => {
+      const box = caption.getBoundingClientRect()
+      return [...caption.children].filter(line => {
+        const text = line.getBoundingClientRect()
+        return text.height && text.left < box.right - 1 && text.bottom > box.bottom + 1
+      }).map(line => line.textContent)
+    })), [], 'whole caption lines at ' + width)
+  }
+  await pageOf(1)
+  // The posters follow the finger and come to rest on whole tiles, as far on as it went.
   await swipe(0.8, 0.2)
-  await pageOf(5)
+  const moved = await settled(titles => titles.length === 4 && titles[0] > 1)
+  assert.deepEqual(moved, moved.map((_, at) => moved[0] + at))
   await setPanelTime(page, first + 20_000)
-  await pageOf(5)
+  await page.waitForTimeout(300)
+  assert.deepEqual(await inRow(), moved)
+  assert.ok(await movies.getByRole('button', { name: 'Previous titles' }).isEnabled(), 'the way back stays while the clock runs')
+  await swipe(0.2, 0.8)
+  await swipe(0.2, 0.8)
+  await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
   await pageOf(1)
   await movies.getByRole('button', { name: 'Next titles' }).tap()
@@ -2497,46 +2624,43 @@ async function checkWeek(display) {
   await text('Heating')
   await id('back').tap()
   assert.equal(await id('group-countdown').count(), 0)
-  assert.equal(await page.getByText('Countdown', {exact:true}).count(), 1)
+  assert.equal(await page.locator('.scenes').count(), 1)
   const icons = page.locator('.frame svg path[data-icon]')
   assert.ok(await icons.evaluateAll(paths => paths.length >= 31 &&
     paths.every(path => path.hasAttribute('d') && path.getTotalLength() > 0)), 'Home icons have native SVG geometry')
   const countdown = id('group-timers')
-  const countdownTitle = (await countdown.locator('.head .title').innerText()).trim()
   await countdown.tap()
   await id('countdown-detail').waitFor()
   await id('switch-time').tap()
   await id('timer-detail').waitFor()
   await id('switch-time').tap()
   assert.equal(await id('countdown-row').count(), 2)
-  assert.match(await id('countdown-active').innerText(), /Day trip/)
-  await id('countdown-next').tap()
-  await id('countdown-active').getByText('Birthday').waitFor()
+  assert.match(await id('countdown-active').innerText(), /Day trip/i)
+  const featured = id('countdown-active').locator('[aria-hidden=false]')
+  await id('countdown-active').getByRole('button', { name: 'Next' }).tap()
+  await featured.getByText('Birthday').waitFor()
   assert.equal(await id('countdown-active').getAttribute('data-view'), 'browse')
   await id('countdown-live').tap()
-  await id('countdown-active').getByText('Day trip').waitFor()
+  await featured.getByText('Day trip').waitFor()
   assert.equal(await id('countdown-active').getAttribute('data-view'), 'live')
   await send('week birthday')
-  await id('countdown-active').getByText('Birthday').waitFor()
-  assert.match(await id('countdown-active').innerText(), /NOW/)
+  await featured.getByText('Birthday').waitFor()
+  assert.match(await featured.innerText(), /NOW/)
   await id('back').tap()
   const timers = id('group-timers')
-  const timerTitle = timers.locator('.head .title')
-  const quiet = timers.getByTestId('timer-countdown-next')
-  await quiet.waitFor()
-  assert.match(await quiet.innerText(), /Birthday/)
+  const quiet = timers.locator('[aria-hidden=false]')
+  await quiet.getByText('Birthday').waitFor()
   assert.match(await quiet.innerText(), /NOW/)
-  assert.equal((await timerTitle.innerText()).trim(), countdownTitle)
   await quiet.tap()
   await id('countdown-detail').waitFor()
-  assert.equal((await detail.getByRole('heading', { level: 1 }).innerText()).trim(), countdownTitle)
-  assert.match(await id('countdown-active').innerText(), /Birthday/)
+  assert.equal((await detail.getByRole('heading', { level: 1 }).innerText()).trim(), 'Countdown')
+  assert.match(await featured.innerText(), /Birthday/i)
   await id('back').tap()
   await home()
   // The source can go idle with the last active item still in its attributes.
   await send('week countdown_idle')
   await id('timer-glance-idle').waitFor()
-  assert.equal((await timerTitle.innerText()).trim(), 'Timers')
+  assert.equal((await timers.locator('.head .title').innerText()).trim(), 'Timers')
   assert.equal(await quiet.count(), 0)
   await timers.tap()
   await id('timer-detail').waitFor()
@@ -2547,14 +2671,13 @@ async function checkWeek(display) {
   for (const [command, status] of [['pause', 'paused'], ['run', 'active'], ['ring', 'ringing']]) {
     await send('week ' + command)
     await timers.locator('[data-status="' + status + '"]').waitFor()
-    assert.equal((await timerTitle.innerText()).trim(), 'Timers')
     assert.ok(await within(timers), 'three active rows fit the fixed slot')
   }
   assert.equal(await timers.locator('[data-status]').count(), 3)
-  assert.equal(await timers.locator('[data-status]').first().getAttribute('data-status'), 'ringing')
-  assert.equal(await id('timer-countdown-next').count(), 0)
+  // A ring takes the attention, not another timer's place.
+  assert.deepEqual(await timers.locator('[data-status]').evaluateAll(rows => rows.map(row => row.dataset.timer)), ['1', '2', '3'])
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  assert.equal(await page.getByText('Countdown', {exact:true}).count(), 0)
+  assert.equal(await page.locator('.scenes').count(), 0)
   await timers.tap()
   await id('timer-detail').waitFor()
   for (const word of ['Tea', 'Ringing', 'Pasta', 'Bread']) await text(word)
@@ -2576,12 +2699,12 @@ async function checkWeek(display) {
   const current = lunchReport.schoolDays.filter(row => row.date === date)
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
-  assert.equal(await menu.getAttribute('data-date'), date)
   // The card's heading names the day the menu is for.
   assert.match(await lunch.getByTestId('lunch-date').innerText(), new RegExp('^(?:Today|Tomorrow|Next) · ' + new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
   }).format(new Date(date + 'T12:00:00Z')) + '$'))
   assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
+  assert.deepEqual(lunchReport.schoolCard.rows.map(row => row.title), current.map(row => row.title))
   const sections = menu.getByTestId('lunch-school-section')
   const ports = menu.getByTestId('lunch-menu-scroll')
   assert.equal(await sections.count(), 2)
@@ -2727,7 +2850,10 @@ async function checkWeek(display) {
   const schedule = id('group-schedule')
   const scheduleGlance = schedule.getByTestId('schedule-glance')
   const rows = scheduleGlance.getByTestId('schedule-row')
-  const scheduleRow = date => rows.and(scheduleGlance.locator(`[data-date="${date}"]`))
+  // The card has one row for today and one for the next school day, in that order.
+  const scheduleRow = date => rows.nth(scheduleDates.indexOf(date))
+  const monthDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })
+  const dateNames = () => rotationReport?.schoolCard?.rows.map(row => row.title)
   // Republish just before checking Home. The rest of the week test may have crossed New York midnight.
   let { scheduleDates } = await send('week schedule_current')
   const nyDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short' })
@@ -2748,7 +2874,9 @@ async function checkWeek(display) {
     { date: next, day: 2, note: '', icons: ['palette'] },
   ]
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
-  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  assert.equal(await rows.count(), 2)
+  assert.equal(rotationReport.schoolCard.today, today)
+  assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
   assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
   assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
@@ -2810,11 +2938,14 @@ async function checkWeek(display) {
   await send('week summer')
   await page.waitForFunction(() => !/Partial/.test(document.querySelector('[data-testid="school-detail"]')?.innerText ?? 'Partial'))
   assert.equal(rotationReport?.state, null)
-  assert.equal(rotationReport?.schoolOut, true)
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
+  assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
   await id('back').tap()
   await home()
-  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  assert.equal(await rows.count(), 2)
+  // The season input says so on its own, although the calendar still lists classes today.
+  assert.match(await scheduleRow(today).innerText(), /Today[^]*No school/i)
+  assert.equal(await scheduleRow(today).locator('[data-icon]').count(), 0)
   assert.doesNotMatch(await schedule.innerText(), /Unavailable|not updating/)
   await setPanelTime(page, null)
 
@@ -2897,23 +3028,35 @@ async function checkWeek(display) {
 
 module.exports = { withDisplay, checkBoard, checkDoorTime }
 
-if (require.main === module) (async () => {
-  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
-  try {
-    assert.match(browser.version(), /^134[.]/)
+// CI runs the two parts on separate runners: `connected.cjs measured` holds the
+// timed LAN checks, `connected.cjs views` everything else. Without a name both run.
+const parts = {
+  views: async (browser) => {
     await withDisplay(browser, 'token', checkToken)
     console.log(
       'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
       browser.version(),
     )
-    await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
+  },
+  measured: async (browser) => {
+    await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
+  },
+}
+
+if (require.main === module) (async () => {
+  const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)
+  assert.ok(names.every(name => Object.hasOwn(parts, name)), 'name a part: ' + Object.keys(parts).join(', '))
+  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
+  try {
+    assert.match(browser.version(), /^134[.]/)
+    for (const name of names) await parts[name](browser)
   } finally {
     await browser.close()
   }

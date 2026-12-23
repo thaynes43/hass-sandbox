@@ -1,6 +1,6 @@
 import { brightnessPercent, type Entry } from './view-model.ts'
 import type { SessionState } from './session.ts'
-import { bindGrants, playerReady, type Playback, type Send } from './device-grants.ts'
+import { bindGrants, playerReady, type Handle, type Playback, type Send } from './device-grants.ts'
 
 interface Action {
   enabled: boolean
@@ -26,6 +26,8 @@ export interface DeviceControls {
   volume(entry: Entry): Level | undefined
   action(entry: Entry, operation: Operation): Button | undefined
   adjustments(entry: Entry): Adjustment[]
+  /** One granted operation by name, for the detail sheet's own controls. */
+  handle(entry: Entry, operation: string, valid: boolean): Handle | undefined
   /** The pending action, then the next granted action or a disabled last result. */
   playback(entry: Entry): Playback | undefined
 }
@@ -39,6 +41,9 @@ const doorButtons = [
   ['stop_door', 'Stop', 'entry-stop'],
   ['open_door', 'Open', 'entry-up', 'open', 'opening'],
 ] as const
+
+/** What a command says when nobody answered it. A refusal has its own words. */
+const SILENCE = new Set(['Not confirmed', 'No confirmation'])
 
 // An observed direction can outlive the command or come from another panel.
 // A local Stop takes precedence while both it and the original move are pending.
@@ -56,7 +61,10 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
   const pending = stop ?? buttons.find(b => b.action?.pending)
   const result = buttons.find(b => b.action?.note) ?? pending
-  const feedback = result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
+  // The command gave up waiting, but the house has not: every display still reads Unlocking.
+  const waits = entry.pending && moving && !pending && (!result || SILENCE.has(result.action!.note))
+  const feedback = waits ? { verb: moving.verb, pending: false, note: 'Not confirmed yet' } :
+    result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
   // Never animate over a fault or a missing reading, or suggest reverse motion.
   const busy = moving ? stop ?? moving : buttons.some(b => b.current) ? pending : undefined
   return { buttons, next: buttons.find(b => b.action?.enabled), feedback, busy }
@@ -104,7 +112,8 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
         (state === 'open' && typeof position === 'number' && position > 0 && position < 100)
     }
     case 'shade_close': return state === 'open' || state === 'opening'
-    case 'shade_stop': return state === 'opening' || state === 'closing'
+    // Shades moved by a scene report only where they end, so a moving one can say open.
+    case 'shade_stop': return /^(open|clos)(ing|ed)?$/.test(state ?? '')
   }
 }
 
@@ -166,7 +175,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
     }
 
     return {
-      has, action, adjustments, playback,
+      has, handle, action, adjustments, playback,
       power(entry) {
         const a = handle(entry, 'set', entry.state === 'on' || entry.state === 'off')
         if (!a) return

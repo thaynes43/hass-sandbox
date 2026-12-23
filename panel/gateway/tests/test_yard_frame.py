@@ -103,7 +103,7 @@ def test_names_are_pinned_to_the_checked_in_card() -> None:
     assert re.findall(r"^\s+dark_mode_image" + upload, text, re.MULTILINE) == [YARD_SOURCES["dusk"]]
     assert dict(YARD_SOURCES).keys() == {"day", "dusk"} and YARD_SOURCES["day"] != YARD_SOURCES["dusk"]
     assert YARD_LIMITS.max_input_bytes == MAX_YARD_BYTES == 5 * 1024 * 1024 > 4_322_854
-    assert (YARD_LIMITS.max_width, YARD_LIMITS.max_height, YARD_LIMITS.max_output_bytes) == (1440, 960, 275_000)
+    assert (YARD_LIMITS.max_width, YARD_LIMITS.max_height, YARD_LIMITS.max_output_bytes) == (1600, 900, 275_000)
 
 
 def test_yard_byte_limit_is_isolated_from_the_camera_limit() -> None:
@@ -283,9 +283,9 @@ def test_failures_cool_down_and_stale_renders_are_read_again() -> None:
         clock.t += 6.0  # one browser retry
         reader.data = _PNG + b"fresh"
         assert await yard.get("day") == _JPEG + b"fresh" and reader.calls == ["day", "day"]
-        clock.t += 3599.0
+        clock.t += 86_399.0
         assert await yard.get("day") == _JPEG + b"fresh" and len(reader.calls) == 2
-        clock.t += 1.0  # an hour old: never returned again
+        clock.t += 1.0  # a day old: never returned again
         reader.data = CameraReadError("timeout")
         assert await _reason(yard, "day") == "unavailable" and len(reader.calls) == 3
         clock.t += 6.0  # one browser retry
@@ -323,4 +323,4 @@ def test_an_original_larger_than_the_camera_limit_becomes_a_bounded_stripped_jpe
     out = asyncio.run(go())
     assert out.startswith(_JPEG) and 0 < len(out) <= 275_000 and b"synthetic-comment" not in out
     im = Image.open(io.BytesIO(out))
-    assert im.format == "JPEG" and im.width <= 1440 and im.height <= 960 and not im.getexif()
+    assert im.format == "JPEG" and im.width <= 1600 and im.height <= 900 and not im.getexif()

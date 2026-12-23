@@ -44,13 +44,12 @@ test('a tap or drag previews locally and sends one whole percentage on release',
   assert.equal(calls.length, 1)
 })
 
-test('a changed player, revision, grant or pending state cancels a held drag', () => {
+test('another speaker, a lost grant or a pending state cancels a held drag, a new track does not', () => {
   const { calls, shown, drag, volume, at, key } = slider()
   for (const end of [
     () => drag.cancel(),
     () => drag.keydown(key('Escape'), player, volume),
     () => drag.sync({ ...player, id: 'two' }, volume),
-    () => drag.sync({ ...player, revision: 'second' }, volume),
     () => drag.sync(player, { ...volume, pending: true }),
     () => drag.sync(player, { ...volume, enabled: false }),
     () => drag.sync(undefined, undefined),
@@ -61,6 +60,10 @@ test('a changed player, revision, grant or pending state cancels a held drag', (
     assert.deepEqual(calls, [])
     assert.equal(shown.at(-1), null)
   }
+  drag.down(at(200), player, volume)
+  drag.sync({ ...player, revision: 'second', title: 'Next track' }, volume)
+  drag.up(at(200))
+  assert.deepEqual(calls, [50])
 })
 
 test('synthetic events, secondary presses, invalid geometry and failed capture cannot set volume', () => {

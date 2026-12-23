@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { faultText, noticeControl, OFF, parseNoticeState, type ControlView, type Live } from '../src/core/notice-control.ts'
+import { noticeControl, OFF, parseNoticeState, type ControlView, type Live } from '../src/core/notice-control.ts'
+import { faultText } from '../src/core/notice-tile.ts'
 
 const TOKEN = 'a'.repeat(32)
 const OTHER = 'b'.repeat(32)

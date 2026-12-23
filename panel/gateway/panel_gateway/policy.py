@@ -110,6 +110,10 @@ class ActionSpec:
     # Optional proof using the dispatch-time value and this event's explicit
     # state/declared attributes. It never borrows attributes from the live cache.
     confirm_observation: ObservationConfirm | None = None
+    # Optional, for a call that may leave the target exactly as HA already reports it, such
+    # as Stop on a shade at rest: no later event can then prove it. It judges only the value
+    # at dispatch. When True, HA's acceptance of the call is the whole confirmation.
+    settled: Callable[[Any], bool] | None = None
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""

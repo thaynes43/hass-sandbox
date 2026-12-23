@@ -3,7 +3,7 @@
 
 /* Rooms and card details share a spacious viewport sheet, flush at the bottom.
    The side/top buffer remains available for dismissal on a wall display. */
-.frame .scrim { top: 0; right: 0; bottom: 0; left: 0; z-index: 3; }
+@starting-style { .scrim { opacity: 0; } }
 .frame .scrim.under-sheet { background: transparent; }
 main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
 .frame main .room,
@@ -27,7 +27,6 @@ main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
   overflow: hidden;
   overscroll-behavior: contain;
 }
-.frame main .room > .detail:not(.cctv) { left: calc(var(--inset) + 12px); right: calc(var(--inset) + 12px); }
 @media (max-width: 900px) {
   main { --inset: 16px; }
   .roomhead, .detail > .line { flex-wrap: wrap; }
