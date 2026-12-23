@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { cameraLabels } from '../core/camera-labels.ts'
   import { cameraFeedKeys, watchCameras, type CameraSelection } from '../core/camera-view.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, themeOpen } from '../shell/runtime.ts'
+  import { detail, session, themeOpen } from '../shell/runtime.ts'
   import CameraVideo from './CameraVideo.svelte'
   import type { CameraPhase } from './camera-video.ts'
 
+  interface Named { cameraName?: string }
   let { entries, epoch, demand, inline }: { inline?: boolean; entries: readonly Entry[]; epoch: number | null; demand: string } = $props()
-  const labels = $derived(cameraLabels(entries))
+  const live = session.state
   let visible = $state.raw(!document.hidden)
   // Stable across unrelated diffs and label changes. Keep missing readings
   // in their slots, but never request a picture for one.
@@ -96,7 +96,8 @@
   {#each entries.filter(e => !selected || e.key === selected) as entry (entry.key)}
     {@const url = frames?.get(entry.key)}
     {@const available = keys.split(',').includes(entry.key)}
-    {@const label = labels.get(entry.key)}
+    <!-- The gateway names the wall as a whole, so a tile keeps its name when it is enlarged. -->
+    {@const label = ($live.model?.[entry.key] as Named | undefined)?.cameraName ?? entry.label}
     <article class="preview">
       {#if available && url}
         <img src={url} alt="" onerror={() => feed.failed(entry.key, url)} />
