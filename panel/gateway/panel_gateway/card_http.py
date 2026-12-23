@@ -27,8 +27,10 @@ from panel_gateway.camera_http import (
     _session_for,
 )
 from panel_gateway.card_context import CardContext
+from panel_gateway.connected import ConnectedFeature
 from panel_gateway.gateway import Gateway, TokenBucket
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
+from panel_gateway.room_power import item_key
 
 PATH = "/assets/card-actions"
 _NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch"})
@@ -60,6 +62,30 @@ class _Handler:
         ):
             raise ValueError("invalid card declaration")
         return cls(module.handle, fields, services, targets)
+
+
+def _home_climate(gateway: Gateway, handler: _Handler) -> tuple[_Handler, frozenset[str]]:
+    # A room grant can name the same thermostat as a read-only Home tile.
+    # Check the exact compiled Home grant before caching private capabilities.
+    policy = gateway.config.policy
+    profile = policy.profiles.get(CONTROL_PROFILE_ID)
+    home = policy.views.get("home")
+    targets: set[str] = set()
+    sensors: set[str] = set()
+    if profile is not None and home is not None and "home" in profile.views:
+        for key in home.features:
+            feature = policy.features[key]
+            if not isinstance(feature, ConnectedFeature) or feature.group != "climate":
+                continue
+            entity = feature.entity
+            if key != item_key("home", entity):
+                continue
+            if feature.kind in ("sensor", "binary_sensor"):
+                sensors.add(entity)
+            elif feature.kind == "climate" and entity in handler.targets and key + ".temperature" in profile.actions:
+                targets.add(entity)
+    fields = {e: keys for e, keys in handler.fields.items() if e in targets}
+    return _Handler(handler.handle, fields, handler.services, frozenset(targets)), frozenset(targets | sensors)
 
 
 async def _body(request: Request) -> tuple[str, dict[str, Any]]:
@@ -100,6 +126,9 @@ def mount_card_actions(
     if not handlers.keys() <= _NAMES:
         raise ValueError("unknown card")
     modules = {name: _Handler.compile(module) for name, module in handlers.items()}
+    climate_sources: frozenset[str] = frozenset()
+    if "climate" in modules:
+        modules["climate"], climate_sources = _home_climate(gateway, modules["climate"])
     # Another wall browsing a room may have subscribed its speaker. Shared
     # subscriptions confer no rights on a Home music session.
     if "music" in modules:
@@ -154,9 +183,11 @@ def mount_card_actions(
         if name in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
+        if name == "climate":
+            sources = climate_sources
         ctx = CardContext(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
-            _restricted=name == "music",
+            _restricted=name in {"music", "climate"},
         )
         busy.add(name)
         try:
