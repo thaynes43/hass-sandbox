@@ -208,9 +208,9 @@ export default defineConfig(({ mode, command }) => {
           // Imports and the preload table repeat these URLs across the lazy
           // views. Keep the content hash and use the manifest for source names.
           // The browser fault test intercepts Diagnostics by its public name.
-          // Six characters tell one build's file from the next.
-          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash:6].js',
-          assetFileNames: ({ names: [name = ''] }) => name.endsWith('.css') && name !== 'index.css' ? 'assets/c-[hash:6].css' : 'assets/[name]-[hash][extname]',
+          // The server only knows names that end in a hash of eight characters (`_ASSET` in serve.py).
+          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash].js',
+          assetFileNames: ({ names: [name = ''] }) => name.endsWith('.css') && name !== 'index.css' ? 'assets/c-[hash].css' : 'assets/[name]-[hash][extname]',
         },
       },
       // Every chrome134 browser supports modulepreload natively, so the polyfill

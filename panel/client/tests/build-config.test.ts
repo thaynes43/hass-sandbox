@@ -13,6 +13,22 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
   assert.deepEqual(resolved.build?.modulePreload, { polyfill: false })
 })
 
+test('every built file has a name that the server serves', () => {
+  const server = readFileSync(join(import.meta.dirname, '..', '..', 'runtime', 'serve.py'), 'utf8')
+  const pattern = /^_ASSET = re\.compile\(r"(.+)"\)$/m.exec(server)?.[1]
+  assert.ok(pattern)
+  const { build } = (config as (env: { command: 'build'; mode: string }) => UserConfig)({ command: 'build', mode: 'production' })
+  const output = build?.rolldownOptions?.output as { chunkFileNames(chunk: { name: string }): string; assetFileNames(asset: { names: string[] }): string }
+  const named = (rule: string, name: string) => rule.replace('[name]', name.replace(/\.\w+$/, '')).replace('[hash]', 'aB3_-xY9').replace('[extname]', /\.\w+$/.exec(name)?.[0] ?? '')
+  for (const file of [
+    ...['Diagnostics', 'sheet'].map(name => named(output.chunkFileNames({ name }), name)),
+    ...['index.css', 'sheet-styles.css', 'Roboto.woff2'].map(name => named(output.assetFileNames({ names: [name] }), name)),
+  ]) {
+    assert.match(file, /^assets\//)
+    assert.match(file.slice(7), new RegExp(`^(?:${pattern})$`), file)
+  }
+})
+
 // This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
 test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
   const [home, ...others] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
