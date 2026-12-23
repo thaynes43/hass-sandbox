@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { parseServerMessage } from '../src/core/protocol.ts'
+import { parseServerMessage, type Model } from '../src/core/protocol.ts'
 import { ConnectedPanelSession, ReadOnlyPanelSession } from '../src/core/session.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 

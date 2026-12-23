@@ -98,7 +98,7 @@
 </div>
 
 <style>
-  .slide { position: relative; flex: 1; min-width: 0; height: 64px; overflow: hidden; border-radius: 18px; background: var(--track, var(--high)); }
+  .slide { position: relative; flex: 1 0 auto; height: 64px; overflow: hidden; border-radius: 18px; background: var(--track, var(--high)); }
   .upright { flex: none; width: 128px; height: 320px; border-radius: 30px; }
   i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: var(--fill, var(--primary)); }
   .upright > i { inset: auto 0 0; width: auto; height: calc(var(--at) * 100%); }
