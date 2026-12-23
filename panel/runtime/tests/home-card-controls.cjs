@@ -697,7 +697,7 @@ async function music(wall) {
   await checkCard(wall, 'music', 'music', () => ({ players: 'none' }), async calls => {
     await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()
     assert.deepEqual([await launch.count(), await id('music-player').count()], [0, 0])
-    assert.ok(await id('music-toggle').isDisabled())
+    assert.ok(await detail.getByTestId('music-toggle').isDisabled())
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
 }
