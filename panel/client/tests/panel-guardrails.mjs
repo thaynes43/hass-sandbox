@@ -6,6 +6,7 @@ import ts from 'typescript'
 const ENTRY = 'index.html'
 const MAIN = 'src/main.ts'
 const APP = 'src/App.svelte'
+const DOCK = 'src/views/Dock.svelte'
 const HOME = 'src/views/Home.svelte'
 const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
@@ -14,7 +15,6 @@ const ALARM = 'src/views/TimerAlarm.svelte'
 const TIMER_DETAIL = 'src/views/TimerDetail.svelte'
 const SCENES = 'src/views/CountdownWords.svelte'
 const NOTICES = 'src/views/NoticeGlance.svelte'
-const NOTICE_CONTROLS = 'src/views/NoticeControls.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
 const PHOTO_CARD = 'src/views/PhotoGlance.svelte'
@@ -32,6 +32,9 @@ const MUSIC_ASSISTANT = 'src/views/MusicAssistant.svelte'
 const VOLUME = 'src/views/VolumeSlider.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
+const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
+const MOVIE_DISMISS = 'src/views/MovieDismiss.svelte'
+const POSTER = 'src/views/Poster.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const BOARD = 'src/views/BoardDetail.svelte'
 const DRAW = 'src/views/BoardDraw.svelte'
@@ -107,8 +110,8 @@ function previewStyle(file, owner, directive) {
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
-  ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, NOTICE_CONTROLS, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
+  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
+  ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
@@ -273,6 +276,13 @@ function nestedView(file, node, parents, component) {
       "$effect(()=>{if(ticking&&!TimerAlarm)voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
   }
+  // Dismissing loads on a touch of the cross, which only a display with grants has.
+  if (file === MOVIE_GLANCE && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&may&&Dismiss&&asking") {
+    const value = name => compact(variable(component.scripts[0], name)?.getText() ?? '')
+    if (value('may') === "$derived(room>2&&'grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0)" &&
+        value('asking') === '$derived(rows.find(row=>name(row)===asked))' && method('ask').some(step => compact(step.getText()).startsWith(
+      "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
+  }
   // The same rule as the ring: only the controls build loads it, for a display with grants.
   if (file === MUSIC_GLANCE && branches.at(-1) === 'acts&&MusicTile') {
     const source = component.scripts[0].statements.filter(ts.isExpressionStatement).map(step => compact(step.getText()))
@@ -285,13 +295,6 @@ function nestedView(file, node, parents, component) {
   if (file === APP && branches.at(-1) === '$assistant' && text(node) === '<View{url}/>' &&
       parents.some(parent => parent.type === 'Fragment' &&
         parent.nodes.some(item => item.type === 'ConstTag' && text(item) === '{@const{View,url}=$assistant}'))) return MUSIC_ASSISTANT
-  if (file === NOTICES && branches.at(-1) === 'acts&&NoticeControls') {
-    const source = component.scripts[0].statements
-    if (compact(variable(component.scripts[0], 'acts')?.getText() ?? '').startsWith("$derived(import.meta.env.VITE_PANEL_CONTROLS==='1'&&'grants'in$live&&") &&
-        source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-          "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&acts&&!NoticeControls){voidimport('./NoticeControls.svelte').then(module=>NoticeControls=module.default,",
-        ))) return NOTICE_CONTROLS
-  }
   if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
     const source = component.scripts[0].statements
     if (compact(variable(component.scripts[0], 'watching')?.getText() ?? '') === '$derived(!!camera&&!!epoch)' &&
@@ -502,13 +505,17 @@ function inspectHome(files, components, scripts, report) {
         const slide = file === CAROUSEL && name === 'img' && ++photos === 1 && component.source.includes(
           '{@const url = slide.src && held[slide.src]}') && compact(component.source.slice(node.start, node.end)) ===
           "<imgsrc={url}alt=''decoding='sync'draggable='false'onerror={()=>fail(slide.src!)}onload={(event)=>voiddecoded(event,slide.key)}/>"
+        // One poster, from an object URL that the poster store holds, by its approved revision.
+        const poster = file === POSTER && name === 'img' && ++photos === 1 &&
+          compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
+          compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !slide && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -522,7 +529,7 @@ function inspectHome(files, components, scripts, report) {
           const href = attr(node, 'href')
           const expression = href[0]?.expression
           const internal = href.length === 1 && (href[0].data?.startsWith('#') ||
-            (file === APP && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
+            ((file === APP || file === DOCK) && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
           if (!internal) complain(file, 'link leaves the internal panel routes')
         }
       }
@@ -543,8 +550,8 @@ function inspectHome(files, components, scripts, report) {
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
             (file === GROUP && node.name === 'TimerAlarm') || (file === MUSIC_GLANCE && node.name === 'MusicTile') ||
-            (file === NOTICES && node.name === 'NoticeControls') || (file === APP && node.name === 'View') ||
-            (file === ACCESS && node.name === 'CameraDetail')) {
+            (file === APP && node.name === 'View') ||
+            (file === MOVIE_GLANCE && node.name === 'Dismiss') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)
           else if (target) visit(target)

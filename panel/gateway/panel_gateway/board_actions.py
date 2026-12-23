@@ -211,20 +211,22 @@ def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
     if type(sleeping) is not bool or "current_source" not in published or "current_frame" not in published:
         raise ValueError("unavailable")
 
-    # Before the first controller sync the configuration app reports "none".
-    # True idle is an explicit null pair. A dropped field cannot prove idle.
+    # Before the first controller sync the configuration app reports "none", and nothing
+    # yet says the controller is listening. True idle is an explicit null pair.
+    # A frame that cannot be drawn (another app may use a tile the card does not map) hides
+    # only the picture. The source still says whose it is, so the controls keep working.
     source, raw = published["current_source"], published["current_frame"]
     frame = board_frame(raw)
     if source is None and raw is None:
         source = ""
-    elif not isinstance(source, str) or not source or source == "none" or frame is None:
+    elif not isinstance(source, str) or not source or source == "none":
         raise ValueError("unavailable")
 
     manual = source == "user"
     # A clock tick must not refuse a message being written, so an automation counts only
-    # by its source. Replacing someone's own message counts by what it says.
+    # by its source. Replacing someone's own message counts by what it says, readable or not.
     return published, _Board(
-        rev=_token("board", source, sleeping, frame if manual else ""), frame=frame,
+        rev=_token("board", source, sleeping, (frame or str(raw)) if manual else ""), frame=frame,
         source=source, sleeping=sleeping, manual=manual,
     )
 

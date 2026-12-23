@@ -288,6 +288,39 @@ async function notices(wall) {
   })
 }
 
+// Home's button means the notice on screen. The publisher's newest can still be waiting for its picture.
+async function lateNotice(wall, send) {
+  const { id, page } = wall
+  const art = '**/assets/art/*'
+  const shown = id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]')
+  const calls = []
+  const intercept = route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'notice') calls.push(body)
+    return route.fulfill({ json: {} })
+  }
+  const never = () => {}
+  await shown.filter({ hasText: 'Recycling day' }).waitFor()
+  await page.route(art, never)
+  await page.route(endpoint, intercept)
+  try {
+    const asked = page.waitForRequest(request => request.url().includes('/assets/art/'))
+    await send('week notice_new')
+    await asked
+    // Long enough for a card that goes by the publisher to take the new one for settled.
+    await page.waitForTimeout(1500)
+    assert.equal((await shown.innerText()).trim(), 'Recycling day')
+    const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
+    await id('notice-clear').tap()
+    await sent
+    assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
+  } finally {
+    await page.unroute(endpoint, intercept)
+    await page.unroute(art, never)
+    await send('week notice_restore')
+  }
+}
+
 async function movies(wall) {
   const { id } = wall
   const key = 'e'.repeat(24)
@@ -559,6 +592,7 @@ async function homeCards(wall, spectator, send) {
   await timer(wall, spectator, send)
   await alarm(wall, spectator, send)
   await notices(wall)
+  await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
   await speaker(wall)

@@ -27,9 +27,12 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
-  ['a changed notice controls import', 'src/views/NoticeGlance.svelte', "void import('./NoticeControls.svelte')", "void import('./Other.svelte')", /R11.*untraced component NoticeControls/],
-  ['notice controls on a viewer', 'src/views/NoticeGlance.svelte', '{#if acts && NoticeControls}', '{#if NoticeControls}', /R11.*untraced component NoticeControls/],
-  ['notice controls without a grant', 'src/views/NoticeGlance.svelte', "&& 'grants' in $live &&", '&&', /R11.*untraced component NoticeControls/],
+  ['a changed dismiss import', 'src/views/MovieGlance.svelte', "void import('./MovieDismiss.svelte')", "void import('./Other.svelte')", /R11.*untraced component Dismiss/],
+  ['a dismiss cross on a display that only looks', 'src/views/MovieGlance.svelte', "'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0", 'true', /R11.*untraced component Dismiss/],
+  ['a dismiss question for another title', 'src/views/MovieGlance.svelte', 'name(row) === asked', 'asked', /R11.*untraced component Dismiss/],
+  ['a poster from another address', 'src/views/Poster.svelte', '$held.get(revision)?.src', "'https://posters.example/' + revision", /R11.*Poster.*<img>/],
+  ['a second image beside a poster', 'src/views/Poster.svelte', '{:else}', '<img src={revision} alt="" />{:else}', /R11.*Poster.*<img>/],
+  ['a faster poster retry', 'src/core/posters.ts', '10_000', '100', /R12.*posters\.ts.*sub-second/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
   ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({facts.share})"', 'style:width="{facts.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
@@ -122,6 +125,7 @@ const regressions = [
   ['an external entry resource', 'index.html', '</head>', '<link rel="stylesheet" href="//example.test/style.css"></head>', /R11.*index\.html.*<link>/],
   ['an external script import', 'src/views/Home.svelte', '</script>', 'import "https://example.test/camera.js"</script>', /R11.*Home\.svelte.*external.*import/],
   ['an auto-sized Home track', 'src/styles/kitchen.css', 'repeat(48, minmax(0, 1fr))', 'repeat(48, auto)', /R11.*kitchen\.css.*\.home.*grid-template-rows/],
+  ['a dock link that leaves the panel', 'src/views/Dock.svelte', 'href={hrefFor(`rooms/${slug}`)}', "href={'https://rooms.example/' + slug}", /R11.*Dock.*link leaves the internal panel routes/],
   ['unregistered retained Home', 'src/App.svelte', 'load={ROUTE_MODULES.home}', 'load={other}', /R11.*App.svelte.*untraced ModuleSlot/],
   ['backdrop filtering in scoped CSS', 'src/views/Room.svelte', '</style>', 'section { -webkit-backdrop-filter: saturate(2); }</style>', /R12.*Room\.svelte.*backdrop-filter/],
   ['blur even in a custom property', 'src/styles/app.css', '', ':root { --effect: blur(8px) }', /R12.*app\.css.*blur/],

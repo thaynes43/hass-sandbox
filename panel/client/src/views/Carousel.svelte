@@ -23,7 +23,7 @@
   import Icon from '../shell/Icon.svelte'
   import { foreground, session, themeOpen } from '../shell/runtime.ts'
 
-  let { slides, at, label, icon, more, turn, paused, pause, tap, children, foot }: {
+  let { slides, at, label, icon, more, turn, paused, pause, tap, seen, children, foot }: {
     slides: readonly T[]
     /** The slide to show. It appears once its picture is ready. */
     at: number
@@ -42,6 +42,8 @@
     pause?: () => void
     /** A tap or Enter on the picture. */
     tap?: () => void
+    /** Told which slide is on screen, as it starts to come in. That can be long after `at` when its picture is slow. */
+    seen?: (slide: T) => void
     /** The words of one slide, which move with it. */
     children?: Snippet<[slide: T]>
     /** The start of the button bar, in place of the dots, which it is given to place or leave out. */
@@ -114,10 +116,12 @@
     if (dragging || moving) return
     if (!goal || !shown || goal.key === shown.key) {
       shown = goal
+      if (goal) seen?.(goal)
       if (!more) asked = 0
       if (x) glide(0)
     } else if (ready(goal)) {
       const next = coming = goal
+      seen?.(next)
       side = asked || sideOf(slides, shown.key, next.key)
       asked = 0
       glide(-side, () => {

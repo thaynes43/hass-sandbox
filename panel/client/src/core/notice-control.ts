@@ -1,3 +1,4 @@
+import { faultText } from './notice-tile.ts'
 import { isModel } from './protocol.ts'
 
 /**
@@ -50,16 +51,6 @@ export function parseNoticeState(raw: unknown): NoticeState | null {
 }
 
 const MOVED = 'The display changed first, so nothing was dismissed.'
-const FAULTS: Readonly<Record<string, string>> = {
-  conflict: 'The display changed first, so nothing was sent.',
-  unconfirmed: 'Not confirmed. Check the notices before you try again.',
-  busy: 'Another display is changing this. Try again in a moment.',
-}
-
-export function faultText(error: unknown): string {
-  const code = error instanceof Error ? error.message : ''
-  return Object.hasOwn(FAULTS, code) ? FAULTS[code] : 'Not available right now.'
-}
 
 export function sameNotice(notice: DisplayNotice | null, live: Live): boolean {
   return notice !== null && notice.text === live.text && notice.createdAt === live.createdAt
