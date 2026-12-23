@@ -203,11 +203,13 @@ test('a mixed group counts every typed entry once, most urgent first, and claims
     a10: raw('input_text', '  2 of 5 made_up summary\nsecond line ', {}, 'locks', 'Summary'),
     a11: raw('input_select', 'made_up_choice', {}, 'locks', 'Choice'),
     a12: raw('binary_sensor', 'on', { device_class: 'problem' }, 'locks', 'Twelfth'),
+    a13: { ...raw('lock', 'locked', {}, 'locks', 'Thirteenth'), pending: 'error' },
   }
   const entries = entriesOf(model, 'locks')
   const view = accessView(entries, NOW)
   assert.deepEqual(view.counts.map(({ text, flag }) => [text, flag]), [
     ['1 jammed', 'fail'],
+    ['1 failed', 'fail'],
     ['1 unlocked', 'warn'],
     ['1 open', 'warn'],
     ['1 moving', 'warn'],
@@ -221,10 +223,10 @@ test('a mixed group counts every typed entry once, most urgent first, and claims
   assert.equal(view.counts.reduce((sum, { count }) => sum + count, 0), typed.length)
   // Each exception leads the clear readings and the helpers.
   assert.deepEqual(view.tiles.map((tile) => tile.entry.key), [
-    'a02', 'a03', 'a07', 'a06', 'a04', 'a05', 'a01', 'a08', 'a09', 'a10', 'a11', 'a12',
+    'a02', 'a13', 'a03', 'a07', 'a06', 'a04', 'a05', 'a01', 'a08', 'a09', 'a10', 'a11', 'a12',
   ])
   // Reported helpers keep their own words, readings and attributes.
-  const [summary, choice, problem] = view.tiles.slice(9)
+  const [summary, choice, problem] = view.tiles.slice(10)
   assert.deepEqual([summary.value, summary.note, summary.status], ['2 of 5 made_up summary\nsecond line', true, null])
   assert.deepEqual([choice.value, choice.note, choice.flag], [describe(entries[10], NOW).value, false, ''])
   assert.deepEqual([problem.value, problem.tone, problem.status], ['Problem', 'on', null])
@@ -415,6 +417,7 @@ test('the complete entry group compares each lock to its own expected state and 
   assert.equal(planCard(unexpected, 1, 20).hiddenAttention, 1)
   assert.equal(planCard(unexpected, 2, 20).rows[0].entry.key, 'door4')
   assert.equal(ok.counts[0].text, 'All OK')
+  assert.equal(ok.counts[0].entry, undefined)
   const last = ok.tiles.find(tile => tile.entry.key === 'door4')
   assert.equal(last?.value, 'Unlocked')
   assert.equal(last?.flag, '')
@@ -423,6 +426,7 @@ test('the complete entry group compares each lock to its own expected state and 
   for (const state of ['locked', 'unknown', null, 'unavailable', 'locking', 'unexpected', 'open', 'jammed']) {
     const issue = summary({ door4: { ...model.door4, state } })
     assert.equal(issue.counts[0].count, 1)
+    assert.equal(issue.counts[0].entry?.label, 'Studio', 'one exception names itself on Home')
     assert.equal(issue.counts[0].text, state === 'jammed' ? 'Jammed' : 'Check Studio')
     assert.equal(issue.tiles[0].entry.key, 'door4')
     assert.ok(issue.counts[0].flag)
@@ -431,6 +435,7 @@ test('the complete entry group compares each lock to its own expected state and 
   assert.equal(multiple.tiles[0].status, 'jammed')
   assert.equal(multiple.counts[0].flag, 'fail')
   assert.equal(multiple.counts[0].count, 2)
+  assert.equal(multiple.counts[0].entry, undefined)
   for (const state of ['on', null]) {
     assert.notEqual(summary({ contact: raw('binary_sensor', state, { device_class: 'door' }) }).counts[0].text, 'All OK')
   }
@@ -476,7 +481,81 @@ test('the four-lock sheet puts controls first and keeps warnings and sensor stat
   const { tiles, counts } = accessSheet(entries, NOW)
   assert.deepEqual(tiles.map(t => t.entry.key), ['a', 'b', 'c', 'd', 'contact'])
   assert.equal(tiles.at(-1)?.status, 'open')
-  assert.equal(counts[0].text, 'Jammed')
+  assert.equal(counts[0].text, 'Jammed +1')
   assert.equal(counts[0].count, 2)
   assert.equal(accessSheet(entries.filter(e => e.kind === 'input_text'), NOW).tiles[0].value, 'All OK')
+})
+
+// The wall's own request helper says "locking" or "unlocking" until the lock arrives, and "error" after a minute.
+const HOUSE = {
+  front: raw('lock', 'locked', {}, 'locks', 'Front'),
+  side: raw('lock', 'locked', {}, 'locks', 'Side'),
+  cellar: raw('lock', 'locked', {}, 'locks', 'Cellar'),
+  mud: { ...raw('lock', 'unlocked', {}, 'locks', 'Mud'), expectUnlocked: true },
+}
+const house = (change: Partial<Record<keyof typeof HOUSE, object>>) => {
+  const model = Object.fromEntries(Object.entries(HOUSE).map(([key, value]) => [key, { ...value, ...change[key as keyof typeof HOUSE] }]))
+  const entries = entriesOf(model, 'locks')
+  const { tiles, counts } = accessSheet(entries, NOW)
+  const [{ flag, status, text, entry }] = counts
+  // What the short Home card shows: the one lock and its reading, or what they add up to.
+  return { tiles, flag, status, text, home: entry ? `${entry.label}: ${describe(entry, NOW).value}` : text }
+}
+
+test('a lock that was asked to move, or gave up, is never All OK', () => {
+  assert.deepEqual([house({}).home, house({}).flag], ['All OK', ''])
+  const cases: [change: Parameters<typeof house>[0], home: string, status: AccessStatus, flag: string][] = [
+    [{ front: { pending: 'unlocking' } }, 'Front: Unlocking', 'moving', 'warn'],
+    [{ mud: { pending: 'locking' } }, 'Mud: Locking', 'moving', 'warn'],
+    [{ front: { pending: 'error' } }, 'Front: Error', 'failed', 'fail'],
+    [{ mud: { pending: 'error' } }, 'Mud: Error', 'failed', 'fail'],
+    [{ side: { state: 'jammed' } }, 'Side: Jammed', 'jammed', 'fail'],
+    [{ side: { state: null } }, 'Side: Unavailable', 'unavailable', 'quiet'],
+    [{ side: { state: null, unknown: true } }, 'Side: Unknown', 'unknown', 'quiet'],
+    [{ side: { state: 'unlocked' } }, 'Side: Unlocked', 'unlocked', 'warn'],
+    [{ mud: { state: 'locked' } }, 'Mud: Locked', 'locked', 'warn'],
+    [{ front: { pending: 'unlocking' }, side: { pending: 'locking' } }, '2 moving', 'moving', 'warn'],
+    [{ front: { state: 'unlocked' }, side: { pending: 'locking' } }, '2 to check', 'unlocked', 'warn'],
+    [{ front: { pending: 'error' }, side: { state: 'unlocked' } }, 'Error +1', 'failed', 'fail'],
+    [{ front: { pending: 'error' }, side: { state: 'jammed' } }, 'Jammed +1', 'jammed', 'fail'],
+  ]
+  for (const [change, home, status, flag] of cases) {
+    const shown = house(change)
+    assert.deepEqual([shown.home, shown.status, shown.flag], [home, status, flag])
+  }
+})
+
+test('each lock in the sheet shows its own request, and a failed one still says how the lock stands', () => {
+  const { tiles } = house({ front: { pending: 'unlocking' }, side: { pending: 'error' } })
+  const by = Object.fromEntries(tiles.map((tile) => [tile.entry.label, tile]))
+  assert.deepEqual(['Front', 'Side', 'Cellar', 'Mud'].map((name) => [by[name].value, by[name].flag]), [
+    ['Unlocking', 'warn'], ['Error', 'fail'], ['Locked', ''], ['Unlocked', ''],
+  ])
+  assert.ok(by.Side.lines.includes('Still locked'))
+  assert.equal(by.Side.entry.state, 'locked', 'the reported state is kept')
+})
+
+test('a lock recovers as soon as the gateway drops the request', () => {
+  for (const pending of ['unlocking', 'error']) {
+    assert.notEqual(house({ front: { pending } }).home, 'All OK')
+    assert.equal(house({ front: { pending: undefined } }).home, 'All OK')
+    assert.equal(house({ front: { state: 'unlocked' } }).home, 'Front: Unlocked')
+  }
+})
+
+test('only the three known requests on a readable Home lock are believed', () => {
+  for (const pending of ['idle', '', 'Error', 'constructor', true, null, 1, ['error']]) assert.equal(house({ front: { pending } }).home, 'All OK')
+  assert.equal(house({ front: { pending: 'error', state: null } }).home, 'Front: Unavailable')
+  const [cover] = entriesOf({ door: { ...raw('cover', 'closed', { device_class: 'garage' }, 'garage'), pending: 'error' } }, 'garage')
+  assert.equal(cover.pending, undefined)
+})
+
+test('a lock keeps its last change as a garage door does: for how long it is open, or when it closed', () => {
+  const at = new Date(NOW - 25 * 60_000).toISOString().replace('.000Z', 'Z')
+  const time = (state: string, group = 'locks') =>
+    doorTime(accessSheet(entriesOf({ lock: raw('lock', state, { last_changed: at }, group) }, group), NOW).tiles[0], NOW)
+  assert.equal(time('unlocked'), 'for 25m')
+  assert.match(time('locked'), /^at \S/)
+  assert.equal(time('jammed'), '')
+  assert.equal(time('locked', 'garage'), '', 'only the locks group carries it')
 })

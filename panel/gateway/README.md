@@ -304,6 +304,14 @@ current state keep the time. A replacement state without `lc`, a malformed
 until HA reports a new one. The time is never kept for other entities or shown
 in other groups, including the same cover in a room view.
 
+When Home binds exactly the four entry locks, each of them carries the same
+`attributes.last_changed`. If Home also binds a lock's request helper
+(`input_select.*_lock_pending`, the one the wall dashboard sets), that lock may
+carry `pending`: `locking`, `unlocking` or `error`. It is sent only beside a
+`locked` or `unlocked` reading. A request ends when the lock arrives. An error
+ends when the helper is reset or the lock reports a change after it. A helper
+that is not bound is never read, and no action uses this field.
+
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
 The display receives no publisher record IDs, file paths, prompts or raw source objects.
@@ -408,7 +416,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
 ## Calendar browsing and editing
 
 With LAN card actions enabled, opening Calendar requests the current New
-York month. The gateway fetches each eligible source on demand. Explicit
+York month in whole weeks from Sunday. The gateway fetches each eligible source on demand. Explicit
 ranges cover 1–42 local days within 730 days of today, with an exclusive
 end. A source that fails or exceeds the response limits appears unavailable.
 If no source can answer the initial request, the client shows the seven-day
@@ -425,7 +433,13 @@ returning data and sends responses with `Cache-Control: no-store`.
   revisions are null and all write permissions are false. This route has
   a separate request limit and cannot occupy the controller's edit slot.
 - **Controlling** uses `/assets/card-actions` and requires the LAN control
-  profile. A read can include sanitized location and notes. Create, edit
+  profile. A read can include a location of up to 240 characters and notes of
+  up to 1,000, with their line breaks. A line that holds a link, HTML, an
+  entity ID or a hidden character is replaced by `[not shown]`. When a calendar's
+  answer would exceed 20,000 bytes, notes that cannot be edited are left out
+  first. A plain repeat rule is sent in words. What can be written is still one
+  line of up to 120 characters, and an event whose stored text differs from
+  that cannot be edited here. Create, edit
   and delete depend on the source's supported operations. Updates and
   deletions require an unambiguous event identity. The gateway checks
   the revision against a fresh read before writing, requires explicit
@@ -440,7 +454,17 @@ supplies an entity ID, upstream URL or service name.
 - A weather feature that allows temperature may receive `forecast`. The
   gateway subscribes to daily updates on the existing socket and keeps up to
   seven dates with condition, high, low and precipitation probability.
+  A source that reports no probability gets `amount` in words instead, such as
+  `0.6 in`. Snow gets none: sources report melted water, not depth.
   Recovery requests a fresh forecast. Unsupported sources keep current state.
+  Today's high and low also cover the temperatures measured since midnight at
+  the house while a display had Home open. A gateway restart forgets them.
+- The same weather item may carry `night` and `more`. `night` is set while
+  `sun.sun` is below the horizon. The gateway reads that entity only while a
+  display has Home open; it needs no binding, and without it nothing is said
+  about night. `more` holds up to 24 hours ahead, the wind and the forecast's
+  credit, all in words, from a second forecast subscription and the entity's
+  own attributes. Those attributes never enter the shared projection.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.

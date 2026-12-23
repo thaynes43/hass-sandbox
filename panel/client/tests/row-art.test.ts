@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { countdownSheets } from '../src/core/countdown-view.ts'
 import { movieGlance, movieTurn } from '../src/core/movie-view.ts'
@@ -64,4 +65,15 @@ test('the active countdown uses its own art and never borrows from another row',
   assert.equal(sheet(true, second).active?.art, first)
   assert.equal(sheet(false, second).active?.art, second)
   assert.equal(sheet(false, '/bad').active?.art, undefined)
+})
+
+test('no picture the gateway may serve is too large for the client', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const served = [...read('../../gateway/panel_gateway/art_frame.py').matchAll(/max_output_bytes=([\d_]+)/g)].map(([, bytes]) => bytes)
+  const [, photo] = /art \? ([\d_]+) :/.exec(read('../src/views/Photo.svelte')) ?? []
+  const [, carousel] = /fetchPicture\(src, ([\d_]+)/.exec(read('../src/views/Carousel.svelte')) ?? []
+  const bytes = (text: string) => Number(text.replaceAll('_', ''))
+  assert.deepEqual(served, ['48_000', '64_000'])
+  assert.equal(photo, '64_000')
+  assert.ok(bytes(carousel) >= 64_000, carousel)
 })
