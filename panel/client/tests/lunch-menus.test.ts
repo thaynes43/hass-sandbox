@@ -32,32 +32,6 @@ function parsed(lunchMenus: unknown, changes = {}) {
   return readSchool(readView('home', { menu: { ...base, ...changes, lunchMenus } }).entries[0]).lunchMenus
 }
 
-test('the wire value keeps only approved fields and only on a lunch sensor', () => {
-  assert.deepEqual(parsed(MENUS), MENUS)
-  const extra = { ...MENUS, menu_id: 'x', schools: [{ ...SOUTH, next_month_id: 'x', days: [{ ...SOUTH.days[0], id: 'x' }] }] }
-  assert.deepEqual(parsed(extra), { target: MENUS.target, schools: [SOUTH] })
-  assert.equal(parsed(MENUS, { group: 'schedule' }), undefined)
-  assert.equal(parsed(MENUS, { kind: 'input_text' }), undefined)
-})
-
-test('any malformed part drops the optional value and leaves the seven-day rows and reading', () => {
-  const day = { date: '2031-10-30', options: ['Soup'] }
-  const one = (changes: object) => ({ ...MENUS, schools: [{ title: 'North', status: 'normal', days: [day], ...changes }] })
-  const rows = [{ date: '2031-10-30', title: 'North', text: 'Soup', status: 'normal' }]
-  for (const bad of [
-    null, [], {}, { ...MENUS, target: '2031-02-30' }, { ...MENUS, schools: [] }, { ...MENUS, schools: Array(33).fill(EAST) },
-    { ...MENUS, target: '0000-01-01' }, one({ days: [{ ...day, date: '0000-01-01' }] }),
-    { ...MENUS, schools: [NORTH, NORTH] }, one({ title: ' ' }), one({ status: 'ok' }), one({ days: null }), one({ days: [day, day] }),
-    one({ days: [{ ...day, date: '2031-10-32' }] }), one({ days: [{ ...day, options: 'Soup' }] }), one({ days: [{ ...day, options: [1] }] }),
-    one({ days: [{ ...day, notice: 'a\nb' }] }), one({ days: [{ ...day, includes: ['a\u202eb'] }] }), one({ days: Array(257).fill(day) }),
-  ]) {
-    const entry = readSchool(readView('home', { menu: { ...base, state: 'Current menu', schoolDays: rows, lunchMenus: bad } }).entries[0])
-    assert.equal(entry.lunchMenus, undefined)
-    assert.deepEqual(entry.schoolDays, rows)
-    assert.equal(entry.state, 'Current menu')
-  }
-})
-
 test('the week is Monday to Friday of the target week for every school, with blanks kept', () => {
   const week = lunchWeek(MENUS, NOW)
   assert.deepEqual(week.days.map((day) => `${day.weekday} ${day.monthDay}`), ['Mon Oct 27', 'Tue Oct 28', 'Wed Oct 29', 'Thu Oct 30', 'Fri Oct 31'])

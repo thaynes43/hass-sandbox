@@ -23,9 +23,8 @@ function draw(tab: string, board: Record<string, unknown> = {}, patch: Record<st
   const first = readBoard({
     board: { rev: token('a'), source: 'clock', frame: FRAME, sleeping: false, manual: false, ...board },
     library: { message: 2, art: 1 }, art: null, grants: ['send', 'library', 'art', 'message', 'schedule'],
-    autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 } }], ...patch,
+    autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }] }], ...patch,
   })
-  assert.ok(first)
   // Drawing a tab never sends anything.
   return render(Studio, { props: { ask: () => assert.fail('asked'), first, tab, offline, now: 0 } }).body
 }

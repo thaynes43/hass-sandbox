@@ -239,7 +239,7 @@ export function lunchWeek(menus: LunchMenus, now: number) {
 }
 
 export type LunchIntent =
-  | { op: 'read' | 'settings' }
+  | { op: 'read' | 'settings'; wait?: true }
   | { op: 'save'; revision: string; indices: number[] }
   | { op: 'month'; revision: string; school: string; direction: 'previous' | 'next' }
 
@@ -247,6 +247,9 @@ export interface LunchAccess {
   revision: string
   months: { title: string; month: string; previous: boolean; next: boolean }[]
   choices?: { title: string; selected: boolean }[]
+  /** The menu that was sent for is still on its way. */
+  waiting?: boolean
+  note?: string
 }
 
 /** Keep the selection in the editor's displayed order and never remove its final school. */

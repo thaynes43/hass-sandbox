@@ -32,7 +32,7 @@
           <span>{cell.day.short}</span>
           <span class="sky">
             {#if cell.day.icon}<Icon name={cell.day.icon} />{/if}
-            <span class={cell.day.icon ? 'sr' : 'ell'}>{cell.day.condition ?? ''}</span>
+            <span class="{cell.day.icon ? 'sr' : 'ell'}">{cell.day.condition ?? ''}</span>
           </span>
           <span class="rain">
             {#if cell.day.precipitation}

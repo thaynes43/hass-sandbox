@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
-  import { failure, explain, readPage, type Ask, type BoardItem, type BoardPage, type BoardRead } from '../core/board-actions.ts'
+  import { failure, explain, type Ask, type BoardItem, type BoardPage, type BoardRead } from '../core/board-actions.ts'
   import type { Model } from '../core/protocol.ts'
   import BoardFrame from './BoardFrame.svelte'
   import BoardTap from './BoardTap.svelte'
@@ -20,11 +20,7 @@
   let rating = $state.raw(0)
   let turn = 0
 
-  async function fetchPage() {
-    const next = readPage(await ask({ op: 'library', category, page }))
-    if (!next) throw new Error('unavailable')
-    return next
-  }
+  const fetchPage = () => ask({ op: 'library', category, page }) as Promise<BoardPage>
   async function load() {
     const mine = ++turn
     problem = ''

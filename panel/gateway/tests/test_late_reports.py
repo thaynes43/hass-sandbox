@@ -219,7 +219,7 @@ SHADES: list[tuple[str, dict[str, int], tuple[str, int, int], dict[str, Any], di
     ("shade_open", {}, ("open", 5, 0), {"a": {"current_position": 60}}, {"a": {"current_position": 100}}),
     ("shade_close", {}, ("open", 100, 0), {"a": {"current_position": 40}}, {"s": "closed", "a": {"current_position": 0}}),
     ("position", {"percent": 75}, ("open", 40, 0), {"a": {"current_position": 60}}, {"a": {"current_position": 74}}),
-    ("tilt", {"percent": 100}, ("open", 40, 0), {"a": {"current_tilt_position": 50}}, {"a": {"current_tilt_position": 100}}),
+    ("tilt", {"percent": 100}, ("closed", 0, 0), {"a": {"current_tilt_position": 50}}, {"a": {"current_tilt_position": 100}}),
 ]
 
 
@@ -248,6 +248,26 @@ async def test_a_shade_that_reports_only_after_the_context_is_gone_still_arrives
         h.ha.push_raw_event({"c": {SHADE: {"+": end | {"c": "ctx-call"}}}})
         await h.clock.advance(0)
         assert results(client.drain()) == [("move", "confirmed")]
+
+
+@pytest.mark.parametrize(("passed", "answers"), [((), [("move", "confirmed")]), ((45,), []), ((45, 40), [("move", "confirmed")])])
+@async_test
+async def test_a_slow_shade_told_again_to_go_where_it_is_arrives_without_naming_its_place(
+    passed: tuple[int, ...], answers: list[tuple[str, str]],
+) -> None:
+    # HA sends only what changed. The bare "open" counts with the place the shade had then, not with that of the tap.
+    async with shaded("opening", 40, 0) as h:
+        client = await h.display()
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        h.ha.ack_context = "ctx-call"
+        await client.send(intent(epoch, SHADE, "position", {"percent": 40}, request="move"))
+        assert results(await h.tick(client, 3)) == [("move", "accepted")]
+        for place in passed:
+            h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"current_position": place}, "c": h.ha.new_context()}}}})
+        assert results(await h.tick(client, 3)) == []
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "c": "ctx-call"}}}})
+        await h.clock.advance(0)
+        assert results(client.drain()) == answers
 
 
 @pytest.mark.parametrize(("name", "args", "rest", "way", "end"), SHADES)

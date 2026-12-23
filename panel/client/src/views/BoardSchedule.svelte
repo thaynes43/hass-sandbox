@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isSet, SETTINGS, settingsChanges, settingsProblem, showsAuto, type BoardAuto, type BoardRead, type Setting } from '../core/board-actions.ts'
+  import { isSet, settingsChanges, settingsProblem, showsAuto, type BoardAuto, type BoardRead, type Setting } from '../core/board-actions.ts'
   import { boardTime } from '../core/board-detail.ts'
   import type { Model } from '../core/protocol.ts'
   import BoardTap from './BoardTap.svelte'
@@ -17,7 +17,7 @@
   const current = $derived(read.autos.find(row => row.auto === opened?.auto))
   const dirty = $derived(!!current && !!Object.keys(changes).length)
   const problem = $derived(opened && JSON.stringify(current?.settings) !== JSON.stringify(opened.settings)
-    ? 'Changed on another screen. Open these again.' : settingsProblem(draft))
+    ? 'Changed on another screen. Open these again.' : opened ? settingsProblem(opened.fields, draft) : '')
 
   function open(auto: BoardAuto | undefined) {
     opened = auto
@@ -37,9 +37,10 @@
 
 <section class="card autos" data-testid="board-automations">
   {#each read.autos as auto (auto.auto)}
+    {@const next = (auto.next ?? 0) * 1000}
     <article>
       <h2>{auto.name}</h2>
-      <p>{auto.on ? auto.next > now ? 'On · next ' + boardTime(auto.next, now, false) : 'On' : 'Off'}</p>
+      <p>{auto.on ? next > now ? 'On · next ' + boardTime(next, now, false) : 'On' : 'Off'}</p>
       <div class="choices">
         <BoardTap text="Show 30 s" confirm="Replace the board now?" label="Show {auto.name} for 30 seconds" disabled={locked} act={() => show(auto)} />
         <button type="button" class="chip" aria-expanded={opened?.auto === auto.auto} aria-label="{auto.name} settings" disabled={dirty}
@@ -48,7 +49,7 @@
       </div>
       {#if opened?.auto === auto.auto}
         <div class="settings" data-unsaved={dirty ? '' : undefined}>
-          {#each Object.entries(SETTINGS) as [key, { label, min, max, unit }] (key)}
+          {#each opened.fields as { key, label, min, max, unit } (key)}
             {@const value = draft[key]}
             {#if Array.isArray(value)}
               <div class="choices all" role="group" aria-label={label}>

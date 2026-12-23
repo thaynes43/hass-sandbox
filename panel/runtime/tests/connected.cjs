@@ -219,6 +219,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   await stale.waitFor({ state: 'hidden' })
   restart.freshAt = now()
 
+  await page.evaluate(() => { window.beforeDrop = true })
   const drop = await send('drop')
   await stale.waitFor({ timeout: 15_000 })
   drop.staleAt = now()
@@ -233,6 +234,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
   await reading('62').waitFor({ timeout: 10_000 })
   await stale.waitFor({ state: 'hidden' })
   drop.freshAt = now()
+  assert.equal(await page.evaluate(() => window.beforeDrop), true, 'the page must recover without a reload')
 
   const slug = slugs[1]
   // In Chromium headless shell a lifecycle freeze can be a no-op. Stop JS
@@ -269,7 +271,7 @@ async function checkRecovery({ page, cdp, id, slugs, send }) {
 
   const report = { evidence: recoveryEvidence, clock: recoveryClock, restart, drop, wake }
   const { metrics, failures } = measureRecovery(report)
-  console.log('LAN R10', JSON.stringify({ ...metrics, refusedRetries: drop.refused }))
+  console.log('LAN R10', JSON.stringify({ ...metrics, refusedSockets: drop.refused, refusedAsks: drop.asked }))
   assert.deepEqual(failures, [])
 }
 
@@ -3255,11 +3257,11 @@ async function checkWeek(display) {
   assert.match(await healthResults.innerText(), /No individual results reported/)
   await backToChecks.tap()
   await openCheck('Zigbee')
-  assert.match(await healthResults.innerText(), /Last checked 2001-12-21 14:32:54/)
+  assert.match(await healthResults.innerText(), /Last checked 2:32 PM/)
   assert.match(await healthResults.innerText(), /3 of 3 passing/)
   assert.doesNotMatch(await healthResults.innerText(), /NeverShow/)
   assert.deepEqual(await healthResults.getByRole('rowheader').allTextContents(), ['Coordinator Ping', 'Integration Status', 'Web UI'])
-  assert.deepEqual(await resultRows.nth(1).getByRole('cell').allTextContents(), ['OK', '12ms', '2001-12-20 11:10:09'])
+  assert.deepEqual(await resultRows.nth(1).getByRole('cell').allTextContents(), ['OK', '12ms', 'Dec 20, 11:10 AM'])
   await setPanelTime(page, pulse + 181_000)
   await text('Stale')
   assert.deepEqual(await checkStates(), Array(5).fill('unknown'))

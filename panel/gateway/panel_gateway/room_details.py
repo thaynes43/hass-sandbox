@@ -46,6 +46,7 @@ Reported = Mapping[str, object]
 
 _COLOR_MODES = frozenset({"hs", "xy", "rgb", "rgbw", "rgbww"})
 _ENTRY_CLASSES = frozenset({"garage", "door", "gate"})
+_MOVING = frozenset({"opening", "closing"})
 _KELVIN = range(2000, 7001, 50)
 _HUES = range(72)
 _SATURATIONS = range(20, 101, 20)
@@ -165,7 +166,7 @@ def _action(
     feature: ConnectedFeature, name: str, args: dict[str, ArgKind], calls: Mapping[tuple[int, ...], DetailCall],
     states: frozenset[str], reads: frozenset[str],
     admit: Callable[[Mapping[str, Any], Any], bool],
-    confirm: Callable[[Mapping[str, Any], str | None, Reported], bool],
+    confirm: Callable[[Mapping[str, Any], Any, str | None, Reported], bool],
     timeout: float | None = None,
     arrived: Callable[[Mapping[str, Any], str | None, Reported], bool] | None = None,
 ) -> ActionSpec:
@@ -178,7 +179,7 @@ def _action(
     return ActionSpec(
         action_id=f"{feature.key}.{name}", feature=feature.key, args=MappingProxyType(args), resolve=resolve,
         confirm=lambda _args, _value: False,  # only this command's own observation, below, confirms it
-        confirm_observation=lambda given, _initial, state, reported: confirm(given, state, reported),
+        confirm_observation=confirm,
         allowed_calls=frozenset(calls.values()), eligible=lambda _args, state: state in states,
         admit=lambda given, value: _state(value) in states and admit(given, value),
         require_context=True, reserve_target=True, confirm_attributes=reads, confirm_timeout=timeout,
@@ -198,7 +199,7 @@ def _light_actions(feature: ConnectedFeature) -> list[ActionSpec]:
             "value" not in reads or _state(value) == "off" or abs(_mired(kelvin) - _mired(reads["value"])) > 1.01
         )
 
-    def warmed(args: Mapping[str, Any], state: str | None, reported: Reported) -> bool:
+    def warmed(args: Mapping[str, Any], _before: Any, state: str | None, reported: Reported) -> bool:
         kelvin = _whole(reported.get("color_temp_kelvin"), 1000, 20000)
         return state in (None, "on") and kelvin is not None and abs(_mired(kelvin) - _mired(_KELVIN[args["step"]])) <= 2
 
@@ -209,7 +210,7 @@ def _light_actions(feature: ConnectedFeature) -> list[ActionSpec]:
             or _apart(args["hue"] * 5, reads["hue"]) > 2 or abs(args["saturation"] - reads["saturation"]) > 2
         )
 
-    def colored(args: Mapping[str, Any], state: str | None, reported: Reported) -> bool:
+    def colored(args: Mapping[str, Any], _before: Any, state: str | None, reported: Reported) -> bool:
         # A lamp reports the nearest color it can show, and a vivid one can be some way off.
         shade = _hs(reported.get("hs_color"))
         return state in (None, "on") and shade is not None and (
@@ -239,19 +240,37 @@ def _apart(first: int, second: int) -> int:
     return min(turn, 360 - turn)
 
 
+def _tilts(value: Any) -> bool:
+    """Most shades tilt only with the cloth down, and a tilt sent to an open one runs it all the way down.
+    A tilt above 0 shows that a shade tilts where it stands, but not on its way: a shade that is opened
+    keeps reporting the tilt it had while closed. The client greys its slider by the same rule."""
+    tilt = _reads(value, "tilt")
+    return _reads(value, "position") == 0 or (type(tilt) is int and tilt > 0 and _state(value) not in _MOVING)
+
+
 def _shade_actions(feature: ConnectedFeature) -> list[ActionSpec]:
     def make(name: str, service: str, data: str, attribute: str) -> ActionSpec:
         def admit(args: Mapping[str, Any], value: Any) -> bool:
             now = _reads(value, name)
-            return type(now) is int and abs(now - args["percent"]) > 1
+            if name == "tilt" and not _tilts(value):
+                return False
+            # A shade on its way is only passing the place it reports, so any place is a change.
+            passing = name == "position" and _state(value) in _MOVING
+            return type(now) is int and (passing or abs(now - args["percent"]) > 1)
 
-        def there(args: Mapping[str, Any], _state: str | None, reported: Reported) -> bool:
-            now = _whole(reported.get(attribute), 0, 100)
+        def there(args: Mapping[str, Any], _state: str | None, known: Reported) -> bool:
+            # The place it has after the report, so one that names only "open" counts with the place it had.
+            now = _whole(known.get(attribute), 0, 100)
             return now is not None and abs(now - args["percent"]) <= 2
 
-        def confirm(args: Mapping[str, Any], state: str | None, reported: Reported) -> bool:
+        def confirm(args: Mapping[str, Any], before: Any, state: str | None, reported: Reported) -> bool:
             # Movement frees Stop and the next choice; the shade then reports its own way there.
-            return state in ("opening", "closing") or there(args, state, reported)
+            now = _whole(reported.get(attribute), 0, 100)
+            if attribute not in reported and state in ("open", "closed"):
+                # HA sends only what changed. A shade told again to go where it says it goes
+                # already comes to "open" with no position: it still has the one it had.
+                now = _reads(before, name)
+            return state in _MOVING or (now is not None and abs(now - args["percent"]) <= 2)
 
         return _action(
             feature, name, {"percent": "percent"},
@@ -273,7 +292,7 @@ def _speaker_actions(feature: ConnectedFeature) -> list[ActionSpec]:
             feature, name, {}, {(): DetailCall("media_player", service, feature.entity)},
             frozenset({"playing", "paused"}), track,
             lambda _args, value: _reads(value, name) is True,
-            lambda _args, _state, reported: bool(reported.keys() & track),  # another track, or this one from its start
+            lambda _args, _before, _state, reported: bool(reported.keys() & track),  # another track, or this one from its start
         )
 
     def mute(args: Mapping[str, Any], value: Any) -> bool:
@@ -286,7 +305,7 @@ def _speaker_actions(feature: ConnectedFeature) -> list[ActionSpec]:
             feature, "mute", {"on": "bool"},
             {(on,): DetailCall("media_player", "volume_mute", feature.entity, name="is_volume_muted", amount=on) for on in (False, True)},
             frozenset({"playing", "paused", "idle"}), frozenset({"is_volume_muted"}), mute,
-            lambda args, _state, reported: reported.get("is_volume_muted") is args["on"],
+            lambda args, _before, _state, reported: reported.get("is_volume_muted") is args["on"],
         ),
     ]
 

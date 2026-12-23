@@ -35,6 +35,7 @@ from panel_gateway.policy import (
     Profile,
     ServiceCall,
 )
+from panel_gateway.room_glance import add_room_glance
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
@@ -271,6 +272,8 @@ class Gateway:
                     )
             # Before the calendar overlay, which treats every model key as taken.
             overlay_home(model, self._checker_prefix, self.upstream.states, self.upstream.attributes, now=self._wall())
+        else:
+            add_room_glance(model)
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
         return model
