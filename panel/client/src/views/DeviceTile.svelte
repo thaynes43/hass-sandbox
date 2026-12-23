@@ -204,10 +204,10 @@
        words. Lower rows get less and a room with few devices more. One room has
        one size, and the icon keeps one track in every kind of tile. */
     container-type: inline-size;
-    --symbol: clamp(34px, var(--snap-step) * .51, max(2.5vw, var(--snap-step) * .3));
+    --symbol: clamp(34px, var(--snap-step) * .51, max(2.5vw, var(--snap-step) * .24));
     --icon-track: calc(var(--symbol) + clamp(12px, var(--snap-step) * .3, 28px));
-    --name: clamp(14px, var(--snap-step) * .205, max(1vw, var(--snap-step) * .125));
-    --value: clamp(13px, var(--snap-step) * .18, max(.9vw, var(--snap-step) * .11));
+    --name: clamp(14px, var(--snap-step) * .205, max(1vw, var(--snap-step) * .095));
+    --value: clamp(13px, var(--snap-step) * .18, max(.9vw, var(--snap-step) * .083));
     --row: calc(var(--snap-step) - 8px);
     position: relative;
     --device-accent: var(--primary);
@@ -274,7 +274,7 @@
   .level > span { display: block; height: 100%; background: var(--primary); opacity: .2; }
   .warm .level > span { background: light-dark(#ffbd43, #ffab40); opacity: .26; }
   /* The button is the full height of the tile. Only its face is inset. */
-  .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .32)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
+  .control { flex: 0 0 clamp(48px, var(--snap-step) * .62, max(60px, var(--snap-step) * .26)); justify-content: center; gap: 6px; padding: 5px 2px; border-radius: 14px;
     background: color-mix(in srgb, var(--muted) 13%, transparent) content-box; font: 500 var(--value)/1.1 var(--font); }
   .control:last-child { margin-right: 3px; }
   .control :global(svg) { width: calc(var(--value) + 9px); height: calc(var(--value) + 9px); stroke-width: 2.2; }
