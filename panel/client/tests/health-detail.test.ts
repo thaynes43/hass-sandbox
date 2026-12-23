@@ -6,7 +6,7 @@ import {
   HEALTH_RANKS, alertHistory, checkerReport, healthBoard, muteStatus, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { clockText, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
+import { clockText, describe, healthFact, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -217,6 +217,35 @@ test('an unrecognized device class cannot borrow a label or an OK state', () => 
   const entries = health({ odd: { kind: 'binary_sensor', state: 'on', attributes: { device_class: 'constructor' } } })
   assert.equal(describe(entries[0], at).value, 'On')
   assert.equal(ranks(healthBoard(entries, at)).odd, 'reported')
+})
+
+test('a half-width Health card says the state, and all is well only when every check says so', () => {
+  const said = (states: Record<string, string | null>, now = at, offline = false) => healthFact(healthReadings(health({
+    beat: { kind: 'input_datetime', state: stamp },
+    summary: { kind: 'appdaemon', state: 'summary' in states ? states.summary : 'ok' },
+    a: { kind: 'dependency', state: 'ok' },
+    b: { kind: 'checker', state: 'ok' },
+    ...Object.fromEntries(Object.entries(states).filter(([key]) => key !== 'summary')
+      .map(([key, state]) => [key, { kind: key === 'a' ? 'dependency' : 'checker', state }])),
+  }), now, offline))
+  assert.equal(said({}), 'All OK')
+  // The overall state repeats the worst check, so it is not one more fault.
+  assert.equal(said({ summary: 'critical', b: 'critical' }), '1 failing')
+  assert.equal(said({ summary: 'critical', a: 'degraded', b: 'warning', c: 'critical', d: null }), '3 failing')
+  const unsure: Record<string, string | null>[] = [{ b: null }, { a: null }, { summary: null }, { summary: 'critical' }]
+  for (const states of unsure) {
+    assert.equal(said(states), 'Unknown', JSON.stringify(states))
+  }
+  assert.equal(said({}, at + 180_001), 'Unknown', 'an old report proves nothing')
+  assert.equal(said({}, at, true), 'Unknown')
+
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const card = read('../src/views/GroupCard.svelte')
+  assert.match(card, /: checks && half \? healthFact\(entries\)/)
+  assert.match(card, /\{:else if checks && !half\}\s+\{@const beat/, 'the age does not take the line of the state')
+  // Hidden, not removed: the ring round the card reads the worst state from them.
+  assert.match(card, /\{:else if checks\}\s+<HealthGlance/)
+  assert.match(read('../src/styles/checkers.css'), /\[data-fit='half'\] \.checkers, [^{]*\.failing:empty \{ display: none; \}/)
 })
 
 test('a lost source or missing, invalid or expired heartbeat clears the entire checker board', () => {
