@@ -21,7 +21,6 @@ registerHooks({
     if (pathname.endsWith('/shell/runtime.ts')) {
       return module(`import { writable } from 'svelte/store'; export const detail = writable(null); export const now = writable(${Date.parse('2031-01-06T12:00:00Z')})`)
     }
-    if (pathname.endsWith('/shell/controls.ts')) return module("import { readable } from 'svelte/store'; export const controls = readable(undefined)")
     if (!pathname.endsWith('.svelte')) return next(url, context)
     const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
       : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
