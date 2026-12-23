@@ -87,10 +87,6 @@ function integer(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 }
 
-function opaque(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value)
-}
-
 function text(value: unknown, limit: number, multiline = false): value is string {
   return typeof value === 'string' && value.length <= limit &&
     !/[<>\p{Cc}\p{Cs}]|\/\/|\b[a-z_]\w*\.\w+\b/iu.test(multiline ? value.replaceAll('\n', ' ') : value)
@@ -105,26 +101,6 @@ export function validDraft(value: unknown): value is Draft {
     isModel(style) && typeof style.shadow === 'boolean' &&
     typeof style.color === 'string' && /^#[a-f0-9]{6}$/i.test(style.color) &&
     sliders.every(([name, , min, max]) => integer(style[name], min, max))
-}
-
-function settings(raw: unknown): Settings {
-  if (!isModel(raw) || !opaque(raw.revision) || !integer(raw.seconds, 1, 120) ||
-      typeof raw.canAdd !== 'boolean' || !Array.isArray(raw.rows) || raw.rows.length > 100) throw new Error('unavailable')
-  const rows: EditorRow[] = []
-  const keys = new Set<string>()
-  for (const row of raw.rows) {
-    if (!isModel(row) || !opaque(row.key) || keys.has(row.key) || !validDraft(row.draft) ||
-        (row.promptTooLong !== undefined && (row.promptTooLong !== true || row.draft.prompt !== '')) ||
-        typeof row.remaining !== 'string' || !/^(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?$/.test(row.remaining) ||
-        row.expired !== (row.remaining === '') || typeof row.generating !== 'boolean' || typeof row.expired !== 'boolean' ||
-        !(row.art === null || opaque(row.art))) throw new Error('unavailable')
-    keys.add(row.key)
-    rows.push({
-      promptTooLong: row.promptTooLong === true,
-      key: row.key, remaining: row.remaining, draft: cleanDraft(row.draft), generating: row.generating, expired: row.expired, art: row.art,
-    })
-  }
-  return { revision: raw.revision, seconds: raw.seconds, canAdd: raw.canAdd, rows }
 }
 
 export function changed(row: EditorRow, draft: Draft): boolean {
@@ -181,8 +157,9 @@ export function countdownChannel(epoch: number | undefined, current: () => numbe
     check()
     return raw
   }
+  /** The gateway sends the whole editor with every field checked, or refuses. */
   async function read() {
-    return settings(await exchange({ op: 'read' }))
+    return await exchange({ op: 'read' }) as Settings
   }
   async function submit(before: Settings, change: Change, pause: () => Promise<void>) {
     if (pending) throw new Error('busy')
