@@ -7,73 +7,84 @@ import postcss from 'postcss'
 import { hasThemeRole } from './theme-source.ts'
 
 const client = join(import.meta.dirname, '..')
-const source = readFileSync(join(client, 'src/views/MusicGlance.svelte'), 'utf8')
-const group = readFileSync(join(client, 'src/views/GroupCard.svelte'), 'utf8')
-const ast = parse(source, { modern: true })
+const view = (name: string) => readFileSync(join(client, `src/views/${name}.svelte`), 'utf8')
+const source = view('MusicGlance')
+const group = view('GroupCard')
+const deck = view('MusicDeck')
+const tile = view('MusicTile')
+const css = (text: string) => postcss.parse(parse(text, { modern: true }).css?.content.styles ?? '')
 
-test('the compact music glance uses the validated reading and opens the existing detail', () => {
-  assert.doesNotThrow(() => compile(source, { filename: 'MusicGlance.svelte', generate: 'server' }))
-  assert.match(source, /const playing = \$derived\(nowPlaying\(entry\)\)/)
-  assert.match(group, /\{#if !music \|\| \$arrange\.on\}/)
-  assert.match(group, /<MusicGlance entry=\{music\} others=\{entries\.length - 1\} note=\{playbackNote\} \/>/)
-  assert.match(source, /\{entry\.label\}/)
-  assert.match(source, /\{playing\.title \|\| playing\.state\}/)
-  assert.match(source, /<span class="artist ell">\{playing\.artist\}<\/span>/)
-  assert.match(source, /<span class="status">\{playing\.title && playing\.state\}<\/span>/)
-  assert.match(source, /\{#if playing\.volume\}/)
-  assert.ok(source.includes('<span class="volume-fill" style:width="{parseInt(playing.volume, 10)}%"></span>'))
-  assert.match(source, /Vol\. \{playing\.volume\}/)
-  assert.match(source, /Details <span>›<\/span>/)
-})
-
-test('the card contains passive text and a static speaker, with no apparent playback or volume controls', () => {
-  assert.doesNotMatch(source, /<button|<input|<audio|<video|<img|role="(?:button|slider)"|onclick|onkeydown|href=|fetch\(|WebSocket|setInterval|setTimeout|animation:|transition:/)
-  assert.doesNotMatch(source, /DeviceActions|shell\/runtime|\.command\(|callService|entity_picture|media_(?:title|artist)|volume_level/)
-  assert.match(source, /class="speaker" aria-hidden="true"/)
-  assert.match(source, /class="level" aria-hidden="true"/)
-  assert.ok(source.includes("others ? `+${others}` : ''"))
-})
-
-test('Play or Pause lies beside the Home card, only from the gated binding on Home and never while arranging', () => {
-  const toggle = readFileSync(join(client, 'src/views/MusicPlayback.svelte'), 'utf8')
-  for (const [filename, text] of [['GroupCard', group], ['MusicPlayback', toggle]]) {
-    assert.deepEqual(compile(text, { filename: filename + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [], filename)
-  }
-  assert.match(group, /<\/button>\s*\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && music && \$route\.kind === 'home' && !\$arrange\.on\}\s*<MusicPlayback entry=\{music\} report=/,
-    'only the controls build mounts the sibling, so a press cannot open the detail')
-  assert.match(toggle, /report\(action\?\.note\)\s+return \(\) => report\(\)/)
-  assert.match(group, /class:shared=\{playbackNote !== undefined\}/)
-  assert.match(source, /<span class="refusal ell">\{note\}<\/span>/)
-  const store = readFileSync(join(client, 'src/shell/control-store.ts'), 'utf8')
-  const grants = readFileSync(join(client, 'src/core/device-grants.ts'), 'utf8')
-  assert.doesNotMatch(group + toggle + store + grants, /^\s*import [^\n]*shell\/controls/m, 'room controls stay on demand')
-  assert.doesNotMatch(toggle + store + grants, /\bimport\s*\(/, 'mounting music never fetches an on-demand sheet')
-  assert.match(store, /import\.meta\.env\.VITE_PANEL_CONTROLS !== '1' \|\| !active \|\| !\('sendGranted' in client\)/)
-  assert.match(toggle, /controlStore<Pick<DeviceControls, 'playback'>>\(bindGrants\)/)
-  assert.match(toggle, /const action = \$derived\(\$controls\?\.playback\(entry\)\)/)
-  assert.match(toggle, /\{#key entry\.key\}\s*\{#if action\}\s*<button/)
-  assert.match(toggle, /disabled=\{!action\.enabled\} aria-busy=\{action\.pending\}/)
-  assert.match(toggle, /onclick=\{event => invoke\(event, action\?\.invoke\)\}/)
-})
-
-test('scoped styles contain the content and use existing theme roles', () => {
-  const style = postcss.parse(ast.css?.content.styles ?? '')
-  const rules = new Map<string, Record<string, string>>()
-  style.walkRules((rule) => {
-    const declarations: Record<string, string> = {}
-    rule.walkDecls((declaration) => {
-      declarations[declaration.prop] = declaration.value
-      assert.doesNotMatch(declaration.value, /#[\da-f]{3,8}\b|rgb\(|hsl\(/i)
-      for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) assert.ok(hasThemeRole(token), token)
-    })
-    rules.set(rule.selector, { ...rules.get(rule.selector), ...declarations })
+function rule(text: string, selector: string, within = '') {
+  const found: Record<string, string> = {}
+  css(text).walkRules((each) => {
+    const parent = each.parent?.type === 'atrule' ? (each.parent as postcss.AtRule).params : ''
+    if (each.selector === selector && parent === within) each.walkDecls((item) => { found[item.prop] = item.value })
   })
-  assert.equal(rules.get('.music')?.overflow, 'hidden')
-  assert.equal(rules.get('.music')?.['min-height'], '0')
-  assert.equal(rules.get('.words')?.['min-width'], '0')
-  assert.equal(rules.get('.words span:empty')?.display, 'none', 'absent fields occupy no row or gap')
-  assert.equal(rules.get('.words')?.['overflow-y'], 'auto')
-  const sheet = readFileSync(join(client, 'src/styles/glance.css'), 'utf8')
-  assert.ok(sheet.includes('.home .music .volume-fill { display: block; height: 100%; background: var(--primary); }'))
-  assert.doesNotMatch(sheet, /attr\(data-width/)
+  return found
+}
+
+test('the card names the track, artist and speaker, and the rest of it opens the Music sheet', () => {
+  for (const [name, text] of [['MusicGlance', source], ['GroupCard', group]]) {
+    assert.deepEqual(compile(text, { filename: name + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [], name)
+  }
+  assert.match(group, /\{:else if music && !\$arrange\.on\}\s*<MusicGlance entry=\{music\} count=\{entries\.length\} \/>/)
+  assert.match(source, /<span class="track">\{playing\.title \|\| entry\.label\}<\/span>/)
+  assert.match(source, /\{#if playing\.title\}<span class="source">\{entry\.label\}<\/span>\{\/if\}/)
+  assert.match(source, /<span class="artist" role="status">\{told \|\| said\}<\/span>/)
+  assert.match(source, /onclick=\{\(\) => detail\.set\(\{ title: 'Music', group: 'music' \}\)\}/)
+  assert.doesNotMatch(source, /fetch\(|callService|entity_picture|media_(?:title|artist)|<img|https?:/)
+})
+
+test('a long title takes two lines before it is cut, in every layout that has the room', () => {
+  assert.equal(rule(source, '.track')['-webkit-line-clamp'], '2')
+  assert.equal(rule(source, '.track')['overflow-wrap'], 'anywhere')
+  css(source).walkDecls('-webkit-line-clamp', (item) => assert.notEqual(item.value, '1'))
+})
+
+test('a cover comes from the gateway and stays until the next one is here', () => {
+  assert.match(source, /<Icon name="speaker" \/>\s*\{#if entry\.art\}<Photo art keep revision=\{entry\.art\} \/>\{\/if\}/)
+  assert.match(view('Photo'), /if \(!keep\) show\(null\)/)
+})
+
+test('the front card has the launch and every control, on 48px keys, for a display with grants only', () => {
+  for (const key of ['previous', 'toggle', 'next', 'mute']) assert.ok(deck.includes(`'${key}')}`), key)
+  assert.match(tile, /\{#if \$sheet\.launcher \|\| !\$sheet\.current\}<MusicLaunch url=\{\$sheet\.launcher\} \/>\{\/if\}/,
+    'the launch does not depend on what the speaker is doing')
+  assert.match(deck, /<VolumeSlider/)
+  assert.equal(rule(deck, '.deck')['--key'], '48px')
+  assert.equal(rule(view('MusicLaunch'), '.launch')['min-height'], '48px')
+  assert.match(source, /\{#if acts && MusicTile\}\{#key entry\.key\}<MusicTile/)
+  // The rows are there before the controls load, so nothing moves when they do.
+  assert.match(rule(source, '.acts')['grid-template'], /^minmax\(0, 1fr\) 48px 54px \//)
+})
+
+test('a press shows at once and stays marked until the speaker reports it', () => {
+  assert.match(deck, /aria-busy=\{view\.pending === op\}/)
+  assert.match(deck, /const muted = \$derived\(view\.pending === 'mute' \|\| \(view\.pending !== 'unmute' && player\.muted === true\)\)/)
+  assert.ok(rule(deck, "[aria-busy='true']").animation)
+  assert.match(view('VolumeSlider'), /const shown = \$derived\(draft \?\? \(pending \? view\.wanted : undefined\) \?\? volume\.value\)/)
+  assert.ok(rule(view('VolumeSlider'), "[aria-busy='true'] .volume-fill::after").border)
+})
+
+test('a covered or offline card sends nothing and looks it', () => {
+  assert.match(tile, /'grants' in \$live && \$sheet\.current \|\| idlePlayer\(entry\)/)
+  assert.match(tile, /\[live, detail, themeOpen, arrange, foreground, assistant\]\.map\(layer => layer\.subscribe\(sheet\.sync\)\)/)
+  const actions = readFileSync(join(client, 'src/core/card-actions.ts'), 'utf8')
+  assert.match(actions, /^ {2}music: \['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'\],$/m, 'power stays in the sheet, with its confirmation')
+  assert.match(actions, /if \(!tileOps\[name\]\.includes\(String\(body\.op\)\)\) throw new Error\('rejected'\)/)
+})
+
+test('scoped styles use the shared card shape and existing theme roles', () => {
+  for (const text of [source, deck, view('MusicLaunch'), view('MusicAssistant'), view('VolumeSlider'), view('MusicControls')]) {
+    const own = new Set<string>()
+    css(text).walkDecls(/^--/, (item) => void own.add(item.prop))
+    css(text).walkDecls((item) => {
+      assert.doesNotMatch(item.value, /#[\da-f]{3,8}\b|rgb\(|hsl\(/i)
+      for (const [, token] of item.value.matchAll(/var\((--[\w-]+)\)/g)) {
+        assert.ok(hasThemeRole(token) || own.has(token) || ['--key', '--knob', '--pad'].includes(token), token)
+      }
+    })
+  }
+  assert.equal(rule(source, '.group.speaker').padding, undefined)
+  assert.equal(rule(source, '.cover')['border-radius'], 'var(--inner)')
 })

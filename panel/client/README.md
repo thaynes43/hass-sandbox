@@ -305,8 +305,13 @@ shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
 whole tile opens details. Garage doors and locks open details first and ask for
-confirmation there. A tap activates a granted scene. On the Front Yard map a tap
-toggles a granted light. The header shows up to twelve facts with fixed labels and order when
+confirmation there. A tap activates a granted scene.
+The Front Yard map fills its sheet. A tap toggles a granted light and a hold
+opens its details. An unlit light is a pale symbol on a dark disc, a lit one a
+colored disc with a ring for its level, and a missing one a dashed ring with a
+slash. List shows the named tiles beside the map. While the picture loads the
+markers keep their places. After 2.5 seconds without one the list replaces them.
+The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.

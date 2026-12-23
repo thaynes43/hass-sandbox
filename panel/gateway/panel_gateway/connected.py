@@ -67,7 +67,13 @@ from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from panel_gateway.art_reference import IDLE_KEY, IDLE_URL_KEY
+from panel_gateway.art_reference import (
+    ART_KEY,
+    COVER_KEYS,
+    IDLE_KEY,
+    IDLE_URL_KEY,
+    shown_cover,
+)
 from panel_gateway.board_frame import valid_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_status
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -238,6 +244,7 @@ _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 # PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
 # album title it shows as displaying_filter_name (OP1256). Only that key is retained.
 _PHOTO_PUBLISHER = "sensor.wall_display_photo_frame_status"
+_MUTED_KEY = "is_volume_muted"  # server-only: Home's speaker card says when the sound is off
 _PHOTO_FILTER_KEY = "displaying_filter_name"
 _PHOTO_STATES = frozenset({"playing", "paused"})
 _PHOTO_FILTER_UNITS = 80  # UTF-16 code units; longer names are dropped, never truncated.
@@ -320,6 +327,7 @@ class ConnectedFeature(FeatureSpec):
     unbound: frozenset[str] = frozenset()  # read for ``details`` only, so never shown as an attribute
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
+    speaker_card: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -476,6 +484,12 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if self.speaker_card and state is not None:
+            reported = (attributes or {}).get(self.entity, {})
+            if reported.get(_MUTED_KEY) is True:
+                result["muted"] = True
+            if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
+                result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
         if season == "off":
             result["schoolOut"] = True
         if days:
@@ -803,6 +817,8 @@ def load_policy(data: object) -> Policy:
                         {"paused", IDLE_URL_KEY} if feature.group == "notifications" else set()
                     ),
                 )
+            if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
+                feature = replace(feature, speaker_card=True, attributes=feature.attributes | {_MUTED_KEY, *COVER_KEYS})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if view_id == "home" and feature.group == "locks" and (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
