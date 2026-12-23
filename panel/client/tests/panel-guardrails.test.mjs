@@ -28,6 +28,7 @@ const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
+  ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({row.share})"', 'style:width="{row.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
     `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
     "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),

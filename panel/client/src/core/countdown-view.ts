@@ -1,4 +1,5 @@
 import { localDay } from './agenda.ts'
+import type { Slide } from './carousel.ts'
 import { civilTime, DAY_MS } from './civil.ts'
 import { isModel } from './protocol.ts'
 import { describe, MAX_ROTATION, readCountdown, type Countdown, type Entry, type Reading } from './view-model.ts'
@@ -104,13 +105,6 @@ export interface CountdownPin {
   readonly index: number
 }
 
-/** A choice on the Home card: its entry, and when the card follows the publisher again. */
-export interface CountdownHold {
-  readonly key: string
-  readonly pin: CountdownPin
-  readonly until: number
-}
-
 export interface CountdownFace {
   sheet: CountdownSheet
   /** The chosen countdown while it is listed, else the active one, or null. */
@@ -153,19 +147,28 @@ export function countdownStep({ sheet: { rows }, at }: CountdownFace, step: numb
   return row ? countdownPin(row) : null
 }
 
-/** The Home card's countdowns. A choice lasts until its time is up. */
-export function countdownGlance(entries: readonly Entry[], now: number, hold: CountdownHold | null = null): CountdownFace[] {
-  return countdownSheets(entries, now).map((sheet) =>
-    countdownFace(sheet, hold && hold.key === sheet.entry.key && now < hold.until ? hold.pin : null))
+/** One countdown on the Home card. */
+export interface Scene extends Slide {
+  readonly row: CountdownRow
 }
 
-/** The hold after one step of the face a swipe turns, or null to follow the publisher. */
-export function countdownTurn(face: CountdownFace, step: number, until: number): CountdownHold | null {
-  const pin = countdownStep(face, step)
-  return pin && { key: face.sheet.entry.key, pin, until }
+/**
+ * The Home card's countdowns in the reported order. The key names one by its title, target and
+ * picture, so a new reading or a new order keeps the scene on screen, and a new picture replaces it.
+ */
+export function countdownScenes(entries: readonly Entry[], now: number): Scene[] {
+  const scenes: Scene[] = []
+  for (const { entry, rows } of countdownSheets(entries, now)) {
+    for (const row of rows) {
+      const key = JSON.stringify([entry.key, row.title, row.target, row.art])
+      if (!scenes.some((scene) => scene.key === key)) scenes.push({ key, row, ...(row.art && { src: `./assets/art/${row.art}` }) })
+    }
+  }
+  return scenes
 }
 
-/** Names what a swipe set out to turn, so one that spans a change turns nothing. */
-export function countdownMark(face: CountdownFace | undefined): string | undefined {
-  return face && JSON.stringify([face.sheet.entry.key, face.shown?.index, face.shown?.title, face.shown?.target])
+/** The scene to show: the one a reader turned to while it is listed, else the publisher's, else the first. */
+export function sceneAt(scenes: readonly Scene[], held?: string): number {
+  const at = scenes.findIndex(({ key }) => key === held)
+  return at < 0 ? Math.max(scenes.findIndex(({ row }) => row.active), 0) : at
 }

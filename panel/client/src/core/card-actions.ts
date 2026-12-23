@@ -2,9 +2,8 @@
 // old sheet the epoch of a replacement session, even on the same display.
 import { session, route, detail, themeOpen, arrange } from '../shell/runtime.ts'
 
-function homeEpoch(tile: boolean, viewer = false): number | undefined {
-  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home'
-    || (!!detail.get() === tile) || themeOpen.get() || arrange.get().on || document.hidden) return
+function homeEpoch(viewer = false): number | undefined {
+  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home' || document.hidden) return
   let epoch: number | undefined
   const unsubscribe = session.state.subscribe(state => {
     if ((viewer || ('grants' in state && Array.isArray(state.grants) && state.grants.length))
@@ -15,11 +14,12 @@ function homeEpoch(tile: boolean, viewer = false): number | undefined {
   return epoch
 }
 
-export const cardEpoch = () => homeEpoch(false)
-export const timerTileEpoch = () => homeEpoch(true)
+export const cardEpoch = (viewer = false) => detail.get() && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer) : undefined
+/** The timers act from Home as well as from their sheet, and a press made there is sent whatever covers Home next. */
+export const timerEpoch = () => homeEpoch()
 
 /** Viewers can browse dates, without access to the card action route. */
-export const calendarEpoch = () => detail.get()?.group === 'calendar' ? homeEpoch(false, true) : undefined
+export const calendarEpoch = () => detail.get()?.group === 'calendar' ? cardEpoch(true) : undefined
 
 export async function calendarRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (name !== 'calendar' || calendarEpoch() !== epoch) throw new Error('unavailable')
@@ -39,10 +39,9 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-/** The one Home tile allowed to use card-actions outside an open sheet. */
-export async function timerTileRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
-  if (body.op !== 'read' && body.op !== 'stop') throw new Error('rejected')
-  return post('timer', epoch, body, timerTileEpoch)
+/** The one card allowed to use card-actions outside an open sheet. */
+export async function timerRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  return post('timer', epoch, body, timerEpoch)
 }
 
 async function post<T>(
@@ -57,6 +56,6 @@ async function post<T>(
   }).catch(() => { throw new Error('unconfirmed') })
   if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
   const result: T = await response.json()
-  if (detail.get() !== sheet || current() !== epoch) throw new Error('unconfirmed')
+  if ((current !== timerEpoch && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result
 }

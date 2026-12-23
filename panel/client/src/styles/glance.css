@@ -76,11 +76,6 @@
 .home .group.hero:has(.forecast) .title { font-size: max(12px, 0.82em); }
 .home .group .forecast .range { height: 0.4em; align-self: center; }
 
-.home .place > .group .event .remaining {
-  font-size: clamp(23px, min(2vw, 3.6vh), 38px);
-  font-weight: 450;
-}
-
 /* Image edges and captions share the same restrained rhythm as the text cards. */
 .home .place > .group > .art + .note {
   margin-top: 0.55em;

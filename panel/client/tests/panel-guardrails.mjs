@@ -11,6 +11,8 @@ const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
 const ALARM = 'src/views/TimerAlarm.svelte'
+const TIMER_DETAIL = 'src/views/TimerDetail.svelte'
+const SCENES = 'src/views/CountdownGlance.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
 const CAROUSEL = 'src/views/Carousel.svelte'
@@ -84,6 +86,15 @@ function previewStyle(file, owner, directive) {
   if (file === CAROUSEL && owner.name === 'span') {
     return (classes(owner).includes('deck-track') && directive === "style:transform='translateX({x*100}%)'") ||
       (classes(owner).includes('deck-slide') && directive === "style:translate='{place(slide)*100}%'")
+  }
+  // How much of a timer is over: a bar drawn by transform alone.
+  if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
+    return directive === `style:transform='scaleX({${file === ALARM ? 'row' : 'slot'}.share})'`
+  }
+  // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
+  if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
+    return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
+      'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
   }
   if (file === COUNTDOWN_EDITOR && owner.name === 'div' && classes(owner).includes('caption')) {
     return ["style:top={draft.style.titlePosition+'%'}", "style:top={draft.style.position+'%'}",
@@ -253,10 +264,10 @@ function nestedView(file, node, parents, component) {
       "$effect(()=>{if(!$themeOpen||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
     ))) return 'src/views/Theme.svelte'
   }
-  if (file === GROUP && branches.at(-1) === 'alarm&&timers&&TimerAlarm') {
+  if (file === GROUP && branches.at(-1) === 'ticking&&timers&&TimerAlarm') {
     const source = component.scripts[0].statements
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-      "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&alarm&&!TimerAlarm){voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
+      "$effect(()=>{if((timed||ticking)&&!TimerAlarm)voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
   }
   if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {

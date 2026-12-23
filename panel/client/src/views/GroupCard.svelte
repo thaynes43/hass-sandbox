@@ -2,7 +2,7 @@
   import { accessCounts, accessFlag, garageName } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
-  import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
+  import { countdownScenes } from '../core/countdown-view.ts'
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { calendarColor } from '../core/calendar-color.ts'
   import { planCard } from '../core/card.ts'
@@ -14,6 +14,7 @@
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
   import ClimateGlance from './ClimateGlance.svelte'
+  import CountdownGlance from './CountdownGlance.svelte'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
@@ -24,7 +25,7 @@
   import MusicGlance from './MusicGlance.svelte'
   import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, foreground, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -45,15 +46,13 @@
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
-  // Keep the ordinary detail button until the ringing controls load. A
-  // covered or retained Home never mounts a second set of timer controls.
-  const alarm = $derived(timers?.board.rows[0]?.status === 'ringing' && $route.kind === 'home' &&
-    'grants' in $live && $foreground && !$detail && !$themeOpen && !$arrange.on)
+  // The board with the buttons takes the card while a timer is not idle, on every display. It loads as
+  // Home does, so it is there when the network is not. Until then the plain rows show.
+  const timed = $derived(!!timers)
+  const ticking = $derived(!!timers?.board.rows.length && !$arrange.on)
   let TimerAlarm = $state.raw<typeof import('./TimerAlarm.svelte').default>()
   $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && alarm && !TimerAlarm) {
-      void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
-    }
+    if ((timed || ticking) && !TimerAlarm) void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
   })
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
   // The slot, the place and the arrangement stay those of the group itself.
@@ -121,18 +120,14 @@
   const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
   const paused = $derived(notice?.entry.notificationPaused === true)
   const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
-  // Countdown: a swipe or an arrow key shows another countdown for a while, then the card follows the
-  // publisher again. A timer that takes the card ends the choice. Nothing is sent.
-  let chosen: CountdownHold | null = $state.raw(null)
-  const countdowns = $derived(timers?.stand ? countdownGlance(timers.stand.rows.map((row) => row.entry), $now, chosen) : null)
-  const reel = $derived(countdowns?.find(countdownTurns))
+  // The countdowns take the whole card. In Arrange it stays a single move target.
+  const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(timers.stand.rows.map((row) => row.entry), $now) : [])
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(movies?.label ?? countdownMark(reel) ?? noticeMark(notice))
+  const mark = $derived(movies?.label ?? noticeMark(notice))
 
   $effect(() => {
     // A chosen text that is no longer listed is forgotten, even if it is listed again later.
     if (pinned && notice?.live !== false) pinned = null
-    if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
 
   // Measure full, naturally wrapped rows, including after a font change or a swap.
@@ -166,8 +161,7 @@
   function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
     if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
-    if (reel) chosen = countdownTurn(reel, step, movieDeadline())
-    else if (notice) pinned = noticeTurn(notice, pinned, step)
+    if (notice) pinned = noticeTurn(notice, pinned, step)
     else held = movieTurn(entries, $now, room, held, step, movieDeadline())
   }
 
@@ -228,10 +222,10 @@
   }
 </script>
 
-{#if alarm && timers && TimerAlarm}
-  {#key $live.epoch}
-    <TimerAlarm board={timers.board} count={entries.length} />
-  {/key}
+{#if ticking && timers && TimerAlarm}
+  <TimerAlarm board={timers.board} count={entries.length} />
+{:else if scenes.length}
+  <CountdownGlance {scenes} count={entries.length} />
 {:else if movies && !$arrange.on}
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     {press} {release} {turn} cancel={() => from = undefined}
@@ -299,7 +293,7 @@
     </span>
   {/if}
   {#if timers}
-    <TimerGlance card={timers} {countdowns} />
+    <TimerGlance card={timers} />
   {:else if music}
     <MusicGlance entry={music} others={entries.length - 1} note={playbackNote} />
   {:else if checks}

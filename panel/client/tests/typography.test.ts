@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { paletteRules, rulesFor, stylesheet } from './theme-source.ts'
 
@@ -37,6 +38,7 @@ function pixels(text: string, [width, height]: Size, em = NaN): number {
   return Number(length[1]) * { px: 1, em, vw: width / 100, vh: height / 100 }[length[2] as 'px' | 'em' | 'vw' | 'vh']
 }
 
+const timers = readFileSync(new URL('../src/views/TimerAlarm.svelte', import.meta.url), 'utf8')
 const TITLE = '.home .place > .group .title'
 const HERO = ".home .place > .group[data-slot='home.weather'].hero .lead .big"
 
@@ -49,9 +51,10 @@ for (const [name, size] of Object.entries(DISPLAYS)) {
     assert.ok(text >= 13 && event >= 13 && label >= 13, `${text} ${event} ${label}`)
     assert.ok(label <= text, 'a label is never larger than its reading')
     assert.ok(reading >= text, 'a value is never smaller than its name')
-    for (const selector of [HERO, '.home .place > .group .event .remaining', ".home .group .timers[data-rows='1'] .timer .time"]) {
-      assert.ok(pixels(value(selector, 'font-size'), size, text) >= text * 1.7, `${selector} stands out`)
-    }
+    assert.ok(pixels(value(HERO, 'font-size'), size, text) >= text * 1.7, 'the temperature stands out')
+    // The time left is the largest thing on a timer's row, with one timer or with three.
+    const digits = [...timers.matchAll(/--digits: ([^;]+);/g)].map((match) => pixels(match[1], size, text))
+    assert.ok(digits.length > 4 && Math.min(...digits) >= text * 1.5, `${digits} over ${text}`)
     for (const selector of ['.cal-open', '.cal-time']) {
       assert.ok(pixels(value(selector, 'font-size'), size, event) >= 12, selector)
     }
