@@ -25,7 +25,7 @@ async function stage(browser, bundle, { width, height }, check) {
     page.on('request', () => faults.push('network request'))
     await page.clock.install({ time: new Date('2031-01-01T00:00:00Z') })
     await page.clock.pauseAt(new Date('2031-01-01T00:01:00Z'))
-    await page.evaluate(data => Object.assign(window, data) && true, { levels: grants, startRoom: room })
+    await page.evaluate(data => Object.assign(window, data) && true, { startRoom: room })
     await page.addStyleTag({ content: bundle.css })
     await page.addScriptTag({ content: bundle.js })
     const id = name => page.getByTestId(name)

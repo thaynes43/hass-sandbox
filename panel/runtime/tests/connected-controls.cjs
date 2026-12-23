@@ -418,7 +418,7 @@ async function photoPlayback(wall, spectator, send) {
 }
 
 async function check(browser, fixture, send) {
-  const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
+  const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, detailed, entries } } = fixture
   // The speaker card is untouched only on a page that has done nothing else yet.
   const untouched = await display(browser, origin, wallAgent, true)
   try {
@@ -463,9 +463,9 @@ async function check(browser, fixture, send) {
     await spectator.visit(room)
     await spectator.id('entry-' + key).waitFor()
     assert.deepEqual([...wall.observed.current().grants].sort(), [
-      key + '.level', key + '.set', thermostat.key + '.temperature',
-      ...['shade_open', 'shade_close', 'shade_stop'].map(action => shade.key + '.' + action),
-      ...['play', 'pause', 'volume'].map(action => media.key + '.' + action),
+      ...['level', 'set', 'warmth', 'color'].map(action => key + '.' + action), thermostat.key + '.temperature',
+      ...['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt', 'tilt_open', 'tilt_close'].map(action => shade.key + '.' + action),
+      ...['play', 'pause', 'volume', 'next', 'previous', 'mute', 'off', 'louder', 'quieter', 'toggle'].map(action => media.key + '.' + action),
     ].sort())
     assert.equal(spectator.observed.current().grants, undefined)
     assert.equal(await spectator.id('entry-' + key + '-power').count(), 0)
@@ -640,6 +640,35 @@ async function check(browser, fixture, send) {
     assert.equal(await wall.id('device-detail').count(), 0, 'a button on the tile must not open details')
     await roomTileLevel(wall, shade.key, null)
     assert.equal(await spectator.page.locator('.device-tile .control').count(), 0, 'a display without grants gets no buttons')
+
+    // What `PANEL_ROOM_DETAILS` adds, as the shipped client makes it of the gateway's own grants and readings.
+    await wall.visit(detailed.view)
+    const lift = action => wall.id(`entry-${detailed.shade}-${action}`)
+    await lift('tilt_open').waitFor()
+    assert.deepEqual([await lift('tilt_open').isEnabled(), await lift('tilt_close').isEnabled()], [true, false])
+    for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+      await wall.page.setViewportSize({ width, height })
+      for (const action of ['shade_open', 'shade_stop', 'shade_close', 'tilt_open', 'tilt_close']) {
+        const box = await lift(action).boundingBox()
+        assert.ok(box.width >= 48 && box.height >= 48, `${action} is a full touch target at ${height}`)
+      }
+    }
+    await perform(detailed.shade + '.tilt_open', {}, {
+      domain: 'cover', service: 'open_cover_tilt', target: { entity_id: detailed.shadeEntity },
+    }, () => lift('tilt_open').tap(), async () => {
+      await wall.page.locator(`[data-testid="entry-${detailed.shade}-tilt_open"][aria-busy="true"]`).waitFor()
+    }, () => wall.id('entry-' + detailed.shade).getByText('Closed · Tilt 98%').waitFor())
+    await wall.id('entry-' + detailed.tv).tap()
+    await wall.id('device-detail').waitFor()
+    assert.equal(await wall.id('device-volume').count(), 0, 'a TV on a sound bar takes no level')
+    await perform(detailed.tv + '.mute', { on: true }, {
+      domain: 'media_player', service: 'volume_mute', target: { entity_id: detailed.tvEntity }, service_data: { is_volume_muted: true },
+    }, () => wall.id('media-mute').tap(), async () => {}, () => wall.id('device-detail').getByText('Muted', { exact: true }).waitFor())
+    await perform(detailed.tv + '.off', {}, {
+      domain: 'media_player', service: 'turn_off', target: { entity_id: detailed.tvEntity },
+    }, () => wall.id('media-off').tap(), async () => {}, () => wall.id('device-detail').getByText('Off', { exact: true }).first().waitFor())
+    await closeDetail(wall)
+    await wall.visit(room)
     // Synthetic non-curated readings are intentionally hidden by the production
     // room layout. Make that reading visible through the actual local editor.
     if (!await wall.id('entry-' + thermostat.key).count()) {
@@ -797,7 +826,7 @@ async function check(browser, fixture, send) {
       await closeDetail(wall)
       await closeDetail(spectator)
     }
-    assert.equal((await send('controls stats')).controlCalls.length, 15)
+    assert.equal((await send('controls stats')).controlCalls.length, 18)
     wall.observed.audit()
     spectator.observed.audit()
   } catch (error) {
@@ -832,7 +861,7 @@ async function run() {
   const proc = spawn(process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python', ['panel/runtime/tests/browser_server.py'], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
-      PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1',
+      PYTHONPATH: '.:panel/gateway', PANEL_ADMISSION: 'lan', PANEL_TEST_CONTROLS: '1', PANEL_ROOM_DETAILS: '1',
       PANEL_TEST_WEEK: '1', PANEL_TEST_CAMERAS: '1', PANEL_CAMERA_STILLS: '1',
       ...(process.env.PANEL_TEST_DIST_DIR && { PANEL_TEST_DIST_DIR: process.env.PANEL_TEST_DIST_DIR }),
     },

@@ -33,6 +33,11 @@ Fan keyboard preview and release run at 1280×720 and 1920×1080. Media play, vo
 and pause each require their own correlated HA event. The browser measures
 the Home volume bar and the slider at low levels, through preview and cancel.
 
+The harness sets `PANEL_ROOM_DETAILS=1`, so the grants it expects are the ones the
+gateway really sends with that switch and the shipped client really keeps. A second
+room has a raised shade that tilts and a TV on a sound bar: Tilt Open, Mute and Off
+each leave once and are confirmed by the device's own report.
+
 The browser blocks external HTTP requests. For the mocked Music Assistant
 card, Playwright pins the test wall's frame policy to a synthetic HTTPS origin
 and fulfills one frame request locally after a tap. The check verifies the

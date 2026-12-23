@@ -2,15 +2,19 @@
 
 import asyncio
 import json
+import random
 import sys
+from dataclasses import replace
 
 from bindings.compile import VIEWS, compile_views
 from panel_gateway.config import DisplayIdentity
 from panel_gateway.connected import PROFILE_ID
-from panel_gateway.lan_controls import CONTROL_PROFILE_ID, compile_lan_controls
-from panel_gateway.policy import Policy, Profile
+from panel_gateway.gateway import Gateway
+from panel_gateway.lan_controls import LanControls, compile_lan_controls
 from panel_gateway.room_power import item_key
-from tests.harness import Harness
+from panel_gateway.server import create_app
+from tests.fakes import PanelClient
+from tests.harness import ORIGIN, Harness
 
 ROOM, WALL = "rooms/kitchen-dining", "192.168.77.11"
 LAMP, SHADE, SPEAKER = "light.synthetic_lamp", "cover.kitchen_shade", "media_player.synthetic_speaker"
@@ -29,13 +33,13 @@ ATTRIBUTES = {
 }
 
 
-def policy() -> Policy:
-    """The admitted display's own policy, given to the harness's one display."""
+def controls() -> LanControls:
+    """One admitted control display, which is told its grants as a real one is."""
     source = {view: {"sensor.synthetic_weather": "sensors"} for view in VIEWS}
     source["home"] = {"sensor.synthetic_weather": "weather"}
     source[ROOM] = {LAMP: "lights", SHADE: "covers", SPEAKER: "media", TV: "media"}
     lamp, shade, speaker, tv = ({"view": ROOM, "key": item_key(ROOM, entity), "entity": entity} for entity in NAMES.values())
-    controls = compile_lan_controls(
+    return compile_lan_controls(
         compile_views({"source": source, "labels": {}}), {WALL: DisplayIdentity("synthetic", PROFILE_ID)},
         {
             "enabled": True, "display_addresses": [WALL], "power_grants": [lamp], "level_grants": [lamp],
@@ -44,19 +48,22 @@ def policy() -> Policy:
                 tv | {"actions": ["play", "pause", "volume"]},
             ],
         }, room_details=True,
-    ).policy
-    wall = controls.profiles[CONTROL_PROFILE_ID]
-    return Policy(controls.features, controls.views, {PROFILE_ID: Profile(PROFILE_ID, wall.views, wall.actions)})
+    )
 
 
 async def main() -> None:
-    rules = policy()
-    async with Harness(states=STATES, policy=rules, command_burst=50) as h:
+    compiled = controls()
+    h = Harness(states=STATES, policy=compiled.policy, command_burst=50)
+    h.config = replace(h.config, displays={}, lan_displays=compiled.lan_displays, lan_controls=compiled)
+    h.gateway = Gateway(h.config, transport=h.ha, clock=h.clock, rng=random.Random(7))
+    async with h:
         h.ha.attributes = {entity: dict(values) for entity, values in ATTRIBUTES.items()}
         h.ha.apply_service_calls = False
-        client = await h.client(view=None)
+        client = PanelClient(create_app(h.gateway), {"origin": ORIGIN, "x-forwarded-for": WALL})
+        h.clients.append(client)
+        assert await client.connect()
         keys = {name: item_key(ROOM, entity) for name, entity in NAMES.items()}
-        print(json.dumps({"room": ROOM, "keys": keys, "grants": sorted(rules.actions)}), flush=True)
+        print(json.dumps({"room": ROOM, "keys": keys, "grants": sorted(compiled.policy.actions)}), flush=True)
         context = ""
         last = {entity: {"s": STATES[entity], **values} for entity, values in ATTRIBUTES.items()}
         for line in sys.stdin:
