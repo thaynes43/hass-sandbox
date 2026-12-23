@@ -104,7 +104,7 @@
 {/if}
 
 <style>
-  .notices { position: relative; }
+  .notices { position: relative; container: notices / size; }
   /* The picture reaches the card's edge. */
   .notices > :global(.deck) { flex: 1; height: auto; margin: calc(-1 * var(--pad)); }
   /* The same height for every notice, so the picture never changes size as they turn. */
@@ -127,4 +127,18 @@
   .clear { display: grid; flex: none; place-items: center; width: 48px; min-width: 0; height: 48px; min-height: 0; border-radius: 50%; opacity: .9; }
   .clear:active { background: var(--high); opacity: 1; }
   .tag { white-space: normal; }
+  /* A flat place has one row: the bin, the words and the arrows. A narrow one keeps the words, and the sheet has the rest. */
+  @container notices (height < 130px) {
+    .notices > :global(.deck) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; }
+    .notices :global(:is(.deck-none, img)), .life { display: none; }
+    .notices :global(.deck-slide) { grid-template: 0 minmax(0, 1fr) / minmax(0, 1fr); }
+    .words { align-self: center; height: auto; }
+    .notices:has(.controls) .words { padding-left: 60px; }
+    .text { -webkit-line-clamp: 2; line-clamp: 2; }
+    .controls { top: calc(50% - 24px); }
+  }
+  @container notices (height < 130px) and (width < 320px) {
+    .notices :global(.deck-bar), .controls { display: none; }
+    .notices:has(.controls) .words { padding-left: var(--pad); }
+  }
 </style>
