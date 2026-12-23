@@ -7,7 +7,7 @@ const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const { homeCards } = require('./home-card-controls.cjs')
+const { homeCards, musicRoot } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -19,7 +19,7 @@ async function bounded(promise, label, timeout = 10_000) {
   } finally { clearTimeout(timer) }
 }
 
-function trace(page, origin) {
+function trace(page, origin, musicFixture) {
   const frames = [], errors = [], consoleErrors = [], requests = [], sockets = []
   let lastCommandAt = -Infinity
   const events = new EventEmitter()
@@ -74,18 +74,34 @@ function trace(page, origin) {
     audit() {
       assert.deepEqual(errors, [])
       assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
-      assert.ok(requests.every(url => url.startsWith(origin + '/') || url.startsWith('blob:' + origin + '/')), 'HTTP and blob resources must belong to the test origin')
+      assert.deepEqual(requests.filter(url => !url.startsWith(origin + '/') && !url.startsWith('blob:' + origin + '/')),
+        musicFixture ? [musicRoot] : [], 'only the wall may request the single intercepted music frame')
       assert.ok(frames.every(frame => !/light\.fixture_|light\.downstairs_|fan\.fixture_|media_player\.kitchen|synthetic-controls-|access_token/.test(JSON.stringify(frame.message))), 'HA target and contexts stay server-side')
     },
   }
 }
 
-async function display(browser, origin, agent) {
+async function display(browser, origin, agent, musicFixture = false) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, userAgent: agent, hasTouch: true,
     viewport: { width: 1920, height: 1080 }, timezoneId: 'America/New_York',
   })
+  // Deny all external HTTP. The music test installs a higher-priority page
+  // interceptor for its exact synthetic frame immediately before the tap.
+  await context.route(url => /^https?:$/.test(url.protocol) && url.origin !== origin, route => route.abort())
   const page = await context.newPage()
+  if (musicFixture) {
+    // This peer deliberately omits live Home actions and their extra speaker
+    // subscription. Pin the same mock destination as the intercepted read.
+    await page.route(origin + '/', async route => {
+      const response = await route.fetch({ maxRedirects: 0 })
+      const headers = response.headers()
+      const csp = headers['content-security-policy'].split(';').map(rule => rule.trim())
+      headers['content-security-policy'] = csp.filter(rule => rule !== "frame-src 'none'")
+        .concat('frame-src ' + new URL(musicRoot).origin).join('; ')
+      await route.fulfill({ response, headers })
+    }, { times: 1 })
+  }
   page.setDefaultTimeout(6500)
   // Keep a handle solely for deliberate hostile wire probes on this same socket.
   // Normal navigation and writes still originate in the unmodified built client.
@@ -95,7 +111,7 @@ async function display(browser, origin, agent) {
       constructor(...args) { super(...args); window.__controlsTestSocket = this }
     }
   })
-  const observed = trace(page, origin)
+  const observed = trace(page, origin, musicFixture)
   const id = value => page.getByTestId(value)
   await page.goto(origin + '/')
   await id('panel-home').waitFor()
@@ -308,7 +324,7 @@ async function photoEditor(wall) {
 
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
-  const wall = await display(browser, origin, wallAgent)
+  const wall = await display(browser, origin, wallAgent, true)
   let spectator
   try {
     spectator = await display(browser, origin, spectatorAgent)

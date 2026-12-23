@@ -67,10 +67,13 @@ function editorField(file, node, name) {
   return type.length === 1 && type[0].type === 'Text' && fields.includes(`input:${type[0].data}`)
 }
 
-// The board's keyboard cursor and the countdown caption preview are the
-// only dynamic styles in these editors. Match each expression at its owner.
+// Match dynamic previews and volume percentages at their exact owners.
 function previewStyle(file, owner, directive) {
   if (owner?.type !== 'RegularElement') return false
+  if (owner.name === 'span' && classes(owner).includes('volume-fill')) {
+    if (file === MUSIC_CONTROLS) return directive === "style:width='{shown}%'"
+    if (file === 'src/views/MusicGlance.svelte') return directive === "style:width='{parseInt(playing.volume,10)}%'"
+  }
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"

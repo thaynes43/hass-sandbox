@@ -136,7 +136,7 @@
                 onpointerdown={event => player && drag.down(event, player, volume)} onpointermove={drag.move} onpointerup={drag.up}
                 onpointercancel={drag.cancel} onlostpointercapture={drag.cancel} onblur={drag.cancel}
                 onkeydown={event => player && drag.keydown(event, player, volume)} onkeyup={drag.keyup}>
-                <span class="track"><span class="volume-fill" data-width={shown}></span></span>
+                <span class="track"><span class="volume-fill" style:width="{shown}%"></span></span>
               </div>
               {#if !local.length}
                 {@render button('+5%', 'volume-up', action(player, 'volume', Math.min(100, volume.value + 5)), volume.value === 100)}
@@ -213,7 +213,7 @@
   .controls .chip:focus-visible, .slider:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
   .slider { display: flex; align-items: center; min-height: 64px; flex: 8; margin-inline: 18px; cursor: pointer; touch-action: none; user-select: none; }
   .track { flex: 1; height: 16px; border-radius: 8px; background: var(--line); pointer-events: none; }
-  .volume-fill { position: relative; display: block; --music-fill: attr(data-width %); width: var(--music-fill); height: 100%; border-radius: inherit; background: var(--primary); }
+  .volume-fill { position: relative; display: block; height: 100%; border-radius: inherit; background: var(--primary); }
   .volume-fill::after {
     content: ''; position: absolute; top: 50%; right: -16px; width: 32px; height: 32px; margin-top: -16px;
     border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 4px var(--surface);

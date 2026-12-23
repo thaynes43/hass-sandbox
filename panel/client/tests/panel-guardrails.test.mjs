@@ -55,6 +55,9 @@ const regressions = [
   ['a changed camera import', 'src/views/Detail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
   ['a changed school import', 'src/views/Detail.svelte', "void import('./SchoolDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component SchoolDetail/],
   ['a changed movie import', 'src/views/Detail.svelte', "void import('./MovieDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component MovieDetail/],
+  ['a player title as volume', 'src/views/MusicGlance.svelte', 'parseInt(playing.volume, 10)', 'playing.title', /R11.*MusicGlance.*StyleDirective/],
+  ['a slider using an image', 'src/views/MusicControls.svelte', 'style:width=', 'style:background=', /R11.*MusicControls.*StyleDirective/],
+  ['an arbitrary volume width', 'src/views/MusicControls.svelte', 'style:width="{shown}%"', 'style:width={entry.label}', /R11.*MusicControls.*StyleDirective/],
   ['music controls in a viewer', 'src/views/NowPlaying.svelte', "import.meta.env.VITE_PANEL_CONTROLS === '1'", 'true', /R11.*MusicControls must mount/],
   ...[
     ['without a tap', 'home && $sheet.launched && $sheet.launcher', 'home && $sheet.launcher'],

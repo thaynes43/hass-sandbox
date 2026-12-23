@@ -27,7 +27,9 @@
     {#if playing.volume}
       <span class="volume" data-testid="music-volume">
         <span>Vol. {playing.volume}</span>
-        <span class="level" aria-hidden="true" data-width={parseInt(playing.volume)}></span>
+        <span class="level" aria-hidden="true">
+          <span class="volume-fill" style:width="{parseInt(playing.volume, 10)}%"></span>
+        </span>
       </span>
     {/if}
   </span>
