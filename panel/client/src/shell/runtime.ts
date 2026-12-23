@@ -2,7 +2,7 @@
 import { GLANCE_MS, HOLD_MS, populatedShelves } from '../core/movie-view.ts'
 import { EVERYDAY_LAYOUT, loadOrder, resetOrder, saveOrder, swapSlots, type StorageLike } from '../core/layout.ts'
 import { hrefFor, resolveRoute, type Route } from '../core/router.ts'
-import { ConnectedPanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
+import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type SessionState } from '../core/session.ts'
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
@@ -58,7 +58,7 @@ export const lastReport = writable<Metrics>({})
 export const telemetry = new TelemetryCollector()
 
 // A server grant cannot add a command sender to the read-only build.
-const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? ConnectedPanelSession : ReadOnlyPanelSession
+const Session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? HomePanelSession : ReadOnlyPanelSession
 export const session = new Session({
   connect: createWsConnect(),
   initialViewId: route.get().viewId ?? undefined,

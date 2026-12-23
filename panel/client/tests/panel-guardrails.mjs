@@ -119,6 +119,7 @@ const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
+const COMMANDS = 'src/core/commands.ts'
 const VERSION = 'src/core/version.ts'
 const TELEMETRY = 'src/core/telemetry.ts'
 
@@ -827,6 +828,9 @@ function inspectTimers(scripts, components, report) {
           if (knownTimeout && file === SESSION && delayText === 'GRACE_MS') ms = numeric(variable(scripts.get(SESSION), 'GRACE_MS'))
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
             ms = numeric(property(defaults, delayText.slice('this.timings.'.length)))
+          }
+          if (knownTimeout && file === COMMANDS && delayText.startsWith('this.#host.timings.')) {
+            ms = numeric(property(defaults, delayText.slice('this.#host.timings.'.length)))
           }
           if ((callee !== 'setTimeout' && callee !== 'setInterval') || !(ms >= 1000)) {
             complain(file, `${callee} has sub-second or unclassified delay (${delayText || 'none'})`)

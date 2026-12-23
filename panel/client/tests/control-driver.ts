@@ -6,7 +6,7 @@ import { mountTransport } from './transport/mount.ts'
 import { mountAccessControls } from './access/mount.ts'
 import { mountRoomControls } from './controls/mount.ts'
 import { ACTION_IDS } from './controls/room-control.ts'
-import { PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
 import { MockNet, read } from './helpers.ts'
 import '../src/styles/app.css'
 

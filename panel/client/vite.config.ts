@@ -77,7 +77,7 @@ export function usesDeepState(code: string): boolean {
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
 // requests on its first tap, so what is used together shares a file. Rolldown keeps
-// everything not named here apart: rooms, Diagnostics and Theme. A module goes to the
+// everything not named here apart: rooms, Diagnostics, Theme and the countdown editor. A module goes to the
 // first group that claims it, together with whatever it imports that no group before
 // it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
@@ -87,26 +87,29 @@ const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte
 const fields = /\/svelte\/src\/internal\/client\/dom\/elements\/bindings\/(input|select)\.js$/
 export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
-  // A ring needs its sound at once, and nothing else that opens.
+  // The sound of a ring, and nothing else that opens.
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
-  // Small parts that Home's buttons, Theme and Diagnostics share with the sheets. Those
-  // must keep working when a sheet cannot load.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(card-actions|theme-choices|timer-actions|notice-tile)\\.ts|views/(Facts\\.svelte|device-press\\.ts))$`) },
-  // The running timers, which Home loads with nothing tapped. All of it counts as Home.
-  { name: 'timers', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/TimerAlarm\.svelte)$/ },
-  // The speaker card draws its controls after Home has painted, and the Music sheet the same ones.
-  // What reads, sends and follows the finger is apart: it waits for the first touch.
+  // What Home loads by itself after it has painted: the running timers and the speaker card.
+  // All of it counts as Home. The sheets draw some of the same parts, which are apart so that
+  // a sheet loads neither card.
+  { name: 'parts', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/device-press\.ts)$/ },
+  { name: 'timers', priority: 3, test: views('TimerAlarm') },
   { name: 'music', priority: 3, test: /\/src\/(core\/music-rest\.ts|views\/(Music(Tile|Deck|Launch)|VolumeSlider)\.svelte)/ },
-  { name: 'music-acts', priority: 3, test: /\/src\/core\/music-(home|sheet|volume)\.ts$/ },
-  // The styles of all sheets, in one file: apart they are many small ones. A room must use
-  // none of these views, or it loads them all and goes over its limit.
-  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|DeviceActions|GraphTile|Health|History|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
+  // What a press on Home does: it sends and follows the finger. It waits for the first touch.
+  { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
+  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
+  // when a sheet cannot load.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
+  // The styles of all sheets, in one file: apart they are many small ones. A view that a
+  // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
+  // which a room loads too.
+  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
   { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access|Timer|Countdown)Detail') },
   { name: 'media', priority: 1, test: views('NowPlaying|Movie|Camera|PhotoSettings') },
-  { name: 'editors', priority: 1, test: views('Board(Detail|Studio)|CountdownEditor') },
+  { name: 'board', priority: 1, test: views('Board(Detail|Studio)') },
 ]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */

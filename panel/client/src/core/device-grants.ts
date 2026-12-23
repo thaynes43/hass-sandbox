@@ -1,6 +1,7 @@
 import type { Entry } from './view-model.ts'
 import type { Model } from './protocol.ts'
-import { stops, supportsAction, type FeedbackReason, type SessionState } from './session.ts'
+import { stops, supportsAction } from './commands.ts'
+import type { FeedbackReason, SessionState } from './session.ts'
 import { ROOMS } from './router.ts'
 
 export type Playback = {
