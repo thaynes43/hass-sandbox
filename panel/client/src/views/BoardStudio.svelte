@@ -279,7 +279,7 @@
   .studio[hidden] { display: none; }
   .studio > :global(.card) { overflow-y: auto; touch-action: pan-y; }
   .studio > :global(.card > *) { flex: none; }
-  .studio :global(input), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
+  .studio :global(:is(input, select)), textarea { width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--control); background: var(--canvas); color: var(--ink); font: 400 17px/24px var(--font); }
   .compose > .body { flex: 1 1 0; min-height: 120px; display: grid; place-items: center; container-type: size; }
   /* Fit the portrait tiles to the available preview height; controls keep their full touch size. */
   .body > :global(.vb), .body > :global(.draw) { width: min(100%, 100cqh * 2.1346); }
