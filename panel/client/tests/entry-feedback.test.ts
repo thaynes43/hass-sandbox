@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test'
-import { bindRoom, entryFeedback, type DeviceControls } from '../src/core/device-controls.ts'
+import { bindRoom, entryButtons, type DeviceControls } from '../src/core/device-controls.ts'
 import { ConnectedPanelSession, DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { deviceIcon } from '../src/views/device-icons.ts'
@@ -39,7 +39,8 @@ function panel(t: TestContext, item: typeof garage | typeof lock, operations: st
   function tile(target = key) {
     const entry = entries.find(row => row.key === target)
     assert.ok(entry)
-    return { entry, controls, feedback: entryFeedback(controls, entry) }
+    const row = entryButtons(controls, entry)
+    return { entry, controls, feedback: row?.feedback, row }
   }
   const commands = () => net.sockets.flatMap(socket => socket.sent.filter(frame => frame.type === 'command'))
   return { net, session, tile, change, commands }
@@ -58,11 +59,16 @@ for (const [item, op, verb, moving, endpoint, opposite] of [
     assert.ok(held?.enabled)
     assert.deepEqual(commands(), [])
     held.invoke()
+    assert.equal(tile().row?.busy?.op, op, 'pulse immediately, before any gateway acknowledgement')
+    assert.equal(tile().entry.state, item.state)
+    assert.equal(tile().row?.next, undefined)
+    assert.equal(tile(other).row?.busy, undefined)
     net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
     for (const state of [moving, endpoint]) {
       change(state)
       const current = tile()
       assert.equal(current.entry.state, state)
+      assert.equal(current.row?.busy?.op, op)
       assert.deepEqual(current.feedback, { verb, pending: true, note: '' })
       assert.equal(tile(other).feedback, undefined)
       const reverse = current.controls.action(current.entry, opposite)
@@ -72,6 +78,7 @@ for (const [item, op, verb, moving, endpoint, opposite] of [
     }
     net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
     const failed = tile()
+    assert.equal(failed.row?.busy, undefined)
     assert.deepEqual(failed.feedback, { verb, pending: false, note: 'Not confirmed' })
     assert.equal(tile(other).feedback, undefined)
     assert.equal(failed.controls.action(failed.entry, opposite)?.enabled, true)
@@ -81,6 +88,36 @@ for (const [item, op, verb, moving, endpoint, opposite] of [
     assert.deepEqual(commands(), [{ type: 'command', requestId: 'r2', epoch: 1, actionId: key + '.' + op, args: {} }])
   })
 }
+
+test('externally observed movement pulses only its direction, without granting Stop', t => {
+  const { tile, change, commands } = panel(t, garage, ['open_door', 'close_door'])
+  assert.deepEqual(tile().row?.buttons.map(b => b.verb), ['Close', 'Stop', 'Open'])
+  change('opening')
+  assert.equal(tile().row?.busy?.op, 'open_door')
+  assert.equal(tile().row?.next, undefined)
+  assert.equal(tile().feedback, undefined)
+  change('open')
+  assert.equal(tile().row?.busy, undefined)
+  assert.equal(tile().row?.buttons.find(b => b.current)?.op, 'open_door')
+  assert.equal(tile().row?.next?.op, 'close_door')
+  assert.deepEqual(commands(), [])
+})
+
+test('a jam or unknown reading stops a pending lock pulse without guessing a result', t => {
+  const { tile, change, commands, net } = panel(t, lock, ['unlock', 'lock'])
+  assert.deepEqual(tile().row?.buttons.map(b => b.verb), ['Unlock', 'Lock'])
+  tile().row?.next?.action?.invoke()
+  assert.equal(tile().row?.busy?.op, 'unlock')
+  for (const state of ['jammed', 'unknown', 'unavailable']) {
+    change(state)
+    assert.equal(tile().row?.busy, undefined)
+    assert.equal(tile().row?.next, undefined)
+    assert.equal(tile().feedback?.pending, true)
+  }
+  net.last.push({ type: 'result', requestId: 'r2', status: 'error' })
+  assert.equal(tile().feedback?.note, 'Not confirmed')
+  assert.equal(commands().length, 1)
+})
 
 test('a refusal and confirmation on different doors resolve independently', t => {
   const { net, tile, change, commands } = panel(t, garage, ['open_door', 'close_door'])
@@ -112,6 +149,7 @@ test('a one-way grant shows the original timeout without creating a reverse comm
   mock.timers.tick(2000)
   change('open')
   const late = tile()
+  assert.equal(late.row?.busy, undefined)
   assert.deepEqual(late.feedback, { verb: 'Open', pending: false, note: 'No confirmation' })
   assert.equal(late.controls.action(late.entry, 'close_door'), undefined)
   assert.equal(commands().length, 1)
@@ -124,6 +162,7 @@ test('loss of authority clears waiting and invalidates held handles without repl
   held?.invoke()
   assert.equal(tile().feedback?.pending, true)
   net.last.push({ type: 'heartbeat', id: 'down', available: false })
+  assert.equal(tile().row, undefined)
   assert.equal(tile().feedback, undefined)
   net.last.push({ type: 'heartbeat', id: 'up', available: true })
   assert.equal(tile().controls.action(tile().entry, 'unlock'), undefined)
@@ -142,6 +181,7 @@ test('a malformed grant list confers neither actions nor feedback', t => {
   const { tile, commands } = panel(t, garage, ['open_door', 'close_door.extra'])
   const row = tile()
   assert.equal(row.controls.action(row.entry, 'open_door'), undefined)
+  assert.equal(row.row, undefined)
   assert.equal(row.feedback, undefined)
   assert.deepEqual(commands(), [])
 })
@@ -185,10 +225,14 @@ for (const [initial, direction, moving] of [
     net.last.push({ type: 'result', requestId: 'r2', status: 'accepted' })
     change(moving)
     const door = tile()
+    assert.equal(door.row?.busy?.op, direction)
+    assert.equal(door.row?.next?.op, 'stop_door')
     assert.equal(door.feedback?.pending, true)
     const stop = door.controls.action(door.entry, 'stop_door')
     assert.ok(stop?.enabled)
     stop.invoke()
+    assert.equal(tile().row?.busy?.op, 'stop_door')
+    assert.equal(tile().row?.next, undefined)
     stop.invoke()
     assert.equal(session.sendGranted(key + '.stop_door', {}), null)
     net.last.push({ type: 'result', requestId: 'r3', status: 'accepted' })
@@ -215,12 +259,14 @@ test('a refused Stop never confirms motion, replays or revives a held Stop', t =
   const stop = door.controls.action(door.entry, 'stop_door')
   stop?.invoke()
   net.last.push({ type: 'result', requestId: 'r3', status: 'rejected' })
+  assert.equal(tile().row?.busy?.op, 'open_door')
   assert.deepEqual(tile().feedback, { verb: 'Stop', pending: false, note: 'Change refused' })
   assert.deepEqual(read(session.state).pendingActions, [key + '.open_door'])
   stop?.invoke()
   const fresh = tile().controls.action(tile().entry, 'stop_door')
   assert.ok(fresh?.enabled)
   change('closing')
+  assert.equal(tile().row?.busy?.op, 'close_door')
   fresh.invoke()
   change('unknown')
   assert.equal(tile().controls.action(tile().entry, 'stop_door')?.enabled, false)

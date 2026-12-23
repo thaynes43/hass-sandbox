@@ -597,8 +597,11 @@ async function check(browser, fixture, send) {
       await spectatorRow.waitFor()
       assert.equal(await spectatorRow.getByTestId('entry-action').count(), 0)
       const before = wall.observed.messages('sent', 'command').length
+      await row.getByTestId('entry-action').scrollIntoViewIfNeeded()
+      const opener = await row.getByTestId('entry-action').boundingBox()
       await row.getByTestId('entry-action').tap()
       await row.getByTestId('entry-confirm').waitFor()
+      assert.equal(await row.locator('[aria-busy="true"]').count(), 0, 'arming is not movement')
       if (entry.group === 'garage') {
         await row.getByRole('status').filter({ hasText: 'Open Garage door?' }).waitFor()
         await row.getByRole('button', { name: 'Confirm open', exact: true }).waitFor()
@@ -606,7 +609,15 @@ async function check(browser, fixture, send) {
       }
       assert.equal(wall.observed.messages('sent', 'command').length, before, 'first entry press only asks for confirmation')
       assert.equal((await send('controls stats')).controlCalls.length, calls)
-      await row.getByTestId('entry-cancel').tap()
+      const cancel = await row.getByTestId('entry-cancel').boundingBox()
+      const confirm = await row.getByTestId('entry-confirm').boundingBox()
+      const x = opener.x + opener.width / 2
+      const y = opener.y + opener.height / 2
+      assert.ok(x >= cancel.x && x <= cancel.x + cancel.width && y >= cancel.y && y <= cancel.y + cancel.height,
+        'a repeat tap must land on Cancel')
+      assert.ok(opener.x + opener.width <= confirm.x || opener.x >= confirm.x + confirm.width,
+        'Confirm must not overlap any part of the opener')
+      await wall.page.touchscreen.tap(x, y)
       await row.getByTestId('entry-action').waitFor()
       assert.equal(wall.observed.messages('sent', 'command').length, before, 'cancel must not send a command')
       assert.equal((await send('controls stats')).controlCalls.length, calls)
@@ -616,8 +627,17 @@ async function check(browser, fixture, send) {
         domain: entry.domain, service: entry.service, target: { entity_id: entry.entity },
       }, () => row.getByTestId('entry-confirm').tap(), async state => {
         assert.notEqual(state.controlReadings[entry.entity].s, entry.state)
-        await row.locator('[data-testid="entry-action"]:disabled').waitFor()
-      }, () => wall.page.locator(`[data-testid="detail-${entry.key}"][data-status="${entry.state}"]`).waitFor())
+        const pending = row.locator(`button[data-op="${entry.action}"][aria-busy="true"]:disabled`)
+        await pending.waitFor()
+        assert.equal(await wall.id('detail').locator('button[aria-busy="true"]').count(), 1, 'only the requested operation pulses')
+        assert.equal(await pending.evaluate(button => getComputedStyle(button).animationDuration), '1s')
+        await wall.page.emulateMedia({ reducedMotion: 'reduce' })
+        assert.equal(await pending.evaluate(button => getComputedStyle(button).animationName), 'none')
+        await wall.page.emulateMedia({ reducedMotion: 'no-preference' })
+      }, async () => {
+        await wall.page.locator(`[data-testid="detail-${entry.key}"][data-status="${entry.state}"]`).waitFor()
+        await row.locator('button[aria-busy="true"]').waitFor({ state: 'detached' })
+      })
       await wall.id('detail').getByTestId('back').tap()
       await spectator.id('detail').getByTestId('back').tap()
     }
