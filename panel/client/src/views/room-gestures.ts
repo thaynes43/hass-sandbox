@@ -1,10 +1,44 @@
 import type { DeviceControls } from '../core/device-controls.ts'
 import type { Entry } from '../core/view-model.ts'
+import { devicePress } from './device-press.ts'
 
 export const HOLD_MS = 500
 /** A second tap this soon after the first is part of the same gesture. */
 export const REPEAT_MS = 700
 const TAP_SLOP = 10
+
+/**
+ * A press on part of a tile. One that sends something does nothing within
+ * REPEAT_MS of the last one that did, so a double tap cannot undo itself once
+ * the first tap has landed.
+ */
+export function tilePress() {
+  type Run = (() => void) | undefined
+  const { press, move, cancel, keyPress, invoke } = devicePress()
+  let acted = -Infinity
+  let stamp = 0
+  let x = 0
+  let y = 0
+  /** Something on this tile just acted, such as a slide. */
+  const rest = (event: Event) => { acted = event.timeStamp }
+  return {
+    cancel, keyPress, rest,
+    press(event: PointerEvent, run: Run, sends: boolean) {
+      x = event.clientX
+      y = event.clientY
+      press(event, !sends ? run : run && event.timeStamp - acted >= REPEAT_MS ? () => { acted = stamp; run() } : undefined)
+    },
+    /** True once the finger has gone too far for a tap. */
+    move(event: PointerEvent) {
+      move(event)
+      return Math.hypot(event.clientX - x, event.clientY - y) > TAP_SLOP
+    },
+    invoke(event: MouseEvent, run: Run) {
+      stamp = event.timeStamp
+      invoke(event, run)
+    },
+  }
+}
 const SLIDE_START = 12
 /** Sliding this far above or below the tile drops the level without sending it. */
 const SLIDE_EXIT = 48

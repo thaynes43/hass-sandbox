@@ -10,7 +10,7 @@ import type { Model } from '../src/core/protocol.ts'
 import type { SessionState } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { devicePress } from '../src/views/device-press.ts'
-import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold } from '../src/views/room-gestures.ts'
+import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
 // Every label and reading is made up. The runtime and photo are stand-ins, so rendering opens no session.
 registerHooks({
@@ -89,32 +89,32 @@ test('a slide previews under the finger and sends one level on release', () => {
 
 test('a slide on the switching part of a tile never switches it, even back where it began', () => {
   const { slide, now, calls } = sliding(LAMP)
-  const { press, move, invoke, rest } = devicePress(REPEAT_MS)
+  const { press, move, invoke, rest } = tilePress()
   const toggle = () => now.controls.power(now.get(LAMP))?.invoke()
   const step = (x: number) => { move(at(x)); slide.move(at(x)) }
-  press(at(300, 230, { timeStamp: 1000 }), toggle)
+  press(at(300, 230, { timeStamp: 1000 }), toggle, true)
   step(340)
   step(301)
   assert.equal(slide.up(at(301)), false)
   invoke(at(301, 230, { timeStamp: 1200 }), toggle)
   assert.deepEqual(calls, [], 'back at the reported level')
   slide.down(at(300), now.get(LAMP), now.controls, BOX)
-  press(at(300, 230, { timeStamp: 2000 }), toggle)
+  press(at(300, 230, { timeStamp: 2000 }), toggle, true)
   step(400)
   const release = at(400, 230, { timeStamp: 2300 })
   if (slide.up(release)) rest(release)
   invoke(release, toggle)
   // The finger bounces: the light must not go off just after its level was set.
-  press(at(400, 230, { timeStamp: 2400 }), toggle)
+  press(at(400, 230, { timeStamp: 2400 }), toggle, true)
   invoke(at(400, 230, { timeStamp: 2450 }), toggle)
   assert.deepEqual(calls, [[LAMP + '.level', { percent: 75 }]])
 })
 
 test('the second tap of a double tap does nothing, and the next real tap works', () => {
   const hits: string[] = []
-  const { press, invoke } = devicePress(REPEAT_MS)
+  const { press, invoke } = tilePress()
   const tap = (timeStamp: number, name: string) => {
-    press(at(10, 10, { timeStamp }), () => hits.push(name))
+    press(at(10, 10, { timeStamp }), () => hits.push(name), true)
     invoke(at(10, 10, { timeStamp: timeStamp + 60 }), undefined)
   }
   tap(1000, 'on')

@@ -4,8 +4,7 @@
   import { detail, now } from '../shell/runtime.ts'
   import { isShade, tileLevel } from './device-level.ts'
   import { deviceIcon } from './device-icons.ts'
-  import { devicePress } from './device-press.ts'
-  import { levelSlide, REPEAT_MS, tileHold } from './room-gestures.ts'
+  import { levelSlide, tileHold, tilePress } from './room-gestures.ts'
 
   // The original's one tile that is wired the other way round: its icon switches and its name opens details.
   let { entry, controls, iconSwitch }: { entry: Entry; controls?: DeviceControls; iconSwitch?: boolean } = $props()
@@ -52,7 +51,7 @@
   })
   let tile: globalThis.HTMLElement
   let pressed = $state.raw<string>()
-  const { press, move, cancel, keyPress, invoke, rest } = devicePress(REPEAT_MS)
+  const { press, move, cancel, keyPress, invoke, rest } = tilePress()
   const hold = tileHold()
   const slide = levelSlide(percent => draft = percent, percent => goal = { on: percent > 0, level: percent || undefined })
   $effect(() => slide.check(entry, controls))
