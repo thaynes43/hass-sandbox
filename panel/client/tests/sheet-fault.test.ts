@@ -49,3 +49,8 @@ test('a fault in an open sheet takes its content only: the sheet can be closed, 
   assert.match(broken, /data-testid="back"[^]*Photos<\/h1>/)
   assert.doesNotMatch(broken, /made up/, 'the error stays in the console')
 })
+
+test('Timers and Countdown share a sheet, and each has a boundary of its own', () => {
+  const source = readFileSync(new URL('../src/views/Detail.svelte', import.meta.url), 'utf8')
+  assert.match(source, /\{#key homeGroup\}\s*<svelte:boundary onerror=\{onContentFault\}>[^]*<\/svelte:boundary>\s*\{\/key\}/)
+})

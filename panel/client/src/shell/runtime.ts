@@ -235,8 +235,8 @@ function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
 
 export function toggleArrange(): void {
   detail.set(null)
-  // The end waits in line as well, so a tap made before it is not lost while the file is on its way.
-  if (arrange.get().on) return arranging(() => arrange.set(STILL))
+  // Done works at once, also while the file is on its way. A tap that still waits for it then moves nothing.
+  if (arrange.get().on) return arrange.set(STILL)
   arrange.set({ ...STILL, on: true })
   arranging(() => {})
 }

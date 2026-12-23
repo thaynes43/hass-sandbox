@@ -167,6 +167,8 @@
       {#if !$detail?.key && !homeGroup}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
     </div>
   {/if}
+  <!-- One sheet holds Timers and Countdown in turn. A fault in one is not a fault in the other. -->
+  {#key homeGroup}
   <svelte:boundary onerror={onContentFault}>
   {#if PhotoSettings && photoLive && epoch}
     <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => { photoEditorVisible = value; photoAsking = false }} />
@@ -234,6 +236,7 @@
     </div>
   {/snippet}
   </svelte:boundary>
+  {/key}
 </div>
 
 <style>
