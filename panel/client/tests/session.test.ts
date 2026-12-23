@@ -32,6 +32,28 @@ function live() {
 const lampOn = { lamp: { on: true } }
 const lampOff = { lamp: { on: false } }
 
+test('hello names the build, and leaves it out for a gateway that refuses the field', () => {
+  const net = new MockNet()
+  let next = 0
+  const session = new ReadOnlyPanelSession({
+    connect: net.connect, build: '0.1.2+0a1b2c3d4e5f', newRequestId: () => `r${++next}`, random: () => 1,
+  })
+  const hello = { type: 'hello', version: 1, viewId: 'home' }
+  const again = (code: number) => {
+    net.last.handlers.onClose(code)
+    mock.timers.tick(60_000)
+    net.last.open()
+  }
+  session.start()
+  net.last.open()
+  assert.deepEqual(net.last.sent, [{ ...hello, requestId: 'r1', build: '0.1.2+0a1b2c3d4e5f' }])
+  // A restart of the gateway is no reason to leave it out.
+  again(1012)
+  assert.deepEqual(net.last.sent, [{ ...hello, requestId: 'r2', build: '0.1.2+0a1b2c3d4e5f' }])
+  again(4400)
+  assert.equal(JSON.stringify(net.last.sent), JSON.stringify([{ ...hello, requestId: 'r3' }]))
+})
+
 test('the read-only session receives views, echoes heartbeats and drops unsolicited command results', () => {
   const net = new MockNet()
   let next = 0

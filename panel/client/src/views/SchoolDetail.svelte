@@ -434,7 +434,6 @@
     text-align: center;
     background: var(--high);
   }
-  .schedule-dates button span:first-child { font-size: 0.9em; }
   .schedule-dates button span:last-child { font-weight: 650; }
   .schedule-dates [data-when='today'] { box-shadow: inset 0 0 0 2px var(--primary); }
   /* Today keeps its ring over the light of a press. */
@@ -451,7 +450,7 @@
     align-content: center;
     gap: 0.2em;
     min-width: 0;
-    min-height: 2.8em;
+    min-height: 2.65em;
     padding: 0.2em 0.55em;
     border-radius: 0.45em;
     background: var(--high);
