@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -32,7 +33,7 @@ from panel_gateway.config import (
 )
 from panel_gateway.gateway import SESSION_COOKIE, Gateway
 from panel_gateway.photo_frame import FrameError, FrameReader, PhotoFrame
-from panel_gateway.policy import PolicyError
+from panel_gateway.policy import Policy, PolicyError
 from panel_gateway.transport import Transport, WebSocketsTransport
 from panel_gateway.yard_frame import YardFrame, YardReader
 from starlette.requests import ClientDisconnect
@@ -307,6 +308,18 @@ def _mount_camera_video(app: FastAPI, gateway: _CameraGateway) -> None:
         mount_camera_video(app, gateway, gateway.views, source)
 
 
+def _note_locks(policy: Policy) -> None:
+    """One startup line of counts. A lock without its helper reads Locked while an unlock is pending."""
+    from panel_gateway.connected import home_lock_counts
+
+    bound, helped = home_lock_counts(policy)
+    # Nothing configures the gateway's own loggers, so only the web server's reaches the pod log.
+    logging.getLogger("uvicorn.error").log(
+        logging.INFO if bound == helped else logging.WARNING,
+        "Home locks: %d bound, %d with a pending helper", bound, helped,
+    )
+
+
 def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
     from panel_gateway.connected import load_policy
 
@@ -367,6 +380,7 @@ def _configured_gateway(dist: Path) -> tuple[Gateway, bool]:
         except (PolicyError, ValueError):
             raise ConfigError("PANEL_CONTROLS_FILE contains invalid grants") from None
         policy = controls.policy
+    _note_locks(policy)
     config = GatewayConfig(
         policy=policy,
         displays=displays if mode == "token" else {},
