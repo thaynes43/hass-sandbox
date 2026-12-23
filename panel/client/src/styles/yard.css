@@ -1,8 +1,9 @@
-/* The existing bank window is a size container. Allow the taller 3:2
- * photograph to fit, and let either picture set the map's exact height. */
-.room[data-room='front-yard'] .bank-window:has(.yard-bg) {
+/* The map takes all the room its sheet has. The picture sets the shape, so
+ * every marker stays on its own plant. The list is one press away. */
+.room[data-room='front-yard'] .bank-window {
   flex-direction: row;
   align-items: center;
+  justify-content: center;
   gap: var(--gap);
 }
 .room[data-room='front-yard'] .banks {
@@ -10,49 +11,99 @@
   min-width: 0;
 }
 .room[data-room='front-yard'] .stack:empty,
-.yard:not(:has(.yard-bg)) { display: none; }
-.yard:has(.yard-bg) + .banks { flex: 1; }
+.yard:not(.list):has(.yard-bg) + .banks { display: none; }
+/* While the picture loads, or drops out in a brief reconnect, the markers keep
+ * their places on plain ground. After 2.5 s without one the list stands in. */
+.yard:not(:has(.yard-bg)) { animation: yard-gone 0s 2.5s forwards; }
+.yard:not(.list, :has(.yard-bg)) + .banks { animation: yard-wait 2.5s; }
+@keyframes yard-gone { to { display: none; } }
+@keyframes yard-wait { from, to { display: none; } }
+.yard + .banks { flex: 1; }
 .yard {
   position: relative;
-  width: min(70cqw, 150cqh);
+  width: min(100cqw, 100cqh * var(--shape));
+  aspect-ratio: var(--shape);
   container-type: inline-size;
   flex: none;
+  border-radius: var(--inner, 10px);
+  background: var(--surface);
 }
-.yard-bg { display: block; width: 100%; border-radius: var(--card); }
+.yard.list { width: min(70cqw, 100cqh * var(--shape)); }
+.yard-bg { display: block; width: 100%; height: 100%; border-radius: inherit; }
 
-/* First four shortcuts are 10% of the picture height apart. Keep these
- * inside their row even on the wider 16:9 image. Coordinates follow the
- * picture elements in front-yard-popup.yaml, in first appearance order. */
+/* Coordinates follow the original's picture elements, in the order the
+ * gateway numbers them. Off is a pale flower on a dark disc, on is a disc
+ * full of its color inside a ring that shows the level. */
 [data-yard] {
-  --tap: 0;
-  --lit: #ff67c1;
+  --off: #ffd9f1;
+  --lit: #e255b6;
+  --glyph: #fff;
+  --disc: #101a28;
+  --size: clamp(48px, 5.4cqw, 84px);
   position: absolute;
   translate: -50% -50%;
+  min-height: 0;
+  color: var(--off);
+  border-radius: var(--pill);
+}
+/* A finger can land a little outside the disc. */
+[data-yard]::after { content: ''; position: absolute; inset: -14%; }
+[data-kind='lily'] { --off: #e9ddff; --lit: #8b5cf6; }
+:is([data-kind='porch'], [data-kind='door'], [data-kind='post']) { --off: #cfd6e6; --lit: #ffe58f; --glyph: #2b2410; }
+.mark {
+  position: relative;
+  flex: none;
   display: grid;
   place-items: center;
-  width: min(64px, 7cqw);
+  width: var(--size);
   aspect-ratio: 1;
   border-radius: 50%;
-  border: 2px solid #acbbcc;
-  background: #1c2939;
-  color: #cfd6e6;
-  font: 700 min(30px, 3cqw)/1 var(--font);
+  border: max(2px, .2cqw) solid color-mix(in srgb, currentColor 60%, transparent);
+  background: color-mix(in srgb, var(--disc) 78%, transparent);
 }
-[data-yard][data-state='on'] {
-  color: var(--lit);
-  border-color: currentColor;
-  background: #070c16c9;
+.mark svg { width: 60%; height: auto; }
+.mark path { fill: currentColor; fill-rule: evenodd; }
+[data-state='on'] > .mark {
+  color: var(--glyph);
+  border: 0;
+  /* A dimmed light has a duller disc as well as a shorter ring. */
+  --fill: color-mix(in srgb, var(--lit) calc(50% + var(--level) / 2), var(--disc));
+  background: radial-gradient(closest-side, var(--fill) 80%, var(--disc) 82% 87%, transparent 88%),
+    conic-gradient(var(--lit) var(--level), var(--disc) 0);
 }
-:is([data-yard='1'], [data-yard='2'], [data-yard='3'], [data-yard='4']) {
-  left: max(18px, 3%);
-  width: clamp(36px, 5.3cqw, 56px);
-  border-radius: 50%;
+[data-state='unknown'] { color: #aab6c6; }
+[data-state='unknown'] > .mark { border-style: dashed; }
+[data-state='unknown'] svg { opacity: .45; }
+[data-state='unknown'] > .mark::after {
+  content: '';
+  position: absolute;
+  width: 64%;
+  height: max(2px, 6%);
+  background: currentColor;
+  rotate: -45deg;
 }
-[data-yard='1'] { top: max(18px, 5%); }
-[data-yard='2'] { top: max(55px, 15%); }
-[data-yard='3'] { top: max(92px, 25%); }
-[data-yard='4'] { top: max(129px, 35%); }
-[data-yard='5'] { top: 52%; left: 80%; }
+[data-yard]:active > .mark { scale: .9; }
+[data-yard][aria-busy='true'] > .mark { outline: 2px dashed currentColor; outline-offset: 3px; }
+
+/* The four shortcuts sit 10% of the picture's height apart. */
+.shortcut {
+  --size: clamp(40px, 100cqw / var(--shape) * .07, 64px);
+  left: max(8px, 1%);
+  translate: 0 -50%;
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  padding: 4px 1em 4px 4px;
+  background: color-mix(in srgb, var(--disc) 84%, transparent);
+  font: 500 clamp(14px, 1.25cqw, 19px)/1 var(--font);
+  white-space: nowrap;
+}
+.shortcut::after { inset: 0; }
+[data-yard='1'] { top: max(30px, 6%); }
+[data-yard='2'] { top: max(84px, 16%); }
+[data-yard='3'] { top: max(138px, 26%); }
+[data-yard='4'] { top: max(192px, 36%); }
+[data-yard='5'] { top: 52%; left: 80%; --size: clamp(56px, 6.4cqw, 100px); }
 [data-yard='6'] { top: 77%; left: 39%; }
 [data-yard='7'] { top: 54%; left: 39%; }
 [data-yard='8'] { top: 31%; left: 39%; }
@@ -67,45 +118,9 @@
 [data-yard='17'] { top: 77%; left: 70%; }
 [data-yard='18'] { top: 77%; left: 82%; }
 [data-yard='19'] { top: 77%; left: 95%; }
+.yard-list { position: absolute; right: 12px; bottom: 12px; }
 
-/* Draw the silhouettes in the button foreground so WebView needs no
- * symbol font. The default is a poppy, then tulips and three lamps. */
-[data-yard]::before {
-  content: '';
-  width: 66%;
-  aspect-ratio: 1;
-  background: currentColor;
-  clip-path: var(--shape, none);
-}
-:is([data-yard='1'], [data-yard='14'], [data-yard='15'], [data-yard='16'],
-    [data-yard='17'], [data-yard='18'], [data-yard='19']) {
-  --lit: #b198ff;
-  --shape: polygon(16% 4%, 37% 21%, 50% 0, 63% 21%, 84% 4%, 80% 45%, 57% 62%, 57% 76%, 94% 57%, 80% 87%, 50% 100%, 20% 87%, 6% 57%, 43% 76%, 43% 62%, 20% 45%);
-}
-:is([data-yard='3'], [data-yard='4'], [data-yard='5']) { --lit: #fff3bf; }
-[data-yard='3'] { --shape: polygon(4% 8%, 96% 8%, 96% 26%, 4% 26%, 4% 8%, 50% 8%, 50% 38%, 68% 38%, 96% 90%, 4% 90%, 32% 38%, 50% 38%, 50% 8%); }
-[data-yard='4'] { --shape: polygon(50% 0, 98% 29%, 2% 29%, 50% 0, 50% 39%, 86% 39%, 72% 84%, 50% 100%, 28% 84%, 14% 39%, 50% 39%); }
-[data-yard='5'] { --shape: polygon(50% 0, 90% 20%, 74% 56%, 57% 56%, 57% 88%, 73% 88%, 73% 100%, 27% 100%, 27% 88%, 43% 88%, 43% 56%, 26% 56%, 10% 20%); }
-[data-yard][data-state='unknown']::before {
-  content: '?';
-  width: auto;
-  aspect-ratio: auto;
-  background: none;
-  clip-path: none;
-}
-
-
-/* The eight Callas and their group share a five-petal marker. */
-:is([data-yard='2'], [data-yard='6'], [data-yard='7'], [data-yard='8'],
-    [data-yard='9'], [data-yard='10'], [data-yard='11'], [data-yard='12'],
-    [data-yard='13']):not([data-state='unknown'])::before {
-  border-radius: 50%;
-  width: 0.43em;
-  background: transparent;
-  box-shadow: 0 -0.37em 0 0.05em, 0.35em -0.11em 0 0.05em, 0.22em 0.3em 0 0.05em,
-    -0.22em 0.3em 0 0.05em, -0.35em -0.11em 0 0.05em;
-}
-.room[data-room='front-yard']:has(.yard-bg) .roomhead [data-testid='room-count'] { display: none; }
+.room[data-room='front-yard']:has(.yard) .roomhead [data-testid='room-count'] { display: none; }
 .room[data-room='front-yard'] .bank .unit:not(.bankhead) {
   min-height: 64px;
   padding-block: 0;
