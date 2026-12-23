@@ -109,8 +109,43 @@ test('cancel and the auto-repair settings take one tap, and no display repairs u
   await settled()
   assert.deepEqual(view().repairs, {})
   await press({ op: 'cancel', checker: 'Made-up printer' })
-  await press({ op: 'auto', checker: 'Made-up printer', on: false, delay: 5 })
-  assert.deepEqual(sent, [{ op: 'cancel', checker: 'Made-up printer' }, { op: 'auto', checker: 'Made-up printer', on: false, delay: 5 }])
+  const off = { op: 'auto', checker: 'Made-up printer', on: false, delay: 5, asked: false } as const
+  await press(off)
+  assert.deepEqual(sent, [{ op: 'cancel', checker: 'Made-up printer' }, off])
+})
+
+test('auto-repair that can start a repair at once takes a second tap on the same setting, with time to read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { sent, view, press, clock } = sheet()
+  await settled()
+  const on = { op: 'auto', checker: 'Made-up printer', on: true, delay: 5, asked: true } as const
+  await press(on)
+  assert.deepEqual([view().armed, sent], [on, []])
+  // Another delay or another check is another question.
+  for (const other of [{ ...on, delay: 6 }, { ...on, checker: 'Made-up fans' }]) {
+    clock.at += 5000
+    await press(other)
+    assert.deepEqual([view().armed, sent], [other, []])
+  }
+  await press(on)
+  t.mock.timers.tick(11_999)
+  assert.deepEqual(view().armed, on)
+  t.mock.timers.tick(1)
+  assert.equal(view().armed, null)
+  await press(on)
+  clock.at += 499
+  await press(on)
+  assert.deepEqual(sent, [])
+  clock.at += 1
+  await press(on)
+  assert.deepEqual([view().armed, sent], [null, [on]])
+})
+
+test('a cancel that came too late is never shown as done', async () => {
+  const { sent, view, press } = sheet([{ confirmed: false, started: true }])
+  await settled()
+  await press({ op: 'cancel', checker: 'Made-up printer' })
+  assert.deepEqual([view().note, view().sending, sent.length], ['Too late, the repair has started.', null, 1])
 })
 
 test('a new connection takes the buttons away and nothing is sent again', async () => {

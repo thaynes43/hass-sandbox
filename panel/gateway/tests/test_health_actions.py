@@ -228,7 +228,7 @@ def refused(module: Any, house: House, code: str, **body: Any) -> None:
 
 REPAIR = {"op": "repair", "checker": "Printer", "last": LAST}
 CANCEL = {"op": "cancel", "checker": "Printer"}
-AUTO = {"op": "auto", "checker": "Printer", "on": False, "delay": 5}
+AUTO = {"op": "auto", "checker": "Printer", "on": False, "delay": 5, "asked": False}
 
 
 def test_repairs_exist_only_behind_their_switch() -> None:
@@ -318,7 +318,8 @@ def test_a_repair_needs_the_controllers_offer() -> None:
 @pytest.mark.parametrize("body", [
     REPAIR | {"checker": "printer"}, REPAIR | {"checker": ["Printer"]}, REPAIR | {"last": 5}, REPAIR | {"last": "yesterday"},
     REPAIR | {"extra": 1}, {"op": "repair", "checker": "Printer"}, CANCEL | {"last": None},
-    AUTO | {"on": 1}, AUTO | {"delay": True}, AUTO | {"delay": 5.0}, AUTO | {"delay": 0}, AUTO | {"delay": 61}, {"op": "auto", "checker": "Printer"},
+    AUTO | {"on": 1}, AUTO | {"asked": 1}, AUTO | {"delay": True}, AUTO | {"delay": 5.0}, AUTO | {"delay": 0}, AUTO | {"delay": 61},
+    {"op": "auto", "checker": "Printer"}, {"op": "auto", "checker": "Printer", "on": True, "delay": 5},
 ])
 def test_malformed_repair_requests_send_nothing(body: dict[str, Any]) -> None:
     refused(ha.for_home(repair=True), plant(status="pending" if body["op"] == "cancel" else "idle"), "rejected", **body)
@@ -326,12 +327,74 @@ def test_malformed_repair_requests_send_nothing(body: dict[str, Any]) -> None:
 
 def test_cancel_stands_down_a_pending_repair_only() -> None:
     module = ha.for_home(repair=True)
-    for status in ("idle", "in_progress", "success", "failed"):
+    for status in ("idle", "success", "failed"):
         refused(module, plant(status=status), "conflict", **CANCEL)
     house = plant(status="pending", auto_repair_deadline=wall(60))
     house.relay = lambda: house.checkers.update(printer=repairable())
     assert ask(module, house, **CANCEL) == {"confirmed": True}
     assert house.calls == [(*RELAY, "cancel_repair", {"checker_id": "printer"})]
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "in_progress"}, {"status": "in_progress", "last_repair_attempt": wall(1)},
+    # Over again before anybody looked. The attempt says that it ran.
+    {"status": "success", "last_repair_attempt": wall(1)}, {"status": "failed", "last_repair_attempt": wall(1)},
+    {"status": "pending", "last_repair_attempt": wall(1)},
+])
+def test_a_cancel_that_loses_the_race_says_so(change: dict[str, Any]) -> None:
+    module = ha.for_home(repair=True)
+    house = plant(status="pending", auto_repair_deadline=wall(1))
+    house.relay = lambda: house.checkers.update(printer=repairable(**change))
+    assert ask(module, house, **CANCEL) == {"confirmed": False, "started": True}
+    assert len(house.calls) == 1
+
+
+def test_a_cancel_after_the_start_sends_nothing_and_says_so() -> None:
+    house = plant(status="in_progress")
+    assert ask(ha.for_home(repair=True), house, **CANCEL) == {"confirmed": False, "started": True}
+    assert house.calls == []
+
+
+def test_a_cancel_nobody_answers_is_not_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ha, "CHECKS", 1)
+    monkeypatch.setattr(ha, "CHECK_SECONDS", 0)
+    house = plant(status="pending", auto_repair_deadline=wall(1))
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(ha.for_home(repair=True), house, **CANCEL)
+    # The published row is gone for a moment, which is no proof either.
+    house.relay = lambda: house.checkers.pop("printer")
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        ask(ha.for_home(repair=True), house, **CANCEL)
+
+
+@pytest.mark.parametrize("status", ["critical", "degraded", "warning", "unknown", None])
+@pytest.mark.parametrize(("was", "wish"), [
+    ({"auto_repair_enabled": False}, {"on": True}),
+    ({"auto_repair_enabled": False}, {"on": True, "delay": 60}),
+    ({"auto_repair_enabled": True}, {"on": True, "delay": 4}),
+])
+def test_on_a_failing_check_a_change_that_can_repair_at_once_needs_the_question(
+    status: str | None, was: dict[str, Any], wish: dict[str, Any],
+) -> None:
+    module, house = ha.for_home(repair=True), plant(**was)
+    house.checkers["printer"]["status"] = status
+    refused(module, house, "conflict", **AUTO | wish)
+    house.relay = lambda: house.checkers.update(printer=repairable(
+        auto_repair_enabled=wish["on"], auto_repair_delay_min=wish.get("delay", 5)))
+    assert ask(module, house, **AUTO | wish | {"asked": True}) == {"confirmed": True}
+    assert len(house.calls) == 1
+
+
+@pytest.mark.parametrize(("status", "was", "wish"), [
+    ("ok", {"auto_repair_enabled": False}, {"on": True}), ("ok", {}, {"on": True, "delay": 1}),
+    ("critical", {}, {}), ("critical", {}, {"on": True, "delay": 6}), ("critical", {"auto_repair_enabled": False}, {"delay": 1}),
+])
+def test_every_other_auto_repair_change_takes_one_tap(status: str, was: dict[str, Any], wish: dict[str, Any]) -> None:
+    house = plant(**was)
+    house.checkers["printer"]["status"] = status
+    house.relay = lambda: house.checkers.update(printer=repairable(
+        auto_repair_enabled=wish.get("on", False), auto_repair_delay_min=wish.get("delay", 5)))
+    assert ask(ha.for_home(repair=True), house, **AUTO | wish) == {"confirmed": True}
 
 
 def test_auto_repair_keeps_to_the_published_limits() -> None:
