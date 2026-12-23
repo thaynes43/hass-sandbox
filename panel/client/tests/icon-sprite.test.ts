@@ -25,7 +25,7 @@ function drawn(name: string, set?: string): string | undefined {
 
 test('the build draws every icon as a path with its own geometry, not through a style rule', () => {
   const weather = rules.filter(({ name }) => name?.startsWith('weather-'))
-  assert.equal(rules.length - weather.length, 81)
+  assert.equal(rules.length - weather.length, 84)
   assert.equal(weather.length, 12)
   // The source keeps its declared form; the build output carries no geometry in CSS.
   assert.match(source, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><\/svg>/)
@@ -40,6 +40,11 @@ test('the build draws every icon as a path with its own geometry, not through a 
   assert.match(component, /\)\?\.getAttribute\('d'\)/)
   // Nothing is loaded, injected or handled: the shape is read from the page the build wrote.
   assert.doesNotMatch(component, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:/)
+})
+
+test('the close control and movie categories resolve to distinct local symbols', () => {
+  const geometry = ['close', 'movies', 'plex', 'calendar-clock'].map(name => drawn(name))
+  assert.equal(new Set([...geometry, drawn('')]).size, 5)
 })
 
 test('the sprite holds each declared shape once, as inert paths', () => {
