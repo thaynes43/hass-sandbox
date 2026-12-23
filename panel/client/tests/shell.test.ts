@@ -14,7 +14,8 @@ import { createModuleSlot } from '../src/core/modules.ts'
 import { TELEMETRY_WIRE_LIMITS, parseServerMessage } from '../src/core/protocol.ts'
 import { ROUTES, hrefFor, resolveRoute } from '../src/core/router.ts'
 import { PanelSession } from '../src/core/session.ts'
-import { TelemetryCollector, sanitizeMetrics, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
+import { TelemetryCollector, toWireMetrics, type Metrics } from '../src/core/telemetry.ts'
+import { sanitizeMetrics } from '../src/core/telemetry-report.ts'
 import {
   VersionWatcher,
   parseVersion,
@@ -208,7 +209,9 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
   telemetry.recordHeap(20_000_000.4)
 
   assert.equal(telemetry.flush(send), true)
-  assert.deepEqual(sent[0], {
+  // The report as Diagnostics shows it.
+  const shown = sanitizeMetrics(sent[0])
+  assert.deepEqual(shown, {
     tapCount: 100,
     tapP95Ms: 95,
     tapMaxMs: 100,
@@ -220,7 +223,7 @@ test('the collector aggregates bounded samples and rate-limits reports', () => {
     reconnectMaxMs: 400,
     reconnectTotalMs: 400,
   })
-  for (const value of Object.values(sent[0])) assert.equal(Number.isInteger(value), true)
+  for (const value of Object.values(shown)) assert.equal(Number.isInteger(value), true)
   // What the session puts on the wire for that report.
   assert.equal(
     JSON.stringify(toWireMetrics(sent[0])),
