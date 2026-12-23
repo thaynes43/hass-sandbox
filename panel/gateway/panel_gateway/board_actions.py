@@ -37,7 +37,6 @@ from panel_gateway.board_frame import (
     board_frame,
     valid_frame,
 )
-from panel_gateway.board_status import BoardField
 from panel_gateway.policy import last_changed_seconds
 
 
@@ -129,11 +128,6 @@ def _token(*facts: object) -> str:
     return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
-def _plain(value: object) -> object:
-    """The upstream cache wraps normalized Board fields. Read through the wrapper."""
-    return value.value if isinstance(value, BoardField) else value
-
-
 def _bounded(key: str, value: object) -> object:
     if isinstance(value, str):
         return value if len(value) <= FIELD_LIMITS[key] else None
@@ -209,26 +203,28 @@ class _Board:
     manual: bool
 
 
-def _published(ctx: CardContext) -> Mapping[str, Any]:
+def _published(ctx: CardContext) -> tuple[Mapping[str, Any], _Board]:
     if not ctx.valid() or CONFIGURATION not in ctx.entities or ctx.states.get(CONFIGURATION) != "ok":
         raise ValueError("unavailable")
-    return ctx.attributes.get(CONFIGURATION, {})
-
-
-def _board(published: Mapping[str, Any]) -> _Board:
-    sleeping = _plain(published.get("sleeping"))
-    if type(sleeping) is not bool:
+    published = ctx.attributes.get(CONFIGURATION, {})
+    sleeping = published.get("sleeping")
+    if type(sleeping) is not bool or "current_source" not in published or "current_frame" not in published:
         raise ValueError("unavailable")
-    raw = published.get("current_frame")
-    # The upstream cache may already hold the frame as cells.
-    frame = raw if isinstance(raw, str) and valid_frame(raw) else _cells(raw)
-    source = published.get("current_source")
-    source = source if isinstance(source, str) and source != "none" else ""
+
+    # Before the first controller sync the configuration app reports "none".
+    # True idle is an explicit null pair. A dropped field cannot prove idle.
+    source, raw = published["current_source"], published["current_frame"]
+    frame = board_frame(raw)
+    if source is None and raw is None:
+        source = ""
+    elif not isinstance(source, str) or not source or source == "none" or frame is None:
+        raise ValueError("unavailable")
+
     manual = source == "user"
     # A clock tick must not refuse a message being written, so an automation counts only
     # by its source. Replacing someone's own message counts by what it says.
-    return _Board(
-        rev=_token("board", source, sleeping, str(raw) if manual else ""), frame=frame,
+    return published, _Board(
+        rev=_token("board", source, sleeping, frame if manual else ""), frame=frame,
         source=source, sleeping=sleeping, manual=manual,
     )
 
@@ -288,11 +284,16 @@ def _autos(published: Mapping[str, Any]) -> dict[str, _Auto]:
 
 
 def _art(published: Mapping[str, Any]) -> dict[str, Any] | None:
-    raw = _parsed("ai_art_preview", published.get("ai_art_preview"))
-    if not isinstance(raw, dict):
+    # Explicit null means no preview. Missing or unreadable data cannot grant
+    # permission to overwrite an existing picture.
+    if "ai_art_preview" not in published:
+        raise ValueError("unavailable")
+    if published["ai_art_preview"] is None:
         return None
+    raw = _parsed("ai_art_preview", published["ai_art_preview"])
+    if not isinstance(raw, dict) or (frame := _cells(raw.get("characters"))) is None:
+        raise ValueError("unavailable")
     subject = raw.get("subject")
-    frame = _cells(raw.get("characters"))
     return {
         "token": _token("art", raw), "subject": subject[:MAX_SUBJECT] if isinstance(subject, str) else "",
         # The generator publishes a blank frame when every attempt failed.
@@ -301,8 +302,8 @@ def _art(published: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def _read(ctx: CardContext) -> dict[str, Any]:
-    published = _published(ctx)
-    board, autos = _board(published), _autos(published)
+    published, board = _published(ctx)
+    autos = _autos(published)
     try:
         items = _library(published)
         counts: dict[str, int] | None = {
@@ -313,8 +314,13 @@ def _read(ctx: CardContext) -> dict[str, Any]:
     grants = ["send"]
     if counts is not None:
         grants.append("library")
-    if "ai-art" in autos:
-        grants.append("art")
+    try:
+        art = _art(published)
+    except ValueError:
+        art = None
+    else:
+        if "ai-art" in autos:
+            grants.append("art")
     if "ai-message" in autos:
         grants.append("message")
     if autos:
@@ -326,7 +332,7 @@ def _read(ctx: CardContext) -> dict[str, Any]:
             "manual": board.manual,
         },
         "library": counts,
-        "art": _art(published),
+        "art": art,
         "autos": [
             {"auto": name, "name": auto.kind.name, "rev": auto.rev, "on": auto.on, "next": auto.next, "settings": auto.settings}
             for name, auto in autos.items()
@@ -339,7 +345,8 @@ def _page(ctx: CardContext, body: Mapping[str, Any]) -> dict[str, Any]:
     category, page = body["category"], _whole(body["page"], 0, MAX_LIBRARY)
     if category not in ("message", "art") or page is None:
         raise ValueError("rejected")
-    items = [item for item in _library(_published(ctx)) if item.category == category]
+    published, _ = _published(ctx)
+    items = [item for item in _library(published) if item.category == category]
     pages = max(1, -(-len(items) // PAGE))
     page = min(page, pages - 1)
     return {
@@ -437,18 +444,18 @@ _KEYS: dict[str, frozenset[str]] = {
 
 def _write(ctx: CardContext, op: str, body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     """The one relay command this request stands for, checked against the current readings."""
-    published = _published(ctx)
+    published, board = _published(ctx)
     if op == "send":
         frame, minutes, stay = _frame(body["frame"]), _minutes(body["minutes"]), body["stay"]
         if type(stay) is not bool:
             raise ValueError("rejected")
-        _expect(body["rev"], _board(published).rev)
+        _expect(body["rev"], board.rev)
         # No template: the board shows exactly the cells that were previewed.
         return "push_frame", {"frame": _grid(frame), "ttl_minutes": minutes, "should_expire": not stay}
     if op == "send_saved":
         minutes = _minutes(body["minutes"])
         item = _find(_library(published), body["item"])
-        _expect(body["rev"], _board(published).rev)
+        _expect(body["rev"], board.rev)
         if item.frame is None or (item.frame == BLANK and not item.live):
             raise ValueError("rejected")
         return "push_library_frame", {"frame_id": item.id, "ttl_minutes": minutes}
@@ -491,11 +498,11 @@ def _write(ctx: CardContext, op: str, body: Mapping[str, Any]) -> tuple[str, dic
     if op == "message":
         if "ai-message" not in _autos(published):
             raise ValueError("unavailable")
-        _expect(body["rev"], _board(published).rev)
+        _expect(body["rev"], board.rev)
         return "generate_ai_message", {}
     auto = _auto(published, body)
     if op == "show":
-        _expect(body["board"], _board(published).rev)
+        _expect(body["board"], board.rev)
         return "preview_automation", {"automation_id": auto.kind.id}
     if op == "toggle":
         if type(body["on"]) is not bool or body["on"] is auto.on:
@@ -515,6 +522,8 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     command, payload = _write(ctx, op, body)
     if command not in _COMMANDS:
         raise ValueError("rejected")
+    if not ctx.valid():
+        raise ValueError("unavailable")
     try:
         # Not ASCII-escaped: HA may parse the payload as a Python literal, which would
         # turn an escaped emoji into two broken halves.
@@ -523,4 +532,6 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         # HA can report an error after the relay has run in part, so only a request that was
         # never sent is a plain refusal.
         raise ValueError("rejected" if str(error) == "rejected" else "unconfirmed") from None
+    if not ctx.valid():
+        raise ValueError("unconfirmed")
     return {"status": "sent"}
