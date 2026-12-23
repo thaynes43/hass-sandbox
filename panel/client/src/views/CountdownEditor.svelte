@@ -179,7 +179,7 @@
       {#each model.rows as row (row.key)}
         <div class="card row item">
           <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || row.promptTooLong} onclick={() => edit(row)}>
-            <span class="thumb">{#if row.art && !row.expired}<Photo art revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
+            <span class="thumb">{#if row.art && !row.expired}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
             <span class="grow">
               <span class="title">{row.draft.title}</span>
               <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
@@ -229,7 +229,7 @@
       </div>
       <div class="card stack">
         <div class="preview" aria-label="Image preview" role="group">
-          {#if current?.art && !current.expired}<Photo art revision={current.art} />{/if}
+          {#if current?.art && !current.expired}<Photo revision={current.art} />{/if}
           <CountdownWords row={{ title: draft.title, subtitle: draft.subtitle, style: draft.style,
             text: current && current.draft.target === draft.target && current.remaining ? current.remaining : previewText(draft.target, $now) }} />
         </div>

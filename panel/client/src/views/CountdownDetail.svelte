@@ -128,7 +128,7 @@
               onclick={() => place(entry.key, countdownPin(row))}
             >
               <span class="thumb">
-                {#if row.art}<Photo art revision={row.art} />{:else}<Icon name="countdown" />{/if}
+                {#if row.art}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}
               </span>
               <span class="grow">
                 <span class="title">{row.title}</span>
