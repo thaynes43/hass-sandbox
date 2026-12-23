@@ -76,5 +76,5 @@
   button.current { background: light-dark(#f2d7c0, #654636); color: var(--ink); }
   button.current[data-op='close_door'] { background: light-dark(#d0d8ed, #394666); }
   button.current[data-op='lock'] { background: light-dark(#bfe4cc, #275744); }
-  button[aria-busy='true'] { background: light-dark(#c2dcff, #245892); color: var(--ink); }
+  button[aria-busy='true'] { background: var(--moving); color: var(--ink); }
 </style>
