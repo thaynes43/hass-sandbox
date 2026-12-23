@@ -85,7 +85,7 @@
     <button type="button" class="queue" data-testid="board-queue" aria-expanded={expanded}
       disabled={!report.sequence?.length && !scheduled?.length}
       onclick={() => expanded = !expanded}>
-      <span class="grow">Queue {report.sequence && scheduled ? '· ' + (report.sequence.length + scheduled.length) : ''}</span>{expanded ? 'Show less' : 'Show all'}
+      <span class="grow">Queue {report.sequence && scheduled ? '· ' + (report.sequence.length + scheduled.length) : ''}</span>{!report.sequence?.length && !scheduled?.length ? '' : expanded ? 'Show less' : 'Show all'}
     </button>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="scroll" tabindex="0" role="region" aria-label="Upcoming frames" data-testid="board-schedule">

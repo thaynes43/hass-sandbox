@@ -58,6 +58,7 @@ test('missing, sleeping and offline readings are said plainly', () => {
   assert.match(empty, /No expiry reported/)
   assert.match(empty, /Up next<\/h2> ?<p class="muted[^"]*">Unavailable/)
   assert.match(empty, /Nothing scheduled/)
+  assert.doesNotMatch(empty, /Show less|Show all/, 'an empty queue has nothing to fold')
 })
 
 test('each tab follows its own grant and a display without one gets only Now', () => {
