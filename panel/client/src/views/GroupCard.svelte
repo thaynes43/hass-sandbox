@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // Outside the card: Home leaves the page behind a room, and the shelf is still there on the way back.
+  const turn: ShelfTurn = { time: 0, next: 0 }
+</script>
+
 <script lang="ts">
   import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
@@ -6,7 +11,7 @@
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
-  import { GLANCE_MS, movieGlance, type ShelfHold } from '../core/movie-view.ts'
+  import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, boardNote, describe, healthReadings, isCheck } from '../core/view-model.ts'
@@ -114,18 +119,21 @@
   // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
   const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
   const blank = $derived(group === 'board' ? boardNote(board) : '')
-  // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
-  // A touch holds the shelf shown for a while, on the same clock. The row itself scrolls natively.
+  // Movies: one shelf of titles at a time, turned by the shared clock. Without titles the usual rows show.
+  // A touch holds the shelf shown for a while, on the same clock, and the shelf after it is next.
+  // The row itself scrolls natively.
   let held: ShelfHold | null = $state.raw(null)
-  // Under a sheet, a room or the picker the shelf stays, and for one whole turn after they close.
-  let turned = now.get()
-  let resume = 0
+  turn.next = 0
   const movieTime = $derived.by(() => {
-    if ($detail || $themeOpen || $route.kind !== 'home') resume = 0
-    else if ($now >= (resume ||= $now + GLANCE_MS)) turned = $now
-    return turned
+    void held
+    return turnShelf(turn, $now, !!$detail || $themeOpen || $route.kind !== 'home')
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
+  function hold(label: string) {
+    turn.time = movies!.shelves.findIndex(shelf => shelf.label === label) * GLANCE_MS
+    turn.next = Math.floor(movieDeadline() / GLANCE_MS) + 1
+    held = { label, until: turn.time + GLANCE_MS }
+  }
   // The countdowns take the whole card. In Arrange it stays a single move target.
   const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(listedCountdowns(timers.stand, $now)) : [])
 
@@ -161,8 +169,7 @@
 {:else if scenes.length}
   <CountdownGlance {scenes} count={entries.length} />
 {:else if movies && !$arrange.on}
-  <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
-    hold={label => held = { label, until: movieDeadline() }} />
+  <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length} {hold} />
 {:else if music && !$arrange.on}
   <MusicGlance entry={music} count={entries.length} />
 {:else if group === 'notifications' && entries.length && !$arrange.on}
