@@ -601,6 +601,15 @@ export function doorMotion(id: string): boolean {
   return id.endsWith('.open_door') || id.endsWith('.close_door')
 }
 
+const SWITCHED = /^{"on":(true|false)}$/
+const PERCENT = /^{"percent":(\d\d?|100)}$/
+/** The exact arguments each granted command takes, as they go on the wire. Any other takes none. */
+const ARGUMENTS: Record<string, RegExp | undefined> = {
+  set: SWITCHED, mute: SWITCHED, level: /^{"percent":([1-9]\d?|100)}$/, volume: PERCENT, position: PERCENT, tilt: PERCENT,
+  temperature: /^{"step":([1-3]?\d|40)}$/, warmth: /^{"step":(\d\d?|100)}$/,
+  color: /^{"hue":([1-6]?\d|7[01]),"saturation":([2-9]\d|100)}$/,
+}
+
 /** The connected client can only submit an action from a live snapshot. */
 export class ConnectedPanelSession extends GatewaySession<SessionState> {
   readonly #sendCommand: CommandSender
@@ -631,13 +640,7 @@ export class ConnectedPanelSession extends GatewaySession<SessionState> {
   sendGranted(actionId: string, args: Model): string | null {
     if (!this.#grants?.includes(actionId)) return null
     const op = actionId.split('.')[1]
-    const { on, percent, step, hue, saturation } = args
-    const whole = (value: unknown, low: number, high: number) => Number.isInteger(value) && Number(value) >= low && Number(value) <= high
-    const fields = Object.keys(args).join()
-    if (!(op === 'set' || op === 'mute' ? fields === 'on' && typeof on === 'boolean' :
-      /^(level|volume|position|tilt)$/.test(op) ? fields === 'percent' && whole(percent, op === 'level' ? 1 : 0, 100) :
-      op === 'temperature' || op === 'warmth' ? fields === 'step' && whole(step, 0, op === 'warmth' ? 100 : 40) :
-      op === 'color' ? fields === 'hue,saturation' && whole(hue, 0, 71) && whole(saturation, 20, 100) : !fields)) return null
+    if (!(ARGUMENTS[op] ?? /^{}$/).test(JSON.stringify(args))) return null
     return this.submit(actionId, args, {}, op)
   }
 

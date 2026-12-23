@@ -114,11 +114,19 @@ additional events. All test events are made up.
   enabled, tap **Play live** in an enlarged view. Hiding the view stops media.
   The wall closes after two minutes without pointer or focus activity.
   See [runtime settings](../runtime/README.md#home-cameras).
-- Notifications follows the active message. Swipe horizontally, use Previous
-  and Next, or press the arrow keys to read another one. Back to live follows
-  rotation again. A removed selection also returns to live. On Home and in the
-  single-publisher pop-up the illustration follows the selected notice.
+- Notifications follows the active message on Home. Swipe, tap Previous or Next,
+  or press the arrow keys to read another one, and Pause to stay on it. On a
+  control display these move every display, as the deployed card does, and the bin
+  dismisses the notice shown everywhere. A viewer turns only its own card. Either
+  way the choice ends after ten minutes, or with Play. With no notices the card
+  shows the publisher's idle picture. It never shows a bare count. In the pop-up,
+  Back to live follows rotation again, and so does a removed selection.
   A missing image leaves the full caption available.
+- `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
+  follows the finger, and the next one is fetched and decoded before it can
+  appear. A picture that cannot be had leaves its caption over a placeholder and
+  is asked for again after 2, 6, 18, then every 54 seconds. Its props are
+  described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
@@ -337,6 +345,7 @@ shows the pane and none of the earlier readings.
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
 | `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
