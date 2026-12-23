@@ -155,6 +155,9 @@
       ? { id: event.pointerId, x: event.clientX, y: event.clientY, width: event.currentTarget.clientWidth, at: event.timeStamp } : undefined
     moved = false
   }
+  // Left alone, Chromium takes the end of a quick swipe for a fling and the next tap, on any button,
+  // for the finger that stops it: no click follows. It must not be passive, so it is not in the markup.
+  $effect(() => track?.addEventListener('touchmove', (event) => { if (moved) event.preventDefault() }, { passive: false }))
   // A drag starts from the slide on screen, whatever the publisher has turned to since.
   const here = () => Math.max(slides.findIndex(({ key }) => key === shown?.key), 0)
 
