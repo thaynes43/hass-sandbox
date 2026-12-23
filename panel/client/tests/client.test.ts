@@ -799,10 +799,6 @@ test('calendar shows its title and time at a glance, media its title', () => {
 
 // Room header status
 
-function texts(entries: Entry[]): Record<string, string> {
-  return Object.fromEntries(roomGlance(entries).map((item) => [item.id, item.text]))
-}
-
 test('the room header counts lights by their explicit state and names the ones it cannot read', () => {
   const light = (key: string, state: string | null): Entry => entry({ key, state })
   assert.deepEqual(roomGlance([light('a', 'on'), light('b', 'off'), light('c', 'on')]), [
@@ -820,184 +816,19 @@ test('the room header counts lights by their explicit state and names the ones i
   assert.deepEqual(roomGlance([light('a', null), light('b', 'unknown')]), [{ id: 'lights', text: '2 lights unknown', tone: 'na' }])
 })
 
-test('the room header reads illuminance only from a sensor typed as illuminance', () => {
-  const lux = (key: string, state: string | null, attributes: Entry['attributes'] = { device_class: 'illuminance', unit_of_measurement: 'lx' }): Entry =>
-    entry({ key, group: 'sensors', kind: 'sensor', state, attributes })
-  assert.deepEqual(roomGlance([lux('a', '120.44')]), [{ id: 'illuminance', text: 'Illuminance 120.4 lx', tone: 'idle' }])
-  assert.equal(texts([lux('a', '80'), lux('b', '340')]).illuminance, 'Illuminance 80–340 lx')
-  assert.equal(texts([lux('a', '80'), lux('b', '80')]).illuminance, 'Illuminance 80 lx')
-  assert.equal(texts([lux('a', '80'), lux('b', 'unavailable')]).illuminance, 'Illuminance 80 lx, 1 unknown')
-  assert.equal(texts([lux('a', '12', { device_class: 'illuminance' })]).illuminance, 'Illuminance 12')
-  // Different units are not put on one scale.
-  assert.equal(
-    texts([lux('a', '80'), lux('b', '3', { device_class: 'illuminance', unit_of_measurement: 'klx' })]).illuminance,
-    'Illuminance 2 readings',
-  )
-  // A value that is not a plain reading is unknown, never zero.
-  for (const state of [null, 'unknown', 'unavailable', '', 'bright', 'NaN', 'Infinity', '-5']) {
-    assert.deepEqual(roomGlance([lux('a', state)]), [{ id: 'illuminance', text: 'Illuminance unknown', tone: 'na' }], String(state))
-  }
-  // Nothing is inferred from a label, a key, a group or another type of sensor.
-  assert.deepEqual(roomGlance([lux('illuminance', '50', { device_class: 'temperature', unit_of_measurement: 'lx' })]), [])
-  assert.deepEqual(roomGlance([lux('lux', '50', { unit_of_measurement: 'lx' })]), [])
-  assert.deepEqual(roomGlance([entry({ key: 'a', label: 'Illuminance', kind: 'input_number', state: '50', attributes: { device_class: 'illuminance' } })]), [])
-})
-
-test('the room header reads temperature and humidity only from sensors with a matching class and unit', () => {
-  const sensor = (deviceClass: string, unit: string | undefined) => (key: string, state: string | null, attributes: Entry['attributes'] = {}): Entry =>
-    entry({ key, group: 'sensors', kind: 'sensor', state, attributes: { device_class: deviceClass, ...(unit === undefined ? {} : { unit_of_measurement: unit }), ...attributes } })
-  const warm = sensor('temperature', '°F')
-  // The connected gateway strips all attributes on loss. Keep the row, never guess its type.
-  const absent = readView('rooms/kitchen-dining', {
-    item_001: { label: 'Temperature', kind: 'sensor', group: 'sensors', state: null, attributes: {} },
-  })
-  assert.equal(absent.entries.length, 1)
-  assert.deepEqual(roomGlance(absent.entries), [])
-  const metric = sensor('temperature', '°C')
-  const damp = sensor('humidity', '%')
-  assert.deepEqual(roomGlance([warm('a', '70.46')]), [{ id: 'temperature', text: 'Temp 70.5°F', tone: 'idle' }])
-  assert.deepEqual(roomGlance([damp('a', '44.96')]), [{ id: 'humidity', text: 'Humidity 45%', tone: 'idle' }])
-  assert.equal(texts([warm('a', '68'), warm('b', '72.5')]).temperature, 'Temp 68–72.5°F')
-  assert.equal(texts([metric('a', '21'), metric('b', '21')]).temperature, 'Temp 21°C')
-  assert.equal(texts([metric('a', '-5.5'), metric('b', 'unavailable')]).temperature, 'Temp -5.5°C, 1 unknown')
-  assert.equal(texts([damp('a', '40'), damp('b', '55'), damp('c', null)]).humidity, 'Humidity 40–55%, 1 unknown')
-  assert.equal(texts([warm('a', '70', { unit_of_measurement: ' °F ' })]).temperature, 'Temp 70°F')
-  // Fahrenheit and Celsius are counted, never converted or put on one scale.
-  assert.equal(texts([warm('a', '70'), metric('b', '21')]).temperature, 'Temp 2 readings')
-  assert.equal(texts([warm('a', '70'), metric('b', '21'), metric('c', 'unknown')]).temperature, 'Temp 2 readings, 1 unknown')
-  // A value that is not a plain reading, or is outside what its unit can plausibly be, is unknown, never zero.
-  for (const state of [null, 'unknown', 'unavailable', '', 'warm', '0x20', '0b1', '0O33', 'NaN', 'Infinity', '-Infinity', '-77', '213', '1e9']) {
-    assert.deepEqual(roomGlance([warm('a', state)]), [{ id: 'temperature', text: 'Temp unknown', tone: 'na' }], String(state))
-  }
-  for (const state of ['-61', '-127', '101', '150']) {
-    assert.deepEqual(roomGlance([metric('a', state)]), [{ id: 'temperature', text: 'Temp unknown', tone: 'na' }], state)
-  }
-  for (const state of [null, 'unavailable', '', 'humid', '0x20', '0b1', 'NaN', '-0.1', '100.1', '255']) {
-    assert.deepEqual(roomGlance([damp('a', state)]), [{ id: 'humidity', text: 'Humidity unknown', tone: 'na' }], String(state))
-  }
-  // Each unit has its own span, and the ends of a span are readings.
-  assert.equal(texts([warm('a', '150')]).temperature, 'Temp 150°F')
-  assert.equal(texts([warm('a', '-76'), warm('b', '212')]).temperature, 'Temp -76–212°F')
-  assert.equal(texts([metric('a', '-60'), metric('b', '100')]).temperature, 'Temp -60–100°C')
-  assert.equal(texts([damp('a', '0'), damp('b', '100')]).humidity, 'Humidity 0–100%')
-  // A sensor of the type in another unit, or none, adds no part: its unit is not guessed.
-  for (const unit of ['', 'K', '°', 'F', 'C', '°f', 'degF', '%', 'lx', 'constructor', '__proto__', 7, true]) {
-    assert.deepEqual(roomGlance([warm('a', '70', { unit_of_measurement: unit }), sensor('temperature', undefined)('b', '70')]), [], String(unit))
-  }
-  for (const unit of ['', '%RH', 'g/m³', '°F', 'percent', 'toString', 0.5]) {
-    assert.deepEqual(roomGlance([damp('a', '45', { unit_of_measurement: unit }), sensor('humidity', undefined)('b', '45')]), [], String(unit))
-  }
-  // Nothing is inferred from a label, a key, a group, a unit alone or another type of entry.
-  assert.deepEqual(roomGlance([entry({ key: 'temperature', label: 'Temperature', group: 'sensors', kind: 'sensor', state: '70', attributes: { unit_of_measurement: '°F' } })]), [])
-  assert.deepEqual(roomGlance([entry({ key: 'humidity', label: 'Humidity', group: 'sensors', kind: 'sensor', state: '45', attributes: { unit_of_measurement: '%' } })]), [])
-  assert.deepEqual(roomGlance([sensor('Temperature', '°F')('a', '70'), sensor('moisture', '%')('b', '45'), sensor('battery', '%')('c', '45')]), [])
-  for (const kind of ['climate', 'weather', 'input_number', 'binary_sensor']) {
-    assert.deepEqual(roomGlance([{ ...warm('a', '70', { current_temperature: 70, temperature: 70 }), kind }, { ...damp('b', '45', { current_humidity: 45, humidity: 45 }), kind }]), [], kind)
-  }
-  // The parts stand after illuminance and before covers, whatever order the entries come in.
-  const room = [damp('h', '45'), entry({ key: 'c', group: 'covers', kind: 'cover', state: 'closed' }), warm('t', '70'), sensor('illuminance', 'lx')('i', '210'), entry({ key: 'l', state: 'on' })]
-  const expected = [
-    { id: 'lights', text: '1 of 1 light on', tone: 'on' },
-    { id: 'illuminance', text: 'Illuminance 210 lx', tone: 'idle' },
-    { id: 'temperature', text: 'Temp 70°F', tone: 'idle' },
-    { id: 'humidity', text: 'Humidity 45%', tone: 'idle' },
-    { id: 'covers', text: '0 of 1 cover open', tone: 'idle' },
-  ]
-  const frozen = JSON.stringify(room)
-  assert.deepEqual(roomGlance(room), expected)
-  assert.deepEqual(roomGlance([...room].reverse()), expected)
-  assert.equal(JSON.stringify(room), frozen)
-  for (const item of roomGlance([...Array.from({ length: 120 }, (_, index) => warm(`t${index}`, index % 2 ? '-75.94' : 'unavailable')), damp('h', '99.94'), damp('g', '0.06')])) {
-    assert.ok(item.text.length <= 32, item.text)
-    assert.doesNotMatch(item.text, /\b(now|live|current|fresh|stale|all clear|ok)\b/i)
-  }
-})
-
-test('the room header gives covers their state and a position only when every open one sent it', () => {
-  const cover = (key: string, state: string | null, position?: Entry['attributes'][string]): Entry =>
-    entry({ key, group: 'covers', kind: 'cover', state, attributes: position === undefined ? {} : { current_position: position } })
-  assert.deepEqual(roomGlance([cover('a', 'open', 40)]), [{ id: 'covers', text: '1 of 1 cover open at 40%', tone: 'on' }])
-  assert.equal(texts([cover('a', 'open', 40), cover('b', 'open', 100), cover('c', 'closed', 0)]).covers, '2 of 3 covers open at 40–100%')
-  assert.equal(texts([cover('a', 'open', 40), cover('b', 'open')]).covers, '2 of 2 covers open')
-  assert.deepEqual(roomGlance([cover('a', 'closed', 0), cover('b', 'closed')]), [{ id: 'covers', text: '0 of 2 covers open', tone: 'idle' }])
-  assert.equal(texts([cover('a', 'opening', 10), cover('b', 'closing'), cover('c', 'closed')]).covers, '0 of 3 covers open, 2 moving')
-  assert.deepEqual(roomGlance([cover('a', 'closed'), cover('b', 'unavailable'), cover('c', 'stopped')]), [
-    { id: 'covers', text: '0 of 3 covers open, 2 unknown', tone: 'na' },
-  ])
-  assert.deepEqual(roomGlance([cover('a', null), cover('b', 'unknown')]), [{ id: 'covers', text: '2 covers unknown', tone: 'na' }])
-  // A position outside 0 to 100, or not a number, is left out.
-  for (const position of [-1, 101, 'half', true, '']) {
-    assert.equal(texts([cover('a', 'open', position)]).covers, '1 of 1 cover open', String(position))
-  }
-})
-
-test('the room header names what is playing, and stays silent about a player that is explicitly not playing', () => {
-  const player = (key: string, state: string | null, attributes: Entry['attributes'] = {}, label = 'Test speaker'): Entry =>
-    entry({ key, label, group: 'media', kind: 'media_player', state, attributes })
-  assert.deepEqual(roomGlance([player('a', 'playing', { media_title: 'Made-up Song' })]), [
-    { id: 'media', text: 'Playing Made-up Song', tone: 'on' },
-  ])
-  assert.equal(texts([player('a', 'playing')]).media, 'Playing on Test speaker')
-  for (const title of ['', '   ', 7, true]) {
-    assert.equal(texts([player('a', 'playing', { media_title: title })]).media, 'Playing on Test speaker', String(title))
-  }
-  assert.equal(texts([player('a', 'playing', { media_title: 'One' }), player('b', 'playing', { media_title: 'Two' })]).media, '2 playing')
-  for (const state of ['off', 'idle', 'paused', 'standby', 'on', 'buffering']) {
-    assert.deepEqual(roomGlance([player('a', state, { media_title: 'Made-up Song' })]), [], state)
-  }
-  assert.deepEqual(roomGlance([player('a', 'idle'), player('b', 'unavailable'), player('c', null)]), [
-    { id: 'media', text: 'Media 2 unknown', tone: 'na' },
-  ])
-  assert.equal(texts([player('a', 'playing', { media_title: 'One' }), player('b', 'unknown')]).media, 'Playing One, 1 unknown')
-})
-
-test('the room header status is bounded: long and odd text is cut, and what is unknown is never cut away', () => {
-  const long = 'Very long made-up title '.repeat(20)
-  const items = roomGlance([
-    entry({ key: 'a', group: 'media', kind: 'media_player', state: 'playing', attributes: { media_title: `  ${long}\n\twith\u0000 breaks ` } }),
-    entry({ key: 'b', group: 'media', kind: 'media_player', state: 'unavailable' }),
-    entry({ key: 'c', group: 'sensors', kind: 'sensor', state: '5', attributes: { device_class: 'illuminance', unit_of_measurement: 'x'.repeat(200) } }),
-    entry({ key: 'd', label: 'L'.repeat(120), group: 'media', kind: 'media_player', state: 'off' }),
-  ])
-  assert.deepEqual(items.map((item) => item.id), ['illuminance', 'media'])
-  for (const item of items) {
-    assert.ok(item.text.length <= 64, item.text)
-    assert.doesNotMatch(item.text, /\p{Cc}|\s{2}/u, item.text)
-  }
-  assert.match(items[1].text, /^Playing Very long made-up title .*…, 1 unknown$/)
-  assert.match(items[0].text, /^Illuminance 5 x+…$/)
-  const named = roomGlance([entry({ key: 'a', label: 'L'.repeat(120), group: 'media', kind: 'media_player', state: 'playing' })])
-  assert.ok(named[0].text.length <= 64 && named[0].text.endsWith('…'), named[0].text)
-})
-
-test('the room header status covers only what the room reports, in one fixed order, and claims nothing else', () => {
+test('a room without named readings counts its lights and claims nothing else', () => {
   assert.deepEqual(roomGlance([]), [])
-  // Partial coverage: kinds the header does not sum up add no line, and no all-clear is made for them.
-  const others = ['switch', 'binary_sensor', 'lock', 'climate', 'fan', 'scene', 'sensor', 'camera', 'weather'].map((kind, index) =>
+  // Kinds the header does not sum up add no line, and no all-clear is made for them.
+  const others = ['switch', 'binary_sensor', 'lock', 'cover', 'media_player', 'climate', 'fan', 'scene', 'sensor', 'camera', 'weather'].map((kind, index) =>
     entry({ key: `other_${index}`, label: 'Lights on illuminance cover playing', group: 'sensors', kind, state: index % 2 ? 'on' : 'unavailable' }),
   )
   assert.deepEqual(roomGlance(others), [])
-  const mixed: Entry[] = [
-    entry({ key: 'm', group: 'media', kind: 'media_player', state: 'playing', attributes: { media_title: 'Made-up Song' } }),
-    entry({ key: 'c', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 55 } }),
-    entry({ key: 's', group: 'sensors', kind: 'sensor', state: '210', attributes: { device_class: 'illuminance', unit_of_measurement: 'lx' } }),
-    entry({ key: 'l2', state: 'unavailable' }),
-    entry({ key: 'l1', state: 'on', attributes: { brightness: 128 } }),
-    ...others,
-  ]
+  const mixed: Entry[] = [...others, entry({ key: 'l2', state: 'unavailable' }), entry({ key: 'l1', state: 'on', attributes: { brightness: 128 } })]
   const frozen = JSON.stringify(mixed)
-  const expected = [
-    { id: 'lights', text: '1 of 2 lights on, 1 unknown', tone: 'on' },
-    { id: 'illuminance', text: 'Illuminance 210 lx', tone: 'idle' },
-    { id: 'covers', text: '1 of 1 cover open at 55%', tone: 'on' },
-    { id: 'media', text: 'Playing Made-up Song', tone: 'on' },
-  ]
+  const expected = [{ id: 'lights', text: '1 of 2 lights on, 1 unknown', tone: 'on' }]
   assert.deepEqual(roomGlance(mixed), expected)
   assert.deepEqual(roomGlance([...mixed].reverse()), expected)
-  assert.deepEqual(roomGlance(mixed), expected)
   assert.equal(JSON.stringify(mixed), frozen)
-  // The words say what was reported. Whether it is current is the header notice's to say.
-  for (const item of roomGlance(mixed)) assert.doesNotMatch(item.text, /\b(now|live|current|fresh|stale|all clear|ok)\b/i)
 })
 
 test('the room view keeps its title and total, puts the status between them and counts visible items', () => {
@@ -1031,23 +862,4 @@ test('nothing under src is a fixture, demo or sample, and only the gated binding
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)
   }
   assert.deepEqual(grantedCalls, [join(root, 'shell', 'control-store.ts')])
-})
-
-test('room ranges compare full units before shortening their visible labels', () => {
-  const meters = ['abcdefghijk-A', 'abcdefghijk-B'].map((unit, index) => entry({
-    kind: 'sensor', state: String(10 + index), attributes: { device_class: 'illuminance', unit_of_measurement: unit },
-  }))
-  assert.equal(texts(meters).illuminance, 'Illuminance 2 readings')
-})
-
-test('room titles stop at a Unicode character boundary', () => {
-  const player = entry({ kind: 'media_player', state: 'playing', attributes: { media_title: 'a'.repeat(30) + '🎼xx' } })
-  assert.equal(texts([player]).media, 'Playing ' + 'a'.repeat(30) + '🎼…')
-})
-
-test('room summaries keep finite readings and handle an empty media label', () => {
-  const player = entry({ kind: 'media_player', state: 'playing', label: '   ' })
-  const lux = entry({ kind: 'sensor', state: '1e308', attributes: { device_class: 'illuminance', unit_of_measurement: 'lx' } })
-  assert.equal(texts([lux]).illuminance, 'Illuminance 1e+308 lx')
-  assert.equal(texts([player]).media, 'Playing')
 })

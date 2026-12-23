@@ -115,6 +115,7 @@ from panel_gateway.room_facts import LABEL_KEY as _GLANCE_LABEL_KEY
 from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
 from panel_gateway.room_facts import TEXT_KEY as _GLANCE_TEXT_KEY
 from panel_gateway.room_facts import GlanceFact, GlanceWords, glance_fact, glance_words
+from panel_gateway.room_glance import add_room_glance
 from panel_gateway.room_icons import ICON_KEY as _ICON_KEY
 from panel_gateway.room_icons import room_icon
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
@@ -954,4 +955,6 @@ def project_view(
     model = policy.project(view_id, states, clean)
     if view_id == "home":
         overlay_home(model, checker_prefix(policy), states, clean, now=datetime.now(UTC))
+    else:
+        add_room_glance(model)
     return model
