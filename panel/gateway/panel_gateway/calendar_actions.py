@@ -114,7 +114,7 @@ _SCOPES = (
 # What the form offers. The browser draws these lists and sends the chosen words back.
 _CHOICES = {
     "scopes": _SCOPES,
-    "repeats": (("", "Never"), ("DAILY", "Daily"), ("WEEKLY", "Weekly"), ("MONTHLY", "Monthly"), ("YEARLY", "Yearly")),
+    "repeats": (("", "Never"), ("DAILY", "Daily", "days"), ("WEEKLY", "Weekly", "weeks"), ("MONTHLY", "Monthly", "months"), ("YEARLY", "Yearly", "years")),
     "weekdays": tuple(rules.WEEKDAYS.items()),
     "ends": (("", "Never"), ("until", "On a date"), ("count", "After a number")),
 }
@@ -199,6 +199,17 @@ def _plain(value: object) -> str:
     return str(value or "").replace("\r\n", "\n").strip()
 
 
+def _date_words(at: datetime) -> str:
+    return f"{at:%a, %b} {at.day}, {at.year}"
+
+
+def _clock(at: datetime, *, short: bool = False) -> str:
+    half, hour = "AM" if at.hour < 12 else "PM", at.hour % 12 or 12
+    if short:
+        return f"{hour}{f':{at.minute:02}' if at.minute else ''}{half.lower()}"
+    return f"{hour}:{at.minute:02} {half}"
+
+
 def _identifier(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(re.fullmatch(r"[!-~]{1,512}", value))
 
@@ -236,6 +247,30 @@ class _Event:
         if len(start) == 10:
             return True, start, str(date.fromisoformat(end) - _ONE)
         return False, start[:10], end[:10], start[11:16], end[11:16]
+
+    def words(self, source: str) -> dict[str, object]:
+        """What the month, the day and the event say about its time, and its place in a day."""
+        whole = len(self.fields["start"]) == 10
+        start, end = (
+            _midnight(date.fromisoformat(value)) if whole else datetime.fromisoformat(value).astimezone(HOME_ZONE)
+            for value in (self.fields["start"], self.fields["end"])
+        )
+        if whole:
+            end -= _ONE
+        many = start.date() != end.date()
+        # The zone is named only when the clock changes during the event.
+        zones = ["" if start.utcoffset() == end.utcoffset() else f" {at.tzname()}" for at in (start, end)]
+        first, last = (
+            " · ".join([_date_words(at)] * many + [_clock(at) + zone] * (not whole)) for at, zone in zip((start, end), zones, strict=True)
+        )
+        span = f"{first} – {last}"
+        return {
+            "day": "" if many else _date_words(start),
+            "when": span if not whole else f"All day · {span}" if many else "All day",
+            "times": ("", "") if whole else (_clock(start, short=True), "until " + _clock(end, short=True)),
+            # As on Home: whole days first and household chores last.
+            "rank": 2 if source == "maintenance" else 0 if whole else 1,
+        }
 
     def identity(self) -> Identity | None:
         uid, occurrence = self.raw.get("uid"), self.raw.get("recurrence_id")
@@ -315,7 +350,7 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
         rule = rules.read(event.raw.get("rrule"))
         revision = _digest([source, *map(str, window), event.raw]) if edit or remove else None
         rows.append({
-            **event.fields, **event.shown(), "recurring": event.recurring, "repeat": rule.words() if rule else "",
+            **event.fields, **event.shown(), **event.words(source), "recurring": event.recurring, "repeat": rule.words() if rule else "",
             "revision": revision, "edit": edit, "remove": remove,
             **({"rule": rule.form(event.day) if rule else "KEEP"} if edit and event.recurring else {}),
         })
@@ -325,10 +360,10 @@ def _project(source: str, window: Window, events: list[_Event], features: int) -
     }
 
 
-def _viewer_projection(events: list[_Event]) -> dict[str, Any]:
+def _viewer_projection(source: str, events: list[_Event]) -> dict[str, Any]:
     """Only the week feed's display fields. Never derive a revision from private data."""
     rows = [{
-        "title": event.display_title, "start": event.fields["start"], "end": event.fields["end"],
+        "title": event.display_title, "start": event.fields["start"], "end": event.fields["end"], **event.words(source),
         "recurring": event.recurring, "repeat": "", "location": "", "notes": "", "revision": None, "edit": False, "remove": False,
     } for event in events]
     return {"available": True, "create": False, "events": rows, "revision": None}
@@ -346,7 +381,7 @@ async def _read(
             continue
         try:
             events = await _fetch(ctx, fetcher, target, window)
-            view = _viewer_projection(events) if viewer else _project(source, window, events, _features(ctx, target))
+            view = _viewer_projection(source, events) if viewer else _project(source, window, events, _features(ctx, target))
             # A very busy calendar loses its longest notes before it loses its events.
             over = len(json.dumps(view)) - _MAX_VIEW
             for event in sorted(view["events"], key=lambda row: len(row["notes"]), reverse=True):
@@ -362,9 +397,10 @@ async def _read(
         calendars.append({"source": source, "label": label, **view})
     if not ctx.valid() or not any(row["available"] for row in calendars):
         raise ValueError("unavailable")
+    into = [(row["source"], row["label"]) for row in calendars if row["create"]]
     return {
         "start": str(window[0]), "end": str(window[1]), "today": str(today), "calendars": calendars,
-        **({} if viewer else _CHOICES),
+        **({} if viewer else {**_CHOICES, "into": into}),
     }
 
 

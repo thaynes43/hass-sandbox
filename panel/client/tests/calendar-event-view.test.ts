@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { monthOf, type Page } from '../src/core/calendar-range.ts'
+import type { CalendarEvent, CalendarSource, Page } from '../src/core/calendar-range.ts'
 import { calendarSession, type CalendarSession } from '../src/core/calendar-session.ts'
 import { readView, type Entry } from '../src/core/view-model.ts'
 
@@ -21,11 +21,14 @@ registerHooks({
     // Month demand starts only on mount. Server rendering never touches the network.
     if (pathname.endsWith('/core/card-actions.ts')) {
       return { format: 'module', shortCircuit: true, source:
-        "export function calendarEpoch() { throw new Error('No browser') } export const calendarRequest = calendarEpoch" }
+        "export function calendarEpoch() {} export function calendarRequest() { throw new Error('No browser') }" }
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     let source = readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8')
     source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
+    // The month as its first answer fills it, and the form for one of its events.
+    source = source.replace('return { ...monthOf(today), today, calendars: [] }', 'return { ...monthOf(today), today, calendars: [], ...globalThis.answer }')
+      .replace(', event?: CalendarEvent }>()', ', event?: CalendarEvent } | undefined>(globalThis.chosen)')
     if (searchParams.has('week')) source = source.replace('let week = $state(false)', 'let week = $state(true)')
     if (searchParams.has('day')) source = source.replace("let picked = $state.raw('')", "let picked = $state.raw('2026-12-14')")
     for (const [name, line] of [['picked', PICKED], ['opened', OPENED]]) {
@@ -66,42 +69,49 @@ const days = (html: string) => [...html.matchAll(/data-testid="agenda-day-([^"]+
 const tag = (html: string, id: string) => new RegExp(`<(?:button|div)[^>]*data-testid="${id}"[^>]*>`).exec(html)?.[0] ?? ''
 const off = (html: string, id: string) => /\sdisabled(?:=|\s|>)/.test(tag(html, id))
 
-test('the viewer opens directly into the month, with Week available while the first read is pending', async () => {
+const answers = globalThis as { answer?: Partial<Page>; chosen?: { calendar?: CalendarSource; event?: CalendarEvent } }
+const first: CalendarEvent = {
+  title: '<Practice>', start: '2026-12-14T17:30:00-05:00', end: '2026-12-14T18:00:00-05:00',
+  day: 'Mon, Dec 14, 2026', when: '5:30 PM – 6:00 PM', times: ['5:30pm', 'until 6pm'], rank: 1,
+  location: '', notes: '', recurring: true, repeat: 'Every week', revision: null, edit: true, remove: true,
+}
+const family: CalendarSource = {
+  source: 'one', label: 'Family', available: true, create: true, revision: null, events: [first, { ...first, title: 'Also listed' }],
+}
+
+/** The month, or a day of it. A display with controls also gets the choices. */
+async function browse(query: string, answer?: Partial<Page>, chosen?: typeof answers.chosen): Promise<string> {
+  const session = calendarSession(() => 1, () => { throw new Error('unexpected request') })
+  const module = await import(`../src/views/CalendarBrowser.svelte?${query}`) as {
+    default: Component<{ session: CalendarSession; now: number; exit: () => void }>
+  }
+  Object.assign(answers, { answer, chosen })
+  return render(module.default, { props: { session, now: NOW, exit: () => {} } }).body
+}
+
+test('the viewer opens into the frame of this month, with only Week to tap while the first read is pending', async () => {
   const html = await draw(WEEK, { initial: true })
-  assert.match(html, /Loading calendar…/)
-  assert.match(html, /Week/)
+  assert.match(html, /<span[^>]*role="status"[^>]*>Loading calendar…/)
+  assert.equal(html.match(/data-testid="calendar-day-/g)?.length, 35, 'the days stand in their places')
+  assert.match(html, /aria-label="Days" inert/)
+  assert.doesNotMatch(tag(html, 'calendar-browser'), / inert/)
+  const open = [...html.matchAll(/<button([^>]*)>(?:<!--[^>]*-->)*([^<]*)/g)]
+    .filter(([, given]) => !/ disabled/.test(given) && !given.includes('calendar-day-')).map(([, , name]) => name.trim())
+  assert.deepEqual(open, ['Week'])
   assert.deepEqual(days(html), [])
 })
 
 test('viewer month shows the event, its time and overflow, with the full day available but no editor', async () => {
-  const first = {
-    title: '<Practice>', start: '2026-12-14T17:30:00-05:00', end: '2026-12-14T18:00:00-05:00',
-    location: '', notes: '', recurring: true, revision: null, edit: true, remove: true,
-  }
-  const initial: Page = {
-    ...monthOf('2026-12-14'), today: '2026-12-14',
-    calendars: [{
-      source: 'one', label: 'Family', available: true, create: true, revision: null,
-      events: [first, { ...first, title: 'Also listed' }],
-    }],
-  }
-  const session = calendarSession(() => 1, () => { throw new Error('unexpected request') })
-  const props = { initial, session, now: NOW, exit: () => {} }
-  async function browse(query: string) {
-    const module = await import(`../src/views/CalendarBrowser.svelte?${query}`) as {
-      default: Component<{ initial: Page; session: CalendarSession; now: number; exit: () => void }>
-    }
-    return render(module.default, { props }).body
-  }
-  const month = await browse('month')
+  const month = await browse('month', { calendars: [family] })
   assert.equal(month.match(/data-testid="calendar-day-/g)?.length, 35)
   assert.match(tag(month, 'calendar-day-2026-12-14'), /aria-current="date"/)
   for (const text of ['December 2026', '5:30pm', '&lt;Practice', '+1 more', 'data-calendar-color="2"']) {
     assert.ok(month.includes(text), text)
   }
-  const day = await browse('day')
+  assert.doesNotMatch(month, /Loading| inert/)
+  const day = await browse('day', { calendars: [family] })
   assert.match(day, /Also listed/)
-  assert.match(day, /5:30.PM – 6:00.PM/)
+  assert.ok(day.includes('5:30 PM – 6:00 PM') && day.includes('Family · Every week'))
   assert.doesNotMatch(day, /Add event|calendar-editor|calendar-submit|<Practice>/)
   assert.doesNotMatch(month, /Add event/)
 })

@@ -504,6 +504,23 @@ def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> No
     assert source["events"][0]["revision"] is None
 
 
+@pytest.mark.parametrize("start, end, day, when, times", [
+    ("2026-03-08", "2026-03-09", "Sun, Mar 8, 2026", "All day", ("", "")),
+    ("2026-03-08", "2026-03-11", "", "All day · Sun, Mar 8, 2026 – Tue, Mar 10, 2026", ("", "")),
+    ("2026-03-10T09:00:00-04:00", "2026-03-10T10:30:00-04:00", "Tue, Mar 10, 2026", "9:00 AM – 10:30 AM", ("9am", "until 10:30am")),
+    # The clock of the house counts, whatever zone the calendar answers in.
+    ("2026-03-10T16:05:00Z", "2026-03-12T04:00:00Z", "", "Tue, Mar 10, 2026 · 12:05 PM – Thu, Mar 12, 2026 · 12:00 AM", ("12:05pm", "until 12am")),
+    # The clock changes in between, so the zones are named.
+    ("2026-03-08T06:30:00Z", "2026-03-08T07:30:00Z", "Sun, Mar 8, 2026", "1:30 AM EST – 3:30 AM EDT", ("1:30am", "until 3:30am")),
+])
+def test_every_event_comes_with_its_words(start: str, end: str, day: str, when: str, times: tuple[str, str]) -> None:
+    page = Context({**ROW, "start": start, "end": end}).run(op="read")
+    rank = 0 if len(start) == 10 else 1
+    assert {source["source"]: [{key: row[key] for key in ("day", "when", "times", "rank")} for row in source["events"]] for source in page["calendars"]} == {
+        "family": [{"day": day, "when": when, "times": times, "rank": rank}]}
+    assert page["into"] == [("family", "Family")]
+
+
 @pytest.mark.parametrize(("today", "start", "end"), [
     ("2026-12-23", "2026-11-29", "2027-01-03"), ("2026-02-10", "2026-02-01", "2026-03-01"),
     ("2026-08-31", "2026-07-26", "2026-09-06"), ("2028-02-29", "2028-01-30", "2028-03-05"),

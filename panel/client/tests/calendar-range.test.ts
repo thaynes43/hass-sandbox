@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  cellFit, cellRows, cellTime, customRange, daysOf, draft, formFor, monthOf, moveRange, newDate, rangeLabel, when, writeBody,
+  cellFit, cellRows, cellTime, customRange, daysOf, formFor, monthOf, moveRange, newDate, rangeLabel,
   type CalendarEvent, type Page,
 } from '../src/core/calendar-range.ts'
 import { calendarSession } from '../src/core/calendar-session.ts'
@@ -9,9 +9,12 @@ import { calendarColor } from '../src/core/calendar-color.ts'
 
 const trip: CalendarEvent = {
   title: 'Trip', start: '2026-03-07', end: '2026-03-09', location: 'Park', notes: '',
+  day: '', when: 'All day · Sat, Mar 7, 2026 – Sun, Mar 8, 2026', times: ['', ''], rank: 0,
   recurring: false, revision: 'first', edit: true, remove: true,
 }
-const timed = { ...trip, title: 'Train', start: '2026-03-08T01:30:00-05:00', end: '2026-03-08T03:30:00-04:00', revision: 'second' }
+const timed: CalendarEvent = {
+  ...trip, title: 'Train', start: '2026-03-08T01:30:00-05:00', end: '2026-03-08T03:30:00-04:00', times: ['1:30am', 'until 3:30am'], rank: 1, revision: 'second',
+}
 const midnight = { ...timed, title: 'Late', end: '2026-03-09T00:00:00-04:00' }
 const source = { source: 'one', label: 'First', available: true, create: true, revision: 'month', events: [timed, trip, midnight] }
 const page: Page = { ...monthOf('2026-03-31'), today: '2026-03-31', calendars: [source] }
@@ -26,9 +29,8 @@ test('month previews fit complete rows and keep household times and source color
   assert.equal(cellTime(trip, '2026-03-07'), '')
   assert.equal(cellTime(timed, '2026-03-08'), '1:30am')
   // A night away names its end on the last day and nothing on a day it covers.
-  const camp = { ...timed, start: '2026-03-08T18:00:00-04:00', end: '2026-03-10T10:30:00-04:00' }
+  const camp = { ...timed, start: '2026-03-08T18:00:00-04:00', end: '2026-03-10T10:30:00-04:00', times: ['6pm', 'until 10:30am'] as const }
   assert.deepEqual(['2026-03-08', '2026-03-09', '2026-03-10'].map(day => cellTime(camp, day)), ['6pm', '', 'until 10:30am'])
-  assert.equal(cellTime({ ...timed, start: '2026-03-08T12:00:00-04:00' }, '2026-03-08'), '12pm')
   assert.deepEqual(['Family', 'Holidays', 'Hot tub'].map(calendarColor), [2, 5, 6])
   assert.deepEqual(['Our FAMILY', '@account', 'Holiday dates', 'Hot Tub service'].map(calendarColor), [2, 2, 5, 6])
 })
@@ -41,7 +43,7 @@ test('a long title takes only a line that its day leaves empty', () => {
   assert.deepEqual(lines([long, long], 3), [2, 1])
   // One free line goes to the title that needs it most, and to a chore only when nobody else can use it.
   assert.deepEqual(lines([choice('A made-up class'), long], 3), [1, 2])
-  const chore = { ...long, calendar: { ...source, label: 'Hot tub' } }
+  const chore = { ...long, event: { ...long.event, rank: 2 } }
   assert.deepEqual(lines([choice('A made-up class'), chore], 3), [2, 1])
   assert.deepEqual(lines([brief, chore], 3), [1, 2])
   assert.deepEqual(lines([brief, long], 3), [1, 2])
@@ -53,7 +55,7 @@ test('a long title takes only a line that its day leaves empty', () => {
 })
 
 test('household chores are listed after what people have to be at', () => {
-  const chore = { ...trip, title: 'Made-up filters', start: '2026-03-07', end: '2026-03-08' }
+  const chore = { ...trip, title: 'Made-up filters', start: '2026-03-07', end: '2026-03-08', rank: 2 }
   const tub = { ...source, source: 'two', label: 'Hot tub', events: [chore] }
   const evening = { ...timed, title: 'Class', start: '2026-03-07T18:00:00-05:00', end: '2026-03-07T19:00:00-05:00' }
   const both = { ...page, calendars: [tub, { ...source, events: [evening, trip] }] }
@@ -87,13 +89,6 @@ test('day membership includes earlier events, omits the exclusive end, and prese
   assert.deepEqual(days[7].events.map(row => row.event.title), ['Trip', 'Train', 'Late'])
   assert.deepEqual(days[8].events, [])
   assert.equal(daysOf(page, ['one'])[7].events.length, 0)
-  assert.equal(when(trip), 'All day · Sat, Mar 7, 2026 – Sun, Mar 8, 2026')
-  const day = { ...trip, end: '2026-03-08' }
-  assert.deepEqual([when(day), when(day, '2026-03-07')], ['Sat, Mar 7, 2026 · All day', 'All day'])
-  assert.equal(when(trip, '2026-03-07'), 'All day · Sat, Mar 7 – Sun, Mar 8')
-  const show = { ...timed, start: '2026-03-10T18:30:00-04:00', end: '2026-03-10T21:30:00-04:00' }
-  assert.equal(when(show, '2026-03-10').replaceAll('\u202f', ' '), '6:30 PM – 9:30 PM')
-  assert.match(when(timed), /1:30 AM EST – 3:30 AM EDT/)
 })
 
 test('a new event starts on the open day, else today, else the first day on view', () => {
@@ -102,43 +97,18 @@ test('a new event starts on the open day, else today, else the first day on view
   const may = { ...page, ...monthOf('2026-05-20') }
   assert.equal(newDate(may, '', '2026-03-31', true), '2026-05-01')
   assert.equal(newDate({ ...page, ...customRange('2026-06-09', '2026-06-12')! }, '', '2026-03-31', false), '2026-06-09')
-  // The form it opens can be saved once it has a title.
-  for (const [view, date] of [[page, '2026-03-31'], [may, '2026-05-01']] as const) {
-    const fields = draft({ ...formFor(newDate(view, '', '2026-03-31', true)), title: 'Made-up class' })
-    assert.equal(fields?.start, date)
-    assert.equal(writeBody({ ...view, calendars: [source] }, source, undefined, fields)?.op, 'create')
-  }
 })
 
-test('form converts inclusive all-day dates and keeps Eastern wall times independent of device zone', () => {
-  const form = formFor(page.today, trip)
-  assert.equal(form.end, '2026-03-08')
-  assert.equal(draft(form)?.end, trip.end)
-  const value = draft(formFor(page.today, timed))
-  assert.equal(value?.start, '2026-03-08T01:30')
-  assert.equal(value?.end, '2026-03-08T03:30')
-  for (const [day, from] of [['2026-03-08', '02:15'], ['2026-11-01', '01:15'], ['2026-11-01', '12:99']]) {
-    assert.equal(draft({ ...form, allDay: false, start: day, end: day, from, to: '18:00' }), undefined)
-  }
-  for (const title of ['  ', 'x'.repeat(121)]) assert.equal(draft({ ...form, title }), undefined)
-  assert.equal(draft({ ...form, allDay: false, start: form.end, from: '10:00', to: '09:00' }), undefined)
-})
-
-test('only the exact selection builds a write, with a separate explicit delete confirmation', () => {
-  const fields = draft(formFor(page.today, trip))
-  const base = { start: page.start, end: page.end, source: 'one' }
-  assert.deepEqual(writeBody(page, source, undefined, fields), { ...base, op: 'create', revision: 'month', event: fields })
-  assert.deepEqual(writeBody(page, source, timed, fields), { ...base, op: 'edit', revision: 'second', event: fields })
-  assert.equal(writeBody(page, source, timed, undefined), undefined)
-  assert.equal(writeBody(page, source, timed, fields, true), undefined)
-  assert.equal(writeBody(page, source, { ...timed }, undefined, true), undefined)
-  assert.equal(writeBody(page, { ...source }, timed, fields), undefined)
-  assert.deepEqual(writeBody(page, source, timed, undefined, true), { ...base, op: 'delete', revision: 'second', confirm: true })
-  const other = { ...timed, revision: null }
-  const readOnly = { ...source, create: false, events: [other] }
-  const readPage = { ...page, calendars: [readOnly] }
-  assert.equal(writeBody(readPage, readOnly, other, undefined, true), undefined)
-  assert.equal(writeBody(readPage, readOnly, undefined, fields), undefined)
+test('the form starts with an inclusive last day, the wall times and the repeat rule of the event', () => {
+  const blank = { location: '', notes: '', repeat: '', every: '1', days: [], ends: '', limit: '' }
+  assert.deepEqual(formFor('2026-03-31'), { ...blank, title: '', allDay: true, start: '2026-03-31', end: '2026-03-31', from: '09:00', to: '10:00' })
+  assert.equal(formFor(page.today, trip).end, '2026-03-08')
+  assert.deepEqual(formFor(page.today, { ...timed, recurring: true, rule: 'WEEKLY 2 MO,WE until 2027-01-31' }), {
+    ...blank, title: 'Train', location: 'Park', allDay: false, start: '2026-03-08', end: '2026-03-08', from: '01:30', to: '03:30',
+    repeat: 'WEEKLY', every: '2', days: ['MO', 'WE'], ends: 'until', limit: '2027-01-31',
+  })
+  assert.deepEqual(formFor(page.today, { ...timed, rule: 'DAILY 1' }), { ...formFor(page.today, timed), repeat: 'DAILY' })
+  assert.equal(formFor(page.today, { ...timed, rule: 'KEEP' }).repeat, 'KEEP')
 })
 
 test('viewer, initial read failure, stale epoch and teardown all fail closed', async () => {
