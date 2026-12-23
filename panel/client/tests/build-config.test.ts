@@ -16,7 +16,8 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
 // This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
 test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
   const [home, ...groups] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
-  assert.deepEqual(home, { name: 'panel-initial', priority: 4, tags: ['$initial'] })
+  const { test: inHome, ...rule } = home
+  assert.deepEqual(rule, { name: 'panel-initial', priority: 4, tags: ['$initial'], includeDependenciesRecursively: false })
   assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
   const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
   assert.equal(groupOf('core/timer-chime.ts'), 'chime')
@@ -28,6 +29,14 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'views/Facts.svelte']) {
     assert.equal(groupOf(file), 'common', file)
   }
+  // Home keeps all it imports, but for the two Svelte modules that only a form field uses.
+  const binding = (name: string) => `/panel/client/node_modules/svelte/src/internal/client/dom/elements/bindings/${name}.js`
+  const takes = inHome as (id: string) => boolean
+  for (const name of ['input', 'select']) {
+    assert.ok(!takes(binding(name)), name)
+    assert.equal(groups.find(({ test }) => test?.test(binding(name)))?.name, 'common', name)
+  }
+  for (const id of [binding('shared'), binding('size'), '/panel/client/src/main.ts', '/panel/client/src/core/select.js']) assert.ok(takes(id), id)
   const root = join(import.meta.dirname, '..', 'src')
   const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media'].includes(groupOf('views/' + file) ?? ''))
   assert.ok(sheets.length > 10 && sheets.every(file => file.endsWith('.svelte')))
