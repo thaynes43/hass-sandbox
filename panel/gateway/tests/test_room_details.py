@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from panel_gateway.climate_facts import climate_details
 from panel_gateway.connected import PROFILE_ID
 from panel_gateway.device_controls import KNOWN_SHADES
 from panel_gateway.lan_controls import (
@@ -76,7 +77,8 @@ def test_the_switch_off_is_exactly_todays_policy() -> None:
     assert off.policy.confirm_attributes == plain.policy.confirm_attributes
     assert {k: v.actions for k, v in off.policy.profiles.items()} == {k: v.actions for k, v in plain.policy.profiles.items()}
     for key, feature in off.policy.features.items():
-        assert getattr(feature, "details", None) is None
+        # A thermostat always says what it offers. That is a reading, and needs no switch.
+        assert getattr(feature, "details", None) is (climate_details if getattr(feature, "kind", None) == "climate" else None)
         for entity, attributes in ((LAMP, LIGHT), (SHADE, COVER), (PLAYER, SPEAKER)):
             value = feature.value({entity: "on"}, {entity: attributes})
             assert value == plain.policy.features[key].value({entity: "on"}, {entity: attributes})

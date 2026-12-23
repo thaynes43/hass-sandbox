@@ -19,6 +19,8 @@ from panel_gateway.board_frame import board_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
 from panel_gateway.checker_rows import compact_checkers
+from panel_gateway.climate_facts import LISTS as CLIMATE_LISTS
+from panel_gateway.climate_facts import words as climate_words
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
@@ -96,6 +98,8 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
         return color_text(raw)
     if key == "supported_color_modes":
         return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
+    if key in CLIMATE_LISTS:
+        return climate_words(raw)
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.

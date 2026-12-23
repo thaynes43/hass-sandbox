@@ -88,6 +88,8 @@ from panel_gateway.checker_rows import GROUP as _CHECKER_GROUP
 from panel_gateway.checker_rows import PUBLISHED as _CHECKER_STATES
 from panel_gateway.checker_rows import PUBLISHER as _CHECKER_PUBLISHER
 from panel_gateway.checker_rows import checker_rows, row_prefix
+from panel_gateway.climate_facts import READS as _CLIMATE_READS
+from panel_gateway.climate_facts import climate_details
 from panel_gateway.countdown_rows import countdown_rows
 from panel_gateway.lunch_week import lunch_menus, lunch_week
 from panel_gateway.movie_rows import MovieListing, art_rows
@@ -821,6 +823,8 @@ def load_policy(data: object) -> Policy:
                     feature = replace(feature, glance=fact, glance_words=glance_words(view_id, reference))
                 if feature.room_card is None and (name := ROOM_NAMES.get((view_id, entity)) or (fact and fact[0])):
                     feature = replace(feature, label=name)
+            if feature.group == feature.kind == "climate":
+                feature = replace(feature, attributes=feature.attributes | _CLIMATE_READS, details=climate_details)
             if feature.group == "timers" and feature.entity in timer_names:
                 feature = replace(feature, timer_name=timer_names[feature.entity])
             if view_id == "home" and feature.kind == "sensor" and feature.group in KEYS:

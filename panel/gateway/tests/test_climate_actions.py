@@ -1,4 +1,4 @@
-"""Offline contract vectors for the Home climate card. No HA or device IO."""
+"""Offline contract vectors for the thermostats of Home and of a room. No HA or device IO."""
 
 import asyncio
 import json
@@ -8,13 +8,17 @@ import pytest
 
 from panel_gateway import climate_actions as climate
 from panel_gateway.card_context import Refused
+from panel_gateway.climate_facts import READS, climate_details
+from panel_gateway.connected import VIEW_IDS
 from panel_gateway.room_power import item_key
 
 FIRST, SECOND = sorted(climate.TARGETS)
 KEY = item_key("home", FIRST)
 ATTRS = {
-    "target_temp_low": 67, "target_temp_high": 73, "min_temp": 45, "max_temp": 92,
-    "supported_features": 3, "target_temp_step": 0.5,
+    "target_temp_low": 67, "target_temp_high": 73, "min_temp": 44.6, "max_temp": 95,
+    "supported_features": 411, "target_temp_step": 0.5, "hvac_modes": ["heat_cool", "dry", "heat", "off", "cool"],
+    "preset_modes": ["away", "sleep", "home", "away_indefinitely"], "preset_mode": "home",
+    "fan_modes": ["auto", "on"], "fan_mode": "auto",
 }
 
 
@@ -26,12 +30,14 @@ def nothing_sent() -> None:
 class Context:
     def __init__(self) -> None:
         self.entities = climate.TARGETS
-        self.states = {FIRST: "auto", SECOND: "heat_cool"}
-        self.attributes: dict[str, dict[str, Any]] = {entity: dict(ATTRS) for entity in self.entities}
+        self.states = {FIRST: "heat_cool", SECOND: "heat"}
+        self.attributes: dict[str, dict[str, Any]] = {
+            FIRST: dict(ATTRS), SECOND: {**ATTRS, "target_temp_low": None, "target_temp_high": None, "temperature": 67.5},
+        }
         self.connected = True
         self.now = 1000.0
         self.calls: list[tuple[str, str, str | None, dict[str, Any]]] = []
-        self.fail = False
+        self.error: ValueError | None = None
 
     def valid(self) -> bool:
         return self.connected
@@ -41,34 +47,43 @@ class Context:
     ) -> dict[str, Any]:
         assert self.valid() and not response
         self.calls.append((domain, service, target, data))
-        if self.fail:
-            raise ValueError("unconfirmed")
+        if self.error:
+            raise self.error
         return {"context": {"id": "test-only"}, "response": {"private": True}}
 
-    def send(self, **body: Any) -> dict[str, Any]:
-        return asyncio.run(climate.handle(self, body))
+    def send(self, view: str = "home", **body: Any) -> dict[str, Any]:
+        return asyncio.run(climate.handle(self, body, view))
 
-    def reading(self, key: str = KEY) -> dict[str, Any]:
-        return next(row for row in self.send(op="read")["zones"] if row["key"] == key)
+    def pair(self, **ends: Any) -> dict[str, Any]:
+        """Ask for one end or both, and say what was sent."""
+        self.send(op="target", key=KEY, mode="heat_cool", **ends)
+        return self.calls[-1][-1]
 
-    def step(self, action: str = "lowUp", key: str = KEY) -> dict[str, str]:
-        return {"op": "range", "key": key, "revision": self.reading(key)["range"]["revision"], "action": action}
+    def refuses(self, answer: str, view: str = "home", **body: Any) -> None:
+        before = len(self.calls)
+        with pytest.raises(ValueError, match=f"^{answer}$"):
+            self.send(view, **body)
+        assert len(self.calls) == before
+
+
+def both(low: float, high: float) -> dict[str, float]:
+    return {"target_temp_low": low, "target_temp_high": high}
 
 
 def test_scoped_membership_no_labels_or_identifiers() -> None:
     ctx = Context()
     assert climate.TARGETS == {"climate.first_floor_ecobee", "climate.second_floor_ecobee"}
-    assert climate.SERVICES == {("climate", "set_temperature"), ("climate", "set_hvac_mode")}
-    assert climate.FIELDS == {target: {"min_temp", "max_temp", "target_temp_step", "supported_features", "hvac_modes"}
-                              for target in climate.TARGETS}
+    assert climate.SERVICES == {("climate", name) for name in ("set_temperature", "set_hvac_mode", "set_preset_mode", "set_fan_mode")}
     first = "binary_sensor.ecobee_study_sensor_occupancy"
     second = "sensor.second_floor_ecobee_temperature"
     ctx.entities |= {first, second, "sensor.unrelated", "climate.unrelated"}
     ctx.attributes[FIRST]["friendly_name"] = "private"
-    assert ctx.reading()["members"] == [item_key("home", first)]
-    assert ctx.reading(item_key("home", SECOND))["members"] == [item_key("home", second)]
-    wire = json.dumps(ctx.send(op="read"))
-    assert "private" not in wire and not any(entity in wire for entity in ctx.entities)
+    zones = ctx.send(op="read")["zones"]
+    assert zones == [
+        {"key": item_key("home", FIRST), "members": [item_key("home", first)]},
+        {"key": item_key("home", SECOND), "members": [item_key("home", second)]},
+    ]
+    assert not any(entity in json.dumps(zones) for entity in ctx.entities)
     ctx.entities -= {FIRST}
     assert [zone["key"] for zone in ctx.send(op="read")["zones"]] == [item_key("home", SECOND)]
     ctx.entities = frozenset()
@@ -76,241 +91,177 @@ def test_scoped_membership_no_labels_or_identifiers() -> None:
     assert not ctx.calls
 
 
-@pytest.mark.parametrize(("action", "pair"), [
-    ("lowUp", (67.5, 73)), ("lowDown", (66.5, 73)), ("highUp", (67, 73.5)), ("highDown", (67, 72.5)),
-])
-@pytest.mark.parametrize("entity", [FIRST, SECOND])
-def test_one_bounded_endpoint_only_ack_is_not_confirmation(action: str, pair: tuple[float, float], entity: str) -> None:
+@pytest.mark.parametrize("value", [45, 58.5, 67.5, 80.5, 95])
+@pytest.mark.parametrize("view", ["home", "rooms/primary"])
+def test_one_call_crosses_any_number_of_degrees_inside_the_thermostats_own_limits(value: float, view: str) -> None:
     ctx = Context()
-    request = ctx.step(action, item_key("home", entity))
-    assert ctx.send(**request) == {"status": "sent"}
-    assert ctx.calls == [("climate", "set_temperature", entity, {"target_temp_low": pair[0], "target_temp_high": pair[1]})]
-    assert ctx.attributes[entity] == ATTRS
+    body = {"op": "target", "key": item_key(view, SECOND), "mode": "heat", "temperature": value}
+    assert ctx.send(view, **body) == {"status": "sent"}
+    assert ctx.calls == [("climate", "set_temperature", SECOND, {"temperature": value})]
 
 
-def test_fractional_source_moves_one_grid_position_and_keeps_other_endpoint() -> None:
+@pytest.mark.parametrize("value", [44.5, 44.6, 95.5, 67.25, -70, 10**400, float("nan"), float("inf"), True, "70", None, [70]])
+def test_a_target_off_the_scale_or_the_grid_is_refused(value: object) -> None:
     ctx = Context()
-    del ctx.attributes[FIRST]["target_temp_step"]
-    ctx.attributes[FIRST].update(target_temp_low=67.2, target_temp_high=73.4)
-    assert ctx.reading()["range"]["choices"] == {"lowUp": 68, "lowDown": 67, "highUp": 74, "highDown": 73}
-    ctx.send(**ctx.step())
-    assert ctx.calls[0][-1] == {"target_temp_low": 68, "target_temp_high": 73.4}
+    ctx.refuses("rejected", op="target", key=item_key("home", SECOND), mode="heat", temperature=value)
+    ctx.refuses("rejected", op="target", key=KEY, mode="heat_cool", low=value)
+    ctx.refuses("rejected", op="target", key=KEY, mode="heat_cool", low=60, high=value)
 
 
-@pytest.mark.parametrize(("changes", "blocked"), [
-    ({"target_temp_low": 60, "target_temp_high": 80}, ["lowDown", "highUp"]),
-    ({"min_temp": 67, "max_temp": 73}, ["lowDown", "highUp"]),
-    ({"target_temp_high": 69}, ["lowUp", "highDown"]),
-])
-def test_limits_and_separation_checked_again_on_submit(changes: dict[str, int], blocked: list[str]) -> None:
+def test_whole_degrees_where_the_thermostat_has_no_finer_step() -> None:
     ctx = Context()
-    ctx.attributes[FIRST].update(changes)
-    for action in blocked:
-        assert action not in ctx.reading()["range"]["choices"]
-        with pytest.raises(ValueError, match="^rejected$"):
-            ctx.send(**ctx.step(action))
-    assert not ctx.calls
+    del ctx.attributes[SECOND]["target_temp_step"]
+    ctx.refuses("rejected", op="target", key=item_key("home", SECOND), mode="heat", temperature=70.5)
+    ctx.send(op="target", key=item_key("home", SECOND), mode="heat", temperature=71)
+
+
+def test_ends_move_alone_or_together_and_never_closer_than_two_degrees() -> None:
+    ctx = Context()
+    assert ctx.pair(low=60) == both(60, 73)
+    climate._sent.clear()
+    assert ctx.pair(high=90.5) == both(67, 90.5)
+    assert ctx.pair(low=70, high=72) == both(70, 72)
+    climate._sent.clear()
+    for ends in ({"low": 71.5}, {"high": 68.5}, {"low": 74}, {"low": 70, "high": 71.5}, {"low": 72, "high": 70}):
+        ctx.refuses("rejected", op="target", key=KEY, mode="heat_cool", **ends)
+
+
+def test_a_target_is_for_the_mode_that_was_on_view() -> None:
+    ctx = Context()
+    zone = item_key("home", SECOND)
+    ctx.states[SECOND] = "cool"
+    ctx.refuses("conflict", op="target", key=zone, mode="heat", temperature=70)
+    for mode in ("off", "unknown", "fan_only", "heat_cool"):
+        ctx.states[SECOND] = mode
+        ctx.refuses("rejected", op="target", key=zone, mode=mode, temperature=70)
+    del ctx.states[SECOND]
+    ctx.refuses("unavailable", op="target", key=zone, mode="heat", temperature=70)
+    ctx.states[FIRST] = "heat"
+    ctx.refuses("rejected", op="target", key=KEY, mode="heat", low=66)
 
 
 @pytest.mark.parametrize("changes", [
-    {"supported_features": 1}, {"supported_features": -1}, {"supported_features": True},
-    {"supported_features": 2.0}, {"target_temp_step": 0.1}, {"target_temp_step": True},
-    {"target_temp_low": "67"}, {"target_temp_low": 59.5}, {"target_temp_high": 81},
-    {"target_temp_low": None}, {"target_temp_high": 68.5}, {"target_temp_high": 66},
-    {"target_temp_low": float("nan")}, {"target_temp_high": float("inf")}, {"max_temp": 10**400},
-    {"min_temp": None}, {"max_temp": 72}, {"temperature": 68}, {"target_temp_low": []},
+    {"supported_features": 0}, {"supported_features": -1}, {"supported_features": True}, {"supported_features": 411.0},
+    {"target_temp_step": 0.1}, {"target_temp_step": True}, {"min_temp": None}, {"max_temp": 10**400},
+    {"min_temp": 95}, {"max_temp": float("nan")},
 ])
-def test_unsupported_ambiguous_or_invalid_cache_is_read_only(changes: dict[str, object]) -> None:
+def test_without_plain_limits_no_target_can_be_set(changes: dict[str, object]) -> None:
     ctx = Context()
-    request = ctx.step()
+    for entity in (FIRST, SECOND):
+        ctx.attributes[entity].update(changes)
+        assert "target" not in climate_details(ctx.attributes[entity])
+    ctx.refuses("unavailable", op="target", key=KEY, mode="heat_cool", low=66)
+    ctx.refuses("unavailable", op="target", key=item_key("home", SECOND), mode="heat", temperature=70)
+
+
+@pytest.mark.parametrize("changes", [
+    {"target_temp_low": "67"}, {"target_temp_low": None}, {"target_temp_high": float("inf")}, {"supported_features": 1},
+])
+def test_no_pair_without_two_reported_ends(changes: dict[str, object]) -> None:
+    ctx = Context()
     ctx.attributes[FIRST].update(changes)
-    assert ctx.reading()["range"] is None
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**request)
-    assert not ctx.calls
+    ctx.refuses("unavailable", op="target", key=KEY, mode="heat_cool", low=66)
 
 
-@pytest.mark.parametrize("mode", ["unknown", "unavailable", "off", "heat", "cool", "fan_only", ""])
-def test_no_range_writes_without_an_active_pair(mode: str) -> None:
+@pytest.mark.parametrize(("op", "service", "field", "choices"), [
+    ("mode", "set_hvac_mode", "hvac_mode", ["off", "heat", "cool", "heat_cool"]),
+    ("preset", "set_preset_mode", "preset_mode", ["away", "sleep", "home", "away_indefinitely"]),
+    ("fan", "set_fan_mode", "fan_mode", ["auto", "on"]),
+])
+def test_only_what_the_thermostat_offers_and_never_with_a_temperature(op: str, service: str, field: str, choices: list[str]) -> None:
     ctx = Context()
-    request = ctx.step()
-    ctx.states[FIRST] = mode
-    assert ctx.reading()["range"] is None
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**request)
-    assert not ctx.calls
-
-
-def test_recheck_both_endpoints_mode_limits_zone_mapping_and_epoch() -> None:
-    ctx = Context()
-    request = ctx.step()
-    for name, value in [("target_temp_high", 74), ("target_temp_low", 68), ("target_temp_step", 1), ("min_temp", 61)]:
-        ctx.attributes[FIRST] = {**ATTRS, name: value}
-        with pytest.raises(ValueError, match="^conflict$"):
-            ctx.send(**request)
+    for entity in (FIRST, SECOND):
+        for value in choices:
+            assert ctx.send(op=op, key=item_key("home", entity), value=value) == {"status": "sent"}
+            assert ctx.calls[-1] == ("climate", service, entity, {field: value})
+    bad: object
+    for bad in ("dry", "vacation", "low", "", None, ["heat"], True):
+        ctx.refuses("rejected", op=op, key=KEY, value=bad)
+    source = field + "s"
+    offered: object
+    for offered in (None, [], "off,heat", ["off"], ["off", "off"], ["off", 1], ["off", "bad value"]):
+        ctx.attributes[FIRST][source] = offered
+        ctx.refuses("unavailable", op=op, key=KEY, value=choices[0])
+    ctx.attributes[FIRST] = {**ATTRS, "supported_features": 3}
+    if op != "mode":
+        ctx.refuses("unavailable", op=op, key=KEY, value=choices[0])
+    del ctx.states[FIRST]
     ctx.attributes[FIRST] = dict(ATTRS)
-    ctx.states[FIRST] = "heat_cool"
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.send(**request)
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.send(**{**request, "key": item_key("home", SECOND)})
-    ctx.states[FIRST] = "auto"
-    ctx.entities -= {FIRST}
-    with pytest.raises(ValueError, match="^rejected$"):
-        ctx.send(**request)
-    ctx.entities = climate.TARGETS
-    ctx.connected = False
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**request)
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(op="read")
-    assert not ctx.calls
+    ctx.refuses("unavailable", op=op, key=KEY, value=choices[0])
 
 
 def test_closed_payloads_and_no_retries() -> None:
     ctx = Context()
-    request = ctx.step()
-    invalid: list[Any] = [None, True, 1, [], {}, "malformed"]
+    target: dict[str, Any] = {"op": "target", "key": KEY, "mode": "heat_cool", "low": 66}
+    choice: dict[str, Any] = {"op": "fan", "key": KEY, "value": "on"}
+    odd: list[Any] = [None, 1, [], {}, "x"]
     malformed: list[dict[str, Any]] = [
-        {}, {"op": "read", "key": KEY}, {"op": ["read"]}, {"op": "range"},
-        *({k: v for k, v in request.items() if k != field} for field in request),
-        *({**request, field: value} for field in request for value in invalid),
-        {**request, "key": FIRST}, {**request, "key": item_key("rooms/primary", SECOND)},
-        {**request, "service": "turn_off"}, {**request, "low": 66}, {**request, "action": "off"},
-        {**request, "entity_id": SECOND}, {**request, "revision": request["revision"] + "\n"},
+        {}, {"op": "read", "key": KEY}, {"op": ["read"]}, {"op": "target"}, {"op": "range", "key": KEY, "value": "lowUp"},
+        *({k: v for k, v in body.items() if k != field} for body in (target, choice) for field in body),
+        *({**body, field: value} for body in (target, choice) for field in ("op", "key") for value in odd),
+        {**target, "mode": None}, {**target, "mode": ["heat_cool"]},
+        {**target, "temperature": 70}, {**target, "entity_id": SECOND}, {**target, "service": "turn_off"},
+        {**choice, "mode": "heat_cool"}, {**choice, "temperature": 70}, {**choice, "op": "target"},
+        {**choice, "key": FIRST}, {**choice, "key": KEY + "\n"},
+        # A key of one view is none in another.
+        {**choice, "key": item_key("rooms/primary", FIRST)},
     ]
     for bad in malformed:
-        with pytest.raises(ValueError, match="^rejected$"):
-            ctx.send(**bad)
-    assert not ctx.calls
-    ctx.fail = True
-    with pytest.raises(ValueError, match="^unconfirmed$"):
-        ctx.send(**request)
-    assert len(ctx.calls) == 1
+        ctx.refuses("rejected", **bad)
+    ctx.refuses("rejected", "rooms/primary", **choice)
+    assert "rooms/primary" in VIEW_IDS
+    ctx.error = ValueError("unconfirmed")
+    for body in (target, choice):
+        with pytest.raises(ValueError, match="^unconfirmed$"):
+            ctx.send(**body)
+    assert len(ctx.calls) == 2
 
 
-def mode_request(ctx: Context, action: str, entity: str = FIRST) -> dict[str, str]:
-    key = item_key("home", entity)
-    return {"op": "mode", "key": key, "revision": ctx.reading(key)["modes"]["revision"], "action": action}
-
-
-@pytest.mark.parametrize("entity", [FIRST, SECOND])
-@pytest.mark.parametrize("action", ["heat", "cool", "auto", "heat_cool", "off"])
-def test_mode_uses_exact_advertised_choice_and_never_sets_temperature(entity: str, action: str) -> None:
+def test_nothing_goes_out_without_the_grant_or_the_link() -> None:
     ctx = Context()
-    ctx.states[entity] = "heat" if action == "off" else "off"
-    ctx.attributes[entity] = {"hvac_modes": ["heat_cool", "dry", "heat", "off", "cool", "auto"]}
-    modes = ctx.reading(item_key("home", entity))["modes"]
-    assert modes == {
-        "mode": ctx.states[entity], "revision": modes["revision"], "targets": [None, None, None],
-        "choices": ["off", "heat", "cool", "auto", "heat_cool"],
-    }
-    assert ctx.send(**mode_request(ctx, action, entity)) == {"status": "sent"}
-    assert ctx.calls == [("climate", "set_hvac_mode", entity, {"hvac_mode": action})]
-
-
-@pytest.mark.parametrize("offered", [
-    None, [], "off,auto", ["off"], ["auto", "dry"], ["off", "heat_cool"], ["auto", "off", 1],
-    ["auto", "off", "off"], ["auto", "off", []], ["auto", "off", "bad value"],
-])
-def test_missing_malformed_or_inconsistent_capabilities_hide_only_modes(offered: object) -> None:
-    ctx = Context()
-    ctx.attributes[FIRST]["hvac_modes"] = offered
-    assert ctx.reading()["modes"] is None
-    assert ctx.reading()["range"] is not None
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**{**ctx.step(), "op": "mode", "action": "off"})
-    assert not ctx.calls
-
-
-def test_recheck_mode_capabilities_targets_floor_grant_and_epoch_at_dispatch() -> None:
-    ctx = Context()
-    for entity in ctx.entities:
-        ctx.states[entity] = "heat_cool"
-        ctx.attributes[entity]["hvac_modes"] = ["heat_cool", "heat", "off", "fan_only"]
-    request = mode_request(ctx, "heat")
-    overrides: dict[str, Any]
-    for overrides in (
-        {"action": "auto"}, {"action": "heat_cool"}, {"action": "fan_only"}, {"action": "cool"},
-        {"action": "lowUp"}, {"action": []}, {"temperature": 70}, {"op": "range"}, {"key": FIRST},
-    ):
-        with pytest.raises(ValueError, match="^rejected$"):
-            ctx.send(**{**request, **overrides})
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.send(**{**request, "key": item_key("home", SECOND)})
-    ctx.states[FIRST] = "off"
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.send(**request)
-    ctx.states[FIRST] = "unavailable"
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**request)
-    ctx.states[FIRST] = "heat_cool"
-    ctx.attributes[FIRST]["target_temp_low"] = 66
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.send(**request)
-    ctx.attributes[FIRST]["target_temp_low"] = 67
-    ctx.attributes[FIRST]["hvac_modes"] = ["heat_cool", "off"]
-    with pytest.raises(ValueError, match="^conflict$"):
-        ctx.send(**request)
+    body: dict[str, Any] = {"op": "target", "key": KEY, "mode": "heat_cool", "low": 66}
     ctx.entities -= {FIRST}
-    with pytest.raises(ValueError, match="^rejected$"):
-        ctx.send(**request)
+    ctx.refuses("rejected", **body)
+    ctx.entities = climate.TARGETS
     ctx.connected = False
-    with pytest.raises(ValueError, match="^unavailable$"):
-        ctx.send(**request)
-    assert not ctx.calls
-
-
-def pair(ctx: Context) -> tuple[float, float]:
-    data = ctx.calls[-1][-1]
-    return data["target_temp_low"], data["target_temp_high"]
+    ctx.refuses("unavailable", **body)
+    ctx.refuses("unavailable", op="read")
 
 
 @pytest.mark.parametrize("answer", ["sent", "unconfirmed"])
 def test_a_change_to_one_end_keeps_the_other_end_that_is_not_reported_yet(answer: str) -> None:
     ctx = Context()
-    ctx.fail = answer == "unconfirmed"
+    ctx.error = ValueError("unconfirmed") if answer == "unconfirmed" else None
 
-    def press(action: str) -> None:
-        if ctx.fail:
-            with pytest.raises(ValueError, match="^unconfirmed$"):
-                ctx.send(**ctx.step(action))
-        else:
-            assert ctx.send(**ctx.step(action)) == {"status": "sent"}
+    def ask(**ends: float) -> dict[str, float]:
+        try:
+            return ctx.pair(**ends)
+        except ValueError as exc:
+            assert ctx.error is exc
+            return ctx.calls[-1][-1]
 
-    press("lowUp")
-    assert pair(ctx) == (67.5, 73)
-    # The reading, its choices and its revision stay what the thermostat reports.
-    assert (ctx.reading()["range"]["low"], ctx.reading()["range"]["choices"]["lowUp"]) == (67, 67.5)
-    press("highDown")
-    assert pair(ctx) == (67.5, 72.5)
-    # The same key again asks for the same, and another key of that end replaces it.
-    press("highDown")
-    assert pair(ctx) == (67.5, 72.5)
-    press("lowDown")
-    assert pair(ctx) == (66.5, 72.5)
-    # The other thermostat has its own.
-    ctx.fail = False
-    ctx.send(**ctx.step("highUp", item_key("home", SECOND)))
-    assert pair(ctx) == (67, 73.5)
+    assert ask(low=69) == both(69, 73)
+    assert ask(high=80) == both(69, 80)
+    # The same end again replaces what was asked before.
+    assert ask(low=62) == both(62, 80)
+    # By the reading 64 would be too close to nothing. With the end that was sent it is judged against that one.
+    assert ask(high=64) == both(62, 64)
+    ctx.refuses("rejected", op="target", key=KEY, mode="heat_cool", low=63)
 
 
 def test_a_sent_end_is_forgotten_once_the_thermostat_reports_or_has_had_time_to() -> None:
     ctx = Context()
-    ctx.send(**ctx.step("lowUp"))
+    ctx.pair(low=69)
     # It reported the change, and somebody set it back since.
-    ctx.attributes[FIRST]["target_temp_low"] = 67.5
-    ctx.reading()
+    ctx.attributes[FIRST]["target_temp_low"] = 69
+    assert ctx.pair(high=74) == both(69, 74)
     ctx.attributes[FIRST]["target_temp_low"] = 67
-    ctx.send(**ctx.step("highDown"))
-    assert pair(ctx) == (67, 72.5)
+    assert ctx.pair(high=75) == both(67, 75)
     # It never reported it: two polls later the change was not taken.
     ctx.now += 299
-    ctx.send(**ctx.step("lowUp"))
-    assert pair(ctx) == (67.5, 72.5)
+    assert ctx.pair(low=66) == both(66, 75)
     ctx.now += 300
-    ctx.send(**ctx.step("lowDown"))
-    assert pair(ctx) == (66.5, 73)
+    assert ctx.pair(low=65) == both(65, 73)
 
 
 @pytest.mark.parametrize(("error", "answer"), [
@@ -319,37 +270,50 @@ def test_a_sent_end_is_forgotten_once_the_thermostat_reports_or_has_had_time_to(
 ])
 def test_an_end_that_was_not_taken_is_not_carried_along(error: ValueError, answer: str) -> None:
     ctx = Context()
-    ctx.attributes[FIRST]["hvac_modes"] = ["off", "auto"]
-    ctx.send(**ctx.step("highUp"))
-
-    async def fail(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
-        raise error
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ctx, "call", fail)
-        for request in (ctx.step("lowUp"), mode_request(ctx, "off")):
-            with pytest.raises(ValueError, match=f"^{answer}$"):
-                ctx.send(**request)
-    ctx.send(**ctx.step("highDown"))
-    assert pair(ctx) == (67, 72.5)
-    ctx.send(**ctx.step("lowDown"))
-    assert pair(ctx) == (66.5, 72.5), "the end that was sent before still is"
+    ctx.pair(high=75)
+    ctx.error = error
+    for body in ({"op": "target", "mode": "heat_cool", "low": 70}, {"op": "mode", "value": "off"}):
+        with pytest.raises(ValueError, match=f"^{answer}$"):
+            ctx.send(key=KEY, **body)
+    ctx.error = None
+    assert ctx.pair(high=76) == both(67, 76)
+    assert ctx.pair(low=66) == both(66, 76), "the end that was sent before still is"
 
 
-def test_no_key_brings_the_ends_closer_than_the_reading_or_the_pair_that_was_sent_allows() -> None:
-    ctx = Context()
-    ctx.attributes[FIRST].update(target_temp_low=70, target_temp_high=72.5)
-    ctx.send(**ctx.step("lowUp"))
-    assert pair(ctx) == (70.5, 72.5)
-    # By the reading 72 would do. With the end that was sent it is too close, so that key has nothing to offer.
-    assert set(ctx.reading()["range"]["choices"]) == {"lowDown", "lowUp", "highUp"}
-
-    # The other way round, the display checks each offer against the reading alone.
-    climate._sent.clear()
-    ctx.send(**ctx.step("highUp"))
-    assert pair(ctx) == (70, 73)
-    assert set(ctx.reading()["range"]["choices"]) == {"lowDown", "lowUp", "highDown", "highUp"}
-    ctx.attributes[FIRST]["target_temp_high"] = 72
-    climate._sent.clear()
-    ctx.send(**ctx.step("highUp"))
-    assert "lowUp" not in ctx.reading()["range"]["choices"]
+def test_the_details_say_what_the_original_says_and_nothing_malformed() -> None:
+    assert climate_details({}) == {}
+    assert climate_details({
+        **ATTRS, "climate_mode": "Home", "equipment_running": "auxHeat1,fan", "fan_min_on_time": 5,
+        "active_sensors": ["Study Sensor", "First Floor"], "available_sensors": ["Study Sensor (0f0f)"], "fan": "on",
+    }) == {
+        "keys": [
+            {"op": "mode", "name": "Mode", "now": None, "all": [["off", "Off"], ["heat", "Heat"], ["cool", "Cool"], ["heat_cool", "Heat/Cool"]]},
+            {"op": "preset", "name": "Preset", "now": "home",
+             "all": [["home", "Home"], ["away", "Away"], ["sleep", "Sleep"], ["away_indefinitely", "Away indefinitely"]]},
+            {"op": "fan", "name": "Fan", "now": "auto", "all": [["auto", "Auto"], ["on", "On"]]},
+        ],
+        "target": {"min": 45, "max": 95, "step": 0.5, "one": True, "two": True},
+        "rows": [
+            ["Preset", "Home"], ["Fan", "Auto"], ["Program", "Home"], ["Running now", "Heat, Fan"], ["Fan at least", "5 minutes an hour"],
+            ["Sensors in use", "Study Sensor, First Floor"], ["Can be set to", "45° to 95°"],
+        ],
+    }
+    # A held temperature is a preset that nobody can choose. It is said, not offered.
+    held = climate_details({**ATTRS, "preset_mode": "temp"})
+    assert held["keys"][1]["now"] == "temp" and "temp" not in dict(held["keys"][1]["all"])
+    assert held["rows"][0] == ["Preset", "Holding a temperature"]
+    assert climate_details({"equipment_running": ""}) == {"rows": [["Running now", "Nothing"]]}
+    assert climate_details({"equipment_running": "compCool1,ventilator,humidifier2"}) == {"rows": [["Running now", "Cooling, Ventilator, Humidifier 2"]]}
+    # The ends of the scale lie on its own grid.
+    for low, high, step, ends in ((45.2, 92.9, 1, (46, 92)), (44.6, 95, 0.5, (45, 95)), (7.5, 35, 0.5, (7.5, 35))):
+        scale = climate_details({"supported_features": 1, "min_temp": low, "max_temp": high, "target_temp_step": step})["target"]
+        assert (scale["min"], scale["max"], scale["one"], scale["two"]) == (*ends, True, False)
+    odds: list[dict[str, Any]] = [
+        {"climate_mode": 7}, {"climate_mode": ""}, {"climate_mode": "x" * 81}, {"equipment_running": "fan, <b>"},
+        {"equipment_running": None}, {"fan_min_on_time": -1}, {"fan_min_on_time": True}, {"active_sensors": "Study"},
+        {"active_sensors": []}, {"active_sensors": ["Study", 3]}, {"active_sensors": ["a\nb"]}, {"active_sensors": ["a", "a"]},
+        {"preset_mode": "Bad One"}, {"fan_mode": None}, {"hvac_modes": ["off", "off"]},
+    ]
+    for odd in odds:
+        assert climate_details(odd) == {}, odd
+    assert READS >= {"min_temp", "max_temp", "climate_mode", "equipment_running", "active_sensors"}

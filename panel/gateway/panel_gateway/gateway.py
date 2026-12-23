@@ -176,6 +176,8 @@ class Gateway:
         self._home_players: frozenset[str] = frozenset()
         # The card actions installed for control displays, named to them with their Home snapshot.
         self.card_names: tuple[str, ...] = ()
+        # The same for the rooms whose own thermostat may act.
+        self.room_cards: dict[str, tuple[str, ...]] = {}
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         changed = config.policy.last_changed_entities
@@ -655,7 +657,7 @@ class Session:
         )
 
     def _snapshot_cards(self) -> tuple[str, ...]:
-        """Name the card actions this Home may use, so its buttons need no question first.
+        """Name the card actions this view may use, so its buttons need no question first.
 
         Presentation metadata, as with grants: the card route checks every request again.
         ``chime`` is no action. It tells the kitchen's own display, in every view, to sound
@@ -667,7 +669,7 @@ class Session:
         )
         if not (self.ready and controls):
             return ()
-        names = self.gw.card_names if self.view_id == "home" else ()
+        names = self.gw.card_names if self.view_id == "home" else self.gw.room_cards.get(self.view_id or "", ())
         if "timer" in self.gw.card_names and self.identity.display_id in self.gw.config.chime_displays:
             names = (*names, "chime")
         return names
