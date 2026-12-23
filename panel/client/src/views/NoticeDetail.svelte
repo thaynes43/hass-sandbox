@@ -10,7 +10,7 @@
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
 
   // Read once, as the sheet opens. A viewer has none and keeps the read-only sheet.
-  const epoch = cardEpoch()
+  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
 
   // The reader's place per sensor. A sensor with no place follows the display.
   let pins: Readonly<Record<string, Pin | null>> = $state.raw({})
@@ -187,7 +187,7 @@
             </button>
           </nav>
         {/if}
-        {#if controlled && epoch !== undefined}
+        {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined}
           {@const onDisplay = sheet.notices[sheet.activeIndex]}
           <NoticeActions
             {epoch}

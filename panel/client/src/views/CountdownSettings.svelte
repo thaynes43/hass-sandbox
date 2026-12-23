@@ -29,7 +29,7 @@
   })
 
   async function open() {
-    if (!active || !allowed || opening) return
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !active || !allowed || opening) return
     opening = true
     try {
       CountdownEditor = (await import('./CountdownEditor.svelte')).default

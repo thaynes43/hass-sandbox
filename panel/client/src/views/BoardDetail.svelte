@@ -13,8 +13,9 @@
 
   // The session this sheet was opened in. A viewer has none, and a later session is never used here,
   // so the sheet stays read only until it is opened again.
-  const epoch = cardEpoch()
-  const ask: Ask | undefined = epoch === undefined ? undefined : serial(body => cardRequest('board', epoch, body))
+  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' ? cardEpoch() : undefined
+  const ask: Ask | undefined = import.meta.env.VITE_PANEL_CONTROLS !== '1' || epoch === undefined
+    ? undefined : serial(body => cardRequest('board', epoch, body))
   let first = $state.raw<BoardRead | undefined>()
   let Studio = $state.raw<typeof import('./BoardStudio.svelte').default>()
   let tab = $state.raw('')
@@ -29,18 +30,18 @@
   })
   function choose(next: string) {
     tab = next
-    if (next && !Studio) void import('./BoardStudio.svelte').then(module => Studio = module.default, () => tab = '')
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && next && !Studio) void import('./BoardStudio.svelte').then(module => Studio = module.default, () => tab = '')
   }
 </script>
 
-{#if tabs.length}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && tabs.length}
   <div class="tabs" role="group" aria-label="Board" data-testid="board-tabs">
     {#each tabs as [id, label] (id)}
       <button type="button" class="chip" aria-pressed={tab === id} onclick={() => choose(id)}>{label}</button>
     {/each}
   </div>
 {/if}
-{#if ask && first && Studio}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
   <div class="controls" hidden={!tab}><Studio {ask} {first} {tab} {offline} {now} source={report.source} /></div>
 {/if}
 {#if !tab || !Studio}

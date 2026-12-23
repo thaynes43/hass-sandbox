@@ -16,8 +16,14 @@ const OPENED = 'let opened: { key: string; row: string; top: number } | null = $
 registerHooks({
   load(url, context, next) {
     const { pathname, searchParams } = new URL(url)
+    // No browser runtime on the server. The viewer must never ask for a grant or issue a request.
+    if (pathname.endsWith('/core/card-actions.ts')) {
+      return { format: 'module', shortCircuit: true, source:
+        "export function cardEpoch() { throw new Error('Viewer asked for an epoch') } export const cardRequest = cardEpoch" }
+    }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     let source = readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8')
+    source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
     for (const [name, line] of [['picked', PICKED], ['opened', OPENED]]) {
       const seed = searchParams.get(name)
       if (seed === null) continue
@@ -58,6 +64,7 @@ const off = (html: string, id: string) => /\sdisabled(?:=|\s|>)/.test(tag(html, 
 test('the week lists seven days, and each event is a button while other readings are not', async () => {
   const html = await draw(WEEK)
   assert.equal(days(html).length, 7)
+  assert.doesNotMatch(html, /agenda-month/)
   assert.equal([...html.matchAll(/data-testid="agenda-pick-/g)].length, 7)
   for (const id of ['detail-one', 'detail-two', 'agenda-repeat-two']) assert.match(tag(html, id), /^<button/, id)
   for (const id of ['detail-gone', 'detail-more']) assert.match(tag(html, id), /^<div/, id)

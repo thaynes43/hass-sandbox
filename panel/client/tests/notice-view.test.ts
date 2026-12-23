@@ -514,8 +514,8 @@ test('an empty feed says so, and an unavailable one never reads as empty', () =>
 })
 
 test('the detail sends nothing itself, leaves shared actions to a live epoch, and says which pause it reports', () => {
-  assert.doesNotMatch(source, /cardRequest|toggle_pause|sendGranted|controls\b/i)
-  assert.match(source, /\{#if controlled && epoch !== undefined\}[\s\S]{0,120}<NoticeActions/)
+  assert.doesNotMatch(source.replaceAll("import.meta.env.VITE_PANEL_CONTROLS === '1'", ''), /cardRequest|toggle_pause|sendGranted|controls\b/i)
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}[\s\S]{0,120}<NoticeActions/)
   assert.equal(source.match(/<NoticeActions/g)?.length, 1)
   assert.match(source, /\{#if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
   assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => place\(entry\.key, holdPin\(sheet\)\)\}/)

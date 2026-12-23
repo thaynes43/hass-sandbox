@@ -360,7 +360,8 @@ async function compiledView(name: string): Promise<unknown> {
   const inline = (code: string) => `data:text/javascript;base64,${Buffer.from(code).toString('base64')}`
   const stub = (child: string) => inline(
     `export default (out, props) => out.push('<i data-child="${child}">' + (props.revision ?? props.reading?.value ?? '') + '</i>')`)
-  const code = compile(readFileSync(file, 'utf8'), { filename: `${name}.svelte`, generate: 'server' }).js.code
+  const source = readFileSync(file, 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
+  const code = compile(source, { filename: `${name}.svelte`, generate: 'server' }).js.code
     .replace(/from (['"])([^'"]+)\1/g, (_, quote: string, path: string) => {
       if (path === '../shell/runtime.ts') return `from ${quote}${inline('export const session = null, storage = null, view = null')}${quote}`
       const child = /(\w+)\.svelte$/.exec(path)?.[1]
@@ -424,6 +425,7 @@ test('the detail draws the active countdown, a button for each row, and no contr
   const detail = (reported: unknown, state?: string | null) => drawn('CountdownDetail', { entries: [entry(reported, state)], now: NOW })
   const page = await detail(LIST)
   assert.match(page, /Active countdown/)
+  assert.doesNotMatch(page, /CountdownSettings|countdown-manage/)
   assert.match(page, /data-testid="countdown-position">1 of 3</)
   assert.equal(page.match(/<button[^>]*data-testid="countdown-row"/g)?.length, 3)
   assert.deepEqual([...page.matchAll(/aria-pressed="(\w+)"/g)].map((match) => match[1]), ['true', 'false', 'false'])

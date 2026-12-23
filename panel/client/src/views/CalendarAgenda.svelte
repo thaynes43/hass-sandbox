@@ -14,14 +14,14 @@
   let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
 
   // Detail loads this sheet on demand. Capture its epoch before the first tap.
-  const session = calendarSession(cardEpoch, cardRequest)
-  onDestroy(session.close)
+  const session = import.meta.env.VITE_PANEL_CONTROLS === '1' ? calendarSession(cardEpoch, cardRequest) : null
+  if (session) onDestroy(session.close)
   let month = $state.raw<Page>()
   let loading = $state(false)
   let failed = $state(false)
 
   async function browse(): Promise<void> {
-    if (loading || !session.live()) return
+    if (loading || !session?.live()) return
     loading = true
     try {
       month = await session.request<Page>({ op: 'read' })
@@ -87,7 +87,7 @@
   </button>
 {/snippet}
 
-{#if month}
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && session && month}
   <CalendarBrowser initial={month} {session} {now} exit={() => month = undefined} />
 {:else if opened}
   <CalendarEvent entry={entries.find((entry) => entry.key === opened?.key)} {now} {back} />
@@ -101,9 +101,9 @@
     {/if}
   </p>
   <div class="agenda-nav" role="group" aria-label="Choose a day">
-    {#if failed}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && failed}
       <span role="status" class="muted">Month unavailable. Showing this week.</span>
-    {:else if session.live()}
+    {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && session?.live()}
       <button type="button" class="chip primary" data-testid="agenda-month" disabled={loading} onclick={browse}>
         {loading ? 'Loading…' : 'Month & events'}
       </button>

@@ -200,7 +200,7 @@ test('the action row compiles clean, keeps its styles and names no upstream serv
 test('the sheet takes its epoch once as it opens and shows controls beside one list only', () => {
   const source = read('NoticeDetail')
   assert.equal(source.match(/cardEpoch\(\)/g)?.length, 1)
-  assert.match(source, /const epoch = cardEpoch\(\)/)
-  assert.match(source, /\{#if controlled && epoch !== undefined\}/)
+  assert.match(source, /const epoch = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? cardEpoch\(\) : undefined/)
+  assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}/)
   assert.match(read('NoticeActions'), /if \(cardEpoch\(\) !== epoch\) throw new Error\('unavailable'\)/)
 })
