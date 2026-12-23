@@ -57,6 +57,6 @@ export function boardTime(at: number, now: number, offline: boolean, estimate = 
   return (estimate ? 'Est. ' : '') + homeTime.format(at) + count
 }
 
-/** The board's publisher for More info, in words. Its own "ok" says nothing to a reader. */
-export const boardFact = (entry: Entry): Entry => entry.kind !== 'sensor' ? entry
+/** The board's sources for More info, in words. A bare "ok" or a time under the board's name says nothing. */
+export const boardFact = (entry: Entry): Entry => entry.kind === 'image' ? { ...entry, label: 'Last changed' } : entry.kind !== 'sensor' ? entry
   : { ...entry, label: 'Board connection', state: entry.state === 'ok' ? 'working' : entry.state }
