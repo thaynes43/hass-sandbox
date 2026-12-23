@@ -73,6 +73,11 @@ The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is
 never retried. Check actual state before trying again.
 
+A shade's Stop is the one exception. Many shades report `open` or `closed`
+while they still move, so nothing shows that they stopped. There the answer
+means only that Home Assistant accepted the Stop. Stop also works while a move
+from the panel is still waiting, and it ends that move's command.
+
 The optional `refresh_room_sources: true` setting requires the three exact
 Study shade scene rows and Back Yard spa transport row. It selects the current
 Office scenes and spa source before validating grants. Missing, ambiguous or
@@ -85,7 +90,7 @@ already grants. It needs no new grant, and only the control displays get them:
 | Existing room grant | Added commands |
 | --- | --- |
 | Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
-| Known shade open, close or stop | `position` and `tilt`, whole percents |
+| Known shade open and close, both | `position` and `tilt`, whole percents |
 | Speaker `volume` | `next`, `previous` and `mute` |
 
 A command exists only while the device reports that it supports it, and only
