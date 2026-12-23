@@ -6,6 +6,7 @@ import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import type { Component } from 'svelte'
 import type { SlotControls } from '../src/core/timer-actions.ts'
+import { CHIME_KEY } from '../src/core/timer-chime.ts'
 import { timerBoard, type SlottedEntry, type TimerSlot } from '../src/core/timer-view.ts'
 
 // The Timers card with a timer on it, as the display draws it. Made-up timers only.
@@ -123,6 +124,11 @@ test('Home draws the buttons itself, and what sends loads with the first touch',
   const loaded = [...source.matchAll(/^ *import (type )?.*? from '(.+)'$/gm)].filter(([, type]) => !type).map(([, , path]) => path.split('/').at(-1))
   assert.deepEqual(loaded, ['card-epoch.ts', 'timer-facts.ts', 'Icon.svelte', 'runtime.ts', 'device-press.ts'])
   assert.deepEqual([...source.matchAll(/import\('(.+?)'\)/g)].map(([, path]) => path), ['../core/timer-send.ts', '../core/timer-chime.ts'])
+  // Where the sound is on, the bell is loaded while the timer still runs, and what Stop sends with the ring itself.
+  assert.ok(source.includes(`if (acts && (firstRing || storage()?.getItem('${CHIME_KEY}') === 'on')) {`))
+  assert.ok(source.includes('if (acts && firstRing) code!.wake()'))
+  const room = readFileSync(new URL('../src/views/ConnectedRoom.svelte', import.meta.url), 'utf8')
+  assert.match(room, /\$effect\(\(\) => \{\n\s+void ringing\n\s+void import\('\.\.\/core\/timer-chime\.ts'\)/)
   // The timer a touch is for is the one on screen as the finger lands, not as it lifts or as the code arrives.
   assert.equal(source.match(/onpointerdown=\{event => press\(event, hold\(/g)?.length, 2)
   assert.match(source, /code!\.wake\(\)\n\s+const \[seen, at, act\] = \[slots, epoch, controls\?\.hold\(slot, op\)\]/)

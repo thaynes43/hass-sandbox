@@ -47,8 +47,12 @@
         controls = lost = undefined
       }
     })
+    // Where the sound is on, the bell is here before the ring. A ring brings the rest: the sound's button and what Stop sends.
     $effect(() => {
-      if (acts && firstRing) void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
+      if (acts && (firstRing || storage()?.getItem('panel.timer-chime.v1') === 'on')) {
+        void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
+      }
+      if (acts && firstRing) code!.wake()
     })
   }
   /** The handle of one touch. It acts on the timer that was on screen as the finger landed, or says that it changed. */
