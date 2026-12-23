@@ -195,6 +195,7 @@
   .titles.one { --show: 1; }
   .tile {
     position: relative;
+    min-width: 0;
     flex: 0 0 calc((100% - (var(--show) - 1) * var(--gap)) / var(--show));
     scroll-snap-align: start;
   }
