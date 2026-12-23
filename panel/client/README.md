@@ -511,7 +511,10 @@ check cannot infer every runtime interaction between separate callbacks.
 The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
 
 The checker also reports the whole packaged output, including every file
-once. The default package ceiling is 150,000 gzip bytes. The CLI accepts
+once. The viewer package ceiling is 150,000 gzip bytes. The controls build
+has a separate 170,000 byte package ceiling to include the Photos editor.
+Its JS and styles load only when Photos is opened on a control display.
+The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
 only to the package. The Home and navigation limits stay fixed.
