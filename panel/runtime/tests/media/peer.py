@@ -48,10 +48,10 @@ class PeerGateway(Gateway):
         finally:
             await super().stop()
 
-    async def refresh_scope(self, needed: frozenset[str] | None = None) -> None:
+    async def refresh_scope(self) -> None:
         # The session has cleared the old epoch before the subscription can await I/O.
         self.views.refresh()
-        await super().refresh_scope(needed)
+        await super().refresh_scope()
 
     def project(self, view_id: str) -> dict[str, Any]:
         # The session projects under the new epoch before sending a fresh snapshot.

@@ -40,7 +40,7 @@
   const ready = $derived(player && 'grants' in $live ? player : restingPlayer(entry, false))
   let preview = $state.raw('')
   const note = $derived(preview || ($sheet.pending ? doing[$sheet.pending] : $sheet.note))
-  const act = (target: Player, op: Operation, percent?: number) => void sheet.act(target, op, percent)
+  const act = (target: Player, op: Operation, percent?: number, since?: number) => void sheet.act(target, op, percent, since)
 
   function line(option: Player) {
     const now = nowPlaying(playerEntry(option))

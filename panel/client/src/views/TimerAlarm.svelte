@@ -15,7 +15,8 @@
   const live = session.state
   // A new connection needs new buttons, so a press never acts on what an old one reported.
   const epoch = $derived($live && $foreground ? timerEpoch() : undefined)
-  // Behind a room, and until Home answers after it, the buttons keep their places and take no press.
+  // Behind a room, and until Home answers after it, the buttons keep their places and take no press. A timer
+  // counts on, for its end was sent. Nothing rings from an old reading: someone may have stopped it.
   let mine = false
   const acts = $derived.by(() => {
     if (epoch === undefined) return mine && $homeHeld
@@ -70,7 +71,7 @@
         if (act) return act()
         const made = controls ??= timerControls(at, slot => chime?.quiet(slot))
         made.observe(seen)
-        const late = made.hold(slot, op)
+        const late = made.hold(slot, op, false)
         made.observe(slots)
         late()
       }, () => at === epoch).then(() => felt = undefined)
@@ -108,7 +109,7 @@
       {@const own = $panel?.slots[slot]}
       {@const note = own?.note || (lost === slot ? 'Not available' : '')}
       <div class="kt-row" class:kt-long={row.value.length > 5} data-timer={slot} data-status={row.status} data-testid="entry-{row.key}">
-        {#if row.status === 'ringing'}
+        {#if row.status === 'ringing' && !$homeHeld}
           {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts}
             {@render button(row, 'stop', own, own?.sending || waits(slot, 'stop') ? 'Stopping…' : note, !!own?.sending)}
           {:else}
@@ -126,8 +127,8 @@
               {#if note}<span>{own?.armed && !lone ? 'Tap once more' : note}</span>{:else}<span>{facts.total}{facts.total && facts.note && '\u00a0·\u00a0'}</span><span>{facts.note}</span>{/if}
             </span>
           </span>
-          <span class="kt-digits">{row.value}</span>
-          {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && row.status !== 'unknown'}
+          <span class="kt-digits">{row.status === 'ringing' ? 'Was ringing' : row.value}</span>
+          {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && (row.status === 'active' || row.status === 'paused')}
             {@const ending = own?.sending === 'cancel'}
             {@render button(row, 'add', own, `+${own?.adding || 1} min`, !!own?.adding, `Add 1 minute to ${row.name}`)}
             {@render button(row, 'cancel', own, ending ? 'Ending…' : own?.armed ? lone ? 'Tap again' : 'Cancel?' : lone ? 'Cancel' : '', ending, `Cancel ${row.name}`)}
@@ -200,7 +201,7 @@
   .kt-long { --digits: min(1.6vw, 2.8vh); }
   [data-rows='2'] > .kt-long { --digits: min(2vw, 3.5vh); }
   [data-status='paused'] > .kt-digits { opacity: 0.5; }
-  [data-status='unknown'] > .kt-digits { font-size: max(14px, 1.75vh); font-weight: 400; letter-spacing: 0; opacity: 0.7; }
+  :is([data-status='unknown'], [data-status='ringing']) > .kt-digits { font-size: max(14px, 1.75vh); font-weight: 400; letter-spacing: 0; opacity: 0.7; }
 
   .kt-button {
     display: grid;
@@ -284,15 +285,15 @@
   .kt-lone .kt-ring > :global(svg) { width: 5vh; height: 5vh; }
   .kt-lone .kt-ring > .kt-name { max-width: 100%; font-size: 3.7vh; }
   .kt-lone .kt-hint { font-size: max(13px, 1.67vh); }
-  .kt-lone .kt-sound { top: 4px; right: 0; }
+  .kt-lone .kt-sound { top: -8px; right: -8px; }
   .kt-say { font-size: max(12px, 1.4vh); opacity: 0.8; }
 
   @media (max-height: 850px) {
     /* The end time stays whole beside the buttons. */
-    [data-rows='2'] { --digits: 3.75vh; }
+    [data-rows='2'] { --digits: 3.5vh; }
     [data-rows] > .kt-long { --digits: 2.72vh; }
     .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 78px; }
-    .kt-sound { right: 6px; width: 68px; font-size: 12px; }
+    .kt-sound { width: 68px; font-size: 12px; }
     .kt-lone > .kt-row { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto auto; gap: 6px; }
     .kt-lone { --digits: min(3.9vw, 6.9vh); }
     .kt-lone > .kt-long { --digits: min(2.8vw, 5vh); }

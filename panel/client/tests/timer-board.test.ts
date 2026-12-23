@@ -132,14 +132,17 @@ test('Home draws the buttons itself, and what sends loads with the first touch',
   // The timer a touch is for is the one on screen as the finger lands, not as it lifts or as the code arrives.
   assert.equal(source.match(/onpointerdown=\{event => press\(event, hold\(/g)?.length, 1)
   assert.match(source, /code!\.wake\(\)\n\s+const \[seen, at, act\] = \[slots, epoch, controls\?\.hold\(slot, op\)\]/)
-  assert.match(source, /made\.observe\(seen\)\n\s+const late = made\.hold\(slot, op\)\n\s+made\.observe\(slots\)\n\s+late\(\)/)
+  assert.match(source, /made\.observe\(seen\)\n\s+const late = made\.hold\(slot, op, false\)\n\s+made\.observe\(slots\)\n\s+late\(\)/)
 })
 
 test('on the way back Home the buttons are in their places before they take a press', async () => {
   const entries = [...running, ...waiting, ...rung]
   const held = await drawn(entries, { held: true })
   const ids = (html: string) => buttons(html).map(([id]) => id)
-  assert.deepEqual(ids(held), ids(await drawn(entries)))
+  // A timer that rang when the room opened may have been stopped since: it neither rings nor offers to stop.
+  assert.deepEqual(ids(held), ids(await drawn(entries)).filter((id) => id !== 'timer3-tile-stop'))
+  assert.match(words(held), /Was ringing/)
+  assert.doesNotMatch(held, /kt-ring|done<|Tap to stop/)
   for (const [button] of held.matchAll(/<button[^>]*-tile-[^>]*>/g)) assert.match(button, /\sdisabled/)
   assert.deepEqual(ids(await drawn(entries, { may: false, held: true })), ['timer-details'], 'a display that cannot act gets none')
 })

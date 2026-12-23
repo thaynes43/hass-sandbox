@@ -39,9 +39,9 @@ export function homeMusic(home: string, show: (view: Sheet, told: string) => voi
       if (last && now !== last) void sheet.read()
       last = now
     },
-    /** `same` says whether the track is still the one on the card when the finger landed. */
-    press(player: Player, op: Operation, percent: number | undefined, same: () => boolean) {
-      void (player.id ? sheet.act(player, op, percent) : ready().first(op, percent, same))
+    /** `since` is when it was pressed, and `same` whether the track is still the one that was shown then. */
+    press(player: Player, op: Operation, percent: number | undefined, since: number, same: () => boolean) {
+      void (player.id ? sheet.act(player, op, percent, since) : ready().first(op, percent, since, same))
     },
     launcher: () => ready().address(),
     close: () => stop(),

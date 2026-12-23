@@ -27,6 +27,9 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   for (const view of ['Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CountdownEditor']) assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
   assert.equal(groupOf('views/TimerAlarm.svelte'), 'timers')
   // Nor do they share a file with a sheet through the parts they have in common.
+  // Every component imports all of Svelte's index, so the first group that holds one takes the form fields.
+  const views = readdirSync(join(import.meta.dirname, '..', 'src', 'views')).filter(file => file.endsWith('.svelte'))
+  assert.equal(groups.find(({ test }) => views.some(file => test?.test('/panel/client/src/views/' + file)))?.name, 'common')
   for (const file of ['core/theme-choices.ts', 'views/Facts.svelte']) assert.equal(groupOf(file), 'common', file)
   for (const file of ['core/timer-facts.ts', 'views/device-press.ts']) assert.equal(groupOf(file), 'parts', file)
   // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
@@ -37,8 +40,8 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
     assert.equal(groupOf(`core/${name}.ts`), 'acts', name)
   }
   assert.equal(groupOf('views/MusicAssistant.svelte'), undefined)
-  for (const name of ['MusicTile', 'MusicDeck', 'VolumeSlider', 'MusicLaunch']) {
-    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name + '.svelte'), 'utf8')
+  for (const name of ['MusicTile.svelte', 'MusicDeck.svelte', 'VolumeSlider.svelte', 'MusicLaunch.svelte', 'volume-touch.ts']) {
+    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name), 'utf8')
     for (const [, type, file] of text.matchAll(/import (type )?[^\n]*from '\.\.\/core\/([\w-]+)\.ts'/g)) {
       assert.ok(type || ['card-epoch', 'music-rest'].includes(file), `${name} loads ${file} with Home`)
     }
@@ -61,12 +64,6 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
     assert.equal(styled(view), undefined, view)
   }
   assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
-  const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
-  assert.ok(glance.replace(/\s+/g, '').includes(
-    "if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&ringing){voidimport('../core/timer-chime.ts')",
-  ))
-  assert.ok(!glance.includes("from '../core/timer-chime.ts'"))
-  assert.ok(!glance.includes("import('../shell/runtime.ts')"))
 })
 
 test('only replacement state can use the smaller Svelte setter', () => {

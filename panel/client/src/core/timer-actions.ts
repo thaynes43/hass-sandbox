@@ -39,10 +39,14 @@ export interface TimerControls {
   readonly view: Readable<TimerControlsView>
   /** Takes the slots as reported now. */
   observe(slots: readonly TimerSlotView[]): void
-  /** A button's handle at pointer or key down. It acts on the timer seen now, or says that it changed. */
-  hold(slot: TimerSlot, op: TimerOp): () => void
+  /**
+   * A button's handle at pointer or key down. It acts on the timer seen now, or says that it changed.
+   * Cancel confirms only the question that is on screen now. `shown` is false for a press made
+   * before this code was here: it saw no question.
+   */
+  hold(slot: TimerSlot, op: TimerOp, shown?: boolean): () => void
   /** Handles one tap. Resolves to true only when the gateway confirmed the result. */
-  press(slot: TimerSlot, op: TimerOp): Promise<boolean>
+  press(slot: TimerSlot, op: TimerOp, question?: object | null): Promise<boolean>
   /** Takes no more presses. Those already made are still sent. */
   destroy(): void
 }
@@ -150,10 +154,11 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
     // Nothing is known of this report yet. The press waits for a reading.
     return RUNS.includes(seen.status) ? ['add', 'cancel'] : seen.status === 'ringing' ? ['stop'] : []
   }
-  const hold = (slot: TimerSlot, op: TimerOp) => {
+  const hold = (slot: TimerSlot, op: TimerOp, shown = true) => {
     const run = live[slot]?.run
+    const question = shown ? armed : null
     return () => {
-      if (live[slot]?.run === run) return void controls.press(slot, op)
+      if (live[slot]?.run === run) return void controls.press(slot, op, question)
       say(slot, NOTES.conflict)
       publish()
     }
@@ -292,14 +297,14 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
       }
       publish()
     },
-    async press(slot, op) {
+    async press(slot, op, question = armed) {
       if (done || epoch === undefined || !fresh() || !opsFor(slot).includes(op)) return false
       const { run } = live[slot]!
       const held = armed
       disarm()
       notes = {}
       if (op === 'cancel') {
-        const elapsed = held?.slot === slot && held.run === run ? now() - held.at : -1
+        const elapsed = held && held === question && held.slot === slot && held.run === run ? now() - held.at : -1
         if (!(elapsed >= 0 && elapsed < CONFIRM_MS)) {
           // First tap, or one that came too late: it only arms, and the window starts over.
           const timer = setTimeout(() => {

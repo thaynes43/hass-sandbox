@@ -11,8 +11,11 @@ async function script(entry) {
   // Mount the complete Room against isolated stores. Never substitute a
   // transport or include the lazy detail chunks in any other build.
   const pilot = entry === 'pilot-driver.ts'
+  // These two operate the rooms' own controls, which the viewer build leaves out.
+  const controls = pilot || entry === 'device-driver.ts'
   const config = await build({
     root, logLevel: 'error',
+    ...(controls && { define: { 'import.meta.env.VITE_PANEL_CONTROLS': '"1"' } }),
     ...(pilot && { resolve: { alias: { '../shell/runtime.ts': resolve(root, 'tests/pilot/runtime.ts') } } }),
     build: {
       write: false, minify: false,
