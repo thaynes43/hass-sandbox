@@ -32,6 +32,7 @@ _UNSURE = ("jammed", "open", "unknown")
 
 def _action(
     item: ConnectedFeature, suffix: str, service: str, initial: tuple[str, ...], result: tuple[str, ...],
+    motion: str | None = None,
 ) -> ActionSpec:
     call = ServiceCall(item.kind, service, item.entity)
     lock = item.kind == "lock"
@@ -51,6 +52,11 @@ def _action(
         # an intermediate state before the confirmation window closes.
         return isinstance(value, dict) and value.get("state") in result
 
+    def arrived(_args: Mapping[str, Any], state: str | None, attributes: Mapping[str, object]) -> bool:
+        # HA calls a door that rests half way open as well.
+        half = service == "open_cover" and attributes.get("current_position") not in (None, 100)
+        return state in result and not half
+
     return ActionSpec(
         action_id=f"{item.key}.{suffix}",
         feature=item.key,
@@ -67,6 +73,11 @@ def _action(
         reserve_target=True,
         allow_unknown=lock,
         same_state=lock,
+        # A door reports its own way there. A lock reports only where it stands, and that can take
+        # longer than HA keeps the context of the call.
+        arrived=arrived if lock or motion else None,
+        motion=motion,
+        confirm_attributes=frozenset({"current_position"}) & item.attributes if motion else frozenset(),
     )
 
 
@@ -105,8 +116,8 @@ def compile_entry_commands(binding: object, entry_grants: object, *, garage_stop
             if "device_class" not in item.attributes:
                 raise PolicyError("entry_class")
             choices = (
-                _action(item, "open_door", "open_cover", ("closed",), ("open",)),
-                _action(item, "close_door", "close_cover", ("open",), ("closed",)),
+                _action(item, "open_door", "open_cover", ("closed",), ("open",), "opening"),
+                _action(item, "close_door", "close_cover", ("open",), ("closed",), "closing"),
             )
             if garage_stop is True:
                 choices += (_action(item, "stop_door", "stop_cover", ("opening", "closing"), ("open", "closed")),)

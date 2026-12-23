@@ -175,6 +175,21 @@ automatic repairs. No additional entity or command is needed.
   alone cannot confirm. A matching event shows the state reported by HA and
   cannot establish physical movement. An HA failure or a lost connection during
   dispatch is `error`, or `rejected` for a thermostat. Commands are dropped on disconnect and never replayed.
+- **What takes longer than 5 s.** HA drops a call's context after 5 s
+  (`CONTEXT_RECENT_TIME_SECONDS`), so what a target reports later has a context of its
+  own, and the rule above would never confirm it. `tests/fakes.py` does the same. Two
+  opt-in rules (`ActionSpec.arrived`) cover it:
+  - *A garage door's Open and Close (`motion`)* need the door's own report of that
+    movement with the call's context. From then on its next other state answers,
+    whatever the context: arrived is `confirmed`, and stopped half way, turned round or
+    lost is `error`. What anybody does with the door after that changes nothing. A door
+    that never starts, or starts for somebody else, is an `error` at the limit of 30 s.
+    While a Stop waits for its own answer the motion waits too, and a confirmed Stop
+    makes it `interrupted`.
+  - *A lock, and a shade that does not report its movement,* have no such report. After
+    the 5 s a change that shows the target where it was sent ends the command as
+    `confirmed`. Nobody can tell then who moved it, and no display claims that: it shows
+    where the lock or shade stands. Within the 5 s only the call's own context counts.
 - **Bounded level steps (opt-in, OP1228).** Three declarations, all off by
   default, let a policy offer a fixed volume step. An arg kind `percent`
   accepts only an `int` in 0..100, never a bool. A `ServiceCall` may carry

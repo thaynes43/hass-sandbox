@@ -79,6 +79,9 @@ class _Queued:
     confirming: bool = False
     initial_value: Any = None
     interrupted: bool = False
+    seen: int = 0  # the last report of the target that ``_arrival`` has judged
+    under_way: bool = False  # the target has reported the motion that this command started
+    ended: str | None = None  # the answer to it since that motion ended
     answer: str | None = None  # the last result sent to the display
     asked: Ask | None = None  # what every display shows of a lock command, once it was sent
     silent: bool = False  # nobody answered it: neither HA with a failure nor the target
@@ -880,6 +883,9 @@ class Session:
             held.remove(item)
             if not held:
                 del self._reserved_targets[target]
+            if item.door_stop or item.shade_stop:
+                for session in self.gw._sessions:  # A motion that waited for this answer can give its own.
+                    session.upstream_changed()
             if item.asked is not None:
                 self.gw.locks.answer(target, item.asked, None if item.silent else item.answer)
 
@@ -990,7 +996,11 @@ class Session:
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
             observed_rule = item.action.confirm_observation
-            if observed_rule is not None:
+            if item.action.arrived is not None and (ended := self._arrival(item, entity_id, dispatch)) is not None:
+                return await self._answer(item, ended)
+            if item.action.motion is not None:
+                pass  # Only its own arrival answers it.
+            elif observed_rule is not None:
                 for states, reported in upstream.correlated_observations(entity_id, dispatch, item.action.require_context):
                     attributes = {key: value for key, value in reported.items() if key in item.action.confirm_attributes}
                     if observed_rule(item.args, item.initial_value, states.get(entity_id), attributes):
@@ -1007,12 +1017,41 @@ class Session:
             changed = self._state_changed
             with contextlib.suppress(TimeoutError):
                 await wait_for(clock, changed.wait(), remaining)
+        if item.ended is not None:  # A Stop still waits, but this is known.
+            return await self._answer(item, item.ended)
         item.silent = True
         log.info(
             "command error kind=confirmation_timeout display=%s",
             self.identity.display_id,
         )
         await self._answer(item, "error")
+
+    def _arrival(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> str | None:
+        """The answer in where the target went, also once HA has dropped the call's context."""
+        action = item.action
+        assert action.arrived is not None
+        for report in self.gw.upstream.reports(entity_id, dispatch, item.seen):
+            item.seen = report.seq
+            if item.ended is not None:
+                break
+            there = action.arrived(item.args, report.state, report.known)
+            if action.motion is None:
+                if report.late and there:
+                    item.ended = "confirmed"
+                continue
+            if report.state is None or not (item.under_way or report.own):
+                continue  # It names no state, or somebody else moves the target.
+            if report.state == action.motion:
+                item.under_way = True
+            elif there:
+                item.ended = "confirmed"
+            elif item.under_way:
+                item.ended = "error"
+        # A Stop that waits for its own answer speaks first: where the door rests may be its doing.
+        stopping = any(
+            prior.stops(item) for session in self.gw._sessions for prior in session._reserved_targets.get(entity_id, ())
+        )
+        return None if stopping else item.ended
 
     def _correlated_values(
         self, action: ActionSpec, feature: FeatureSpec, entity_id: str, dispatch: Dispatch

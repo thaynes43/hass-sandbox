@@ -161,6 +161,7 @@ async function garageStop(wall, garage, lock, send, all) {
       }, label + ' Stop, tapped twice')
       await closes(place, 'stop_door', ['closing', 40], () => reading(place, 'unavailable', 40), label + ' Stop, reading lost')
     }
+    await wholeWay(place)
     await hammerDoor(place)
   }
   await hammerLock()
@@ -229,6 +230,29 @@ async function garageStop(wall, garage, lock, send, all) {
     await tap(at)
     assert.equal(await question(place).count(), 0)
     await nothing({ commands: from.commands + calls.length, calls: [...from.calls, ...calls] }, label)
+  }
+
+  /** One command all the way, for longer than Home Assistant knows whose it was. */
+  async function wholeWay(place) {
+    await reading(place, 'closed', 0)
+    for (const [op, service, way, by, end, back] of [
+      ['open_door', 'open_cover', 'opening', 1, 'open', 'close_door'], ['close_door', 'close_cover', 'closing', -1, 'closed', 'open_door'],
+    ]) {
+      await pass(HOLD + 100)
+      await wall.observed.pace()
+      const { commands, calls } = await mark()
+      await act(place, op).tap()
+      await question(place).tap()
+      await send('controls wait ' + (calls.length + 1))
+      await reading(place, way, 50)
+      await send('controls forget')
+      await travel(place, way, 50, by, 2 * EVERY)
+      await reading(place, end, end === 'open' ? 100 : 0)
+      // The way back is there as soon as the keys have waited for late taps, and nothing says "Not confirmed".
+      await act(place, back).waitFor({ timeout: 5000 })
+      assert.equal(await place.sheet.getByRole('status').innerText(), '', `${place.name}, ${end}: a door that arrived has answered`)
+      await nothing({ commands: commands + 1, calls: [...calls, service] }, `${place.name}, ${end}: the whole way`)
+    }
   }
 
   async function hammerDoor(place) {

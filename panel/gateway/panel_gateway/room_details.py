@@ -167,6 +167,7 @@ def _action(
     admit: Callable[[Mapping[str, Any], Any], bool],
     confirm: Callable[[Mapping[str, Any], str | None, Reported], bool],
     timeout: float | None = None,
+    arrived: Callable[[Mapping[str, Any], str | None, Reported], bool] | None = None,
 ) -> ActionSpec:
     def resolve(given: Mapping[str, Any]) -> ServiceCall:
         call = calls.get(tuple(given[key] for key in args))
@@ -181,6 +182,7 @@ def _action(
         allowed_calls=frozenset(calls.values()), eligible=lambda _args, state: state in states,
         admit=lambda given, value: _state(value) in states and admit(given, value),
         require_context=True, reserve_target=True, confirm_attributes=reads, confirm_timeout=timeout,
+        arrived=arrived,
     )
 
 
@@ -243,15 +245,18 @@ def _shade_actions(feature: ConnectedFeature) -> list[ActionSpec]:
             now = _reads(value, name)
             return type(now) is int and abs(now - args["percent"]) > 1
 
+        def there(args: Mapping[str, Any], _state: str | None, reported: Reported) -> bool:
+            now = _whole(reported.get(attribute), 0, 100)
+            return now is not None and abs(now - args["percent"]) <= 2
+
         def confirm(args: Mapping[str, Any], state: str | None, reported: Reported) -> bool:
             # Movement frees Stop and the next choice; the shade then reports its own way there.
-            now = _whole(reported.get(attribute), 0, 100)
-            return state in ("opening", "closing") or (now is not None and abs(now - args["percent"]) <= 2)
+            return state in ("opening", "closing") or there(args, state, reported)
 
         return _action(
             feature, name, {"percent": "percent"},
             {(p,): DetailCall("cover", service, feature.entity, name=data, amount=p) for p in range(101)},
-            frozenset({"open", "closed", "opening", "closing"}), frozenset({attribute}), admit, confirm, 25.0,
+            frozenset({"open", "closed", "opening", "closing"}), frozenset({attribute}), admit, confirm, 25.0, there,
         )
 
     return [

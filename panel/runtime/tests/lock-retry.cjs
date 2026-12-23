@@ -99,10 +99,11 @@ async function lockRetry(wall, lock, send) {
   }
 
   // Somebody who presses one key and at once the other changes their mind. That must not confirm the first.
-  // The clock stands still between the taps, so that a slow machine does not make them slower.
+  // The clock stands still between the taps, so that a slow machine does not make them slower. It is moved on to
+  // where it stops, and the margin is for the time that a loaded machine takes to say so.
   await report('jammed', 'jammed', 'Jammed')
   const before = commands()
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 3000))
   for (const [first, then] of [[at.unlock, at.lock], [at.lock, at.unlock]]) {
     for (const pace of [150, 450, 950]) {
       await tap(first)

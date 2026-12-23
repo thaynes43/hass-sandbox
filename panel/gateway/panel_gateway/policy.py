@@ -117,6 +117,13 @@ class ActionSpec:
     # Opt-in for a command that several states permit but that was meant for the one it was
     # given on: it is refused when HA reports another state before it goes out.
     same_state: bool = False
+    # Opt-in for a target that can take longer than HA keeps the call's context, which is 5 s.
+    # ``arrived(args, state, attributes)`` says whether it stands where it was sent, with the
+    # ``confirm_attributes`` as they were at that report. It confirms a report after those 5 s.
+    # With ``motion`` it has to be this command's own arrival: a report of that state with the
+    # call's context starts it, and the next other state answers, as confirmed or as an error.
+    arrived: Callable[[Mapping[str, Any], str | None, Mapping[str, object]], bool] | None = None
+    motion: str | None = None
 
     def admits(self, args: Mapping[str, Any], value: Any) -> bool:
         """Whether ``admit`` allows the call against the feature's latest ``value``."""
