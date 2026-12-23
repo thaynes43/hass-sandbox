@@ -1360,6 +1360,7 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   // The image's own reading is a time to read, never the raw timestamp.
   await send('board image')
   await id('detail-board_image').getByText(/\b\d{1,2}:58 [AP]M\b/).waitFor()
+  await id('detail-board_image').getByText('Last changed', { exact: true }).waitFor()
   assert.doesNotMatch(await id('detail-board_image').innerText(), /\d{4}-\d\d-\d\d|T\d\d:|\+00/)
   await back.tap()
   await card.tap()
