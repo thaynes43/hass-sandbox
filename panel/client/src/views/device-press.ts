@@ -16,7 +16,8 @@ export function devicePress() {
   }
   function press(event: PointerEvent, invoke: Invoke) {
     if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return
-    held = { target: event.currentTarget, invoke }
+    // Chromium also reports a finger that lands on a disabled button, and it may lift once the button is enabled.
+    held = { target: event.currentTarget, invoke: (event.currentTarget as HTMLButtonElement).disabled ? undefined : invoke }
     origin = { pointer: event.pointerId, x: event.clientX, y: event.clientY }
   }
   function move(event: PointerEvent) {
