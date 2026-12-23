@@ -53,8 +53,9 @@
 /* A state that needs a look fills the whole card, in every palette. */
 .home .place > .group:is(.tint, .warn, .fail) :is(.title, .badge) { color: inherit; }
 
-/* The day a menu is for matters as much as the menu. */
-.home .group .meal-date { font-size: clamp(12px, 0.89em, 16px); white-space: nowrap; }
+/* The day a menu is for matters as much as the menu. Beside a warning a long one takes two lines, and the name stays whole. */
+.home .group .meal-date { font-size: clamp(12px, 0.89em, 16px); text-align: right; }
+.home .head:has(> .meal-date) > .title { flex: 1 0 auto; }
 
 .home .group [data-tone='na'] .val {
   font-weight: 400;

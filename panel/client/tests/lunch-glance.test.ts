@@ -105,6 +105,14 @@ test('the menus take the largest type that fits, and only one too long for the s
   assert.ok(component.includes("root.toggleAttribute('data-run', attempt > 3)") && component.includes('String(attempt % 4 + (attempt > 7 ? 4 : 0))'))
   assert.equal(scroll?.['--snap-step'], 'menu')
   assert.equal(scroll?.['max-height'], 'round(down, 100%, var(--meal-line))')
+  // Whole pixels: with a fraction the end of a scrolled menu cuts its first line.
+  for (const selector of ['.meal-board', '.meal-board:global([data-run])']) {
+    assert.match(rules.get(selector)?.['--meal-line'] ?? '', /^round\(1\.\d+em, 1px\)$/, selector)
+  }
+  // Beside the warning a long day wraps. It must not take the width of the card's name.
+  const glance = readFileSync(new URL('../src/styles/glance.css', import.meta.url), 'utf8')
+  assert.match(glance, /\.head:has\(> \.meal-date\) > \.title \{ flex: 1 0 auto; \}/)
+  assert.doesNotMatch(/\.meal-date \{[^}]*\}/.exec(glance)![0], /nowrap/)
   const runtime = readFileSync(new URL('../src/shell/runtime.ts', import.meta.url), 'utf8')
   assert.ok(runtime.includes("step === 'menu' ? parseFloat(style.lineHeight)"))
   assert.match(component, /observer\.disconnect\(\)/)
