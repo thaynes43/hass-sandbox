@@ -200,3 +200,211 @@
     </div>
   {/if}
 </div>
+
+<style>
+  /* Shared by every card detail and room sheet. Home never matches these, so they load here. */
+  :global {
+    .agenda-days,
+    .banks,
+    .sheets {
+      display: grid;
+      flex: 1;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: var(--gap);
+      align-content: start;
+      align-items: start;
+      min-height: 0;
+      overflow-y: auto;
+      touch-action: pan-y;
+    }
+
+    .sheets {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .sheets.single {
+      grid-template-columns: minmax(0, 920px);
+    }
+
+    .empty {
+      grid-column: 1 / -1;
+    }
+
+    .fact {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-wrap: anywhere;
+    }
+
+    .fact .facts {
+      margin-top: 8px;
+      padding-top: 12px;
+      border-top: 1px solid var(--line);
+    }
+
+    .fact .facts:empty {
+      display: none;
+    }
+
+    /* A neutral background lets the poster art carry the color. Keep one close
+       button and a central grabber without using extra height for the grabber. */
+    .frame main .home > .detail.cinema:not(.cctv) {
+      --ink: light-dark(#1e2333, #eef1fa);
+      --muted: light-dark(#545c6c, #b6bdce);
+      --surface: light-dark(#fff, #282a32);
+      --high: light-dark(#dce3ed, #383c47);
+      --line: light-dark(#c2c8d1, #ffffff24);
+      --primary: light-dark(#175997, #75baff);
+      --on-primary: light-dark(#fff, #07192c);
+      --sheet-pad: clamp(12px, 1.2vw, 20px);
+      padding-top: 6px;
+      padding-bottom: max(6px, env(safe-area-inset-bottom));
+      background: light-dark(#f0f3f8, #1c1d21);
+      color: var(--ink);
+      border-radius: 16px 16px 0 0;
+      gap: 4px;
+    }
+
+    .detail.cinema > .sheet-handle { position: absolute; top: 0; z-index: 1; }
+
+    .detail.cinema > .line {
+      --tap: 48px;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 6px;
+    }
+
+    .home .detail.cinema > .line h1 {
+      font: 700 clamp(13px, 1.4vh, 16px)/1.3 var(--font);
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    /* Center single readings and short access lists. Keep longer lists scrollable. */
+    .room > .detail:has(> .sheets.single),
+    .home > .detail:has(> .access-sheets) {
+      height: fit-content;
+      max-height: calc(100% - 96px);
+      margin: auto;
+    }
+
+    .room > .detail:has(> .sheets.single) { width: min(760px, 100% - 12vw); }
+
+    .room .sheets.single,
+    .home > .detail > .access-sheets { flex: 0 1 auto; }
+
+    .home > .detail:has(> .access-sheets.single) { max-width: 760px; }
+
+    .home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 75vw; }
+
+    .room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
+
+    /* Direct entries already have a title above and a named percentage in Facts. */
+    .room .detail[data-entry] .fact > h2,
+    .room .detail:is([data-entry='light'], [data-entry='fan'], [data-entry='cover']) .fact > p.muted:has(+ .facts:not(:empty)) {
+      display: none;
+    }
+
+    .room > .detail:has(> .device-sheet) {
+      width: min(910px, 100% - 12vw);
+      height: min(550px, 100% - 96px);
+      margin: auto;
+    }
+
+    .device-sheet { display: flex; flex: 1; min-height: 0; overflow: auto; }
+
+    .room .detail:has(> .device-sheet) h1 { font-size: clamp(20px, 1.5vw, 26px); }
+
+    .frame main .room > .detail > .sheets.single,
+    .frame main .home > .detail > .access-sheets { flex: 1; }
+
+    .frame main .room > .detail > .device-sheet { overflow-y: auto; min-height: 0; }
+
+    .sheet-handle {
+      display: flex;
+      flex: none;
+      align-self: center;
+      align-items: center;
+      justify-content: center;
+      width: 96px;
+      height: 28px;
+      min-height: 28px;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      touch-action: none;
+      cursor: grab;
+    }
+
+    .sheet-handle > span { width: 44px; height: 5px; border-radius: 8px; background: var(--muted); opacity: .65; }
+
+    .sheet-handle:active:enabled { transform: none; cursor: grabbing; }
+
+    /* Only the moving sheet gets a snapshot. Home (or the room underneath a
+       detail) stays in place. The group preserves the captured screen coordinates,
+       including a partial drag. Move its old pixels down without a cross-fade. */
+    .sheet-enter { animation: sheet-up .19s cubic-bezier(.2,.8,.25,1); }
+
+    .sheet-settle { transition: transform .14s ease-out; }
+
+    .sheet-exit { position: fixed; inset: 0; z-index: 20; touch-action: none; }
+
+    :root:has(> body > .sheet-exit) { view-transition-name: none; }
+
+    :root:has(> body > .sheet-exit)::view-transition { pointer-events: none; }
+
+    ::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
+
+    @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+    @keyframes sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sheet-enter { animation: none; }
+      ::view-transition-old(sheet) { animation: none; }
+      .sheet-settle { transition: none; }
+    }
+
+    /* CCTV owns the full viewport, including Home and the room dock. */
+    .frame main .home > .detail.cctv {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      left: 0;
+      display: flex;
+      flex-direction: column;
+      height: auto;
+      width: auto;
+      z-index: 8;
+      margin: 0;
+      border: 0;
+      border-radius: 0;
+      padding: 0;
+      gap: 0;
+      background: #000;
+      color: #fff;
+      box-shadow: none;
+      overflow: hidden;
+    }
+
+    .cctv > p { margin: auto; font: 400 16px/1.3 var(--font); }
+
+    .cctv > .exit-cctv {
+      position: absolute;
+      z-index: 4;
+      top: 8px;
+      right: 8px;
+      width: 48px;
+      height: 48px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      color: #fff;
+      background: #000a;
+      border-radius: 4px;
+    }
+
+    .exit-cctv svg { width: 23px; height: 23px; }
+  }
+</style>

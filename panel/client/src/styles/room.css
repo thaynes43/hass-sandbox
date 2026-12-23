@@ -1,0 +1,90 @@
+/* The room sheet and its device banks. Room.svelte loads it. */
+
+.roomhead {
+  flex: none;
+}
+
+.roomhead > .glance {
+  flex: 0 1 auto;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font: var(--body);
+}
+
+.bank {
+  padding: 8px 16px;
+  background: var(--surface);
+  border-radius: var(--card);
+}
+
+/* A pressed row must not paint over the sheet as the finger lifts. */
+.room .unit:active:enabled { transform: none; }
+
+.room .roomhead { min-height: 54px; }
+
+.room .glance { max-width: min(62%, 100% - 480px); font-size: clamp(16px, 1.1vw, 21px); }
+
+.room .room-facts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  max-width: none;
+  max-height: min(22vh, 160px);
+  overflow-y: auto;
+  font-size: clamp(16px, 1vw, 19px);
+  line-height: 1.3;
+  text-align: left;
+  touch-action: pan-y;
+}
+
+.room-facts > span {
+  flex: none;
+  max-width: 100%;
+  padding-left: 0.65em;
+  border-left: 2px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
+
+/* Fit the scroll window and all four columns to the same line grid. Each
+ * bank has 8px insets. Together with 16px between banks and 8px at either
+ * end of each stack, that makes every column a whole number of lines. */
+.room .bank-window {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
+}
+
+@supports (height: round(down, 100cqh, 32px)) {
+  .room .banks {
+    --snap-step: 32px;
+    flex: none;
+    height: round(down, 100cqh, var(--snap-step));
+  }
+  .room .banks > .stack {
+    margin-block: 8px;
+    row-gap: 16px;
+  }
+  .room .bank .unit {
+    align-items: start;
+    padding-block: 16px;
+  }
+  .room .bank .unit + .unit { padding-top: 15px; } /* plus the 1px divider */
+  .room .bank :is(.unit, .title, .val, small) { line-height: var(--snap-step); }
+  .room .bank .bankhead > :is(.badge, svg) {
+    align-self: center;
+    margin-block: -4px; /* keep the 40px badge from stretching a 32px line */
+  }
+}
+
+/* Explicit class also works before :has support on older Android WebViews. */
+.frame main .room.sheet-covered { z-index: 4; }
+
+.frame main .room > .room-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; height: 100%; width: 100%; padding: 0; border: 0; border-radius: 0; }
+
+/* Device rows keep their place as a finger lifts, including section headings. */
+.room .section-name:active:enabled { transform: none; }

@@ -259,86 +259,7 @@ main {
   font: 500 clamp(16px, 1.7vh, 19px)/1.2 var(--font);
 }
 .chip.close svg { width: 22px; height: 22px; }
-/* A neutral background lets the poster art carry the color. Keep one close
-   button and a central grabber without using extra height for the grabber. */
-.frame main .home > .detail.cinema:not(.cctv) {
-  --ink: light-dark(#1e2333, #eef1fa);
-  --muted: light-dark(#545c6c, #b6bdce);
-  --surface: light-dark(#fff, #282a32);
-  --high: light-dark(#dce3ed, #383c47);
-  --line: light-dark(#c2c8d1, #ffffff24);
-  --primary: light-dark(#175997, #75baff);
-  --on-primary: light-dark(#fff, #07192c);
-  --sheet-pad: clamp(12px, 1.2vw, 20px);
-  padding-top: 6px;
-  padding-bottom: max(6px, env(safe-area-inset-bottom));
-  background: light-dark(#f0f3f8, #1c1d21);
-  color: var(--ink);
-  border-radius: 16px 16px 0 0;
-  gap: 4px;
-}
-.detail.cinema > .sheet-handle { position: absolute; top: 0; z-index: 1; }
-.detail.cinema > .line {
-  --tap: 48px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 6px;
-}
-.home .detail.cinema > .line h1 {
-  font: 700 clamp(13px, 1.4vh, 16px)/1.3 var(--font);
-  letter-spacing: .12em;
-  text-transform: uppercase;
-}
-/* Center single readings and short access lists. Keep longer lists scrollable. */
-.room > .detail:has(> .sheets.single),
-.home > .detail:has(> .access-sheets) {
-  height: fit-content;
-  max-height: calc(100% - 96px);
-  margin: auto;
-}
-.room > .detail:has(> .sheets.single) { width: min(760px, 100% - 12vw); }
-.room .sheets.single,
-.home > .detail > .access-sheets { flex: 0 1 auto; }
-.home > .detail:has(> .access-sheets.single) { max-width: 760px; }
-.home > .detail:has(> .access-sheets[data-group='garage']) { max-width: 75vw; }
-.room .detail:has(> .sheets.single) h1 { font-size: clamp(20px, 1.5vw, 24px); }
-/* Direct entries already have a title above and a named percentage in Facts. */
-.room .detail[data-entry] .fact > h2,
-.room .detail:is([data-entry='light'], [data-entry='fan'], [data-entry='cover']) .fact > p.muted:has(+ .facts:not(:empty)) {
-  display: none;
-}
-.room > .detail:has(> .device-sheet) {
-  width: min(910px, 100% - 12vw);
-  height: min(550px, 100% - 96px);
-  margin: auto;
-}
-.device-sheet { display: flex; flex: 1; min-height: 0; overflow: auto; }
-.room .detail:has(> .device-sheet) h1 { font-size: clamp(20px, 1.5vw, 26px); }
-/* A pressed row must not paint over the sheet as the finger lifts. */
-.room .unit:active:enabled { transform: none; }
-.room .roomhead { min-height: 54px; }
-.room .glance { max-width: min(62%, 100% - 480px); font-size: clamp(16px, 1.1vw, 21px); }
-.room .room-facts {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  max-width: none;
-  max-height: min(22vh, 160px);
-  overflow-y: auto;
-  font-size: clamp(16px, 1vw, 19px);
-  line-height: 1.3;
-  text-align: left;
-  touch-action: pan-y;
-}
-.room-facts > span {
-  flex: none;
-  max-width: 100%;
-  padding-left: 0.65em;
-  border-left: 2px solid var(--line);
-  overflow-wrap: anywhere;
-}
 .room .roomhead h1, .detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
-.room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 .home > .detail, .room > .detail { min-height: 0; }
 @media (max-height: 850px) {
   .home .place[data-keep] > .group { --pad: 6px; --badge: 20px; }
@@ -402,38 +323,6 @@ main {
 .home .place[data-fit='half'] .group .reading.tall > .ell { font-size: 1em; line-height: 1.14; }
 .home .place[data-fit='half'] .group .sub { flex: none; }
 .home .place[data-fit='half'] .group .reading .val { max-width: 100%; }
-
-/* Fit the scroll window and all four columns to the same line grid. Each
- * bank has 8px insets. Together with 16px between banks and 8px at either
- * end of each stack, that makes every column a whole number of lines. */
-.room .bank-window {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  container-type: size;
-}
-@supports (height: round(down, 100cqh, 32px)) {
-  .room .banks {
-    --snap-step: 32px;
-    flex: none;
-    height: round(down, 100cqh, var(--snap-step));
-  }
-  .room .banks > .stack {
-    margin-block: 8px;
-    row-gap: 16px;
-  }
-  .room .bank .unit {
-    align-items: start;
-    padding-block: 16px;
-  }
-  .room .bank .unit + .unit { padding-top: 15px; } /* plus the 1px divider */
-  .room .bank :is(.unit, .title, .val, small) { line-height: var(--snap-step); }
-  .room .bank .bankhead > :is(.badge, svg) {
-    align-self: center;
-    margin-block: -4px; /* keep the 40px badge from stretching a 32px line */
-  }
-}
 
 /* Only illustrate the current page. With no picture, the text fills the card. */
 .art { width: 100%; object-fit: cover; border-radius: 10px; min-height: 0; }

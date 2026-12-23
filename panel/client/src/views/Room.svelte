@@ -9,6 +9,7 @@
   import { roomLayout } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
+  import '../styles/room.css'
   import '../styles/yard.css'
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
