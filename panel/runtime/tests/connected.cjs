@@ -2949,23 +2949,35 @@ async function checkWeek(display) {
 
 module.exports = { withDisplay, checkBoard, checkDoorTime }
 
-if (require.main === module) (async () => {
-  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
-  try {
-    assert.match(browser.version(), /^134[.]/)
+// CI runs the two parts on separate runners: `connected.cjs measured` holds the
+// timed LAN checks, `connected.cjs views` everything else. Without a name both run.
+const parts = {
+  views: async (browser) => {
     await withDisplay(browser, 'token', checkToken)
     console.log(
       'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
       browser.version(),
     )
-    await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
+  },
+  measured: async (browser) => {
+    await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
+  },
+}
+
+if (require.main === module) (async () => {
+  const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)
+  assert.ok(names.every(name => Object.hasOwn(parts, name)), 'name a part: ' + Object.keys(parts).join(', '))
+  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
+  try {
+    assert.match(browser.version(), /^134[.]/)
+    for (const name of names) await parts[name](browser)
   } finally {
     await browser.close()
   }
