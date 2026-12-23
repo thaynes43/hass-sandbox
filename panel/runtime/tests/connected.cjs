@@ -1307,6 +1307,16 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
         top: Math.min(...cells.map(cell => cell.top)), bottom: Math.max(...cells.map(cell => cell.bottom)),
       }
       const range = document.createRange()
+      const pen = document.createElement('canvas').getContext('2d')
+      // The ink of a letter, not its line box: that keeps room for accents and tails no flap can show.
+      const ink = cell => {
+        range.selectNodeContents(cell)
+        const { left, right, top } = range.getBoundingClientRect()
+        pen.font = getComputedStyle(cell).font
+        const drawn = pen.measureText(cell.textContent)
+        const line = top + drawn.fontBoundingBoxAscent
+        return { left, right, top: line - drawn.actualBoundingBoxAscent, bottom: line + drawn.actualBoundingBoxDescent }
+      }
       const glyphs = [...frame.children].filter(cell => cell.textContent.trim())
       return {
         heightFill: (active.bottom - active.top) / tile.height,
@@ -1319,9 +1329,11 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
         portrait: cells.every(cell => cell.width > 0 && cell.height > cell.width),
         fits: cells.every(cell => inside(cell, bounds)) && inside(active, tile) &&
           inside(active, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }),
+        // Whole on its flap, with the flap showing above and below it.
         glyphsFit: glyphs.length > 0 && glyphs.every(cell => {
-          range.selectNodeContents(cell)
-          return inside(range.getBoundingClientRect(), cell.getBoundingClientRect())
+          const flap = cell.getBoundingClientRect()
+          const letter = ink(cell)
+          return inside(letter, flap) && letter.top > flap.top + 1 && letter.bottom < flap.bottom - 1
         }),
         fontSize: Math.min(...glyphs.map(cell => parseFloat(getComputedStyle(cell).fontSize))),
       }
