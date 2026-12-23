@@ -46,7 +46,9 @@ Direct room cards whose view and complete entity match the public room tables, a
 whose entity is bound exactly once there, use the curated label and carry roomSection
 (including an empty top-grid heading) and one-based roomOrder. These annotations add
 no entries or subscriptions (OP1341). The one tile the original wires the other way
-round also carries ``iconSwitch: true``.
+round also carries ``iconSwitch: true``. A shade scene carries the key of the shade it
+belongs to in ``shade``, with ``shadeOrder`` and ``shadeAction`` (see room_shades), when
+the room binds that shade once.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -89,6 +91,7 @@ from panel_gateway.room_facts import LABEL_KEY as _GLANCE_LABEL_KEY
 from panel_gateway.room_facts import ORDER_KEY as _GLANCE_ORDER_KEY
 from panel_gateway.room_facts import GlanceFact, glance_fact
 from panel_gateway.room_main import ROOMS as _MAIN_ROOMS
+from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
@@ -289,6 +292,7 @@ class ConnectedFeature(FeatureSpec):
     glance: GlanceFact | None = None
     room_card: tuple[str, str, int] | None = None
     icon_switch: bool = False
+    shade_preset: tuple[str, int, str] | None = None
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -417,6 +421,8 @@ class ConnectedFeature(FeatureSpec):
             _, result["roomSection"], result["roomOrder"] = self.room_card
             if self.icon_switch:
                 result["iconSwitch"] = True
+        if self.shade_preset is not None:
+            result["shade"], result["shadeOrder"], result["shadeAction"] = self.shade_preset
         if states.get(self.entity) == "unknown" and (
             self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
         ):
@@ -713,6 +719,11 @@ def load_policy(data: object) -> Policy:
                 raise PolicyError("duplicate_id")
             features[feature.key] = feature
             keys.append(feature.key)
+        shades = {features[key].entity: key for key in keys if bound[features[key].entity] == 1}
+        for key in keys:
+            preset = SHADE_PRESETS.get((view_id, features[key].entity))
+            if preset is not None and preset[0] in shades:
+                features[key] = replace(features[key], shade_preset=(shades[preset[0]], *preset[1:]))
         views[view_id] = ViewSpec(view_id, tuple(keys))
     private_inputs = {
         f.entity for f in features.values()

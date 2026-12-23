@@ -8,9 +8,13 @@
 
   import type { RoomSection } from '../core/room-order.ts'
   import { isModel, type Model } from '../core/protocol.ts'
+  import type { Bank } from '../core/room-plan.ts'
+  import type { Preset } from '../core/room-sections.ts'
 
-  let { section, curated, controls, model }: {
-    section: RoomSection<Entry>; curated: boolean; controls?: DeviceControls; model?: Model | null
+  let { section, plan, controls, model, presets }: {
+    section: RoomSection<Entry>; controls?: DeviceControls; model?: Model | null
+    /** How the room lays this section out. A room without curated cards has no plan. */
+    plan?: Bank<RoomSection<Entry>>; presets?: ReadonlyMap<string, readonly Preset[]>
   } = $props()
   /** Read from the message itself: only a room has these fields, so Home's parser leaves them alone. */
   const wire = (entry: Entry) => {
@@ -23,14 +27,16 @@
   $effect(() => hold.stop)
 </script>
 
-<section class:bank={!curated} class:cluster={curated} data-slot="room.{group}" data-testid="group-{group}"
+<section class:bank={!plan} class:cluster={plan} class:headed={plan?.headed} style:--cols={plan?.cols} data-slot="room.{group}" data-testid="group-{group}"
   data-count={entries.length} aria-label={label}>
-  {#if curated}
-    <button type="button" class="section-name" data-testid="group-{group}-detail" onclick={open}>
-      {label}<Icon name="next" />
-    </button>
-    {#each entries as entry (entry.key)}
-      <DeviceTile {entry} {controls} iconSwitch={wire(entry).iconSwitch === true} />
+  {#if plan}
+    {#if plan.headed}
+      <button type="button" class="section-name" data-testid="group-{group}-detail" onclick={open}>
+        {label}<Icon name="next" />
+      </button>
+    {/if}
+    {#each entries as entry, index (entry.key)}
+      <DeviceTile {entry} {controls} iconSwitch={wire(entry).iconSwitch === true} presets={presets?.get(entry.key)} span={plan.spans[index]} />
     {/each}
   {:else}
     <button type="button" class="unit bankhead" data-testid="group-{group}-detail" onclick={open}>
@@ -73,43 +79,24 @@
 <style>
   .cluster {
     display: grid;
-    grid-template-columns: repeat(2,minmax(0,1fr));
-    grid-auto-rows: minmax(var(--snap-step),auto);
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    grid-auto-rows: minmax(var(--snap-step), auto);
     column-gap: 10px;
-    align-items: stretch;
     min-width: 0;
   }
-  /* The reference grids keep their column count as items are hidden. */
-  .cluster:only-child, .cluster[data-slot='room.overview'],
-  :global(.room[data-room='shed']) .cluster {
-    grid-column: 1 / -1;
-  }
-  :global(.room:is([data-room='kitchen-dining'], [data-room='living-room'])) .cluster[data-slot='room.overview'] {
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(4,minmax(0,1fr));
-  }
-  :global(.room:is([data-room='primary'], [data-room='bed-bath-beyond'])) .cluster[data-slot='room.overview'],
-  :global(.room[data-room='living-room']) .cluster:not([data-slot='room.overview']) {
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(3,minmax(0,1fr));
-  }
+  .headed { grid-template-rows: var(--head); }
   .section-name {
     display: flex;
     align-items: center;
     grid-column: 1 / -1;
     justify-content: flex-start;
     align-self: end;
+    justify-self: start;
     min-height: 48px;
-    padding: 0;
+    padding: 0 8px 0 0;
     gap: 6px;
     font: 500 clamp(17px,1.2vw,22px)/24px var(--font);
     color: var(--muted);
   }
   .section-name :global(svg) { width: 18px; height: 18px; }
-  @media (min-width: 1150px) {
-    :global(.banks.three) .cluster {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  .cluster { grid-template-rows: var(--snap-step); }
 </style>

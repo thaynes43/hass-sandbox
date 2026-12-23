@@ -4,13 +4,6 @@
   flex: none;
 }
 
-.roomhead > .glance {
-  flex: 0 1 auto;
-  text-align: right;
-  overflow-wrap: anywhere;
-  font: var(--body);
-}
-
 .bank {
   padding: 8px 16px;
   background: var(--surface);
@@ -22,27 +15,23 @@
 
 .room .roomhead { min-height: 54px; }
 
-.room .glance { max-width: min(62%, 100% - 480px); font-size: clamp(16px, 1.1vw, 21px); }
-
+/* Two or three short lines beside the title, within the height of its buttons. */
 .room .room-facts {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  max-width: none;
-  max-height: min(22vh, 160px);
-  overflow-y: auto;
-  font-size: clamp(16px, 1vw, 19px);
-  line-height: 1.3;
-  text-align: left;
-  touch-action: pan-y;
+  align-content: center;
+  gap: 4px 8px;
+  min-width: 0;
+  max-height: 84px;
+  overflow: hidden;
+  font: 400 clamp(14px, .92vw, 17px)/1.25 var(--font);
 }
 
 .room-facts > span {
-  flex: none;
   max-width: 100%;
-  padding-left: 0.65em;
-  border-left: 2px solid var(--line);
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 7%, transparent);
   overflow-wrap: anywhere;
 }
 
@@ -63,7 +52,8 @@
   .room .banks {
     --snap-step: 32px;
     flex: none;
-    height: round(down, 100cqh, var(--snap-step));
+    /* A list that scrolls holds whole rows. One that fits takes what it needs. */
+    height: max(round(down, 100cqh, var(--snap-step)), var(--room, 0px));
   }
   .room .banks > .stack {
     margin-block: 8px;
