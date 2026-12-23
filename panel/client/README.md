@@ -252,7 +252,8 @@ board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
 gateway draws one of another shape over a blurred copy of itself, at the exact
-size of the picture, so the display scales and filters nothing. A control
+size of the picture, so the display scales and filters nothing. Only a picture
+of more than 800,000 pixels is drawn smaller and enlarged. A control
 display can swipe the picture or use previous, pause and next. All of them move
 the shared frame, and a step pauses it, as on the original dashboard. The
 neighbors load a moment after the photo itself, so a swipe already has its
