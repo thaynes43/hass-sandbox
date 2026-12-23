@@ -52,24 +52,24 @@ main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
 }
 .sheet-handle > span { width: 44px; height: 5px; border-radius: 8px; background: var(--muted); opacity: .65; }
 .sheet-handle:active:enabled { transform: none; cursor: grabbing; }
-.room > .sheet-close { position: absolute; top: calc(var(--sheet-pad) + 36px); right: var(--sheet-pad); z-index: 1; }
 /* Device rows keep their place as a finger lifts, including section headings. */
 .room .section-name:active:enabled { transform: none; }
-/* This shield contains only outgoing pixels, never a live component or media.
-   It catches the release click instead of passing it through to Home. */
-.sheet-enter { animation: sheet-up .26s cubic-bezier(.2,.8,.2,1); }
-.sheet-settle { transition: transform .18s ease-out; }
-.sheet-leave { animation: sheet-down .26s cubic-bezier(.4,0,1,1) forwards; }
-.sheet-exit { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; overflow: hidden; touch-action: none; animation: sheet-shield .32s; }
-@keyframes sheet-up { from { transform: translateY(100vh); } to { transform: translateY(0); } }
-@keyframes sheet-down { from { transform: var(--sheet-from, translateY(0)); } to { transform: translateY(100vh); } }
-@keyframes sheet-shield { from { opacity: 1; } to { opacity: 1; } }
+/* Only the moving sheet gets a snapshot. Home (or the room underneath a
+   detail) stays in place. The group preserves the captured screen coordinates,
+   including a partial drag. Move its old pixels down without a cross-fade. */
+.sheet-enter { animation: sheet-up .19s cubic-bezier(.2,.8,.25,1); }
+.sheet-settle { transition: transform .14s ease-out; }
+.sheet-exit { position: fixed; inset: 0; z-index: 20; touch-action: none; }
+:root:has(> body > .sheet-exit) { view-transition-name: none; }
+:root:has(> body > .sheet-exit)::view-transition { pointer-events: none; }
+::view-transition-old(sheet) { animation: sheet-down .16s cubic-bezier(.3,.2,.65,1) both; }
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes sheet-down { from { transform: translateY(0); } to { transform: translateY(100%); } }
 @media (prefers-reduced-motion: reduce) {
-  .sheet-enter, .sheet-leave { animation: none; }
+  .sheet-enter { animation: none; }
+  ::view-transition-old(sheet) { animation: none; }
   .sheet-settle { transition: none; }
-  .sheet-exit { animation-duration: .08s; }
 }
-.sheet-exit > * { pointer-events: none; }
 @media (max-width: 900px) {
   main { --inset: 16px; }
   .roomhead, .detail > .line { flex-wrap: wrap; }
