@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { afterEach, beforeEach, mock, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { compile } from 'svelte/compiler'
+import { render } from 'svelte/server'
+import { bindRoom } from '../src/core/device-controls.ts'
+import type { Model } from '../src/core/protocol.ts'
+import type { SessionState } from '../src/core/session.ts'
+import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { devicePress } from '../src/views/device-press.ts'
+import { HOLD_MS, levelAt, levelSlide, tileHold } from '../src/views/room-gestures.ts'
+
+// Every label and reading is made up. The runtime and photo are stand-ins, so rendering opens no session.
+registerHooks({
+  load(url, context, next) {
+    const { pathname } = new URL(url)
+    const module = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
+    if (pathname.endsWith('/shell/runtime.ts')) {
+      return module(`import { writable } from 'svelte/store'; export const detail = writable(null); export const now = writable(${Date.parse('2031-01-06T12:00:00Z')})`)
+    }
+    if (!pathname.endsWith('.svelte')) return next(url, context)
+    const source = pathname.endsWith('/Photo.svelte') ? '<i></i>' : readFileSync(fileURLToPath(url), 'utf8')
+    return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
+  },
+})
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+afterEach(() => mock.timers.reset())
+
+const ROOM = 'rooms/kitchen-dining'
+const key = (letter: string) => 'item_' + letter.repeat(24)
+const LAMP = key('a')
+const FAN = key('b')
+const SCENE = key('c')
+const BOX = { left: 100, width: 400, top: 200, bottom: 260 }
+const MODEL: Model = {
+  [LAMP]: { label: 'Made-up lamp', group: 'lights', kind: 'light', state: 'on', attributes: { brightness: 128 } },
+  [FAN]: { label: 'Made-up fan', group: 'fans', kind: 'fan', state: 'on', attributes: { percentage: 33, percentage_step: 100 / 3 } },
+  [SCENE]: { label: 'Made-up scene', group: 'scenes', kind: 'scene', state: 'unknown', attributes: {} },
+}
+const ALL = [LAMP + '.set', LAMP + '.level', FAN + '.set', FAN + '.level', SCENE + '.activate']
+
+function room(grants: readonly string[] = ALL, model = MODEL) {
+  const calls: [string, Model][] = []
+  const binding = bindRoom(ROOM, (id, args) => { calls.push([id, args]); return 'request' }, true)
+  const cache: EntryCache = new WeakMap()
+  const update = (next = model, patch: Partial<SessionState> = {}, allowed = grants) => {
+    const state: SessionState = {
+      phase: 'live', requestedViewId: ROOM, viewId: ROOM, epoch: 7, seq: 0, model: next, display: next,
+      available: true, stale: false, denied: false, controlsEnabled: true, pendingActions: [], feedback: null,
+      stats: { reconnects: 0, lastReconnectMs: null, resyncs: 0, dropped: 0 }, ...patch,
+    }
+    const { entries } = readView(ROOM, next, cache)
+    const controls = binding.update(state, entries, allowed)
+    return { controls, get: (id: string) => entries.find(entry => entry.key === id) as Entry }
+  }
+  return { calls, update, clear: binding.clear }
+}
+
+const target = Object.assign(new EventTarget(), { focus() {} })
+const at = (clientX: number, clientY = 230, more = {}) => ({
+  isTrusted: true, isPrimary: true, pointerId: 1, button: 0, detail: 1, currentTarget: target, clientX, clientY, preventDefault() {}, ...more,
+}) as unknown as PointerEvent
+
+function sliding(id: string, setup = room()) {
+  const now = setup.update()
+  const shown: (number | null)[] = []
+  const slide = levelSlide(percent => shown.push(percent))
+  slide.down(at(300), now.get(id), now.controls, BOX)
+  return { ...setup, slide, shown, now }
+}
+
+test('a slide previews under the finger and sends one level on release', () => {
+  const { slide, shown, calls } = sliding(LAMP)
+  slide.move(at(306))
+  assert.deepEqual(shown, [])
+  for (const x of [320, 400, 380]) slide.move(at(x))
+  assert.deepEqual(shown, [55, 75, 70])
+  assert.deepEqual(calls, [])
+  slide.up(at(380))
+  slide.up(at(380))
+  assert.deepEqual(calls, [[LAMP + '.level', { percent: 70 }]])
+  assert.equal(shown.at(-1), null)
+  assert.equal(slide.slid(), true, 'the click after a slide must not open details')
+})
+
+test('taps, scrolls, diagonals, exits and cancelled or foreign pointers send nothing', () => {
+  const paths: [string, (slide: ReturnType<typeof levelSlide>) => void][] = [
+    ['tap', s => s.up(at(300))],
+    ['jitter', s => { s.move(at(308, 236)); s.up(at(308, 236)) }],
+    ['scroll, then sideways', s => { s.move(at(303, 245)); s.move(at(480, 245)); s.up(at(480, 245)) }],
+    ['steep diagonal', s => { s.move(at(314, 239)); s.up(at(314, 239)) }],
+    ['left the tile', s => { s.move(at(400)); s.move(at(400, 320)); s.move(at(400)); s.up(at(400)) }],
+    ['pointercancel', s => { s.move(at(400)); s.cancel(); s.up(at(400)) }],
+    ['another pointer', s => { s.move(at(400, 230, { pointerId: 2 })); s.up(at(400, 230, { pointerId: 2 })) }],
+    ['synthetic', s => { s.move(at(400, 230, { isTrusted: false })); s.up(at(400)) }],
+    ['back to the start', s => { s.move(at(400)); s.up(at(300)) }],
+  ]
+  for (const [name, act] of paths) {
+    const { slide, calls, shown } = sliding(LAMP)
+    act(slide)
+    assert.deepEqual(calls, [], name)
+    assert.ok(!shown.length || shown.at(-1) === null, name + ' leaves no preview')
+  }
+  const second = sliding(LAMP)
+  second.slide.move(at(400))
+  second.slide.down(at(200, 230, { isPrimary: false, pointerId: 2 }), second.now.get(LAMP), second.now.controls, BOX)
+  second.slide.up(at(400))
+  assert.deepEqual(second.calls, [], 'a second finger drops the slide')
+})
+
+test('zero uses the power grant, and without it the slide stops at the lowest level', () => {
+  for (const id of [LAMP, FAN]) {
+    const { slide, calls } = sliding(id)
+    slide.move(at(200))
+    slide.up(at(20))
+    assert.deepEqual(calls, [[id + '.set', { on: false }]])
+  }
+  for (const [id, percent] of [[LAMP, 1], [FAN, 33]] as const) {
+    const { slide, calls } = sliding(id, room([id + '.level']))
+    slide.move(at(200))
+    slide.up(at(20))
+    // The fan already runs at its lowest speed, so there is nothing to send.
+    assert.deepEqual(calls, id === FAN ? [] : [[id + '.level', { percent }]])
+  }
+})
+
+test('a fan snaps to its own speeds and a level never leaves 0 to 100', () => {
+  const { slide, calls, shown } = sliding(FAN)
+  slide.move(at(360))
+  slide.move(at(470))
+  slide.up(at(490))
+  assert.deepEqual(shown.slice(0, 2), [66, 100])
+  assert.deepEqual(calls, [[FAN + '.level', { percent: 100 }]])
+  assert.deepEqual([-50, 100, 101, 300, 500, 900].map(x => levelAt(x, BOX, undefined, true)), [0, 0, 0, 50, 100, 100])
+  assert.equal(levelAt(100, BOX), 1)
+  assert.equal(levelAt(300, { left: 0, width: 0 }), 1)
+})
+
+test('an absent grant, a pending change or a lost link never starts a slide', () => {
+  for (const [grants, patch] of [
+    [[], {}], [[LAMP + '.set'], {}], [ALL, { pendingActions: [LAMP + '.set'] }], [ALL, { controlsEnabled: false }], [ALL, { stale: true }],
+  ] as [string[], Partial<SessionState>][]) {
+    const { calls, update } = room(grants)
+    const { controls, get } = update(MODEL, patch)
+    const slide = levelSlide(() => assert.fail('no preview'))
+    slide.down(at(300), get(LAMP), controls, BOX)
+    slide.move(at(400))
+    slide.up(at(400))
+    assert.equal(slide.slid(), false)
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('a new reading, grant, epoch or surface during a slide sends nothing', () => {
+  const changed = { ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), attributes: { brightness: 200 } } }
+  for (const [name, act] of [
+    ['reading', s => s.update(changed)], ['grant', s => s.update(MODEL, {}, [LAMP + '.set'])],
+    ['epoch', s => s.update(MODEL, { epoch: 8 })], ['surface', s => { s.clear() }],
+  ] as [string, (s: ReturnType<typeof sliding>) => ReturnType<ReturnType<typeof room>['update']> | void][]) {
+    // The captured handle refuses even when the preview check has not run yet.
+    for (const checked of [false, true]) {
+      const setup = sliding(LAMP)
+      setup.slide.move(at(400))
+      const next = act(setup)
+      if (checked && next) setup.slide.check(next.get(LAMP), next.controls)
+      setup.slide.up(at(400))
+      assert.deepEqual(setup.calls, [], name)
+    }
+  }
+  const steady = sliding(LAMP)
+  steady.slide.move(at(400))
+  const fan = { ...MODEL, [FAN]: { ...(MODEL[FAN] as Model), state: 'off' } }
+  const next = steady.update(fan)
+  steady.slide.check(next.get(LAMP), next.controls)
+  steady.slide.up(at(400))
+  assert.deepEqual(steady.calls, [[LAMP + '.level', { percent: 75 }]], 'an unrelated change keeps the slide')
+})
+
+function holding() {
+  const root = new EventTarget()
+  const events: string[] = []
+  const hold = tileHold(() => root)
+  const { press, move, cancel, invoke } = devicePress()
+  const down = (event = at(10, 10)) => {
+    press(event, () => events.push('write'))
+    hold.down(event, () => events.push('open'), () => cancel(event))
+  }
+  const release = (event = at(10, 10)) => { hold.stop(); invoke(event, undefined) }
+  const click = (detail: number) => {
+    const event = Object.assign(new Event('click', { cancelable: true }), {})
+    Object.defineProperty(event, 'detail', { value: detail })
+    root.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  return { root, events, hold, move, down, release, click }
+}
+
+test('a hold opens details once, never writes and swallows only its own release', () => {
+  const { root, events, hold, down, release, click } = holding()
+  down()
+  mock.timers.tick(HOLD_MS - 1)
+  assert.deepEqual(events, [] as string[])
+  mock.timers.tick(1)
+  assert.deepEqual(events, ['open'])
+  hold.menu(at(10, 10), () => events.push('open'))
+  assert.equal(click(0), false, 'a keyboard click still works')
+  assert.equal(click(1), true)
+  assert.equal(click(1), false)
+  release()
+  assert.deepEqual(events, ['open'], 'the release and a late long press add nothing')
+  down()
+  mock.timers.tick(HOLD_MS)
+  root.dispatchEvent(new Event('pointerdown'))
+  assert.equal(click(1), false, 'a new press is not swallowed')
+})
+
+test('a short press acts, and movement, release or teardown ends a hold', () => {
+  const { events, hold, move, down, release } = holding()
+  down()
+  mock.timers.tick(HOLD_MS - 1)
+  release()
+  mock.timers.tick(HOLD_MS)
+  assert.deepEqual(events.splice(0), ['write'])
+  down()
+  for (const step of [move, hold.move]) step(at(10, 30))
+  hold.menu(at(10, 30), () => events.push('open'))
+  mock.timers.tick(HOLD_MS)
+  release(at(10, 30))
+  assert.deepEqual(events, [] as string[], 'a scroll neither opens nor writes')
+  down()
+  hold.stop()
+  mock.timers.tick(HOLD_MS)
+  down(at(10, 10, { isTrusted: false }))
+  down(at(10, 10, { button: 2 }))
+  mock.timers.tick(HOLD_MS)
+  assert.deepEqual(events, [] as string[])
+  hold.menu(at(10, 10), () => events.push('open'))
+  assert.deepEqual(events, ['open'], 'right click and the menu key open details')
+})
+
+test('Android reporting its long press first opens details once', () => {
+  const { events, hold, down, release } = holding()
+  down()
+  hold.menu(at(10, 10), () => assert.fail('the press already knows its tile'))
+  mock.timers.tick(HOLD_MS)
+  release()
+  assert.deepEqual(events, ['open'])
+})
+
+const { default: DeviceTile } = await import('../src/views/DeviceTile.svelte')
+const { default: YardMap } = await import('../src/views/YardMap.svelte')
+const ids = (html: string) => [...html.matchAll(/data-testid="(entry-[^"]+)"/g)].map(match => match[1])
+
+test('a granted scene is one button that runs it, and otherwise the tile only opens details', () => {
+  const { update } = room()
+  const tile = (id: string, now: ReturnType<typeof update>) => render(DeviceTile, { props: { entry: now.get(id), controls: now.controls } }).body
+  assert.deepEqual(ids(tile(SCENE, update())), [`entry-${SCENE}-activate`])
+  assert.match(tile(SCENE, update()), /aria-label="Run scene Made-up scene"/)
+  assert.deepEqual(ids(tile(SCENE, update(MODEL, {}, []))), [`entry-${SCENE}`])
+  const gone = { ...MODEL, [SCENE]: { ...(MODEL[SCENE] as Model), state: 'unavailable' } }
+  assert.deepEqual(ids(tile(SCENE, update(gone))), [`entry-${SCENE}`])
+  assert.deepEqual(ids(tile(LAMP, update())), [`entry-${LAMP}-power`, `entry-${LAMP}`])
+  assert.deepEqual(ids(tile(LAMP, update(MODEL, {}, []))), [`entry-${LAMP}`])
+  const refused = update(MODEL, { feedback: { id: 1, actionId: LAMP + '.level', reason: 'rejected' } as unknown as SessionState['feedback'] })
+  assert.match(tile(LAMP, refused), /Change refused/, 'a refused slide is reported on its tile')
+})
+
+test('the yard map toggles only with a grant and reports what it cannot show', () => {
+  const { update } = room()
+  const map = (now: ReturnType<typeof update>) => render(YardMap, {
+    props: { entries: [now.get(LAMP)], controls: now.controls, revision: 'day' },
+  }).body
+  assert.match(map(update()), /aria-pressed="true"/)
+  assert.doesNotMatch(map(update(MODEL, {}, [])), /aria-pressed|yard-note/)
+  assert.match(map(update(MODEL, { pendingActions: [LAMP + '.set'] })), /Made-up lamp · Updating…/)
+})
+
+test('the room views compile without warnings', () => {
+  for (const name of ['DeviceTile', 'RoomBank', 'Room', 'YardMap']) {
+    const source = readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
+    assert.deepEqual(compile(source, { filename: name + '.svelte', generate: 'client' }).warnings.map(warning => warning.code), [], name)
+  }
+})
