@@ -57,6 +57,10 @@ _DEFAULT_TEXT_STYLE: Dict[str, Any] = {
 class CountdownApp(hass.Hass):
     """Wall-display countdown app with AI-generated background images."""
 
+    # The timer that turns the countdowns, and which one it is. An earlier one's last tick does nothing.
+    _rotation_timer: Any = None
+    _rotation_turn: int = 0
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -89,8 +93,6 @@ class CountdownApp(hass.Hass):
         # --- Refresh intervals ---
         self._rotation_interval_s: int = int(cfg.get("rotation_interval_s", 15))
         self._countdown_refresh_s: int = int(cfg.get("countdown_refresh_s", 60))
-        self._rotation_timer: Any = None
-        self._rotation_turn: int = 0
 
         # --- Ensure media directory exists ---
         os.makedirs(self._media_dir, exist_ok=True)
