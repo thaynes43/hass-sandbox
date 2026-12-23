@@ -120,7 +120,7 @@ test('the component compiles clean and keeps its styles to itself', () => {
   assert.match(css.code, /scroll-snap-type:\s*x mandatory/)
 })
 
-test('the shelves use only approved poster revisions and have no device actions, direct requests or storage', () => {
+test('the sheet uses only approved poster revisions, and its only requests are the closed movie commands', () => {
   for (const hook of [
     'data-testid="movie-detail"',
     'data-testid="movie-row"',
@@ -140,25 +140,38 @@ test('the shelves use only approved poster revisions and have no device actions,
   assert.match(poster, /\{#if visible\}<Photo art \{revision\} \/>\{\/if\}/)
   assert.match(poster, /observer\.disconnect\(\)/)
   assert.doesNotMatch(poster, /<img|fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
-  // Only the shelf's scroll buttons, a film and Back handle input. Each one stays inside this view.
+  // Every button is listed here. A write names a fixed command and the gateway's own key, never an ID.
   const inputs = [
     /<button type="button" aria-label=[^]*?onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
     /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
     /<button type="button" class="chip back" data-testid="movie-back" onclick=\{close\}>/,
+    ...[
+      "write('refresh')", 'showHidden = !showHidden', "write('restore', title.key)", 'asking = false',
+      "write('dismiss', mine.key)", "write('like', mine.key, !mine.liked)", "day = day === each.date ? '' : each.date",
+    ].map(action => new RegExp(`<button type="button" class="chip[^>]*? onclick=\\{\\(\\) => ${action.replace(/[.?()]/g, '\\$&')}\\}>`)),
+    /<button type="button" class="chip" data-testid="movie-dismiss" disabled=\{!!pending\} onclick=\{ask\}>/,
     'bind:this={lists[shelf.id]}',
     'bind:this={sheet}',
-    // The one thing kept is which title is open.
-    'let pick = $state.raw<MoviePick | null>(null)',
+    // What is kept: the open title, the gateway's last answers, and what is folded, asked or under way.
+    'let pick = $state.raw<MoviePick | null>(null)', 'let held = $state.raw<MovieLists | null>(null)',
+    'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
+    'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
+    'let showHidden = $state.raw(false)', "let day = $state.raw('')",
+    // Two effects: read the lists when the titles change, and the open title when its key is known.
+    /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => void read\(\)\)\s*\}\)/,
+    /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,
+    // The pause before a busy read is asked for its second and last time.
+    'movieRequests(cardRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))',
   ]
-  assert.equal(source.match(/<button /g)?.length, 3)
-  assert.equal(source.match(/onclick=/g)?.length, 3)
+  assert.equal(source.match(/<button /g)?.length, 11)
+  assert.equal(source.match(/onclick=/g)?.length, 11)
   const markup = inputs.reduce<string>((text, input) => {
     const rest = text.replace(input, '')
     assert.notEqual(rest, text, `the view keeps ${String(input)}`)
     return rest
   }, source)
   for (const [text, allowedImports] of [
-    [markup, ['svelte', '../core/movie-title.ts', '../core/movie-view.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
+    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/view-model.ts']],
     [facts, []],
   ] as const) {
@@ -174,4 +187,11 @@ test('the reading module is pure: it imports only the entry type', () => {
   const core = readFileSync(new URL('../src/core/movie-view.ts', import.meta.url), 'utf8')
   assert.deepEqual([...core.matchAll(/^import .*$/gm)].map((match) => match[0]), ["import type { Entry } from './view-model.ts'"])
   assert.doesNotMatch(core, /\bfetch\b|WebSocket|setTimeout|setInterval|Date\.now|localStorage|console\./)
+})
+
+test('the request helper names only its own card and keeps nothing outside the sheet', () => {
+  const core = readFileSync(new URL('../src/core/movie-actions.ts', import.meta.url), 'utf8')
+  assert.deepEqual([...core.matchAll(/^import .*$/gm)].map((match) => match[0]), ["import type { MovieRow } from './movie-view.ts'"])
+  assert.deepEqual([...core.matchAll(/send<T>\(([^)]*)\)/g)].map((match) => match[1]), ["'movie', epoch, body"])
+  assert.doesNotMatch(core, /\bfetch\b|WebSocket|setTimeout|setInterval|Date\.now|localStorage|console\.|media_dashboard|script\./)
 })
