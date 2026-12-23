@@ -90,6 +90,8 @@ export interface Countdown {
 }
 
 export interface Entry {
+  /** A room row as the gateway sent it. The room's own files check any other field before they use it. */
+  raw?: Model
   /** The gateway selects and names room readings. Neither field supplies a value. */
   glanceLabel?: string
   glanceOrder?: number
@@ -389,6 +391,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     delete clean.last_changed
   }
   const entry: Entry = { key, label, group, kind, state, attributes: clean }
+  if (room) entry.raw = raw
   if (!room && group === 'health' && (kind === 'checker' || kind === 'dependency') && isModel(raw.healthReport)) {
     entry.healthReport = raw.healthReport
   }
