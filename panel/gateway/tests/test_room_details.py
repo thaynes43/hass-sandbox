@@ -36,7 +36,7 @@ from tests.test_lan_controls import READER, SECOND, LanHarness, identities, stat
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
 
 NEW = {
-    LAMP: ("warmth", "color"), SHADE: ("position", "tilt"), PLAYER: ("next", "previous", "mute", "off", "louder", "quieter", "toggle"),
+    LAMP: ("warmth", "color"), SHADE: ("position", "tilt", "tilt_open", "tilt_close"), PLAYER: ("next", "previous", "mute", "off", "louder", "quieter", "toggle"),
 }
 LIGHT = {
     "supported_color_modes": ["color_temp", "xy"], "color_mode": "color_temp", "brightness": 128,
@@ -118,13 +118,13 @@ def test_without_the_matching_grant_the_switch_adds_nothing(entity: str, grants:
 def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
     policy = compiled().policy
     data: dict[str, set[Any]] = {}
-    for name in ("warmth", "color", "position", "tilt", *NEW[PLAYER]):
+    for name in ("warmth", "color", *NEW[SHADE], *NEW[PLAYER]):
         for spec in (a for a in policy.actions.values() if a.action_id.endswith("." + name)):
             for call in spec.allowed_calls:
                 assert isinstance(call, DetailCall) and call.well_formed
                 data.setdefault(f"{call.domain}.{call.service}", set()).add(str(call.service_data()))
     assert set(data) == {
-        "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position",
+        "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position", "cover.open_cover_tilt", "cover.close_cover_tilt",
         "media_player.media_next_track", "media_player.media_previous_track", "media_player.volume_mute",
         "media_player.turn_off", "media_player.volume_up", "media_player.volume_down",
         "media_player.media_play_pause",
@@ -181,7 +181,7 @@ def test_details_say_only_what_the_device_reports() -> None:
     for broken in ("color_temp", [1], ["x" * 40], None):
         assert "details" not in reading(LAMP, "on", LIGHT | {"supported_color_modes": broken})
     assert reading(LAMP, "on", LIGHT | {"hs_color": [400, 5], "color_mode": "xy"})["details"]["color"] == {}
-    assert reading(SHADE, "open", COVER)["details"] == {"position": 40, "tilt": 0}
+    assert reading(SHADE, "open", COVER)["details"] == {"position": 40, "tilt": 0, "tilting": True}
     assert "details" not in reading(SHADE, "open", COVER | {"supported_features": 11})
     assert reading(PLAYER, "playing", SPEAKER)["details"] == {"next": True, "previous": True, "muted": False}
     # Read for the commands only: the item's own attribute list does not grow.

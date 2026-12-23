@@ -14,10 +14,12 @@
 
   const glyphs = {
     power: 'M12 3v9M7 6a8 8 0 1 0 10 0', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
+    slats: 'M4 4h16M4 9h16M4 14h16M4 19h16', shut: 'M4 4h16v16H4ZM4 9h16M4 14h16',
     up: 'M12 20V4m-7 7 7-7 7 7', stop: 'M6 6h12v12H6Z', down: 'M12 4v16m-7-7 7 7 7-7',
     play: 'M7 4l13 8-13 8Z', pause: 'M8 5v14M16 5v14', toggle: 'M3 5l9 7-9 7ZM16 6v12M20.5 6v12', previous: 'M19 5 9 12l10 7ZM5 5v14', next: 'M5 5l10 7-10 7ZM19 5v14',
     sound: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11', silent: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9.5l5 5m0-5-5 5',
   } as const
+  const SHADE: Record<string, keyof typeof glyphs> = { Open: 'up', Stop: 'stop', Close: 'down', 'Tilt Open': 'slats', 'Tilt Close': 'shut' }
   type Act = { enabled: boolean; pending: boolean; invoke(): void }
 
   const { kind, label } = $derived(entry)
@@ -181,11 +183,14 @@
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || (kind === 'cover' && entrance))}
       <EntryControls {entry} />
     {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'cover' && buttons.length}
-      <div class="row">
-        {#each buttons as button (button.id)}
-          {@render key(button, `${button.label} ${label}`, button.label, ({ Open: 'up', Stop: 'stop', Close: 'down' } as const)[button.label], button.id)}
-        {/each}
-      </div>
+      {#each [/^device-(?!tilt)/, /-tilt/] as row (row)}
+        {@const keys = buttons.filter(button => row.test(button.id))}
+        {#if keys.length}
+          <div class="row">
+            {#each keys as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, SHADE[button.label], button.id)}{/each}
+          </div>
+        {/if}
+      {/each}
     {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'scene'}
       {#each buttons as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, 'play', button.id, 'main')}{/each}
     {/if}

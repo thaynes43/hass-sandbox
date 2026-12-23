@@ -8,6 +8,7 @@
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
   import { planRoom, type Bank } from '../core/room-plan.ts'
   import { roomLayout, shadePresets } from '../core/room-sections.ts'
+  import { tilting } from '../core/tilting.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
@@ -52,9 +53,10 @@
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
   let windowHeight = $state.raw(0)
-  // A grouped shade with buttons this display may press needs a second row for them.
+  // A shade with presets or tilt keys this display may press needs a second row for them.
   const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
-    entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
+    entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate')) ||
+      (!!grants?.includes(entry.key + '.tilt_open') && tilting(entry))))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }

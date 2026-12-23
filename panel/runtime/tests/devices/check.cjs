@@ -7,6 +7,7 @@ const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 const { main: moving } = require('./moving.cjs')
 const { main: players } = require('./players.cjs')
+const { main: shades } = require('./shades.cjs')
 
 async function bounded(promise, task) {
   let timer
@@ -274,4 +275,4 @@ async function run() {
     }
   }
 }
-run().then(moving).then(players).catch(error => { console.error(error); process.exitCode = 1 })
+run().then(moving).then(players).then(shades).catch(error => { console.error(error); process.exitCode = 1 })

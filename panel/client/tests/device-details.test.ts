@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bindRoom } from '../src/core/device-controls.ts'
+import { tilting } from '../src/core/tilting.ts'
 import { deviceDetails, FAVORITES, kelvin } from '../src/core/device-details.ts'
 import type { Model } from '../src/core/protocol.ts'
 import type { SessionState } from '../src/core/session.ts'
@@ -132,4 +133,27 @@ test('a TV offers Off, steps and one key for play or pause only as it reports th
   const speaker = tv('playing', { next: true, muted: false }, .3)
   assert.deepEqual([speaker.more.off, speaker.more.toggle], [undefined, undefined])
   for (const state of ['off', 'standby', null]) assert.ok(!tv(state, bar).more.off?.enabled)
+})
+
+test('a shade offers Tilt Open and Tilt Close only as it reports them, until its slats are there', () => {
+  const ops = ['shade_open', 'shade_stop', 'shade_close', 'tilt_open', 'tilt_close']
+  let count = 0
+  const shade = (state: string, details: Model) => {
+    const opened = open('cover', state, details, ops)
+    // Each its own shade: one that has had the keys keeps their place.
+    const entry = { ...opened.entry, key: `shade_${count++}` }
+    return { ...opened, keys: ['tilt_open', 'tilt_close'].map(op => opened.controls.action(opened.entry, op as 'tilt_open')), had: tilting(entry), entry }
+  }
+  const able = (state: string, details: Model) => shade(state, details).keys.map(key => key?.enabled)
+  assert.deepEqual(able('closed', { position: 0, tilt: 0, tilting: true }), [true, false])
+  assert.deepEqual(able('closed', { position: 0, tilt: 98, tilting: true }), [false, true])
+  assert.deepEqual(able('closed', { position: 0, tilt: 50, tilting: true }), [true, true])
+  assert.deepEqual(able('open', { position: 100, tilt: 0, tilting: true }), [true, false], 'up, it comes down to tilt')
+  assert.deepEqual(able('opening', { position: 60, tilt: 98, tilting: true }), [true, true], 'on its way that is an old reading')
+  assert.deepEqual(able('closed', { position: 0, tilt: 50 }), [false, false])
+  assert.equal(shade('closed', { position: 0, tilt: 50 }).had, false)
+  const { keys, calls, entry, had } = shade('closed', { position: 0, tilt: 50, tilting: true })
+  for (const key of keys) key?.invoke()
+  assert.deepEqual([calls, had], [[['tilt_open', {}], ['tilt_close', {}]], true])
+  assert.equal(tilting({ ...entry, state: null, raw: { state: null } } as typeof entry), true, 'it keeps their place while it does not answer')
 })

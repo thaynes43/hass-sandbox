@@ -4,28 +4,8 @@ const { chromium } = require('playwright')
 const { script } = require('../test-bundle.cjs')
 const { stage } = require('./stage.cjs')
 
-async function check({ page, id, detail, exchange, quiet, touch, open, back }) {
-  let sent = 0
+async function check({ id, detail, exchange, quiet, places, tap, open, back }) {
   const tv = (a, s) => ({ device: 'tv', ...(a && { a }), ...(s && { s }) })
-  /** The place of every key and slider of the sheet. */
-  const places = () => detail.locator('button, .slide').evaluateAll(all => all.map(el => {
-    const { x, y, width, height } = el.getBoundingClientRect()
-    return [x, y, width, height]
-  }))
-  /** One real tap. The device reports `meanwhile`, under the finger, and `then` once the command has left. */
-  async function tap(locator, { meanwhile = [], command, call, answers = ['accepted'], then }) {
-    const box = await locator.boundingBox()
-    assert.ok(box && box.width >= 48 && box.height >= 48, 'a full touch target')
-    const before = await places()
-    await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
-    await quiet(meanwhile, 'nothing is sent before the release')
-    await touch('touchEnd')
-    const { commands, calls, results } = await exchange()
-    assert.deepEqual({ commands, calls, results }, { commands: [command], calls: [call], results: answers })
-    assert.deepEqual(await places(), before, 'no key moves with a press')
-    sent++
-    if (then) assert.deepEqual((await exchange([{ ...then, ours: true }])).results, ['confirmed'])
-  }
   const loud = 'Turn off Synthetic Tv'
 
   await open('tv')
@@ -57,7 +37,6 @@ async function check({ page, id, detail, exchange, quiet, touch, open, back }) {
   const { commands, calls } = await exchange()
   assert.deepEqual({ commands, calls }, { commands: [['volume', { percent: 31 }]], calls: [['volume_set', { volume_level: 0.31 }]] })
   assert.deepEqual((await exchange([{ ...tv({ volume_level: 0.31 }), ours: true }])).results, ['confirmed'])
-  sent++
 
   // Between two apps, and while one starts, the keys stay where they are.
   const keys = await places()
@@ -76,16 +55,14 @@ async function check({ page, id, detail, exchange, quiet, touch, open, back }) {
   await open('speaker')
   assert.equal(await off.count(), 0, 'a speaker that cannot be switched off has no such key')
   await back()
-  return sent
 }
 
 async function main() {
   const bundle = await script('device-driver.ts')
   const browser = await chromium.launch({ args: ['--disable-background-networking', '--mute-audio'] })
   try {
-    let sent = 0
-    for (const [width, height] of [[1920, 1080], [1280, 720]]) sent += await stage(browser, bundle, { width, height }, check)
-    console.log(`${sent} presses on a TV landed once each, and no key moved with one.`)
+    for (const [width, height] of [[1920, 1080], [1280, 720]]) await stage(browser, bundle, { width, height }, check)
+    console.log('Every press on a TV landed once, and no key moved with one.')
   } finally { await browser.close() }
 }
 module.exports = { main }

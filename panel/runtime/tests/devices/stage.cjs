@@ -54,8 +54,24 @@ async function stage(browser, bundle, { width, height }, check) {
       await detail.waitFor({ state: 'hidden' })
       await quiet()
     }
+    /** The place of every key and slider on show: in the sheet while it is open, or else in the room. */
+    const places = () => page.locator('.room').evaluate(room => [...(room.querySelector('[data-testid="device-detail"]') ?? room).querySelectorAll('button, .slide')]
+      .map(el => { const { x, y, width, height } = el.getBoundingClientRect(); return [x, y, width, height] }))
+    /** One real tap. The device reports `meanwhile`, under the finger, and `then` once the command has left. */
+    async function tap(locator, { meanwhile = [], command, call, answers = ['accepted'], then }) {
+      const box = await locator.boundingBox()
+      assert.ok(box && box.width >= 48 && box.height >= 48, 'a full touch target')
+      const before = await places()
+      await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+      await quiet(meanwhile, 'nothing is sent before the release')
+      await touch('touchEnd')
+      const { commands, calls, results } = await exchange()
+      assert.deepEqual({ commands, calls, results }, { commands: [command], calls: [call], results: answers })
+      assert.deepEqual(await places(), before, 'no key moves with a press')
+      if (then) assert.deepEqual((await exchange([{ ...then, ours: true }])).results, ['confirmed'])
+    }
     await exchange()
-    const result = await check({ page, id, detail, keys, grants, exchange, quiet, touch, open, back })
+    const result = await check({ page, id, detail, keys, grants, exchange, quiet, touch, places, tap, open, back })
     assert.deepEqual(faults, [])
     return result
   } finally {

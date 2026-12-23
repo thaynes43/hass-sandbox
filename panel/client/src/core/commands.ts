@@ -27,13 +27,13 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
       group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
     case 'cover': return group === (home ? 'garage' : 'covers') && (
       ((home || garage) && /^(open|close|stop)_door$/.test(action)) ||
-      (!home && /^(shade_(open|close|stop)|position|tilt)$/.test(action)))
+      (!home && /^(shade_(open|close|stop)|position|tilt|tilt_(open|close))$/.test(action)))
     default: return false
   }
 }
 
 const MOTIONS: Record<string, RegExp | undefined> = {
-  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|tilt)$/,
+  stop_door: /\.(open|close)_door$/, shade_stop: /\.(shade_(open|close)|position|tilt|tilt_(open|close))$/,
 }
 
 /** Whether this operation is the Stop for that action: a garage's or a shade's own. */

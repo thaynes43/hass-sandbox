@@ -5,7 +5,8 @@ each command needs the matching grant on the same exact room item. The grants fi
 schema and the admitted displays do not change:
 
 - a light's ``level`` grant adds ``warmth`` (color temperature) and ``color``
-- a known shade's open and close grants together add ``position`` and ``tilt``
+- a known shade's open and close grants together add ``position`` and ``tilt``, and the keys in
+  ``room_tilt``
 - a speaker's ``volume`` grant adds ``next``, ``previous`` and ``mute``, and what
   ``room_players`` has for TVs
 
@@ -70,6 +71,8 @@ _DATA: Mapping[tuple[str, str, str | None], Callable[[Any], bool]] = MappingProx
     ),
     ("cover", "set_cover_position", "position"): lambda v: type(v) is int and 0 <= v <= 100,
     ("cover", "set_cover_tilt_position", "tilt_position"): lambda v: type(v) is int and 0 <= v <= 100,
+    ("cover", "open_cover_tilt", None): lambda v: v is None,
+    ("cover", "close_cover_tilt", None): lambda v: v is None,
     ("media_player", "volume_mute", "is_volume_muted"): lambda v: type(v) is bool,
     ("media_player", "media_next_track", None): lambda v: v is None,
     ("media_player", "media_previous_track", None): lambda v: v is None,
@@ -311,6 +314,7 @@ def _speaker_actions(feature: ConnectedFeature) -> list[ActionSpec]:
 def add_room_details(policy: Policy) -> Policy:
     """``policy`` with the extra commands of each room item that already has the matching grant."""
     from panel_gateway.room_players import player_details, with_player
+    from panel_gateway.room_tilt import tilt_details, tilt_keys
 
     features = dict(policy.features)
     added: set[str] = set()
@@ -326,7 +330,7 @@ def add_room_details(policy: Policy) -> Policy:
             if kind == ("light", "lights") and "level" in granted:
                 actions, details = _light_actions(feature), light_details
             elif kind == ("cover", "covers") and {"shade_open", "shade_close"} <= granted and (view_id, feature.entity) in KNOWN_SHADES:
-                actions, details = _shade_actions(feature), shade_details
+                actions, details = [*_shade_actions(feature), *tilt_keys(feature)], tilt_details
             elif kind == ("media_player", "media") and "volume" in granted:
                 feature, extra = with_player(feature, granted)
                 actions, details = [*_speaker_actions(feature), *extra], player_details

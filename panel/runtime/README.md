@@ -24,7 +24,7 @@ Set these values explicitly in the deployment environment.
 | `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel, or after half an hour if nobody answers its question. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
-| `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt and track commands to room devices that already have the matching grant. Off by default. See below. |
+| `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt, track and TV commands to room devices that already have the matching grant. Off by default. See below. |
 | `PANEL_HEALTH_REPAIR` | Set to `1` to add Repair, Cancel and auto-repair to the Health sheet of a control display. A repair cuts the power of real equipment, so it is off by default. Requires `PANEL_CARD_ACTIONS`. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
@@ -91,13 +91,15 @@ already grants. It needs no new grant, and only the control displays get them:
 | Existing room grant | Added commands |
 | --- | --- |
 | Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
-| Known shade open and close, both | `position` and `tilt`, whole percents |
+| Known shade open and close, both | `position` and `tilt`, whole percents; `tilt_open` and `tilt_close` where the shade reports both |
 | Speaker or TV `volume` | `next`, `previous` and `mute`; for a TV also `off`, and `louder` and `quieter` where it takes no level |
 | TV `volume`, `play` and `pause`, all three | `toggle`, Play or Pause in one key while it only says that it is on |
 
 Most shades tilt only with the cloth down, and a tilt sent to an open one could
 run it all the way down. So `tilt` is refused unless the shade reports position
-0, or a tilt above 0 while it is neither opening nor closing.
+0, or a tilt above 0 while it is neither opening nor closing. The keys Tilt Open
+and Tilt Close are HA's own two services, as on the original dashboard: they
+work at any height, and a shade that is up may come down first.
 
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches
