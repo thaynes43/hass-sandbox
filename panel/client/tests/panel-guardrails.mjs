@@ -116,8 +116,8 @@ function previewStyle(file, owner, directive) {
   }
   // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
-    return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
-      'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
+    return ['style:--size={style?.size}', 'style:--title-size={style?.titleSize}', 'style:--y={style?.position}',
+      'style:--title-y={style?.titlePosition}', 'style:--time={style?.color}'].includes(directive)
   }
   return false
 }
