@@ -28,7 +28,14 @@ registerHooks({
     // SSR never runs onMount. Omit its browser-only import and choose the initial read state.
     if (pathname.endsWith('/ClimateDetail.svelte')) {
       source = source.replace("import { connectClimate } from '../core/climate-connection.ts'", '')
-      if (!searchParams.has('readonly')) source = source.replace('zones: [], ready: false', 'zones: [], ready: true')
+      if (searchParams.has('modes')) {
+        const zones = [
+          { key: 'a1', members: [], range: null, modes: { mode: 'heat', choices: ['off', 'heat', 'auto'], targets: [70, null, null] } },
+          { key: 'a2', members: [], range: null, modes: { mode: 'off', choices: ['off', 'heat_cool'], targets: [null, null, null] } },
+        ]
+        source = source.replace('zones: [], ready: false', `zones: ${JSON.stringify(zones)}, ready: true`)
+          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: () => true, setMode() {} })')
+      } else if (!searchParams.has('readonly')) source = source.replace('zones: [], ready: false', 'zones: [], ready: true')
     }
     const key = searchParams.get('opened')
     if (key !== null) {
@@ -128,6 +135,22 @@ test('before a successful read or while stale the climate list keeps readings wi
     assert.deepEqual(ids(html, 'open').sort(), Object.keys(MODEL))
     assert.ok(html.includes('67.5°'))
   }
+})
+
+test('the controls build shows each floor’s own choices, with only the reported mode selected', async () => {
+  const module = await import(`${VIEW.href}?modes=1`) as { default: Component<{ entries: readonly Entry[]; now: number; stale?: boolean }> }
+  const drawModes = (entries: readonly Entry[], stale = false) => render(module.default, { props: { entries, now: NOW, stale } }).body
+  const both = read({ a1: MODEL.a1, a2: raw('climate', 'Made-up upper', 'off') })
+  const html = drawModes(both)
+  assert.deepEqual(ids(html, 'climate-mode'), ['off', 'heat', 'auto', 'off', 'heat_cool'])
+  assert.match(html, /aria-label="Made-up lower mode"/)
+  assert.match(html, /aria-label="Made-up upper mode"/)
+  assert.equal(html.match(/aria-pressed="true"/g)?.length, 2)
+  assert.match(html, /data-testid="climate-mode-heat"[^>]*aria-pressed="true"[^>]*disabled/)
+  assert.match(html, /data-testid="climate-mode-heat_cool"[^>]*aria-pressed="false"[^>]*>Heat\/Cool/)
+  const changed = read({ a1: raw('climate', 'Made-up lower', 'heat', { temperature: 69 }), a2: MODEL.a2 })
+  assert.deepEqual(ids(drawModes(changed), 'climate-mode'), [])
+  assert.deepEqual(ids(drawModes(both, true), 'climate-mode'), [])
 })
 
 test('an open thermostat or sensor shows its own live values, every attribute and a way back', async () => {
