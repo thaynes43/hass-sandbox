@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
-  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type Write } from '../core/movie-actions.ts'
+  import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieMeta, movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
   import { moviePosters as queue } from '../core/movie-posters.ts'
@@ -32,8 +32,8 @@
   let pending = $state.raw<Write | null>(null)
   let note = $state.raw('')
   let asking = $state.raw(false)
-  let showHidden = $state.raw(false)
-  let day = $state.raw('')
+  let showHidden = $state.raw('')
+  let expanded = $state.raw<string[]>([])
   const mine = $derived(interactive ? titleOf(held, chosen?.row) : undefined)
   const more = $derived(extra && extra.key === mine?.key ? extra : null)
   const facts = $derived(chosen?.row ? titleFacts(interactive ? withExtra(chosen.row, more) : chosen.row) : null)
@@ -85,7 +85,7 @@
       const found = await requests.detail(key, () => wanted === key)
       if (found && wanted === key) {
         extra = found
-        day = found.showtimes.days[0]?.date ?? ''
+        expanded = found.showtimes.days.slice(0, 1).map(day => day.date)
       }
     } catch (error) {
       if (wanted === key) missing = failure(error, 'detail')
@@ -121,13 +121,14 @@
     pending = null
   }
 
-  async function open(row: MovieRow) {
+  async function open(row: MovieRow, confirm = false) {
     pick = pickOf(row)
-    asking = false
+    asking = confirm
     note = ''
     await tick()
     sheet.scrollTop = 0
-    focusBack()
+    if (confirm) await ask()
+    else focusBack()
   }
 
   async function close() {
@@ -148,226 +149,322 @@
   }
 </script>
 
-<div class="movies" class:illustrated class:open={!!chosen || !!held || !!note} data-testid="movie-detail" role="presentation" {onkeydown} bind:this={sheet}>
-  <!-- What became of a write stays on screen, even when the lists cannot be read after it. -->
-  {#if interactive && (held || note)}
-    <div class="tools" data-testid="movie-tools">
-      {#if can('refresh')}<button type="button" class="chip" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>Refresh</button>{/if}
-      {#if held?.hidden.length}
-        <button type="button" class="chip" data-testid="movie-hidden" aria-expanded={showHidden} onclick={() => showHidden = !showHidden}>Hidden titles {held.hidden.length}</button>
-      {/if}
-      <span class="muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
-    </div>
-    {#if showHidden && held?.hidden.length}
-      <section class="card hidden" aria-label="Hidden titles">
-        {#each held.hidden as title, index (index)}
-          <div class="gone">
-            <span>{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
-            {#if can('restore')}
-              <button type="button" class="chip" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+<!-- The same commands are available beneath a poster and in its detail.
+     Asking from a shelf opens that film, keeping the confirmation away from the first tap. -->
+{#snippet actions(item: MovieTitle, row?: MovieRow)}
+  {#if can('like')}
+    <button type="button" data-testid={row ? 'movie-shelf-like' : 'movie-like'} aria-label={row && 'Like ' + item.title}
+      aria-pressed={item.liked} disabled={!!pending} onclick={() => write('like', item.key, !item.liked)}>
+      <span aria-hidden="true">{item.liked ? '♥' : '♡'}</span>
+      {#if !row}{item.liked ? 'Liked' : 'Like'}{/if}
+    </button>
+  {/if}
+  {#if can('dismiss')}
+    <button type="button" data-testid={row ? 'movie-shelf-dismiss' : 'movie-dismiss'} aria-label={row && 'Dismiss ' + item.title}
+      disabled={!!pending} onclick={() => row ? open(row, true) : ask()}>
+      <span class="dismiss"><Icon name="close" /></span>
+      {#if !row}Dismiss{/if}
+    </button>
+  {/if}
+{/snippet}
+
+<div class="movies" class:illustrated data-testid="movie-detail" role="presentation" {onkeydown}>
+  <div class="body" bind:this={sheet}>
+    {#if chosen}
+      <section class="chosen" aria-label="Title details" data-testid="movie-title">
+        <div class="row">
+          <button type="button" class="back" data-testid="movie-back" onclick={close}><Icon name="back" />Back to titles</button>
+          <p class="muted">{chosen.shelf}</p>
+        </div>
+        {#if chosen.row && facts}
+          <div class="about">
+            {#if chosen.row.art}
+              <div class="print"><Poster {queue} revision={chosen.row.art} title={chosen.row.title} /></div>
             {/if}
+            <div class="words">
+              <h2>{chosen.row.title}</h2>
+              {#if facts.ratings.length}
+                <p class="ratings">
+                  {#each facts.ratings as rating (rating.label)}
+                    <span>{rating.label} {rating.value}</span>
+                  {/each}
+                </p>
+              {/if}
+              {#each facts.lines as line, index (index)}
+                <p class="muted">{line}</p>
+              {/each}
+              {#if interactive && mine && (can('like') || can('dismiss'))}
+                <div class="actions">
+                  {#if asking && can('dismiss')}
+                    <span>Dismiss this title?</span>
+                    <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
+                    <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
+                    <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                  {:else}
+                    {@render actions(mine)}
+                  {/if}
+                </div>
+              {/if}
+            </div>
           </div>
-        {/each}
+          {#if facts.tagline}<p class="muted tagline">“{facts.tagline}”</p>{/if}
+          {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
+          {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
+          {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
+          {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+          {#if interactive && more && (days.length || more.showtimes.note)}
+            <div class="shows" data-testid="movie-showtimes">
+              <h2>Showtimes</h2>
+              {#if more.showtimes.note}<p class="muted">{more.showtimes.note}</p>{/if}
+              {#each days as day (day.date)}
+                {@const openDay = expanded.includes(day.date)}
+                <button type="button" class="dayhead" aria-expanded={openDay}
+                  onclick={() => expanded = openDay ? expanded.filter(d => d !== day.date) : [...expanded, day.date]}>
+                  <span aria-hidden="true">{openDay ? '▾' : '▸'}</span>
+                  {showDay(day.date, now)}
+                  <span class="muted ell">{day.theaters.map(t => t.name + ' (' + t.times.length + ')').join(' · ')}</span>
+                </button>
+                {#if openDay}
+                  {#each day.theaters as theater (theater.name)}
+                    <p>{theater.name}</p>
+                    <p class="ratings">{#each theater.times as time (time)}<span>{time}</span>{/each}</p>
+                  {/each}
+                {/if}
+              {/each}
+            </div>
+          {/if}
+        {:else}
+          <p class="muted" role="status">
+            {chosen.reported ? 'This title is no longer listed.' : 'This list is not reported right now.'}
+          </p>
+        {/if}
       </section>
     {/if}
-  {/if}
-  {#if chosen}
-    <section class="card chosen" aria-label="Title details" data-testid="movie-title">
-      <button type="button" class="chip back" data-testid="movie-back" onclick={close}><Icon name="back" />Back to titles</button>
-      {#if chosen.row && facts}
-        <div class="about" class:pictured={!!chosen.row.art}>
-          {#if chosen.row.art}<Poster {queue} revision={chosen.row.art} title={chosen.row.title} />{/if}
-          <div class="words">
-            <h2>{chosen.row.title}</h2>
-            <p class="muted">{chosen.shelf}</p>
-            {#if facts.ratings.length}
-              <p class="ratings">
-                {#each facts.ratings as rating (rating.label)}
-                  <span>{rating.label} {rating.value}</span>
-                {/each}
-              </p>
+
+    <div class="catalog">
+      {#each shelves as shelf (shelf.id)}
+        {@const hidden = interactive && held?.hidden.filter(title => title.category === shelf.id)}
+        <section aria-label={shelf.label}>
+          <h2><Icon name={shelf.icon} />{shelf.id.startsWith('plex') ? 'Plex ' + shelf.tab : shelf.label}</h2>
+          <div class="railwrap">
+            {#if illustrated && (shelf.rows?.length ?? 0) > 2}
+              {#each [-1, 1] as direction (direction)}
+                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label}
+                  onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
+                  <Icon name={direction < 0 ? 'back' : 'next'} />
+                </button>
+              {/each}
             {/if}
-            {#each facts.lines as line, index (index)}
-              <p>{line}</p>
-            {/each}
-            {#if facts.tagline}<p class="muted">“{facts.tagline}”</p>{/if}
-            {#if interactive && more?.facts.summary}<p data-testid="movie-summary">{more.facts.summary}</p>{/if}
-            {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
-            {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
-            {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
-            {#if interactive && mine && (can('like') || can('dismiss'))}
-              <div class="tools">
-                {#if asking && can('dismiss')}
-                  <span>Dismiss this title?</span>
-                  <!-- Keep comes first: a double tap on Dismiss must not land on the second one. -->
-                  <button type="button" class="chip" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
-                  <button type="button" class="chip fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
-                {:else}
-                  {#if can('like')}
-                    <button type="button" class="chip" data-testid="movie-like" aria-pressed={mine.liked} disabled={!!pending} onclick={() => write('like', mine.key, !mine.liked)}>{#if mine.liked}<Icon name="check" />Liked{:else}Like{/if}</button>
+            <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
+              {#each shelf.rows ?? [] as row, index (index)}
+                {@const item = interactive ? titleOf(held, row) : undefined}
+                <div class="tile" class:selected={isPicked(row, chosen)}>
+                  <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
+                    {#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}
+                    <span data-testid="movie-row">{row.title}</span>
+                    {#if item?.liked}<span class="liked" role="img" aria-label="Liked">♥</span>{/if}
+                    <span class="muted">{illustrated && row.details?.subtitle || movieMeta(row)}</span>
+                  </button>
+                  {#if interactive && item}
+                    <div class="quick">{@render actions(item, row)}</div>
                   {/if}
-                  {#if can('dismiss')}
-                    <button type="button" class="chip" data-testid="movie-dismiss" disabled={!!pending} onclick={ask}>Dismiss</button>
+                </div>
+              {:else}
+                <p class="muted">{shelf.rows ? 'Nothing listed' : 'Not reported'}</p>
+              {/each}
+            </div>
+          </div>
+          {#if hidden && hidden.length}
+            <button type="button" class="hidden" data-testid="movie-hidden" aria-expanded={showHidden === shelf.id}
+              onclick={() => showHidden = showHidden === shelf.id ? '' : shelf.id}>Hidden titles {hidden.length}</button>
+            {#if showHidden === shelf.id}
+              {#each hidden as title, index (index)}
+                <div class="row">
+                  <span class="grow">{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
+                  {#if can('restore')}
+                    <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
                   {/if}
-                {/if}
-              </div>
+                </div>
+              {/each}
             {/if}
-          </div>
-        </div>
-        {#if interactive && more && (days.length || more.showtimes.note)}
-          <div class="shows" data-testid="movie-showtimes">
-            <h2>Showtimes</h2>
-            {#if more.showtimes.note}<p class="muted">{more.showtimes.note}</p>{/if}
-            {#each days as each (each.date)}
-              <button type="button" class="chip dayhead" aria-expanded={day === each.date} onclick={() => day = day === each.date ? '' : each.date}>
-                {showDay(each.date, now)}
-              </button>
-              {#if day === each.date}
-                {#each each.theaters as theater (theater.name)}
-                  <p>{theater.name}</p>
-                  <p class="ratings">{#each theater.times as time (time)}<span>{time}</span>{/each}</p>
-                {/each}
-              {/if}
-            {/each}
-          </div>
-        {/if}
-      {:else}
-        <p class="muted" role="status">
-          {chosen.reported ? 'This title is no longer listed.' : 'This list is not reported right now.'}
-        </p>
-      {/if}
-    </section>
-  {/if}
-  <div class="catalog">
-    {#each shelves as shelf (shelf.id)}
-      <section class="card" aria-label={shelf.label}>
-        <div class="shelfhead">
-          <h2>{shelf.label}{#if shelf.rows?.length} <span class="muted">{shelf.rows.length}</span>{/if}</h2>
-          {#if illustrated && (shelf.rows?.length ?? 0) > 7}
-            {#each [-1, 1] as direction (direction)}
-              <button type="button" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label}
-                onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
-                <Icon name={direction < 0 ? 'back' : 'next'} />
-              </button>
-            {/each}
           {/if}
-        </div>
-        <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
-          {#each shelf.rows ?? [] as row, index (index)}
-            <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
-              {#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}
-              <span data-testid="movie-row">{row.title}</span>
-              {#if interactive && titleOf(held, row)?.liked}
-                <span class="liked" role="img" aria-label="Liked">♥</span>
-              {/if}
-              <span class="muted">{movieMeta(row)}</span>
-            </button>
-          {:else}
-            <p class="film muted">{shelf.rows ? 'Nothing listed' : 'Not reported'}</p>
-          {/each}
-        </div>
-      </section>
-    {/each}
+        </section>
+      {/each}
+    </div>
+    <div class="stack">
+      {#each entries as entry (entry.key)}
+        <FactCard {entry} {now} look="title" />
+      {:else}
+        <p class="muted">This is no longer reported.</p>
+      {/each}
+    </div>
   </div>
-  <div class="stack scroll">
-    {#each entries as entry (entry.key)}
-      <FactCard {entry} {now} look="title" />
-    {:else}
-      <p class="card muted">This is no longer reported.</p>
-    {/each}
-  </div>
+
+  <!-- A write result stays visible even when the lists cannot be read after it. -->
+  {#if interactive && (held || note)}
+    <div class="row footer" data-testid="movie-tools">
+      <span class="grow muted" role="status">{pending ? 'Sending…' : note || ago(held?.updated, now)}</span>
+      {#if can('refresh')}<button type="button" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>↻ Refresh</button>{/if}
+    </div>
+  {/if}
 </div>
 
 <style>
-  .movies, .catalog {
-    display: grid;
+  .movies {
+    --tap: 44px;
+    display: flex;
+    flex-direction: column;
     flex: 1;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr) 24%;
-    gap: var(--gap);
     min-height: 0;
-  }
-  .catalog { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  section { display: flex; flex-direction: column; gap: 12px; }
-  .films, .illustrated, .open { overflow: auto; }
-  .film {
-    position: relative;
-    font: 500 clamp(15px, 1.7vh, 19px)/1.18 var(--font);
-    padding: 6px;
+    font: 400 clamp(13px, 1.4vh, 16px)/1.35 var(--font);
     overflow-wrap: anywhere;
   }
-  button.film { display: block; width: 100%; }
-  .film[aria-pressed='true'] {
-    background: var(--selected);
-    color: var(--on-selected);
-    border-radius: 10px;
-  }
-  .film[aria-pressed='true'] > .muted { color: inherit; }
-  .film > span { display: block; }
-  .film > .muted { font-size: .89em; font-weight: 400; margin-top: 3px; }
-  .film > .liked { position: absolute; top: 6px; right: 6px; color: var(--on-selected); background: var(--selected); padding: 4px 7px; border-radius: var(--pill); }
-  .movies:not(.illustrated) .film { padding-right: 32px; }
-  .movies:not(.illustrated) .catalog section { min-height: 0; }
-  .movies:not(.illustrated).open .films { max-height: 52vh; }
-  .stack > :global(*) { flex: none; }
-
-  .shelfhead { display: flex; gap: var(--gap); align-items: center; }
-  h2 { flex: 1; }
-  h2 span { margin-left: 8px; font: var(--detail); padding: 2px 9px; border-radius: 18px; background: var(--high); }
-  .shelfhead button { display: grid; place-items: center; width: 50px; height: 50px; background: var(--high); border-radius: 50%; }
-
-  .chosen, .hidden { margin-bottom: var(--gap); }
-  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .movies > .tools { margin-bottom: var(--gap); font: 400 16px/1.3 var(--font); }
-  .movies .chip { min-height: 48px; padding-inline: 16px; font: 500 16px/1.2 var(--font); }
-  .movies .shelfhead h2 { font-size: clamp(18px, 2.1vh, 23px); }
-  .words p, .shows { font: 400 clamp(16px, 1.7vh, 18px)/1.35 var(--font); }
-  .words .ratings { font-size: 15px; }
-  .card .chip:not(.fail) { background: var(--high); }
-  .card .chip[aria-pressed='true'], .card .chip[aria-expanded='true'] { background: var(--selected); color: var(--on-selected); }
-  .chip:disabled { opacity: 0.6; }
-  .gone { display: flex; align-items: center; gap: var(--gap); }
-  .gone > span { flex: 1; font: var(--label); overflow-wrap: anywhere; }
-  .shows { display: flex; flex-direction: column; gap: 10px; }
-  .dayhead { justify-content: flex-start; }
-  .back { align-self: flex-start; background: var(--high); }
-  .about { display: grid; gap: 20px; }
-  .pictured { grid-template-columns: clamp(105px, 16vh, 185px) minmax(0, 1fr); --poster-height: clamp(157px, 24vh, 278px); }
-  .words { display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
-  .words h2 { flex: none; }
-  .ratings { display: flex; flex-wrap: wrap; gap: 8px; }
-  .ratings span { padding: 4px 12px; border-radius: 18px; background: var(--high); }
-
-  .illustrated, .open { display: block; }
-  .illustrated .catalog { display: grid; grid-template: none / minmax(0, 1fr); }
-  .illustrated .stack, .open .stack { margin-top: var(--gap); }
-  .illustrated .catalog section { padding: 7px 12px 10px; gap: 4px; }
-  .illustrated .shelfhead button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
-  .illustrated .films {
+  .body, .films {
+    overflow: auto;
     scrollbar-width: thin;
+    scrollbar-color: #fff3 transparent;
+  }
+  .body { flex: 1; padding: 4px; }
+  button, h2, .actions, .ratings, .about, .quick { display: flex; align-items: center; gap: 6px; }
+  button { font-weight: 600; }
+  .movies :global(svg) { width: 1.4em; height: 1.4em; }
+  h2 {
+    font: 700 1em/1.3 var(--font);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .1em;
+    margin-bottom: 8px;
+  }
+
+  /* With no artwork, retain the four independently scrollable text lists. */
+  .catalog {
+    --gap: 10px;
+    font: 400 clamp(12px, 1.2vh, 14px)/1.25 var(--font);
     display: grid;
-    grid-auto-flow: column;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--gap);
-    grid-auto-columns: calc((100% - 6 * var(--gap)) / 7);
+  }
+  section { margin-bottom: 12px; }
+  .railwrap { position: relative; }
+  .films { max-height: 68vh; }
+  .film {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 6px;
+  }
+  .film > span { display: block; }
+  .film .muted { font-size: .92em; font-weight: 400; }
+  .dismiss { display: flex; border: 1px solid; border-radius: 50%; font-size: 11px; }
+  .film .liked {
+    position: absolute;
+    left: 6px;
+    top: 3px;
+    color: #ff5757;
+    font-size: 22px;
+    text-shadow: 0 1px 4px black;
+  }
+  .movies:not(.illustrated) .liked { left: auto; right: 6px; }
+  .movies:not(.illustrated) .film { padding-right: 26px; }
+  .selected { outline: 2px solid var(--primary); outline-offset: -2px; }
+  .quick { gap: 0; }
+  .quick button { flex: 1; justify-content: center; border-top: 1px solid var(--line); }
+  button > span[aria-hidden] { font: 22px/1 Arial, sans-serif; }
+  button[aria-pressed='true']:not(.film) { color: #ff6262; }
+
+  /* Keep whole 2:3 prints between the arrows. A swipe and a page step
+     land on the same snap points even when the scrollbar takes space. */
+  .illustrated .catalog { display: block; }
+  .illustrated .films {
+    --columns: 14;
+    display: grid;
+    gap: var(--gap);
+    grid-auto-flow: column;
+    grid-auto-columns: calc((100% + var(--gap)) / var(--columns) - var(--gap));
     scroll-snap-type: x mandatory;
     overscroll-behavior-x: contain;
+    max-height: none;
+    padding-bottom: 5px;
   }
-  .illustrated .film { scroll-snap-align: start; text-align: center; border-radius: 10px; }
-  .illustrated button.film { display: flex; flex-direction: column; align-items: stretch; }
-  .illustrated [data-testid="movie-row"] {
-    display: -webkit-box;
-    -webkit-line-clamp: 2; line-clamp: 2;
-    -webkit-box-orient: vertical;
+  .illustrated .tile {
+    scroll-snap-align: start;
     overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
   }
-  .illustrated p.film { grid-column: 1 / span 7; min-height: 0; text-align: left; }
-  @media (max-height: 800px) {
-    .illustrated .catalog section { padding: 4px 8px 8px; gap: 0; }
-    /* Two complete shelves fit the 720p display, including title and year. */
-    .illustrated .catalog { --poster-height: clamp(100px, 15.2vh, 122px); gap: 6px; }
-    .illustrated .film { padding: 2px; font-size: 14px; line-height: 1.12; }
-    .illustrated [data-testid="movie-row"] { -webkit-line-clamp: 3; line-clamp: 3; }
-    .movies > .tools { margin-bottom: 6px; }
-    .movies .chosen { padding: 14px; }
-    .words { gap: 6px; }
+  .illustrated .film { padding: 0; }
+  .illustrated .film > span:not(.liked) {
+    padding: 4px 6px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+  .illustrated .film > span.muted { padding-block: 2px 4px; min-height: 1.75em; }
+  .illustrated .films > p { grid-column: span var(--columns); }
+  .arrow {
+    position: absolute;
+    z-index: 1;
+    top: calc(42% - 22px);
+    left: -4px;
+    border: 1px solid #fff3;
+    border-radius: 50%;
+    background: #1c1d21db;
+    color: white;
+    justify-content: center;
+  }
+  .arrow + .arrow { left: auto; right: -4px; }
+  @media (min-width: 1501px) {
+    .railwrap:not(:has(.tile:nth-child(15))) .arrow { display: none; }
+  }
+  @media (min-width: 1101px) {
+    .railwrap:not(:has(.tile:nth-child(11))) .arrow { display: none; }
+  }
+  @media (min-width: 901px) {
+    .railwrap:not(:has(.tile:nth-child(8))) .arrow { display: none; }
+  }
+  @media (max-width: 1500px) {
+    .illustrated .films { --columns: 10; }
+  }
+  @media (max-width: 1100px) {
+    .illustrated .films { --columns: 7; }
+  }
+  @media (max-width: 900px) {
+    .illustrated .films { --columns: 5; }
+    .catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 680px) {
+    .illustrated .films { --columns: 3; }
+    .catalog { display: block; }
+  }
+  @media (max-width: 430px) {
+    .illustrated .films { --columns: 2; }
+  }
+
+  .chosen {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    padding: 0 14px 12px;
+  }
+  .back, .footer button, .catalog .row button { color: var(--primary); }
+  .about { align-items: flex-start; gap: 14px; margin-bottom: 10px; }
+  .print { flex: none; width: clamp(90px, 12vh, 130px); border-radius: 6px; overflow: hidden; }
+  .words { display: grid; gap: 6px; min-width: 0; }
+  .words h2 {
+    color: inherit;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 1.3em;
+    margin: 0;
+  }
+  .actions, .ratings { flex-wrap: wrap; }
+  .actions button { padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; }
+  .ratings span { border-radius: 6px; padding: 3px 8px; background: var(--high); font-weight: 600; }
+  .tagline { font-style: italic; }
+  .shows, .summary, .footer { border-top: 1px solid var(--line); margin-top: 8px; }
+  .shows, .summary { line-height: 1.55; padding-top: 10px; }
+  .shows .ratings { color: var(--primary); margin: 4px 0 8px; }
+  .dayhead { width: 100%; white-space: nowrap; border-bottom: 1px solid var(--line); }
+  .dayhead .muted { font-weight: 400; }
 </style>

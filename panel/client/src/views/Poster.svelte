@@ -19,26 +19,35 @@
   })
 </script>
 
-<span class="poster" data-letter={title.slice(0, 1)} aria-hidden="true" bind:this={slot}>
+<span class="poster" data-title={title} aria-hidden="true" bind:this={slot}>
   {#if visible && revision}<Photo art {revision} {queue} />{/if}
 </span>
 
 <style>
-  /* Explicit height reserves a 2:3 print even on WebViews without aspect-ratio. */
+  /* Both the shelf and the chosen film reserve a 2:3 slot before loading.
+     Percentage padding also works on older WebViews without aspect-ratio. */
   .poster {
-    --height: var(--poster-height, clamp(120px, 20.5vh, 230px));
-    display: grid;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-    place-items: center;
-    flex: none;
-    width: min(100%, calc(var(--height) * 2 / 3));
-    height: var(--height);
-    margin: 0 auto 7px;
-    background: var(--high);
-    border-radius: 9px;
-    color: var(--primary);
+    display: block;
+    position: relative;
     overflow: hidden;
+    padding-top: 150%;
+    background: var(--high);
   }
-  .poster:empty::before { content: attr(data-letter); font-size: 2.3em; font-weight: 500; }
-  .poster :global(img) { display: block; height: 100%; width: 100%; object-fit: contain; }
+  .poster:empty::before, .poster :global(img) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .poster:empty::before {
+    content: attr(data-title);
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: 8px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
 </style>
