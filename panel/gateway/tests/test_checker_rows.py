@@ -178,6 +178,8 @@ def test_a_large_published_value_costs_nothing_extra() -> None:
 
 CHECKED = "2026-12-22T17:13:55"
 CHANGED = "2026-12-21T08:05:01"
+# As the sheet writes them.
+CHECKED_TEXT, CHANGED_TEXT = "2026-12-22 17:13:55", "2026-12-21 08:05:01"
 
 
 def _reading(name: object = "Coordinator Ping", detail: object = "12ms", **extra: object) -> dict[str, object]:
@@ -205,11 +207,11 @@ def test_only_safe_results_survive_the_upstream_and_projection() -> None:
     model = _model("degraded", raw)
     (row,) = _health(model).values()
     assert row["healthReport"] == {
-        "checked": CHECKED, "total": 3, "passing": 1, "clipped": False,
+        "checked": CHECKED_TEXT, "total": 3, "passing": 1, "clipped": False,
         "results": [
-            {"name": "Coordinator Ping", "state": "ok", "value": "12ms", "changed": CHANGED},
-            {"name": "Web UI", "state": "critical", "value": None, "changed": None},
             {"name": "Check 3", "state": None, "value": None, "changed": None},
+            {"name": "Coordinator Ping", "state": "ok", "value": "12ms", "changed": CHANGED_TEXT},
+            {"name": "Web UI", "state": "critical", "value": None, "changed": None},
         ],
     }
     for private in ("ynthetic", "sensor.private", "https:", "Connection error", "invalid", "2026-02-29"):
@@ -230,6 +232,20 @@ def test_only_safe_results_survive_the_upstream_and_projection() -> None:
 ])
 def test_result_values_are_whole_measurements_or_known_states(detail: object, shown: str | None) -> None:
     assert _details(_reading(detail=detail))["healthReport"]["results"][0]["value"] == shown
+
+
+def test_results_stand_in_name_order_with_numbers_by_value() -> None:
+    names = ["Web UI", "Jar 02", "coordinator", "Ping", "Jar 01", *[None] * 6, "API Reachable"]
+    shown = [r["name"] for r in _details(*(_reading(name) for name in names))["healthReport"]["results"]]
+    assert shown == [
+        "API Reachable", "Check 3", "Check 6", "Check 7", "Check 8", "Check 9", "Check 10", "Check 11",
+        "Jar 01", "Jar 02", "Ping", "Web UI",
+    ]
+
+
+def test_every_result_a_sheet_can_show_is_plain_text() -> None:
+    for name in table._NAMES:
+        assert re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{0,39}", name)
 
 
 def test_a_fault_carries_the_time_of_its_oldest_failing_result() -> None:
@@ -253,7 +269,7 @@ def test_a_fault_carries_the_time_of_its_oldest_failing_result() -> None:
 def test_summary_only_reports_and_invalid_or_contradictory_counts() -> None:
     summary = {"total": 45, "ok": 45, "non_ok": 0}
     assert _details(checks_summary=summary)["healthReport"] == {
-        "checked": CHECKED, "total": 45, "passing": 45, "clipped": False, "results": [],
+        "checked": CHECKED_TEXT, "total": 45, "passing": 45, "clipped": False, "results": [],
     }
     bad_counts: tuple[object, ...] = (
         None, [], {"total": True, "ok": 1, "non_ok": 0}, {"total": 5, "ok": 5, "non_ok": 1},
@@ -299,18 +315,28 @@ def test_history_keeps_only_public_transitions_and_current_mute() -> None:
     model = _model("warning", raw)
     (row,) = _health(model).values()
     data = row["healthReport"]
-    assert data["muted"] is True and data["until"] == CHECKED
+    assert data["muted"] == "Alerts muted until " + CHECKED_TEXT and "until" not in data
     assert data["history"] == [
-        {"time": CHECKED, "name": "Check", "before": "unknown", "after": "critical", "seconds": None},
-        {"time": CHECKED, "name": "Auto-repair", "before": "in_progress", "after": "failed", "seconds": 325},
-        {"time": CHANGED, "name": "Alerts", "before": "unmuted", "after": "muted", "seconds": 325},
+        {"time": CHECKED_TEXT, "name": "Check", "change": "unknown → critical"},
+        {"time": CHECKED_TEXT, "name": "Auto-repair", "change": "in progress for 5m → failed"},
+        {"time": CHANGED_TEXT, "name": "Alerts", "change": "unmuted for 5m → muted"},
     ]
     for private in ("ynthetic", "movie_room_sonos", "private", "https:", "2026-02-29"):
         assert private not in repr(upstream_value(ATTRIBUTE, raw)) and private not in json.dumps(model)
     assert _rows(raw, "unavailable") == {}
-    assert _details(muted=False, muted_until=CHECKED)["healthReport"]["until"] is None
-    assert _details(muted=True, muted_until="invalid")["healthReport"]["until"] is None
-    assert "muted" not in _details(muted="true")["healthReport"]
+    assert _details(muted=True, muted_until="invalid")["healthReport"]["muted"] == "Alerts muted"
+    for muted in (False, "true"):
+        assert "muted" not in _details(muted=muted, muted_until=CHECKED)["healthReport"]
+
+
+@pytest.mark.parametrize(("seconds", "shown"), [
+    (None, ""), (0, ""), (0.5, ""), (1, " for 1s"), (59.9, " for 59s"), (121, " for 2m"), (3599, " for 59m"), (3600, " for 1h"),
+    (86_399, " for 23h"), (86_400, " for 1d"), (31_536_000, " for 365d"), (31_536_001, ""),
+])
+def test_a_change_says_how_long_the_state_before_it_lasted(seconds: object, shown: str) -> None:
+    alert = _event(from_status="critical", to_status="ok", previous_state_duration_s=seconds)
+    (event,) = _details(alert_history=[alert])["healthReport"]["history"]
+    assert event["change"] == f"critical{shown} → OK"
 
 
 def test_history_is_limited_across_the_board_before_retention_and_transfer() -> None:
@@ -320,7 +346,7 @@ def test_history_is_limited_across_the_board_before_retention_and_transfer() -> 
     report = compact_checkers(raw)
     assert report and len(report.history) == 20
     rows = checker_rows("ok", report, "hc")
-    assert rows[_by_label(rows)["Spa"]]["healthReport"]["history"][0]["time"] == CHECKED
+    assert rows[_by_label(rows)["Spa"]]["healthReport"]["history"][0]["time"] == CHECKED_TEXT
     assert sum(len(row["healthReport"].get("history", [])) for row in rows.values()) == 20
     baseline = _rows({key: _entry(last_check=CHECKED) for key in IDS})
     assert len(json.dumps(rows)) - len(json.dumps(baseline)) < 4096

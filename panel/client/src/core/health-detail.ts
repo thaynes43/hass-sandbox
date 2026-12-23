@@ -1,6 +1,5 @@
-import { isModel } from './protocol.ts'
 import { attributeRows } from './attribute-rows.ts'
-import { calendarInstant, describe, type Entry, type Reading } from './view-model.ts'
+import { describe, type Entry, type Reading } from './view-model.ts'
 
 /**
  * The Health board: Home's Health entries put in the order someone checking
@@ -137,98 +136,22 @@ export function healthBoard(entries: readonly Entry[], now: number): HealthBoard
   }
 }
 
-interface Result {
-  name: string
-  state: 'ok' | 'critical' | 'warning' | 'degraded' | null
-  value: string | null
-  changed: string | null
-}
-
+/** A checker's report in the gateway's own words and order (gateway/panel_gateway/checker_rows.py). */
 interface Report {
   checked: string | null
   passing: number | null
   total: number | null
   clipped: boolean
-  results: Result[]
+  results: { name: string; state: string | null; value: string | null; changed: string | null }[]
+  /** That alerts are muted, and until when if that is known. */
+  muted?: string
+  history?: { time: string; name: string; change: string }[]
 }
 
-function wallTime(raw: unknown): string | null {
-  return typeof raw === 'string' && /^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(raw) && calendarInstant(raw) !== null
-    ? raw.replace('T', ' ') : null
-}
-
-function publishedReport(entry: Entry) {
-  const raw = entry.healthReport
-  return entry.group === 'health' && (entry.kind === 'checker' || entry.kind === 'dependency') && isModel(raw)
-    ? raw : null
-}
-
-/** Let the controller lift a timed mute. The display's clock cannot confirm it. */
-export function muteStatus(entry: Entry): string | null {
-  const raw = publishedReport(entry)
-  if (raw?.muted !== true) return null
-  const until = wallTime(raw.until)
-  return until ? `Alerts muted until ${until}` : 'Alerts muted'
-}
-
-const validName = (name: unknown): name is string => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9 -]{0,39}$/.test(name)
-
-function transitionState(raw: unknown, name: string): string | null {
-  if (typeof raw !== 'string') return null
-  const allowed = name === 'Alerts' ? ['muted', 'unmuted']
-    : name === 'Auto-repair' ? ['idle', 'pending', 'in_progress', 'success', 'failed']
-      : ['ok', 'warning', 'critical', 'degraded', 'unknown']
-  if (!allowed.includes(raw)) return null
-  return raw === 'ok' ? 'OK' : raw.replace('_', ' ')
-}
-
-function duration(seconds: unknown): string {
-  if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 1 || seconds > 31_536_000) return ''
-  if (seconds < 60) return seconds + 's'
-  if (seconds < 3600) return Math.floor(seconds / 60) + 'm'
-  if (seconds < 86400) return Math.floor(seconds / 3600) + 'h'
-  return Math.floor(seconds / 86400) + 'd'
-}
+export const checkerReport = (entry?: Entry) => entry?.healthReport as Report | undefined
 
 /** Merge the current rows only. A lost heartbeat clears history along with the results. */
 export function alertHistory(entries: readonly Entry[]) {
-  const alerts = []
-  for (const entry of entries) {
-    const history = publishedReport(entry)?.history
-    if (!Array.isArray(history) || history.length > 20) continue
-    for (const event of history) {
-      if (!isModel(event) || !validName(event.name)) continue
-      const time = wallTime(event.time)
-      const before = transitionState(event.before, event.name)
-      const after = transitionState(event.after, event.name)
-      if (!time || !before || !after || before === after) continue
-      alerts.push({ time, label: entry.label, name: event.name, before, after, elapsed: duration(event.seconds) })
-    }
-  }
-  return alerts.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 20)
-}
-
-/** Only read the sanitized result vocabulary. Keep the checker usable if its optional report is absent. */
-export function checkerReport(entry: Entry): Report | null {
-  const raw = publishedReport(entry)
-  if (!raw) return null
-  const { checked, passing, total, clipped, results } = raw
-  if (!Array.isArray(results) || results.length > 20 || typeof clipped !== 'boolean') return null
-  const rows: Result[] = []
-  for (const row of results) {
-    if (!isModel(row)) return null
-    const { name, state, value, changed } = row
-    if (!validName(name)) return null
-    if (state !== 'ok' && state !== 'critical' && state !== 'warning' && state !== 'degraded' && state !== null) return null
-    const reading = typeof value === 'string' && /^[A-Za-z0-9 %./-]{1,48}$/.test(value) && !/[a-z][./]|[./][a-z]/i.test(value)
-      ? value : null
-    rows.push({ name, state, value: reading, changed: wallTime(changed) })
-  }
-  const hits = rows.filter(row => row.state === 'ok').length
-  const counted = typeof total === 'number' && typeof passing === 'number' && Number.isInteger(total) &&
-    Number.isInteger(passing) && passing >= hits && total <= 9999 && total - passing >= rows.length - hits
-  return {
-    checked: wallTime(checked), passing: counted ? passing : null, total: counted ? total : null,
-    clipped, results: rows.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })),
-  }
+  return entries.flatMap((entry) => (checkerReport(entry)?.history ?? []).map((event) => ({ ...event, label: entry.label })))
+    .sort((a, b) => b.time.localeCompare(a.time))
 }

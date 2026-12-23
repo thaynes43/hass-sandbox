@@ -289,6 +289,28 @@ def compact_checkers(raw: object) -> CheckerReport | None:
     return CheckerReport(tuple(found), tuple(details), tuple(history[:_HISTORY_LIMIT])) if found else None
 
 
+def _shown(stamp: str | None) -> str | None:
+    """A wall time as the sheet writes it. The house's own time, so no display shifts it."""
+    return stamp and stamp.replace("T", " ")
+
+
+def _in_order(result: _Result) -> str:
+    """By name without case, and by number: Check 2 stands before Check 10."""
+    return re.sub(r"[0-9]+", lambda digits: digits[0].zfill(6), result.name.casefold())
+
+
+def _lasted(seconds: int) -> str:
+    for size, unit in ((86_400, "d"), (3_600, "h"), (60, "m")):
+        if seconds >= size:
+            return f"{seconds // size}{unit}"
+    return f"{seconds}s"
+
+
+def _change(event: _Transition) -> str:
+    before, after = ("OK" if word == "ok" else word.replace("_", " ") for word in (event.before, event.after))
+    return f"{before}{f' for {_lasted(event.seconds)}' if event.seconds else ''} → {after}"
+
+
 def row_prefix(reserved: Collection[str]) -> str | None:
     """A key prefix under which no row key can equal a reserved (policy) key.
 
@@ -311,6 +333,7 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
     two-digit label rank: dependencies first, then worst first, then by label. It is the
     same for the same checker at the same status and names nothing private. No rows
     unless the publisher reports one of its overall states and a sanitized report is held.
+    The report is in the sheet's own words and order: the display checks nothing again.
     """
     if prefix is None or type(state) is not str or state not in PUBLISHED:
         return {}
@@ -321,8 +344,7 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
     history: dict[int, list[dict[str, Any]]] = {}
     for index, event in report.history:
         history.setdefault(index, []).append({
-            "time": event.time, "name": event.name, "before": event.before,
-            "after": event.after, "seconds": event.seconds,
+            "time": _shown(event.time), "name": event.name, "change": _change(event),
         })
     for index, status in report.statuses:
         _, label, dependency = _CHECKERS[index]
@@ -338,15 +360,16 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
         if data or index in history:
             data = data or _Details(None, None, None, (), False, None, None)
             result: dict[str, Any] = {
-                "checked": data.checked, "passing": data.passing, "total": data.total,
+                "checked": _shown(data.checked), "passing": data.passing, "total": data.total,
                 "clipped": data.clipped,
                 "results": [
-                    {"name": r.name, "state": r.state, "value": r.value, "changed": r.changed}
-                    for r in data.results
+                    {"name": r.name, "state": r.state, "value": r.value, "changed": _shown(r.changed)}
+                    for r in sorted(data.results, key=_in_order)
                 ],
             }
-            if data.muted is not None:
-                result.update(muted=data.muted, until=data.until)
+            if data.muted:
+                # The controller lifts a timed mute. A display's clock cannot confirm it.
+                result["muted"] = "Alerts muted" + (f" until {_shown(data.until)}" if data.until else "")
             if status not in (None, "ok") and (since := _since(data.results)) is not None:
                 result["since"] = since
             if index in history:

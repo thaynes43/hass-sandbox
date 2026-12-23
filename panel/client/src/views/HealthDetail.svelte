@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { alertHistory, checkerReport, healthBoard, muteStatus } from '../core/health-detail.ts'
+  import { alertHistory, checkerReport, healthBoard } from '../core/health-detail.ts'
   import type { Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -19,8 +19,7 @@
   let selected = $state.raw<string | null>(null)
   const current = $derived(entries.find(entry =>
     (entry.kind === 'checker' || entry.kind === 'dependency') && entry.label === selected))
-  const report = $derived(current && checkerReport(current))
-  const mute = $derived(current && muteStatus(current))
+  const report = $derived(checkerReport(current))
   let back = $state.raw<globalThis.HTMLButtonElement>()
   let ledger = $state.raw<globalThis.HTMLDivElement>()
 
@@ -94,7 +93,7 @@
                 <span role="cell" class="stamp">{alert.time}</span>
                 <span role="rowheader">{alert.label}</span>
                 <span role="cell">{alert.name}</span>
-                <span role="cell">{alert.before}{alert.elapsed ? ' for ' + alert.elapsed : ''} → {alert.after}</span>
+                <span role="cell">{alert.change}</span>
               </div>
             {/each}
           </div>
@@ -111,7 +110,7 @@
           <div class="grow">
             <h2>{selected}</h2>
             {#if report?.checked}<p class="stamp">Last checked {report.checked}</p>{/if}
-            {#if mute}<p>{mute}</p>{/if}
+            {#if report?.muted}<p>{report.muted}</p>{/if}
           </div>
           {#if report?.total}<p>{report.passing} of {report.total} passing</p>{/if}
           <span class="status" data-status={current?.state}>{current?.state === 'ok' ? 'OK' : current?.state ?? 'Unavailable'}</span>
@@ -168,7 +167,7 @@
                   <button class="drill line" type="button" value={check.entry.label} onclick={() => show(check.entry.label)}>
                     {check.entry.label}<Icon name="next" />
                   </button>
-                  {#if muteStatus(check.entry)}<span class="stamp">Alerts muted</span>{/if}
+                  {#if checkerReport(check.entry)?.muted}<span class="stamp">Alerts muted</span>{/if}
                 {:else}
                   <h2>{check.entry.label}</h2>
                 {/if}
