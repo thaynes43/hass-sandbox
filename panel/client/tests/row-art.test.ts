@@ -35,15 +35,14 @@ test('movie art stays in page order across remakes and gaps', () => {
     { ...movie, title: 'Sun' }, { ...movie, title: 'Rain', art: first },
     { ...movie, title: 'Wind' },
   ])]
-  assert.deepEqual(movieGlance(entries, 0, 3)?.rows.map(row => row.art), [first, second])
-  const page = movieTurn(entries, 0, 3, null, 1)
-  const middle = movieGlance(entries, 0, 3, page)
-  assert.deepEqual(middle?.rows.map(row => row.title), ['Sun', 'Rain'])
-  assert.deepEqual(middle?.rows.map(row => row.art), [undefined, first])
-  const last = movieGlance(entries, 0, 3, movieTurn(entries, 0, 3, page, 1))
-  assert.deepEqual(last?.rows, [{ ...movie, title: 'Wind' }])
-  assert.deepEqual([last?.label, last?.page, last?.pages], ['Movies on Plex', 2, 3])
-  assert.deepEqual(movieGlance(entries, 0, 3)?.rows.map(row => row.year), ['1990', '2026'])
+  assert.deepEqual(movieGlance(entries, 0, 4)?.rows.map(row => row.art), [first, second, undefined, first])
+  const page = movieTurn(entries, 0, 4, null, 1)
+  const last = movieGlance(entries, 0, 4, page)
+  assert.deepEqual(last?.rows.map(row => row.title), ['Snow', 'Sun', 'Rain', 'Wind'])
+  assert.deepEqual(last?.rows.map(row => row.art), [second, undefined, first, undefined])
+  assert.equal(last?.rows[0].year, '2026')
+  assert.deepEqual([last?.label, last?.page, last?.pages], ['Movies on Plex', 1, 2])
+  assert.deepEqual(movieGlance(entries, 0, 4)?.rows.slice(0, 2).map(row => row.year), ['1990', '2026'])
 })
 
 test('a browsed notice follows its own current revision through a publisher update', () => {

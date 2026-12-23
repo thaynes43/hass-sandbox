@@ -998,7 +998,7 @@ test('the room header status covers only what the room reports, in one fixed ord
 test('the room view keeps its title and total, puts the status between them and counts visible items', () => {
   const room = readFileSync(join(import.meta.dirname, '..', 'src', 'views', 'Room.svelte'), 'utf8')
   const head = room.slice(room.indexOf('roomhead'), room.indexOf('data-testid="room-scroll"'))
-  const order = ['data-testid="back"', '{$route.label}</h1>', 'data-testid="room-status"', 'data-testid="room-count"'].map((part) => head.indexOf(part))
+  const order = ['aria-label="Close room"', '{$route.label}</h1>', 'data-testid="room-status"', 'data-testid="room-count"'].map((part) => head.indexOf(part))
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])), String(order))
   assert.match(head, /rows\.length === 1/)
   assert.match(room, /roomGlance\(facts\)/)

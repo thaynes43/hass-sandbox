@@ -639,7 +639,73 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
       Math.abs(box.y + box.height - viewport.height) < 1, 'sheet should meet the bottom of the viewport '+JSON.stringify({box,viewport}))
     return box
   }
-  const swipe = async (layer, handle, distance) => {
+  // Record the real release before the app handles it. Sample in the page so
+  // the driver cannot miss a one-frame reset or a second sheet during routing.
+  const traceExit = async (layer, event, expectedTop, release) => {
+    await layer.evaluate((node, event) => {
+      const root = document.documentElement
+      const parent = node.parentElement.closest('[data-sheet]')
+      const target = node.classList.contains('room') ? '.room' : '.detail'
+      const y = style => style.transform && style.transform !== 'none' ? new DOMMatrixReadOnly(style.transform).m42 : 0
+      node.addEventListener(event, () => {
+        const trace = window.sheetMotion = {
+          release: node.getBoundingClientRect().top, parent: parent?.getBoundingClientRect().top, frames: [],
+        }
+        let after = 0
+        function sample() {
+          const shield = document.querySelector('.sheet-exit')
+          const live = [...document.querySelectorAll(target)].map(el => el.getBoundingClientRect())
+            .filter(rect => rect.height > 0).map(rect => rect.top)
+          // The group holds the captured position. Only its old image moves.
+          const frame = { live, parent: parent?.getBoundingClientRect().top, copies: shield?.childElementCount }
+          // Chromium reports the CSS animation name even before this pseudo
+          // exists. Only a live animation contributes a visible snapshot.
+          if (document.getAnimations().some(a => a.animationName === 'sheet-down')) {
+            frame.base = y(getComputedStyle(root, '::view-transition-group(sheet)'))
+            frame.top = frame.base + y(getComputedStyle(root, '::view-transition-old(sheet)'))
+            frame.root = getComputedStyle(root).viewTransitionName
+          }
+          trace.frames.push(frame)
+          if (!shield) after++
+          if (after < 2 && trace.frames.length < 90) requestAnimationFrame(sample)
+          else trace.done = true
+        }
+        requestAnimationFrame(sample)
+      }, { capture: true, once: true })
+    }, event)
+    await release()
+    await page.waitForFunction(() => window.sheetMotion?.done)
+    const trace = await page.evaluate(() => {
+      const result = window.sheetMotion
+      delete window.sheetMotion
+      return result
+    })
+    const evidence = JSON.stringify(trace)
+    assert.ok(Math.abs(trace.release - expectedTop) < 2, 'sheet did not follow the finger: ' + evidence)
+    let last = trace.release
+    let moved = false
+    let gone = false
+    for (const frame of trace.frames) {
+      assert.equal(frame.parent, trace.parent, 'room moved under its detail: ' + evidence)
+      assert.ok(!frame.copies && frame.live.length + Number(frame.top !== undefined) <= 1, 'duplicate sheet: ' + evidence)
+      if (frame.top !== undefined) {
+        assert.equal(frame.root, 'none', 'Home must stay out of the snapshot')
+        assert.ok(Math.abs(frame.base - trace.release) < 2, 'capture jumped from release: ' + evidence)
+        moved ||= frame.top > trace.release + 1
+      }
+      const top = frame.top ?? frame.live[0]
+      if (top === undefined) {
+        if (moved) gone = true
+      } else {
+        assert.ok(!gone && top >= last - 1, 'sheet reappeared or moved back up: ' + evidence)
+        last = top
+      }
+    }
+    assert.ok(moved, 'no downward motion captured: ' + evidence)
+    assert.ok(trace.frames.slice(-2).every(f => !f.live.length && f.top === undefined && f.copies === undefined),
+      'sheet reappeared after close: ' + evidence)
+  }
+  const swipe = async (layer, handle, distance, trace = false) => {
     const box = await settled(layer)
     const from = handle ? await layer.locator(':scope > [data-sheet-handle]').boundingBox() : box
     const x = handle ? from.x + from.width / 2 : from.x + 32
@@ -650,7 +716,8 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     await touch('touchMove', distance)
-    await touch('touchEnd')
+    if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
+    else await touch('touchEnd')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
@@ -687,7 +754,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
         await sheet.waitFor()
         await swipe(sheet, handle, 28)
         assert.ok(await sheet.isVisible())
-        await swipe(sheet, handle, 186)
+        await swipe(sheet, handle, 186, true)
         await sheet.waitFor({ state: 'detached' })
         await page.locator('.sheet-exit').waitFor({ state: 'detached' })
         await bareHome()
@@ -730,8 +797,12 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
           assert.ok(await room.isVisible(), 'Escape must dismiss just the detail')
           await light.tap()
           await sheet.waitFor()
-          await settled(sheet)
-          await sheet.getByRole('button', { name: 'Close', exact: true }).tap()
+          await swipe(sheet, true, 186, true)
+          await focused(light)
+          await light.tap()
+          await sheet.waitFor()
+          const nested = await settled(sheet)
+          await traceExit(sheet, 'click', nested.y, () => sheet.getByRole('button', { name: 'Close', exact: true }).tap())
           await sheet.waitFor({ state: 'hidden' })
           await focused(light)
         }
@@ -740,6 +811,20 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
         await tapOutside(room, i % 2)
         await bareHome()
         await focused(trigger)
+        // Unlike a detail, a room stays mounted until its hashchange runs.
+        if (slug === 'kitchen-dining') {
+          await trigger.tap()
+          await light.waitFor()
+          await swipe(room, true, 186, true)
+          await bareHome()
+          await focused(trigger)
+          await trigger.tap()
+          await light.waitFor()
+          const bounds = await settled(room)
+          await traceExit(room, 'click', bounds.y, () => room.getByRole('button', { name: 'Close room', exact: true }).tap())
+          await bareHome()
+          await focused(trigger)
+        }
         // Exercise the room's keyboard route independently of touch focus behavior.
         if (i === 0) {
           expectedHome = await captureHome()
@@ -1074,8 +1159,10 @@ async function setPanelTime(page, at) {
 // The Home Movies glance names one shelf (labels may be styled in capitals) and its first title only.
 async function glanceShows(page, label, title, others) {
   await page.waitForFunction(([label, title, others]) => {
-    const text = document.querySelector('[data-testid="group-movies"] [data-testid="movie-glance"]')?.innerText ?? ''
-    return text.toLowerCase().includes(label.toLowerCase()) && text.includes(title) &&
+    const reel = document.querySelector('[data-testid="group-movies"] [data-testid="movie-glance"]')
+    const text = reel?.querySelector('.titles')?.textContent ?? ''
+    const active = reel?.querySelector('.tabs button[aria-pressed="true"]')
+    return active?.getAttribute('aria-label') === label && !!active.querySelector('svg') && text.includes(title) &&
       others.every((other) => !text.includes(other))
   }, [label, title, others])
 }
@@ -1441,11 +1528,16 @@ async function checkArtwork(display) {
     return poster?.naturalWidth && poster.src !== url
   }, first)
   assert.equal(count(), initial + 1)
+  const plex = await src(posters)
 
   // Open the photo shelves while the Home movie stays on Plex. Keep the
   // number of reads bounded even for a full publisher category.
   await send('week catalog_art_20')
-  const baseline = count()
+  await stable()
+  assert.equal(await src(posters), plex, 'a refresh on another shelf keeps the current poster')
+  const beforeOpen = requests.length
+  const started = performance.now()
+  const artSince = at => requests.slice(at).filter(url => url.startsWith(origin + '/assets/art/'))
   await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
   const cinema = id('movie-shelf-in_theaters')
@@ -1461,34 +1553,45 @@ async function checkArtwork(display) {
   await decoded(firstFilm)
   await stable()
   assert.equal(await lastFilm.locator('img').count(), 0)
+  const burst = new Set(artSince(beforeOpen))
+  assert.ok(burst.size > 0 && burst.size <= 8 + Math.floor((performance.now() - started) / 1000),
+    'first eight cold posters then at most one additional poster per second')
+  // A wider shelf fills past the initial burst at the existing one-per-second rate.
+  const loadedShelf = () => page.waitForFunction(() => {
+    const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
+    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
+  }, null, { timeout: 20_000 })
+  await loadedShelf()
+  // The other two visible shelves each have one poster on this screen.
+  // Let both finish before measuring additional reads for paging.
+  await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
+  await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
   const reads = count()
-  assert.ok(reads > baseline && reads <= baseline + 8)
   await setPanelTime(page, start + 20_000)
   await stable()
   assert.equal(count(), reads)
   const next = sheet.getByRole('button', { name: 'Next In theaters' })
   const previous = sheet.getByRole('button', { name: 'Previous In theaters' })
+  // Measure the first page turn, before any movement back and forth can
+  // warm the cache. Fourteen of twenty covers fit. Eight remain in view.
+  const beforeLast = requests.length
+  const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   await next.tap()
-  assert.ok(await cinema.evaluate(el => el.scrollLeft > 0))
+  // IntersectionObserver can still report the first fourteen on the tap frame.
+  await firstFilm.locator('img').waitFor({ state: 'detached' })
+  await loadedShelf()
+  await decoded(lastFilm)
+  assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
+  assert.equal(await src(cinema.locator('.film').nth(9).locator('img.art')), kept)
+  const lastPage = artSince(beforeLast)
+  assert.equal(new Set(lastPage).size, 6)
+  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
   await stable()
-  const beforeLast = requests.length
   await lastFilm.scrollIntoViewIfNeeded()
-  // The visible queue admits only eight cold images before pacing reads.
   await decoded(lastFilm)
-  await page.waitForFunction(() => {
-    const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
-    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 7
-  }, null, { timeout: 20_000 })
-  await firstFilm.locator('img').waitFor({ state: 'detached' })
-  assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
-  // Rapid paging can hit the unchanged art burst limit. Only the final
-  // seven slots may request artwork, with at most one retry per revision.
-  const lastPage = requests.slice(beforeLast).filter(url => url.startsWith(origin + '/assets/art/'))
-  assert.equal(new Set(lastPage).size, 7)
-  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await lastFilm.getByText('2020').waitFor()
   await page.setViewportSize({ width: 1280, height: 720 })
   await stable()
@@ -2190,6 +2293,17 @@ async function checkWeek(display) {
   assert.equal(await category.getAttribute('aria-pressed'), 'true')
   await id('movie-glance').getByText('Blue Friday', { exact: true }).tap()
   await id('movie-title').getByRole('heading', { name: 'Blue Friday' }).waitFor()
+  const checkMediaTitle = async () => {
+    assert.equal(await id('detail').getAttribute('aria-label'), 'Media & Movies')
+    assert.equal(await id('detail').locator('h1').textContent(), 'Media & Movies')
+  }
+  await checkMediaTitle()
+  await id('back').tap()
+  // Blank card padding uses the group opener, bypassing the title buttons.
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await id('group-movies').tap({ position: { x: 5, y: 32 } })
+  await id('movie-detail').waitFor()
+  await checkMediaTitle()
   await id('back').tap()
   await library.tap()
   await id('movie-detail').waitFor()
@@ -2221,7 +2335,7 @@ async function checkWeek(display) {
     assert.equal(await last.innerText(), 'Test feature number 20')
     await shelf.locator('.film').last().scrollIntoViewIfNeeded()
     assert.ok(await shelf.evaluate(el => {
-      const bottom = el.querySelector('.film:last-child').getBoundingClientRect().bottom
+      const bottom = el.querySelector('.tile:last-child .film').getBoundingClientRect().bottom
       return el.scrollTop > 0 && bottom <= el.getBoundingClientRect().bottom + 1
     }))
   }
@@ -2236,7 +2350,7 @@ async function checkWeek(display) {
   const pageOf = async (number, label = 'In theaters') => {
     await glanceShows(page, label, 'Test feature number ' + number, [])
     const titles = (await preview.innerText()).match(/Test feature number \d+/g)
-    assert.deepEqual(titles, [number, number + 1, number + 2].map(n => 'Test feature number ' + n))
+    assert.deepEqual(titles, [number, number + 1, number + 2, number + 3].map(n => 'Test feature number ' + n))
     assert.ok(await within(movies))
     assert.equal(await id('movie-detail').count(), 0)
   }
@@ -2252,17 +2366,17 @@ async function checkWeek(display) {
   }
   await pageOf(1)
   await swipe(0.8, 0.2)
-  await pageOf(4)
+  await pageOf(5)
   await setPanelTime(page, first + 20_000)
-  await pageOf(4)
+  await pageOf(5)
   await swipe(0.2, 0.8)
   await pageOf(1)
   await movies.getByRole('button', { name: 'Next titles' }).tap()
-  await pageOf(4)
+  await pageOf(5)
   await movies.getByRole('button', { name: 'Previous titles' }).tap()
   await pageOf(1)
   await movies.press('ArrowRight')
-  await pageOf(4)
+  await pageOf(5)
   await movies.press('ArrowLeft')
   await pageOf(1)
   await setPanelTime(page, first + 49_999)

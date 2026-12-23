@@ -19,7 +19,7 @@ registerHooks({
   },
 })
 
-for (const group of ['calendar', 'garage']) {
+for (const group of ['calendar', 'garage', 'movies']) {
   test(group + ' stays open for live updates and closes before another session can inherit it', async () => {
     const { detail, session } = await import('../src/shell/runtime.ts')
     const state = session.state as Writable<SessionState>

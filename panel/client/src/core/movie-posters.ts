@@ -3,7 +3,7 @@
  * one new image per second. Reserve some burst capacity for Home. The shared
  * Photo loader still owns all fetch, timeout, retry and blob lifetimes.
  */
-export type PosterQueue = (path: string, signal: globalThis.AbortSignal, load: () => Promise<boolean | void>) => void
+export type PosterQueue = (path: string, signal: globalThis.AbortSignal, load: () => Promise<boolean | void>, selected?: boolean) => void
 
 // A sheet can close while its gateway work continues. Keep admission history
 // across openings: another component instance must not mint a fresh burst.
@@ -43,7 +43,7 @@ export function posterQueue(now = () => performance.now()): PosterQueue {
     next()
   }
 
-  return (path, signal, load) => {
+  return (path, signal, load, selected) => {
     if (signal.aborted) return
     function cancel() {
       waiting.splice(waiting.indexOf(task), 1)
@@ -64,7 +64,9 @@ export function posterQueue(now = () => performance.now()): PosterQueue {
     }
     const task = { path, run }
     signal.addEventListener('abort', cancel, { once: true })
-    waiting.push(task)
+    // Selection gets the next free slot, never an extra fetch credit.
+    if (selected) waiting.unshift(task)
+    else waiting.push(task)
     next()
   }
 }

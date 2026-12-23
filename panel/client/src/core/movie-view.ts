@@ -24,17 +24,18 @@ export type MovieEntry = Entry & { readonly movieRows?: readonly MovieRow[] }
 export const SHELF_ROWS = 20
 
 /** The four published categories, in the order the gateway sends them. */
-export const SHELVES: readonly (readonly [id: string, label: string, tab: string])[] = [
-  ['in_theaters', 'In theaters', 'Theaters'],
-  ['plex_movies', 'Movies on Plex', 'Movies'],
-  ['plex_shows', 'Shows on Plex', 'Shows'],
-  ['coming_soon', 'Coming soon', 'Soon'],
+export const SHELVES: readonly (readonly [id: string, label: string, tab: string, icon: string])[] = [
+  ['in_theaters', 'In theaters', 'Theaters', 'movies'],
+  ['plex_movies', 'Movies on Plex', 'Movies', 'plex'],
+  ['plex_shows', 'Shows on Plex', 'Shows', 'plex'],
+  ['coming_soon', 'Coming soon', 'Soon', 'calendar-clock'],
 ]
 
 export interface Shelf {
   readonly id: string
   readonly label: string
   readonly tab: string
+  readonly icon: string
   /** The shelf's titles in publisher order, or null when no sensor reports a list. */
   readonly rows: readonly MovieRow[] | null
 }
@@ -47,10 +48,11 @@ export interface Shelf {
 export function movieShelves(entries: readonly MovieEntry[]): Shelf[] {
   const source = entries.find((entry) => Array.isArray(entry.movieRows))
   const rows = source?.movieRows
-  return SHELVES.map(([id, label, tab]) => ({
+  return SHELVES.map(([id, label, tab, icon]) => ({
     id,
     label,
     tab,
+    icon,
     rows: rows && (!source?.movieCategories || source.movieCategories.includes(id))
       ? rows.filter((row) => row.category === id).slice(0, SHELF_ROWS) : null,
   }))
@@ -81,9 +83,9 @@ export interface ShelfHold {
 /**
  * The Home card's preview at a clock time: one shelf's name and a page of its
  * titles. The shelves that list a title take turns in shelf order, one for each
- * fifteen seconds of the clock handed in, and the first follows the last. `room`
- * is the rows the card has, one of them for the name: one to three titles show,
- * and that count is one page. A turn starts on the first page. While a `hold`
+ * fifteen seconds of the clock handed in, and the first follows the last. The
+ * normal place fits four portrait covers. Taller places fit three larger covers
+ * and compact places have one text title. A turn starts on the first page. While a `hold`
  * lasts and its shelf still lists a title, that shelf stays and shows the held
  * page, or its last page when titles have gone. Null when no shelf lists a
  * title, and the card then shows its usual readings.
@@ -93,12 +95,14 @@ export function movieGlance(entries: readonly MovieEntry[], now: number, room: n
   const held = hold && now < hold.until ? shelves.find((shelf) => shelf.label === hold.label) : undefined
   const shelf = held ?? shelves[Math.floor(now / GLANCE_MS) % shelves.length] ?? shelves[0]
   if (!shelf) return null
-  const size = Math.min(3, Math.max(1, room - 1))
-  const pages = Math.ceil(shelf.rows.length / size) || 1
+  const size = room < 3 ? 1 : room < 5 ? 4 : 3
+  const pages = Math.ceil(shelf.rows.length / size)
   const page = (held && Math.min(pages - 1, Math.max(0, Math.floor(hold?.page ?? 0)))) || 0
   // Keep the row intact. Title, year and artwork must all refer to the same
   // release when a shelf has two editions with identical captions.
-  return { label: shelf.label, rows: shelf.rows.slice(page * size, page * size + size), shelves, page, pages }
+  // The original carousel stops as the last poster enters, keeping the row full.
+  const end = Math.min((page + 1) * size, shelf.rows.length)
+  return { label: shelf.label, rows: shelf.rows.slice(Math.max(0, end - size), end), shelves, page, pages }
 }
 
 /**

@@ -374,7 +374,8 @@ test('weather keeps one native tap and keyboard target, with Back and Close in d
   const sheet = source('src/views/Detail.svelte')
   assert.match(sheet, /homeGroup === 'weather' && WeatherDetail && entries.some\(\(entry\) => entry.forecast\?\.length\)\}\s*<WeatherDetail \{entries\} now=\{\$now\}/)
   assert.match(sheet, /data-testid="back" data-sheet-close/)
-  assert.match(sheet, /aria-label="Close" data-sheet-close/)
+  assert.match(sheet, /<Icon name="close" \/>Close/)
+  assert.doesNotMatch(sheet, /class="chip icon close"|Back to room/)
   assert.match(sheet, /sheet\(sheetNode, \{ close: \(\) => detail\.set\(null\)/)
 })
 

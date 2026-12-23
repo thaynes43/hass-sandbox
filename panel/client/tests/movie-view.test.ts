@@ -117,7 +117,9 @@ test('the component compiles clean and keeps its styles to itself', () => {
     for (const selector of rule.selectors) assert.match(selector, /\.svelte-[a-z0-9]+/, `scoped selector: ${selector}`)
   })
   assert.match(css.code, /repeat\(4,\s*minmax\(0,\s*1fr\)\)/)
-  assert.match(css.code, /grid-auto-columns:\s*calc\(\(100%\s*-\s*6\s*\*\s*var\(--gap\)\)\s*\/\s*7\)/)
+  assert.match(css.code, /grid-auto-columns:\s*calc\(\(100%\s*\+\s*var\(--gap\)\)\s*\/\s*var\(--columns\)\s*-\s*var\(--gap\)\)/)
+  assert.match(css.code, /--columns:\s*14/)
+  assert.match(css.code, /--columns:\s*10/)
   assert.match(css.code, /scroll-snap-type:\s*x mandatory/)
 })
 
@@ -141,25 +143,30 @@ test('the sheet uses only approved poster revisions, and its only requests are t
   assert.match(poster, /\{#if visible && revision\}<Photo art \{revision\} \{queue\} \/>\{\/if\}/)
   assert.match(poster, /if \(!revision\) return/)
   assert.match(poster, /:empty::before/)
+  assert.match(poster, /content: attr\(data-title\)/)
+  assert.match(poster, /padding-top: 150%/)
   assert.match(poster, /observer\.disconnect\(\)/)
   assert.doesNotMatch(poster, /<img|fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
   // Every button is listed here. A write names a fixed command and the gateway's own key, never an ID.
   const inputs = [
-    /<button type="button" aria-label=[^]*?onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
+    /<button type="button" class="arrow" aria-label=[^\n]+\n\s*onclick=\{\(\) => lists\[shelf.id\]\.scrollBy\(\{ left: direction \* lists\[shelf.id\]\.clientWidth \}\)\}>/,
     /<button type="button" class="film" aria-pressed=\{isPicked\(row, chosen\)\} onclick=\{\(\) => open\(row\)\}>/,
-    /<button type="button" class="chip back" data-testid="movie-back" onclick=\{close\}>/,
-    ...[
-      "write('refresh')", 'showHidden = !showHidden', "write('restore', title.key)", 'asking = false',
-      "write('dismiss', mine.key)", "write('like', mine.key, !mine.liked)", "day = day === each.date ? '' : each.date",
-    ].map(action => new RegExp(`<button type="button" class="chip[^>]*? onclick=\\{\\(\\) => ${action.replace(/[.?()]/g, '\\$&')}\\}>`)),
-    /<button type="button" class="chip" data-testid="movie-dismiss" disabled=\{!!pending\} onclick=\{ask\}>/,
+    '<button type="button" class="back" data-testid="movie-back" onclick={close}>',
+    '<button type="button" data-testid="movie-keep" onclick={() => asking = false}>',
+    /<button type="button" class="fail" data-testid="movie-dismiss-yes" disabled=\{!!pending\} onclick=\{\(\) => write\('dismiss', mine.key\)\}>/,
+    /<button type="button" data-testid="movie-refresh" disabled=\{!!pending\} onclick=\{\(\) => write\('refresh'\)\}>/,
+    /<button type="button" aria-label="Restore \{title.title\}" disabled=\{!!pending\} onclick=\{\(\) => write\('restore', title.key\)\}>/,
+    /<button type="button" data-testid=\{row \? 'movie-shelf-like' : 'movie-like'\} aria-label=\{row && 'Like ' \+ item.title\}\s+aria-pressed=\{item.liked\} disabled=\{!!pending\} onclick=\{\(\) => write\('like', item.key, !item.liked\)\}>/,
+    /<button type="button" data-testid=\{row \? 'movie-shelf-dismiss' : 'movie-dismiss'\} aria-label=\{row && 'Dismiss ' \+ item.title\}\s+disabled=\{!!pending\} onclick=\{\(\) => row \? open\(row, true\) : ask\(\)\}>/,
+    /<button type="button" class="dayhead" aria-expanded=\{openDay\}\s+onclick=\{\(\) => expanded = openDay \? expanded.filter\(d => d !== day.date\) : \[\.\.\.expanded, day.date\]\}>/,
+    /<button type="button" class="hidden" data-testid="movie-hidden" aria-expanded=\{showHidden === shelf.id\}\s+onclick=\{\(\) => showHidden = showHidden === shelf.id \? '' : shelf.id\}>/,
     'bind:this={lists[shelf.id]}',
     'bind:this={sheet}',
     // What is kept: the open title, the gateway's last answers, and what is folded, asked or under way.
     'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', 'let held = $state.raw<MovieLists | null>(null)',
     'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
     'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
-    'let showHidden = $state.raw(false)', "let day = $state.raw('')",
+    "let showHidden = $state.raw('')", 'let expanded = $state.raw<string[]>([])',
     // Two effects: read the lists when the titles change, and the open title when its key is known.
     /\$effect\(\(\) => \{\s*void mark\s*untrack\(\(\) => void read\(\)\)\s*\}\)/,
     /\$effect\(\(\) => \{\s*const key = wanted\s*if \(key\) untrack\(\(\) => void look\(key\)\)\s*\}\)/,

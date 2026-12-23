@@ -98,7 +98,7 @@ test('a missing or malformed fact is left out, and nothing is invented for it', 
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
 
 /** What the sheet would hold after its requests. Without it, the sheet is a display that only looks. */
-interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: boolean; day?: string }
+interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: string; expanded?: string[] }
 
 /** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
 async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
@@ -118,8 +118,8 @@ async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, sta
   return render(module.default, { props: { entries, now, initial: pick ?? undefined } }).body.replaceAll(/<!--[^>]*-->/g, '')
 }
 
-const pane = (html: string) => /<section class="card chosen[^]*?<\/section>/.exec(html)?.[0] ?? null
-const pressed = (html: string) => [...html.matchAll(/aria-pressed="true"[^>]*>[^]*?data-testid="movie-row"[^>]*>([^<]*)</g)].map((match) => match[1])
+const pane = (html: string) => /<section class="chosen[^]*?<\/section>/.exec(html)?.[0] ?? null
+const pressed = (html: string) => [...html.matchAll(/<button type="button" class="film[^>]*aria-pressed="true"[^>]*>[^]*?data-testid="movie-row"[^>]*>([^<]*)</g)].map((match) => match[1])
 
 test('every listed title is a button, and none is open until one is chosen', async () => {
   const html = await drawn([sensor([row('Harbor'), row('Tide', { category: 'plex_shows' })])], null)
@@ -175,23 +175,23 @@ const open = pickOf(row('Harbor'))
 
 test('a display that only looks is offered no command', async () => {
   const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open)
-  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes)|Loading/)
+  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes|shelf-like|shelf-dismiss)|Loading/)
 })
 
 test('the viewer keeps title facts and has no commands even with prefilled list data', async () => {
   const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open, { held: LISTS, extra: EXTRA }, noon, false)
   assert.match(html, /PG-13/)
-  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes)|A port town waits/)
+  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes|shelf-like|shelf-dismiss)|A port town waits/)
 })
 
 test('an open title shows its synopsis, its chosen day and its own like', async () => {
-  const html = await drawn([sensor([row('Harbor', { details: FACTS }), row('Tide')])], open, { held: LISTS, extra: EXTRA, day: '2031-01-10' }, noon)
+  const html = await drawn([sensor([row('Harbor', { details: FACTS }), row('Tide')])], open, { held: LISTS, extra: EXTRA, expanded: ['2031-01-10'] }, noon)
   for (const text of ['A port town waits.', 'Dir. D. Sample', 'PG-13', 'Today · Fri, Jan 10', 'Example Cinema', '9:30pm', 'aria-pressed="true"', 'Hidden titles 1']) {
     assert.ok(html.includes(text), text)
   }
   assert.doesNotMatch(html, /times are not available|Loading|Ember|movie-dismiss-yes/)
   const folded = await drawn([sensor([row('Harbor')])], open, { held: LISTS, extra: EXTRA }, noon)
-  assert.ok(folded.includes('Today · Fri, Jan 10') && !folded.includes('9:30pm'))
+  assert.ok(folded.includes('Today · Fri, Jan 10') && folded.includes('Example Cinema (2)') && !folded.includes('9:30pm'))
 })
 
 test('another title never shows the open answer, and one without a key gets no command', async () => {
@@ -200,7 +200,7 @@ test('another title never shows the open answer, and one without a key gets no c
 })
 
 test('Dismiss asks first, with Keep before it, and hidden titles open to Restore', async () => {
-  const html = await drawn([sensor([row('Harbor')])], open, { held: LISTS, asking: true, showHidden: true })
+  const html = await drawn([sensor([row('Harbor')])], open, { held: LISTS, asking: true, showHidden: 'plex_shows' })
   assert.ok(html.indexOf('movie-keep') < html.indexOf('movie-dismiss-yes'))
   assert.doesNotMatch(html, /data-testid="movie-(?:like|dismiss)"/)
   assert.ok(html.includes('aria-label="Restore Ember"'))
@@ -231,9 +231,36 @@ test('the Home choice keeps its year and the catalog marks only the liked editio
 test('each title command needs its own permission, including confirmation and restore', async () => {
   const entries = [sensor([row('Harbor')])]
   const held = { ...LISTS, actions: ['detail'] }
-  const denied = await drawn(entries, open, { held, asking: true, showHidden: true })
-  assert.doesNotMatch(denied, /movie-like|movie-dismiss|movie-refresh|Restore Ember/)
+  const denied = await drawn(entries, open, { held, asking: true, showHidden: 'plex_shows' })
+  assert.doesNotMatch(denied, /movie-like|movie-dismiss|movie-shelf-like|movie-shelf-dismiss|movie-refresh|Restore Ember/)
   const onlyLike = await drawn(entries, open, { held: { ...held, actions: ['like'] } })
   assert.match(onlyLike, /movie-like/)
   assert.doesNotMatch(onlyLike, /movie-dismiss|movie-refresh/)
+})
+
+test('the shelf offers actions only on the matching edition, alongside its published subtitle', async () => {
+  const entries = [sensor([
+    row('Harbor', { art: KEY, details: FACTS }), row('Harbor', { year: '2036' }), row('Tide'),
+  ])]
+  const html = await drawn(entries, null, { held: LISTS })
+  assert.equal(pane(html), null)
+  assert.equal(html.match(/data-testid="movie-shelf-like"/g)?.length, 1)
+  assert.equal(html.match(/data-testid="movie-shelf-dismiss"/g)?.length, 1)
+  assert.match(html, /aria-label="Like Harbor"[^>]*aria-pressed="true"/)
+  assert.match(html, /aria-label="Dismiss Harbor"/)
+  assert.match(html, /Opens Jan 9/)
+  assert.ok(html.indexOf('movie-refresh') > html.indexOf('movie-shelf-coming_soon'))
+  assert.doesNotMatch(html, /movie-dismiss-yes/)
+  const onlyLike = await drawn(entries, null, { held: { ...LISTS, actions: ['like'] } })
+  assert.match(onlyLike, /movie-shelf-like/)
+  assert.doesNotMatch(onlyLike, /movie-shelf-dismiss/)
+})
+
+test('hidden titles appear with their own category and open only there', async () => {
+  const entries = [sensor([row('Harbor')])]
+  const html = await drawn(entries, null, { held: LISTS, showHidden: 'plex_shows' })
+  assert.match(html, /movie-shelf-plex_shows[^]*movie-hidden[^]*Restore Ember[^]*movie-shelf-coming_soon/)
+  const other = await drawn(entries, null, { held: LISTS, showHidden: 'in_theaters' })
+  assert.match(other, /Hidden titles 1/)
+  assert.doesNotMatch(other, /Restore Ember/)
 })

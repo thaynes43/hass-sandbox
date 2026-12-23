@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { sheet } from './sheet.ts'
-  import { hrefFor } from '../core/router.ts'
   import { showsReadings } from '../core/status.ts'
   import { roomGlance, type Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
@@ -112,8 +111,8 @@
 
 <div class="room" class:sheet-covered={!!$detail} bind:this={sheetNode} data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}>
   <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss room" inert={!!$detail}><span></span></button>
-  <button type="button" class="chip icon sheet-close" aria-label="Close room" data-sheet-close inert={!!$detail}>×</button>
   {#if !shown}
+    <button type="button" class="chip close" aria-label="Close room" data-sheet-close><Icon name="close" />Close</button>
     <StatePane label={$route.label} />
   {:else if $editingRoom}
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
@@ -125,9 +124,7 @@
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
-      {#if !$detail}
-        <a class="chip" href={hrefFor('home')} data-testid="back" data-sheet-close><Icon name="back" />Back to Home</a>
-      {/if}
+      <button type="button" class="chip close" aria-label="Close room" data-testid={$detail ? undefined : 'back'} data-sheet-close><Icon name="close" />Close</button>
       <h1 class="grow ell">{$route.label}</h1>
       {#if !named && glance.length > 0}
         <span class="glance muted" data-testid="room-status">

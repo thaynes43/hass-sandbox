@@ -277,9 +277,17 @@ async function movies(wall) {
     await id('movie-hidden').tap()
     await button(id('movie-detail'), 'Restore Paper Birds').tap()
     await id('movie-tools').getByText('Restored.', { exact: true }).waitFor()
+    const heart = id('movie-shelf-like')
+    assert.equal(await heart.getAttribute('aria-pressed'), 'true')
+    await heart.tap()
+    await id('movie-detail').locator('[data-testid="movie-shelf-like"][aria-pressed="false"]').waitFor()
+    await id('movie-shelf-dismiss').tap()
+    await id('movie-keep').tap()
+    assert.equal(hidden, false)
+    await id('movie-back').tap()
     await id('movie-refresh').tap()
     await id('movie-tools').getByText('The lists were refreshed within the last minute.').waitFor()
-    assert.deepEqual(calls().slice(3), [{ op: 'dismiss', key }, { op: 'restore', key }, { op: 'refresh' }, read])
+    assert.deepEqual(calls().slice(3), [{ op: 'dismiss', key }, { op: 'restore', key }, { op: 'like', key, on: false }, { op: 'refresh' }, read])
   })
 }
 
