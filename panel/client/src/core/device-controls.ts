@@ -106,7 +106,8 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
         (state === 'open' && typeof position === 'number' && position > 0 && position < 100)
     }
     case 'shade_close': return state === 'open' || state === 'opening'
-    case 'shade_stop': return state === 'opening' || state === 'closing'
+    // Shades moved by a scene report only where they end, so a moving one can say open.
+    case 'shade_stop': return /^(open|clos)(ing|ed)?$/.test(state ?? '')
   }
 }
 
