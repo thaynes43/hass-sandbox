@@ -165,18 +165,20 @@ class ControlsFixture:
         self.observed.set()
 
     async def command(self, args: list[str], active: dict) -> dict:
-        assert args and args[0] in ("stats", "wait", "confirm", "door")
-        if args[0] == "door":
-            # The garage door reports on its own: `door opening 35`. HA sends only what changed.
-            record, seen = self.records[GARAGE], {"s": args[1], "a": {"current_position": int(args[2])}}
+        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock")
+        if args[0] in ("door", "lock"):
+            # They report on their own: `door opening 35`, `lock unlocked`. HA sends only what changed.
+            entity = GARAGE if args[0] == "door" else LOCK
+            record = self.records[entity]
+            seen = {"s": args[1], "a": {"current_position": int(args[2])} if entity == GARAGE else {}}
             change: dict = {"c": "synthetic-door"}
             if record["s"] != seen["s"]:
                 change["s"] = record["s"] = seen["s"]
-            if record["a"]["current_position"] != seen["a"]["current_position"]:
+            if not seen["a"].items() <= record["a"].items():
                 change["a"] = seen["a"]
                 record["a"].update(seen["a"])
             if len(change) > 1:
-                await self.deliver(active, GARAGE, change)
+                await self.deliver(active, entity, change)
         if args[0] == "wait":
             expected = int(args[1])
             async with asyncio.timeout(5):
@@ -184,6 +186,9 @@ class ControlsFixture:
                     self.observed.clear()
                     await self.observed.wait()
         if args[0] == "confirm":
+            if len(self.pending) == 2 and self.pending[1]["call"]["service"] == "stop_cover":
+                # The motion it ends gets no answer of its own.
+                assert self.pending.pop(0)["call"]["target"] == self.pending[0]["call"]["target"]
             assert len(self.pending) == 1
             pending = self.pending.pop(0)
             call = pending["call"]
@@ -194,6 +199,10 @@ class ControlsFixture:
                 "stop_cover": "open", "set_temperature": "heat", "lock": "locked", "unlock": "unlocked",
                 "set_percentage": "on", "media_play": "playing", "media_pause": "paused",
             }.get(call["service"], record["s"])
+            if len(args) > 1:
+                # `confirm closed`: the door got there before its Stop did.
+                assert call["service"] == "stop_cover" and args[1] in ("open", "closed")
+                record["s"] = args[1]
             record["a"].update(call.get("service_data", {}))
             if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
                 record["a"]["current_position"] = 100 if record["s"] == "open" else 0
