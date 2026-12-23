@@ -63,7 +63,7 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   const result = buttons.find(b => b.action?.note) ?? pending
   // The command gave up waiting, but the house has not: every display still reads Unlocking.
   const waits = entry.pending && moving && !pending && (!result || SILENCE.has(result.action!.note))
-  const feedback = waits ? { verb: moving.verb, pending: false, note: 'Not confirmed yet' } :
+  const feedback = waits ? { verb: moving.verb, pending: !result, note: result ? 'Not confirmed yet' : '' } :
     result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
   // Never animate over a fault or a missing reading, or suggest reverse motion.
   const busy = moving ? stop ?? moving : buttons.some(b => b.current) ? pending : undefined

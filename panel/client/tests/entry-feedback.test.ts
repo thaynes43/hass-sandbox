@@ -315,8 +315,9 @@ test('a lock request nobody has answered says so until the house gives up, and a
   result('error')
   assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: false, note: 'Not confirmed yet' })
   assert.equal(tile().row?.busy?.op, 'unlock')
+  // After that, and on a display that pressed nothing, only the time since the request can tell. The sheet keeps it.
   mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
-  assert.equal(tile().feedback?.note, 'Not confirmed yet')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: true, note: '' })
   // The house gives up, or the lock answers late.
   report('error')
   assert.equal(tile().feedback, undefined)

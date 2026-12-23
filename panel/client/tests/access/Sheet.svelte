@@ -25,8 +25,11 @@
   <main>
     <section class="home">
       <div class="detail" data-testid="detail">
+        <!-- The same frame as Detail.svelte: a sheet over Home with its handle and title row. -->
+        <button type="button" class="sheet-handle" aria-label="Dismiss details"><span></span></button>
         <div class="line">
-          <h1 class="grow">{kind === 'lock' ? 'Locks' : 'Garage'}</h1>
+          <button type="button" class="chip close">Close</button>
+          <h1 class="grow ell">{kind === 'lock' ? 'Locks' : 'Garage'}</h1>
         </div>
         <AccessDetail entries={[entry]} {group} now={0}>
           {#snippet adjustments(tile)}
