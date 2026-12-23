@@ -235,9 +235,10 @@ function arranging(act: (how: typeof import('./arrange.ts')) => void): void {
 
 export function toggleArrange(): void {
   detail.set(null)
-  const on = !arrange.get().on
-  arrange.set({ ...STILL, on })
-  if (on) arranging(() => {})
+  // The end waits in line as well, so a tap made before it is not lost while the file is on its way.
+  if (arrange.get().on) return arranging(() => arrange.set(STILL))
+  arrange.set({ ...STILL, on: true })
+  arranging(() => {})
 }
 
 /** Closes whatever lies over the view: the detail sheet, the picker and Arrange. A closed layer is left alone. */
