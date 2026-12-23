@@ -240,6 +240,11 @@ class RepairableDeviceChecker(AutoRepairConfigMixin, BasicDeviceChecker):
         any_bad = any(r["status"] in ("critical", "degraded") for r in results)
 
         if all_ok:
+            # The outage is over whatever the ladder says. With auto-repair off,
+            # or after a Cancel, the status is `idle`: a start left standing
+            # here would make the next single bad cycle look like an old outage
+            # and repair at once, with no countdown.
+            self._unhealthy_since = None
             if self._repair_status == REPAIR_PENDING:
                 self.log("All checks ok — cancelling pending auto-repair", level="INFO")
             if self._repair_status == REPAIR_FAILED:
@@ -248,7 +253,6 @@ class RepairableDeviceChecker(AutoRepairConfigMixin, BasicDeviceChecker):
                 self._repair_status = REPAIR_IDLE
                 self._repair_detail = ""
                 self._auto_repair_deadline = None
-                self._unhealthy_since = None
             return
 
         enabled, delay_min = self._read_auto_repair_config()

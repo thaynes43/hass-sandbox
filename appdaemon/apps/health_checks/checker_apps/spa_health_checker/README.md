@@ -41,7 +41,7 @@ Supports auto-repair via power cycling a smart switch. The repair action:
 
 ```
 idle → pending    (unhealthy for configured duration, auto-repair enabled)
-pending → idle    (checks recover before deadline, OR cancel_repair command received)
+pending → idle    (no longer critical before the deadline, OR cancel_repair command received)
 pending → in_progress  (deadline reached, executing power cycle)
 in_progress → success  (checks green during recovery polling)
 in_progress → failed   (timeout without recovery, or the switch never came back
@@ -61,7 +61,10 @@ recovers. The attempt counter resets on full recovery or manual repair.
 ### Safety Rules
 
 - **Unknown** status does NOT trigger auto-repair (handles AppDaemon-down case)
-- Only sustained **critical** or **degraded** triggers auto-repair
+- Only sustained **critical** triggers auto-repair. The delay counts from the
+  start of the outage, also while auto-repair is off. A cycle that is not
+  critical, a partial recovery included, ends it, and the next critical one
+  waits a full delay of its own
 - After failure, retries follow the capped backoff schedule — never more
   often than scheduled, but never stopping entirely
 - Resets to **idle** automatically when all checks pass, or via the manual "Repair" button
