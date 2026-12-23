@@ -74,10 +74,26 @@ export function usesDeepState(code: string): boolean {
   return ts.forEachChild(module, visit) ?? false
 }
 
-// Compress Home together but let Rolldown split every lazy entry and its
-// shared dependencies. A ring only needs the chime, and a failed sheet must
-// not take the other sheets or Diagnostics with it.
-export const chunkGroups = [{ name: 'panel-initial', tags: ['$initial' as const] }]
+// Compress Home together, then the views that open over it. A file of its own
+// for every sheet costs each one a fresh gzip window, an import list and more
+// requests on its first tap, so related sheets share a file. Rolldown keeps
+// everything not named here apart: rooms, Diagnostics, Theme, the ring's Stop
+// button, cameras, Photos, the Board and the editors. A module goes to the first
+// group that claims it, so each group brings only what nothing before it holds.
+const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
+export const chunkGroups = [
+  { name: 'panel-initial', priority: 4, tags: ['$initial' as const] },
+  // A ring needs its sound at once, and nothing else that opens.
+  { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
+  // Small parts that the Stop button, Theme and Diagnostics share with the
+  // sheets. Those three must keep working when a sheet cannot load.
+  { name: 'common', priority: 3, test: /\/src\/(core\/(card-actions|theme-choices|timer-actions)\.ts|views\/Facts\.svelte)$/ },
+  // The sheet itself, and whatever else two or more views use.
+  { name: 'sheet', priority: 2, minShareCount: 2 },
+  { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
+  { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access|Timer|Countdown)Detail') },
+  { name: 'media', priority: 1, test: views('NowPlaying|Movie') },
+]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
