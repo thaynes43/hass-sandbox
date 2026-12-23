@@ -46,30 +46,31 @@
   }
 </script>
 
+<div class="board">
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && tabs.length}
-  <div class="tabs">
-    <div class="tabs grow" role="group" aria-label="Board" data-testid="board-tabs">
+  <div class="choices">
+    <div class="choices grow" role="group" aria-label="Board" data-testid="board-tabs">
       {#each tabs as [id, label, , cut] (id)}
         <button type="button" class="chip {cut}" aria-pressed={tab === id} onclick={() => choose(id)}>{label}</button>
       {/each}
     </div>
     {#if tab}
-      <button type="button" class="live" aria-label="Back to what is on the board now" data-testid="board-live" onclick={() => choose('')}>
-        <span class="grow"><span class="ell name">{report.source ?? 'Unavailable'}</span><span class="ell">{offline ? 'Last reported' : report.sleep || 'On the board now'}</span></span>
+      <button type="button" class="live" data-testid="board-live" onclick={() => choose('')}>
+        <span class="grow"><span>{offline ? 'Last reported' : report.sleep || 'On the board now'}</span><span>{report.source ?? 'Unavailable'}</span></span>
         {#if frame}<BoardFrame {frame} />{/if}
       </button>
     {/if}
   </div>
 {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && failed}
-  <div class="tabs" role="status"><p>Board controls did not load. This view is read only.</p><button type="button" class="chip" onclick={load}>Try again</button></div>
+  <div class="choices" role="status"><p>Board controls did not load.</p><button type="button" class="chip" onclick={load}>Try again</button></div>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
-  <div class="controls" hidden={!tab}><Studio {ask} {first} {tab} {offline} {now} source={report.source} go={choose} /></div>
+  <Studio {ask} {first} {tab} {offline} {now} source={report.source} go={choose} />
 {/if}
 {#if !tab || !Studio}
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
-    <div class="row">
+    <div class="choices">
       <div class="grow"><p class="muted">{offline ? 'Last reported frame' : 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
       <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
@@ -78,7 +79,7 @@
     {:else}
       <p class="grow muted">No frame available</p>
     {/if}
-    <div class="row">
+    <div class="choices">
       {#if report.sleep}<p class="warn">{report.sleep}</p>{/if}
       <span class="grow"></span>
       <button type="button" class="chip" data-testid="board-info" onclick={more}>More info</button>
@@ -95,11 +96,9 @@
       {#each [report.sequence, scheduled] as rows, lane (lane)}
         <h2>{lane ? 'Upcoming automations' : 'Up next'}</h2>
         {#each (expanded ? rows : []) ?? [] as slot, index (index)}
-          <div class="unit">
-            <div class="grow">
-              <p>{slot.source}</p>
-              <p class="muted">{[slot.zone && index + 1, slot.zone, boardTime(slot.at, now, offline, !!slot.zone)].filter(Boolean).join(' · ')}</p>
-            </div>
+          <div class="slot">
+            <p>{slot.source}</p>
+            <p class="muted">{[slot.zone && index + 1, slot.zone, boardTime(slot.at, now, offline, !!slot.zone)].filter(Boolean).join(' · ')}</p>
           </div>
         {:else}
           <p class="muted">{rows?.[0]?.source ?? (!rows ? 'Unavailable' : lane ? 'Nothing scheduled' : 'Nothing queued')}</p>
@@ -109,29 +108,31 @@
   </section>
 </div>
 {/if}
+</div>
 
 <style>
-  .tabs { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .chip { min-height: 48px; padding: 0 16px; background: var(--high); font: 500 16px/20px var(--font); }
-  .chip[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
+  /* Shared with the editors, which only ever show in here: compact text, 48px touch targets, one look for each control. */
+  .board, .board-panel { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .board :global(.card) { padding: 14px; gap: 10px; }
+  .board :global(h2) { font: 600 17px/22px var(--font); }
+  .board :global(p), .board :global(label), .live { font: 400 16px/20px var(--font); }
+  .board :global(.muted) { font: 400 14px/18px var(--font); }
+  .board :global(.choices) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .board :global(.chip) { min-width: 48px; min-height: 48px; padding: 0 14px; font: 500 16px/20px var(--font); }
+  .board :global(.chip:where(:not(.primary, .fail))) { background: var(--high); }
+  .board :global([aria-pressed='true']), .board :global([aria-checked='true']), .board :global([aria-expanded='true']) { background: var(--selected); color: var(--on-selected); }
+  .board :global(:disabled) { opacity: 0.55; }
+  .board :global(:is(.warn, .tint, .fail):not(.chip)) { padding: 6px 12px; border-radius: var(--control); }
   .cut { margin-left: 14px; }
-  .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; font: 400 14px/18px var(--font); text-align: right; }
-  .live .ell { display: block; }
-  .live .name { font: 600 16px/20px var(--font); }
+  .live { display: flex; align-items: center; gap: 10px; width: 290px; min-height: 52px; text-align: right; }
+  .live > .grow { display: grid; }
   .live :global(.vb) { width: 118px; }
-  .controls { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-  .controls[hidden] { display: none; }
-  .board-panel { flex: 1; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.7fr) minmax(320px, 1fr); gap: var(--gap); min-height: 0; }
-  .card { padding: 14px; gap: 10px; }
+  .board-panel { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.7fr) minmax(320px, 1fr); gap: var(--gap); }
   .preview :global(.vb) { container-type: size; flex: 1; min-height: 0; }
   .end { text-align: right; }
-  h2 { font: 600 19px/24px var(--font); }
-  p { font: 500 16px/20px var(--font); }
-  .muted { font: 400 14px/18px var(--font); }
-  .warn { border-radius: var(--control); padding: 6px 12px; }
-  .unit { min-height: 52px; }
+  .slot { padding: 6px 0; }
   .scroll { flex: 1; min-height: 0; }
-  .scroll h2 { margin: 6px 0; font: 600 16px/20px var(--font); color: var(--primary); }
+  .scroll h2 { margin: 6px 0; color: var(--primary); }
   @media (max-width: 860px) {
     .board-panel { grid-template: 420px 380px / 1fr; overflow-y: auto; }
   }

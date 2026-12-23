@@ -8,12 +8,18 @@ export const SWATCHES = [
 ] as const
 export const MAX_TEXT = 200
 
-const FRAME = /^[ A-Z0-9!@#$()\-+&=;:'"%,./?a-h]{132}$/
-const CHARACTER = /[ A-Z0-9!@#$()\-+&=;:'"%,./?]/
+/** Every tile with a character, in the order the drawing keys show them. */
+export const CHARACTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$()-+&=;:\'"%,./?'
+
+/** Typed minutes as the gateway takes them, or 0 when it would refuse them. */
+export const minutesOf = (text: string) => /^\d{1,4}$/.test(text.trim()) && +text <= 1440 ? +text : 0
+
+const TILES = ' ' + CHARACTERS
 // What a phone keyboard types for characters the board does have.
 const SAME: Record<string, string> = { '‘': "'", '’': "'", '“': '"', '”': '"', '–': '-', '—': '-', '…': '...', '\t': ' ', '\u00a0': ' ' }
 
-export const isFrame = (value: unknown): value is string => typeof value === 'string' && FRAME.test(value)
+export const isFrame = (value: unknown): value is string =>
+  typeof value === 'string' && value.length === BLANK.length && [...value].every(cell => (TILES + 'abcdefgh').includes(cell))
 
 export interface Layout {
   frame: string
@@ -43,7 +49,7 @@ export function layoutText(text: string, border = ''): Layout {
   let clean = ''
   for (const raw of text.replace(/\r\n?/g, '\n').trimEnd().normalize('NFD').replace(/[\p{M}\u200d]/gu, '')) {
     for (const char of (SAME[raw] ?? raw).toUpperCase()) {
-      if (char === '\n' || CHARACTER.test(char)) clean += char
+      if (char === '\n' || TILES.includes(char)) clean += char
       else {
         missing.add(raw)
         clean += ' '
@@ -69,10 +75,18 @@ export function layoutText(text: string, border = ''): Layout {
   return { frame, over: rows.length - shown.length, missing: [...missing] }
 }
 
-/** Paint one cell. Anything off the board or unknown leaves the frame as it was. */
+/** A saved frame as text to type over, or undefined when colours inside it need the drawing editor. */
+export function frameText(frame: string) {
+  const border = /^([a-h])\1{21}(?:\1.{20}\1){4}\1{22}$/.exec(frame)?.[1] ?? ''
+  const rows = (frame.match(/.{22}/g) ?? []).map(row => border ? row.slice(1, -1) : row)
+  const text = (border ? rows.slice(1, -1) : rows).map(row => row.trim()).join('\n').replace(/^\n+|\n+$/g, '')
+  return /[a-h]/.test(text) ? undefined : { text, border }
+}
+
+/** Put a character or colour in one cell. Anything off the board or unknown leaves the frame as it was. */
 export function paint(frame: string, at: number, cell: string) {
-  if (!Number.isInteger(at) || at < 0 || at >= BLANK.length || !/^[ a-h]$/.test(cell)) return frame
-  return frame.slice(0, at) + cell + frame.slice(at + 1)
+  const next = frame.slice(0, at) + cell + frame.slice(at + 1)
+  return Number.isInteger(at) && at >= 0 && isFrame(next) ? next : frame
 }
 
 /** The cell under a point in the drawing area, or -1. */

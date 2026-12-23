@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
+import postcss from 'postcss'
 import type { Component } from 'svelte'
 import { createServer, type ViteDevServer } from 'vite'
 
@@ -62,4 +64,17 @@ test('each tab follows its own grant and a display without one gets only Now', (
   assert.deepEqual(ids('message'), ['', 'ai'])
   assert.deepEqual(ids('library'), ['', 'library'])
   assert.deepEqual(ids('send', 'art', 'message', 'library', 'schedule'), ['', 'message', 'art', 'ai', 'library', 'schedule'])
+})
+
+test('a selected or open control never looks like its neighbours', () => {
+  const source = readFileSync(new URL('../src/views/BoardDetail.svelte', import.meta.url), 'utf8')
+  const rules: { selector: string; background: string }[] = []
+  postcss.parse(source.slice(source.indexOf('<style>') + 7, source.lastIndexOf('</style>'))).walkDecls('background', declaration => {
+    const { selector } = declaration.parent as postcss.Rule
+    if (selector.includes('.chip') || selector.includes('[aria-')) rules.push({ selector, background: declaration.value })
+  })
+  // The plain chip comes first and adds no weight for what it leaves out, so the selected state wins.
+  assert.deepEqual(rules.map(rule => rule.background), ['var(--high)', 'var(--selected)'])
+  assert.match(rules[0].selector, /\.chip:where\(:not\(/)
+  for (const state of ['pressed', 'checked', 'expanded']) assert.ok(rules[1].selector.includes(`[aria-${state}='true']`), state)
 })
