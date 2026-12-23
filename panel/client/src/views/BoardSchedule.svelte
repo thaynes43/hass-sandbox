@@ -47,7 +47,7 @@
         <BoardTap text={auto.on ? 'Turn off' : 'Turn on'} confirm={auto.on ? 'Turn off and remove?' : undefined} label="Turn {auto.on ? 'off' : 'on'} {auto.name}" main={!auto.on} disabled={locked} act={() => toggle(auto)} />
       </div>
       {#if opened?.auto === auto.auto}
-        <div class="settings">
+        <div class="settings" data-unsaved={dirty ? '' : undefined}>
           {#each Object.entries(SETTINGS) as [key, { label, min, max, unit }] (key)}
             {@const value = draft[key]}
             {#if Array.isArray(value)}

@@ -71,7 +71,12 @@ single Fahrenheit setpoint between 60 and 80 in heat or cool mode. Optional
 The browser requires a second tap within ten seconds for each entry action.
 The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is
-never retried. Check actual state before trying again.
+never retried. Check actual state before trying again. A newer reading takes
+the question back, except for a garage door's Stop. The door reports its position
+about twice a second, so that question stays open, within the ten seconds, while
+the same door still reports opening or closing on the same connection. After a
+question that ended by itself, or a report that changed the keys, the browser
+ignores taps on Open, Close, Lock and Unlock until 1.5 seconds pass without one.
 
 A shade's Stop is the one exception. Many shades report `open` or `closed`
 while they still move, so nothing shows that they stopped. There the answer

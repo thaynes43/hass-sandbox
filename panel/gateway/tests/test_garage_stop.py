@@ -60,10 +60,13 @@ def test_stop_extends_exact_garage_grants_only_and_requires_motion() -> None:
         assert action.confirm({}, {"state": state}) == (state in ("open", "closed"))
 
 
-def harness(state: str) -> LanHarness:
-    h = LanHarness(compile_lan_controls(entries(), identities(), private(), garage_stop=True))
+def harness(state: str, position: int | None = None) -> LanHarness:
+    data = entries()
+    if position is not None:
+        next(row for row in data["views"]["home"] if row["entity"] == DOOR)["attributes"].append("current_position")
+    h = LanHarness(compile_lan_controls(data, identities(), private(), garage_stop=True))
     h.ha.states.update({LOCK: "unlocked", DOOR: state})
-    h.ha.attributes[DOOR] = {"device_class": "garage"}
+    h.ha.attributes[DOOR] = {"device_class": "garage"} | ({} if position is None else {"current_position": position})
     return h
 
 
@@ -180,3 +183,43 @@ async def test_queued_stop_is_rechecked_at_dispatch() -> None:
         await h.clock.advance(0)
         assert results(client.drain()) == [("held", "accepted"), ("queued", "rejected")]
         assert [msg["service"] for msg in h.ha.service_calls] == ["lock"]
+
+
+@pytest.mark.parametrize("moving", ["opening", "closing"])
+@async_test
+async def test_stop_is_accepted_after_the_door_reported_new_positions(moving: str) -> None:
+    async with harness(moving, 50) as h:
+        client = await h.display(view="home")
+        snapshot = of_type(client.drain(), "snapshot")[-1]
+        assert snapshot["model"][KEY]["attributes"]["current_position"] == 50
+        # Home Assistant sends only what changed: the position, never the state again.
+        for position in range(49, 21, -1):
+            h.ha.push_raw_event({"c": {DOOR: {"+": {"a": {"current_position": position}, "c": "ctx-report"}}}})
+            await h.clock.advance(0.5)
+        diffs = [frame["changes"][KEY] for frame in of_type(client.drain(), "diff") if KEY in frame["changes"]]
+        assert diffs[-1]["attributes"]["current_position"] == 22 and diffs[-1]["state"] == moving
+        # The question was asked on the first reading. The command names the door, not a position.
+        h.ha.ack_context = "ctx-stop"
+        await client.send(command(snapshot["epoch"], "stop"))
+        assert results(client.drain()) == [("stop", "accepted")]
+        h.ha.push_raw_event({"c": {DOOR: {"+": {"a": {"current_position": 21}, "c": "ctx-report"}}}})
+        await h.clock.advance(0)
+        assert results(client.drain()) == []
+        h.ha.push_raw_event({"c": {DOOR: {"+": {"s": "open", "c": "ctx-stop"}}}})
+        await h.clock.advance(0)
+        assert results(client.drain()) == [("stop", "confirmed")]
+        assert [msg["service"] for msg in h.ha.service_calls] == ["stop_cover"]
+
+
+@pytest.mark.parametrize("rest", ["open", "closed"])
+@async_test
+async def test_stop_is_refused_once_the_door_has_come_to_rest(rest: str) -> None:
+    async with harness("closing", 50) as h:
+        client = await h.display(view="home")
+        epoch = of_type(client.drain(), "snapshot")[-1]["epoch"]
+        h.ha.push_raw_event({"c": {DOOR: {"+": {"s": rest, "a": {"current_position": 20}, "c": "ctx-report"}}}})
+        await h.clock.advance(0)
+        client.drain()
+        await client.send(command(epoch, "late"))
+        assert results(client.drain()) == [("late", "rejected")]
+        assert not h.ha.service_calls
