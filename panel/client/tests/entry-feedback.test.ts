@@ -331,7 +331,7 @@ test('a lock request nobody has answered says so until the house gives up, and a
 
 test('the cards that may act on Home come and go with the grants of its snapshot', t => {
   const { net, session } = panel(t, lock, ['lock'])
-  const cards = () => session.state.get().cards
+  const cards = () => read(session.state).cards
   const home = (epoch: number, extra: object) => {
     session.setView('home')
     net.last.push({ ...snapshot(net.last.sent.at(-1)!.requestId as string, 'home', epoch), model: { [key]: lock }, grants: [key + '.lock'], ...extra })
@@ -344,6 +344,6 @@ test('the cards that may act on Home come and go with the grants of its snapshot
   for (const [at, cards_] of ['timer', [5], ['Timer'], ['timer.add'], Array(33).fill('timer')].entries()) {
     home(4 + at, { cards: cards_ })
     assert.equal(cards(), undefined, JSON.stringify(cards_))
-    assert.ok(session.state.get().grants, 'the rest of the snapshot stands')
+    assert.ok(read(session.state).grants, 'the rest of the snapshot stands')
   }
 })

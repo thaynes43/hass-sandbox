@@ -13,7 +13,7 @@ import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
-// Every label and reading is made up. The runtime and photo are stand-ins, so rendering opens no session.
+// Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
   load(url, context, next) {
     const { pathname } = new URL(url)
@@ -23,7 +23,7 @@ registerHooks({
     }
     if (pathname.endsWith('/shell/controls.ts')) return module("import { readable } from 'svelte/store'; export const controls = readable(undefined)")
     if (!pathname.endsWith('.svelte')) return next(url, context)
-    const source = pathname.endsWith('/Photo.svelte') ? '<i></i>'
+    const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
       : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
     return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
   },
@@ -313,6 +313,7 @@ test('Android reporting its long press first opens details once', () => {
   assert.deepEqual(events, ['open'])
 })
 
+const { default: DeviceDetail } = await import('../src/views/DeviceDetail.svelte')
 const { default: DeviceTile } = await import('../src/views/DeviceTile.svelte')
 const { default: YardMap } = await import('../src/views/YardMap.svelte')
 const ids = (html: string) => [...html.matchAll(/data-testid="(entry-[^"]+)"/g)].map(match => match[1])
@@ -372,6 +373,27 @@ const MOVES = ['shade_open', 'shade_stop', 'shade_close'].map(op => SHADE + '.' 
 const controlsOf = (html: string) => [...html.matchAll(/<button[^>]*class="control[^>]*>[\s\S]*?<\/button>/g)].map(([button]) => [
   /data-testid="entry-[^-]+-([^"]+)"/.exec(button)?.[1], / disabled/.test(button), button.replace(/<[^>]+>/g, '').trim(),
 ])
+
+test('a state the panel does not know is shown as it came, on the tile and in the sheet, never as On or Off', () => {
+  for (const [state, text] of [['21°C', '21°C'], ['warming_up', 'Warming up']]) {
+    const now = room().update({ ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), state } })
+    const props = { entry: now.get(LAMP), controls: now.controls }
+    const tile = render(DeviceTile, { props }).body
+    assert.ok(tile.includes(`>${text}<`), 'the tile shows ' + text)
+    assert.doesNotMatch(tile, /class="device-tile[^"]* active|-power"/, 'the tile neither glows nor offers a switch')
+    const sheet = render(DeviceDetail, { props }).body
+    assert.ok(sheet.includes(`>${text}<`), 'the sheet shows ' + text)
+    assert.doesNotMatch(sheet, /class="key here/, 'neither side is marked as the present one')
+    assert.match(sheet, /disabled="" aria-label="Turn on Made-up lamp"/)
+    assert.match(sheet, /disabled="" aria-label="Turn off Made-up lamp"/)
+  }
+  for (const [state, here, other] of [['on', 'on', 'off'], ['off', 'off', 'on']]) {
+    const now = room().update({ ...MODEL, [LAMP]: { ...(MODEL[LAMP] as Model), state } })
+    const sheet = render(DeviceDetail, { props: { entry: now.get(LAMP), controls: now.controls } }).body
+    assert.match(sheet, new RegExp(`class="key here[^>]*Turn ${here} Made-up lamp`))
+    assert.match(sheet, new RegExp(`data-testid="device-power" aria-label="Turn ${other} Made-up lamp`))
+  }
+})
 
 test('a grouped shade carries its own scene buttons in the original order, and the room lists them nowhere else', () => {
   const grants = [...MOVES, ...PRESETS.map(id => id + '.activate')]

@@ -287,7 +287,7 @@ test('Home and the detail it opens draw the same view with the same words', () =
   assert.ok(card.includes("const blank = $derived(group === 'board' ? boardNote(board) : '')"))
   assert.ok(sheet.includes('<BoardDetail frame={board.boardFrame} note={boardNote(board)} '))
   // Until its file is here the sheet says so. The plain cards would flash up and be replaced.
-  assert.match(sheet, /<BoardDetail [^>]*?more=[^\n]+\/>\s*\{:else if board && !boardFailed && !\$detail\?\.boardInfo\}\s*<p class="muted" role="status">Opening the board…<\/p>/)
+  assert.match(sheet, /<BoardDetail [^>]*?more=[^\n]+\/>\s*\{:else if board && !boardFailed && !\$detail\?\.boardInfo\}\s*<p class="muted wait" role="status">Opening the board…<\/p>/)
   assert.ok(sheet.includes("import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)"))
   assert.equal(card.match(/<button\b/g)?.length, 1)
   assert.match(card, /<span class="title grow ell" class:old>\{old \?\? title\}<\/span>/)

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { titlesShown, type movieGlance, type MovieRow, type Shelf } from '../core/movie-view.ts'
-  import { keyStep } from '../core/notice-view.ts'
+  import { arrowStep } from '../core/notice-view.ts'
   import { artOf, posters } from '../core/posters.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, foreground, homeActs, session, themeOpen } from '../shell/runtime.ts'
@@ -86,7 +86,7 @@
   role="presentation" tabindex="-1" onpointerdown={() => hold(shelf.label)}
   onclick={event => { if (!(event.target as globalThis.Element).closest('button, .ask')) open() }}
   onkeydown={event => {
-    const step = keyStep(event)
+    const step = arrowStep(event)
     if (!step) return
     event.preventDefault()
     go(step)

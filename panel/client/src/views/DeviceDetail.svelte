@@ -141,11 +141,12 @@
     {@render adjustments?.()}
 
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && power}
-      <!-- One side is where the device is now. Only the other can be pressed. -->
+      <!-- One side is where the device is now. Only the other can be pressed. A state that is
+           neither on nor off marks no side. -->
       <div class="pair" class:warm={kind === 'light'}>
         {#each [false, true] as on (on)}
-          {@const here = available && isOn === on}
-          {@render key(here ? undefined : power, `Turn ${on ? 'on' : 'off'} ${label}`, on ? 'On' : 'Off', undefined, here || (!available && !on) ? undefined : 'device-power', here ? 'here' : '')}
+          {@const here = entry.state === (on ? 'on' : 'off')}
+          {@render key(here ? undefined : power, `Turn ${on ? 'on' : 'off'} ${label}`, on ? 'On' : 'Off', undefined, here || (!isOn && !on) ? undefined : 'device-power', here ? 'here' : '')}
         {/each}
       </div>
     {/if}
