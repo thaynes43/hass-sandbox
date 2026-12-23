@@ -81,12 +81,11 @@ test('a week of days keeps its dates, names, values and order', () => {
 })
 
 test('missing values stay missing and are never filled in', () => {
-  const [bare, dry, odd] = sheetDays(
+  const [bare, dry] = sheetDays(
     entry('w', {
       forecast: [
         day('2031-03-10', { condition: '', high: null, low: null, precipitation: null }),
         day('2031-03-11', { condition: 'sunny', high: -0.4, low: -12.6, precipitation: 0 }),
-        { date: '2031-03-12', condition: 5, high: '70', low: Number.NaN, precipitation: 140 },
       ],
     }),
   )
@@ -97,7 +96,6 @@ test('missing values stay missing and are never filled in', () => {
   assert.equal(bare.said, 'no forecast values reported')
   assert.deepEqual([dry.high, dry.low, dry.precipitation], ['0°', '-13°', null])
   assert.equal(dry.said, 'Sunny, high 0°, low -13°, 0% chance of precipitation')
-  assert.deepEqual([odd.condition, odd.high, odd.low, odd.precipitation], [null, null, null, null])
 })
 
 test('temperatures carry a degree sign and never a guessed scale', () => {
@@ -156,40 +154,29 @@ test('the daily rows use each source scale while calendar summaries stay unchang
   }
 })
 
-test('bad rows, repeats, past days and extra days are left out without inventing any', () => {
-  const forecast = [
-    day('2031-03-12'),
-    day('2031-03-09', { condition: 'sunny' }),
-    day('2031-03-10'),
-    day('2031-03-10', { condition: 'snowy' }),
-    day('2031-02-30'),
-    day('03/11/2031'),
-    null,
-    'sunny',
-    { condition: 'sunny' },
-    ...WEEK.slice(3).map((date) => day(date)),
-    day('2031-03-17'),
-    day('2031-03-18'),
-    day('2031-03-19'),
-  ]
-  const days = forecastDays(entry('w', { forecast }), NOON)
-  assert.deepEqual(days.map(({ date }) => date), [
-    '2031-03-10', '2031-03-12', '2031-03-13', '2031-03-14', '2031-03-15', '2031-03-16', '2031-03-17',
-  ])
-  assert.equal(days[0].condition, 'Rainy')
+test('past days are left out, and a list with any bad row, repeat or extra day is refused whole', () => {
+  const read = (forecast: unknown) => readView('home', { w: entry('w', { forecast }) }).entries[0]
+  const dates = (forecast: unknown, now = NOON) => forecastDays(read(forecast), now).map(({ date }) => date)
+  assert.deepEqual(dates([day('2031-03-08'), day('2031-03-09'), ...WEEK.slice(0, 5).map((date) => day(date))]), WEEK.slice(0, 5))
+  assert.deepEqual(dates([day('2031-03-01')]), [])
+  const good = [day(WEEK[0]), day(WEEK[1])]
+  assert.deepEqual(dates(good), WEEK.slice(0, 2))
+  for (const bad of [
+    day(WEEK[1], { condition: 'snowy' }), day(WEEK[0]), day('2031-02-30'), day('03/11/2031'), null, 'sunny', { condition: 'sunny' },
+    day(WEEK[2], { high: '70' as unknown as number }), day(WEEK[2], { low: Number.NaN }), day(WEEK[2], { precipitation: 140 }),
+  ]) assert.equal(read([...good, bad]).forecast, undefined, JSON.stringify(bad))
+  for (const list of ['sunny', [], {}, [...WEEK, '2031-03-17'].map((date) => day(date))]) assert.equal(read(list).forecast, undefined)
   assert.deepEqual(forecastDays(entry('w'), NOON), [])
-  assert.deepEqual(forecastDays(entry('w', { forecast: 'sunny' }), NOON), [])
-  assert.deepEqual(forecastDays(entry('w', { forecast: [day('2031-03-01')] }), NOON), [])
   // With no usable clock no day is called today and none is dropped as past.
-  const unclocked = forecastDays(entry('w', { forecast: [day('2031-03-09'), day('2031-03-10')] }), Number.NaN)
+  const unclocked = forecastDays(read([day('2031-03-09'), day('2031-03-10')]), Number.NaN)
   assert.deepEqual(unclocked.map(({ short }) => short), ['Sun', 'Mon'])
 })
 
 test('the forecast list handed in is not changed', () => {
-  const forecast = Object.freeze([Object.freeze(day('2031-03-11')), Object.freeze(day('2031-03-10'))])
+  const forecast = Object.freeze([Object.freeze(day('2031-03-09')), Object.freeze(day('2031-03-10')), Object.freeze(day('2031-03-11'))])
   const source = Object.freeze(entry('w', { forecast }))
   assert.deepEqual(forecastDays(source, NOON).map(({ date }) => date), ['2031-03-10', '2031-03-11'])
-  assert.deepEqual(forecast.map(({ date }) => date), ['2031-03-11', '2031-03-10'])
+  assert.deepEqual(forecast.map(({ date }) => date), ['2031-03-09', '2031-03-10', '2031-03-11'])
 })
 
 test('current conditions read the temperature first and name the condition', () => {

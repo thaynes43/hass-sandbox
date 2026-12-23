@@ -1,27 +1,7 @@
 import { civilTime, civilToday, shortWeekday } from './civil.ts'
-import { describe, numeric, temperatureUnit, type Entry, type Tone } from './view-model.ts'
+import { CONDITIONS, describe, numeric, temperatureUnit, type Entry, type ForecastDay, type Tone } from './view-model.ts'
 
-/**
- * The daily forecast beside a weather reading. Nothing here invents a value:
- * a day the gateway did not send is not shown, and a missing condition,
- * temperature or chance of precipitation stays missing.
- */
-export interface ForecastDay {
-  /** The civil day in New York, as YYYY-MM-DD. */
-  date: string
-  /** A Home Assistant condition slug, such as partlycloudy. */
-  condition: string
-  /** In the same temperature units as the current reading. */
-  high: number | null
-  low: number | null
-  /** Chance of precipitation, 0 to 100. */
-  precipitation: number | null
-  /** An amount in words, such as 0.6 in, from a source that reports no chance. */
-  amount?: string
-}
-
-/** An entry that may carry a daily forecast. */
-export type WeatherEntry = Entry & { forecast?: readonly ForecastDay[] }
+export type { ForecastDay }
 
 /** One forecast day in the words shown for it. */
 export interface DayRow {
@@ -43,31 +23,10 @@ export interface DayRow {
   at?: number | null
 }
 
-export const MAX_DAYS = 7
-
 /**
  * Reading rows beneath the heading, shared with the Home card.
  */
 export const PLACE_ROWS: readonly number[] = [5, 4, 4, 2, 2, 2, 2, 3, 6, 4, 6, 4]
-
-const CONDITIONS: ReadonlyMap<string, string> = new Map([
-  ['clear-night', 'Clear night'],
-  ['cloudy', 'Cloudy'],
-  ['exceptional', 'Exceptional'],
-  ['fog', 'Fog'],
-  ['hail', 'Hail'],
-  ['lightning', 'Lightning'],
-  ['lightning-rainy', 'Lightning and rain'],
-  ['partlycloudy', 'Partly cloudy'],
-  ['partlycloudy-night', 'Partly cloudy'],
-  ['pouring', 'Pouring'],
-  ['rainy', 'Rainy'],
-  ['snowy', 'Snowy'],
-  ['snowy-rainy', 'Snow and rain'],
-  ['sunny', 'Sunny'],
-  ['windy', 'Windy'],
-  ['windy-variant', 'Windy and cloudy'],
-])
 
 /** After dark a clear or partly cloudy sky is named and drawn with the moon. */
 function skyCode(code: unknown, night?: boolean): unknown {
@@ -100,56 +59,37 @@ export function conditionName(slug: unknown): string | null {
 /** Today's civil date in New York as YYYY-MM-DD, or null when the clock is not a usable time. */
 export { civilToday }
 
-function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null
-}
-
 function wholeDegrees(parsed: number | null, unit: string | null = null): string | null {
   // Adding zero turns a rounded negative zero into zero.
   return parsed === null ? null : `${Math.round(parsed) + 0}${unit === 'K' ? ' K' : unit ?? '°'}`
 }
 
 /**
- * The entry's forecast days from today on, earliest first, at most seven. A
- * row that is not a real day, or repeats a date, is left out. The list handed
- * in is not changed.
+ * The entry's forecast days from today on. `readView` admits only a whole list of
+ * at most seven real days in order, so nothing is checked or sorted again here. A
+ * missing condition, temperature or chance of rain stays missing.
  */
 export function forecastDays(entry: Entry, now: number): DayRow[] {
-  const raw: unknown = (entry as WeatherEntry).forecast
-  if (!Array.isArray(raw)) return []
   const unit = temperatureUnit(entry.attributes)
-  const today = civilToday(now)
+  const today = civilToday(now) ?? ''
   const current = numeric(entry.attributes.temperature)
-  const seen = new Map<string, DayRow>()
-  for (const item of raw as readonly unknown[]) {
-    if (typeof item !== 'object' || item === null) continue
-    const source = item as Record<string, unknown>
-    const time = civilTime(source.date)
-    if (time === null) continue
-    const date = source.date as string
-    // A day already over is not a forecast.
-    if (seen.has(date) || (today !== null && date < today)) continue
-    const sky = skyCode(source.condition, date === today && entry.night)
-    const condition = conditionName(sky)
-    const upper = finite(source.high)
-    const lower = finite(source.low)
-    const chance = finite(source.precipitation)
-    const known = chance !== null && chance >= 0 && chance <= 100
-    const rain = known ? `${Math.round(chance)}%` : typeof source.amount === 'string' ? source.amount : null
-    seen.set(date, {
+  return (entry.forecast ?? []).filter(({ date }) => date >= today).map(({ date, condition, high, low, precipitation, amount }): DayRow => {
+    const first = date === today
+    const sky = skyCode(condition, first && entry.night)
+    const rain = precipitation === null ? amount ?? null : `${Math.round(precipitation)}%`
+    return {
       date,
-      short: date === today ? 'Today' : shortWeekday.format(time),
-      condition,
+      short: first ? 'Today' : shortWeekday.format(civilTime(date) ?? 0),
+      condition: conditionName(sky),
       icon: weatherIcon(sky),
-      high: wholeDegrees(upper, unit),
-      low: wholeDegrees(lower, unit),
-      range: lower !== null && upper !== null && lower <= upper ? [lower, upper] : undefined,
+      high: wholeDegrees(high, unit),
+      low: wholeDegrees(low, unit),
+      range: low !== null && high !== null && low <= high ? [low, high] : undefined,
       precipitation: rain === '0%' ? null : rain,
       dry: rain === '0%',
-      at: date === today && !entry.old ? current : null,
-    })
-  }
-  return [...seen.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).slice(0, MAX_DAYS)
+      at: first && !entry.old ? current : null,
+    }
+  })
 }
 
 /** One entry's current reading, with the condition named for a weather entry. */
