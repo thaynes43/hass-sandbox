@@ -116,8 +116,8 @@
   {/if}
   {#if split}
     <!-- The locks take the room. What only reports stands beside them. -->
-    <div class="bank">{#each locks as tile (tile.entry.key)}{@render card(tile)}{/each}</div>
-    <div class="bank beside">{#each others as tile (tile.entry.key)}{@render card(tile)}{/each}</div>
+    <div class="tiles">{#each locks as tile (tile.entry.key)}{@render card(tile)}{/each}</div>
+    <div class="tiles beside">{#each others as tile (tile.entry.key)}{@render card(tile)}{/each}</div>
   {:else}
     {#each access.tiles as tile (tile.entry.key)}
       {@render card(tile)}
@@ -152,7 +152,7 @@
     grid-template: max-content minmax(max-content, 1fr) / minmax(0, 2fr) minmax(0, 1fr);
     align-content: stretch;
   }
-  .bank { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(max-content, 1fr); gap: var(--gap); }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(max-content, 1fr); gap: var(--gap); }
   .beside { grid-template-columns: 1fr; }
   .garage-camera {
     grid-area: 1 / 1 / 3 / 2;

@@ -47,7 +47,7 @@ const markup = component.slice(component.indexOf('</script>'), component.indexOf
 test('both school sections stay on Home and preserve the published date and complete text', () => {
   assert.ok(card.includes("group === 'lunch' && (school?.when || school?.rows.length) ? school : null"))
   // A display that lost its connection overnight cannot call yesterday's menu today's.
-  assert.ok(card.includes('school.today === civilToday($now)'))
+  assert.ok(card.includes('$derived(school?.today === civilToday($now))'))
   assert.ok(card.includes("{fresh ? lunch.when : ''}{lunch.title}"))
   assert.match(card, /\{:else if lunch\}\s*<LunchGlance card=\{lunch\} \/>/)
   assert.match(markup, /\{#key card\.title\}/)

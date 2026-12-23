@@ -90,6 +90,7 @@
     justify-self: start;
     min-height: 48px;
     padding: 0 8px 0 0;
+    border-radius: var(--inner);
     gap: 6px;
     font: 500 clamp(17px,1.2vw,22px)/24px var(--font);
     color: var(--muted);

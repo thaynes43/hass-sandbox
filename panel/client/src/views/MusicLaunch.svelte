@@ -54,7 +54,7 @@
   .launch:focus-visible { outline: 3px solid var(--primary); outline-offset: -4px; }
   .launch :global(svg) { width: 22px; height: 22px; }
   @container speaker (height < 130px) {
-    .launch { justify-content: flex-start; padding-inline: 12px; font-size: 13px; text-align: left; }
+    .launch { align-self: center; justify-content: flex-start; padding-inline: 12px; font-size: 13px; text-align: left; }
     .launch > span { width: min-content; }
     .launch > span > span { position: absolute; clip-path: inset(50%); }
   }

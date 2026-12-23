@@ -187,7 +187,8 @@ additional events. All test events are made up.
 - Health on Home lists every dependency and check, faults first with how
   long they have failed, and rings the card in the color of the worst one.
   The 1280 x 720 display keeps every fault and counts the healthy checks it
-  leaves out. The sheet shows the heartbeat age and groups checks that need attention.
+  leaves out. In a half-width place the card says only **All OK**, how many
+  are failing, or **Unknown** when a check or the heartbeat is missing. The sheet shows the heartbeat age and groups checks that need attention.
   Tap a checker or dependency to see its reported status, last check time,
   passing count and individual results. The publisher may provide only
   counts for large groups. **Back to checks** returns to the list. A stale
@@ -343,12 +344,10 @@ every control in its place. Until Home answers they are as old as the visit, so
 the controls do nothing, the lock and garage cards are dimmed, no timer rings,
 the health card leaves out how long ago AppDaemon reported, and its failing times
 stay as they were left. A running timer counts on from the end time it was sent.
-Music keys are off at once but turn grey only after a second, so a quick answer
-does not make them flicker. An answer that takes more than a second (`GRACE_MS`)
-is announced with the usual notice, and after more than ten minutes away
-(`HELD_MS`) the notice is there at once. Reconnecting, a silent Home
-Assistant and a sign-out are told at once, and each of them drops the Home
-readings held behind a room.
+An answer that takes more than a second (`GRACE_MS`) is announced with the usual
+notice, and after more than ten minutes away (`HELD_MS`) the notice is there at
+once. Reconnecting, a silent Home Assistant and a sign-out are told at once, and
+each of them drops the Home readings held behind a room.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display

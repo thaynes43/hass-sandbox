@@ -1998,14 +1998,22 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     await open()
     const browser = id('calendar-browser')
     const leapDay = id('calendar-day-2028-02-29')
-    await leapDay.getByText('Practice', { exact: true }).waitFor()
+    // One event in the cell, its time and title whole.
+    await leapDay.getByText('5:30pm Practice', { exact: true }).waitFor()
+    assert.deepEqual(await leapDay.locator('.entry').evaluateAll(entries => entries.map(el => {
+      const cell = el.parentElement.getBoundingClientRect(), rect = el.getBoundingClientRect()
+      return rect.top >= cell.top && rect.bottom <= cell.bottom && rect.left >= cell.left && rect.right <= cell.right &&
+        el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
+    })), [true])
+    const writes = browser.getByRole('button', { name: /Add|Edit|Delete/ })
+    assert.equal(await writes.count(), 0)
     assert.equal(await browser.locator('[data-testid^="calendar-day-"]').count(), 29)
     assert.match(await leapDay.innerText(), /5:30pm/)
     assert.deepEqual(calls, [read])
     await leapDay.tap()
     await id('calendar-list').getByRole('heading', { name: 'Practice' }).waitFor()
     assert.equal(await id('calendar-list').getByRole('button').count(), 0)
-    assert.equal(await browser.getByRole('button', { name: /Add to|Edit|Delete/ }).count(), 0)
+    assert.equal(await writes.count(), 0)
     assert.equal(await id('calendar-editor').count(), 0)
     await browser.getByRole('button', { name: 'Back to month' }).tap()
     await id('calendar-week').tap()
@@ -2044,7 +2052,16 @@ async function checkWeek(display) {
   })
   await checkBoard(display)
   const calendar = id('group-calendar')
-  for (const [width, height] of [[1728,1072],[1440,900],[1280,720],[1920,1080]]) {
+  // The fixture's six events: one tomorrow, four the day after, one two days later. The card starts a
+  // day while fewer than four events are listed, draws whole rows only and counts every event it leaves out.
+  const nyToday = Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format())
+  const [tomorrow, dayAfter] = [1, 2].map(days => new Date(nyToday + days * 864e5).toISOString().slice(0, 10))
+  const allDay = ['School orchestra rehearsal in the main hall', 'Third']
+  // Where the whole range would crowd the titles, the start stands alone. At 720p the last row has no room.
+  for (const [width, height, late, walk] of [
+    [1728, 1072, '8:30 – 9:30 PM', '9:30 – 10:30 PM'], [1440, 900, '8:30 PM', '9:30 PM'],
+    [1280, 720, '8:30 PM', undefined], [1920, 1080, '8:30 – 9:30 PM', '9:30 – 10:30 PM'],
+  ]) {
     await page.setViewportSize({width, height})
     const homeCards = page.locator('.home .group')
     assert.equal(await homeCards.count(), 15)
@@ -2054,18 +2071,40 @@ async function checkWeek(display) {
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
     // Check individual title and time lines, including a wrapped title at 720p.
     await calendar.getByText('Late evening', { exact: true }).waitFor()
-    assert.ok(await id('calendar-preview').evaluate(list => {
+    const week = await id('calendar-preview').evaluate(async list => {
+      // The card fits its rows in the frame after a resize.
+      for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame)
+      const seen = el => el.checkVisibility({ visibilityProperty: true })
       const bounds = list.getBoundingClientRect()
-      return list.scrollHeight <= list.clientHeight + 1 &&
-        list.querySelectorAll('.cal-row[aria-hidden="false"]').length === 4 &&
-        [...list.querySelectorAll('.cal-row span')].every(el => {
-          const rect = el.getBoundingClientRect()
-          return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
-            rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
-            el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
-        })
-    }), 'four complete calendar events must fit at ' + width)
-    assert.match(await id('calendar-open').innerText(), /1 more [A-Z][a-z]{2} · 1 later/)
+      const whole = el => {
+        const rect = el.getBoundingClientRect()
+        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+          el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
+      }
+      const parts = el => [el, ...el.querySelectorAll('span')]
+      const rows = [...list.querySelectorAll('.cal-row')]
+      const drawn = rows.filter(seen)
+      return {
+        days: [...list.querySelectorAll('[data-day]')].map(day => [day.dataset.day, parts(day).some(seen),
+          [...day.querySelectorAll('.cal-row')].filter(seen).map(row => row.innerText.split('\n'))]),
+        cut: drawn.filter(row => !parts(row).filter(seen).every(whole)).map(row => row.innerText),
+        overlaps: drawn.filter((row, n) => n && row.getBoundingClientRect().top < drawn[n - 1].getBoundingClientRect().bottom)
+          .map(row => row.innerText),
+        remains: rows.filter(row => !seen(row) && parts(row).some(seen)).map(row => row.textContent),
+        misread: rows.filter(row => (row.getAttribute('aria-hidden') === 'true') === seen(row)).map(row => row.textContent),
+      }
+    })
+    // Two events of one day that both last all day have no order of their own.
+    week.days[1]?.[2].splice(0, 2, ...week.days[1][2].slice(0, 2).sort())
+    assert.deepEqual(week, {
+      days: [
+        [tomorrow, true, [['Early', 'All day']]],
+        [dayAfter, true, [...allDay.map(title => [title, 'All day']), ['Late evening', late], ...(walk ? [['Night walk', walk]] : [])]],
+      ],
+      cut: [], overlaps: [], remains: [], misread: [],
+    }, 'whole calendar events at ' + width)
+    assert.equal(await id('calendar-open').innerText(), walk ? '1 more this week' : '2 more this week')
     // UniFi Connect Home, measured on screen independent of DOM order.
     const box = await homeCards.evaluateAll(cards => Object.fromEntries(cards.map(card =>
       [card.dataset.slot.slice('home.'.length), card.getBoundingClientRect().toJSON()])))
@@ -2095,10 +2134,7 @@ async function checkWeek(display) {
     assert.equal(rooms.length, 12)
     assert.ok(rooms.every(room => room.top > box.health.bottom && room.bottom <= height && room.left >= 0 && room.right <= width))
   }
-  await calendar.getByText('Late evening', { exact: true }).waitFor()
-  assert.equal(await calendar.getByText('Later in week').count(), 0)
-  assert.equal(await calendar.getByText('Night walk').count(), 0)
-  assert.equal(await calendar.locator('[data-day]').count(), 4)
+  assert.equal(await calendar.getByText('Later in week').count(), 0, 'the event it leaves out is counted, not drawn')
   await id('forecast-days').waitFor()
   await checkViewerCalendar(display, homeEpoch)
 
@@ -2533,6 +2569,7 @@ async function checkWeek(display) {
   const preview = id('movie-glance')
   const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
+  await preview.getByRole('button', { name: 'In theaters', exact: true }).tap()
   // The row holds every title and scrolls. Only whole tiles inside it count as shown.
   const inRow = () => preview.locator('.titles').evaluate(row => {
     const frame = row.getBoundingClientRect()
@@ -2593,20 +2630,38 @@ async function checkWeek(display) {
   await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
   await pageOf(1)
-  await movies.getByRole('button', { name: 'Next titles' }).tap()
+  // A finger on the arrows, at the smaller size and with the row gliding as it does on the wall.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const onward = movies.getByRole('button', { name: 'Next titles' })
+  const backward = movies.getByRole('button', { name: 'Previous titles', includeHidden: true })
+  await pageOf(1)
+  assert.ok(await backward.isDisabled())
+  await onward.tap()
   await pageOf(5)
-  await movies.getByRole('button', { name: 'Previous titles' }).tap()
+  assert.ok(await backward.isEnabled())
+  await onward.tap()
+  await pageOf(9)
+  await backward.tap()
+  await pageOf(5)
+  await backward.tap()
   await pageOf(1)
   await movies.press('ArrowRight')
   await pageOf(5)
   await movies.press('ArrowLeft')
   await pageOf(1)
-  await setPanelTime(page, first + 49_999)
-  await pageOf(1)
-  await setPanelTime(page, first + 50_000)
-  await pageOf(1, 'Coming soon')
-  await setPanelTime(page, first + 75_000)
+  await onward.tap()
+  await pageOf(5)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  // The last touch was in the second fifteen seconds. The shelf stays where it was left for two whole turns of
+  // the clock after that, and the next shelf starts at its first title.
+  await setPanelTime(page, first + 57_999)
+  await pageOf(5)
+  await setPanelTime(page, first + 58_000)
   await pageOf(1, 'Movies on Plex')
+  await setPanelTime(page, first + 75_000)
+  await pageOf(1, 'Shows on Plex')
   await library.tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 80)
@@ -3105,10 +3160,13 @@ async function checkWeek(display) {
   // Chromium also reports local object URL loads as requests. Only a JPEG
   // created by this same-origin renderer may use one, never an HTTP redirect.
   const blobs = requests.filter(url => url.startsWith('blob:'))
-  // Four decoded frames for rotation and four for the two filter transitions.
+  // Two photos, each for the card and for the sheet, and the new album's.
   // Neither the 503 nor a label-only update may create another object URL.
   assert.ok(blobs.length <= 8)
-  assert.equal(new Set(blobs).size, blobs.length)
+  // The card's first photo returns once after "no photo". It is drawn from the address the store kept,
+  // in a new element, which Chromium may report again. No other address may load twice.
+  const again = blobs.filter((url, at) => blobs.indexOf(url) !== at)
+  assert.ok(again.length <= 1 && again.every(url => url === portraitOnCard), 'loaded again: ' + again.join(' '))
   assert.ok(blobs.every(url => url.startsWith('blob:' + origin + '/') && /^[-a-f0-9]{36}$/.test(url.split('/').pop())))
   assert.ok(requests.every(url => url.startsWith(origin + '/') || blobs.includes(url)))
 }

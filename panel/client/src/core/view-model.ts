@@ -761,6 +761,13 @@ export function healthReadings(entries: readonly Entry[], now: number, offline: 
     : entries.map((row) => isCheck(row) ? { ...row, state: null, healthReport: undefined } : row)
 }
 
+/** The state on a half-width Health card. Nothing is well until every check says so, AppDaemon's own status too. */
+export function healthFact(entries: readonly Entry[]): string {
+  const off = entries.filter((row) => isCheck(row) && row.state !== 'ok')
+  const bad = off.filter((row) => row.state && row.kind !== 'appdaemon').length
+  return bad ? `${bad} failing` : off[0] ? 'Unknown' : 'All OK'
+}
+
 /** The largest whole unit of a time, as the original health card counts: 40s, 12m, 3h or 2d. */
 export function elapsed(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000))
