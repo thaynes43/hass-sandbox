@@ -174,6 +174,7 @@ interface Ending {
 const IDLE: Stage = { name: 'idle' }
 
 const FAILURE_NOTES: Readonly<Record<AccessFailure, string>> = {
+  interrupted: 'Interrupted by Stop',
   rejected: 'Not accepted',
   error: 'Failed',
   timeout: 'No confirmation',

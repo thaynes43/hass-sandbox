@@ -106,6 +106,7 @@ interface Memory {
 }
 
 const FAULT_NOTES: Readonly<Record<FeedbackReason, string>> = {
+  interrupted: 'Interrupted by Stop',
   rejected: 'Not accepted',
   error: 'Failed',
   timeout: 'No confirmation',
