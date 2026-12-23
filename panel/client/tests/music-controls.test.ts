@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
-import { mayAct } from '../src/core/music-sheet.ts'
+import { mayAct, musicSheet } from '../src/core/music-sheet.ts'
 import type { SessionState } from '../src/core/session.ts'
 import type { Writable } from '../src/core/store.ts'
 import type { Entry } from '../src/core/view-model.ts'
@@ -59,11 +59,15 @@ async function sheet(state: SessionState, acts?: boolean) {
     figure: />Volume<\/span> 40%/.test(body),
     buttons: body.match(/<button/g)?.length ?? 0,
     grey: body.match(/<button[^>]* disabled/g)?.length ?? 0,
+    // The places that the answer fills: the list, and a launch that no finger reaches yet.
+    list: /<section[^>]*aria-label="Speakers" inert/.test(body),
+    launch: /<div inert[^>]*><button[^>]*data-testid="music-launch"/.test(body),
+    rows: [...body.matchAll(/<button[^>]*aria-pressed="(\w+)"[^>]*><span class="name[^"]*">([^<]*)/g)].map(([, pressed, name]) => [name, pressed]),
   }
 }
 
 test('a display without grants reads the Music sheet and is offered nothing to press', async () => {
-  const plain = { keys: [], slider: false, figure: true, buttons: 0, grey: 0 }
+  const plain = { keys: [], slider: false, figure: true, buttons: 0, grey: 0, list: false, launch: false, rows: [] }
   assert.deepEqual(await sheet(live, false), plain)
   assert.deepEqual(await sheet({ ...live, grants: [] }, false), plain)
   assert.deepEqual(await sheet(live, true), plain, 'an answer without grants outweighs what the card knew')
@@ -73,10 +77,33 @@ test('a display without grants reads the Music sheet and is offered nothing to p
 test('a display with grants has every key, and keeps them grey while the connection is away', async () => {
   const keys = ['previous', 'toggle', 'next', 'mute']
   for (const [name, state] of [['live', wall], ...away] as [string, SessionState][]) {
-    const { keys: drawn, slider, grey } = await sheet(state, true)
+    const { keys: drawn, slider, grey, list, launch, rows } = await sheet(state, true)
     // The first reading has not come, or cannot: nothing looks as if it could be sent.
     assert.deepEqual([drawn, slider, grey], [keys, true, keys.length], name)
+    // The answer finds the places of the list and of the launch kept, so it moves none of the keys.
+    assert.deepEqual([list, launch, rows], [true, true, []], name)
   }
+})
+
+test('the next Music sheet starts with the last list, grey, and only for a display with grants', async () => {
+  const player = (letter: string, label: string, home: string) => ({
+    id: 'item_' + letter.repeat(24), home, revision: letter.repeat(32), label, state: 'idle', percent: 40, muted: false,
+    title: null, artist: null, actions: ['play'],
+  })
+  const players = [player('b', 'Made-up speaker', speaker.key), player('c', 'Other speaker', 'item_' + 'd'.repeat(24))]
+  const earlier = musicSheet(speaker.key, () => 1, async () => ({ players }), 'https://panel.test')
+  await earlier.read()
+  earlier.close()
+  const next = await sheet(wall, true)
+  assert.deepEqual(next.rows, [['Made-up speaker', 'true'], ['Other speaker', 'false']])
+  assert.deepEqual([next.list, next.launch, next.keys.length, next.grey], [true, true, 4, 4])
+  assert.deepEqual((await sheet(live, false)).rows, [])
+})
+
+test('the launch keeps its place beside a note of any length', () => {
+  const source = readFileSync(new URL('../src/views/MusicControls.svelte', import.meta.url), 'utf8')
+  assert.match(source, /\.controls :global\(\.deck\) \{[^}]*grid-column: 1;/)
+  assert.match(source, /\.foot p \{ flex: 1; min-width: 0;/)
 })
 
 test('the last good answer about the grants holds until the next one', () => {

@@ -62,8 +62,14 @@
 <svelte:document {onkeydown} />
 
 {#snippet readings(zone: Zone)}
-  {@const { range, modes } = thermostatKeys(zone.entry, climate, !!link?.allowed(zone.entry))}
-  {@const enabled = climate.ready && !climate.adjusting?.includes(zone.entry.key)}
+  {@const { entry } = zone}
+  <!-- The session says what it allows. That changes with its state, not with the link. -->
+  {@const allowed = climate && link?.allowed(entry)}
+  {@const { range, modes } = thermostatKeys(entry, climate, allowed)}
+  {@const adjusting = climate.adjusting?.[entry.key]}
+  {@const enabled = climate.ready && !adjusting}
+  {@const told = allowed && (adjusting || climate.pending === entry.key ? 'Waiting for thermostat…' :
+    climate.late?.[entry.key] && 'Not confirmed yet. That can take a few minutes.')}
   {#if zone.live}
     <div class="temps">
       {#each zone.temps as [name, value] (name)}
@@ -73,18 +79,19 @@
         </p>
       {/each}
       {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-        {#if link && range}
-          <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
-        {:else if (climate.ready || link?.allowed(zone.entry)) && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
-          <DeviceActions entry={zone.entry} held={!climate.ready} />
+        {#if range}
+          <ClimateRange {entry} {range} {enabled} step={link!.press} />
+        {:else if allowed}
+          <!-- It has keys only in Heat and Cool. -->
+          <DeviceActions {entry} held={!climate.ready} />
         {/if}
       {/if}
     </div>
     {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-      {#if link && modes}
-        <ClimateModes entry={zone.entry} {modes} {enabled} setMode={link.setMode} />
+      {#if modes}
+        <ClimateModes {entry} {modes} {enabled} setMode={link!.press} />
       {/if}
-      {#if climate.pending === zone.entry.key}<p class="muted" role="status">Waiting for thermostat…</p>{/if}
+      {#if told}<p class="muted" role="status">{told}</p>{/if}
     {/if}
   {:else}
     <p class="big">{zone.mode}</p>
