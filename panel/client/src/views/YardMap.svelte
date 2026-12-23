@@ -49,6 +49,7 @@
 
   // The markers have no captions, so one line reports a pending or refused change.
   const report = $derived.by(() => {
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1') return ''
     for (const entry of entries) {
       const power = controls?.power(entry)
       if (power?.pending || power?.note) return `${entry.label} · ${power.pending ? 'Updating…' : power.note}`
@@ -60,7 +61,7 @@
   let at = 0
   /** Tap toggles as on the original map. Without that grant it opens details. */
   function tap(entry: Entry): (() => void) | undefined {
-    const power = controls?.power(entry)
+    const power = import.meta.env.VITE_PANEL_CONTROLS === '1' ? controls?.power(entry) : undefined
     return power?.enabled ? () => {
       // A double tap on one light cannot undo itself, as on the room tiles.
       const now = performance.now()
@@ -75,7 +76,7 @@
 <div class="yard" class:late class:list style:--shape={shape} onloadcapture={measure}>
   <Photo yard {revision} />
   {#each entries as entry (entry.key)}
-    {@const power = controls?.power(entry)}
+    {@const power = import.meta.env.VITE_PANEL_CONTROLS === '1' ? controls?.power(entry) : undefined}
     {@const kind = kindOf(entry.yard)}
     {@const caption = SHORTCUTS[entry.yard ?? 0]}
     <button

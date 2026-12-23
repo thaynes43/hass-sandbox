@@ -44,8 +44,11 @@
     edit = null
     if (draft !== null) preview(null)
   }
-  $effect(() => { if (edit && (!ready || edit.of !== of || edit.source !== level?.value)) drop() })
-  $effect(() => drop) // a closed sheet leaves nothing behind
+  // The viewer build has no controls, so nothing there can start a draft.
+  if (import.meta.env.VITE_PANEL_CONTROLS === '1') {
+    $effect(() => { if (edit && (!ready || edit.of !== of || edit.source !== level?.value)) drop() })
+    $effect(() => drop) // a closed sheet leaves nothing behind
+  }
 
   function read(input: globalThis.HTMLInputElement) {
     const next = Math.round(Number(input.value))
@@ -90,7 +93,7 @@
 
 <div class="slide {look}" class:upright class:none={value === null} class:still={level && !ready} style:--at={at} style:--steps={steps?.length}>
   <i aria-hidden="true"></i>
-  {#if level}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && level}
     <input type="range" data-testid={testid} aria-label={name} aria-valuetext={text} disabled={!ready} step="1"
       min={steps ? 1 : min} max={steps ? steps.length : max} value={steps ? steps.indexOf(value ?? 0) + 1 : Math.max(min, value ?? (min + max) / 2)}
       onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up} onpointercancel={drop} onlostpointercapture={drop}
