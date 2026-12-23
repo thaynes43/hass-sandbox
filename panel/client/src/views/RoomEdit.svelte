@@ -45,42 +45,35 @@
     target?.focus()
   }
 
-  function move(key: string, name: string, delta: -1 | 1, button: globalThis.HTMLButtonElement) {
-    draft = moveRoomEntry(room, sections, current, key, delta)
+  function change(next: RoomPreference, words: string) {
+    draft = next
     reset = false
-    announcement = `${name} moved ${delta === -1 ? 'up' : 'down'}.`
-    void restoreMoveFocus(button)
-  }
-
-  function moveHeading(id: string, name: string, delta: -1 | 1, button: globalThis.HTMLButtonElement) {
-    draft = moveRoomSection(room, sections, current, id, delta)
-    reset = false
-    announcement = `${name} heading moved ${delta === -1 ? 'up' : 'down'}.`
-    void restoreMoveFocus(button)
-  }
-
-  function toggle(key: string, name: string) {
-    const wasHidden = hidden.has(key)
-    draft = toggleRoomEntry(room, sections, current, key)
-    reset = false
-    announcement = `${name} ${wasHidden ? 'shown' : 'hidden'}.`
+    announcement = words
   }
 
   function reference() {
     reset = true
     announcement = 'Original order and visibility restored. Save to keep these changes.'
   }
-
-  function toggleSummary(key: string, name: string) {
-    const wasMuted = muted.has(key)
-    draft = toggleRoomSummary(room, sections, current, key)
-    reset = false
-    announcement = `${name} ${wasMuted ? 'shown in' : 'hidden from'} summary.`
-  }
 </script>
 
-{#snippet arrow(down = false)}
-  <svg viewBox="0 0 24 24" class:down aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+{#snippet arrows(name: string, index: number, count: number, moved: (delta: -1 | 1) => RoomPreference)}
+  <div class="arrows" role="group" aria-label="{name} order">
+    {#each [-1, 1] as const as delta (delta)}
+      {@const way = delta < 0 ? 'up' : 'down'}
+      <button type="button" aria-label="Move {name} {way}" disabled={index + delta < 0 || index + delta === count}
+        onclick={({ currentTarget }) => { change(moved(delta), `${name} moved ${way}.`); void restoreMoveFocus(currentTarget) }}>
+        <svg viewBox="0 0 24 24" class={way} aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet choice(what: string, key: string, name: string, on: boolean, words: string, next: () => RoomPreference, said: string)}
+  <button type="button" class="visibility" class:visible={on} aria-label="{on ? 'Hide' : 'Show'} {name}" aria-pressed={on}
+    data-testid="room-edit-{what}-{key}" onclick={() => change(next(), said)}>
+    <span class="visibility-dot" aria-hidden="true"></span>{words}
+  </button>
 {/snippet}
 
 <section class="room-edit" aria-labelledby="room-edit-title" data-testid="room-edit">
@@ -101,14 +94,7 @@
             <h3>{section.label}</h3>
             <span>{section.entries.filter(entry => !hidden.has(entry.key)).length} of {section.entries.length} tiles</span>
           </div>
-          <div class="arrows" role="group" aria-label={`${section.label} heading order`}>
-            <button type="button" aria-label={`Move ${section.label} heading up`} disabled={sectionIndex === 0} onclick={(event) => moveHeading(section.id, section.label, -1, event.currentTarget)}>
-              {@render arrow()}
-            </button>
-            <button type="button" aria-label={`Move ${section.label} heading down`} disabled={sectionIndex === ordered.length - 1} onclick={(event) => moveHeading(section.id, section.label, 1, event.currentTarget)}>
-              {@render arrow(true)}
-            </button>
-          </div>
+          {@render arrows(section.label + ' heading', sectionIndex, ordered.length, delta => moveRoomSection(room, sections, current, section.id, delta))}
         </header>
         <ol>
           {#each section.entries as entry, index (entry.key)}
@@ -116,39 +102,14 @@
             <li class:hidden={isHidden} data-edit-entry={entry.key}>
               <span class="entry-label">{entry.label}</span>
               {#if section.summaryKeys?.includes(entry.key)}
-                <button
-                  type="button"
-                  class="visibility"
-                  class:visible={!muted.has(entry.key)}
-                  aria-label={`${muted.has(entry.key) ? 'Show' : 'Hide'} ${entry.label} in summary`}
-                  aria-pressed={!muted.has(entry.key)}
-                  data-testid={`room-edit-summary-${entry.key}`}
-                  onclick={() => toggleSummary(entry.key, entry.label)}
-                >
-                  <span class="visibility-dot" aria-hidden="true"></span>
-                  Summary
-                </button>
+                {@const on = !muted.has(entry.key)}
+                {@render choice('summary', entry.key, entry.label + ' in summary', on, 'Summary',
+                  () => toggleRoomSummary(room, sections, current, entry.key), `${entry.label} ${on ? 'hidden from' : 'shown in'} summary.`)}
               {/if}
-              <button
-                type="button"
-                class="visibility"
-                class:visible={!isHidden}
-                aria-label={`${isHidden ? 'Show' : 'Hide'} ${entry.label}${section.id === 'readings' ? ' tile' : ''}`}
-                aria-pressed={!isHidden}
-                data-testid={`room-edit-visibility-${entry.key}`}
-                onclick={() => toggle(entry.key, entry.label)}
-              >
-                <span class="visibility-dot" aria-hidden="true"></span>
-                {section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown'}
-              </button>
-              <div class="arrows" role="group" aria-label={`${entry.label} order`}>
-                <button type="button" aria-label={`Move ${entry.label} up`} disabled={index === 0} onclick={(event) => move(entry.key, entry.label, -1, event.currentTarget)}>
-                  {@render arrow()}
-                </button>
-                <button type="button" aria-label={`Move ${entry.label} down`} disabled={index === section.entries.length - 1} onclick={(event) => move(entry.key, entry.label, 1, event.currentTarget)}>
-                  {@render arrow(true)}
-                </button>
-              </div>
+              {@render choice('visibility', entry.key, entry.label + (section.id === 'readings' ? ' tile' : ''), !isHidden,
+                section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown',
+                () => toggleRoomEntry(room, sections, current, entry.key), `${entry.label} ${isHidden ? 'shown' : 'hidden'}.`)}
+              {@render arrows(entry.label, index, section.entries.length, delta => moveRoomEntry(room, sections, current, entry.key, delta))}
             </li>
           {/each}
         </ol>
@@ -209,7 +170,7 @@
   .arrows { display: flex; flex: none; gap: 4px; }
   .arrows button { background: color-mix(in srgb, var(--high) 55%, transparent); }
   svg { width: 22px; height: 22px; }
-  svg.down { transform: rotate(180deg); }
+  .down { transform: rotate(180deg); }
   .edit-footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 2px 2px; border-top: 1px solid var(--line); }
   .edit-footer button { padding: 0 22px; font-size: 15px; font-weight: 550; }
   .edit-footer .reset { padding: 0 14px; color: var(--muted); }
