@@ -195,8 +195,10 @@ function connect(
           await once(video, 'timeupdate')
           if (signal.aborted) return
         }
-        if (video.currentTime - ranges.start(0) > 8) {
-          buffer.remove(0, video.currentTime - 4)
+        // A removal takes whole keyframe groups. Cutting into the one on screen freezes the
+        // picture, and cameras send a keyframe every 5 seconds or less often. Stay well behind it.
+        if (video.currentTime - ranges.start(0) > 24) {
+          buffer.remove(0, video.currentTime - 12)
           await once(buffer, 'updateend')
           if (signal.aborted) return
         }

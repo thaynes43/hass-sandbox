@@ -205,8 +205,9 @@ test('Music Assistant stays open until someone leaves it, and Back always works'
   assert.doesNotMatch(layer, /setTimeout|setInterval|visibilitychange|document\.hidden/)
   assert.deepEqual([...layer.matchAll(/\bclose\b/g)].length, 3, 'only its own definition, Back and Escape close it')
   assert.match(layer, /data-testid="music-return" bind:this=\{back\} onclick=\{close\}/)
-  // A new client waits for it, and a refused display loses it.
+  // A new client waits two hours for it at most, and a refused display loses it.
   const runtime = readFileSync(join(client, 'src/shell/runtime.ts'), 'utf8')
-  assert.match(runtime, /isBusy: \(\) => !!assistant\.get\(\) \|\|/)
+  assert.match(runtime, /const assistantHolds = heldFor\(assistant, 2 \* 3_600_000\)/)
+  assert.match(runtime, /isBusy: \(\) => assistantHolds\(\) \|\|/)
   assert.match(runtime, /if \(state\.denied\) assistant\.set\(null\)/)
 })

@@ -347,19 +347,47 @@ test('large reads are sliced, ahead data pauses consumption, old ranges are remo
   const r = rig()
   r.chunks.push(bytes('avc1.64001F\n'), new Uint8Array(262145), Uint8Array.of(6))
   r.ranges.length = 1
-  r.ranges.end = () => 33
+  r.ranges.end = () => 50
   const stop = r.start()
   await setImmediate()
   await r.update()
   assert.deepEqual(r.appends.map(data => data.length), [262144])
   assert.equal(r.pull.mock.callCount(), 2)
-  r.video.currentTime = 30
-  r.video.dispatchEvent(new Event('timeupdate'))
+  r.advance(45)
   await setImmediate()
-  assert.deepEqual(r.removals, [[0, 26]])
+  assert.deepEqual(r.removals, [[0, 33]])
   assert.equal(r.appends.length, 1)
   await r.update()
   assert.deepEqual(r.appends.map(data => data.length), [262144, 1])
+  stop()
+})
+
+test('played video goes away in time, but never within a keyframe group of the picture on screen', async () => {
+  const r = rig()
+  const stop = r.start()
+  r.input.enqueue(bytes('avc1.64001F\nx'))
+  await setImmediate()
+  r.ranges.length = 1
+  await r.update()
+  // The browser removes up to the next keyframe, so what is asked for and what goes differ by one group.
+  const group = 10
+  let start = 20
+  r.ranges.start = () => start
+  for (let at = 21; at < 600; at++) {
+    r.ranges.end = () => at + 5
+    r.advance(at)
+    r.input.enqueue(Uint8Array.of(1))
+    await setImmediate()
+    await r.update()
+    const removed = r.removals.pop()
+    if (removed) {
+      assert.ok(Math.ceil(removed[1] / group) * group < at, `cut at ${removed[1]} while showing ${at}`)
+      start = Math.ceil(removed[1] / group) * group
+      await r.update()
+    }
+    assert.ok(at - start <= 25, `kept ${at - start} seconds`)
+  }
+  assert.ok(start > 500)
   stop()
 })
 

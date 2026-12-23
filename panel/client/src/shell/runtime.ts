@@ -6,7 +6,7 @@ import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
+import { VersionWatcher, heldFor, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -163,8 +163,9 @@ export const version = new VersionWatcher({
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
-  // Touches inside Music Assistant never reach this page, so an open one is not idle.
-  isBusy: () => !!assistant.get() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  // Touches inside Music Assistant never reach this page, so an open one is not idle. But a wall
+  // left there must not miss every new version. The music plays on, as the server runs it.
+  isBusy: () => assistantHolds() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
   // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
   isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
 })
@@ -191,6 +192,7 @@ export const detail = writable<DetailTarget | null>(null)
  * from Home and its sheets: a session that drops for a moment must not end it mid-use.
  */
 export const assistant = writable<{ View: typeof import('../views/MusicAssistant.svelte').default; url: string } | null>(null)
+const assistantHolds = heldFor(assistant, 2 * 3_600_000)
 
 // Diagnostics can retain the Home model. Follow the visible route and sheets too.
 function updateClock(): void {
