@@ -125,6 +125,10 @@ _KINDS: dict[str, _Kind] = {
 }
 
 
+# What is on the board, in screen names. An app this screen does not know is "other".
+_SOURCES = {**{kind.id: name for name, kind in _KINDS.items()}, "user": "manual", "external": "external", "": ""}
+
+
 def _token(*facts: object) -> str:
     return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
@@ -329,6 +333,7 @@ def _read(ctx: CardContext) -> dict[str, Any]:
     return {
         "board": {
             "rev": board.rev, "shown": board.shown, "frame": board.frame, "sleeping": board.sleeping,
+            "source": _SOURCES.get(board.source, "other"),
             "manual": board.manual, "wrote": board.wrote,
         },
         "library": counts,
