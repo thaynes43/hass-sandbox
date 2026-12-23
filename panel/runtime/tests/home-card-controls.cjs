@@ -29,7 +29,7 @@ async function checkCard(wall, name, group, reply, exercise) {
       return route.fulfill({ json: { players: [] } })
     }
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
-    const result = reply(payload.body)
+    const result = await reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
   }
   await page.route(endpoint, intercept)
@@ -92,14 +92,27 @@ async function countdown(wall) {
   const { id } = wall
   const revision = 'a'.repeat(24)
   let saved = false
-  await checkCard(wall, 'countdown', 'timers', body => {
+  let answer
+  const held = new Promise(resolve => { answer = resolve })
+  await checkCard(wall, 'countdown', 'timers', async body => {
+    await held
     if (body.op === 'interval') {
       saved = true
       return { requested: true }
     }
     return { revision: saved ? 'b'.repeat(24) : revision, seconds: saved ? 31 : 30, rows: [], canAdd: true }
   }, async calls => {
-    await id('countdown-manage').tap()
+    // The button is there before the answer, and the answer moves nothing below it.
+    const manage = id('countdown-manage')
+    await manage.waitFor()
+    assert.ok(await manage.isDisabled(), 'no countdown can be managed before the answer')
+    await id('detail').evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
+    const place = () => id('countdown-detail').evaluate(page => page.getBoundingClientRect().y)
+    const before = await place()
+    answer()
+    await wall.page.waitForFunction(() => !document.querySelector('[data-testid=countdown-manage]')?.disabled)
+    assert.equal(await place(), before, 'the countdown stays where it opened')
+    await manage.tap()
     const editor = id('countdown-editor')
     const save = button(editor, 'Save interval')
     assert.ok(await save.isDisabled())
@@ -108,6 +121,10 @@ async function countdown(wall) {
     await editor.getByText(/Interval saved/).waitFor()
     assert.ok(await save.isDisabled())
     assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
+  })
+  await checkCard(wall, 'countdown', 'timers', () => 503, async () => {
+    await id('countdown-detail').waitFor()
+    await id('countdown-manage').waitFor({ state: 'detached' })
   })
 }
 
