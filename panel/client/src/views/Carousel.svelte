@@ -1,3 +1,10 @@
+<script lang="ts" module>
+  import { pictures } from '../core/posters.ts'
+
+  // For the cards that bring no store of their own. A few pictures stay for the way back.
+  const shared = pictures(96_000, '', 8)
+</script>
+
 <script lang="ts" generics="T extends Slide">
   /**
    * Pictures that turn one at a time: by finger, arrow, key or the publisher.
@@ -17,19 +24,21 @@
    * Style it from the parent through .deck, .deck-view, .deck-slide, .deck-none, .deck-bar,
    * .deck-dots and .deck-step.
    */
-  import type { Snippet } from 'svelte'
-  import { beside, fetchPicture, flung, sideOf, type Slide } from '../core/carousel.ts'
+  import { untrack, type Snippet } from 'svelte'
+  import { beside, flung, sideOf, type Slide } from '../core/carousel.ts'
   import { keyStep } from '../core/notice-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { foreground, session, themeOpen } from '../shell/runtime.ts'
 
-  let { slides, at, label, icon, more, turn, paused, pause, tap, seen, children, foot }: {
+  let { slides, at, label, icon, store, more, turn, paused, pause, tap, seen, children, foot }: {
     slides: readonly T[]
     /** The slide to show. It appears once its picture is ready. */
     at: number
     label: string
     /** Stands in for a picture that is missing or not here yet. */
     icon: string
+    /** Where its pictures come from, by their whole path, when they have a limit of their own. */
+    store?: typeof shared
     /**
      * True when other pictures exist that `slides` does not list. They slide in as they arrive,
      * and one that fails to load never replaces the picture on screen.
@@ -70,16 +79,9 @@
   let moving = $state.raw(false)
   let track: globalThis.HTMLElement | undefined = $state.raw()
 
-  // Object URLs by image path. Null is on its way, '' could not be had.
-  let held: Readonly<Record<string, string | null>> = $state.raw({})
-  // The mounted slides whose image is decoded in place.
-  let drawn: readonly string[] = $state.raw([])
+  const { held, want, clear } = untrack(() => store ?? shared)
   // A slide someone asked for shows its words after a second, with or without its picture.
   let late: string | undefined = $state.raw()
-  const failures: Record<string, number> = {}
-  // How long until each next try, while the slide is still here. The last one repeats.
-  const RETRY_MS = [2000, 6000, 18_000, 54_000]
-  const stop = new globalThis.AbortController()
 
   // The slide on screen, the one to show and its neighbours, in the newest wording.
   const mounted = $derived.by(() => {
@@ -87,8 +89,9 @@
     for (const slide of [shown, goal, beside(slides, at, 1), beside(slides, at, -1)]) if (slide) found[slide.key] = slide
     return Object.values(found)
   })
-  const ready = (slide: T) => !slide.src || drawn.includes(slide.key) ||
-    (!more && (held[slide.src] === '' || late === slide.key))
+  // A decoded picture. Undefined is on its way, '' is not to be had.
+  const print = ({ src }: T) => src ? $held.get(src)?.src : ''
+  const ready = (slide: T) => !!print(slide) || (!more && (print(slide) === '' || late === slide.key))
 
   function place(slide: T): number {
     if (slide.key === shown?.key) return 0
@@ -169,53 +172,18 @@
     dragging = false
   }
 
-  async function load(src: string): Promise<void> {
-    held = { ...held, [src]: null }
-    const url = await fetchPicture(src, 96_000, globalThis.AbortSignal.any([stop.signal, globalThis.AbortSignal.timeout(18_000)])).catch(() => '')
-    if (stop.signal.aborted) return URL.revokeObjectURL(url)
-    if (!url) return fail(src)
-    delete failures[src]
-    held = { ...held, [src]: url }
-  }
-
-  function fail(src: string): void {
-    const count = failures[src] ?? 0
-    failures[src] = Math.min(count + 1, 3)
-    forget([src])
-    held = { ...held, [src]: '' }
-    setTimeout(() => forget([src]), RETRY_MS[count])
-  }
-
-  function forget(paths: readonly string[]): void {
-    const kept = { ...held }
-    for (const src of paths) {
-      URL.revokeObjectURL(kept[src] ?? '')
-      delete kept[src]
-    }
-    held = kept
-  }
-
-  // Decode the element that will be painted, not a copy of it.
-  async function decoded({ target }: { target: unknown }, key: string): Promise<void> {
-    await (target as globalThis.HTMLImageElement).decode().catch(() => {})
-    drawn = [...drawn, key]
-  }
-
+  const me = {}
   $effect(() => {
-    const keys = mounted.map(({ key }) => key)
-    if (drawn.some((key) => !keys.includes(key))) drawn = drawn.filter((key) => keys.includes(key))
-    const listed = [...slides, ...mounted].map(({ src }) => src)
-    const gone = Object.keys(held).filter((src) => $live.denied || !listed.includes(src))
-    if (gone.length) return forget(gone)
-    if ($live.phase !== 'live' || $live.viewId !== 'home' || $live.requestedViewId !== 'home' || $themeOpen || !$foreground) return
-    for (const { src } of mounted) {
-      if (src && !(src in held)) void load(src)
+    if ($live.denied) {
+      want(me, [])
+      clear()
+    } else if ($live.phase === 'live' && $live.viewId === 'home' && $live.requestedViewId === 'home' && !$themeOpen && $foreground) {
+      want(me, mounted.flatMap(({ src }) => src ?? []))
     }
   })
   $effect(() => () => {
-    stop.abort()
+    want(me, [])
     motion?.cancel()
-    for (const url of Object.values(held)) URL.revokeObjectURL(url ?? '')
   })
 </script>
 
@@ -245,12 +213,11 @@
     }}>
     <span class="deck-track" bind:this={track} style:transform="translateX({x * 100}%)">
       {#each mounted as slide (slide.key)}
-        {@const url = slide.src && held[slide.src]}
+        {@const url = print(slide)}
         <span class="deck-slide" style:translate="{place(slide) * 100}%" aria-hidden={slide.key !== shown?.key}>
           <span class="deck-none"><Icon name={icon} /></span>
           {#if url}
-            <img src={url} alt="" decoding="sync" draggable="false" onerror={() => fail(slide.src!)}
-              onload={(event) => void decoded(event, slide.key)} />
+            <img src={url} alt="" decoding="sync" draggable="false" />
           {/if}
           {@render children?.(slide)}
         </span>

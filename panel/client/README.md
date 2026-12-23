@@ -87,8 +87,9 @@ additional events. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Each day's bar shows its low to its high on one scale.
   A color always means the same temperature (the scale is in °F), and a ring
-  marks the reading now. Open the card for the wind, the next 24 hours and every
-  forecast day. A source that reports no chance of rain shows the amount instead.
+  marks the reading now. Open the card for the wind, the air pressure, the next
+  24 hours and every forecast day. A source that reports no chance of rain shows
+  the amount instead.
   Without a daily feed the current reading stands alone in the same large layout.
   Weather that has not been updated for three hours says since when, and loses
   the ring, because its reading is no longer the one now.
@@ -121,14 +122,17 @@ additional events. All test events are made up.
   control display these move every display, as the deployed card does, and the bin
   dismisses the notice shown everywhere. A viewer turns only its own card. Either
   way the choice ends after ten minutes, or with Play. With no notices the card
-  shows the publisher's idle picture. It never shows a bare count. In the pop-up,
-  Back to live follows rotation again, and so does a removed selection.
+  shows the publisher's idle picture. It never shows a bare count. Dismiss always
+  means the notice on screen, also while a newer one still waits for its picture.
+  The pop-up turns the same way, for that reader alone. Back to live follows
+  rotation again, and so does a removed selection.
   A missing image leaves the full caption available.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
   appear. A picture that cannot be had leaves its caption over a placeholder and
-  is asked for again after 2, 6, 18, then every 54 seconds. Its props are
-  described at the top of the file.
+  is asked for again. The pictures come from a store in `core/posters.ts`, so the
+  pop-up shows what Home already has. Notices have their own, with a lower limit.
+  The props are described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
@@ -619,9 +623,10 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file and that sheet's group. Rooms, Diagnostics, Theme, the ring,
-cameras, Photos, the Board and the editors keep files of their own. The editors
-use the current wall session and fall back to readings on other browsers.
+shared sheet file, that sheet's group and the one file that holds the styles of
+all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
+of their own. The editors use the current wall session and fall back to readings
+on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

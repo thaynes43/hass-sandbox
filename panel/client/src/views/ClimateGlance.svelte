@@ -12,7 +12,7 @@
   <span class="now">
     <span class="told" data-testid="climate-mode-{entry.key}">Mode: {glance.mode}</span>
     <span class="current" data-testid="climate-current-{entry.key}"><span class="told">Current: {glance.current ? '' : 'Not reported'}</span><span>{glance.current ?? '—'}</span>{#if glance.current}<span class="degrees">{glance.unit}</span>{/if}</span>
-    <span class="set" data-testid="climate-target-{entry.key}"><span class="told">Target: {glance.target ? '' : 'Not reported'}</span>{#if glance.tone === 'na'}Offline{:else if glance.tone === 'idle'}{glance.mode}{:else}{#if glance.target && !glance.target.includes('–')}<span class="word">set</span>{/if}{glance.target ?? '—'}{/if}</span>
+    <span class="set" data-testid="climate-target-{entry.key}"><span class="told">Target: {glance.target ? '' : 'Not reported'}</span>{#if glance.tone === 'na'}Offline{:else if glance.tone === 'idle'}{glance.mode}{:else if glance.target}{#if !glance.target.includes('–')}<span class="word">set</span>{/if}{glance.target.replace(glance.unit, '')}<span class="degrees">{glance.unit}</span>{:else}—{/if}</span>
   </span>
 </span>
 
@@ -27,10 +27,11 @@
   [data-tone='na'] .current { color: var(--muted); }
   .told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .word { margin-right: 0.25em; }
-  /* A narrow cell has room for the numbers only. */
+  /* A narrow cell keeps the word, or the two numbers read as two temperatures. One degree sign is enough. */
   @container (width < 116px) {
-    .word { display: none; }
-    .now { gap: 3px; }
+    .word ~ .degrees { display: none; }
+    .now { gap: 3px; margin-right: -0.4em; }
+    .current { font-size: 1.2em; }
     .set { letter-spacing: -0.03em; }
   }
 </style>

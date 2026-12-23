@@ -503,11 +503,11 @@ function inspectHome(files, components, scripts, report) {
           name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
           node.attributes.every((item) => ['class', 'src', 'alt', 'decoding', 'onerror'].includes(item.name))
-        // One image per slide, from an object URL that fetchPicture made. It is not draggable,
-        // so a finger moves the slide, and it reports when it is decoded or cannot be.
-        const slide = file === CAROUSEL && name === 'img' && ++photos === 1 && component.source.includes(
-          '{@const url = slide.src && held[slide.src]}') && compact(component.source.slice(node.start, node.end)) ===
-          "<imgsrc={url}alt=''decoding='sync'draggable='false'onerror={()=>fail(slide.src!)}onload={(event)=>voiddecoded(event,slide.key)}/>"
+        // One image per slide, a decoded one that the picture store holds. It is not draggable,
+        // so a finger moves the slide.
+        const slide = file === CAROUSEL && name === 'img' && ++photos === 1 && component.source.includes('{@const url = print(slide)}') &&
+          compact(variable(component.scripts[0], 'print')?.getText() ?? '').endsWith("=>src?$held.get(src)?.src:''") &&
+          compact(component.source.slice(node.start, node.end)) === "<imgsrc={url}alt=''decoding='sync'draggable='false'/>"
         // One poster, from an object URL that the poster store holds, by its approved revision.
         const poster = file === POSTER && name === 'img' && ++photos === 1 &&
           compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
@@ -736,14 +736,6 @@ function inspectTimers(scripts, components, report) {
     return compact(still?.initializer?.getText() ?? '') === "globalThis.matchMedia('(prefers-reduced-motion:reduce)').matches"
   }
 
-  // A missing picture is asked for again, more slowly each time and never faster than once a second.
-  function carouselRetry(node, owner, tree) {
-    const delays = variable(tree, 'RETRY_MS')
-    return owner?.name?.getText() === 'fail' && compact(node.getText()) === 'setTimeout(()=>forget([src]),RETRY_MS[count])' &&
-      delays && ts.isArrayLiteralExpression(delays) && delays.elements.length === 4 &&
-      delays.elements.every((item, index, all) => numeric(item) >= 1000 && (!index || numeric(item) > numeric(all[index - 1])))
-  }
-
   // The player has two watchdog arms, one delayed restart and a one-shot
   // stop at the original deadline. Check their actual delays and callbacks.
   function cameraTimer(node, owner) {
@@ -820,8 +812,6 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'version scheduling adapter')
         } else if (knownTimeout && file === ROOM_GESTURES && roomHold(node, owner)) {
           exception(file, 'room tile hold')
-        } else if (knownTimeout && file === CAROUSEL && carouselRetry(node, owner, node.getSourceFile())) {
-          exception(file, 'carousel retry')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
@@ -861,7 +851,7 @@ function inspectTimers(scripts, components, report) {
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
     'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold',
-    'carousel glide', 'carousel retry']) {
+    'carousel glide']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')
