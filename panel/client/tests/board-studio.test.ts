@@ -54,3 +54,47 @@ test('AI and schedule controls follow what the gateway offers', () => {
   assert.match(button(schedule, 'Turn off') ?? '', /aria-label="Turn off Weather"/)
   assert.match(draw('schedule', {}, { autos: [] }), /No automations reported/)
 })
+
+test('timing, warnings and actions stay outside the fitted preview', () => {
+  for (const tab of ['message', 'art', 'library', 'ai']) {
+    const html = draw(tab, { sleeping: true })
+    const compose = html.slice(html.indexOf('data-testid="board-compose"'))
+    const timingAt = compose.indexOf('data-testid="board-timing"')
+    assert.ok(timingAt > compose.indexOf('data-testid="board-preview"'), tab)
+    const preview = compose.slice(0, timingAt)
+    assert.doesNotMatch(preview, /Minutes on the board|Then stay until replaced|Send to board/, tab)
+    assert.match(compose.slice(timingAt), /Minutes on the board/, tab)
+    assert.ok(timingAt < compose.indexOf('Then stay until replaced'), tab)
+    assert.ok(compose.indexOf('is asleep') < compose.indexOf('Send to board'), tab)
+  }
+})
+
+test('feedback takes space only when there is something to report', () => {
+  for (const tab of ['message', 'art', 'library', 'ai', 'schedule']) {
+    assert.doesNotMatch(draw(tab), /data-testid="board-note"/, tab)
+    assert.match(draw(tab, {}, {}, true), /data-testid="board-note"[\s\S]*Offline\. Changes are paused\./, tab)
+  }
+})
+
+test('the empty library preview explains how to choose and send an item', () => {
+  const html = draw('library')
+  assert.match(html, /Choose a saved message or artwork/)
+  assert.match(html, /Select an item in the library to preview it here/)
+  assert.match(button(html, 'Send to board') ?? '', / disabled/)
+})
+
+test('artwork offers every character and colour, and an empty drawing has nothing to undo or clear', () => {
+  const html = draw('art')
+  const keys = /aria-label="Characters">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? ''
+  assert.equal(keys.match(/<button/g)?.length, 55)
+  for (const name of ['Erase', 'aria-label="Red"', 'aria-label="Black"']) assert.ok(button(html, name), name)
+  for (const tab of ['message', 'art']) for (const name of ['Undo', 'Clear']) assert.match(button(draw(tab), name) ?? '', / disabled/, tab + name)
+})
+
+test('the time on the board can be typed as well as picked', () => {
+  const html = draw('message')
+  assert.match(html, /<input(?=[^>]*aria-label="Minutes on the board")(?=[^>]*inputmode="numeric")(?=[^>]*value="30")/)
+  assert.match(button(html, '30 min') ?? '', /aria-pressed="true"/)
+  assert.match(button(html, '5 min') ?? '', /aria-pressed="false"/)
+  assert.doesNotMatch(html, /Use 1 to 1440/)
+})

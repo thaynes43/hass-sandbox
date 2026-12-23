@@ -117,6 +117,7 @@ test('the component compiles clean and keeps its styles to itself', () => {
     for (const selector of rule.selectors) assert.match(selector, /\.svelte-[a-z0-9]+/, `scoped selector: ${selector}`)
   })
   assert.match(css.code, /repeat\(4,\s*minmax\(0,\s*1fr\)\)/)
+  assert.match(css.code, /grid-auto-columns:\s*calc\(\(100%\s*-\s*6\s*\*\s*var\(--gap\)\)\s*\/\s*7\)/)
   assert.match(css.code, /scroll-snap-type:\s*x mandatory/)
 })
 
@@ -125,8 +126,8 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     'data-testid="movie-detail"',
     'data-testid="movie-row"',
     '{#each shelves as shelf (shelf.id)}',
-    '{#if row.art}<Poster revision={row.art} />{/if}',
-    'let { entries, now }: { entries: readonly MovieEntry[]; now: number } = $props()',
+    '{#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}',
+    'let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()',
   ]) {
     assert.ok(source.includes(hook), `the view keeps ${hook}`)
   }
@@ -137,7 +138,9 @@ test('the sheet uses only approved poster revisions, and its only requests are t
   assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
   assert.match(facts, /<dl class="facts">\s*\{#each rows as row \(row\[0\]\)\}\s*<dt class:muted>\{row\[0\]\}<\/dt>\s*<dd>\{row\[1\]\}<\/dd>/)
   const poster = readFileSync(new URL('../src/views/Poster.svelte', import.meta.url), 'utf8')
-  assert.match(poster, /\{#if visible\}<Photo art \{revision\} \/>\{\/if\}/)
+  assert.match(poster, /\{#if visible && revision\}<Photo art \{revision\} \{queue\} \/>\{\/if\}/)
+  assert.match(poster, /if \(!revision\) return/)
+  assert.match(poster, /:empty::before/)
   assert.match(poster, /observer\.disconnect\(\)/)
   assert.doesNotMatch(poster, /<img|fetch\(|setInterval|setTimeout|callService|localStorage|https?:\/\//)
   // Every button is listed here. A write names a fixed command and the gateway's own key, never an ID.
@@ -153,7 +156,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     'bind:this={lists[shelf.id]}',
     'bind:this={sheet}',
     // What is kept: the open title, the gateway's last answers, and what is folded, asked or under way.
-    'let pick = $state.raw<MoviePick | null>(null)', 'let held = $state.raw<MovieLists | null>(null)',
+    'let pick = $state.raw<MoviePick | null>(untrack(() => initial ?? null))', 'let held = $state.raw<MovieLists | null>(null)',
     'let extra = $state.raw<MovieExtra | null>(null)', 'let loading = $state.raw(false)', "let missing = $state.raw('')",
     'let pending = $state.raw<Write | null>(null)', "let note = $state.raw('')", 'let asking = $state.raw(false)',
     'let showHidden = $state.raw(false)', "let day = $state.raw('')",
@@ -171,7 +174,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     return rest
   }, source)
   for (const [text, allowedImports] of [
-    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
+    [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/movie-posters.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
     [factCard, ['./Facts.svelte', '../core/view-model.ts']],
     [facts, []],
   ] as const) {

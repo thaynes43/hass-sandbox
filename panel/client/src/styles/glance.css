@@ -1,4 +1,7 @@
 /* Home's glance layer: quiet labels, clear readings and space around both.
+ * Three steps carry the hierarchy. A label is small, medium and muted, a
+ * reading takes the full ink, and one highlight per card is large. Size and
+ * ink separate the steps before weight does.
  * Keep sizing tied to the place, including after Arrange swaps a card.
  * No filters or animation: the wall display only paints static surfaces. */
 .home .place > .group > .head {
@@ -8,10 +11,10 @@
 
 .home .place > .group .title {
   color: var(--muted);
-  font-size: clamp(14px, 0.94em, 17px);
-  font-weight: 550;
+  font-size: clamp(13px, 0.84em, 15px);
+  font-weight: 500;
   line-height: 1.2;
-  letter-spacing: 0;
+  letter-spacing: 0.01em;
 }
 
 .home .place > .group .badge {
@@ -35,13 +38,20 @@
 
 /* A fine rim and shallow shadow keep tappable surfaces separate. No filters. */
 .home .place > .group:not([aria-disabled], [data-arr]) {
-  box-shadow: inset 0 1px 0 light-dark(#fff, #ffffff1f),
-              0 0 0 1px light-dark(#182d4924, #ffffff21),
+  box-shadow: inset 0 1px 0 light-dark(#fff, #ffffff14),
+              0 0 0 1px var(--rim, light-dark(#182d491a, #ffffff14)),
               0 3px 7px light-dark(#17294117, #0004);
 }
+[data-palette='christmas'] .home .group { --rim: light-dark(#905c223d, #ffdc934d); }
 .home .place > .group:not([aria-disabled], [data-arr]):active {
   box-shadow: 0 0 0 2px var(--primary);
 }
+.home .place[data-place='6'] > .group[data-slot='home.climate'] {
+  padding-block: clamp(2px, calc(1vh - 5px), 5px);
+  gap: 0;
+  justify-content: safe center;
+}
+.home .place[data-place='6'] > .group[data-slot='home.climate'] > .head { margin: 0; }
 .home .place[data-place='6'] > .group,
 .home .place[data-keep='schedule'] > .group {
   padding-block: 5px;
@@ -59,12 +69,10 @@
   font-size: clamp(36px, 5.2vh, 57px);
   font-weight: 350;
   line-height: 1;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.03em;
 }
 
-.home .place > .group[data-slot='home.weather'].hero .lead .ell:nth-child(2) {
-  font-size: 1em;
-}
+.home .group.hero .lead .muted { font-size: max(12px, 0.84em); }
 
 .home .place > .group.hero:has(.forecast) {
   padding-block: clamp(11px, 1.5vh, 17px);
@@ -92,22 +100,13 @@
   line-height: 1.4;
 }
 .home .place > .group[data-slot='home.notifications'] > .note:not(.art + .note) {
-  font-size: 1.08em;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 .home .place > .group .photo-frame + .reading {
   margin-top: 0.55em;
   font-size: 0.87em;
   gap: 12px;
 }
-.home .place > .group [data-testid='movie-glance']:has(.art) > .reading:first-child {
-  font-size: 0.85em;
-  color: var(--muted);
-}
-.home .place > .group [data-testid='movie-glance']:has(.art) > .reading:not(:first-child) {
-  font-size: max(12px, 0.76em);
-}
-
 .home .group [data-tone='na'] .val {
   font-weight: 400;
   font-style: normal;

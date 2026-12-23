@@ -86,8 +86,10 @@ additional events. All test events are made up.
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to three titles with their posters.
-  In the pop-up, swipe across a shelf for more films or scroll down for more
-  categories. Posters use the same artwork as Home and load only in view.
+  Select a category or page with the arrows or a horizontal swipe. Tap a
+  poster for its details or All for the catalog. On an authorized display,
+  Like marks a favorite, Dismiss asks for confirmation and Hidden titles
+  offers Restore. The catalog uses compact horizontal shelves. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
   without artwork keeps the four text columns. Partial feeds show only reported listings.
   Tap a film to open its details above the shelves: ratings, certification, runtime,
@@ -214,6 +216,10 @@ full reported sequence. Fallback frames resume before pending frames.
 Upcoming automations appear in time order. Hold Board or choose More info
 for the underlying readings. The preview shows what the controller selected.
 The physical display can differ while it sleeps or after a failed write.
+Authorized displays show tabs for Message, Artwork, AI, Library and Automations
+when the controller grants those actions. Open a copy from Library to edit a
+draft. Sending the draft or saving a new item is a separate step. The small
+board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. With photo settings enabled, tapping
 the card opens the frame and Immich Fetcher together on a control display.
@@ -261,10 +267,12 @@ toggles a granted light. The header shows up to twelve facts with fixed labels a
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
-Tap the active room again to go Home or tap another room to switch
-directly. The header Home button also clears any open detail, theme picker
-or Arrange selection, including when the URL already points to Home.
-Escape closes one layer per keypress. The gateway serves one view at a time.
+Rooms and details slide up from the bottom and leave a shaded margin at
+the top and sides. Drag down from the handle or empty, non-scrolling space,
+tap the margin or X, or press Escape to dismiss one layer. Closing a nested
+detail preserves room scroll and focus. The header and room dock stay inactive
+behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
+The gateway serves one view at a time.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
@@ -297,10 +305,8 @@ shows the pane and none of the earlier readings.
 
 ## Theme
 
-Tap the shaded margin or the close button to dismiss one layer. Closing a detail
-in a room returns to that room and preserves its scroll position.
-
-The Theme button in the header opens a picker in the content area. It offers
+The Theme button loads the picker on demand. The saved palette and mode
+apply immediately at startup. It offers
 six palettes and three modes, and a choice applies at once, with no reload.
 
 | Palette | Look |
@@ -528,8 +534,8 @@ check cannot infer every runtime interaction between separate callbacks.
 The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
 
 The checker also reports the whole packaged output, including every file
-once. The viewer package ceiling is 182,000 gzip bytes. The controls build
-allows 237,000 bytes for the whole package, including the editors for Photos,
+once. The viewer package ceiling is 190,000 gzip bytes. The controls build
+allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. The editors
 use the current wall session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts

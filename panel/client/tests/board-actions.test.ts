@@ -62,7 +62,8 @@ test('typed text can never become a colour tile and lost characters are named', 
 test('painting changes one cell on the board only', () => {
   assert.equal(paint(BLANK, 23, 'a').indexOf('a'), 23)
   assert.equal(paint(paint(BLANK, 23, 'a'), 23, ' '), BLANK)
-  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, 'A'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
+  assert.equal(paint(BLANK, 131, 'A'), BLANK.slice(1) + 'A')
+  for (const [at, cell] of [[-1, 'a'], [132, 'a'], [1.5, 'a'], [NaN, 'a'], [0, '°'], [0, 'i'], [0, 'ab'], [0, '']] as const) assert.equal(paint(BLANK, at, cell), BLANK)
   const box = { left: 100, top: 50, width: 220, height: 60 }
   assert.equal(cellAt(100, 50, box), 0)
   assert.equal(cellAt(319, 109, box), 131)
@@ -174,6 +175,15 @@ test('failures map to plain text without echoing the server', () => {
   for (const odd of [new Error('script.private failed'), null, 'conflict', { code: 7 }]) assert.equal(failure(odd), 'unconfirmed')
   assert.match(explain('unconfirmed'), /before trying again/)
   assert.equal(explain('constructor'), explain(undefined))
+})
+
+test('a name or design already saved is not reported as a change made elsewhere', () => {
+  assert.match(explain('conflict', 'save'), /already in the library/)
+  assert.match(explain('conflict', 'edit'), /name is taken/)
+  // Only those two can clash with a saved item, and only by conflict.
+  for (const op of [undefined, 'send', 'delete', 'settings']) assert.equal(explain('conflict', op), explain('conflict'))
+  assert.equal(explain('busy', 'save'), explain('busy'))
+  assert.equal(explain(undefined, 'save'), explain())
 })
 
 test('requests run one at a time and a failure does not hold the next', async () => {

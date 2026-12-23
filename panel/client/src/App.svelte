@@ -26,11 +26,24 @@
     version,
     view,
   } from './shell/runtime.ts'
-  import Theme from './views/Theme.svelte'
+  // Keep the editor off the cold Home path. A late import can never reopen it.
+  let Theme = $state.raw<typeof import('./views/Theme.svelte').default>()
+  let themeFailed = $state(false)
+  $effect(() => {
+    if (!$themeOpen || Theme) return
+    let active = true
+    themeFailed = false
+    void import('./views/Theme.svelte').then(
+      module => { if (active) Theme = module.default },
+      () => { if (active) themeFailed = true },
+    )
+    return () => { active = false }
+  })
 
   const live = session.state
   const versionState = version.state
   const cctv = $derived($route.kind === 'home' && $detail?.group === 'cameras' && !$detail.key)
+  const popup = $derived($route.kind === 'room' || !!$detail)
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
@@ -81,14 +94,6 @@
     if (plain(event) && $route.kind === 'home') dismissLayers()
   }
 
-  // The dock works like a switcher: the room on screen closes back to Home, from its detail too.
-  // Any other room is a plain link, and the address change opens it.
-  function tapRoom(event: Tap, slug: string): void {
-    if (!plain(event) || $route.slug !== slug) return
-    event.preventDefault()
-    goHome()
-  }
-
   // Escape closes the top layer only: the picker, then a detail, then Arrange or the room.
   // A held key repeats, and a repeat closes nothing more.
   function onkeydown(event: Press): void {
@@ -97,15 +102,13 @@
     dismiss()
   }
 
-  // Keep the dock reachable for switching rooms. Only the covered Home is inert.
+  // Return focus to the room opener after the popup unmounts.
   let previousRoom: string | null = null
   $effect(() => {
     const current = $route
     const previous = previousRoom
     previousRoom = current.slug
-    if (current.kind === 'room') {
-      void tick().then(() => document.getElementById('room-close')?.focus({ preventScroll: true }))
-    } else if (previous && current.kind === 'home') {
+    if (previous && current.kind === 'home') {
       void tick().then(() => {
         // Preserve focus when Home itself was selected in the header.
         if (document.activeElement === document.body) {
@@ -115,12 +118,20 @@
     }
   })
 
+  // Lazy popup actions own motion. A fallback still closes a loading/failed popup.
+  function dismissSheet(): boolean {
+    const nodes = document.querySelectorAll('[data-sheet]')
+    const top = nodes[nodes.length - 1]
+    return !!top && !top.dispatchEvent(new globalThis.Event('sheet-dismiss', { cancelable: true }))
+  }
+
   function dismiss(): void {
     if ($themeOpen) shutTheme()
-    else if ($detail) detail.set(null)
+    else if ($detail) { if (!dismissSheet()) detail.set(null) }
     else if ($editingRoom) editingRoom.set(false)
     else if ($arrange.on) toggleArrange()
     else if ($route.kind === 'room') {
+      if (dismissSheet()) return
       document.querySelector<globalThis.HTMLElement>('.rail [aria-current]')?.focus({ preventScroll: true })
       goHome()
     }
@@ -130,7 +141,7 @@
 <svelte:window {onkeydown} />
 
 <div class="frame">
-  <header class="line" inert={cctv}>
+  <header class="line" inert={popup}>
     <div class="row">
       <span class="clock" data-testid="clock">{clockFace($now)}</span>
       <span class="date muted" data-testid="date">{dateFormat.format($now)}</span>
@@ -209,10 +220,7 @@
       </div>
     {/if}
     {#if $route.kind === 'room' || $detail}
-      <button type="button" class="scrim" inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
-      {#if !$detail}
-        <button type="button" class="chip icon close" id="room-close" aria-label="Close room" onclick={dismiss}>×</button>
-      {/if}
+      <button type="button" class="scrim" class:under-sheet={$route.kind === 'room' && !!$detail} inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
     {/if}
     {#if $route.kind !== 'home'}
       {#key $route.id}
@@ -220,18 +228,23 @@
       {/key}
     {/if}
     {#if $themeOpen}
-      <Theme onclose={shutTheme} />
+      {#if Theme}
+        <Theme onclose={shutTheme} />
+      {:else}
+        <section id="theme" class="detail theme" role="status">
+          <button type="button" class="chip" onclick={shutTheme}>Back</button>
+          {themeFailed ? 'Theme unavailable. Close and try again.' : 'Loading themes…'}
+        </section>
+      {/if}
     {/if}
   </main>
 
-  <nav inert={cctv} class="rail" aria-label="Rooms" data-testid="rail">
+  <nav inert={popup} class="rail" aria-label="Rooms" data-testid="rail">
     {#each ROOMS as [slug, label] (slug)}
       <a
         href={hrefFor(`rooms/${slug}`)}
         data-testid="nav-{slug}"
         aria-current={$route.slug === slug ? 'page' : undefined}
-        title={$route.slug === slug ? 'Open. Select again to go Home.' : undefined}
-        onclick={(event) => tapRoom(event, slug)}
       >
         <span><Icon name={slug} /></span>
         <span class="room-label">{slug === 'bed-bath-beyond' ? 'Bed & Bath' : slug === 'driveway-garage' ? 'Drive & Garage' : label}</span>

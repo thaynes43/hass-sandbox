@@ -1,22 +1,32 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
   import { devicePress } from './device-press.ts'
 
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
   // tap only changes the label, and the change lapses after a few seconds or on leaving it.
-  let { act, confirm, disabled = false, main = false, label, children }: {
-    act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; children: Snippet
+  let { act, confirm, disabled = false, main = false, label, text }: {
+    act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; text: string
   } = $props()
   let armed = $state.raw(false)
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
-  function tap() {
-    if (confirm && !armed) armed = true
-    else {
-      armed = false
-      act()
+  // Discard a held press if its operation changed or its confirmation expired.
+  function action() {
+    const handle = act, prompt = confirm, previous = armed, shown = text
+    return () => {
+      if (disabled || handle !== act || confirm !== prompt || text !== shown || armed !== previous) return
+      if (prompt && !previous) armed = true
+      else {
+        armed = false
+        handle()
+      }
     }
   }
+  $effect(() => {
+    void act
+    void confirm
+    void text
+    armed = false
+  })
   $effect(() => {
     if (disabled) armed = false
     if (!armed) return
@@ -25,13 +35,8 @@
   })
 </script>
 
-<button type="button" class="chip" class:primary={main && !armed} class:tint={!main && !armed} class:fail={armed} {disabled}
+<button type="button" class="chip" class:primary={main && !armed} class:fail={armed} {disabled}
   aria-label={armed ? confirm : label}
-  onpointerdown={event => press(event, tap)} onpointermove={move} onpointercancel={cancel}
-  onkeydown={event => keyPress(event, tap)} onblur={event => { cancel(event); armed = false }}
-  onclick={event => invoke(event, tap)}>{#if armed}{confirm}{:else}{@render children()}{/if}</button>
-
-<style>
-  .chip { min-height: 56px; padding: 0 18px; }
-  .chip:disabled { opacity: 0.55; }
-</style>
+  onpointerdown={event => press(event, action())} onpointermove={move} onpointercancel={cancel}
+  onkeydown={event => keyPress(event, action())} onblur={event => { cancel(event); armed = false }}
+  onclick={event => invoke(event, action())}>{armed ? confirm : text}</button>

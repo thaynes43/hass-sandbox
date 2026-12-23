@@ -195,9 +195,12 @@ export function failure(error: unknown) {
 }
 
 const PLAIN = new Map([
+  // A new item names no earlier reading, so its only conflict is with what is already saved.
+  ['conflict save', 'That name or design is already in the library.'],
+  ['conflict edit', 'That name is taken, or the item changed.'],
   ['conflict', 'This changed since you opened it. Check it and try again.'],
   ['busy', 'The board is handling another request. Try again.'],
   ['rejected', 'The board did not accept that.'],
   ['unavailable', 'The board controller is unavailable.'],
 ])
-export const explain = (code = '') => PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'
+export const explain = (code = '', op?: unknown) => PLAIN.get(code + ' ' + op) ?? PLAIN.get(code) ?? 'No change seen yet. Check the board before trying again.'

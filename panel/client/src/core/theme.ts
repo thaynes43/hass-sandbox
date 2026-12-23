@@ -21,8 +21,11 @@ export const MODES = [
   { id: 'dark', label: 'Dark', note: 'Always dark', icon: 'moon' },
 ] as const
 
-export type PaletteId = (typeof PALETTES)[number]['id']
-export type ModeId = (typeof MODES)[number]['id']
+// Only these IDs are needed to restore a saved choice at startup.
+const colors = ['noctis', 'ha', 'graphite', 'everyday', 'glass', 'christmas'] as const
+const modes = ['auto', 'light', 'dark'] as const
+export type PaletteId = (typeof colors)[number]
+export type ModeId = (typeof modes)[number]
 
 export interface ThemeChoice {
   palette: PaletteId
@@ -48,8 +51,8 @@ export function resolveTheme(saved: unknown): ThemeChoice {
   const palette = field(saved, 'palette')
   const mode = field(saved, 'mode')
   return {
-    palette: PALETTES.find((candidate) => candidate.id === palette)?.id ?? DEFAULT_THEME.palette,
-    mode: MODES.find((candidate) => candidate.id === mode)?.id ?? DEFAULT_THEME.mode,
+    palette: colors.find(id => id === palette) ?? DEFAULT_THEME.palette,
+    mode: modes.find(id => id === mode) ?? DEFAULT_THEME.mode,
   }
 }
 

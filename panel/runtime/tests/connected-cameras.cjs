@@ -457,6 +457,7 @@ async function checkVideo(display) {
   const [release] = await Promise.all([page.waitForResponse(trace.demand), page.keyboard.press('Escape')])
   assert.deepEqual(release.request().postDataJSON(), { epoch, keys: [] })
   await id('detail').waitFor({ state: 'hidden' })
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   await closed(6)
   assert.ok(!trace.reads().some(({ path }) => path.endsWith('/mosaic')), 'Garage must never open a wall')
   const { videoOpened, videoClosed, commands } = await stats()

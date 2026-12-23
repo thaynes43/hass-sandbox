@@ -10,6 +10,7 @@ const button = (scope, name) => scope.getByRole('button', { name, exact: true })
 async function back(display) {
   await display.id('detail').getByTestId('back').tap()
   await display.id('detail').waitFor({ state: 'detached' })
+  await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
 }
 
 // Keep the command assertions outside the route callback so failures surface
@@ -27,7 +28,8 @@ async function checkCard(wall, name, group, reply, exercise) {
   }
   await page.route(endpoint, intercept)
   try {
-    await id('group-' + group).tap()
+    if (group === 'movies') await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
+    else await id('group-' + group).tap()
     const bodies = () => calls.map(call => call.payload.body)
     await exercise(bodies)
     await back(wall)
@@ -57,6 +59,14 @@ async function board(wall) {
       grants: ['send'], autos: [],
     }
   }, async calls => {
+    await button(id('board-tabs'), 'Artwork').tap()
+    const drawing = id('board-draw')
+    await button(id('board-studio'), 'Red').tap()
+    const cell = drawing.locator('[data-testid="board-frame"] > span').first()
+    await drawing.tap({ position: { x: 8, y: 8 } })
+    assert.equal(await cell.getAttribute('data-color'), 'a', 'a stationary tap must paint one tile')
+    await button(id('board-studio'), 'Undo').tap()
+    assert.equal(await cell.getAttribute('data-color'), null)
     await button(id('board-tabs'), 'Message').tap()
     const submit = button(id('board-compose'), 'Send to board')
     assert.ok(await submit.isDisabled(), 'an empty frame cannot be sent')

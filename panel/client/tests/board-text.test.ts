@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { BLANK, CHARACTERS, frameText, isFrame, layoutText, minutesOf, paint, SWATCHES } from '../src/core/board-text.ts'
+
+// Drawing with characters and opening a saved frame as text (OP1437). Every frame here is made up.
+
+test('the drawing keys are the original card\'s character palette', () => {
+  const card = readFileSync(new URL('../../../appdaemon/apps/vestaboard_apps/vestaboard_configuration/vestaboard-configuration-card.js', import.meta.url), 'utf8')
+  const table = /const CODE_TO_CHAR = \{([\s\S]*?)\n\};/.exec(card)?.[1] ?? ''
+  const original = [...table.matchAll(/\d+: (?:"([^"]*)"|'([^']*)')/g)].map(pair => pair[1] ?? pair[2]).filter(char => char !== ' ')
+  assert.equal(original.length, 55)
+  assert.deepEqual([...CHARACTERS].sort(), original.sort())
+})
+
+test('every character and colour can be painted, and nothing else', () => {
+  for (const cell of [...CHARACTERS, ...SWATCHES.map(([code]) => code)]) {
+    const next = paint(BLANK, 131, cell)
+    assert.equal(next, BLANK.slice(1) + cell, cell)
+    assert.equal(paint(next, 131, ' '), BLANK)
+  }
+  for (const cell of ['i', 'z', '*', 'é', '', 'AB', '\n']) assert.equal(paint(BLANK, 0, cell), BLANK, cell)
+  for (const at of [-2, -1, 132, 1.5, NaN]) assert.equal(paint(BLANK, at, 'A'), BLANK, String(at))
+})
+
+test('a saved message opens as the text and border that draw it again', () => {
+  for (const [text, border] of [['MADE UP', ''], ['ONE\n\nTWO, THREE', ''], ['MADE UP', 'c'], ['A\nB\nC\nD', 'h'], ['', 'a'], ['', '']] as const) {
+    const { frame } = layoutText(text, border)
+    assert.ok(isFrame(frame))
+    assert.deepEqual(frameText(frame), { text, border })
+  }
+  // A full board never comes back longer than the board.
+  const full = 'X'.repeat(132)
+  assert.equal(layoutText(frameText(full)?.text ?? '').frame, full)
+})
+
+test('colours that are not a whole border send the copy to the drawing editor', () => {
+  const { frame } = layoutText('MADE UP', 'c')
+  assert.equal(frameText(paint(frame, 30, 'a')), undefined)
+  assert.equal(frameText(paint(frame, 0, 'a')), undefined)
+  assert.equal(frameText(paint(frame, 131, ' ')), undefined)
+  assert.equal(frameText(paint(BLANK, 60, 'e')), undefined)
+})
+
+test('typed minutes are whole and within the gateway bounds, or refused', () => {
+  for (const [text, minutes] of [['1', 1], [' 45 ', 45], ['1440', 1440]] as const) assert.equal(minutesOf(text), minutes)
+  for (const text of ['', '0', '1441', '-5', '1.5', '1e3', '5 min']) assert.equal(minutesOf(text), 0, text)
+})

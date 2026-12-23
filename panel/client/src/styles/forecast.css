@@ -27,6 +27,7 @@
 .forecast .sky { display: flex; align-items: center; gap: 0.32em; }
 .forecast .sky svg { width: 1.25em; height: 1.25em; color: var(--primary); }
 .forecast .rain { grid-column: 3; text-align: right; }
+.forecast .range + span { font-weight: 500; }
 
 /* Put the current reading beside the heading in the shortest two-row places. */
 .home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast):not([data-arr]) {

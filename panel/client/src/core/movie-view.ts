@@ -24,16 +24,17 @@ export type MovieEntry = Entry & { readonly movieRows?: readonly MovieRow[] }
 export const SHELF_ROWS = 20
 
 /** The four published categories, in the order the gateway sends them. */
-export const SHELVES: readonly (readonly [id: string, label: string])[] = [
-  ['in_theaters', 'In theaters'],
-  ['plex_movies', 'Movies on Plex'],
-  ['plex_shows', 'Shows on Plex'],
-  ['coming_soon', 'Coming soon'],
+export const SHELVES: readonly (readonly [id: string, label: string, tab: string])[] = [
+  ['in_theaters', 'In theaters', 'Theaters'],
+  ['plex_movies', 'Movies on Plex', 'Movies'],
+  ['plex_shows', 'Shows on Plex', 'Shows'],
+  ['coming_soon', 'Coming soon', 'Soon'],
 ]
 
 export interface Shelf {
   readonly id: string
   readonly label: string
+  readonly tab: string
   /** The shelf's titles in publisher order, or null when no sensor reports a list. */
   readonly rows: readonly MovieRow[] | null
 }
@@ -46,9 +47,10 @@ export interface Shelf {
 export function movieShelves(entries: readonly MovieEntry[]): Shelf[] {
   const source = entries.find((entry) => Array.isArray(entry.movieRows))
   const rows = source?.movieRows
-  return SHELVES.map(([id, label]) => ({
+  return SHELVES.map(([id, label, tab]) => ({
     id,
     label,
+    tab,
     rows: rows && (!source?.movieCategories || source.movieCategories.includes(id))
       ? rows.filter((row) => row.category === id).slice(0, SHELF_ROWS) : null,
   }))
@@ -63,10 +65,10 @@ export function movieMeta(row: MovieRow): string {
 export const GLANCE_MS = 15_000
 
 export function populatedShelves(entries: readonly MovieEntry[]) {
-  return movieShelves(entries).flatMap(({ label, rows }) => (rows?.length ? [{ label, rows }] : []))
+  return movieShelves(entries).filter((shelf): shelf is Shelf & { rows: readonly MovieRow[] } => !!shelf.rows?.length)
 }
 
-/** How long the card stays on a shelf after a swipe or an arrow key before the shelves take turns again. */
+/** How long the card stays on a shelf after a category choice, swipe or arrow key before the shelves take turns again. */
 export const HOLD_MS = 30_000
 
 /** The shelf the card was last paged on, by name, the page it was left at and when the stay ends. */
@@ -94,10 +96,9 @@ export function movieGlance(entries: readonly MovieEntry[], now: number, room: n
   const size = Math.min(3, Math.max(1, room - 1))
   const pages = Math.ceil(shelf.rows.length / size) || 1
   const page = (held && Math.min(pages - 1, Math.max(0, Math.floor(hold?.page ?? 0)))) || 0
-  // Take both fields from the same page, even when two movies share a title.
-  const rows = shelf.rows.slice(page * size, page * size + size)
-  const art = rows.map((row) => row.art)
-  return { label: shelf.label, titles: rows.map((row) => row.title), page, pages, ...(art.some(Boolean) && { art }) }
+  // Keep the row intact. Title, year and artwork must all refer to the same
+  // release when a shelf has two editions with identical captions.
+  return { label: shelf.label, rows: shelf.rows.slice(page * size, page * size + size), shelves, page, pages }
 }
 
 /**

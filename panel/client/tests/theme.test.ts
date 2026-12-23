@@ -275,6 +275,10 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   const router = readFileSync(join(src, 'core', 'router.ts'), 'utf8')
 
   assert.match(app, /data-testid="theme-open"/)
+  // The expanded button names a real target while the picker loads or fails.
+  assert.match(app, /aria-controls=\{\$themeOpen \? 'theme' : undefined\}/)
+  assert.match(app, /<section[^>]*id="theme"[^>]*role="status"/)
+  assert.match(picker, /<section[^>]*id="theme"/)
   assert.match(app, /aria-expanded=\{\$themeOpen\}/)
   // Inside main, beside the view that stays mounted underneath.
   assert.match(app, /<main class:theming=\{\$themeOpen\}>[\s\S]*<ModuleSlot[\s\S]*<Theme [\s\S]*<\/main>/)

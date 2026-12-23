@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte'
+  import { sheet } from './sheet.ts'
   import type { DeviceControls } from '../core/device-controls.ts'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
@@ -10,6 +11,18 @@
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
   import { healthReadings, type Entry } from '../core/view-model.ts'
+
+  let sheetNode = $state.raw<globalThis.HTMLElement>()
+  let behavior: ReturnType<typeof sheet> | undefined
+  onMount(() => {
+    if (!sheetNode) return
+    behavior = sheet(sheetNode, { close: () => detail.set(null), enabled: !cctv, state: session.state })
+    return () => behavior?.destroy()
+  })
+  $effect(() => {
+    const enabled = !cctv
+    behavior?.update({ close: () => detail.set(null), enabled, state: session.state })
+  })
 
   // Only Room supplies the device instrument.
   let { device, controls }: { device?: Snippet<[Entry]>; controls?: DeviceControls } = $props()
@@ -111,14 +124,15 @@
   const title = $derived(homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
 
-<div class="detail" class:cctv role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
+<div class="detail" class:cctv bind:this={sheetNode} role="dialog" aria-modal={cctv ? 'true' : undefined} aria-label={title} data-testid="detail" data-entry={$detail?.key ? entries[0]?.kind : undefined}>
   {#if cctv}
     <button type="button" class="exit-cctv" id="detail-back" aria-label="Back to Home" data-testid="back" onclick={() => detail.set(null)}>
       <Icon name="home" />
     </button>
   {:else}
+    <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss details"><span></span></button>
     <div class="line">
-      <button type="button" class="chip" id="detail-back" data-testid="back" onclick={() => detail.set(null)}>
+      <button type="button" class="chip" id="detail-back" data-testid="back" data-sheet-close>
         <Icon name="back" />{$view.viewId === 'home' ? 'Back to Home' : 'Back to room'}
       </button>
       {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
@@ -126,7 +140,7 @@
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
       {#if !$detail?.key && !['movies', 'photos', 'notifications', 'countdown', 'health', 'board', 'calendar', 'garage', 'locks'].includes(homeGroup ?? '')}<span class="muted">{entries.length === 1 ? '1 item' : `${entries.length} items`}</span>{/if}
-      <button type="button" class="chip icon close" aria-label="Close" onclick={() => detail.set(null)}>×</button>
+      <button type="button" class="chip icon close" aria-label="Close" data-sheet-close>×</button>
     </div>
   {/if}
   {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
@@ -144,7 +158,7 @@
     <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}
-    <MovieDetail {entries} now={$now} />
+    <MovieDetail {entries} now={$now} initial={$detail?.movie} />
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} {epoch} />
   {:else if cctv}

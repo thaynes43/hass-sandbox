@@ -96,16 +96,13 @@ test('a missing or malformed fact is left out, and nothing is invented for it', 
 })
 
 const view = readFileSync(new URL('../src/views/MovieDetail.svelte', import.meta.url), 'utf8')
-const CHOICE = '$state.raw<MoviePick | null>(null)'
 
 /** What the sheet would hold after its requests. Without it, the sheet is a display that only looks. */
 interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: boolean; day?: string }
 
 /** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
 async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
-  assert.ok(view.includes(CHOICE))
-  let source = view.replace(CHOICE, `$state.raw<MoviePick | null>(${JSON.stringify(pick)})`)
-  source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
+  let source = view.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
   for (const [name, value] of Object.entries(state)) {
     const start = new RegExp(`(let ${name} = \\$state\\.raw(?:<[^>]*>)?)\\([^)]*\\)`)
     assert.match(source, start)
@@ -117,8 +114,8 @@ async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, sta
     .replace(/from '[^']*\/card-actions\.ts'/, () => "from 'data:text/javascript,export const cardEpoch = () => undefined; export const cardRequest = () => { throw new Error() }'")
     .replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
     .replace(/from '(\.\.\/core\/[^']*)'/g, (_, name: string) => `from '${new URL(name, new URL('../src/views/', import.meta.url)).href}'`)
-  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number }> }
-  return render(module.default, { props: { entries, now } }).body.replaceAll(/<!--[^>]*-->/g, '')
+  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ entries: readonly MovieEntry[]; now: number; initial?: MoviePick }> }
+  return render(module.default, { props: { entries, now, initial: pick ?? undefined } }).body.replaceAll(/<!--[^>]*-->/g, '')
 }
 
 const pane = (html: string) => /<section class="card chosen[^]*?<\/section>/.exec(html)?.[0] ?? null
@@ -221,4 +218,22 @@ test('an unconfirmed write still says so when the lists cannot be read after it'
   const html = await drawn([sensor([row('Harbor')])], open, { note: 'Not confirmed. Check the list before trying again.' })
   assert.ok(html.includes('Not confirmed.'))
   assert.doesNotMatch(html, /movie-(?:refresh|hidden|like|dismiss)/)
+})
+
+test('the Home choice keeps its year and the catalog marks only the liked edition', async () => {
+  const remake = row('Harbor', { year: '2036', details: { certification: 'PG' } })
+  const html = await drawn([sensor([row('Harbor'), remake])], pickOf(remake), { held: LISTS })
+  assert.match(pane(html) ?? '', /2036/)
+  assert.equal(html.match(/aria-label="Liked"/g)?.length, 1)
+  assert.doesNotMatch(pane(html) ?? '', /movie-like|movie-dismiss/)
+})
+
+test('each title command needs its own permission, including confirmation and restore', async () => {
+  const entries = [sensor([row('Harbor')])]
+  const held = { ...LISTS, actions: ['detail'] }
+  const denied = await drawn(entries, open, { held, asking: true, showHidden: true })
+  assert.doesNotMatch(denied, /movie-like|movie-dismiss|movie-refresh|Restore Ember/)
+  const onlyLike = await drawn(entries, open, { held: { ...held, actions: ['like'] } })
+  assert.match(onlyLike, /movie-like/)
+  assert.doesNotMatch(onlyLike, /movie-dismiss|movie-refresh/)
 })

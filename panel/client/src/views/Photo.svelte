@@ -1,8 +1,9 @@
 <script lang="ts">
+  import type { PosterQueue } from '../core/movie-posters.ts'
   import { staleNotice } from '../core/status.ts'
   import { route, session, themeOpen } from '../shell/runtime.ts'
 
-  let { revision, album, art, yard }: { revision: string; album?: string; art?: boolean; yard?: boolean } = $props()
+  let { revision, album, art, yard, queue }: { revision: string; album?: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
@@ -63,7 +64,14 @@
     const controller = new globalThis.AbortController()
     const signal = controller.signal
     let retry: ReturnType<typeof setTimeout> | undefined
+    let limit: ReturnType<typeof setTimeout> | undefined
+    function start() {
+      if (queue) queue(path, signal, load)
+      else void load()
+    }
     async function load() {
+      // Only time work after the sheet admits it, including a transient retry.
+      limit ??= setTimeout(() => { controller.abort(); show('') }, 18_000)
       try {
         const response = await fetch(path, {
           signal, mode: 'same-origin', redirect: 'error',
@@ -80,16 +88,16 @@
         if (signal.aborted) return
         if (retry) return show('')
         // One retry for a transient fault, after the gateway's failure cache.
-        retry = setTimeout(load, 6000)
+        retry = setTimeout(start, 6000)
         return
       }
       clearTimeout(limit)
+      return !!owned
     }
     // A new revision cancels its predecessor's request, never the original
     // grace period for the last good image.
     if (owned) expiry ??= setTimeout(() => show(''), 18_000)
-    const limit = setTimeout(() => { controller.abort(); show('') }, 18_000)
-    void load()
+    start()
     return () => {
       clearTimeout(limit)
       clearTimeout(retry)

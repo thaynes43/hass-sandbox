@@ -12,12 +12,14 @@
   import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
+  import ClimateGlance from './ClimateGlance.svelte'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
+  import MovieGlance from './MovieGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -164,6 +166,7 @@
     // Chromium may suppress the synthetic click of a tap right after a swipe.
     // Handle a stationary touch here on the paging cards, exactly once.
     if (!step) {
+      if (movies && mark !== start.label && event.cancelable) event.preventDefault()
       if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
         event.preventDefault()
         tap(event)
@@ -185,6 +188,12 @@
 
   function tap(event: { target: unknown }): void {
     if ($detail) return
+    // A stationary touch on the carousel follows the target's native action.
+    // release() already suppressed the synthetic click.
+    if (movies && !$arrange.on && event.target instanceof globalThis.Element) {
+      const button = event.target.closest('button')
+      if (button) return button.click()
+    }
     // Arranging always concerns the card's own group, whatever it shows.
     if ($arrange.on) pickGroup(group)
     else open(event.target, face)
@@ -202,6 +211,10 @@
   {#key $live.epoch}
     <TimerAlarm board={timers.board} count={entries.length} />
   {/key}
+{:else if movies && !$arrange.on}
+  <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
+    {press} {release} {turn} cancel={() => from = undefined}
+    select={label => held = { label, page: 0, until: movieDeadline() }} />
 {:else}
 <button
   type="button"
@@ -329,22 +342,14 @@
       </span>
     {/if}
   {:else if movies}
-    <span data-testid="movie-glance">
-      <span class="reading muted">{movies.label}{movies.pages > 1 ? ` · ${movies.page + 1}/${movies.pages}` : ''}</span>
-      {#each movies.titles as title, at (at)}
-        {@const poster = movies.art?.[at]}
-        <span class="reading">
-          {#if poster && room > 2}
-            <Photo art revision={poster} />
-          {/if}
-          <span class="grow ell">{title}</span>
-        </span>
-      {/each}
-    </span>
+    <!-- In Arrange the whole card remains a single move target. -->
+    <span class="reading muted">{movies.label}</span>
   {:else}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
-    {#if reading.note}
+    {#if group === 'climate' && row.entry.kind === 'climate'}
+      <ClimateGlance entry={row.entry} />
+    {:else if reading.note}
       <span class="note l{row.lines}" class:dense={row.dense} data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         {reading.value}
       </span>

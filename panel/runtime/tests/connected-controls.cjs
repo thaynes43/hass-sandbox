@@ -81,6 +81,12 @@ function trace(page, origin, musicFixture) {
   }
 }
 
+async function closeDetail(display) {
+  await display.id('detail').getByTestId('back').tap()
+  await display.id('detail').waitFor({ state: 'detached' })
+  await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+}
+
 async function display(browser, origin, agent, musicFixture = false) {
   const context = await browser.newContext({
     ignoreHTTPSErrors: true, userAgent: agent, hasTouch: true,
@@ -120,7 +126,13 @@ async function display(browser, origin, agent, musicFixture = false) {
     page, context, observed, id,
     async visit(view) {
       const previous = observed.current()?.epoch ?? 0
-      await id('nav-' + (view === 'home' ? 'home' : view.split('/')[1])).tap()
+      if (await id('detail').count()) await closeDetail({ id, page })
+      if (observed.current()?.viewId !== 'home') {
+        await id('panel-room').getByTestId('back').tap()
+        await id('panel-room').waitFor({ state: 'detached' })
+        await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      }
+      if (view !== 'home') await id('nav-' + view.split('/')[1]).tap()
       if (view === 'home') await id('panel-home').waitFor()
       else await page.locator(`[data-testid="panel-room"][data-room="${view.split('/')[1]}"]`).waitFor()
       await observed.wait('received', message => message.type === 'snapshot' && message.available && message.viewId === view && message.epoch > previous, 'live ' + view)
@@ -255,9 +267,7 @@ async function readOnlyPhotos(display, status) {
   assert.equal(response.request().method(), 'GET')
   assert.equal(response.status(), status)
   await assertPhotoReadings(display)
-  const detail = display.id('detail')
-  await detail.getByTestId('back').tap()
-  await detail.waitFor({ state: 'detached' })
+  await closeDetail(display)
 }
 
 async function photoEditor(wall) {
@@ -317,6 +327,7 @@ async function photoEditor(wall) {
     await wall.page.locator('main > .scrim').tap({ position: { x: 8, y: 8 } })
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
+    await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
   } finally {
     await wall.page.unroute(pattern, intercept)
   }
@@ -344,7 +355,7 @@ async function check(browser, fixture, send) {
       await display.id('group-cameras').tap()
       await bounded(still, 'authorized camera still for ' + display.observed.current().viewId)
       await display.page.waitForFunction(() => [...document.querySelectorAll('[data-testid="cameras"] img')].some(image => image.complete && image.naturalWidth > 0))
-      await display.id('detail').getByTestId('back').tap()
+      await closeDetail(display)
     }
     await readOnlyPhotos(spectator, 403)
     await readOnlyPhotos(wall, 404)
@@ -434,7 +445,7 @@ async function check(browser, fixture, send) {
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === level.requestId && message.status === 'confirmed', 'level HA event confirmation')
     await wall.page.locator('[data-testid="device-level"][aria-valuetext="100%"]:enabled').waitFor()
 
-    await wall.id('detail').getByTestId('back').tap()
+    await closeDetail(wall)
     await roomTileLevel(wall, key, 100)
     await wall.visit(otherRoom)
     await wall.id('entry-' + otherKey).waitFor()
@@ -486,7 +497,7 @@ async function check(browser, fixture, send) {
     await wall.id('device-detail').waitFor()
     await finger('touchEnd')
     assert.equal((await send('controls stats')).controlCalls.length, calls, 'a hold only opens details')
-    await wall.id('detail').getByTestId('back').tap()
+    await closeDetail(wall)
     await wall.id('device-detail').waitFor({ state: 'hidden' })
     await tile.scrollIntoViewIfNeeded()
     const box = await tile.locator('..').boundingBox()
@@ -517,7 +528,7 @@ async function check(browser, fixture, send) {
       assert.equal(state.controlReadings[shade.entity].s, 'closed')
       await wall.page.locator('[data-testid="device-open"]:disabled').waitFor()
     }, () => wall.page.locator('[data-testid="device-close"]:enabled').waitFor())
-    await wall.id('detail').getByTestId('back').tap()
+    await closeDetail(wall)
     await roomTileLevel(wall, shade.key, 100)
     assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Open · 100%$/, 'open shade keeps its numeric position beside the fill')
     // Synthetic non-curated readings are intentionally hidden by the production
@@ -537,7 +548,7 @@ async function check(browser, fixture, send) {
       assert.equal(state.controlReadings[thermostat.entity].a.temperature, 70)
       await wall.page.locator('[data-testid="temperature-up"]:disabled').waitFor()
     }, () => wall.id('device-detail').getByText('70.5°', { exact: true }).waitFor())
-    await wall.id('detail').getByTestId('back').tap()
+    await closeDetail(wall)
 
     await wall.id('entry-' + media.key).tap()
     const player = wall.id('detail-' + media.key)
@@ -562,12 +573,13 @@ async function check(browser, fixture, send) {
       assert.equal(state.controlReadings[media.entity].s, 'playing')
       await player.locator('[data-testid="media-pause"]:disabled').waitFor()
     }, () => player.locator('[data-testid="media-play"]:enabled').waitFor())
-    await wall.id('detail').getByTestId('back').tap()
+    await closeDetail(wall)
 
     await wall.visit(fan.view)
     await wall.id('entry-' + fan.key).tap()
     await wall.id('device-detail').waitFor()
     const fanSlider = wall.id('device-level')
+    await wall.id('detail').evaluate(async node => { await Promise.allSettled(node.getAnimations().map(a => a.finished)) })
     let oldPercent = 16
     for (const [width, height, keyName, percent] of [[1280, 720, 'End', 100], [1920, 1080, 'Home', 16]]) {
       await wall.page.setViewportSize({ width, height })
@@ -584,9 +596,9 @@ async function check(browser, fixture, send) {
       }, () => wall.page.locator(`[data-testid="device-level"][aria-valuetext="${percent}%"]:enabled`).waitFor())
       oldPercent = percent
     }
-    await wall.id('detail').getByTestId('back').tap()
+    await closeDetail(wall)
     await wall.visit('home')
-    await spectator.id('detail').getByTestId('back').tap()
+    await closeDetail(spectator)
     await spectator.visit('home')
     for (const entry of entries) {
       await wall.id('group-' + entry.group).tap()
@@ -597,6 +609,7 @@ async function check(browser, fixture, send) {
       await spectatorRow.waitFor()
       assert.equal(await spectatorRow.getByTestId('entry-action').count(), 0)
       const before = wall.observed.messages('sent', 'command').length
+      await wall.id('detail').evaluate(async node => { await Promise.allSettled(node.getAnimations().map(a => a.finished)) })
       await row.getByTestId('entry-action').scrollIntoViewIfNeeded()
       const opener = await row.getByTestId('entry-action').boundingBox()
       await row.getByTestId('entry-action').tap()
@@ -638,8 +651,8 @@ async function check(browser, fixture, send) {
         await wall.page.locator(`[data-testid="detail-${entry.key}"][data-status="${entry.state}"]`).waitFor()
         await row.locator('button[aria-busy="true"]').waitFor({ state: 'detached' })
       })
-      await wall.id('detail').getByTestId('back').tap()
-      await spectator.id('detail').getByTestId('back').tap()
+      await closeDetail(wall)
+      await closeDetail(spectator)
     }
     assert.equal((await send('controls stats')).controlCalls.length, 12)
     wall.observed.audit()

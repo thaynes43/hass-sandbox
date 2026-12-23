@@ -1,38 +1,88 @@
 /* Home keeps its original component tree while a room covers it. */
-.home-layer, .home-layer > .home {
-  height: 100%;
-  min-height: 0;
+.home-layer, .home-layer > .home { height: 100%; min-height: 0; }
+
+/* Rooms and card details share a spacious viewport sheet, flush at the bottom.
+   The side/top buffer remains available for dismissal on a wall display. */
+.frame .scrim { top: 0; right: 0; bottom: 0; left: 0; z-index: 3; }
+.frame .scrim.under-sheet { background: transparent; }
+main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
+.frame main .room,
+.frame main .home > .detail:not(.cctv),
+.frame main .room > .detail:not(.cctv) {
+  position: fixed;
+  top: var(--sheet-edge);
+  right: var(--inset);
+  bottom: 0;
+  left: var(--inset);
+  z-index: 4;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  --sheet-pad: clamp(14px, 1.8vw, 30px);
+  padding: var(--sheet-pad);
+  padding-bottom: max(var(--sheet-pad), env(safe-area-inset-bottom));
+  border-radius: calc(var(--card) + 4px) calc(var(--card) + 4px) 0 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
-main {
-  --inset: clamp(24px, 8vw, 150px);
-  --sheet-edge: clamp(20px, 3.5vh, 40px);
+/* Explicit class also works before :has support on older Android WebViews. */
+.frame main .room.sheet-covered { z-index: 4; }
+.frame main .room > .room-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; height: 100%; width: 100%; padding: 0; border: 0; border-radius: 0; }
+.frame main .room > .detail:not(.cctv) { left: calc(var(--inset) + 12px); right: calc(var(--inset) + 12px); }
+.frame main .room > .detail > .sheets.single,
+.frame main .home > .detail > .access-sheets { flex: 1; }
+.frame main .room > .detail > .device-sheet { overflow-y: auto; min-height: 0; }
+
+.sheet-handle {
+  display: flex;
+  flex: none;
+  align-self: center;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  cursor: grab;
 }
-.room, .home > .detail {
-  inset-block: var(--sheet-edge);
-}
-main > .close {
-  top: calc(var(--sheet-edge) + var(--gap) + 1px);
-}
-.room > .detail {
-  inset: var(--sheet-edge) clamp(24px, 4vw, 80px);
-}
-.room > .detail:has(> .sheets.single),
-.room > .detail:has(> .device-sheet) {
-  max-height: calc(100% - 2 * var(--sheet-edge));
-}
+.sheet-handle > span { width: 44px; height: 5px; border-radius: 8px; background: var(--muted); opacity: .65; }
+.sheet-handle:active:enabled { transform: none; cursor: grabbing; }
+.room > .sheet-close { position: absolute; top: calc(var(--sheet-pad) + 36px); right: var(--sheet-pad); z-index: 1; }
 /* Device rows keep their place as a finger lifts, including section headings. */
 .room .section-name:active:enabled { transform: none; }
+/* This shield contains only outgoing pixels, never a live component or media.
+   It catches the release click instead of passing it through to Home. */
+.sheet-enter { animation: sheet-up .26s cubic-bezier(.2,.8,.2,1); }
+.sheet-settle { transition: transform .18s ease-out; }
+.sheet-leave { animation: sheet-down .26s cubic-bezier(.4,0,1,1) forwards; }
+.sheet-exit { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; overflow: hidden; touch-action: none; animation: sheet-shield .32s; }
+@keyframes sheet-up { from { transform: translateY(100vh); } to { transform: translateY(0); } }
+@keyframes sheet-down { from { transform: var(--sheet-from, translateY(0)); } to { transform: translateY(100vh); } }
+@keyframes sheet-shield { from { opacity: 1; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-enter, .sheet-leave { animation: none; }
+  .sheet-settle { transition: none; }
+  .sheet-exit { animation-duration: .08s; }
+}
+.sheet-exit > * { pointer-events: none; }
 @media (max-width: 900px) {
-  main { --inset: 16px; --sheet-edge: 16px; }
-  .room, .home > .detail, .room > .detail { padding: 12px; }
+  main { --inset: 16px; }
   .roomhead, .detail > .line { flex-wrap: wrap; }
   .roomhead h1, .detail h1 { min-width: 0; }
 }
 
-/* CCTV owns the full viewport, including the areas used by Home and the room dock. */
+/* CCTV owns the full viewport, including Home and the room dock. */
 .frame main .home > .detail.cctv {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   height: auto;

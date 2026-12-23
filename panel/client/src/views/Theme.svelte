@@ -1,10 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { MODES, PALETTES, themeLabel } from '../core/theme.ts'
+  import { MODES, PALETTES, themeLabel, applyTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
   import Icon from '../shell/Icon.svelte'
-  import { chooseTheme, theme, themeKept } from '../shell/runtime.ts'
+  import { storage, theme, themeKept } from '../shell/runtime.ts'
 
   let { onclose }: { onclose: () => void } = $props()
+
+  function chooseTheme(change: Partial<ThemeChoice>): void {
+    const next = resolveTheme({ ...theme.get(), ...change })
+    theme.set(next)
+    applyTheme(document.documentElement, next)
+    themeKept.set(saveTheme(storage(), next))
+  }
 
   // Focus starts on the palette in use, so a keyboard or a screen reader lands inside the picker.
   onMount(() => document.getElementById(`theme-${$theme.palette}`)?.focus())
