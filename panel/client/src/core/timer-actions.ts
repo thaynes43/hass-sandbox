@@ -10,7 +10,8 @@ import type { TimerSlot, TimerSlotView } from './timer-view.ts'
 export type TimerOp = 'add' | 'cancel' | 'stop'
 /** A second Cancel tap counts only when it lands strictly inside this window. */
 export const CONFIRM_MS = 3000
-const READ_TRIES = 3
+/** One card request runs at a time for all displays, and one may take 12 s. */
+const READ_TRIES = 7
 
 export interface SlotControls {
   /** The buttons that take a press now. */
@@ -167,7 +168,7 @@ export function createTimerControls({ epoch, current, request, now = Date.now }:
       retry = setTimeout(() => {
         retry = null
         refresh(tries - 1)
-      }, 1000)
+      }, 2000)
     } else if (mode === 'loading') {
       viewOnly()
     } else {

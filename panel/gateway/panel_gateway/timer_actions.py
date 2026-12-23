@@ -15,7 +15,7 @@ between, so a late tap is refused rather than applied to another timer.
 An acknowledged call proves nothing: the reply says ``confirmed`` only once HA's own
 state shows the result. Nothing is ever sent twice.
 
-``ctx.states`` and ``ctx.attributes`` must be live views of the gateway's cache.
+``ctx.states`` and ``ctx.attributes`` must give the gateway's cache as it is at each access.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ FIELDS: dict[str, frozenset[str]] = {
 }
 
 State = Literal["idle", "active", "paused", "ringing"]
-_CODES = frozenset({"rejected", "unavailable", "conflict", "unconfirmed", "busy"})
 _PERMITS: Mapping[State, tuple[str, ...]] = {
     "idle": (), "active": ("add", "cancel"), "paused": ("add", "cancel"), "ringing": ("stop",),
 }
@@ -119,10 +118,11 @@ def read_slot(ctx: CardContext, slot: int) -> Reading | None:
     timer, indicator = f"timer.kitchen_timer_{slot}", f"input_boolean.kitchen_timer_{slot}_ringing"
     if timer not in ctx.entities or indicator not in ctx.entities:
         return None
-    state, ring = ctx.states.get(timer), ctx.states.get(indicator)
+    states, attributes = ctx.states, ctx.attributes
+    state, ring = states.get(timer), states.get(indicator)
     if ring not in ("on", "off"):
         return None
-    attrs = ctx.attributes.get(timer, {})
+    attrs = attributes.get(timer, {})
     if state == "active":
         total, ends = _length(attrs.get("duration")), _end(attrs.get("finishes_at"))
         if total is None or ends is None:
@@ -140,8 +140,8 @@ def read_slot(ctx: CardContext, slot: int) -> Reading | None:
     # When the ring began tells it from the slot's next one. If the gateway does not track
     # that, the timer's name and length are the next best: Stop then still only ever acts
     # on this slot while it is ringing and not running.
-    since = last_changed_seconds(ctx.attributes.get(indicator, {}).get(LAST_CHANGED_MARKER))
-    name = ctx.states.get(f"input_text.kitchen_timer_{slot}_name")
+    since = last_changed_seconds(attributes.get(indicator, {}).get(LAST_CHANGED_MARKER))
+    name = states.get(f"input_text.kitchen_timer_{slot}_name")
     return Reading("ringing", _episode(slot, "ringing", since, name, _length(attrs.get("duration"))))
 
 
@@ -224,9 +224,9 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
     try:
         await ctx.call(*RELAY, None, _service_data(op, slot))
     except ValueError as error:
-        code = str(error)
-        # An unknown failure may have reached HA, so it never reads as refused.
-        raise ValueError(code if code in _CODES else "unconfirmed") from None
+        # Only "rejected" is certain to be from before sending. HA also answers a relay that
+        # failed part way with an error, so nothing else may read as "did not happen".
+        raise ValueError("rejected" if str(error) == "rejected" else "unconfirmed") from None
     for check in range(CHECKS + 1):
         if not ctx.valid():
             break
