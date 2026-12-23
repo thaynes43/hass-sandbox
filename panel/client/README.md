@@ -167,6 +167,10 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
+  A thermostat behind a cloud can report minutes later. After three seconds
+  its keys return with the values it last reported, and a line says that the
+  change is not confirmed yet. The line stays until the thermostat reports
+  another mode or target. Nothing is sent again.
   The keys stand in their places as soon as the sheet opens and stay grey
   until the gateway has said what they may do. The first sheet after a page
   load also waits up to three seconds for the answer that says below which
@@ -758,4 +762,21 @@ for glyph, deltas in font["gvar"].variations.items():
 font["fvar"].instances = []
 font["name"].removeUnusedNames(font)
 font.save("Roboto.woff2")
+```
+
+A later step left out what a browser does not need: the table of widths `HVAR`,
+because `gvar` gives the same widths, the style list `STAT`, and every name but
+the family and the style. The units and signs beside the weather value take
+their own width at 350 along, so all text looks and measures the same.
+
+```python
+from fontTools.ttLib.tables.TupleVariation import TupleVariation
+
+light = {"wght": (-1.0, -1.0, 0.0)}
+for sign, width in {"F": 10, "C": -1, "K": 4, " ": -4, "\u2212": -1}.items():
+    deltas = font["gvar"].variations.setdefault(font.getBestCmap()[ord(sign)], [])
+    points = len(deltas[0].coordinates) - 4 if deltas else 0
+    deltas.append(TupleVariation(light, [None] * points + [(0, 0), (width, 0), (0, 0), (0, 0)]))
+del font["HVAR"], font["STAT"]
+font["name"].names = [name for name in font["name"].names if name.nameID in (1, 2)]
 ```

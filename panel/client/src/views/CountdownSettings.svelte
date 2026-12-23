@@ -13,7 +13,8 @@
   const active = $derived(available && epoch !== undefined && $live.epoch === epoch &&
     $live.phase === 'live' && $live.available && !$live.stale && cardEpoch() === epoch)
   const channel = countdownChannel(epoch, () => mounted && active ? cardEpoch() : undefined, cardRequest)
-  let allowed = $state.raw(false)
+  // Undefined until the read has said it. The button holds its place, grey, as it would push the sheet down later.
+  let allowed = $state.raw<boolean>()
   let opening = $state.raw(false)
   let initial = $state.raw<Settings>()
   let CountdownEditor = $state.raw<typeof import('./CountdownEditor.svelte').default>()
@@ -21,7 +22,8 @@
   onMount(() => {
     mounted = true
     // No editor affordance on viewers, or when the display's read fails.
-    if (active) void channel.read().then(() => allowed = true, () => {})
+    if (active) void channel.read().then(() => allowed = true, () => allowed = false)
+    else allowed = false
     return () => { mounted = false }
   })
 
@@ -47,11 +49,12 @@
 {#if active && allowed}
   {#if managing && CountdownEditor && initial}
     <CountdownEditor {initial} {channel} when={target => targetText(target, $now)} close={() => { manage(false); initial = undefined }} />
-  {:else}
-    <button type="button" class="chip manage" data-testid="countdown-manage" disabled={opening} onclick={open}>
-      {opening ? 'Opening…' : 'Manage countdowns'}
-    </button>
   {/if}
+{/if}
+{#if active && allowed !== false && !managing}
+  <button type="button" class="chip manage" data-testid="countdown-manage" disabled={opening || !allowed} onclick={open}>
+    {opening ? 'Opening…' : 'Manage countdowns'}
+  </button>
 {/if}
 
 <style>

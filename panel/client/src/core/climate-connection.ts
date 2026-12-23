@@ -11,13 +11,10 @@ export function connectClimate(show: (state: ClimateState) => void) {
     const home = view.get()
     const visible = home.viewId === 'home' ? home.byGroup.climate ?? [] : []
     const granted = visible.filter(entry => current?.has(entry))
-    const busy = granted.filter(entry => current?.adjustments(entry).some(button => button.pending))
-    session.observe(granted, busy.map(entry => entry.key))
+    session.observe(granted, entry => current!.adjustments(entry))
   })
   return {
-    allowed: session.allowed,
-    step: session.step,
-    setMode: session.setMode,
+    ...session,
     close() {
       stop()
       session.close()
