@@ -238,8 +238,8 @@ control display is told its revision, and only while the publisher lists the fil
 a film's rating, a fixed picture of the build. A Rotten Tomatoes score of 60 % and more
 gets the fresh one.
 
-A single gateway shares up to 32 JPEGs (at most 480 by 300 and 48,000 bytes
-each) across displays, coalesces reads for the same revision and rechecks
+A single gateway shares its latest JPEGs across displays (a notice is at most 960 by
+600 and 180,000 bytes, a countdown 64,000 and a poster or cover 48,000 bytes), coalesces reads for the same revision and rechecks
 the publication before returning bytes. Closing Home or losing the upstream
 connection makes the images unavailable. The browser discards object URLs
 when it hides or removes the image.
