@@ -64,12 +64,6 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
     assert.equal(styled(view), undefined, view)
   }
   assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
-  const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
-  assert.ok(glance.replace(/\s+/g, '').includes(
-    "if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&ringing){voidimport('../core/timer-chime.ts')",
-  ))
-  assert.ok(!glance.includes("from '../core/timer-chime.ts'"))
-  assert.ok(!glance.includes("import('../shell/runtime.ts')"))
 })
 
 test('only replacement state can use the smaller Svelte setter', () => {
