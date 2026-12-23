@@ -40,16 +40,19 @@
   }
   const press = () => {
     if (held) hold(); else stale = false
+    if (early) clearTimeout(soon)
+  }
+  const lift = () => {
+    if (stale) hold()
     if (early) settle()
   }
-  const lift = () => { if (stale) hold() }
   let shown = untrack(() => keys)
   $effect(() => {
     if (shown !== keys) hold()
     shown = keys
   })
-  // With two keys on offer, Confirm stands where the other one was. A quick change of mind must not confirm
-  // the first, so it takes a tap only after a second without one.
+  // With two keys on offer, each place confirms only its own key, and a change of mind taps Cancel. A double
+  // tap must not confirm either, so Confirm takes a tap only a second after the last finger has left the row.
   let early = $state.raw(false)
   let soon: ReturnType<typeof setTimeout> | undefined
   function settle() {
@@ -99,11 +102,12 @@
 {#if row}
   <p role="status">{#if asked && choice}{choice.verb} {entry.label}?{:else if feedback}{feedback.verb} · {feedback.note || (late ? 'Not confirmed yet' : 'Waiting for response…')}{:else if entry.kind === 'lock'}{known}{/if}</p>
   <!-- A key that is off gets no click, but a tap on it counts, so the row listens. -->
-  <div class="entry-buttons" role="presentation" onpointerdown={press} onpointerup={lift}>
+  <div class="entry-buttons" role="presentation" onpointerdown={press} onpointerup={lift} onpointercancel={lift}>
     {#if asked && choice}
-      <!-- A second tap at the original position can only cancel, including Stop in the middle. -->
+      <!-- A second tap at the original position can only cancel, including Stop in the middle. With two keys on
+        offer, the place of the other one cancels. -->
       <button type="button" class="chip" data-testid="entry-cancel"
-        class:right={choice === row.buttons.at(-1)} class:middle={choice.op === 'stop_door'}
+        class:right={(choice === row.buttons.at(-1)) !== offers.length > 1} class:middle={choice.op === 'stop_door'}
         onclick={() => request = null}>Cancel</button>
       <button type="button" class="chip primary" data-testid="entry-confirm" aria-disabled={early} onclick={confirm}>Confirm {choice.verb.toLowerCase()}</button>
     {:else}
