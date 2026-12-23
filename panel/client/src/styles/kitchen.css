@@ -195,7 +195,6 @@ main {
   padding: var(--gap) 1.2vw;
   border: 1px solid var(--line);
 }
-.room:has(> .detail) { z-index: auto; }
 .room > .detail { inset: 48px 6vw; }
 .roomhead, .detail:not(.theme) > .line, .close { --tap: 54px; }
 .roomhead, .detail:not(.theme) > .line { gap: var(--gap); }
