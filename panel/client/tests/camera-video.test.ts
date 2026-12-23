@@ -489,5 +489,5 @@ test('the player watches session and target changes, starting automatically for 
   assert.match(source, /\{#if cameraKey \|\| phase !== 'playing'\}/)
   assert.match(source, /active \? inline \? 'Pause video' : 'Stop' : phase === 'failed' \? 'Retry live' : 'Play live'/)
   assert.match(source, /min-width: 48px; min-height: 48px/)
-  assert.match(source, /\{#if cameraKey && sound\}\s*<button type="button" data-testid="camera-sound" aria-pressed=\{!muted\} onclick=\{\(\) => video\.muted = !muted\}>/)
+  assert.match(source, /\{#if cameraKey && sound\}\s*<button type="button" data-testid="camera-sound" onclick=\{\(\) => video\.muted = !muted\}>/)
 })

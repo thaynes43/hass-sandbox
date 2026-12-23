@@ -153,7 +153,8 @@ async def test_the_first_display_can_leave_and_the_wall_reopens_after_the_last(e
         await anext(first)
         await anext(second)
         await first.aclose()
-        assert not feeds.closed and await anext(second)
+        assert not feeds.closed
+        assert await anext(second)
         await second.aclose()
         feeds.assert_stopped()
         feeds.closed.clear()
@@ -220,8 +221,8 @@ async def test_lost_feeds_wait_longer_each_time_and_start_over_after_a_steady_ru
         raise OSError
         yield b""
 
-    monkeypatch.setattr(camera_wall.asyncio, "get_running_loop", Loop)
-    monkeypatch.setattr(camera_wall.asyncio, "sleep", sleep)
+    monkeypatch.setattr("panel_gateway.camera_wall.asyncio.get_running_loop", Loop)
+    monkeypatch.setattr("panel_gateway.camera_wall.asyncio.sleep", sleep)
     tile, ready = camera_wall._Tile(), asyncio.Event()
     task = asyncio.create_task(camera_wall.CameraWall(source)._read(CAMERAS[0], tile, ready))
     while len(waits) < 8:

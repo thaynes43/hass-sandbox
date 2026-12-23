@@ -60,7 +60,7 @@
     {/if}
     <p>
       {#if cameraKey && sound}
-        <button type="button" data-testid="camera-sound" aria-pressed={!muted} onclick={() => video.muted = !muted}>
+        <button type="button" data-testid="camera-sound" onclick={() => video.muted = !muted}>
           <Icon name={muted ? 'muted' : 'volume'} />{muted ? 'Unmute' : 'Mute'}
         </button>
       {/if}
@@ -99,6 +99,6 @@
   span, button { background: #000a; border-radius: 4px; color: #fff; }
   span { padding: 4px 8px; }
   p { display: flex; gap: 8px; }
-  button { display: flex; align-items: center; gap: 8px; min-width: 48px; min-height: 48px; padding-inline: 16px; }
+  button { display: flex; align-items: center; gap: 8px; min-width: 48px; min-height: 48px; padding-inline: 16px; box-shadow: var(--camera-edge); }
   button :global(svg) { width: 23px; height: 23px; }
 </style>

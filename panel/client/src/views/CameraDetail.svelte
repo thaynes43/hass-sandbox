@@ -58,7 +58,6 @@
       feed.stop()
       frames = undefined
       phase = 'idle'
-      selection = null
     }
   })
 </script>
@@ -112,6 +111,8 @@
 <style>
   .camera-wall {
     --camera-control: 400 clamp(14px, 1.5vh, 16px)/1.25 var(--font);
+    /* Keeps a control visible over a black edge of the picture. */
+    --camera-edge: inset 0 0 0 1px #fff4;
     position: relative;
     isolation: isolate;
     flex: 1;
@@ -141,6 +142,7 @@
     padding-inline: 16px;
     background: #000a;
     border-radius: 4px;
+    box-shadow: var(--camera-edge);
     font: var(--camera-control);
   }
   .preview {
@@ -160,6 +162,8 @@
     border-radius: 2px;
     pointer-events: none;
   }
+  /* On one line with Enlarge. */
+  .inline .wall-status { top: 32px; transform: translateY(-50%); }
   img {
     position: absolute;
     inset: 0;
@@ -199,7 +203,7 @@
   }
   .preview > .name {
     font: var(--camera-control);
-    max-width: calc(100% - 9em);
+    max-width: calc(100% - 20em);
   }
   .preview > button.back {
     inset: 8px auto auto 8px;
@@ -210,6 +214,7 @@
     min-height: 48px;
     background: #000a;
     border-radius: 4px;
+    box-shadow: var(--camera-edge);
     font: var(--camera-control);
   }
   .back :global(svg) { width: 23px; height: 23px; }

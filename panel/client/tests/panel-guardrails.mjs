@@ -260,6 +260,27 @@ function loadsHomeDetail(tree, parents) {
   })
 }
 
+// Whatever acts belongs to the session it was opened in. A component may compare the live epoch
+// with that one, and only these uses hand it on: reads at opening, and the camera wall or past
+// readings, which the gateway checks again for each request. The garage sheet closes with its session.
+const liveEpochs = new Map([
+  [HOME, ['const epoch = untrack(() => $live.epoch)']],
+  [DETAIL, ['const epoch = $live.epoch\n',
+    '<CameraDetail entries={cameras} epoch={$live.epoch} demand={cameraDemand(cameras, $live, $live.epoch, !$themeOpen)} />']],
+  ['src/views/History.svelte', ['&& $live.requestedViewId === $live.viewId ? $live.epoch : null']],
+  ['src/views/Diagnostics.svelte', ['${$live.epoch ?? ']],
+])
+function inspectEpochs(components, complain) {
+  for (const [file, { source }] of components) {
+    let rest = source
+    for (const use of liveEpochs.get(file) ?? []) {
+      if (rest.split(use).length !== 2) complain(file, `the live epoch must be used once as ${use.trim()}`)
+      rest = rest.replace(use, '')
+    }
+    if (/(?<![!=]==\s*)\$\w+\.epoch\b(?!\s*[!=]==)/.test(rest)) complain(file, 'only the camera wall and History may follow the live epoch')
+  }
+}
+
 // Trace the optional, nested imports in their owning component. The garage
 // preview reuses CameraDetail with the one selected camera and a live epoch.
 function nestedView(file, node, parents, component) {
@@ -643,6 +664,7 @@ function inspectHome(files, components, scripts, report) {
   }
   if (musicSlots !== 1 || musicTiles !== 1 || musicFrames !== 1) complain(MUSIC_ASSISTANT, 'missing or duplicate music launcher coverage')
   inspectMusicLaunch(components, scripts, complain)
+  inspectEpochs(components, complain)
   if (videoSlots !== 1) complain(CAMERA, 'missing camera wall video coverage')
   inspectCameraVideoSource(scripts.get(CAMERA_DRIVER), components.get(CAMERA_VIDEO), complain)
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
