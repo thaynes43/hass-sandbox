@@ -141,25 +141,23 @@ async function timer(wall, spectator, send) {
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
-    assert.deepEqual(calls(), [read])
-    await Promise.all([
-      wall.page.waitForResponse(response =>
-        response.url().endsWith('/assets/card-actions') && response.request().postDataJSON().body.op === 'read'),
-      id('timer1-cancel').tap(),
-    ])
+    assert.deepEqual(calls(), [], 'nothing is asked before a press is to be sent')
+    await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
     await wall.page.locator('[data-testid="timer1-cancel"]:enabled').waitFor()
-    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }, read])
+    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }])
   })
 }
 
 /** The row on Home: every tap is sent once and in order, however fast, and Cancel takes two taps. */
 async function homeTimer({ id, page }, slots, start) {
   const sent = []
+  let asked = 0
   let held
   let episode = slots[0].episode
   const intercept = async route => {
-    const { body } = route.request().postDataJSON()
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'timer') asked += 1
     if (body.op !== 'read') sent.push(body)
     // The first answer waits until the taps after it are made.
     if (sent.length === 1 && !held) await new Promise(resolve => { held = resolve })
@@ -171,8 +169,10 @@ async function homeTimer({ id, page }, slots, start) {
     await start()
     const add = id('timer1-tile-add')
     await page.locator('[data-testid="timer1-tile-add"]:enabled').waitFor()
+    assert.equal(asked, 0, 'the buttons are there without a question')
+    // The code that sends loads with the first of these.
     for (let taps = 0; taps < 3; taps += 1) await add.tap()
-    assert.match(await add.innerText(), /\+3 min/)
+    await add.filter({ hasText: '+3 min' }).waitFor()
     await id('timer1-tile-cancel').tap()
     assert.match(await id('timer1-tile-cancel').innerText(), /Tap again/)
     assert.equal(sent.length, 1, 'one request at a time')
@@ -244,18 +244,17 @@ async function alarm(wall, spectator, send) {
     await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
     await back(wall)
     await stop.waitFor()
-    // The card keeps its reading under the sheet, so it asks nothing again.
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read], 'opening and closing details never writes')
+    assert.deepEqual(calls, [], 'opening and closing details asks and writes nothing')
     await stop.tap()
     await stop.filter({ hasText: 'Timer changed' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
     const write = { op: 'stop', slot: 3, episode }
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read, write, read])
+    assert.deepEqual(calls.map(call => call.payload.body), [read, write])
     // A fresh tap on a valid ring sends one more stop. The report remains
     // visible and disabled until the authoritative indicator turns off.
     await stop.tap()
     await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
-    const bodies = [read, read, write, read, write]
+    const bodies = [read, write, read, write]
     assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
     assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
     await send('week silence')

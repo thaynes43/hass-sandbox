@@ -4,8 +4,8 @@
   import Facts from './Facts.svelte'
   import NoticeActions from './NoticeActions.svelte'
   import { cardEpoch } from '../core/card-actions.ts'
-  import { holdPin, noticeScale, noticeSheet, pinAt, priorityText, stepPin, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
-  import { keyStep, lifetimeText, noticePictures, noticeSlides, type KeyPress } from '../core/notice-view.ts'
+  import { holdPin, keyStep, noticeScale, noticeSheet, pinAt, priorityText, stepPin, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-detail.ts'
+  import { lifetimeText, noticePictures, noticeSlides } from '../core/notice-view.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -247,6 +247,12 @@
     min-height: 0;
     text-align: left;
     touch-action: pan-y;
+  }
+
+  .words > .tag {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .mark {
