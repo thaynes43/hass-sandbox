@@ -198,6 +198,9 @@ class Upstream:
         # Per entity, only allowlisted, bounded fields. Nested values stay server-side.
         self._attribute_keys: Mapping[str, frozenset[str]] = attribute_keys or {}
         self.attributes: dict[str, dict[str, object]] = {}
+        # Private action inputs never replace Home's compact display projections.
+        self._card_fields: dict[str, frozenset[str]] = {}
+        self.card_attributes: dict[str, dict[str, object]] = {}
         # Entities whose validated HA ``lc`` is kept under LAST_CHANGED_MARKER (OP1291).
         self._last_changed = frozenset(last_changed_entities) & entity_ids
         # Per action target, the allowlisted attribute keys a confirmation reads (OP1228).
@@ -249,6 +252,25 @@ class Upstream:
         self._fc_subs: dict[str, int] = {}  # subscriptions on the current connection, including pending removals
         self._fc_ids: dict[int, str] = {}  # subscription id -> entity for messages we still accept
         self._fc_unsupported: set[str] = set()  # HA refused it during its current period of eligibility
+
+    def configure_card_fields(self, fields: Mapping[str, frozenset[str]]) -> None:
+        """Opt in only already mapped entities. This never changes subscription scope."""
+        if self._task is not None:
+            raise ValueError("card fields must be configured before start")
+        self._card_fields = {e: keys for e, keys in fields.items() if e in self.entity_ids}
+
+    def _merge_card_fields(self, eid: str, delta: object) -> None:
+        fields = self._card_fields.get(eid)
+        if not fields or not isinstance(delta, dict):
+            return
+        attrs = self.card_attributes.setdefault(eid, {})
+        for key in fields.intersection(delta):
+            value = delta[key]
+            size = _json_size(value)
+            if size is None or size > 524_288 or value is None:
+                attrs.pop(key, None)
+            else:
+                attrs[key] = value
 
     def add_listener(self, listener: UpstreamListener) -> None:
         self._listeners.add(listener)
@@ -695,6 +717,7 @@ class Upstream:
     def _clear_state(self) -> None:
         self.states.clear()
         self.attributes.clear()
+        self.card_attributes.clear()
         self._contexts.clear()
         self.state_revision += 1
 
@@ -720,6 +743,7 @@ class Upstream:
                     state = self._store(eid, data.get("s"))
                     context = self._update_context(eid, data, replace=True)
                     self.attributes.pop(eid, None)
+                    self.card_attributes.pop(eid, None)
                     if state is not None:
                         self._merge_attributes(eid, data.get("a"), data.get("lu", data.get("lc")))
                     self._track_last_changed(eid, data, state, keep=False)
@@ -735,7 +759,10 @@ class Upstream:
                 if isinstance(minus, dict) and isinstance(minus.get("a"), list):
                     attrs = self.attributes.get(eid)
                     allowed = self._attribute_keys.get(eid, frozenset())
+                    private = self.card_attributes.get(eid)
                     for key in minus["a"]:
+                        if private is not None and isinstance(key, str):
+                            private.pop(key, None)
                         # Only allowlisted HA keys are ever cached, so only they can be removed.
                         if attrs is not None and isinstance(key, str) and key in allowed:
                             attrs.pop(key, None)
@@ -746,6 +773,7 @@ class Upstream:
                 state = self._store(eid, plus.get("s")) if "s" in plus else previous
                 if state is None:
                     self.attributes.pop(eid, None)
+                    self.card_attributes.pop(eid, None)
                 else:
                     self._merge_attributes(eid, plus.get("a"), plus.get("lu", plus.get("lc")))
                 # A last-updated-only, attribute-only or same-state change keeps the time.
@@ -763,6 +791,7 @@ class Upstream:
                 if isinstance(eid, str):
                     self.states.pop(eid, None)
                     self.attributes.pop(eid, None)
+                    self.card_attributes.pop(eid, None)
                     self._contexts.pop(eid, None)
         # The connected policy cannot dispatch commands. It needs no history of state maps.
         if seen and self._allowed_calls:
@@ -876,6 +905,7 @@ class Upstream:
 
     def _merge_attributes(self, eid: str, delta: object, updated: object = None) -> None:
         """Replace stale values with bounded data, a schedule rejection marker, or absence."""
+        self._merge_card_fields(eid, delta)
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return
