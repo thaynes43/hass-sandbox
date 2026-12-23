@@ -245,7 +245,15 @@
       grid-column: 1 / -1;
     }
 
-    .fact {
+    .full {
+      font: var(--title);
+      white-space: pre-line;
+    }
+
+    .portrait { display: flex; height: min(62vh, 650px); }
+
+    /* Not the reading on a Home card, which has the same name. */
+    article.fact {
       display: flex;
       flex-direction: column;
       gap: 8px;
@@ -261,18 +269,6 @@
     .fact .facts:empty {
       display: none;
     }
-
-    /* Center single readings. Keep longer lists scrollable. */
-    .room > .detail:has(> .sheets.single) {
-      height: fit-content;
-      max-height: calc(100% - 96px);
-      margin: auto;
-    }
-
-    .room > .detail:has(> .sheets.single) { width: min(760px, 100% - 12vw); }
-
-    .room .sheets.single,
-    .home > .detail > .access-sheets { flex: 0 1 auto; }
 
     .access-symbol svg { width: 2.8em; height: 2.8em; }
 
@@ -296,8 +292,18 @@
 
     .compact > .line > .muted { max-width: 34%; }
 
-    .frame main .room > .detail > .sheets.single,
-    .frame main .home > .detail > .access-sheets { flex: 1; }
+    /* A room loads this file too, for its own Close. */
+    .chip.close {
+      flex: none;
+      align-self: flex-start;
+      padding-inline: 16px;
+      gap: 7px;
+      font: 500 clamp(16px, 1.7vh, 19px)/1.2 var(--font);
+    }
+
+    .chip.close svg { width: 22px; height: 22px; }
+
+    .detail .clamp2 { overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: unset; }
 
     .device-sheet { overflow-y: auto; min-height: 0; }
 

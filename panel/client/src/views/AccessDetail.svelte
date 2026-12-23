@@ -155,11 +155,13 @@
   .bank { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(max-content, 1fr); gap: var(--gap); }
   .beside { grid-template-columns: 1fr; }
   .garage-camera {
-    grid-column: 1 / -1;
+    grid-area: 1 / 1 / 3 / 2;
     display: flex;
     justify-content: center;
     align-items: center;
-    min-height: 140px;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    min-height: 330px;
     border-radius: var(--card);
     overflow: hidden;
     background: var(--canvas);
@@ -169,17 +171,11 @@
     grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
     grid-template-rows: repeat(2, minmax(max-content, 1fr));
   }
-  .watch .garage-camera {
-    grid-area: 1 / 1 / 3 / 2;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    min-height: 330px;
-  }
   .watch .access-card { grid-column: 2; }
   .watch.single .access-card { grid-row: 1 / 3; }
   @media (max-width: 760px) {
     .access-sheets.watch, .access-sheets.split { grid-template: auto / 1fr; }
-    .watch .garage-camera { grid-area: 1 / 1; min-height: 0; }
+    .garage-camera { grid-area: 1 / 1; min-height: 0; }
     .watch .access-card, .watch.single .access-card { grid-area: auto; }
   }
   .access-card {

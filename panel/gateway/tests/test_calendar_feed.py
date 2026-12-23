@@ -495,7 +495,7 @@ async def test_late_result_after_leaving_home_is_discarded() -> None:
 
 @pytest.mark.parametrize("leave_scope", [True, False], ids=["scope", "usability"])
 @async_test
-async def test_reentry_clears_the_previous_reading_and_refresh_interval(leave_scope: bool) -> None:
+async def test_reentry_reads_again_and_only_a_room_visit_keeps_the_previous_events(leave_scope: bool) -> None:
     fetcher = FakeFetcher(body(SAMPLE))
     async with CalHarness(fetcher) as h:
         c = await h.client()
@@ -508,15 +508,59 @@ async def test_reentry_clears_the_previous_reading_and_refresh_interval(leave_sc
         else:
             h.ha.set_state(CAL, "unavailable")
         await h.tick(c, 1)
-        assert CAL not in feed._readings and CAL not in feed._attempts
+        assert (CAL in feed._readings) is leave_scope and CAL not in feed._attempts
 
         if leave_scope:
             await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
         else:
             h.ha.set_state(CAL, "off")
-        await h.tick(c, 1)
-        assert h.gateway.project("home")["item_002"] == ORIGINAL
+        msgs = await h.tick(c, 1)
+        model = _apply({}, msgs) if leave_scope else h.gateway.project("home")
+        assert (len(_cal_keys(model)) == 3) is leave_scope, "the first answer to Home already has the events"
+        assert leave_scope or model["item_002"] == ORIGINAL
         assert [call[0] for call in fetcher.calls] == [CAL, CAL]
+
+        # Whatever the new read says replaces them: a failure leaves the entity's own state.
+        fetcher.gate.set()
+        fetcher.reply = CalendarFetchError("status")
+        await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room-2"})
+        await h.tick(c, 1)
+        await c.send({"type": "view", "viewId": "home", "requestId": "r-return-2"})
+        await h.tick(c, 1)
+        assert h.gateway.project("home")["item_002"] == ORIGINAL and CAL not in feed._readings
+
+
+@pytest.mark.parametrize("ends", ["unusable", "reconnect", "age", "midnight"])
+@async_test
+async def test_events_kept_behind_a_room_end_with_their_source_connection_age_and_day(ends: str) -> None:
+    fetcher = FakeFetcher(body(SAMPLE))
+    async with CalHarness(fetcher) as h:
+        c = await h.client()
+        await h.tick(c, 1)
+        await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
+        room = _apply({}, await h.tick(c, 1))
+        assert _cal_keys(room) == [] and _cal_keys(h.gateway.project("rooms/shed")) == [], "never sent to a room"
+        fetcher.gate = asyncio.Event()
+        if ends == "unusable":
+            h.ha.states[CAL] = "unavailable"
+        elif ends == "reconnect":
+            h.ha.go_down()
+            await h.tick(c, 1)
+            h.ha.up = True
+            await h.tick(c, 10)
+        elif ends == "age":
+            await h.tick(c, 901, step=5)
+        else:
+            h.wall.now += timedelta(days=1)
+        await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
+        await h.tick(c, 1)
+        model = h.gateway.project("home")
+        assert _cal_keys(model) == ["item_002"]
+        assert model["item_002"]["state"] == (None if ends == "unusable" else "off")
+        if ends == "unusable":  # nor once it is usable again
+            h.ha.set_state(CAL, "off")
+            await h.tick(c, 1)
+            assert h.gateway.project("home")["item_002"] == ORIGINAL
 
 
 @pytest.mark.parametrize("leave_scope", [True, False], ids=["scope", "usability"])

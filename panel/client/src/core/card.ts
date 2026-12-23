@@ -87,6 +87,7 @@ export function planCard(entries: readonly Entry[], room: number, perLine: numbe
     const dense = (entry.state ?? '').trim().length > lines * perLine
     return { entry, lines: dense ? Math.floor((lines * ROW_PX) / DENSE_PX) : lines, dense }
   })
-  const tall = notes === 0 && hidden === 0 && visible.length > 0 && visible.length * 2 <= space
+  // Two rows are a short place, where a name and its value share one.
+  const tall = notes === 0 && hidden === 0 && visible.length > 0 && space > 2 && visible.length * 2 <= space
   return { rows, hidden, tall, ...(hiddenAttention > 0 ? { hiddenAttention } : {}) }
 }
