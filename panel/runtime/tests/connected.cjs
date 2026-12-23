@@ -1080,6 +1080,13 @@ async function checkLan(display) {
       // source row in the Week fallback, after the month request settles.
       await id('agenda-sources').getByTestId(row).getByText(label, { exact: true }).waitFor()
       await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    } else if (group === 'board') {
+      // The board has a sheet of its own, and the plain row is never drawn before it.
+      // This fixture has no frame. More info lists the source.
+      await id('board-detail').getByText('Vestaboard is not reporting', { exact: true }).waitFor()
+      assert.equal(await detailRows.count(), 0, 'no plain row beside the board')
+      await id('board-info').tap()
+      await detail.getByTestId(row).getByRole('heading', { name: 'Board connection', exact: true }).waitFor()
     } else {
       await detail.getByTestId(row).getByRole('heading', { name: label, exact: true }).waitFor()
     }

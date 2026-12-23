@@ -13,14 +13,13 @@ export interface Print {
   readonly image?: unknown
 }
 
-/** At most 64 KB each, so a full store is under 4 MB. */
-const KEEP = 60
 const AT_ONCE = 4
 
 /** Resolves without a picture when there is none, and rejects when asking again may help. */
 export type LoadPoster = (revision: string, signal: AbortSignal) => Promise<Print>
 
-export function posterStore(load: LoadPoster, drop: (src: string) => void) {
+/** Keeps `keep` pictures, and more only while more are wanted. */
+export function posterStore(load: LoadPoster, drop: (src: string) => void, keep = 60) {
   const held = writable<ReadonlyMap<string, Print>>(new Map())
   const wants = new Map<object, readonly string[]>()
   const loading = new Map<string, AbortController>()
@@ -32,10 +31,10 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
 
   function put(revision: string, print: Print) {
     const next = new Map(held.get()).set(revision, print)
-    const keep = new Set(wanted())
+    const needed = new Set(wanted())
     for (const [each, { src }] of next) {
-      if (next.size <= KEEP) break
-      if (keep.has(each)) continue
+      if (next.size <= keep) break
+      if (needed.has(each)) continue
       next.delete(each)
       if (src) drop(src)
     }
@@ -100,7 +99,7 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
 }
 
 /** A store for one kind of picture, from one route of the gateway. Any larger than `bytes` counts as none. */
-export const pictures = (bytes: number, base = './assets/art/') => posterStore(async (revision, signal) => {
+export const pictures = (bytes: number, base = './assets/art/', keep?: number) => posterStore(async (revision, signal) => {
   const src = await fetchPicture(base + revision, bytes, signal)
   if (!src) return { src }
   const image = new Image()
@@ -112,8 +111,9 @@ export const pictures = (bytes: number, base = './assets/art/') => posterStore(a
     URL.revokeObjectURL(src)
     return { src: '' }
   }
-}, src => URL.revokeObjectURL(src))
+}, src => URL.revokeObjectURL(src), keep)
 
+/** Sixty of at most 64 KB: under 4 MB. */
 export const posters = pictures(64_000)
 
 /** The posters of `count` titles from `at`, in order. Titles without one are skipped. */

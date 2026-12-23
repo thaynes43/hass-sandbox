@@ -98,7 +98,7 @@ test('a picture that is late is asked for soon, and one that stays away only eve
 
 test('a store takes the route and the size of its kind, and posters take what the art route sends', () => {
   const source = readFileSync(new URL('../src/core/posters.ts', import.meta.url), 'utf8')
-  assert.match(source, /pictures = \(bytes: number, base = '\.\/assets\/art\/'\) => posterStore\(/)
+  assert.match(source, /pictures = \(bytes: number, base = '\.\/assets\/art\/', keep\?: number\) => posterStore\(/)
   assert.match(source, /fetchPicture\(base \+ revision, bytes, signal\)/)
   assert.match(source, /export const posters = pictures\(64_000\)/)
 })
@@ -116,6 +116,22 @@ test('the store stays small, and never drops a picture that is wanted', async ()
   for (const each of [...names(0, 4), ...names(11 * 14, 14)]) assert.equal(has(each), 'blob:' + each)
   assert.equal(new Set(dropped).size, dropped.length, 'each address is released once')
   assert.ok(dropped.length > 0 && dropped.every(src => !has(src.slice(5))))
+})
+
+test('a store can keep fewer, and still holds all that is wanted', async () => {
+  const dropped: string[] = []
+  const store = posterStore(revision => Promise.resolve({ src: 'blob:' + revision }), src => dropped.push(src), 2)
+  store.want({}, names(0, 4))
+  await settle()
+  assert.equal(store.held.get().size, 4)
+  const other = {}
+  store.want(other, ['x'])
+  await settle()
+  assert.deepEqual([store.held.get().size, dropped], [5, []])
+  store.want(other, ['y'])
+  await settle()
+  assert.deepEqual([...store.held.get().keys()], [...names(0, 4), 'y'])
+  assert.deepEqual(dropped, ['blob:x'])
 })
 
 test('a refused display keeps no picture, and one still on its way is released when it lands', async () => {

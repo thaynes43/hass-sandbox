@@ -42,7 +42,7 @@
       void import('./CountdownDetail.svelte').then(module => CountdownDetail = module.default, () => {})
     }
     if (homeGroup === 'board') {
-      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => {})
+      void import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)
     }
     if (homeGroup === 'weather') {
       void import('./WeatherDetail.svelte').then(module => WeatherDetail = module.default, () => {})
@@ -106,7 +106,8 @@
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
   // Bind to the opening epoch, even if a new snapshot arrives during import.
   const epoch = $live.epoch
-  // While a detail loads or if its chunk fails, keep the normal, live text cards.
+  // While a detail loads or if its chunk fails, keep the normal, live text cards. The board and the movies
+  // look nothing like those cards, so they are shown only when the chunk fails.
   let CalendarAgenda = $state.raw<typeof import('./CalendarAgenda.svelte').default>()
   let NoticeDetail = $state.raw<typeof import('./NoticeDetail.svelte').default>()
   let TimerDetail = $state.raw<typeof import('./TimerDetail.svelte').default>()
@@ -122,6 +123,7 @@
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let photoEditorVisible = $state.raw(false)
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
+  let boardFailed = $state.raw(false)
   let movieFailed = $state.raw(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   const title = $derived(homeGroup === 'movies' ? 'Media & Movies'
@@ -160,6 +162,8 @@
   {:else if BoardDetail && board && !$detail?.boardInfo}
     <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
+  {:else if board && !boardFailed && !$detail?.boardInfo}
+    <p class="muted" role="status">Opening the board…</p>
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
   {:else if homeGroup === 'movies' && !movieFailed}
