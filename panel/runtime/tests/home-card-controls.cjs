@@ -68,7 +68,8 @@ async function checkCard(wall, name, group, reply, exercise) {
     if (group === 'movies') await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
     // The middle of the speaker card is its launch. Its words open the sheet.
     else if (group === 'music') await id('music-glance').locator('.words').tap()
-    else await id('group-' + group).tap()
+    // A row of the calendar card opens its day. Its heading opens the month.
+    else await id(group === 'calendar' ? 'calendar-open' : 'group-' + group).tap()
     const bodies = () => calls.map(call => call.payload.body)
     await exercise(bodies)
     await back(wall)
@@ -652,7 +653,11 @@ async function calendar(wall) {
     const browser = id('calendar-browser')
     const editor = id('calendar-editor')
     await browser.getByText('Loading calendar…', { exact: true }).waitFor()
-    const row = async () => Promise.all(['Week', 'Refresh', '+ Add event'].map(name => button(browser, name).boundingBox()))
+    // Sideways only: the sheet may still be on its way up.
+    const row = async () => Promise.all(['Week', 'Date range', '+ Add event'].map(async name => {
+      const { x, width } = await button(browser, name).boundingBox()
+      return [Math.round(x), Math.round(width)]
+    }))
     const loading = await row()
     first()
     await button(browser, 'Hot tub').waitFor()

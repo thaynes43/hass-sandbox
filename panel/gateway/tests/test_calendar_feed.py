@@ -535,14 +535,16 @@ async def test_a_long_visit_to_a_room_comes_back_to_the_same_card_until_the_new_
     fetcher = FakeFetcher(body(SAMPLE))
     async with CalHarness(fetcher) as h:
         c = await h.client()
+        assert h.gateway.calendar is not None
+        limits = h.gateway.calendar.limits
         before = _cal_keys(_apply({}, await h.tick(c, 1)))
         await c.send({"type": "view", "viewId": "rooms/shed", "requestId": "r-room"})
-        await h.tick(c, 2 * h.gateway.calendar.limits.max_age, step=5)
+        await h.tick(c, 2 * limits.max_age, step=5)
         fetcher.gate = asyncio.Event()
         await c.send({"type": "view", "viewId": "home", "requestId": "r-return"})
         await h.tick(c, 1)
         assert _cal_keys(h.gateway.project("home")) == before and len(before) == 3
-        await h.tick(c, h.gateway.calendar.limits.fetch_timeout)
+        await h.tick(c, limits.fetch_timeout)
         assert h.gateway.project("home")["item_002"] == ORIGINAL, "a read without an answer ends them"
 
 
