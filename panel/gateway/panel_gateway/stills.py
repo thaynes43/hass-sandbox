@@ -29,7 +29,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PIL import Image
+from PIL import Image, ImageCms, ImageEnhance, ImageFilter
 
 _ORIENTATION_TAG = 0x0112
 _TRANSPOSE: dict[int, Image.Transpose] = {
@@ -43,7 +43,9 @@ _TRANSPOSE: dict[int, Image.Transpose] = {
 }
 _SWAPS_AXES = frozenset({5, 6, 7, 8})
 _FORMATS = ("JPEG", "PNG")
+_HAIRLINE = 0.01
 _FALLBACK_RATIO = 0.5  # measured q85 -> q70 size ratio on textured content is ~0.47
+_MAX_PROFILE = 65_536
 _HIGH_BIT_MODES = frozenset({"I", "I;16", "I;16L", "I;16B", "I;16N", "F"})
 
 MALFORMED = "malformed or unsupported image"
@@ -137,8 +139,25 @@ def _shrink(im: Image.Image, area_factor: float) -> Image.Image:
     return im.resize(size, Image.Resampling.LANCZOS)
 
 
-def _decode(source: bytes, limits: StillLimits) -> Image.Image:
-    """Header-check, draft, decode, resize and orient one image; any decoder fault is ``ValueError``."""
+def _to_srgb(im: Image.Image, profile: object) -> Image.Image:
+    """Convert from the embedded color profile. Phones save Display P3, which looks dull if read as sRGB."""
+    if im.mode != "RGB" or not isinstance(profile, bytes) or not 0 < len(profile) <= _MAX_PROFILE:
+        return im
+    try:
+        source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        converted = ImageCms.profileToProfile(im, source, ImageCms.createProfile("sRGB"), outputMode="RGB")
+    except Exception:  # noqa: BLE001 - an unusable profile leaves the pixels as they are
+        return im
+    return converted or im
+
+
+def _decode(
+    source: bytes, limits: StillLimits, size: Callable[[int, int], tuple[int, int]] | None = None,
+) -> Image.Image:
+    """Header-check, draft, decode, resize and orient one image; any decoder fault is ``ValueError``.
+
+    ``size`` maps the upright source size to the wanted one and may enlarge. It also asks for sRGB colors.
+    """
     try:
         im: Image.Image = Image.open(io.BytesIO(source), formats=_FORMATS)
         width, height = im.size
@@ -149,9 +168,10 @@ def _decode(source: bytes, limits: StillLimits) -> Image.Image:
         if im.format == "PNG" and getattr(im, "is_animated", False):
             raise ValueError(MALFORMED)
         orientation = _orientation(im)
+        profile = im.info.get("icc_profile")
         swap = orientation in _SWAPS_AXES
         upright = (height, width) if swap else (width, height)
-        target_w, target_h = _fit(*upright, limits.max_width, limits.max_height)
+        target_w, target_h = size(*upright) if size else _fit(*upright, limits.max_width, limits.max_height)
         raw_target = (target_h, target_w) if swap else (target_w, target_h)
         if im.format in ("JPEG", "MPO") and raw_target != (width, height):
             im.draft("RGB", raw_target)  # DCT-domain 1/2, 1/4 or 1/8 decode, never below target
@@ -163,6 +183,8 @@ def _decode(source: bytes, limits: StillLimits) -> Image.Image:
         im = _normalize(im)
         if im.size != raw_target:
             im = im.resize(raw_target, Image.Resampling.LANCZOS, reducing_gap=3.0)
+        if size:
+            im = _to_srgb(im, profile)
         if orientation in _TRANSPOSE:
             im = im.transpose(_TRANSPOSE[orientation])
         return _flatten(im)
@@ -212,6 +234,50 @@ def render_still(source: bytes, limits: StillLimits = DEFAULT_LIMITS) -> bytes:
     if len(out) <= budget:
         return out
     raise ValueError(UNENCODABLE)
+
+
+def compose_frame(source: bytes, width: int, height: int, limits: StillLimits = DEFAULT_LIMITS) -> bytes:
+    """One photo as a JPEG of exactly ``width`` by ``height``, always whole and never on bare bars.
+
+    A photo of another shape lies over a blurred, darkened copy of itself, so the display never
+    runs a filter. Only a rounding gap of a few pixels is closed, by less than a hundredth.
+    """
+    if not isinstance(source, bytes):
+        raise TypeError("source must be bytes")
+    if len(source) > limits.max_input_bytes:
+        raise ValueError(TOO_LARGE_BYTES)
+    if not source:
+        raise ValueError(MALFORMED)
+
+    def size(w: int, h: int) -> tuple[int, int]:
+        scale = min(width / w, height / h)
+        inside = max(1, round(w * scale)), max(1, round(h * scale))
+        gap = max(1 - inside[0] / width, 1 - inside[1] / height)
+        return (width, height) if gap < _HAIRLINE else inside
+
+    photo = _decode(source, limits, size)
+    out = photo
+    if photo.size != (width, height):
+        out = _backdrop(photo, width, height)
+        out.paste(photo, ((width - photo.width) // 2, (height - photo.height) // 2))
+    for quality in (limits.quality, limits.fallback_quality, limits.floor_quality, 60, 50, 35, 20):
+        data = _encode(out, quality)
+        if len(data) <= limits.max_output_bytes:
+            return data
+    raise ValueError(UNENCODABLE)
+
+
+def _backdrop(photo: Image.Image, width: int, height: int) -> Image.Image:
+    """``photo`` cropped to fill, blurred and darkened. An eighth of the size holds all the detail left."""
+    small_w, small_h = max(1, width // 8), max(1, height // 8)
+    scale = max(small_w / photo.width, small_h / photo.height)
+    # A panorama keeps only the strip that fills the frame, so a long one is never enlarged whole.
+    crop_w, crop_h = min(photo.width, small_w / scale), min(photo.height, small_h / scale)
+    x, y = (photo.width - crop_w) / 2, (photo.height - crop_h) / 2
+    small = photo.resize((small_w, small_h), Image.Resampling.BILINEAR, box=(x, y, x + crop_w, y + crop_h))
+    small = small.filter(ImageFilter.GaussianBlur(max(small_w, small_h) / 18))
+    small = ImageEnhance.Brightness(ImageEnhance.Color(small).enhance(0.9)).enhance(0.6)
+    return small.resize((width, height), Image.Resampling.BICUBIC)
 
 
 @dataclass(slots=True)

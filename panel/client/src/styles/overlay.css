@@ -24,7 +24,7 @@ main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
   --sheet-pad: clamp(14px, 1.8vw, 30px);
   padding: var(--sheet-pad);
   padding-bottom: max(var(--sheet-pad), env(safe-area-inset-bottom));
-  border-radius: calc(var(--card) + 4px) calc(var(--card) + 4px) 0 0;
+  border-radius: var(--radius) var(--radius) 0 0;
   overflow: hidden;
   overscroll-behavior: contain;
 }

@@ -16,7 +16,12 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from panel_gateway.photo_config import photo_config, validate_config
-from panel_gateway.photo_reference import photo_reference
+from panel_gateway.photo_reference import (
+    PHOTO_REACH,
+    nearby_photo,
+    photo_album,
+    photo_reference,
+)
 from panel_gateway.upstream import UpstreamError
 
 if TYPE_CHECKING:
@@ -35,7 +40,11 @@ _SHAPES = {
     "resume": {"op", "seconds"},
     "next": {"op"},
     "previous": {"op"},
+    "show": {"op", "photo"},
 }
+# Playback only. These need the photo frame, not a readable fetcher configuration, and
+# answer with an empty object: the published state already carries the outcome.
+_PLAYBACK = frozenset({"pause", "next", "previous", "show"})
 
 
 def _revision(config: object) -> str:
@@ -44,6 +53,10 @@ def _revision(config: object) -> str:
     except (TypeError, ValueError, RecursionError):
         raise ValueError("unavailable") from None
     return hashlib.sha256(wire.encode()).hexdigest()
+
+
+def _folder(path: str) -> str:
+    return path.rsplit("/", 1)[0]
 
 
 def _number(raw: object, minimum: int, maximum: int) -> int | float:
@@ -60,24 +73,24 @@ class PhotoSettings:
         self._busy = False
         self._last_dispatch = -math.inf
 
-    def _fresh(self, generation: int | None = None) -> None:
+    def _fresh(self, generation: int | None = None, playback: bool = False) -> None:
         upstream = self.gateway.upstream
         if (
             not self.gateway.view_active("home") or not upstream.scope_ready(PUBLISHERS)
             or (generation is not None and generation != upstream.generation)
-            or upstream.states.get(FETCHER) not in {"idle", "fetching", "error"}
+            or not (playback or upstream.states.get(FETCHER) in {"idle", "fetching", "error"})
             or upstream.states.get(VIEWER) not in {"paused", "playing"}
         ):
             raise ValueError("unavailable")
 
-    def _guard(self, valid: Callable[[], bool], generation: int) -> None:
+    def _guard(self, valid: Callable[[], bool], generation: int, playback: bool = False) -> None:
         try:
             admitted = valid() is True
         except Exception:  # noqa: BLE001 - an invalidated caller must fail closed
             admitted = False
         if not admitted:
             raise ValueError("rejected")
-        self._fresh(generation)
+        self._fresh(generation, playback)
 
     def read(self) -> dict[str, Any]:
         """Return only parsed configuration and a bounded viewer summary."""
@@ -119,9 +132,70 @@ class PhotoSettings:
             raise ValueError("busy")
         self._busy = True
         try:
-            return await self._command(op, body, valid)
+            return await (self._play if op in _PLAYBACK else self._command)(op, body, valid)
         finally:
             self._busy = False
+
+    def _displayed(self) -> str | None:
+        return photo_reference(self.gateway.upstream.attributes.get(VIEWER, {}).get("image_url"))
+
+    async def _play(self, op: str, body: dict[str, Any], valid: Callable[[], bool]) -> dict[str, Any]:
+        """Pause or resume the frame, or show another photo and leave the frame paused on it.
+
+        ``show`` names one of the photos the display already has beside the current one, so a
+        repeated or late request can never skip a photo.
+        """
+        upstream = self.gateway.upstream
+        generation = upstream.generation
+        self._guard(valid, generation, True)
+        paused = upstream.states[VIEWER] == "paused"
+        before = target = self._displayed()
+        payload: dict[str, Any] = {}
+        if op == "pause":
+            if type(body["paused"]) is not bool:
+                raise ValueError("invalid")
+            hold = body["paused"]
+        else:
+            hold = True
+            if before is None:
+                raise ValueError("unavailable")
+        if op == "show":
+            album, photo = photo_album(upstream.attributes), body["photo"]
+            if type(photo) is not str:
+                raise ValueError("invalid")
+            target = nearby_photo(album, photo, PHOTO_REACH) if album else None
+            if target is None:
+                raise ValueError("conflict")  # moved out of reach, or from an album that has gone
+            payload = {"image": target.rsplit("/", 1)[1]}
+
+        def shown() -> bool:
+            if (upstream.states.get(VIEWER) == "paused") != hold:
+                return False
+            after = self._displayed()
+            if op == "pause" or after is None or before is None:
+                return op == "pause"
+            # A new album can arrive with the change. It replaces every photo that was in reach.
+            return after == target if op == "show" and _folder(after) == _folder(before) else after != before
+
+        commands: list[tuple[str, dict[str, Any]]] = [("toggle_pause", {})] if paused != hold else []
+        if op in {"next", "previous"} or (op == "show" and target != before):
+            commands.append(("select" if op == "show" else op, payload))
+        if not commands:
+            return {}
+        self._admit()
+        for command, data in commands:
+            self._guard(valid, generation, True)
+            try:
+                await upstream.photo_relay(command, data, generation)
+            except (UpstreamError, TimeoutError):
+                raise ValueError("unavailable") from None
+        await self._confirm(shown, valid, generation, 5.0, True)
+        return {}
+
+    def _admit(self) -> None:
+        if self.gateway.clock.now() - self._last_dispatch < 0.25:
+            raise ValueError("busy")
+        self._last_dispatch = self.gateway.clock.now()
 
     async def _command(self, op: str, body: dict[str, Any], valid: Callable[[], bool]) -> dict[str, Any]:
         upstream = self.gateway.upstream
@@ -176,14 +250,6 @@ class PhotoSettings:
             payload = {"filter_index": index, "filter_name": filters[index]["name"]}
         elif op == "refresh":
             command = "refresh_now"
-        elif op == "pause":
-            desired = body["paused"]
-            if type(desired) is not bool:
-                raise ValueError("invalid")
-            if current["viewer"]["paused"] == desired:
-                return current
-            command = "toggle_pause"
-            confirmation = lambda: upstream.states.get(VIEWER) == ("paused" if desired else "playing")
         elif op in {"interval", "resume"}:
             seconds = body["seconds"]
             minimum, maximum = (1, 120) if op == "interval" else (0, 86400)
@@ -195,22 +261,10 @@ class PhotoSettings:
             attribute = "interval_seconds" if op == "interval" else "pause_auto_resume_s"
             payload = {"seconds": seconds}
             confirmation = lambda: self._viewer_number(attribute, seconds)
-        elif op in {"next", "previous"}:
-            before = photo_reference(upstream.attributes.get(VIEWER, {}).get("image_url"))
-            if before is None:
-                raise ValueError("unavailable")
-
-            def moved() -> bool:
-                after = photo_reference(upstream.attributes.get(VIEWER, {}).get("image_url"))
-                return after is not None and after != before
-
-            confirmation = moved
 
         # No awaits separate validation, conflict checking and dispatch admission.
         self._guard(valid, generation)
-        if self.gateway.clock.now() - self._last_dispatch < 0.5:
-            raise ValueError("busy")
-        self._last_dispatch = self.gateway.clock.now()
+        self._admit()
         try:
             await upstream.photo_relay(command, payload, generation)
         except (UpstreamError, TimeoutError):
@@ -227,10 +281,11 @@ class PhotoSettings:
 
     async def _confirm(
         self, check: Callable[[], bool], valid: Callable[[], bool], generation: int, timeout: float,
+        playback: bool = False,
     ) -> None:
         deadline = self.gateway.clock.now() + timeout
         while True:
-            self._guard(valid, generation)
+            self._guard(valid, generation, playback)
             if check():
                 return
             remaining = deadline - self.gateway.clock.now()

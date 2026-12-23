@@ -1,6 +1,5 @@
 /* Home keeps a glance; the Health detail always contains every check. */
 .home .place > .group:has(> .checkers) {
-  padding-block: 7px;
   container-type: scroll-state;
   scrollbar-color: var(--primary) transparent;
 }

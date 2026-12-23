@@ -1,4 +1,5 @@
 // Only the test runner supplies transport and grants. No production route reaches this driver.
+import './app-styles.ts'
 import { mount } from 'svelte'
 import { fromStore, writable } from 'svelte/store'
 import { bindRoom } from '../src/core/device-controls.ts'
@@ -7,8 +8,6 @@ import { PanelSession } from '../src/core/session.ts'
 import { detail } from '../src/shell/runtime.ts'
 import { MockNet, read } from './helpers.ts'
 import Devices from './Devices.svelte'
-import '../src/styles/app.css'
-import '../src/styles/kitchen.css'
 
 const net = new MockNet()
 let active = window.startRoom

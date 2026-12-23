@@ -242,7 +242,7 @@ async function assertPhotoReadings(display) {
   await frame.getByText('Playing', { exact: true }).waitFor()
   await frame.getByText('Sea & Sky', { exact: true }).waitFor()
   await display.page.waitForFunction(() => {
-    const image = document.querySelector('[data-testid="detail"] .portrait img.photo')
+    const image = document.querySelector('[data-testid="detail"] .portrait .deck-slide[aria-hidden="false"] img')
     return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && image.checkVisibility()
   })
   const fetcher = detail.getByTestId('detail-fetcher')
@@ -262,7 +262,7 @@ async function readOnlyPhotos(display, status) {
   }
   const [response] = await Promise.all([
     display.page.waitForResponse(pattern),
-    display.id('group-photos').tap(),
+    display.id('group-photos').getByTitle('Photo settings').tap(),
   ])
   assert.equal(response.request().method(), 'GET')
   assert.equal(response.status(), status)
@@ -300,7 +300,7 @@ async function photoEditor(wall) {
   }
   await wall.page.route(pattern, intercept)
   try {
-    await wall.id('group-photos').tap()
+    await wall.id('group-photos').getByTitle('Photo settings').tap()
     const detail = wall.id('detail')
     const unavailable = 'Photo settings are temporarily unavailable.'
     await detail.getByText(unavailable, { exact: true }).waitFor()
@@ -333,6 +333,46 @@ async function photoEditor(wall) {
   }
 }
 
+// The fixture gateway has no photo settings, so the frame's answers are played here. The real
+// commands, their admission and their order are covered by the gateway's own tests.
+async function photoPlayback(wall, spectator, send) {
+  const pattern = '**/assets/photo-settings'
+  const card = wall.id('group-photos'), posts = []
+  const button = name => card.getByRole('button', { name, exact: true })
+  const intercept = async route => {
+    const request = route.request()
+    assert.equal(request.method(), 'POST')
+    assert.equal(request.headers()['x-panel-epoch'], String(wall.observed.current().epoch))
+    posts.push(request.postDataJSON())
+    await route.fulfill({ status: posts.length === 1 ? 503 : 200, contentType: 'application/json', body: '{}' })
+  }
+  for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
+    assert.equal(await spectator.id('group-photos').getByRole('button', { name, exact: true }).count(), 0)
+  }
+  await wall.page.route(pattern, intercept)
+  try {
+    // A refused command says so and puts the button back.
+    await button('Pause').tap()
+    await card.getByText('No answer. Try again.', { exact: true }).waitFor()
+    await button('Pause').tap()
+    await button('Play').waitFor()
+    await button('Pause').waitFor()
+    // A step names the neighbor, so a repeated or late request cannot skip a photo.
+    await button('Next').tap()
+    await button('Play').waitFor()
+    await button('Pause').waitFor()
+    await button('Previous').tap()
+    await button('Pause').waitFor()
+    const steps = posts.splice(2)
+    assert.deepEqual(posts, [{ op: 'pause', paused: true }, { op: 'pause', paused: true }])
+    assert.deepEqual(steps.map(({ op }) => op), ['show', 'show'])
+    assert.ok(steps.every(({ photo }) => /^[0-9a-f]{24}$/.test(photo)) && steps[0].photo !== steps[1].photo)
+    await wall.id('detail').waitFor({ state: 'detached' })
+  } finally {
+    await wall.page.unroute(pattern, intercept)
+  }
+}
+
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
   const wall = await display(browser, origin, wallAgent, true)
@@ -345,9 +385,8 @@ async function check(browser, fixture, send) {
     // The controls profile keeps the existing read-only Home media paths.
     await send('week new_album')
     for (const display of [wall, spectator]) {
-      await display.page.getByAltText('Current Immich selection').waitFor()
       await display.page.waitForFunction(() => {
-        const image = document.querySelector('img[alt="Current Immich selection"]')
+        const image = document.querySelector('[data-testid="group-photos"] .deck-slide[aria-hidden="false"] img')
         return image && image.complete && image.naturalWidth > 0
       })
       const still = display.page.waitForResponse(response =>
@@ -360,6 +399,7 @@ async function check(browser, fixture, send) {
     await readOnlyPhotos(spectator, 403)
     await readOnlyPhotos(wall, 404)
     await photoEditor(wall)
+    await photoPlayback(wall, spectator, send)
     await homeCards(wall, spectator, send)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()

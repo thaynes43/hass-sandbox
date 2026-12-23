@@ -1,0 +1,148 @@
+"""The words and facts Home's weather adds to the sanitised forecast rows.
+
+Everything here is worked out on the server from the weather entity Home already shows,
+its forecasts and ``sun.sun``, so a display only prints it:
+
+- today's low and high cover what was measured earlier today, not only the hours left
+- an amount of rain in words, for a source that reports no chance of it
+- the next hours, the wind and the forecast's credit, for the weather sheet
+- whether it is night, so a clear or partly cloudy sky gets a moon
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+from panel_gateway.forecast import Row, number
+
+SUN = "sun.sun"
+SUN_FIELDS = frozenset({"next_rising", "next_setting"})
+# Read for the words below. They never enter the shared policy projection.
+FIELDS = frozenset({"temperature", "wind_speed", "wind_bearing", "wind_speed_unit", "precipitation_unit", "attribution"})
+
+_ZONE = ZoneInfo("America/New_York")
+_WIND_UNITS = frozenset({"mph", "km/h", "m/s", "kn", "ft/s"})
+_COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+_NIGHT = {"sunny": "clear-night", "partlycloudy": "partlycloudy-night"}
+# Decimals for a day and for an hour. An amount that rounds to nothing is not said.
+_DECIMALS = {"in": (1, 2), "mm": (0, 1)}
+
+
+def amount_words(value: object, unit: object, condition: object, *, hourly: bool = False) -> str | None:
+    """``0.6 in``, or None. Snow has none: the source reports melted water, which would read as its depth."""
+    amount = number(value, 0, 10_000)
+    if amount is None or condition == "snowy" or not isinstance(unit, str) or unit not in _DECIMALS:
+        return None
+    text = f"{amount:.{_DECIMALS[unit][hourly]}f}"
+    return f"{text} {unit}" if float(text) else None
+
+
+def wind_words(attributes: Mapping[str, object]) -> str | None:
+    speed, unit = number(attributes.get("wind_speed"), 0, 500), attributes.get("wind_speed_unit")
+    if speed is None or unit not in _WIND_UNITS:
+        return None
+    if not round(speed):
+        return "Calm"
+    bearing = number(attributes.get("wind_bearing"), 0, 360)
+    origin = "" if bearing is None else f" {_COMPASS[round(bearing / 45) % 8]}"
+    return f"Wind {round(speed)} {unit}{origin}"
+
+
+def _instant(value: object) -> float | None:
+    if not isinstance(value, str) or len(value) > 40:
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return when.timestamp() if when.tzinfo else None
+
+
+def hour_rows(rows: list[Row], unit: object, sun: str | None, sun_attributes: Mapping[str, object]) -> list[Row]:
+    """The hours ahead, each named in house time and with the night sky after dark."""
+    rising, setting = (_instant(sun_attributes.get(key)) for key in ("next_rising", "next_setting"))
+    hours: list[Row] = []
+    for row in rows:
+        at, condition = row["at"], row["condition"]
+        assert isinstance(at, int)
+        if sun and rising and setting and isinstance(condition, str):
+            # Each of the two events ahead turns night into day or day into night.
+            turns = (at / 1000 >= rising) + (at / 1000 >= setting)
+            if (sun == "below_horizon") != (turns == 1):
+                condition = _NIGHT.get(condition, condition)
+        chance = row["precipitation"]
+        words = (f"{round(chance)}%" if chance else None) if isinstance(chance, (int, float)) else amount_words(
+            row.get("amount"), unit, condition, hourly=True)
+        hours.append({
+            "at": at,
+            "hour": datetime.fromtimestamp(at / 1000, _ZONE).strftime("%-I %p"),
+            "condition": condition,
+            "temperature": row["temperature"],
+            **({"precipitation": words} if words else {}),
+        })
+    return hours
+
+
+class HomeWeather:
+    """Adds the above to a Home weather item. Remembers only today's measured range."""
+
+    def __init__(self) -> None:
+        self._seen: dict[str, tuple[str, float, float]] = {}  # entity -> house date, lowest, highest
+
+    def _measured(self, entity: str, current: object, today: str) -> tuple[float, float] | None:
+        now = number(current, -1000, 1000)
+        date, low, high = self._seen.get(entity, ("", 0.0, 0.0))
+        if now is not None:
+            low, high = (min(low, now), max(high, now)) if date == today else (now, now)
+            self._seen[entity] = (today, low, high)
+        elif date != today:
+            return None
+        return low, high
+
+    def overlay(
+        self,
+        item: Row,
+        entity: str,
+        *,
+        daily: list[Row] | None,
+        hourly: list[Row] | None,
+        attributes: Mapping[str, object],
+        sun: str | None,
+        sun_attributes: Mapping[str, object],
+        now: datetime,
+    ) -> None:
+        today = now.astimezone(_ZONE).date().isoformat()
+        measured = self._measured(entity, attributes.get("temperature"), today)
+        unit = attributes.get("precipitation_unit")
+        if daily:
+            days: list[Row] = []
+            for row in daily:
+                day = {key: value for key, value in row.items() if key != "amount"}
+                words = amount_words(row.get("amount"), unit, row["condition"])
+                if words:
+                    day["amount"] = words
+                if measured and row["date"] == today:
+                    low, high = number(row["low"], -1000, 1000), number(row["high"], -1000, 1000)
+                    day["low"] = None if low is None else min(low, measured[0])
+                    day["high"] = None if high is None else max(high, measured[1])
+                days.append(day)
+            item["forecast"] = days
+        more: Row = {}
+        if hourly:
+            more["hours"] = hour_rows(hourly, unit, sun, sun_attributes)
+        wind = wind_words(attributes)
+        if wind:
+            more["wind"] = wind
+        credit = attributes.get("attribution")
+        if isinstance(credit, str) and "met.no" in credit:
+            more["source"] = "Forecast: MET Norway"  # its licence asks for a credit
+        if more:
+            item["more"] = more
+        if sun == "below_horizon":
+            item["night"] = True
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)

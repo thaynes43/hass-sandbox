@@ -184,7 +184,7 @@ test('each long menu scrolls independently in whole lines, using theme roles and
       found[declaration.prop] = declaration.value
       assert.doesNotMatch(declaration.value, /#|rgb|hsl|light-dark|\b(?:white|black|red|green|blue|gray|grey)\b/i, declaration.prop)
       for (const [, token] of declaration.value.matchAll(/var\((--[\w-]+)\)/g)) {
-        assert.ok(token === '--meal-line' || hasThemeRole(token), token)
+        assert.ok(['--meal-line', '--badge'].includes(token) || hasThemeRole(token), token)
       }
     })
     rules.set(rule.selector, found)

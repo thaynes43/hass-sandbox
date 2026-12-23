@@ -52,16 +52,20 @@ time with an offset goes on its New York local day, even on a PC set to UTC. A f
 end is exclusive. An end that is missing, unreadable or not after the start is
 left out, not guessed.
 
-- **Home** shows up to four complete events without scrolling. The heading
-  counts anything that did not fit. When all four fit and their last day
-  has more events, it separates that day's extras from later dates.
-  **Check feeds** flags source notices or unavailable calendars. Tap
-  anywhere on the card to open Family Calendar.
+- **Home** lists whole days with each event's start and end. It begins another
+  day while fewer than four events are listed. Within a day, hot tub chores
+  come after everything else. The rows grow when there are few events. When
+  space is short, chore titles shorten first, and rows that do not fit are left
+  out and counted in the heading. A calendar that cannot be read is named on
+  the card. Tap anywhere on the card to open Family Calendar.
 - **Month** requests the current New York month from Home Assistant when
-  the calendar opens. The colors match the calendar filters. Tap a calendar
+  the calendar opens. Whole weeks are shown, with the days of the months
+  before and after it dimmed. The colors match the calendar filters. Tap a calendar
   to hide or show its events, or tap a date to see every reported event
   for that day on the visible calendars, including those behind **+N more**.
-  Use the arrows to move between months, **Today** to return to the current
+  A long title takes a second line when its day has room.
+  Swipe sideways or use the arrows to move between months, or between days
+  while a day is open. Use **Today** to return to the current
   month, or **Date range** to browse 1–42 days. **Refresh** reads the dates
   again. Reopen the calendar after a disconnect.
 - **Week** uses the live Home feed for today and the next six days. It
@@ -81,8 +85,11 @@ additional events. All test events are made up.
 ### Connected Home details
 
 - Weather uses the current reading and up to seven daily forecasts. The card
-  adapts to its position. Open it to see high, low and precipitation chance.
-  A missing daily feed leaves the ordinary reading in place.
+  adapts to its position. Each day's bar shows its low to its high on one scale.
+  A color always means the same temperature (the scale is in °F), and a ring
+  marks the reading now. Open the card for the wind, the next 24 hours and every
+  forecast day. A source that reports no chance of rain shows the amount instead.
+  Without a daily feed the current reading stands alone in the same large layout.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
@@ -222,16 +229,24 @@ when the controller grants those actions. Open a copy from Library to edit a
 draft. Sending the draft or saving a new item is a separate step. The small
 board preview leads back to Now. Artwork supports single taps and strokes.
 
-Photos follows the published Immich frame. With photo settings enabled, tapping
-the card opens the frame and Immich Fetcher together on a control display.
+Photos follows the published Immich frame. Every photo is shown whole. The
+gateway draws one of another shape over a blurred copy of itself, at the exact
+size of the picture, so the display scales and filters nothing. A control
+display can swipe the picture or use previous, pause and next. All of them move
+the shared frame, and a step pauses it, as on the original dashboard. The
+neighbors load a moment after the photo itself, so a swipe already has its
+picture. A viewer gets the picture alone and never loads a neighbor.
+
+With photo settings enabled, tapping the photo or its name opens the frame and
+Immich Fetcher together on a control display.
 The current filter stays at the top of the list with its saved position.
 Tap a filter to edit its source, people, dates, or place. Use Preferences for
 batch size, timing, favorite people, and location aliases. Playback changes
 and explicit fetches apply immediately. Filter and preference edits wait for
 Save changes. The editor loads on demand and stores no settings on the device.
 Other browsers can view the frame without access to the private settings.
-During a brief retry, the previous image can stay visible within the same
-album. A new album clears that image while its own frame loads.
+The previous photo stays until the next one is loaded and decoded, also when a
+new album starts. Under an open sheet the Home card rests and loads nothing.
 Timers and Countdown share a single card. Active timers take precedence.
 Both details remain accessible from the same sheet. While a timer rings,
 a wall can stop that alarm directly on Home. After sound has been enabled
@@ -512,6 +527,17 @@ version is served, which starts again at one. A page reloads at most once in
 its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
+
+**A script that did not load.** Chromium keeps a failed script failed for as long
+as the page lives, also when only a file that it imports failed. A later tap
+cannot load it, so `runtime.ts` watches for a failed script of any view and
+hands it to the same watcher. The watcher reads `version.json` at once, and
+every 5 seconds while the server does not answer. When it answers, the page
+reloads by the rules above, with one difference: it waits for 2 seconds without
+a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
+then opens the card. The same limit of four spaced reloads applies, and a page
+that ran for half an hour starts again at one. A file that is cut off halfway
+is not seen, because the browser reports it as delivered.
 
 ## Checks
 
