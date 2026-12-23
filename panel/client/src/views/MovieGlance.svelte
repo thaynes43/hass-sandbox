@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { titlesShown, type movieGlance, type MovieRow, type Shelf } from '../core/movie-view.ts'
   import { keyStep } from '../core/notice-view.ts'
   import { artOf, posters } from '../core/posters.ts'
@@ -35,9 +36,18 @@
   let row = $state.raw<globalThis.HTMLDivElement>()
   let at = $state.raw(0)
   let aim = 0
+  // Compared by value: the shelf itself is a new object at every tick of the clock.
+  const id = $derived(shelf.id)
   $effect.pre(() => {
-    void shelf.id
+    void id
     at = aim = 0
+  })
+  // A liked title moves to the front. The browser stays with the poster it was on, which would leave
+  // the new first one out of sight, so a row at its start is put back there.
+  const lead = $derived(rows[0]?.title)
+  $effect(() => {
+    void lead
+    if (!untrack(() => at)) row?.scrollTo({ left: 0, behavior: 'instant' })
   })
   function go(step: number) {
     hold(shelf.label)

@@ -219,6 +219,12 @@ test('the next posters are here before a turn, and a turn waits for them', () =>
   assert.match(poster, /object-fit: contain/)
 })
 
+test('the place in the row survives the clock, and a title that moves to the front is shown', () => {
+  // Not `shelf.id` itself: the shelf is rebuilt at every tick, which would forget the page.
+  assert.match(carousel, /const id = \$derived\(shelf\.id\)\s+\$effect\.pre\(\(\) => \{\s+void id\s+at = aim = 0\s+\}\)/)
+  assert.match(carousel, /void lead\s+if \(!untrack\(\(\) => at\)\) row\?\.scrollTo\(\{ left: 0, behavior: 'instant' \}\)/)
+})
+
 test('dismissing from Home is offered only to a display with grants, and asks on the poster it names', () => {
   // Both the cross and the question need the same grants, and the question one title of this shelf.
   assert.ok(carousel.includes("const may = $derived(room > 2 && 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0)"))

@@ -2414,6 +2414,7 @@ async function checkWeek(display) {
   await setPanelTime(page, first + 20_000)
   await page.waitForTimeout(300)
   assert.deepEqual(await inRow(), moved)
+  assert.ok(await movies.getByRole('button', { name: 'Previous titles' }).isEnabled(), 'the way back stays while the clock runs')
   await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
