@@ -1,6 +1,6 @@
 import { brightnessPercent, type Entry } from './view-model.ts'
 import type { SessionState } from './session.ts'
-import { bindGrants, playerReady, type Playback, type Send } from './device-grants.ts'
+import { bindGrants, playerReady, type Handle, type Playback, type Send } from './device-grants.ts'
 
 interface Action {
   enabled: boolean
@@ -26,6 +26,8 @@ export interface DeviceControls {
   volume(entry: Entry): Level | undefined
   action(entry: Entry, operation: Operation): Button | undefined
   adjustments(entry: Entry): Adjustment[]
+  /** One granted operation by name, for the detail sheet's own controls. */
+  handle(entry: Entry, operation: string, valid: boolean): Handle | undefined
   /** The pending action, then the next granted action or a disabled last result. */
   playback(entry: Entry): Playback | undefined
 }
@@ -110,7 +112,8 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
         (state === 'open' && typeof position === 'number' && position > 0 && position < 100)
     }
     case 'shade_close': return state === 'open' || state === 'opening'
-    case 'shade_stop': return state === 'opening' || state === 'closing'
+    // Shades moved by a scene report only where they end, so a moving one can say open.
+    case 'shade_stop': return /^(open|clos)(ing|ed)?$/.test(state ?? '')
   }
 }
 
@@ -172,7 +175,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
     }
 
     return {
-      has, action, adjustments, playback,
+      has, handle, action, adjustments, playback,
       power(entry) {
         const a = handle(entry, 'set', entry.state === 'on' || entry.state === 'off')
         if (!a) return

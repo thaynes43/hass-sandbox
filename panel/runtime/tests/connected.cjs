@@ -775,8 +775,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     await touch('touchMove', distance)
+    // What is behind the sheet comes back as it goes down.
+    const shade = await layer.evaluate(node => {
+      const scrim = document.querySelector('.scrim:not(.under-sheet)')
+      return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
+    })
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
     if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
     else await touch('touchEnd')
+    if (shade && !trace && distance < 50) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
