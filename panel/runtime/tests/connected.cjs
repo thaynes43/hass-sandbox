@@ -2539,14 +2539,19 @@ async function checkWeek(display) {
       return box.left >= frame.left - 2 && box.right <= frame.right + 2
     }).map(tile => Number(/Test feature number (\d+)/.exec(tile.textContent)[1]))
   })
+  // A row still gliding can pass four whole tiles on its way, so it must also have stopped.
   const settled = async wanted => {
     const limit = Date.now() + 8000
+    const left = () => preview.locator('.titles').evaluate(row => row.scrollLeft)
     let titles
+    let still
     do {
+      const before = await left()
       await page.waitForTimeout(100)
       titles = await inRow()
-    } while (!wanted(titles) && Date.now() < limit)
-    assert.ok(wanted(titles), 'titles shown: ' + titles)
+      still = before === await left()
+    } while (!(still && wanted(titles)) && Date.now() < limit)
+    assert.ok(still && wanted(titles), 'titles shown: ' + titles + (still ? '' : ', still moving'))
     return titles
   }
   const pageOf = async (number, label = 'In theaters') => {
