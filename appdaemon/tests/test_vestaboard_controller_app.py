@@ -2436,6 +2436,18 @@ class TestTemplateResolution:
         _run(app._tick())
         assert self._written(app) == ["RACK 58%"]
 
+    def test_new_values_are_the_same_message_and_a_repeat_is_another(self):
+        """The panel tells by this ID whether somebody else has sent something."""
+        app, _ = self._live_app("RACK {sensor.ups_load}", displayed=True)
+        shown = []
+        app.set_state = lambda entity, state, attributes: shown.append(attributes["displayed_frame"])
+        app._publish_status()
+        _run(app._tick())
+        assert [frame["frame_id"] for frame in shown] == ["live", "live"] and shown[0]["characters"] != shown[1]["characters"]
+        for _ in range(2):
+            app._handle_push_frame({"frame": text_to_grid("SAME"), "source": "user", "ttl_minutes": 5})
+        assert len({frame["frame_id"] for frame in shown}) == 3 and shown[2]["characters"] == shown[3]["characters"]
+
     @pytest.mark.parametrize("path", ["refresh", "promotion", "wake"])
     @pytest.mark.parametrize("newer", ["plain", "live", "cleared"])
     def test_a_message_sent_while_the_values_are_read_is_not_written_over(self, path, newer):
