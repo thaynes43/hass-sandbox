@@ -397,16 +397,25 @@ function inspectMusicLaunch(components, scripts, complain) {
   const opened = all.flatMap(([file, source]) =>
     [...compact(source).matchAll(/assistant\.set\((?!null\))/g)].map(() => file))
   if (opened.join() !== MUSIC_LAUNCH ||
-      !text(MUSIC_LAUNCH).includes('disabled={!url}aria-busy={opening}onclick={open}>') ||
+      !text(MUSIC_LAUNCH).includes('aria-busy={opening}onpointerdown={wake}onclick={open}>') ||
       // Named twice: where it is written and on the button. Nothing else can call it.
       components.get(MUSIC_LAUNCH).source.match(/\bopen\b/g)?.length !== 2 ||
-      !text(MUSIC_LAUNCH).includes("asyncfunctionopen(){if(!url||opening)return") ||
-      !text(MUSIC_LAUNCH).includes("const{default:View}=awaitimport('./MusicAssistant.svelte')if(here&&url)assistant.set({View,url})")) {
+      !text(MUSIC_LAUNCH).includes("asyncfunctionopen(){if(opening)return") ||
+      !text(MUSIC_LAUNCH).includes("const{default:View}=awaitimport('./MusicAssistant.svelte')consturl=awaitaddress()if(here&&url)assistant.set({View,url})")) {
     complain(MUSIC_LAUNCH, 'only a tap on the launch button may open Music Assistant')
   }
-  for (const file of [MUSIC_TILE, MUSIC_CONTROLS]) {
-    const mounts = [...text(file).matchAll(/<MusicLaunch([^>]*)\/>/g)].map(match => match[1])
-    if (mounts.join() !== 'url={$sheet.launcher}') complain(file, 'the launch must take the live launcher of this display')
+  // The Music sheet has the launcher of its last read. The Home card asks for it with the tap.
+  const code = file => compact(scripts.get(file)?.getFullText() ?? '')
+  for (const [file, mount, live] of [
+    [MUSIC_CONTROLS, 'address={()=>$sheet.launcher}', true],
+    [MUSIC_TILE, 'address={launcher}wake={touch.wake}', components.get(MUSIC_TILE)?.source.match(/\blauncher\b/g)?.length === 3 &&
+      text(MUSIC_TILE).includes('constlauncher=()=>touch.press(code=>code.launcher(),here())') &&
+      text(MUSIC_TILE).includes("const{homeMusic}=awaitimport('../core/music-home.ts')") &&
+      code('src/core/music-home.ts').includes('launcher:()=>ready().address(),') &&
+      code('src/core/music-sheet.ts').includes('return!at||live()!==at?undefined:model.get().launcher}')],
+  ]) {
+    const mounts = [...text(file).matchAll(/<MusicLaunch((?:=>|[^>])*)\/>/g)].map(match => match[1])
+    if (mounts.join() !== mount || !live) complain(file, 'the launch must take the live launcher of this display')
   }
   const model = compact(scripts.get('src/core/music-sheet.ts')?.getFullText() ?? '')
   if (model.split('launcher:').length !== 3 || !model.includes('const{players,launcher:raw}=reply') ||
