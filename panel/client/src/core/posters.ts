@@ -13,7 +13,7 @@ export interface Print {
   readonly image?: unknown
 }
 
-/** At most 48 KB each, so a full store is under 3 MB. */
+/** At most 64 KB each, so a full store is under 4 MB. */
 const KEEP = 60
 const AT_ONCE = 4
 
@@ -24,8 +24,7 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
   const held = writable<ReadonlyMap<string, Print>>(new Map())
   const wants = new Map<object, readonly string[]>()
   const loading = new Map<string, AbortController>()
-  const again = new Set<string>()
-  let pause: ReturnType<typeof setTimeout> | undefined
+  let paused = false
 
   // Whoever asked last is what the reader is looking at.
   const wanted = () => [...wants.values()].reverse().flat()
@@ -42,15 +41,8 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
     held.set(next)
   }
 
-  function forget(revisions: Iterable<string>) {
-    const next = new Map(held.get())
-    for (const each of revisions) if (!next.get(each)?.src) next.delete(each)
-    held.set(next)
-    start()
-  }
-
   function start() {
-    if (pause) return
+    if (paused) return
     for (const revision of wanted()) {
       if (loading.size >= AT_ONCE) return
       if (!held.get().has(revision) && !loading.has(revision)) void one(revision)
@@ -67,18 +59,18 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
     if (loading.get(revision) !== controller) return print?.src && drop(print.src)
     loading.delete(revision)
     put(revision, print ?? { src: '' })
-    if (print) {
-      if (!print.src) setTimeout(() => forget([revision]), 300_000)
-    } else {
-      // Busy, or away. Everything waits, so a restart is not met with a flood.
-      again.add(revision)
-      pause ??= setTimeout(() => {
-        pause = undefined
-        const missed = [...again]
-        again.clear()
-        forget(missed)
-      }, 10_000)
+    const retry = () => {
+      if (!print) paused = false
+      const next = new Map(held.get())
+      if (!next.get(revision)?.src) next.delete(revision)
+      held.set(next)
+      start()
     }
+    // Busy or away: everything waits, so a restart is not met with a flood. No picture: it may come later.
+    if (!print) {
+      paused = true
+      setTimeout(retry, 10_000)
+    } else if (!print.src) setTimeout(retry, 300_000)
     start()
   }
 
@@ -100,8 +92,9 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
   }
 }
 
-export const posters = posterStore(async (revision, signal) => {
-  const src = await fetchPicture('./assets/art/' + revision, 48_000, signal)
+/** A store for one kind of picture on the art route, which refuses any larger than `bytes`. */
+export const pictures = (bytes: number) => posterStore(async (revision, signal) => {
+  const src = await fetchPicture('./assets/art/' + revision, bytes, signal)
   if (!src) return { src }
   const image = new Image()
   image.src = src
@@ -113,6 +106,8 @@ export const posters = posterStore(async (revision, signal) => {
     return { src: '' }
   }
 }, src => URL.revokeObjectURL(src))
+
+export const posters = pictures(64_000)
 
 /** The posters of `count` titles from `at`, in order. Titles without one are skipped. */
 export function artOf(rows: readonly { readonly art?: string }[], at: number, count: number): string[] {

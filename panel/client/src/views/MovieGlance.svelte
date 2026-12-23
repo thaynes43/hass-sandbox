@@ -43,24 +43,18 @@
     at = aim = 0
   })
   // A liked title moves to the front. The browser stays with the poster it was on, which would leave
-  // the new first one out of sight, so a row at its start is put back there.
+  // the new first one out of sight, so a row at its start is put back there. So is one nobody holds.
   const lead = $derived(rows[0]?.title)
   $effect(() => {
     void lead
-    if (!untrack(() => at)) row?.scrollTo({ left: 0, behavior: 'instant' })
+    if (!movies.held || !untrack(() => at)) row?.scrollTo({ left: aim = 0, behavior: movies.held ? 'instant' : 'smooth' })
   })
   function go(step: number) {
     hold(shelf.label)
     aim = Math.max(0, Math.min(rows.length - show, aim + step * show))
-    const tiles = row?.children
-    if (tiles) row?.scrollTo({ left: (tiles[aim] as globalThis.HTMLElement).offsetLeft - (tiles[0] as globalThis.HTMLElement).offsetLeft, behavior: 'smooth' })
+    // It comes to rest on the tile nearest to this.
+    if (row) row.scrollTo({ left: aim / rows.length * row.scrollWidth, behavior: 'smooth' })
   }
-  $effect(() => {
-    if (!movies.held) {
-      aim = 0
-      row?.scrollTo({ left: 0, behavior: 'smooth' })
-    }
-  })
 
   // This page and the next one first, then the first page of every other shelf, ready for its turn.
   const me = {}
@@ -198,7 +192,7 @@
   .cinema .tile .reading { position: relative; display: block; width: 100%; font-size: max(12px, .71em); }
   .reading > :global(.print) { width: var(--print); margin: auto; }
   /* Two whole lines: a title and its date or age, or a title alone on both. The sheet has the full text. */
-  .caption { display: block; height: var(--caption); padding-top: 4px; line-height: 1.2; overflow: hidden; text-align: center; }
+  .caption { display: block; height: var(--caption); padding: 4px 2px 0; line-height: 1.2; overflow: hidden; text-align: center; }
   .caption span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .caption span:first-child { font-weight: 600; }
   .caption span + span { font-size: 12px; color: var(--muted); }
@@ -223,6 +217,8 @@
   .hide:active :global(svg) { background: #b3363e; }
 
   .compact { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  /* The question stands in for the row, which nobody can reach meanwhile. */
+  .titles:has(~ :global(.ask)) { visibility: hidden; }
   .compact .titles { grid-row: 1; --print: 100%; }
 
   .tabs {
@@ -245,6 +241,8 @@
     .tabs button { flex-direction: column; gap: 1px; }
     /* Room for one line. */
     .caption span + span { display: none; }
+    .hide { padding: 3px; }
+    .hide :global(svg) { width: 20px; height: 20px; padding: 5px; }
   }
 
   /* Music's place fits the controls but no art. */
