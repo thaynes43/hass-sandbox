@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import { checkerReport, healthBoard } from '../core/health-detail.ts'
+  import { alertHistory, checkerReport, healthBoard, muteStatus } from '../core/health-detail.ts'
   import type { Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -10,6 +10,8 @@
 
   const board = $derived(healthBoard(entries, now))
   const beat = $derived(board.heartbeat)
+  const alerts = $derived(alertHistory(entries))
+  let historyOpen = $state(false)
   // The one check opened to its full text. A key that is no longer reported opens nothing.
   let opened = $state.raw<string | null>(null)
   // Status changes also change row keys. Only the fixed public label follows a
@@ -18,6 +20,7 @@
   const current = $derived(entries.find(entry =>
     (entry.kind === 'checker' || entry.kind === 'dependency') && entry.label === selected))
   const report = $derived(current && checkerReport(current))
+  const mute = $derived(current && muteStatus(current))
   let back = $state.raw<globalThis.HTMLButtonElement>()
   let ledger = $state.raw<globalThis.HTMLDivElement>()
 
@@ -68,8 +71,38 @@
           {/each}
         </div>
       {/if}
+      {#if !selected && (alerts.length || historyOpen)}
+        <button type="button" class="chip" aria-expanded={historyOpen} onclick={() => historyOpen = !historyOpen}>
+          {historyOpen ? 'Back to checks' : 'Alert history'}
+        </button>
+      {/if}
     </section>
-    {#if selected}
+    {#if historyOpen}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <section class="stack scroll" data-testid="health-history" aria-label="Alert history" tabindex="0">
+        <h2>Recent alert history</h2>
+        {#if alerts.length}
+          <div class="card" role="table" aria-label="Latest 20 reported changes">
+            <div role="row" class="muted">
+              <span role="columnheader">When</span>
+              <span role="columnheader">Checker</span>
+              <span role="columnheader">Check</span>
+              <span role="columnheader">Change</span>
+            </div>
+            {#each alerts as alert, index (index)}
+              <div role="row">
+                <span role="cell" class="stamp">{alert.time}</span>
+                <span role="rowheader">{alert.label}</span>
+                <span role="cell">{alert.name}</span>
+                <span role="cell">{alert.before}{alert.elapsed ? ' for ' + alert.elapsed : ''} → {alert.after}</span>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="card muted">No recent changes available.</p>
+        {/if}
+      </section>
+    {:else if selected}
       <section class="stack scroll" data-testid="health-results" aria-label={selected}>
         <div class="row">
           <button type="button" class="chip" bind:this={back} onclick={close}>
@@ -78,6 +111,7 @@
           <div class="grow">
             <h2>{selected}</h2>
             {#if report?.checked}<p class="stamp">Last checked {report.checked}</p>{/if}
+            {#if mute}<p>{mute}</p>{/if}
           </div>
           {#if report?.total}<p>{report.passing} of {report.total} passing</p>{/if}
           <span class="status" data-status={current?.state}>{current?.state === 'ok' ? 'OK' : current?.state ?? 'Unavailable'}</span>
@@ -109,7 +143,7 @@
     {/if}
     <!-- The lanes scroll when they are long, so the keyboard has to be able to reach them. -->
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="ledger scroll" bind:this={ledger} class:concealed={!!selected} role="region" aria-label="Reported checks" tabindex="0">
+    <div class="ledger scroll" bind:this={ledger} class:concealed={!!selected || historyOpen} role="region" aria-label="Reported checks" tabindex="0">
       {#each board.lanes as lane (lane.rank)}
         <section class="lane" data-testid="health-lane-{lane.rank}" data-rank={lane.rank}>
           {#if board.lanes.length > 1 || lane.rank !== 'ok'}
@@ -134,6 +168,7 @@
                   <button class="drill line" type="button" value={check.entry.label} onclick={() => show(check.entry.label)}>
                     {check.entry.label}<Icon name="next" />
                   </button>
+                  {#if muteStatus(check.entry)}<span class="stamp">Alerts muted</span>{/if}
                 {:else}
                   <h2>{check.entry.label}</h2>
                 {/if}
@@ -196,6 +231,11 @@
 
   .pulse[data-rank='ok'] {
     background: linear-gradient(105deg, color-mix(in srgb, var(--good) 12%, var(--surface)), var(--surface));
+  }
+
+  .pulse .chip {
+    color: var(--on-selected);
+    background: var(--selected);
   }
 
   .pulse[data-rank='overdue'] {
