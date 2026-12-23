@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import logging
+import random
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from panel_gateway import connected
 from panel_gateway.connected import load_policy, project_view
-from panel_gateway.policy import LAST_CHANGED_MARKER
+from panel_gateway.entry_locks import FAILURE_LIMIT, REQUEST_LIMIT
+from panel_gateway.gateway import Gateway
+from panel_gateway.server import create_app
 from tests.harness import Harness, async_test
 from tests.test_connected import _item, binding
 
@@ -17,7 +24,6 @@ _EXPECTED_UNLOCKED = _LOCKS[-1]
 _OTHER_LOCK = "lock.synthetic_other_gate"
 _STATUS = "input_text.synthetic_lock_status"
 _HELPERS = tuple(f"input_select.synthetic_gate_{slot}_pending" for slot in "abcd")
-_EARLY, _LATE = 1_700_000_000, 1_700_000_060
 _CONTACT = "binary_sensor.synthetic_gate_contact"
 
 
@@ -110,68 +116,238 @@ def _helpers() -> list[dict[str, Any]]:
     return [_item(f"asked_{i}", entity, "locks", label=f"Gate {i} request") for i, entity in enumerate(_HELPERS)]
 
 
-def _asked(
-    entry_binding: dict[str, Any], state: str | None, request: str | None,
-    moved: object = _EARLY, asked: object = _EARLY,
-) -> dict[str, Any]:
-    """The first gate's reading, with the other three as expected and at rest."""
+_NOW = 1_700_000_000  # Both HA's change times and the gateway's wall clock start here.
+
+
+@pytest.fixture
+def house(entry_binding: dict[str, Any]) -> dict[str, Any]:
     entry_binding["views"]["home"] += [*_locks(_LOCKS), *_helpers()]
-    states = {**dict.fromkeys(_LOCKS[:-1], "locked"), _EXPECTED_UNLOCKED: "unlocked", **dict.fromkeys(_HELPERS, "idle")}
-    for entity, value in ((_LOCKS[0], state), (_HELPERS[0], request)):
-        states.pop(entity)
-        if value is not None:
-            states[entity] = value
-    attributes = {_LOCKS[0]: {LAST_CHANGED_MARKER: moved}, _HELPERS[0]: {LAST_CHANGED_MARKER: asked}}
-    model = load_policy(entry_binding).project("home", states, attributes)
-    assert all("pending" not in model[key] for key in model if key != "locks_gate_0")
-    assert all(entity not in repr(model) for entity in (*_LOCKS, *_HELPERS))
-    return dict(model["locks_gate_0"])
+    entry_binding["views"]["rooms/entrance"].append(_item("entrance_gate", _LOCKS[3], "doors", label="Gate 3"))
+    entry_binding["views"]["rooms/driveway-garage"].append(_item("driveway_gate", _LOCKS[1], "doors", label="Gate 1"))
+    return entry_binding
 
 
-@pytest.mark.parametrize(("state", "request_", "expected"), [
-    ("locked", "unlocking", "unlocking"),
-    ("unlocked", "locking", "locking"),
-    ("locked", "error", "error"),
-    ("unlocked", "error", "error"),
-    # Arrived: the request is over before the helper is reset.
-    ("unlocked", "unlocking", None),
-    ("locked", "locking", None),
-    ("locked", "idle", None),
-    # The lock's own fault, movement or silence says more than the request.
-    ("jammed", "error", None),
-    ("unlocking", "unlocking", None),
-    ("unavailable", "error", None),
-    ("unknown", "unlocking", None),
-    (None, "unlocking", None),
-    # Only the three known words are passed on.
-    ("locked", "unavailable", None),
-    ("locked", "Something else", None),
-    ("locked", None, None),
+class House:
+    """A gateway beside a mock HA whose change times follow the same clock."""
+
+    def __init__(self, data: dict[str, Any], **states: str) -> None:
+        rest = {**dict.fromkeys(_LOCKS[:-1], "locked"), _EXPECTED_UNLOCKED: "unlocked", **dict.fromkeys(_HELPERS, "idle")}
+        self.h = Harness(states=rest | {self.named(key): value for key, value in states.items()}, policy=load_policy(data))
+        self.h.ha.last_changed = dict.fromkeys(self.h.ha.states, _NOW)
+        self.restart()
+
+    @staticmethod
+    def named(key: str) -> str:
+        """``lock_a`` or ``ask_a``."""
+        kind, slot = key.split("_")
+        return {"lock": _LOCKS, "ask": _HELPERS}[kind]["abcd".index(slot)]
+
+    def restart(self) -> None:
+        """A new gateway beside the same HA, with nothing remembered."""
+        h = self.h
+        h.gateway = Gateway(
+            h.config, transport=h.ha, clock=h.clock, rng=random.Random(7),
+            wall=lambda: datetime.fromtimestamp(self.at, UTC),
+        )
+        h.app = create_app(h.gateway)
+
+    @property
+    def at(self) -> int:
+        return _NOW + int(self.h.clock.now())
+
+    async def wait(self, seconds: float) -> None:
+        """Pass time as the open displays do: each answers every heartbeat."""
+        for _ in range(int(seconds)):
+            await self.h.clock.advance(1)
+            for client in self.h.clients:
+                for message in client.drain():
+                    if message["type"] == "heartbeat":
+                        await client.send(message)
+
+    async def say(self, *, at: int | None = None, **states: str) -> None:
+        for key, state in states.items():
+            entity, moment = self.named(key), self.at if at is None else at
+            self.h.ha.states[entity], self.h.ha.last_changed[entity] = state, moment
+            self.h.ha.push_raw_event({"c": {entity: {"+": {"s": state, "lc": moment}}}})
+        await self.h.clock.advance(0)
+
+    def row(self, slot: str = "a", view: str = "home") -> tuple[object, object]:
+        entity = self.named(f"lock_{slot}")
+        key = next(key for key, lock in self.h.gateway.locks.views[view] if lock == entity)
+        row = self.h.gateway.project(view)[key]
+        assert "last_changed" not in row["attributes"], "an outage makes that time wrong"
+        return row["state"], row.get("pending")
+
+
+@asynccontextmanager
+async def at_home(data: dict[str, Any], **states: str) -> AsyncIterator[House]:
+    house = House(data, **states)
+    async with house.h as h:
+        client = await h.client(view="home")
+        client.drain()
+        yield house
+
+
+@async_test
+async def test_a_request_shows_until_the_lock_arrives(house: dict[str, Any]) -> None:
+    async with at_home(house) as home:
+        assert home.row() == ("locked", None)
+        await home.say(ask_a="unlocking")
+        assert home.row() == ("locked", "unlocking")
+        assert [home.row(slot) for slot in "bcd"] == [("locked", None), ("locked", None), ("unlocked", None)]
+        for state in ("jammed", "unlocking", "unavailable", "unknown"):  # Each says more by itself.
+            await home.say(lock_a=state)
+            assert home.row()[1] is None, state
+        await home.say(lock_a="unlocked")
+        assert home.row() == ("unlocked", None)
+        # The helper was never reset. Its request is done, so a later change is only a reading.
+        await home.say(lock_a="locked")
+        assert home.row() == ("locked", None)
+
+
+@pytest.mark.parametrize(("word", "stands"), [("unlocking", "locked"), ("locking", "unlocked")])
+@async_test
+async def test_a_request_older_than_its_limit_has_failed(house: dict[str, Any], word: str, stands: str) -> None:
+    async with at_home(house, lock_a=stands) as home:
+        await home.say(ask_a=word)
+        await home.wait(REQUEST_LIMIT - 1)
+        assert home.row() == (stands, word)
+        await home.wait(1)
+        assert home.row() == (stands, "error")
+
+
+@pytest.mark.parametrize(("age", "expected"), [
+    (0, "unlocking"), (REQUEST_LIMIT - 1, "unlocking"), (REQUEST_LIMIT, "error"), (3 * 3600, None), (-30, "unlocking"),
 ])
-def test_a_request_shows_until_the_lock_arrives(
-    entry_binding: dict[str, Any], state: str | None, request_: str | None, expected: str | None,
+@async_test
+async def test_a_request_is_dated_by_the_helper_when_the_gateway_starts(
+    house: dict[str, Any], age: float, expected: str | None,
 ) -> None:
-    row = _asked(entry_binding, state, request_)
-    assert row.get("pending") == expected
-    assert row["state"] == (None if state in ("unavailable", "unknown") else state), "the reading itself never changes"
+    home = House(house, ask_a="unlocking")
+    home.h.ha.last_changed[_HELPERS[0]] = _NOW - int(age)
+    async with home.h as h:
+        await h.client(view="home")
+        assert home.row() == ("locked", expected)
 
 
-@pytest.mark.parametrize(("moved", "asked", "expected"), [
-    (_EARLY, _LATE, "error"),
-    (_LATE, _LATE, "error"),
-    (_LATE, _EARLY, None),
-    (None, _LATE, "error"),
-    (_LATE, None, "error"),
-    ("later", True, "error"),
-])
-def test_an_error_ends_when_the_lock_changes_after_it(
-    entry_binding: dict[str, Any], moved: object, asked: object, expected: str | None,
+@async_test
+async def test_a_request_without_a_time_has_failed(house: dict[str, Any]) -> None:
+    async with at_home(house) as home:
+        home.h.ha.push_raw_event({"c": {_HELPERS[0]: {"+": {"s": "unlocking"}}}})
+        await home.h.clock.advance(0)
+        assert home.row() == ("locked", "error")
+
+
+@async_test
+async def test_displays_learn_of_the_failure_without_a_new_event(house: dict[str, Any]) -> None:
+    async with at_home(house) as home:
+        views = {"home": "locks_gate_0", "rooms/driveway-garage": "driveway_gate"}
+        clients = {"home": home.h.clients[0], "rooms/driveway-garage": await home.h.client(view="rooms/driveway-garage")}
+        await home.say(ask_a="unlocking", ask_b="unlocking")
+        for client in clients.values():
+            client.drain()
+        sent: dict[str, list[object]] = {view: [] for view in views}
+        for _ in range(int(REQUEST_LIMIT) + 61):
+            for view, client in clients.items():
+                for message in await home.h.tick(client, 0.5, step=0.5):
+                    if message["type"] == "diff" and views[view] in message["changes"]:
+                        sent[view].append(message["changes"][views[view]].get("pending"))
+        assert sent == {"home": ["error"], "rooms/driveway-garage": ["error"]}
+
+
+@async_test
+async def test_only_a_change_a_new_request_or_the_limit_clears_a_failure(house: dict[str, Any]) -> None:
+    async def failed(home: House) -> None:
+        await home.say(ask_a="unlocking")
+        await home.wait(60)
+        await home.say(ask_a="error")
+        assert home.row() == ("locked", "error")
+
+    async with at_home(house) as home:
+        await failed(home)
+        # The cloud drops all four and brings them back. HA dates the return, but nothing moved.
+        await home.wait(60)
+        await home.say(lock_a="unavailable", lock_b="unavailable", lock_c="unavailable", lock_d="unavailable")
+        assert home.row() == (None, None)
+        await home.wait(60)
+        await home.say(lock_a="locked", lock_b="locked", lock_c="locked", lock_d="unlocked")
+        assert home.row() == ("locked", "error")
+        await home.say(lock_b="unlocked")
+        assert home.row() == ("locked", "error"), "another lock's change is not this one's"
+        await home.say(lock_a="unlocking")
+        await home.say(lock_a="locked")
+        assert home.row() == ("locked", "error"), "it tried and fell back"
+        await home.say(lock_a="unlocked")
+        assert home.row() == ("unlocked", None)
+        await home.say(lock_a="locked")
+        assert home.row() == ("locked", None), "the helper still says error"
+    async with at_home(house) as home:
+        await failed(home)
+        await home.say(ask_a="unlocking")
+        assert home.row() == ("locked", "unlocking")
+    async with at_home(house) as home:
+        await failed(home)
+        await home.wait(FAILURE_LIMIT - 1)
+        assert home.row() == ("locked", "error")
+        await home.wait(1)
+        assert home.row() == ("locked", None)
+    async with at_home(house) as home:
+        await failed(home)
+        await home.say(ask_a="idle")
+        assert home.row() == ("locked", None)
+
+
+@pytest.mark.parametrize("word", ["unlocking", "error"])
+@async_test
+async def test_a_home_assistant_restart_neither_clears_nor_renews_a_request(house: dict[str, Any], word: str) -> None:
+    async with at_home(house) as home:
+        await home.say(ask_a=word)
+        home.h.ha.go_down()
+        await home.wait(20)
+        home.h.ha.up = True
+        # HA restores the helper with the time of its start. The locks come back later.
+        home.h.ha.states[_LOCKS[0]] = "unavailable"
+        home.h.ha.last_changed.update(dict.fromkeys(home.h.ha.states, home.at))
+        await home.wait(40)
+        await home.say(lock_a="locked")
+        assert home.row() == ("locked", word)
+        await home.wait(REQUEST_LIMIT - 60)
+        assert home.row() == ("locked", "error")
+        await home.wait(FAILURE_LIMIT)
+        assert home.row() == ("locked", None)
+
+
+@async_test
+async def test_a_change_and_a_failure_missed_together_are_read_in_order(house: dict[str, Any]) -> None:
+    for moved, reported in ((10, None), (-10, "error")):
+        async with at_home(house) as home:
+            home.h.ha.go_down()
+            await home.wait(20)
+            home.h.ha.states |= {_LOCKS[0]: "unlocked", _HELPERS[0]: "error"}
+            home.h.ha.last_changed |= {_HELPERS[0]: home.at, _LOCKS[0]: home.at + moved}
+            home.h.ha.up = True
+            await home.wait(60)
+            assert home.row() == ("unlocked", reported)
+
+
+@async_test
+async def test_a_helper_that_disappears_is_logged_once_with_counts_only(
+    house: dict[str, Any], caplog: pytest.LogCaptureFixture,
 ) -> None:
-    assert _asked(entry_binding, "locked", "error", moved, asked).get("pending") == expected
+    with caplog.at_level(logging.WARNING):
+        async with at_home(house) as home:
+            home.h.ha.push_raw_event({"r": [_HELPERS[0]]})
+            await home.wait(59)
+            assert home.row() == ("locked", None)
+            assert not caplog.records
+            for _ in range(3):
+                await home.wait(60)
+                assert home.row() == ("locked", None), "the card does not alarm anybody for it"
+    noted = [record.getMessage() for record in caplog.records if "lock" in record.getMessage()]
+    assert noted == ["Home locks: 4 with a pending helper, 1 of them no longer reported"]
 
 
 def test_a_request_helper_must_be_bound_once_in_the_same_group(entry_binding: dict[str, Any]) -> None:
-    states = {**dict.fromkeys(_LOCKS, "locked"), **dict.fromkeys(_HELPERS, "error")}
     base = entry_binding["views"]["home"]
     for extra in (
         _locks(_LOCKS),
@@ -181,72 +357,35 @@ def test_a_request_helper_must_be_bound_once_in_the_same_group(entry_binding: di
     ):
         entry_binding["views"]["home"] = [*base, *extra]
         policy = load_policy(entry_binding)
-        assert all("pending" not in row for row in project_view(policy, "home", states, {}).values())
+        assert not any(getattr(feature, "pending_helper", None) for feature in policy.features.values())
         bound = {item["entity"] for items in entry_binding["views"].values() for item in items}
         assert policy.entity_ids <= bound, "nothing outside the binding is ever read"
         assert not policy.actions and not policy.allowed_calls
 
 
 @pytest.mark.parametrize("missing", range(4))
-def test_a_missing_or_renamed_lock_leaves_the_other_three_their_requests(
+@async_test
+async def test_a_missing_or_renamed_lock_leaves_the_other_three_their_requests(
     entry_binding: dict[str, Any], missing: int,
 ) -> None:
     gone = _LOCKS[missing]
     present = tuple(_OTHER_LOCK if lock == gone else lock for lock in _LOCKS)
-    states = {**dict.fromkeys(_LOCKS, "locked"), _OTHER_LOCK: "locked", **dict.fromkeys(_HELPERS, "idle")}
     base = entry_binding["views"]["home"]
     for locks in ([i for i in _locks(present) if i["entity"] != _OTHER_LOCK], _locks(present)):
         entry_binding["views"]["home"] = [*base, *locks, *_helpers()]
-        policy = load_policy(entry_binding)
-        for request in ("unlocking", "error"):
-            model = project_view(policy, "home", {**states, **dict.fromkeys(_HELPERS, request)}, {})
+        for word in ("unlocking", "error"):
+            home = House(entry_binding, lock_d="locked", **{f"ask_{slot}": word for slot in "abcd"})
+            home.h.ha.states[_OTHER_LOCK] = "locked"
+            async with home.h as h:
+                await h.client(view="home")
+                model = h.gateway.project("home")
             assert {key: row["pending"] for key, row in model.items() if "pending" in row} == {
-                f"locks_gate_{i}": request for i in range(4) if i != missing
+                f"locks_gate_{i}": word for i in range(4) if i != missing
             }
             # The card may not call three doors the whole house.
             assert all("expectUnlocked" not in row for row in model.values())
 
 
-def test_only_the_entry_locks_carry_change_times(entry_binding: dict[str, Any]) -> None:
-    row = _asked(entry_binding, "locked", "idle", _LATE)
-    assert row["attributes"] == {"last_changed": "2023-11-14T22:14:20Z"}
-    policy = load_policy(entry_binding)
-    assert policy.last_changed_entities == {*_LOCKS, *_HELPERS}
-    entry_binding["views"]["home"] = [i for i in entry_binding["views"]["home"] if i["entity"] != _LOCKS[1]]
-    entry_binding["views"]["home"] += [_item("other_gate", _OTHER_LOCK, "locks")]
-    assert load_policy(entry_binding).last_changed_entities == {*_LOCKS, *_HELPERS} - {_LOCKS[1]}
-
-
-@async_test
-async def test_the_gateway_follows_a_request_from_asked_to_failed_to_recovered() -> None:
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(connected, "_ENTRY_LOCK_EXPECTATIONS", dict(zip(
-            _LOCKS, ("locked", "locked", "locked", "unlocked"), strict=True,
-        )))
-        patch.setattr(connected, "_ENTRY_LOCK_PENDING", dict(zip(_LOCKS, _HELPERS, strict=True)))
-        data = binding()
-        data["views"]["home"] += [*_locks(_LOCKS), *_helpers()]
-        states = {**dict.fromkeys(_LOCKS[:-1], "locked"), _EXPECTED_UNLOCKED: "unlocked", **dict.fromkeys(_HELPERS, "idle")}
-        h = Harness(states=states, policy=load_policy(data))
-    h.ha.last_changed = dict.fromkeys((*_LOCKS, *_HELPERS), _EARLY)
-    async with h:
-        c = await h.client(view="home")
-        c.drain()
-
-        async def after(entity: str, state: str, at: int) -> tuple[object, object, object]:
-            h.ha.push_raw_event({"c": {entity: {"+": {"s": state, "lc": at}}}})
-            await h.clock.advance(0)
-            c.drain()
-            row = h.gateway.project("home")["locks_gate_0"]
-            return row["state"], row.get("pending"), row["attributes"].get("last_changed")
-
-        first, late = "2023-11-14T22:13:20Z", "2023-11-14T22:15:20Z"
-        assert await after(_HELPERS[0], "unlocking", _EARLY) == ("locked", "unlocking", first)
-        assert await after(_HELPERS[0], "error", _LATE) == ("locked", "error", first)
-        # Another lock's change does not clear it.
-        assert await after(_LOCKS[1], "unlocked", _LATE + 60) == ("locked", "error", first)
-        # The lock then moves by hand or from a panel, which never resets the wall's helper.
-        assert await after(_LOCKS[0], "unlocked", _LATE + 60) == ("unlocked", None, late)
-        assert await after(_HELPERS[0], "locking", _LATE + 60) == ("unlocked", "locking", late)
-        assert await after(_LOCKS[0], "unavailable", _LATE + 60) == (None, None, None)
-        assert await after(_LOCKS[0], "jammed", _LATE + 60) == ("jammed", None, late)
+def test_the_upstream_dates_only_the_entry_locks_and_their_helpers(house: dict[str, Any]) -> None:
+    house["views"]["home"] += [_item("other_gate", _OTHER_LOCK, "locks")]
+    assert load_policy(house).last_changed_entities == {*_LOCKS, *_HELPERS}
