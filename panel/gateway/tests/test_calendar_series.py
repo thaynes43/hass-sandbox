@@ -412,6 +412,13 @@ def test_copying_an_event_into_two_calendars_and_one_of_them_fails() -> None:
     assert calendar.said == " ".join(f"{label}: Not saved. The calendar does not answer. Try again." for label in ("Family", "Hot tub"))
 
 
+def test_a_title_with_other_separators_is_kept_unless_someone_changes_it() -> None:
+    calendar = Calendar(LOCAL)
+    calendar.add("class", "2026-03-12", "2026-03-13", "Class > Practice")
+    calendar.done("edit", "2026-03-12", of="Class › Practice", location="Park")
+    assert calendar.dates("Class > Practice") == ["2026-03-12"]
+
+
 @pytest.mark.parametrize(("notes", "saved"), [
     ("Bring goggles\n[not shown]", "Bring goggles\nhttps://example.test/form"),
     ("Bring a towel\n[not shown]\nand goggles", "Bring a towel\nhttps://example.test/form\nand goggles"),
