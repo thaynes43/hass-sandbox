@@ -10,6 +10,7 @@
   import Icon from '../shell/Icon.svelte'
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
+  const priority: typeof queue = (path, signal, load) => queue(path, signal, load, true)
   const lists: Record<string, globalThis.HTMLDivElement> = {}
   const shelves = $derived(movieShelves(entries))
   const illustrated = $derived(shelves.some(shelf => shelf.rows?.some(row => row.art)))
@@ -179,7 +180,7 @@
         {#if chosen.row && facts}
           <div class="about">
             {#if chosen.row.art}
-              <div class="print"><Poster {queue} revision={chosen.row.art} title={chosen.row.title} /></div>
+              <div class="print"><Poster queue={priority} revision={chosen.row.art} title={chosen.row.title} /></div>
             {/if}
             <div class="words">
               <h2>{chosen.row.title}</h2>

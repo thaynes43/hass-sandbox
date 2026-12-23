@@ -68,7 +68,7 @@
       void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => {})
     }
     if (homeGroup === 'movies') {
-      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => {})
+      void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => movieFailed = true)
     }
     if (!$themeOpen) document.getElementById('detail-back')?.focus()
     if (!opener) return
@@ -120,6 +120,7 @@
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
   let photoEditorVisible = $state(false)
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
+  let movieFailed = $state(false)
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   const title = $derived(homeGroup === 'calendar' ? 'Family Calendar' : $detail?.title)
 </script>
@@ -135,7 +136,7 @@
       <button type="button" class="chip close" id="detail-back" data-testid="back" data-sheet-close>
         <Icon name="close" />Close
       </button>
-      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{homeGroup === 'movies' ? 'Media & Movies' : title}</h1>{/if}
+      {#if instrument}<h1 class="grow ell">{$route.label}</h1>{:else}<h1 class="grow ell">{title}</h1>{/if}
       {#if alternate && $view.byGroup[alternate.group]?.length}
         <button type="button" class="chip" data-testid="switch-time" onclick={() => detail.set(alternate)}>{alternate.title}</button>
       {/if}
@@ -158,6 +159,8 @@
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />
+  {:else if homeGroup === 'movies' && !movieFailed}
+    <p class="muted" role="status">Loading titles…</p>
   {:else if (homeGroup === 'garage' || homeGroup === 'locks') && AccessDetail}
     <AccessDetail {entries} now={$now} group={homeGroup} {epoch} />
   {:else if cctv}

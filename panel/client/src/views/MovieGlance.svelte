@@ -18,7 +18,7 @@
   } = $props()
 
   function show(movie?: MovieRow) {
-    detail.set({ title: 'Movies', group: 'movies', movie })
+    detail.set({ title: 'Media & Movies', group: 'movies', movie })
   }
 </script>
 
@@ -36,7 +36,7 @@
       </div>
     {/if}
     <div class="titles">
-      {#each movies.rows as row, at (at)}
+      {#each movies.rows as row (row)}
         <button type="button" class="reading" onclick={() => show(row)}>
           {#if room > 2}
             <span class="cover" aria-hidden="true" data-letter={row.title.slice(0, 1)}>

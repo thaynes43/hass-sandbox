@@ -10,12 +10,12 @@ function shelf() {
   const queue = posterQueue(Date.now)
   const starts: string[] = []
   const releases: ((loaded: boolean) => void)[] = []
-  function request(path: string) {
+  function request(path: string, selected = false) {
     const owner = new globalThis.AbortController()
     queue(path, owner.signal, () => new Promise<boolean>(resolve => {
       starts.push(path)
       releases.push(resolve)
-    }))
+    }), selected)
     return owner
   }
   const owners = Array.from({ length: 14 }, (_, index) => request(String(index)))
@@ -80,4 +80,18 @@ test('reopening the sheet retains spent credits even after its first requests we
   } finally {
     next.abort()
   }
+})
+
+test('a selected poster gets the next credit ahead of cold shelf requests', async () => {
+  const { starts, releases, request } = shelf()
+  request('selected', true)
+  request('abandoned', true).abort()
+  for (const done of releases) done(true)
+  await settle()
+  mock.timers.tick(999)
+  assert.equal(starts.length, 8)
+  mock.timers.tick(1)
+  assert.deepEqual(starts.slice(8), ['selected'])
+  mock.timers.tick(1000)
+  assert.deepEqual(starts.slice(8), ['selected', '8'])
 })

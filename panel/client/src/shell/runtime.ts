@@ -113,13 +113,13 @@ function tick(): void {
 const grants = (state: ReadOnlySessionState | SessionState) => 'grants' in state && state.grants
 
 session.state.subscribe((state) => {
-  // Calendar details and the garage camera belong to the opening session.
+  // Calendar details, private movie actions and the garage camera belong to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
   // alongside an expired feed, even if a restarted gateway reuses the epoch.
   if (latestSession && (state.epoch !== latestSession.epoch || state.available !== latestSession.available ||
     grants(state) !== grants(latestSession))) {
     const group = detail.get()?.group
-    if (group === 'calendar' || group === 'garage') detail.set(null)
+    if (group === 'calendar' || group === 'garage' || group === 'movies') detail.set(null)
   }
   latestSession = state
   if (state.model === seenModel && state.viewId === seenViewId) {

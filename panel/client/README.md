@@ -87,7 +87,7 @@ additional events. All test events are made up.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
   and upcoming releases. Home pairs up to four titles with their posters.
   Select a category or page with the arrows or a horizontal swipe. Tap a
-  poster for its details or All for the catalog. On an authorized display,
+  poster for its details or Media & Movies for the catalog. On an authorized display,
   Like marks a favorite, Dismiss asks for confirmation and Hidden titles
   offers Restore. The catalog uses compact horizontal shelves. Posters use the same artwork as Home and load only in view.
   Titles, year and runtime remain readable when artwork is missing. A feed
@@ -95,7 +95,7 @@ additional events. All test events are made up.
   Tap a film to open its details above the shelves: ratings, certification, runtime,
   genres, director, release date, box office and tagline, each only when the movie list
   carries it. The details follow every refresh. A film that leaves the list says so.
-  Back to titles, or Escape, returns to the shelves; the next Back closes the pop-up.
+  Back to titles or Escape returns to the shelves. Close dismisses the pop-up.
   On authorized displays the detail offers showtimes when available.
   Opening a film leaves its saved preferences unchanged.
 - Cameras opens a full-screen 3×3 wall. Location names sit over the picture.
