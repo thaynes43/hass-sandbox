@@ -312,8 +312,10 @@ async function lateNotice(wall, send) {
     assert.equal((await shown.innerText()).trim(), 'Recycling day')
     const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
     await id('notice-clear').tap()
-    await sent
-    assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
+    // Read the request itself: the route above may not have recorded it yet.
+    assert.deepEqual((await sent).postDataJSON().body, { op: 'clear', text: 'Recycling day', createdAt: null })
+    await id('notice-note').waitFor({ state: 'detached' })
+    assert.equal(calls.length, 1, 'one tap sends one request')
   } finally {
     await page.unroute(endpoint, intercept)
     await page.unroute(art, never)
