@@ -131,7 +131,11 @@ names what each repair would do, for the second tap. A repair request names
 the last attempt on the screen. It is refused while one is pending or
 running, once a newer attempt is published, and for five minutes after an
 unanswered one, so no copy of a tap can cut the power twice. Cancel needs a
-pending repair. An auto-repair delay has to fit the published limits.
+pending repair, and the reply is `started`, not `confirmed`, when the repair
+began first. An auto-repair delay has to fit the published limits. A change
+that can start a repair at the next check (auto-repair turned on, or its delay
+shortened, while the check is not `ok`) is refused unless the request says that
+the display `asked` first.
 
 ### Behaviour
 

@@ -11,7 +11,8 @@ export type HealthIntent =
   | { op: 'unmute' | 'cancel'; checker: string }
   /** `last` is the attempt the screen shows, so the gateway can refuse a copy of this tap. */
   | { op: 'repair'; checker: string; last: string | null }
-  | { op: 'auto'; checker: string; on: boolean; delay: number }
+  /** `asked`: it can start a repair at the next check, so it needs a second tap. */
+  | { op: 'auto'; checker: string; on: boolean; delay: number; asked: boolean }
 
 export interface HealthActionsView {
   /** False on a display that cannot act and after the connection the sheet opened on is gone. */
@@ -20,7 +21,7 @@ export interface HealthActionsView {
   sending: HealthIntent | null
   /** What each repair would do, by check, on a display that may repair. */
   repairs: Readonly<Record<string, string>>
-  /** The Clear or Repair tap that the next one sends. It lapses after four seconds. */
+  /** The tap that the same one again sends. It lapses after four seconds, or after twelve where there is more to read. */
   armed: HealthIntent | null
   note: string
   /** When the round of checks asked for here began, in the home's wall time. */
@@ -40,9 +41,14 @@ const NOTES: Readonly<Record<string, string>> = {
   busy: 'Another display is busy with this. Try again.',
 }
 const UNCONFIRMED = 'Not confirmed. See the list.'
+const TOO_LATE = 'Too late, the repair has started.'
 
 /** The second tap of an accidental double tap is no answer to a question nobody has read yet. */
 const READ_MS = 500
+
+/** A second tap answers for the same check and the same setting only. An attempt since then changes no question. */
+const same = (held: HealthIntent, intent: HealthIntent) =>
+  JSON.stringify({ ...held, last: null }) === JSON.stringify({ ...intent, last: null })
 
 export function createHealthActions({ epoch, current, request, now = Date.now }: {
   /** The epoch of the sheet, taken once when it opened. */
@@ -74,14 +80,16 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
     async press(intent) {
       if (epoch === undefined || !state.ready || state.sending) return
       const held = state.armed
-      const again = held?.op === intent.op && (held.op !== 'repair' || intent.op !== 'repair' || held.checker === intent.checker)
+      const asks = intent.op === 'clear' || intent.op === 'repair' || (intent.op === 'auto' && intent.asked)
+      const again = asks && held !== null && same(held, intent)
       if (again && now() - armedAt < READ_MS) return
       disarm()
       if (current() !== epoch) return set({ ready: false, armed: null, note: NOTES.unavailable })
-      if (intent.op === 'clear' || intent.op === 'repair') {
+      if (asks) {
         if (!again) {
           armedAt = now()
-          timer = setTimeout(() => set({ armed: null }), 4000)
+          const lapse = () => set({ armed: null })
+          timer = intent.op === 'auto' ? setTimeout(lapse, 12_000) : setTimeout(lapse, 4000)
           return set({ armed: intent, note: '' })
         }
         // The answer belongs to the state the question was asked in.
@@ -89,7 +97,8 @@ export function createHealthActions({ epoch, current, request, now = Date.now }:
       }
       set({ sending: intent, armed: null, note: '' })
       try {
-        const reply = await request(epoch, intent) as { confirmed?: unknown; asked?: unknown } | null
+        const reply = await request(epoch, intent) as { confirmed?: unknown; asked?: unknown; started?: unknown } | null
+        if (reply?.started === true) return set({ sending: null, note: TOO_LATE })
         if (reply?.confirmed !== true) throw new Error()
         set({ sending: null, asked: intent.op === 'recheck' && typeof reply.asked === 'string' ? reply.asked : state.asked })
       } catch (error) {

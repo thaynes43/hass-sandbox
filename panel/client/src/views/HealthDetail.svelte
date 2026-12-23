@@ -31,6 +31,12 @@
   const repair = $derived(current && repairOf(current))
   /** What Repair would do here. Empty where it is not offered. */
   const cure = $derived(current && repair ? $panel?.repairs[current.label] ?? '' : '')
+  /** The controller counts from the start of an outage, so on a failing check these can start a repair at once. */
+  function auto(on: boolean, delay: number) {
+    if (current && repair) void actions?.press({
+      op: 'auto', checker: current.label, on, delay, asked: current.state !== 'ok' && on && (!repair.auto || delay < repair.delay),
+    })
+  }
   const pending = $derived(entries.filter((entry) => repairOf(entry)?.status === 'pending'))
   // A new delay is only a draft until Save, and only for the check and the delay it was set on.
   let draft = $state.raw<{ label: string; was: number; delay: number } | null>(null)
@@ -196,22 +202,27 @@
         {/if}
         {#if repair && current}
           {@const checker = current.label}
-          {@const armed = $panel?.armed?.op === 'repair' && $panel.armed.checker === checker}
+          {@const asked = $panel?.armed}
+          {@const armed = asked?.op === 'repair' && asked.checker === checker}
+          {@const warned = asked?.op === 'auto' && asked.checker === checker && current.state !== 'ok' ? asked : null}
           <div class="card row" role="group" aria-label="Repair" data-testid="health-repair-row">
             <div class="grow">
               <p>{repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}</p>
               {#if repair.tried}<p class="stamp">Last repair {wallLabel(repair.tried, now)}</p>{/if}
+              {#if warned}<p class="warned" role="alert" data-testid="health-warned">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>{/if}
             </div>
             {#if cure}
-              <button type="button" class="chip" class:tint={repair.auto} data-testid="health-auto" aria-pressed={repair.auto} disabled={busy}
-                onclick={() => void actions?.press({ op: 'auto', checker, on: !repair.auto, delay: repair.delay })}>Auto-repair {repair.auto ? 'on' : 'off'}</button>
+              {@const turning = warned && !repair.auto && warned.delay === repair.delay}
+              <button type="button" class="chip" class:tint={repair.auto} class:fail={turning} data-testid="health-auto" aria-pressed={repair.auto} disabled={busy}
+                onclick={() => auto(!repair.auto, repair.delay)}>{turning ? 'Tap again to turn on' : `Auto-repair ${repair.auto ? 'on' : 'off'}`}</button>
               <div class="buttons" role="group" aria-label="Auto-repair delay">
                 <button type="button" class="chip icon" aria-label="Shorter delay" disabled={busy || delay <= repair.min} onclick={() => nudge(-1)}>−</button>
                 <span class="minutes" data-testid="health-delay">{delay} min</span>
                 <button type="button" class="chip icon" aria-label="Longer delay" disabled={busy || delay >= repair.max} onclick={() => nudge(1)}>+</button>
                 {#if delay !== repair.delay}
-                  <button type="button" class="chip tint" data-testid="health-delay-save" disabled={busy}
-                    onclick={() => void actions?.press({ op: 'auto', checker, on: repair.auto, delay })}>Save</button>
+                  {@const saving = warned?.delay === delay}
+                  <button type="button" class="chip" class:tint={!saving} class:fail={saving} data-testid="health-delay-save" disabled={busy}
+                    onclick={() => auto(repair.auto, delay)}>{saving ? 'Tap again to save' : 'Save'}</button>
                 {/if}
               </div>
               {#if repair.status !== 'pending' && repair.status !== 'in_progress'}
@@ -627,7 +638,8 @@
     flex-wrap: wrap;
   }
 
-  [role='table'] {
+  /* A page scrolls. None of its rows gives up height, or its buttons are cut. */
+  .stack.scroll > * {
     flex: none;
   }
 

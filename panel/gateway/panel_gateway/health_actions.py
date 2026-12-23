@@ -23,8 +23,13 @@ repaired. It is a switch of its own because a repair cuts the power of real equi
 ``{"op": "repair", "checker": LABEL, "last": STAMP or null}`` names the last attempt the
 screen shows. A tap is good for that state only: once the controller has published a newer
 attempt, a copy of the request is refused, and so is a second one before it has.
-``{"op": "cancel", "checker": LABEL}`` needs a pending repair, and
-``{"op": "auto", "checker": LABEL, "on": bool, "delay": int}`` a delay inside the published limits.
+``{"op": "cancel", "checker": LABEL}`` needs a pending repair. When the repair started first, the
+reply is ``{"confirmed": false, "started": true}``.
+``{"op": "auto", "checker": LABEL, "on": bool, "delay": int, "asked": bool}`` needs a delay inside
+the published limits. The controller counts an outage from its start, also while auto-repair is
+off. So for a checker that is failing now, turning it on or making its delay shorter can cut the
+power at the next check, with no countdown. ``asked`` says that the display put that question to
+the person, and without it such a request is refused.
 
 An acknowledged call only means that Home Assistant passed the command on. The reply says
 ``confirmed`` once the controller's own publication shows the result. Nothing is ever sent
@@ -87,7 +92,7 @@ _FIELDS = {
     "mute": {"op", "checker", "days"}, "unmute": {"op", "checker"},
 }
 _REPAIR_FIELDS = {
-    "repair": {"op", "checker", "last"}, "cancel": {"op", "checker"}, "auto": {"op", "checker", "on", "delay"},
+    "repair": {"op", "checker", "last"}, "cancel": {"op", "checker"}, "auto": {"op", "checker", "on", "delay", "asked"},
 }
 Report = Mapping[str, Mapping[str, Any]]
 
@@ -232,27 +237,41 @@ async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple
     last = body.get("last")
     if op == "repair" and last is not None and (type(last) is not str or _stamp(last) != last):
         raise ValueError("rejected")
-    if op == "auto" and (type(body["on"]) is not bool or type(body["delay"]) is not int):
+    if op == "auto" and not (type(body["on"]) is type(body["asked"]) is bool and type(body["delay"]) is int):
         raise ValueError("rejected")
 
     def published(report: Report) -> Repair | None:
         return repair_state(report.get(checker_id))
 
-    now = published(_report(ctx))
+    before = _report(ctx)
+    now = published(before)
     if now is None:
         raise ValueError("unavailable")
     if op == "cancel":
-        if now.status != "pending":
+        then = now
+        if now.status == "pending":
+            def settled(report: Report) -> bool:
+                nonlocal then
+                then = published(report) or then
+                return then.status != "pending" or then.last != now.last
+
+            await _send(ctx, "cancel_repair", {"checker_id": checker_id}, settled)
+        elif now.status != "in_progress":
             raise ValueError("conflict")
-        await _send(ctx, "cancel_repair", {"checker_id": checker_id},
-                    lambda report: (then := published(report)) is not None and then.status != "pending")
-        return {"confirmed": True}
+        # A repair that is over by now has still left its attempt.
+        started = then.status == "in_progress" or then.last != now.last
+        return {"confirmed": False, "started": True} if started else {"confirmed": True}
     if op == "auto":
         on, delay = body["on"], body["delay"]
         low, high, step = now.bounds
         if not low <= delay <= high or (delay - low) % step:
             raise ValueError("rejected")
         if (now.auto, now.delay) == (on, delay):
+            raise ValueError("conflict")
+        # Any other status than ok counts: a partial failure is published as less than the
+        # controller acts on, and no status at all is not a healthy one.
+        failing = before[checker_id].get("status") != "ok"
+        if failing and on and (not now.auto or delay < now.delay) and not body["asked"]:
             raise ValueError("conflict")
         await _send(
             ctx, "update_repair_config",

@@ -203,8 +203,12 @@ additional events. All test events are made up.
   done. A viewer sees the same readings without buttons.
   Where the gateway allows repairs, a check that its controller can repair
   also has **Repair**, which takes a second tap that names what it restarts,
-  the **Auto-repair** switch and its delay. A pending repair shows its
-  countdown and a one-tap **Cancel** on every page of the sheet.
+  the **Auto-repair** switch and its delay. The controller counts from the
+  start of an outage, so on a check that is not OK, turning auto-repair on or
+  shortening its delay can start the repair at the next check. That takes a
+  second tap, after a line that says so and names the device. A pending repair
+  shows its countdown and a one-tap **Cancel** on every page of the sheet. A
+  Cancel that arrives after the start says that it is too late.
 
 Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
 specialized views when opened. The ordinary live text readings remain
