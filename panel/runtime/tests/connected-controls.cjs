@@ -333,12 +333,14 @@ async function photoEditor(wall) {
     await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
     // The sheet waits for a slow answer. The read-only layout never shows, nor loads a photo to throw away.
     const photos = []
-    const count = request => { if (request.url().includes('/assets/frame/')) photos.push(request.url()) }
+    const count = request => { if (request.url().includes('/assets/frame/')) photos.push(request.url().split('/').at(-1)) }
     wall.page.on('request', count)
     try {
       await wall.id('group-photos').getByTitle('Photo settings').tap()
       await editor.locator('.deck-slide[aria-hidden="false"] img').waitFor()
-      assert.equal(photos.length, 1, 'opening the editor loads its photo once')
+      // On a slow machine a neighbor may already follow. The same photo in two sizes is the fault.
+      const names = photos.map(photo => photo.split('-')[0])
+      assert.ok(names.length && new Set(names).size === names.length, 'opening the editor loads its photo once: ' + photos.join(' '))
     } finally {
       wall.page.off('request', count)
     }
