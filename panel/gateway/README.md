@@ -304,15 +304,29 @@ current state keep the time. A replacement state without `lc`, a malformed
 until HA reports a new one. The time is never kept for other entities or shown
 in other groups, including the same cover in a room view.
 
-Each of the four entry locks that Home binds carries the same
-`attributes.last_changed`. If Home also binds a lock's request helper
-(`input_select.*_lock_pending`, the one the wall dashboard sets), that lock may
-carry `pending`: `locking`, `unlocking` or `error`. It is sent only beside a
-`locked` or `unlocked` reading. A request ends when the lock arrives. An error
-ends when the helper is reset or the lock reports a change after it. A helper
-that is not bound is never read, and no action uses this field. Each lock has
-its own helper: a missing lock or helper changes nothing for the others. Only
-`expectUnlocked` needs the complete set of four.
+A lock in any view may carry `pending`: `locking`, `unlocking` or `error`
+(`entry_locks.py`, OP1449). It says what was asked of the lock and is not done.
+There are two sources. One is the request helper that Home binds beside an entry
+lock (`input_select.*_lock_pending`, set by the wall dashboard). The other is a
+lock command made on a panel, from the moment the gateway accepts it. Every
+admitted display and viewer gets the same value. If the two sources differ, the
+failure is sent.
+
+- It is sent only beside a `locked` or `unlocked` reading.
+- A request ends when the lock arrives. After 90 s it is an `error`: the house's
+  automation waits 60 s, and a failed call or a restart can end it before it
+  writes one. A panel's command is an `error` as soon as its result is.
+- A failure ends when the lock really changes, somebody asks again, the helper is
+  reset, or after 30 minutes. A return from an outage or a restart is not a change.
+- A restarted gateway does not know a panel's command. It then sends only what
+  the lock reports.
+
+The gateway writes no helper, makes no new call and never retries. A helper that
+is not bound is never read. A room page that shows an entry lock also reads that
+lock's helper. If HA stops reporting a helper for a minute, the gateway logs one
+WARNING with counts only. Only `expectUnlocked` needs the complete set of four.
+HA's change time of a lock is never sent: it also moves when the lock returns
+from an outage, so it would be wrong for every lock after each one.
 
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
