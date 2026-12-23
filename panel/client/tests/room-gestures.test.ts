@@ -445,6 +445,24 @@ test('a lock tile says what Home says while the lock moves and when it did not',
   assert.doesNotMatch(failed, /class="symbol[^"]* pending/)
 })
 
+test('a button without its own grant is not shown at all', () => {
+  const buttons = (grants: string[], model: Model = SHADES, id = SHADE) => {
+    const now = room(grants, model).update()
+    const presets = shadePresets(readView(ROOM, model)).get(id)?.map(p => ({ ...p, entry: now.get(p.entry.key) }))
+    return controlsOf(render(DeviceTile, { props: { entry: now.get(id), controls: now.controls, presets } }).body).map(([name]) => name)
+  }
+  const [close, tilt] = PRESETS.map(id => id + '.activate')
+  assert.deepEqual(buttons([tilt, close]), ['tilt_open', 'close'])
+  assert.deepEqual(buttons([close]), ['close'])
+  // With no scene granted, the shade's own granted moves take their place.
+  assert.deepEqual(buttons([MOVES[0], MOVES[2]]), ['shade_open', 'shade_close'], 'no Stop without its grant')
+  assert.deepEqual(buttons([SHADE + '.position', SHADE + '.tilt']), [], 'the extra room commands add no button to a tile')
+  const speaker: Model = { [SPEAKER]: { label: 'Made-up speaker', group: 'media', kind: 'media_player', state: 'paused', attributes: { volume_level: 0.25 } } }
+  assert.deepEqual(buttons([SPEAKER + '.volume'], speaker, SPEAKER), ['volume'])
+  assert.deepEqual(buttons([SPEAKER + '.play', SPEAKER + '.pause'], speaker, SPEAKER), ['playback'])
+  assert.deepEqual(buttons([SPEAKER + '.mute'], speaker, SPEAKER), [])
+})
+
 test('the climate tile keeps the humidity the original shows', () => {
   const id = key('3')
   const { update } = room([], { [id]: { label: 'Made-up stat', group: 'climate', kind: 'climate', state: 'heat', attributes: { current_temperature: 70, temperature: 68, current_humidity: 39 } } })
