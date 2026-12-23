@@ -2739,9 +2739,10 @@ async function checkWeek(display) {
       assert.ok(await id(part).evaluate(el => el.scrollWidth <= el.clientWidth + 1), part + ' is whole at ' + width)
     }
     // A range takes two lines here. A cell grows with its text, so the row that holds the cells is the measure.
+    // The range is as wide as its longest part, so its line says whether that is cut at the side.
     assert.ok(await range.evaluate(cell => {
       const [name, now, set, row] = [...cell.children, cell.querySelector('.set'), cell.parentElement].map(el => el.getBoundingClientRect())
-      return set.top >= name.bottom - 1 && set.bottom <= Math.min(now.bottom, row.bottom) + 1
+      return set.top >= name.bottom - 1 && set.bottom <= Math.min(now.bottom, row.bottom) + 1 && set.right <= now.right + 1
     }), 'both lines of the range fit at ' + width)
   }
   await send('week no_current')
