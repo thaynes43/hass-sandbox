@@ -7,7 +7,7 @@ import type { Component } from 'svelte'
 import { compile, parse } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import ts from 'typescript'
-import { NOT_REPORTED, comfortView, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
+import { NOT_REPORTED, comfortView, groupReadings, sensorReading, sensorSections } from '../src/core/comfort-view.ts'
 import { attributeRows, readView, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 
 // The climate detail's nested readings. The markup is rendered on the server with a reading already open, and the
@@ -25,6 +25,11 @@ registerHooks({
     let source = pathname.endsWith('/DeviceActions.svelte')
       ? '<script>let { entry } = $props()</script><i data-testid="controls-{entry.key}"></i>'
       : readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
+    // SSR never runs onMount. Omit its browser-only import and choose the initial read state.
+    if (pathname.endsWith('/ClimateDetail.svelte')) {
+      source = source.replace("import { connectClimate } from '../core/climate-connection.ts'", '')
+      if (!searchParams.has('readonly')) source = source.replace('zones: [], ready: false', 'zones: [], ready: true')
+    }
     const key = searchParams.get('opened')
     if (key !== null) {
       assert.ok(source.includes(OPENED))
@@ -48,8 +53,8 @@ const MODEL = {
   d1: raw('sensor', 'Remote battery', '80', { unit_of_measurement: '%', device_class: 'battery' }),
 }
 
-async function draw(entries: readonly Entry[], opened?: string, stale?: boolean): Promise<string> {
-  const query = opened === undefined ? '' : `?${new URLSearchParams({ opened })}`
+async function draw(entries: readonly Entry[], opened?: string, stale?: boolean, readonly = false): Promise<string> {
+  const query = '?' + new URLSearchParams({ ...(opened ? { opened } : {}), ...(readonly ? { readonly: '1' } : {}) })
   const module = await import(`${VIEW.href}${query}`) as { default: Component<{ entries: readonly Entry[]; now: number; stale?: boolean }> }
   return render(module.default, { props: { entries, now: NOW, stale } }).body.replace(/<!--.*?-->/g, '')
 }
@@ -117,6 +122,14 @@ test('the list opens every reading from a named button and the generic attribute
   assert.match(await draw([]), /This is no longer reported\./)
 })
 
+test('before a successful read or while stale the climate list keeps readings without buttons to change them', async () => {
+  for (const html of [await draw(read(MODEL), undefined, false, true), await draw(read(MODEL), undefined, true)]) {
+    assert.deepEqual(ids(html, 'controls'), [])
+    assert.deepEqual(ids(html, 'open').sort(), Object.keys(MODEL))
+    assert.ok(html.includes('67.5°'))
+  }
+})
+
 test('an open thermostat or sensor shows its own live values, every attribute and a way back', async () => {
   const entries = read(MODEL)
   const zone = await draw(entries, 'a1')
@@ -161,6 +174,7 @@ type Escape = { key: string; repeat?: boolean; defaultPrevented?: boolean; targe
 function rig() {
   const script = parse(readFileSync(VIEW, 'utf8'), { filename: 'ClimateDetail.svelte', modern: true }).instance!.content as unknown as { start: number; end: number }
   const text = readFileSync(VIEW, 'utf8').slice(script.start, script.end).replace(/^\s*import .*$/gm, '')
+    .replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
   const code = ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText
   const focused: string[] = []
   const inside = {}
@@ -176,9 +190,9 @@ function rig() {
     getElementById: (id: string) => nodes[id] ?? null,
   }
   const state = Object.assign(() => null, { raw: (value: unknown) => value })
-  const view = new Function('$props', '$derived', '$state', 'tick', 'document', 'comfortView', 'sensorSections',
+  const view = new Function('$props', '$derived', '$state', 'tick', 'document', 'comfortView', 'groupReadings', 'onMount',
     `${code}\nreturn { open, back, onkeydown, at: () => opened }`)(
-    () => ({ entries: [], now: NOW }), (value: unknown) => value, state, () => Promise.resolve(), document, comfortView, sensorSections,
+    () => ({ entries: [], now: NOW }), (value: unknown) => value, state, () => Promise.resolve(), document, comfortView, groupReadings, () => {},
   ) as { open(key: string): void; back(): void; onkeydown(event: unknown): void; at(): { key: string; top: number } | null }
   const press = (event: Escape) => {
     let taken = false
