@@ -7,6 +7,7 @@ reads. Every answer has ``start`` in epoch seconds and ``changed``, when HA last
   ``hours`` is 3 (36 points) or 24 (72 points).
 * Any other device, for 24 hours only: ``runs`` of ``[seconds since start, word]``. The words are
   the ones its tile shows, so they passed the same checks. ``null`` is a time without a usable state.
+* Home's Board: the same ``runs``, whose words are the 132 cells its flaps showed (``board_shown.py``).
 * A thermostat and the weather also have ``{step, values}``, the temperature, and a thermostat ``aims``,
   its targets.
 
@@ -32,6 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from panel_gateway.board_shown import SHOWN, board_item, shown_frame
 from panel_gateway.camera_http import (
     CameraRefused,
     _deny,
@@ -91,11 +93,12 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
     """Add the route for the items each view binds. Call before starting the gateway."""
     policy = gateway.config.policy
     items: dict[str, tuple[str, ConnectedFeature]] = {}
+    board = board_item(policy)
     for view_id, view in policy.views.items():
         for key in view.features:
             feature = policy.features[key]
             if isinstance(feature, ConnectedFeature) and feature.kind not in _NO_HISTORY and (
-                view_id != "home" or feature.group in _HOME
+                view_id != "home" or feature.group in _HOME or key == board
             ):
                 items[key] = (view_id, feature)
     upstream = gateway.upstream
@@ -105,6 +108,11 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
 
     def measured(feature: ConnectedFeature) -> bool:
         return feature.kind == "sensor" and bool(upstream.attributes.get(feature.entity, {}).get("unit_of_measurement"))
+
+    def newest(entity: str) -> tuple[str | None, int | None]:
+        if entity == SHOWN:
+            return upstream.optional.get(SHOWN, (None, None))
+        return upstream.states.get(entity), upstream.changed.get(entity)
 
     async def numbers(entity: str, hours: str, generation: int) -> Answer:
         points, size = RANGES[hours]
@@ -117,8 +125,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             return {"start": start, "step": step, "values": averaged(readings, points, step, points * step)}
         return summarize(rows, start, points, size)
 
-    async def states(feature: ConnectedFeature) -> Answer:
-        entity, lines = feature.entity, _LINES.get(feature.kind)
+    async def states(feature: ConnectedFeature, entity: str) -> Answer:
+        lines = _LINES.get(feature.kind)
         start = int(now()) - DAY
         found = changes(await reader.read(entity, start, lines is not None), start)
         words: dict[str, str | None] = {}
@@ -126,6 +134,8 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
         def say(state: str, attributes: dict[str, Any]) -> str | None:
             if feature.kind == "climate" and state not in ("unavailable", "unknown") and attributes.get("hvac_action") in _ACTIVITY:
                 return str(attributes["hvac_action"])
+            if entity == SHOWN:
+                return shown_frame(state)
             if state not in words:
                 # The view's own projection decides what a state may say, now and then.
                 shown = feature.value({entity: state}, {})
@@ -133,7 +143,7 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             return words[state]
 
         # The recorder writes every few seconds, so the newest change can still be missing.
-        changed, state = upstream.changed.get(entity), upstream.states.get(entity)
+        state, changed = newest(entity)
         if changed is not None and state is not None and (not found or found[-1][1] != state):
             last = found[-1] if found else (0.0, "", {})
             found.append((max(float(changed - start), last[0]), state, {**last[2], **upstream.attributes.get(entity, {})}))
@@ -150,14 +160,18 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             }
         return answer
 
-    def standing(feature: ConnectedFeature) -> int | None:
+    def told_by(key: str) -> str:
+        """The controller's sensor stands for the board, but the board's own says what it showed."""
+        return SHOWN if key == board else items[key][1].entity
+
+    def standing(key: str) -> int | None:
         """What ends a kept answer early. Numbers change all the time and only age."""
-        return None if measured(feature) else upstream.changed.get(feature.entity)
+        return None if measured(items[key][1]) else newest(told_by(key))[1]
 
     async def read(key: str, hours: str, generation: int) -> Answer:
         feature = items[key][1]
-        changed = standing(feature)
-        answer = await (numbers(feature.entity, hours, generation) if measured(feature) else states(feature))
+        changed = standing(key)
+        answer = await (numbers(feature.entity, hours, generation) if measured(feature) else states(feature, told_by(key)))
         kept[key, hours] = (generation, gateway.clock.now() + KEEP, changed, answer)
         return answer
 
@@ -185,14 +199,14 @@ def mount_room_history(app: FastAPI, gateway: Gateway, reader: StateReader, *, n
             )
 
         def reply(answer: Answer) -> Response:
-            return JSONResponse({**answer, "changed": upstream.changed.get(entity)}, headers=_HEADERS)
+            return JSONResponse({**answer, "changed": newest(told_by(key))[1]}, headers=_HEADERS)
 
         if not valid():
             return _deny(403)
         if hours not in RANGES or (hours != "24" and not measured(feature)):
             return _deny(404)
         saved = kept.get((key, hours))
-        if saved and saved[0] == generation and gateway.clock.now() < saved[1] and saved[2] == standing(feature):
+        if saved and saved[0] == generation and gateway.clock.now() < saved[1] and saved[2] == standing(key):
             return reply(saved[3])
         task = running.get((key, hours))
         if task is None:

@@ -39,6 +39,7 @@ because the gateway checks message size only after receiving a frame.
 | --- | --- |
 | `policy.py` | Feature, view, profile and action declarations. Undeclared references are rejected. |
 | `checker_rows.py` | Projects Home Health statuses and read-only results from the existing checker subscription (OP1329, OP1393). |
+| `board_shown.py` | Reads the flaps of the Vestaboard itself (`sensor.vestaboard_message`) beside Home, in place of the frame its controller chose. |
 | `board_status.py` | Restricts the Board preview to published display status, sleep times, queue and upcoming schedule. |
 | `lunch_week.py` | Projects selected schools' seven-day menu rows and the full set of published months within the date limit. |
 | `schedule_glance.py`, `schedule_week.py`, `schedule_cycle.py` | Build the Schedule card, dated classes and six-day rotation. |
@@ -407,7 +408,11 @@ estimate. Missing or malformed lists remain distinct from empty lists.
 Only these derived readings enter the cache. Raw frames, message templates,
 library entries, publisher labels and automation configuration stay out.
 The controller reports its intended frame even while board writes are
-suppressed during sleep.
+suppressed during sleep. So Home also reads `sensor.vestaboard_message`, what HA's
+integration reads back from the board every 15 seconds: 6 lines of 22 characters
+that become `boardFrame` when they are exactly one board. This one fixed entity needs
+no binding. It belongs to a Home that binds the publisher, and Home never waits for it:
+while it is missing or unreadable, `boardFrame` is the controller's frame.
 
 The upstream ingests compact `subscribe_entities` events: `a` replaces an entity's
 state and attributes, `c` applies `+` (state, context, attribute delta) and `-`

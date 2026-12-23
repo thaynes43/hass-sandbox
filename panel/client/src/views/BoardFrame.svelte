@@ -10,7 +10,8 @@
 
 <span class="vb" data-testid="board-frame" role="img" aria-label={description}>
   {#each frame as cell, at (at)}
-    <span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>
+    {@const color = /[a-h]/.test(cell)}
+    <span data-color={color ? cell : undefined}>{color ? '' : cell}</span>
   {/each}{#if note}<span class="say">{note}</span>{/if}
 </span>
 
