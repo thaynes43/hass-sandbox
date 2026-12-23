@@ -399,6 +399,13 @@ async function check(browser, fixture, send) {
     assert.deepEqual(powerCall, { type: 'call_service', domain: 'light', service: 'turn_on', target: { entity_id: entity } })
     await wall.observed.wait('received', message => message.type === 'result' && message.requestId === power.requestId && message.status === 'accepted', 'power service acknowledgement')
     await wall.page.locator(`[data-testid="entry-${key}-power"][aria-busy="true"][aria-pressed="false"]:disabled`).waitFor()
+    // As on the original: the name switched it. A second tap meanwhile sends nothing.
+    const name = wall.id('entry-' + key + '-power').locator('.name')
+    assert.equal(await wall.id('entry-' + key).locator('.name').count(), 0, 'the icon alone opens details')
+    await wall.id('entry-' + key + '-power').getByText('Turning on…').waitFor()
+    const again = await name.boundingBox()
+    await wall.page.touchscreen.tap(again.x + again.width / 2, again.y + again.height / 2)
+    assert.equal(wall.observed.messages('sent', 'command').length, 1, 'a double tap is one command')
     assert.equal(stats.controlState, 'off', 'service ACK must not change the authoritative state')
     assert.equal(stats.controlBrightness, 128, 'the off lamp retains a 50% reading')
     await roomTileLevel(wall, key, null)
@@ -484,7 +491,7 @@ async function check(browser, fixture, send) {
     await wall.visit(room)
     // Start on nested text. Real touch capture moves from that span to the
     // button on drag, which a mouse or a synthetic pointer event won't test.
-    const tile = wall.id('entry-' + key)
+    const tile = wall.id('entry-' + key + '-power')
     await tile.scrollIntoViewIfNeeded()
     const touch = await wall.context.newCDPSession(wall.page)
     const finger = (type, x, y) => touch.send('Input.dispatchTouchEvent', {

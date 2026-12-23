@@ -45,7 +45,8 @@ The Back Yard spa fact uses the exact current sensor when that room binds it.
 Direct room cards whose view and complete entity match the public room tables, and
 whose entity is bound exactly once there, use the curated label and carry roomSection
 (including an empty top-grid heading) and one-based roomOrder. These annotations add
-no entries or subscriptions (OP1341).
+no entries or subscriptions (OP1341). The one tile the original wires the other way
+round also carries ``iconSwitch: true``.
 There are no actions. Errors carry a fixed reason only, never configuration or
 state values, so nothing private reaches a log.
 """
@@ -129,6 +130,10 @@ _ROOM_CARDS: dict[tuple[str, str], tuple[str, str, int]] = {
     for view_id, cards in rooms.items()
     for order, (entity, section, label) in enumerate(cards, start=1)
 }
+
+# On the original, a tap on a tile's name switches it and a tap on its icon opens
+# details. Only this fan is configured the other way round.
+_ICON_SWITCHES = frozenset({("rooms/primary", "fan.primary_bedroom_fan_fan")})
 
 HOME_GROUPS = frozenset(
     {
@@ -283,6 +288,7 @@ class ConnectedFeature(FeatureSpec):
     expect_unlocked: bool = False
     glance: GlanceFact | None = None
     room_card: tuple[str, str, int] | None = None
+    icon_switch: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -409,6 +415,8 @@ class ConnectedFeature(FeatureSpec):
             result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
         if self.room_card is not None:
             _, result["roomSection"], result["roomOrder"] = self.room_card
+            if self.icon_switch:
+                result["iconSwitch"] = True
         if states.get(self.entity) == "unknown" and (
             self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
         ):
@@ -664,7 +672,9 @@ def load_policy(data: object) -> Policy:
         for feature in declared:
             entity = feature.entity
             if bound[entity] == 1 and (room_card := _ROOM_CARDS.get((view_id, entity))) is not None:
-                feature = replace(feature, label=room_card[0], room_card=room_card)
+                feature = replace(
+                    feature, label=room_card[0], room_card=room_card, icon_switch=(view_id, entity) in _ICON_SWITCHES,
+                )
             if view_id != "home" and bound[entity] == 1 and not (use_current_spa and entity == _BACK_YARD_SPA_REFERENCE):
                 reference = _BACK_YARD_SPA_REFERENCE if use_current_spa and entity == _BACK_YARD_SPA_ENTITY else entity
                 if (fact := glance_fact(view_id, feature.kind, reference)) is not None:

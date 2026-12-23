@@ -86,6 +86,8 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
         }
         if (fact := glance_fact(view_id, domain, entity)) is not None:
             expected["glanceLabel"], expected["glanceOrder"] = fact
+        if entity == "fan.primary_bedroom_fan_fan":
+            expected["iconSwitch"] = True
         assert row == expected
         assert policy.entity_attributes[entity] == frozenset()
     emitted = json.dumps(model)
