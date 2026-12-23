@@ -1,0 +1,535 @@
+"""Every row a display is sent is whole, bounded and plain (OP1463).
+
+The display draws a row as it comes and checks nothing a second time. This states the
+contract of each field, as the display once checked it, and holds it against hostile states
+and publications at the point where a row leaves: in the messages of an admitted display.
+The Lunch and Schedule parts have their own contract in ``test_school_wire.py``. All names,
+notices, titles, places and pictures are made up.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import re
+import unicodedata
+from collections import Counter
+from datetime import UTC, date, datetime
+from typing import Any
+
+from panel_gateway.connected import (
+    _FRONT_YARD_POSITIONS,
+    _ROOM_CARDS,
+    ATTRIBUTE_KEYS,
+    HOME_GROUPS,
+    ROOM_GROUPS,
+    VIEW_IDS,
+    load_policy,
+)
+from panel_gateway.forecast import CONDITIONS
+from panel_gateway.gateway import Gateway
+from panel_gateway.room_facts import references
+from panel_gateway.room_shades import SHADE_PRESETS
+from panel_gateway.server import create_app
+from tests.fakes import FakeClock, PanelClient
+from tests.harness import Harness, async_test, make_config
+from tests.test_connected import _item
+from tests.test_forecast import ForecastHA, day, hour
+from tests.test_school_wire import _GOOD, _ODD, _cycle, _glance, _menus, _units, _week
+
+_NOW = datetime(2026, 12, 15, 17, tzinfo=UTC)
+_REVISION = re.compile(r"[a-f0-9]{24}", re.ASCII)
+_SECOND = re.compile(r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)
+_CLOCK = re.compile(r"(?:1[0-2]|[1-9]):[0-5]\d [AP]M", re.ASCII)
+_TARGET = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d", re.ASCII)
+_LAST = 4_102_444_800
+_BOARD_NAMES = frozenset({
+    "Manual", "External", "Calendar clock", "Message library", "Art library", "AI art", "AI message", "Family calendar",
+    "Hot tub maintenance", "Holidays", "Weather", "Other source", "Other automation",
+})
+
+
+# --- the contract ----------------------------------------------------------------------
+
+def _short(value: str) -> bool:
+    """At most 512 of the display's own characters. It draws half of a pair as a mark, so that may pass."""
+    return len(value.encode("utf-16-le", "surrogatepass")) // 2 <= 512
+
+
+def _text(value: object, limit: int, *, empty: bool = False) -> None:
+    assert type(value) is str and _units(value) <= limit and (empty or value.strip())
+
+
+def _plain(value: object, limit: int) -> None:
+    """Text to read: no control, layout or direction characters."""
+    _text(value, limit)
+    assert not any(unicodedata.category(char) in ("Cc", "Cs", "Zl", "Zp") for char in str(value))
+    assert not re.search("[\u202a-\u202e\u2066-\u2069]", str(value))
+
+
+def _whole(value: object, low: int, high: int) -> None:
+    assert type(value) is int and low <= value <= high
+
+
+def _number(value: object, low: float, high: float) -> None:
+    assert value is None or (type(value) in (int, float) and low <= value <= high)  # type: ignore[operator]
+
+
+def _second(value: object) -> None:
+    assert type(value) is str and _SECOND.fullmatch(value) and datetime.fromisoformat(value)
+
+
+def _art(row: dict[str, Any]) -> None:
+    assert "art" not in row or _REVISION.fullmatch(row["art"])
+
+
+def _forecast(rows: Any) -> None:
+    assert 1 <= len(rows) <= 7
+    dates = [row["date"] for row in rows]
+    assert dates == sorted(set(dates)) and all(date.fromisoformat(one).isoformat() == one for one in dates)
+    for row in rows:
+        assert row["condition"] is None or row["condition"] in CONDITIONS
+        _number(row["high"], -1000, 1000)
+        _number(row["low"], -1000, 1000)
+        _number(row["precipitation"], 0, 100)
+        assert "amount" not in row or re.fullmatch(r"[\d.]{1,8} (?:in|mm)", row["amount"])
+
+
+def _more(more: dict[str, Any]) -> None:
+    assert set(more) <= {"hours", "air", "source"}
+    for key, limit in (("air", 60), ("source", 40)):
+        if key in more:
+            _plain(more[key], limit)
+    for row in more.get("hours", ()):
+        _whole(row["at"], 1, _LAST * 1000)
+        _plain(row["hour"], 9)
+        assert row["condition"] is None or row["condition"] in CONDITIONS | {"partlycloudy-night"}
+        assert row["temperature"] is not None
+        _number(row["temperature"], -1000, 1000)
+        _text(row.get("precipitation", "0%"), 12)
+
+
+def _notices(rows: Any) -> None:
+    assert 1 <= len(rows) <= 32 and sum(row["active"] is True for row in rows) <= 1
+    for row in rows:
+        assert set(row) <= {"text", "active", "priority", "createdAt", "expiresAt", "art"} and type(row["active"]) is bool
+        _plain(row["text"], 512)
+        assert row["text"] == row["text"].strip()
+        _art(row)
+        if "priority" in row:
+            _whole(row["priority"], 0, 100)
+        assert ("createdAt" in row) is ("expiresAt" in row)
+        if "createdAt" in row:
+            _whole(row["createdAt"], 1, _LAST)
+            _whole(row["expiresAt"], row["createdAt"], _LAST)
+
+
+def _countdowns(rows: Any) -> None:
+    assert 1 <= len(rows) <= 32 and sum(row["active"] is True for row in rows) <= 1
+    for row in rows:
+        assert set(row) <= {"title", "text", "target", "active", "subtitle", "style", "art"} and type(row["active"]) is bool
+        _plain(row["title"], 80)
+        _plain(row["text"], 40)
+        if "subtitle" in row:
+            _plain(row["subtitle"], 120)
+        if row["target"]:
+            assert _TARGET.fullmatch(row["target"]) and datetime.fromisoformat(row["target"])
+        _art(row)
+        if (style := row.get("style")) is not None:
+            assert {"size", "titleSize", "position", "color", "shadow"} <= set(style)
+            _whole(style["size"], 20, 80)
+            _whole(style["titleSize"], 10, 40)
+            _whole(style["position"], 0, 100)
+            _whole(style.get("titlePosition", 0), 0, 100)
+            assert re.fullmatch(r"#[0-9a-f]{6}", style["color"]) and type(style["shadow"]) is bool
+
+
+def _movies(row: dict[str, Any]) -> None:
+    slugs = ("in_theaters", "plex_movies", "plex_shows", "coming_soon")
+    assert set(row["movieCategories"]) <= set(slugs) and len(row["movieRows"]) <= 80
+    assert all(count <= 20 for count in Counter(movie["category"] for movie in row["movieRows"]).values())
+    for movie in row["movieRows"]:
+        assert movie["category"] in slugs
+        _plain(movie["title"], 80)
+        assert re.fullmatch(r"(?:[1-9][0-9]{3})?", movie["year"], re.ASCII)
+        assert re.fullmatch(r"(?:[1-9][0-9]{0,3})?", movie["runtime"], re.ASCII) and int(movie["runtime"] or 0) <= 1440
+        _art(movie)
+        for name, fact in movie.get("details", {}).items():
+            assert re.fullmatch(r"[a-z]{4,13}", name)
+            _plain(fact, 160)
+
+
+def _board(row: dict[str, Any]) -> None:
+    assert "boardFrame" not in row or re.fullmatch(r"[ A-Z0-9!@#$()+&=;:'\"%,./?a-h-]{132}", row["boardFrame"])
+    status = row.get("boardStatus", {})
+    assert set(status) <= {"source", "expires", "sleeping", "wake", "sequence", "scheduled"}
+    assert type(status.get("sleeping", False)) is bool and status.get("source", "Manual") in _BOARD_NAMES
+    assert "wake" not in status or _CLOCK.fullmatch(status["wake"])
+    _whole(status.get("expires", 946_684_800), 946_684_800, _LAST)
+    for name in ("sequence", "scheduled"):
+        assert len(status.get(name, ())) <= 32
+        for slot in status.get(name, ()):
+            assert slot["source"] in _BOARD_NAMES
+            assert slot["zone"] in ("fallback", "pending") if name == "sequence" else "at" in slot
+            _whole(slot.get("at", 946_684_800), 946_684_800, _LAST)
+
+
+def _photos(row: dict[str, Any]) -> None:
+    if "photoFilter" in row:
+        _plain(row["photoFilter"], 80)
+        assert not re.search(r"[<>/\\]|&#?\w+;|\b[a-z_]\w*\.\w+\b|\b\w+_\w+\b", row["photoFilter"], re.IGNORECASE)
+    assert not {"photoFilter", "photoRevision", "photoRail"} & set(row) or row["state"] in ("playing", "paused")
+    assert not {"lastFetch", "nextFetch", "lastFetchCount"} & set(row) or row["state"] in ("idle", "fetching", "error")
+    if "photoRevision" in row:
+        assert _REVISION.fullmatch(row["photoRevision"])
+    if (rail := row.get("photoRail")) is not None:
+        assert 1 <= len(rail["photos"]) < 8 and row["photoRevision"] in rail["photos"]
+        assert all(_REVISION.fullmatch(name) for name in rail["photos"])
+        _whole(rail["of"], 1, 100)
+        _whole(rail["place"], 1, rail["of"])
+    for key in ("lastFetch", "nextFetch"):
+        if key in row:
+            _second(row[key])
+    if "lastFetchCount" in row:
+        assert "lastFetch" in row
+        _whole(row["lastFetchCount"], 0, 100_000)
+
+
+_CARD_TEXTS = ("today", "when", "title", "flag", "note")
+
+
+def _school(row: dict[str, Any]) -> None:
+    if "schoolDays" in row:
+        _week(row["schoolDays"], row["group"])
+    for key, check in (("lunchMenus", _menus), ("scheduleGlance", _glance), ("scheduleCycle", _cycle)):
+        if key in row:
+            check(row[key])
+    if (card := row.get("schoolCard")) is not None:
+        assert all(type(card[name]) is str and len(card[name]) <= 65536 for name in _CARD_TEXTS)
+        for line in card["rows"]:
+            assert all(type(line[name]) is str and len(line[name]) <= 65536 for name in ("when", "title", "text"))
+            assert line["day"] is None or 1 <= line["day"] <= 6
+            assert all(type(icon) is str and len(icon) <= 24 for icon in line["icons"])
+
+
+# Where a field may stand. A field that is not listed is unknown here, so a new one needs its rule first.
+_ANYWHERE = {"label", "group", "kind", "state", "attributes", "unknown"}
+_HOME_FIELDS: dict[str, set[str]] = {
+    "weather": {"forecast", "more", "night", "old"},
+    "music": {"art", "muted"},
+    "notifications": {"notices", "notificationPaused", "idleArt"},
+    "locks": {"expectUnlocked", "pending"},
+    "cameras": {"garageCamera", "cameraName"},
+    "countdown": {"countdowns"},
+    "timers": {"timerSlot"},
+    "lunch": {"schoolDays", "lunchMenus", "schoolCard"},
+    "schedule": {"schoolDays", "scheduleGlance", "scheduleCycle", "schoolCard"},
+    "board": {"boardFrame", "boardStatus"},
+    "movies": {"movieRows", "movieCategories"},
+    "photos": {"photoFilter", "photoRevision", "photoRail", "lastFetch", "nextFetch", "lastFetchCount"},
+    "health": {"healthReport"},
+}
+_PUBLISHERS = {"weather": "weather", "music": "media_player", "cameras": "camera", "locks": "lock"}  # All others are sensors.
+_ROOM_FIELDS = {
+    "glance", "glanceLabel", "glanceOrder", "glanceText", "icon", "iconSwitch", "details", "roomSection", "roomOrder",
+    "yard", "shade", "shadeOrder", "shadeAction", "pending",
+}
+_FLAGS = ("unknown", "night", "muted", "notificationPaused", "expectUnlocked", "garageCamera", "iconSwitch")
+
+
+def check_row(view: str, key: str, row: Any) -> None:
+    """The display's own rules for one row. It draws whatever passes here."""
+    home = view == "home"
+    assert re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key, re.ASCII) and type(row) is dict
+    group, kind, state, attributes = (row[name] for name in ("group", "kind", "state", "attributes"))
+    assert group in (HOME_GROUPS if home else ROOM_GROUPS)
+    assert set(row) <= _ANYWHERE | (_HOME_FIELDS.get(group, set()) if home else _ROOM_FIELDS)
+    _text(row["label"], 120)
+    _text(kind, 40)
+    assert state is None or (type(state) is str and _short(state) and state not in ("unavailable", "unknown"))
+    assert all(type(row.get(name, False)) is bool for name in _FLAGS)
+    assert not row.get("unknown") or (state is None and set(attributes) <= {"device_class"})
+
+    assert set(attributes) <= ATTRIBUTE_KEYS | {"last_changed", "recurring"}
+    for value in attributes.values():
+        assert type(value) in (str, int, float, bool) and (type(value) is not str or _short(value))
+        assert type(value) is str or (math.isfinite(value) and abs(value) <= 1e15)
+    if "last_changed" in attributes:
+        assert (group, kind) == ("garage", "cover") and state in ("open", "opening", "closed", "closing")
+        _second(attributes["last_changed"])
+    assert "recurring" not in attributes or (group == kind == "calendar" and attributes["recurring"] is True)
+    if kind == "media_player":
+        assert "volume_level" not in attributes or 0 <= attributes["volume_level"] <= 1
+    if kind == "weather" and "humidity" in attributes:
+        assert type(attributes["humidity"]) in (int, float) and 0 <= attributes["humidity"] <= 100
+
+    # What a row carries besides its reading comes from its own publisher, and never stands beside a missing reading.
+    # A day off is the exception: the school listings stay, without a summary of their own.
+    if own := set(row) & _HOME_FIELDS.get(group, set()) if home and group not in ("timers", "health") else set():
+        assert kind == _PUBLISHERS.get(group, "sensor")
+        assert state is not None or group in ("lunch", "schedule") or own <= {"expectUnlocked", "garageCamera", "cameraName"}
+    if "forecast" in row:
+        _forecast(row["forecast"])
+    if "more" in row:
+        _more(row["more"])
+    if "old" in row:
+        _plain(row["old"], 24)
+    if "notices" in row:
+        _notices(row["notices"])
+    assert "idleArt" not in row or ("notices" not in row and _REVISION.fullmatch(row["idleArt"]))
+    if "countdowns" in row:
+        _countdowns(row["countdowns"])
+    if "movieRows" in row:
+        assert state in ("ok", "partial")
+        _movies(row)
+    if group == "board":
+        assert state == "ok" or not {"boardFrame", "boardStatus"} & set(row)
+        _board(row)
+    if group == "photos":
+        _photos(row)
+    if group in ("lunch", "schedule"):
+        _school(row)
+    _art(row)
+    assert "pending" not in row or (
+        kind == "lock" and row["pending"] in ("locking", "unlocking", "error") and state in ("locked", "unlocked"))
+    assert "timerSlot" not in row or (row["timerSlot"] in (1, 2, 3) and kind in ("timer", "input_boolean"))
+    assert "healthReport" not in row or (kind in ("checker", "dependency") and type(row["healthReport"]) is dict)
+    if "yard" in row:
+        _whole(row["yard"], 1, 19)
+    if "roomOrder" in row:
+        _whole(row["roomOrder"], 1, 128)
+        assert re.fullmatch(r"[A-Za-z0-9 &,'()-]{0,48}", row["roomSection"])
+    if "glanceLabel" in row:
+        assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ()-]{0,25}", row["glanceLabel"])
+        _whole(row["glanceOrder"], 1, 12)
+
+
+def check_model(view: str, model: dict[str, Any]) -> None:
+    for key, row in model.items():
+        if key == "ringingSlots":
+            assert view != "home" and len(set(row)) == len(row) and set(row) <= {1, 2, 3}
+        else:
+            check_row(view, key, row)
+
+
+# --- hostile states and publications ----------------------------------------------------
+
+_WEATHER = "weather.synthetic_house"
+_NOTICE, _COUNTDOWN = "sensor.synthetic_notices", "sensor.countdown_status"
+_MOVIES, _BOARD, _FETCHER = "sensor.media_dashboard_status", "sensor.vestaboard_configuration_status", "sensor.immich_fetcher_status"
+_FRAME, _PICKER = "sensor.wall_display_photo_frame_status", "input_select.wall_display_photo_frame_image"
+_SPEAKER, _DOOR, _CAMERA = "media_player.synthetic", "cover.synthetic_garage", "camera.garage_g5_dome_medium_resolution_channel"
+_LOCKS = {f"lock.{name}": f"input_select.{helper}_lock_pending" for name, helper in (
+    ("front_door_lock", "front_door"), ("side_door_lock", "side_door"), ("bulkhead_lock", "bulkhead"), ("mudroom_door_lock", "mudroom"))}
+_TIMERS = [(f"timer.kitchen_timer_{n}", f"input_text.kitchen_timer_{n}_name", f"input_boolean.kitchen_timer_{n}_ringing") for n in (1, 2, 3)]
+_ALL = sorted(ATTRIBUTE_KEYS)
+_DOMAINS = {
+    "light": "lights", "switch": "switches", "climate": "climate", "sensor": "sensors", "binary_sensor": "sensors", "cover": "covers",
+    "media_player": "media", "lock": "doors", "fan": "fans", "scene": "scenes",
+}
+
+
+def _binding() -> dict[str, Any]:
+    home = [
+        ("weather", _WEATHER), ("weather", "sensor.synthetic_outside"), ("music", _SPEAKER), ("notifications", _NOTICE),
+        ("garage", _DOOR), ("garage", "binary_sensor.synthetic_contact"), *(("locks", entity) for pair in _LOCKS.items() for entity in pair),
+        ("cameras", _CAMERA), ("climate", "climate.synthetic"), ("countdown", _COUNTDOWN), *(("timers", entity) for row in _TIMERS for entity in row),
+        ("lunch", "sensor.synthetic_lunch"), ("lunch", "binary_sensor.synthetic_season"), ("schedule", "sensor.synthetic_schedule"), ("board", _BOARD), ("calendar", "calendar.synthetic"),
+        ("movies", _MOVIES), ("photos", _FRAME), ("photos", _PICKER), ("photos", _FETCHER),
+        ("health", "sensor.health_check_status"), ("health", "input_datetime.synthetic_beat"), ("health", "binary_sensor.synthetic_problem"),
+    ]
+    return {"version": 1, "views": {
+        "home": [_item(f"home_{n}", entity, group, _ALL, "Garage G5 Dome" if entity == _CAMERA else f"Reading {n}") for n, (group, entity) in enumerate(home)],
+        **{view: [
+            _item(f"room_{at}_{n}", entity, _DOMAINS[entity.partition(".")[0]], _ALL, f"Reading {n}")
+            for n, entity in enumerate(sorted(_room(view)))
+        ] for at, view in enumerate(VIEW_IDS[1:])},
+    }}
+
+
+def _room(view: str) -> set[str]:
+    """Everything a table of the gateway names in this room, and one of each kind that none does."""
+    cards = {entity for room, entity in _ROOM_CARDS if room == view}
+    lights = _FRONT_YARD_POSITIONS if view == "rooms/front-yard" else ()
+    presets = {name for (room, scene), (shade, _, _) in SHADE_PRESETS.items() if room == view for name in (scene, shade)}
+    return cards | presets | set(references(view)) | set(lights) | {
+        "sensor.synthetic_outside", _SPEAKER, _DOOR, "lock.front_door_lock", "climate.synthetic", "scene.synthetic",
+        "binary_sensor.synthetic_contact", "fan.synthetic", "switch.synthetic", "light.synthetic",
+    }
+
+
+_STATES = {
+    "weather": ["sunny", "clear-night", "partlycloudy"], "media_player": ["playing", "paused", "idle", "off", "buffering"],
+    "cover": ["open", "closed", "opening", "closing"], "lock": ["locked", "unlocked", "locking", "jammed"],
+    "climate": ["heat", "cool", "off", "heat_cool"], "timer": ["idle", "active", "paused"], "input_boolean": ["on", "off"],
+    "binary_sensor": ["on", "off"], "calendar": ["on", "off"], "input_datetime": ["2026-12-15 12:00:00"], "scene": ["2026-12-15T16:00:00+00:00"],
+    "input_select": ["locking", "unlocking", "error", "none"],
+}
+_PUBLISHED = {
+    _NOTICE: ["2 notifications", "0 notifications", "on"], _COUNTDOWN: ["3 countdowns", "idle"], _MOVIES: ["ok", "partial", "error"],
+    _BOARD: ["ok", "error"], _FRAME: ["playing", "paused", "idle"], _PICKER: ["photo_0001.jpg"], _FETCHER: ["idle", "fetching", "error"],
+    "sensor.health_check_status": ["ok", "critical", "warning"],
+}
+_NUMBERS: tuple[object, ...] = (0, -1, 1, 21, 101, 1.5, -0.0, 1441, 100_001, 1e15, 1e16, 1e308, 2**40, 2**70, "21", "0x10", " 21 ", "nan", True, None)
+_LONG = tuple("Long name " * (length // 10) for length in (30, 50, 90, 130, 170, 260, 600, 5000))
+
+
+class _House:
+    """One made-up house. Most of its values are what a real one sends and the rest are not."""
+
+    def __init__(self, seed: int) -> None:
+        self.rng = random.Random(seed)
+        self.entities = sorted({item["entity"] for items in _binding()["views"].values() for item in items})
+
+    def pick(self, good: Any, odd: Any = _ODD, chance: float = 0.07) -> Any:
+        return self.rng.choice(odd if self.rng.random() < chance else good)
+
+    def word(self) -> Any:
+        return self.pick([f"{text} {self.rng.randint(1, 99)}" for text in _GOOD], self.rng.choice((_ODD, _LONG)), 0.16)
+
+    def state(self, entity: str) -> str:
+        if entity.startswith("input_text."):
+            return str(self.word())[:255]
+        good = _PUBLISHED.get(entity) or _STATES.get(entity.partition(".")[0], ["21.4", "Word", "word_two"])
+        return str(self.pick(good, ("unavailable", "unknown", "", " ", "none", "None", "a\nb", "x" * 255, "x" * 256, "Name " * 40, "\U0001f3a8" * 255, "<b>"), 0.2))
+
+    def attributes(self) -> dict[str, Any]:
+        rng, found = self.rng, {}
+        for key in _ALL:
+            if rng.random() < 0.7:
+                good: list[Any] = [self.word()]
+                if key.endswith(("_time", "finishes_at")):
+                    good = ["2026-12-15T17:05:00+00:00", "2026-12-16 08:00:00", "2026-12-16"]
+                elif key == "device_class":
+                    good = ["door", "garage_door", "temperature", "timestamp", "lock"]
+                elif key == "unit_of_measurement":
+                    good = ["°F", "%", "lx"]
+                elif key == "volume_level":
+                    good = [0, 0.25, 1, 1.01]
+                elif key not in ("media_title", "media_artist", "message", "hvac_action", "remaining", "duration"):
+                    good = [3, 70.5, 21]
+                found[key] = self.pick(good, (*_ODD, *_NUMBERS), 0.15)
+        return found
+
+    def rows(self, make: Any, most: int = 5) -> Any:
+        return self.pick([[make() for _ in range(self.rng.choice([0, 1, 3, most]))]], chance=0.04)
+
+    def notice(self) -> Any:
+        return self.pick([{
+            "text": self.word(), "priority": self.pick([1, 50], _NUMBERS), "created_at": self.pick([1_765_800_000, 1_765_800_000.5], _NUMBERS),
+            "expires_at": self.pick([1_765_900_000, 1_765_700_000], _NUMBERS), "hidden": self.pick([False], (True, "yes", 1)),
+            "image_url": self.pick(["/local/dashboard-notify/synthetic_1765700020.png?v=1765700021", None]),
+        }])
+
+    def countdown(self) -> Any:
+        style = {"color": self.pick(["#FFCC00", "#ffffff"]), "text_shadow": self.pick([True, False]), **{
+            name: self.pick([25, 30, 40], _NUMBERS) for name in ("font_size", "title_font_size", "position_y", "title_position_y")}}
+        return self.pick([{
+            "id": "11111111-2222-4333-8444-555555555555", "title": self.word(), "subtitle": self.pick([self.word(), "", None]),
+            "countdown_text": self.pick(["3D 4H 5M", "NOW", ""]), "target_datetime": self.pick(["2026-12-24T18:00", "2026-12-24T18:00:00", "2026-02-30T18:00"]),
+            "text_style": self.pick([style, None]), "hidden": self.pick([False], (True, "yes")),
+        }])
+
+    def movie(self) -> Any:
+        return self.pick([{
+            "id": self.rng.randint(1, 9), "title": self.word(), "year": self.pick([2026, "1999", None], _NUMBERS), "runtime_min": self.pick([95, None], _NUMBERS),
+            "poster_url": self.pick(["/local/media-dashboard/posters/tmdb-1001.jpg?t=1765700000", None]), "genres": self.word(), "director": self.word(),
+            "tagline": self.word(), "certification": self.pick(["PG", None]), "release_date": self.pick(["2026-12-18"]),
+            "tmdb_score": self.pick([7.1], _NUMBERS), "rt_critics": self.pick([90], _NUMBERS), "revenue": self.pick([10], _NUMBERS), "liked": self.pick([True, False]),
+        }])
+
+    def published(self, entity: str) -> dict[str, Any]:
+        rng = self.rng
+        if entity == _NOTICE:
+            return {"notifications": self.rows(self.notice, 60), "active_index": self.pick([0, 1, None], _NUMBERS), "paused": self.pick([True, False]),
+                    "placeholder_url": self.pick(["/local/dashboard-notify/no_notifications_1765700001.png", None])}
+        if entity == _COUNTDOWN:
+            rows = self.rows(self.countdown, 90)
+            return {"countdowns": rows, "active_countdown": self.pick([rows[0] if isinstance(rows, list) and rows else None])}
+        if entity == _MOVIES:
+            return {"categories": self.pick([{slug: self.rows(self.movie, 30) for slug in ("in_theaters", "plex_movies", "plex_shows", "coming_soon", "other")}])}
+        if entity == _BOARD:
+            codes = [[self.pick([0, 1, 27, 63, 70], (43, 71, -1, "1", None), 0.0005) for _ in range(22)] for _ in range(6)]
+            return {
+                "current_frame": self.pick([json.dumps(codes)]), "current_source": self.pick(["user", "weather_schedule", "secret_plan", "none"]),
+                "current_ttl_expires": self.pick(["2026-12-15T18:00:00Z", None]), "sleeping": self.pick([True, False]), "sleep_end": self.pick(["07:00", "23:59:00"]),
+                "queue_sequence": self.rows(lambda: {"seq": 1, "zone": "pending", "source": "user", "est_display_in_s": self.pick([60], _NUMBERS)}, 1),
+                "automations": self.rows(lambda: {"id": self.pick(["weather_schedule", "secret"]), "enabled": self.pick([True, False]), "next_fire_time": self.pick([1_765_900_000, None], _NUMBERS)}),
+            }
+        if entity == _FRAME:
+            return {"image_url": self.pick(["/local/photo-frame/live/7/photo_0002.jpg", None]), "displaying_filter_name": self.word()}
+        if entity == _PICKER:
+            return {"options": self.pick([[f"photo_{n:04}.jpg" for n in range(rng.choice([1, 3, 7, 40]))], None])}
+        if entity == _FETCHER:
+            return {"last_fetch": self.pick(["2026-12-15T04:00:00.5+00:00", None]), "next_fetch": self.pick(["2026-12-16T04:00:00-05:00", None]),
+                    "last_fetch_count": self.pick([0, 12], _NUMBERS, 0.3)}
+        if entity == _SPEAKER:
+            return {"is_volume_muted": self.pick([True, False]), "entity_picture": self.pick(["/api/media_player_proxy/media_player.synthetic?token=t&cache=0123456789abcdef", None])}
+        return {}
+
+    def forecast(self, make: Any) -> list[Any]:
+        rows = [make(n) for n in range(1, self.rng.choice([1, 4, 12]))]
+        for row in rows:
+            for key in list(row):
+                if self.rng.random() < 0.08:
+                    row[key] = self.rng.choice((*_ODD, *_NUMBERS))
+        return [self.pick([row]) for row in rows]
+
+
+class _WireHarness(Harness):
+    def __init__(self, house: _House) -> None:
+        self.clock = FakeClock()
+        self.ha: ForecastHA = ForecastHA({entity: house.state(entity) for entity in house.entities if house.rng.random() < 0.97})
+        for entity in self.ha.states:
+            self.ha.attributes[entity] = {**house.attributes(), **house.published(entity)}
+            self.ha.last_changed[entity] = house.pick([1_765_800_000.25, 1_765_800_000], (*_NUMBERS, "soon"))
+        self.ha.states["sun.sun"] = house.pick(["above_horizon", "below_horizon"], ("unavailable", "night"))
+        self.ha.attributes["sun.sun"] = {key: house.pick(["2026-12-16T12:05:00+00:00"]) for key in ("next_rising", "next_setting")}
+        self.ha.initial = house.forecast(day)
+        self.ha.hours = house.forecast(hour)
+        self.config = make_config(load_policy(_binding()))
+        self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock, rng=random.Random(7), wall=lambda: _NOW)
+        self.app = create_app(self.gateway)
+        self.clients: list[PanelClient] = []
+
+
+def _apply(model: dict[str, Any], messages: list[dict[str, Any]]) -> dict[str, Any]:
+    for message in messages:
+        if message["type"] == "snapshot":
+            model = dict(message["model"])
+        elif message["type"] == "diff":
+            model = {key: value for key, value in {**model, **message["changes"]}.items() if key not in message["removed"]}
+    return model
+
+
+async def _sent(seed: int) -> list[tuple[str, dict[str, Any]]]:
+    """What Home and one of the rooms are sent, first at once and then as states change."""
+    house, sent = _House(seed), []
+    async with _WireHarness(house) as h:
+        for view in ("home", VIEW_IDS[1 + seed % (len(VIEW_IDS) - 1)]):
+            client = await h.client(view=view)
+            model = _apply({}, client.drain())
+            sent.append((view, model))
+            for entity in house.rng.sample(house.entities, 6):
+                h.ha.set_state(entity, house.state(entity))
+            model = _apply(model, await h.tick(client, 1))
+            sent.append((view, model))
+    return sent
+
+
+@async_test
+async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
+    seen: Counter[str] = Counter()
+    for seed in range(120):
+        for view, model in await _sent(seed):
+            try:
+                check_model(view, model)
+            except AssertionError as error:
+                raise AssertionError(f"house {seed}, {view}: {error}") from error
+            for row in model.values():
+                seen.update(list(row) if type(row) is dict else ())
+    # A contract that nothing reaches proves nothing, so every field must have left at least once.
+    # The school fields, the checkers' reports and a room's levels have publications and tests of their own.
+    apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details"}
+    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, *_HOME_FIELDS.values()) - apart if not seen[field]}
