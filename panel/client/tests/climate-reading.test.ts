@@ -22,8 +22,11 @@ const NOW = Date.parse('2031-01-06T12:00:00Z')
 /** The keys as an open sheet has them: which thermostats may be set, and what was asked of each. */
 interface Link { open: string[]; asked: Record<string, Partial<Asked>> }
 let link: Link = { open: [], asked: {} }
+/** What was chosen, and what the drawn rows of keys call for a press. */
+const chosen: unknown[][] = []
 ;(globalThis as Record<string, unknown>).climateLink = () => ({
   open: { subscribe: (run: (value: unknown) => void) => { run(link.open); return () => {} } },
+  choose: (...choice: unknown[]) => { chosen.push(choice) },
   asked: { subscribe: (run: (value: unknown) => void) => { run(Object.fromEntries(Object.entries(link.asked).map(([key, asked]) => [key, { ...NOTHING, ...asked }]))); return () => {} } },
 })
 
@@ -43,6 +46,10 @@ registerHooks({
     if (pathname.endsWith('/ClimateDetail.svelte')) {
       assert.ok(source.includes('$state.raw<Thermostats>()'))
       source = source.replace('$state.raw<Thermostats>()', '$state.raw(globalThis.climateLink())')
+    }
+    if (pathname.endsWith('/KeyRows.svelte')) {
+      assert.ok(source.includes('const { press, move,'))
+      source = source.replace('const { press, move,', 'globalThis.pressRow = send\n  const { press, move,')
     }
     const key = searchParams.get('opened')
     if (key !== null) {
@@ -184,6 +191,13 @@ test('the target, every mode, preset and fan mode are keys, and only what is rep
   assert.deepEqual(ids(pair, 'target'), ['low', 'high'])
   // As close as they may come: neither can go nearer.
   assert.deepEqual([...pair.matchAll(/data-testid="([\w-]+)"[^>]*disabled/g)].map(([, id]) => id), ['low-up', 'high-down'])
+})
+
+test('a pressed key chooses for its own thermostat and row', async () => {
+  const entries = read(MODEL)
+  await drawKeys(entries, { open: ['a1'] })
+  ;(globalThis as unknown as { pressRow(row: { op: string }, value: string): void }).pressRow({ op: 'preset' }, 'away')
+  assert.deepEqual(chosen, [[entries.find(({ key }) => key === 'a1'), 'preset', 'away']])
 })
 
 test('what was asked stands on its keys at once, and one line says how it goes', async () => {

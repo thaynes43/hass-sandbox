@@ -71,8 +71,8 @@
 {#snippet status(zone: Zone)}
   <dl class="facts status">
     {#each zone.status as [name, value] (name)}
-      <dt class="muted">{name}</dt>
-      <dd class:warm={value === 'Heating'} class:cool={value === 'Cooling'}>{value}</dd>
+      <div><dt class="muted">{name}</dt>
+        <dd class:warm={value === 'Heating'} class:cool={value === 'Cooling'}>{value}</dd></div>
     {/each}
   </dl>
 {/snippet}
@@ -259,17 +259,19 @@
     font-style: italic;
   }
 
+  /* Beside the number, on as many lines as the room beside it needs. A name stays with its value. */
   .facts.status {
     display: flex;
+    flex: 1 1 240px;
     flex-wrap: wrap;
-    align-items: baseline;
-    gap: 4px 12px;
+    gap: 4px 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
   }
 
-  .status > dd {
-    margin-right: 16px;
-    font: var(--title);
-  }
+  .status > div { display: flex; align-items: baseline; gap: 10px; }
+  .status dd { font: var(--title); }
 
   /* What the system does now shows from across the room, in the colours Home uses. */
   dd.warm { color: var(--warm); }

@@ -128,6 +128,15 @@ test('a sheet that closes sends what was pressed before, and its answer is no fa
   next.link.close()
 })
 
+test('only a thermostat can be set, and a closed sheet follows the session no more', () => {
+  live({ grants: ['a.temperature', 'c.temperature'] })
+  const { link, open } = sheet()
+  assert.deepEqual(open(), ['a'], 'a sensor is none, whatever its grant')
+  link.close()
+  live({ grants: [] })
+  assert.deepEqual(open(), ['a'])
+})
+
 test('what the gateway answers is said in words', async () => {
   live()
   const { link, entry, asked } = sheet()

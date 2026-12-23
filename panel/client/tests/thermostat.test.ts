@@ -71,6 +71,8 @@ test('a step and a place stay on the grid, inside the limits and clear of the ot
   const limits = { min: 45, max: 95, step: 0.5 }
   assert.deepEqual([step(limits, { temperature: 70 }, 'temperature', 1), step(limits, { temperature: 70 }, 'temperature', -1)], [70.5, 69.5])
   assert.deepEqual([step(limits, { temperature: 67.2 }, 'temperature', 1), step(limits, { temperature: 67.2 }, 'temperature', -1)], [67.5, 67])
+  // On the far side of the middle as well, the next mark and not the one after it.
+  assert.deepEqual([step(limits, { temperature: 67.3 }, 'temperature', 1), step(limits, { temperature: 67.7 }, 'temperature', -1)], [67.5, 67.5])
   assert.deepEqual([step(limits, { temperature: 95 }, 'temperature', 1), step(limits, { temperature: 45 }, 'temperature', -1)], [undefined, undefined])
   assert.deepEqual([step(limits, { low: 70, high: 72 }, 'low', 1), step(limits, { low: 70, high: 72 }, 'high', -1), step(limits, { low: 70, high: 72 }, 'high', 1)],
     [undefined, undefined, 72.5])
@@ -145,6 +147,16 @@ test('presses while a command is out make one more, and its own earlier value is
   assert.deepEqual(r.asked().target, { temperature: 73 })
   r.say({ a: heat(73) })
   assert.deepEqual(r.asked(), NOTHING)
+})
+
+test('a refused change does not take back the newer one that waits behind it', async () => {
+  const r = rig({ a: heat(70) })
+  r.control.choose(r.entry(), 'preset', 'away')
+  r.control.choose(r.entry(), 'preset', 'sleep')
+  await r.answers[0].fail('rejected')
+  assert.deepEqual([r.sent[1], r.asked().choice, r.asked().note], [{ op: 'preset', key: 'a', value: 'sleep' }, { preset: 'sleep' }, ''])
+  await r.answers[1].fail('rejected')
+  assert.deepEqual([r.asked().choice, r.asked().note], [{}, 'Not changed. The thermostat did not take it.'])
 })
 
 test('someone else’s target ends the wait, but not a choice that is being made', async () => {

@@ -2,9 +2,10 @@
   import { onMount, untrack, type Snippet } from 'svelte'
   import { NOTHING } from '../core/thermostat-control.ts'
   import { connectThermostats, type Thermostats } from '../core/thermostat-connection.ts'
-  import { fit, offers, reported, scale, step, type Choice, type End } from '../core/thermostat.ts'
+  import { fit, offers, reported, scale, step, type End } from '../core/thermostat.ts'
   import type { Entry } from '../core/view-model.ts'
   import { devicePress } from './device-press.ts'
+  import KeyRows from './KeyRows.svelte'
   import Slider from './Slider.svelte'
 
   // The target, mode, preset and fan of one thermostat. Several keys in a row, or one slide, are one command, and
@@ -33,11 +34,10 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
   // For the reading that was under the finger, also when a newer one replaces it before the click.
   const nudge = (item: Entry, end: End, by: 1 | -1) => () => { lost = false; own.nudge(item, end, by) }
-  const choose = (item: Entry, op: Choice, value: string) => () => { lost = false; own.choose(item, op, value) }
 </script>
 
-{#snippet key(act: () => void, text: string, id: string, off: boolean, name?: string, pressed?: boolean, busy?: boolean)}
-  <button type="button" class="chip" class:tint={pressed} data-testid={id} aria-label={name} aria-pressed={pressed} aria-busy={busy} disabled={off}
+{#snippet key(act: () => void, text: string, id: string, off: boolean, name: string)}
+  <button type="button" class="chip" data-testid={id} aria-label={name} disabled={off}
     onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>{text}</button>
 {/snippet}
@@ -56,15 +56,7 @@
       {@render key(nudge(entry, end, 1), '+', `${end}-up`, step(limits!, target, end, 1) === undefined, `Raise ${names[end]} for ${entry.label}`)}
     </div>
   {/each}
-  {#each offers(entry).keys as { op, name, now, all } (op)}
-    <div class="choice" role="group" aria-label="{name} of {entry.label}">
-      <span class="muted">{name}</span>
-      {#each all as [value, label] (value)}
-        {@const on = (asked.choice[op] ?? now) === value}
-        {@render key(choose(entry, op, value), label, `${op}-${value}`, false, undefined, on, on && op in asked.choice)}
-      {/each}
-    </div>
-  {/each}
+  <KeyRows rows={offers(entry).keys} of={entry.label} asked={asked.choice} press={(row, value) => { lost = false; own.choose(entry, row.op, value) }} />
   <p class="told muted" role="status">{note}</p>
 </div>
 {:else}
@@ -73,18 +65,14 @@
 
 <style>
   .keys { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  .target, .choice { display: flex; align-items: center; gap: 8px; }
+  .target { display: flex; align-items: center; gap: 8px; }
   .target > p { flex: 0 0 118px; }
   .muted { display: block; min-height: 22px; font: 400 17px/22px var(--font); }
-  .choice > span { flex: 0 0 62px; }
   .wanted { font: 500 34px/1.1 var(--font); letter-spacing: -.02em; }
   .warm { --tone: var(--warm); }
   .cool { --tone: var(--cool); }
   /* The line on the track is the temperature now. */
   .target { --at-now: calc(8px + var(--now) * (100% - 16px)); --track: linear-gradient(to right, transparent calc(var(--at-now) - 2px), var(--ink) 0 calc(var(--at-now) + 2px), transparent 0), color-mix(in oklab, var(--tone) 38%, var(--high)); }
-  button { flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 6px; touch-action: pan-y; font: 500 18px/1.15 var(--font); white-space: normal; }
-  button:not(.tint) { background: var(--high); }
-  .target > button { flex: 0 0 60px; min-height: 60px; font-size: 28px; }
+  button { flex: 0 0 64px; min-height: 64px; padding: 0; background: var(--high); font: 500 28px/1 var(--font); touch-action: pan-y; }
   button:disabled { opacity: .5; }
-  button[aria-busy='true'] { background: color-mix(in oklab, var(--selected) 55%, var(--high)); }
 </style>
