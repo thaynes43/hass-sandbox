@@ -134,8 +134,11 @@ export function measureScope(report) {
 // interval starts at the fault boundary or the request to resume JavaScript
 // and ends when the browser was observed showing the result, so observation
 // latency can only lengthen a reading. Each fault must deliver a value that
-// differs from the one shown before it. A drop must stay continuous: refused
-// reconnects prove the display retried by itself and no admission may occur.
+// differs from the one shown before it. A drop must stay continuous and no
+// admission may occur. The display asks with plain requests while the link is
+// down. The first follows the failure itself, so two prove that it retried by
+// itself. It may try one socket: after a row of failed ones Chromium holds back
+// the one that has to work once the link returns.
 export const recoveryEvidence = 'loopback-r10-faults'
 export const recoveryClock = 'CLOCK_MONOTONIC'
 const recoveryGates = gates.filter(([rule]) => rule === 'R10')
@@ -155,8 +158,10 @@ export function measureRecovery(report) {
   } else metrics.restartRecoveryMs = restart.freshAt - restart.servingAt
   if (!ordered(drop?.downAt, drop?.staleAt, drop?.upAt, drop?.freshAt) || !changed(drop)) {
     failures.push('R10 drop evidence is missing, out of order or unchanged')
-  } else if (!Number.isInteger(drop.refused) || drop.refused < 1 || drop.admitted !== 0) {
+  } else if (!Number.isInteger(drop.asked) || drop.asked < 2 || drop.admitted !== 0) {
     failures.push('R10 drop was not continuous or the display did not retry by itself')
+  } else if (!Number.isInteger(drop.refused) || drop.refused < 0 || drop.refused > 1) {
+    failures.push('R10 drop was not limited to one socket while the link was down')
   } else {
     metrics.dropWindowMs = drop.upAt - drop.downAt
     metrics.dropStaleMs = drop.staleAt - drop.downAt

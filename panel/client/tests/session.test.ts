@@ -464,6 +464,21 @@ test('reconnect keeps retrying on a capped backoff with a single socket', () => 
   assert.equal(net.openCount, 1)
 })
 
+test('jitter shortens the waits of the first forty attempts, and later ones take the full cap', () => {
+  const net = new MockNet()
+  const session = new ReadOnlyPanelSession({ connect: net.connect, random: () => 0 })
+  session.start()
+  let count = 1
+  for (const wait of [125, 250, 500, ...Array(37).fill(1000), 2000, 2000]) {
+    net.last.drop()
+    mock.timers.tick(wait - 1)
+    assert.equal(net.sockets.length, count)
+    mock.timers.tick(1)
+    assert.equal(net.sockets.length, ++count)
+  }
+  session.stop()
+})
+
 test('a stalled attempt times out and is retried', () => {
   const { net, state } = boot()
   mock.timers.tick(4999)
