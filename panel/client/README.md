@@ -209,7 +209,8 @@ additional events. All test events are made up.
   the calendar's reason, such as a holiday. **Schedule is not updating** or
   **School lunch is not updating** means the source failed; a day off never
   uses those words. Tap it for the six-day rotation: its rows are the periods
-  of the day from 1, and each class has its teacher and room. Lunch and
+  of the day from 1. On a display with controls each class has its teacher and
+  room, and the line above names the school. Lunch and
   Advisory, which the card leaves out, are muted. The legend gives the full
   course names, and the line above says when the schedule was last updated and
   whether both of its sources answered. Choose a date to see that day's note,

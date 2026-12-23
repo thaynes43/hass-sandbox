@@ -13,6 +13,7 @@ import pytest
 
 from panel_gateway.connected import load_policy, project_view
 from panel_gateway.gateway import Gateway
+from panel_gateway.school_card import hide_people
 from panel_gateway.server import create_app
 from tests.fakes import FakeClock, MockHA, PanelClient
 from tests.harness import Harness, async_test, make_config, of_type
@@ -95,5 +96,7 @@ async def test_the_running_gateway_and_project_view_give_the_same_home() -> None
     ]
     for changes in cases:
         states = {**STATES, **changes}
-        assert await _received(states) == project_view(policy, "home", states, _attributes()), changes
+        shared = project_view(policy, "home", states, _attributes())
+        hide_people(shared)  # This display may only look. tests/test_school_people.py has one that may act.
+        assert await _received(states) == shared, changes
         assert "schoolOut" not in str(await _received(states))

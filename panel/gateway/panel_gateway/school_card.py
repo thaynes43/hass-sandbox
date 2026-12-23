@@ -32,6 +32,7 @@ from panel_gateway.summaries import _SCHOOL_ZONE, _InvalidField, _plain
 # when it is lost as well. It never leaves the gateway.
 OUT = "schoolOut"
 CARD = "schoolCard"
+_ROTATION = "6-day rotation"
 _NO_MENU = "No menu listed"
 _OFF = "No school"
 # The calendar joins an occasion and its label with hyphens: "Winter Break --No School". A word such as
@@ -61,7 +62,7 @@ def updated_line(attrs: Mapping[str, Any]) -> str:
             parts.append(_plain(attrs.get("school"))[:80])
         except _InvalidField:
             pass
-        parts.append("6-day rotation")
+        parts.append(_ROTATION)
     if stamp:
         parts.append(f"Updated {stamp:%b} {stamp.day}, {stamp.hour % 12 or 12}:{stamp:%M %p}")
     sources = attrs.get("sources")
@@ -70,6 +71,28 @@ def updated_line(attrs: Mapping[str, Any]) -> str:
         if isinstance(source, Mapping) and isinstance(source.get("status"), str):
             parts.append(f"{name} {'✓' if source['status'] == 'ok' else '✗'}")
     return " · ".join(part for part in parts if part)
+
+
+def hide_people(model: dict[str, Any]) -> None:
+    """Home for a display that may only look: the classes and days, without the school's name, teachers and rooms.
+
+    Together they say where a child is at which hour, and the original asks for a sign-in before it tells that.
+    """
+    def bare(classes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{name: value for name, value in item.items() if name != "who"} for item in classes]
+
+    for key, row in model.items():
+        if not isinstance(row, dict) or not row.keys() & {"schoolDays", "scheduleCycle", "schoolUpdated"}:
+            continue
+        row = dict(row)
+        if updated := row.get("schoolUpdated"):
+            # ``updated_line`` puts the name in front of the rotation, and after it only words of its own.
+            row["schoolUpdated"] = updated[max(updated.rfind(_ROTATION), 0):]
+        if days := row.get("schoolDays"):
+            row["schoolDays"] = [{**day, "classes": bare(day["classes"])} if "classes" in day else day for day in days]
+        if cycle := row.get("scheduleCycle"):
+            row["scheduleCycle"] = {**cycle, "days": [bare(classes) for classes in cycle["days"]]}
+        model[key] = row
 
 
 def _when(day: date, today: date) -> str:
