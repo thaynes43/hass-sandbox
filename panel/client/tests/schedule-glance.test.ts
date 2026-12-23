@@ -4,7 +4,6 @@ import test from 'node:test'
 import { compile } from 'svelte/compiler'
 import { planCard } from '../src/core/card.ts'
 import { schoolBoard } from '../src/core/school-view.ts'
-import { readSchool } from '../src/core/school-wire.ts'
 import { describe, readView, type Entry } from '../src/core/view-model.ts'
 
 // Synthetic rows only. No school, class, note or date here is a real one. The gateway words the card itself;
@@ -22,7 +21,7 @@ const sensor = { label: 'Schedule', group: 'schedule', kind: 'sensor', state: SU
 
 /** The entry as the sheet reads it when it opens. */
 function entries(scheduleGlance: unknown, changes: Record<string, unknown> = {}): readonly Entry[] {
-  return readView('home', { classes: { ...sensor, scheduleGlance, ...changes } }).entries.map(readSchool)
+  return readView('home', { classes: { ...sensor, scheduleGlance, ...changes } }).entries
 }
 
 const dates = (rows: unknown) => entries(rows)[0].scheduleGlance
@@ -30,7 +29,7 @@ const dates = (rows: unknown) => entries(rows)[0].scheduleGlance
 test('the sheet reads the dated rotations beside the week, whose reading and class names stay as they were', () => {
   for (const rows of [[TODAY, NEXT], [TODAY], [{ date: '2026-12-15', day: null, note: 'No school', icons: [] }, NEXT]]) assert.deepEqual(dates(rows), rows)
   const [entry] = entries([TODAY, NEXT])
-  assert.deepEqual({ ...entry, scheduleGlance: undefined, school: undefined }, { ...entries(undefined)[0], scheduleGlance: undefined, school: undefined })
+  assert.deepEqual({ ...entry, scheduleGlance: undefined, raw: undefined }, { ...entries(undefined)[0], raw: undefined })
   assert.deepEqual(schoolBoard(entry.schoolDays, NOW)?.days.slice(0, 2).map((day) => day.rows[0].text), ['Science, Art, Math', 'Club, Music — Early release'])
   // Out of season there is no reading, and the rotation stays for the sheet.
   assert.deepEqual(entries([TODAY, NEXT], { state: null })[0].scheduleGlance, [TODAY, NEXT])
@@ -43,13 +42,6 @@ test('without the dated rotations the card keeps its summary as a wrapped note a
   assert.deepEqual([describe(entry, NOW).value, describe(entry, NOW).note], [SUMMARY, true])
   assert.equal(planCard(plain, 2, 36).rows[0].entry, entry)
   assert.equal(schoolBoard(entry.schoolDays, NOW)?.days[0].rows[0].text, 'Science, Art, Math')
-})
-
-test('only a Home schedule sensor carries the dated rotations', () => {
-  for (const changes of [{ group: 'board' }, { kind: 'input_text' }]) {
-    assert.equal(entries([TODAY, NEXT], changes)[0].scheduleGlance, undefined, JSON.stringify(changes))
-  }
-  assert.equal(readView('kitchen', { classes: { ...sensor, scheduleGlance: [TODAY, NEXT] } }).entries.length, 0)
 })
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')

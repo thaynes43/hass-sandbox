@@ -15,21 +15,13 @@ const notice = { text: 'Ready', active: true }
 function sensor(group: string, rows: unknown[]) {
   const field = group === 'movies' ? 'movieRows' : group === 'countdown' ? 'countdowns' : 'notices'
   const raw = { group, kind: 'sensor', label: 'Sample', state: 'ok', attributes: {}, [field]: rows }
-  const entry = parseEntry('sample', raw, new Set([group]))
+  const entry = parseEntry('sample', raw)
   assert.ok(entry)
   return entry
 }
 
-test('only a 24-digit lowercase hex revision accompanies row text, and no other image fields pass through', () => {
-  for (const art of [first, undefined, null, [first], { url: first }, first.toUpperCase(), first.slice(1), first + '0', first + '\n', '/art/' + first]) {
-    const raw = { art, url: 'https://example.invalid/test', path: '/extra' }
-    const expected = art === first ? { art } : {}
-    assert.deepEqual(sensor('movies', [{ ...movie, ...raw }]).movieRows, [{ ...movie, ...expected }])
-    assert.deepEqual(sensor('countdown', [{ ...countdown, ...raw }]).countdowns, [{ ...countdown, ...expected }])
-    assert.deepEqual(sensor('notifications', [{ ...notice, ...raw }]).notices, [{ ...notice, ...expected }])
-  }
-})
-
+// The gateway names a picture with 24 lowercase hex digits, or not at all: its test_home_wire.py holds that contract.
+// The one place that turns a name into an address checks it once more: `posters.test.ts`.
 test('movie art stays in list order across remakes and gaps', () => {
   const entries = [sensor('movies', [
     { ...movie, art: first }, { ...movie, year: '2026', art: second },
@@ -54,16 +46,6 @@ test('a chosen notice follows its own current revision through a publisher updat
   const hold = { key: 'sample', id: noticeCard(entries(second), 0)!.slides[1].id, until: 1 }
   assert.equal(shown(second)?.src, './assets/art/' + first)
   assert.equal(shown(second, hold)?.src, './assets/art/' + second)
-  assert.deepEqual(shown('/bad', hold)?.notice, { text: 'Later', active: false })
-  assert.equal(shown('/bad', hold)?.src, undefined)
-})
-
-test('only an entry without notices carries the idle picture, and only as an opaque revision', () => {
-  const raw = { group: 'notifications', kind: 'sensor', label: 'Sample', state: '0 notifications', attributes: {} }
-  const idle = (patch: object) => parseEntry('sample', { ...raw, ...patch }, new Set(['notifications']))?.idleArt
-  assert.equal(idle({ idleArt: first }), first)
-  assert.equal(idle({ idleArt: first, notices: [notice] }), undefined)
-  for (const idleArt of ['/local/a.png', first.toUpperCase(), 7, null, first + '0']) assert.equal(idle({ idleArt }), undefined)
 })
 
 test('the active countdown uses its own art and never borrows from another row', () => {
@@ -72,7 +54,6 @@ test('the active countdown uses its own art and never borrows from another row',
   ])], 0)[0]
   assert.equal(sheet(true, second).active?.art, first)
   assert.equal(sheet(false, second).active?.art, second)
-  assert.equal(sheet(false, '/bad').active?.art, undefined)
 })
 
 test('no picture the gateway may serve is too large for the client', () => {

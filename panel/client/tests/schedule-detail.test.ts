@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { classLine, rotationMatrix } from '../src/core/schedule-detail.ts'
-import { readSchool } from '../src/core/school-wire.ts'
 import { readView } from '../src/core/view-model.ts'
 
 const now = Date.UTC(2025, 2, 10, 16)
@@ -15,10 +14,10 @@ const schoolDays = [
   { date: '2025-03-12', title: 'Day 2', status: 'normal', text: 'Science, Gym, Art' },
 ]
 function entry(scheduleCycle: unknown, changes = {}) {
-  return readSchool(readView('home', { rotation: {
+  return readView('home', { rotation: {
     label: 'Rotation', group: 'schedule', kind: 'sensor', state: 'Today', attributes: {},
     schoolDays, scheduleCycle, ...changes,
-  } }).entries[0])
+  } }).entries[0]
 }
 
 test('the rotation merges skipped periods, preserves repeated classes and explains each subject once', () => {
@@ -44,7 +43,6 @@ test('without a rotation there is no matrix and the dated rows stay usable', () 
   assert.equal(rotationMatrix(model, now), null)
   assert.deepEqual(model.schoolDays, schoolDays)
   assert.equal(model.state, 'Today')
-  assert.equal(rotationMatrix(entry(cycle, { kind: 'calendar' }), now), null)
 })
 
 test('class lines preserve notes, unstructured labels and optional clock ranges', () => {

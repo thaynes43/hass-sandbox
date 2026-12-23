@@ -12,8 +12,6 @@ import { bannerText, paneKind, paneText, showsReadings, staleNotice } from '../s
 import { roomGlance } from '../src/core/room-glance.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import {
-  HOME_GROUP_IDS,
-  ROOM_GROUPS,
   clockFace,
   clockText,
   describe,
@@ -24,8 +22,9 @@ import {
   type Entry,
   type EntryCache,
 } from '../src/core/view-model.ts'
+import { ROOM_GROUPS } from '../src/core/room-sections.ts'
 import { sheetReading } from '../src/core/sheet-words.ts'
-import { MockNet, read } from './helpers.ts'
+import { HOME_GROUP_IDS, MockNet, read } from './helpers.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -33,8 +32,6 @@ beforeEach(() => mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_0
 afterEach(() => mock.timers.reset())
 
 const NOW = new Date(2031, 0, 6, 12, 0, 0).getTime()
-const HOME = new Set(HOME_GROUP_IDS)
-const ROOM = new Set(ROOM_GROUPS.map(([id]) => id))
 
 function entry(patch: Partial<Entry> = {}): Entry {
   return { key: 'item_001', label: 'Test item', group: 'lights', kind: 'light', state: 'on', attributes: {}, ...patch }
@@ -89,52 +86,13 @@ test('the views are exactly home and the twelve rooms, in rail order with their 
 
 // Entry validation
 
-test('an entry is accepted only in the exact contract shape', () => {
-  assert.deepEqual(parseEntry('item_001', raw(), ROOM), entry())
-  assert.deepEqual(parseEntry('item_001', raw({ state: null }), ROOM), entry({ state: null }))
-  for (const key of ['Item_001', '1item', '', 'item-1', `a${'b'.repeat(40)}`, 'light.kitchen']) {
-    assert.equal(parseEntry(key, raw(), ROOM), null)
-  }
-  for (const patch of [
-    { label: 7 },
-    { label: '' },
-    { group: 'weather' },
-    { group: 7 },
-    { kind: null },
-    { state: 1 },
-    { state: undefined },
-    { attributes: null },
-    { attributes: [] },
-  ]) {
-    assert.equal(parseEntry('item_001', raw(patch), ROOM), null)
-  }
-  assert.equal(parseEntry('item_001', null, ROOM), null)
-  assert.equal(parseEntry('item_001', 'on', ROOM), null)
-  // A Home group is not a room group, and the other way round.
-  assert.equal(parseEntry('item_001', raw({ group: 'lights' }), HOME), null)
-  assert.notEqual(parseEntry('item_001', raw({ group: 'weather' }), HOME), null)
-})
-
-test('only allowlisted attributes with plain values are kept', () => {
-  const parsed = parseEntry(
-    'item_001',
-    raw({
-      attributes: {
-        brightness: 128,
-        message: 'Test message',
-        device_class: 'door',
-        entity_id: 'light.test',
-        entity_picture: '/local/x.png',
-        friendly_name: 'Nope',
-        temperature: Number.NaN,
-        humidity: { nested: true },
-        duration: ['0:05:00'],
-        current_position: Number.POSITIVE_INFINITY,
-      },
-    }),
-    ROOM,
-  )
-  assert.deepEqual(parsed?.attributes, { brightness: 128, message: 'Test message', device_class: 'door' })
+// Which groups, kinds, states, attributes and texts may arrive is the gateway's: its test_home_wire.py and
+// test_connected.py hold that contract. `home-extras.test.ts` has the guard for a row that breaks it.
+test('an entry has the fields that were sent for it, its key and nothing else', () => {
+  assert.deepEqual(parseEntry('item_001', raw()), { ...entry(), raw: raw() })
+  assert.deepEqual(parseEntry('item_001', raw({ state: null }))?.state, null)
+  for (const key of ['Item_001', '1item', '', 'item-1', `a${'b'.repeat(40)}`, 'light.kitchen']) assert.equal(parseEntry(key, raw()), null, key)
+  for (const wrong of [null, 'on', [], raw({ attributes: null }), raw({ attributes: [] })]) assert.equal(parseEntry('item_001', wrong), null)
 })
 
 test('a view is read in key order and grouped, and bad entries are skipped, never replaced', () => {
@@ -143,7 +101,7 @@ test('a view is read in key order and grouped, and bad entries are skipped, neve
     item_001: raw({ label: 'First' }),
     bad: 'text',
     item_002: raw({ label: 'Second', state: null }),
-    item_004: raw({ group: 'weather' }),
+    'item-004': raw(),
   }
   const view = readView('rooms/shed', model)
   assert.deepEqual(
@@ -195,7 +153,7 @@ test('a missing, unavailable or unknown state is never shown as off, closed or c
 
 test('room scenes show activation history and preserve unknown versus unavailable', () => {
   const scene = (state: string | null, unknown = false) => {
-    const item = parseEntry('item_001', raw({ kind: 'scene', group: 'scenes', state, unknown }), ROOM)
+    const item = parseEntry('item_001', raw({ kind: 'scene', group: 'scenes', state, unknown }))
     assert.ok(item)
     return describe(item, NOW)
   }
@@ -210,7 +168,7 @@ test('room scenes show activation history and preserve unknown versus unavailabl
 
 test('a scene outside the scenes group keeps its generic reading', () => {
   const read = (state: string | null) => {
-    const item = parseEntry('item_001', raw({ kind: 'scene', group: 'sensors', state, unknown: true }), ROOM)
+    const item = parseEntry('item_001', raw({ kind: 'scene', group: 'sensors', state }))
     assert.ok(item)
     return describe(item, NOW)
   }
@@ -301,12 +259,13 @@ test('calendar and attribute times are shown in local time, and unreadable ones 
     entry({ attributes: { brightness: 255, volume_level: 0.5, current_temperature: 20, device_class: 'garage_door', message: 'Hi' } }),
     NOW,
   )
+  // In one fixed order, whatever the order they came in.
   assert.deepEqual(rows, [
+    ['Current temperature', '20°'],
     ['Brightness', '100%'],
     ['Volume', '50%'],
-    ['Current temperature', '20°'],
-    ['Type', 'Garage door'],
     ['Message', 'Hi'],
+    ['Type', 'Garage door'],
   ])
   assert.deepEqual(attributeRows(entry(), NOW), [])
 })

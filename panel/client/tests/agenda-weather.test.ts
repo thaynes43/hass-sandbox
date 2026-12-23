@@ -73,8 +73,6 @@ test('no forecast means no line on any day', () => {
     [],
     [source('w')],
     [source('w', [])],
-    [admitted(source('w', 'sunny'))],
-    [admitted(source('w', [null, 'sunny', { condition: 'sunny' }, day('2031-02-30'), day('03/11/2031')]))],
     // A reading that is not a weather entry is not a forecast source.
     [source('s', [day('2031-03-10')], { kind: 'sensor' })],
     // Only days already over.
@@ -178,19 +176,13 @@ test('sources that share a label are numbered in the order they came', () => {
   assert.equal(new Set(triple).size, 3)
 })
 
-test('a source with a repeated date or a strange value adds no line at all', () => {
+// A repeated date or a strange value never leaves the gateway: its test_home_wire.py holds that contract.
+test('a day reads the same after the view model, with zero and negative temperatures', () => {
   const good = [day('2031-03-10', { condition: 'sunny' }), day('2031-03-11', { high: -0.4, low: -12.6 })]
   assert.deepEqual(shown([admitted(source('w', good))], NOON), {
     '2031-03-10': ['Sunny, high 64°, low 47°, 40% chance of precipitation'],
     '2031-03-11': ['Rainy, high 0°, low -13°, 40% chance of precipitation'],
   })
-  for (const bad of [
-    day('2031-03-11', { condition: 'snowy' }),
-    day('2031-03-12', { condition: '<b>' }),
-    { ...day('2031-03-12'), high: '70' },
-    day('2031-03-12', { low: Number.NaN }),
-    day('2031-03-12', { precipitation: 140 }),
-  ]) assert.deepEqual(shown([admitted(source('w', [...good, bad]))], NOON), {}, JSON.stringify(bad))
 })
 
 test('the calendar week is the same with or without weather, and nothing handed in is changed', () => {

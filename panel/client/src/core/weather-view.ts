@@ -59,7 +59,7 @@ function wholeDegrees(parsed: number | null, unit: string | null = null): string
 }
 
 /**
- * The entry's forecast days from today on. `readView` admits only a whole list of
+ * The entry's forecast days from today on. The gateway sends only a whole list of
  * at most seven real days in order, so nothing is checked or sorted again here. A
  * missing condition, temperature or chance of rain stays missing.
  */

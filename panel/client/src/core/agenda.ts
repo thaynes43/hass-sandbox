@@ -116,10 +116,11 @@ export function readEvent(entry: Entry, now: number): AgendaEvent | null {
   return { ...named, start: start.at, end: end?.at ?? null, allDay: start.dateOnly, firstDay: start.day, lastDay, active, ended }
 }
 
-/** Events in reading order: those happening now, then by start. Ties keep the order they came in. */
+/** Events in reading order: those happening now, then by start. In a tie one its calendar reports as on goes first. */
 export function orderEvents(events: readonly AgendaEvent[]): AgendaEvent[] {
   const at = (event: AgendaEvent): number => event.start ?? Number.MAX_SAFE_INTEGER
-  return [...events].sort((a, b) => Number(b.active) - Number(a.active) || at(a) - at(b))
+  const on = (event: AgendaEvent): number => Number(event.entry.state === 'on')
+  return [...events].sort((a, b) => Number(b.active) - Number(a.active) || at(a) - at(b) || on(b) - on(a))
 }
 
 /** Parse each reading once. In the week, past events stay in the list of sources. */
