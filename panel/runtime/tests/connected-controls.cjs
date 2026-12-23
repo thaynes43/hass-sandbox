@@ -1,11 +1,13 @@
 // Production client -> HTTPS/LAN runtime -> gateway -> simulated HA WebSocket.
-// Only the test ingress selects synthetic peers; all admission and commands are real.
+// Admission and WebSocket commands use the runtime. Playwright intercepts the
+// optional photo editor and Home card HTTP endpoints in their own checks.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { EventEmitter, once } = require('node:events')
 const { createInterface } = require('node:readline')
 const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
+const { homeCards } = require('./home-card-controls.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -331,6 +333,7 @@ async function check(browser, fixture, send) {
     await readOnlyPhotos(spectator, 403)
     await readOnlyPhotos(wall, 404)
     await photoEditor(wall)
+    await homeCards(wall, spectator, send)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
     await roomTileAlignment(wall, room, [key, shade.key])
@@ -542,6 +545,11 @@ async function check(browser, fixture, send) {
       const before = wall.observed.messages('sent', 'command').length
       await row.getByTestId('entry-action').tap()
       await row.getByTestId('entry-confirm').waitFor()
+      if (entry.group === 'garage') {
+        await row.getByRole('status').filter({ hasText: 'Open Garage door?' }).waitFor()
+        await row.getByRole('button', { name: 'Confirm open', exact: true }).waitFor()
+        assert.equal(await row.getByTestId('entry-action').count(), 0)
+      }
       assert.equal(wall.observed.messages('sent', 'command').length, before, 'first entry press only asks for confirmation')
       assert.equal((await send('controls stats')).controlCalls.length, calls)
       await row.getByTestId('entry-cancel').tap()
