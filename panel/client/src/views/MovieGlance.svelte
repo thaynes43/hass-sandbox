@@ -182,6 +182,8 @@
     --print: min((100cqw - (var(--show) - 1) * var(--gap)) / var(--show), (100cqh - var(--caption)) / 1.5);
     container-type: size;
     gap: var(--gap);
+    /* A tile is as tall as its poster and words, so the cross sits on the poster in a tall place too. */
+    align-items: center;
     justify-content: safe center;
     overflow: auto hidden;
     overscroll-behavior-x: contain;
@@ -193,8 +195,6 @@
   .titles.one { --show: 1; }
   .tile {
     position: relative;
-    display: grid;
-    align-content: center;
     flex: 0 0 calc((100% - (var(--show) - 1) * var(--gap)) / var(--show));
     scroll-snap-align: start;
   }
