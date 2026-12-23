@@ -1,7 +1,7 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
   import { toWireMetrics } from '../core/telemetry.ts'
-  import { themeLabel } from '../core/theme.ts'
+  import { themeLabel } from '../core/theme-choices.ts'
   import {
     lastReport,
     moduleFaults,

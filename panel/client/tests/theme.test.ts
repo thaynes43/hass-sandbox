@@ -6,15 +6,12 @@ import postcss from 'postcss'
 import { EVERYDAY_LAYOUT, layoutKey, loadOrder, resetOrder, saveOrder, type StorageLike } from '../src/core/layout.ts'
 import {
   DEFAULT_THEME,
-  MODES,
-  PALETTES,
   THEME_KEY,
   applyTheme,
   loadTheme,
   resolveTheme,
-  saveTheme,
-  themeLabel,
 } from '../src/core/theme.ts'
+import { MODES, PALETTES, saveTheme, themeLabel } from '../src/core/theme-choices.ts'
 import { paletteRules, rulesFor, stylesheet } from './theme-source.ts'
 
 const src = join(import.meta.dirname, '..', 'src')

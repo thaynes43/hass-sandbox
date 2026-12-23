@@ -1,5 +1,5 @@
 import { isModel } from './protocol.ts'
-import { describe, formatClock, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Notice as ReportedNotice, type Reading } from './view-model.ts'
+import { describe, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Notice as ReportedNotice, type Reading } from './view-model.ts'
 
 /**
  * The notification center's reading of one sensor: the current list of display
@@ -83,30 +83,6 @@ export function noticeScale(text: string): NoticeScale {
   return 'md'
 }
 
-/** The publisher ranks 100 urgent, 50 standard, and 25 or 10 for playful and detection notices. */
-export function priorityText(priority: number | undefined): string {
-  if (priority === undefined) return ''
-  return priority >= 100 ? 'Urgent' : priority >= 50 ? 'Standard priority' : 'Low priority'
-}
-
-/**
- * When the notice was made and how long it has left, as the deployed card words
- * it. The clock here can trail by most of a minute, so seconds are not claimed.
- */
-export function lifetimeText(notice: Notice, now: number): string {
-  if (notice.createdAt === undefined || notice.expiresAt === undefined) return ''
-  const left = notice.expiresAt * 1000 - now
-  const minutes = Math.floor(left / 60_000)
-  const hours = Math.floor(minutes / 60)
-  const rest = minutes % 60
-  const remaining =
-    left <= 0 ? 'Expired'
-    : minutes < 1 ? 'Under 1m remaining'
-    : hours < 1 ? `${minutes}m remaining`
-    : `${hours}h${rest ? ` ${rest}m` : ''} remaining`
-  return `Created ${formatClock(notice.createdAt * 1000, now)} · ${remaining}`
-}
-
 export interface NoticeSheet {
   entry: Entry
   /** The entry's existing summary, as every other view words it. */
@@ -177,11 +153,6 @@ export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): 
 export function stepPin(sheet: NoticeSheet, delta: number): Pin | null {
   const count = sheet.notices.length
   return sheet.mode === 'list' && count > 1 ? pinAt(sheet.notices, (((sheet.index + delta) % count) + count) % count) : null
-}
-
-/** Keep the text shown while the display moves on. This is the reader's place only: the publisher is not paused. */
-export function holdPin(sheet: NoticeSheet): Pin | null {
-  return stepPin(sheet, 0)
 }
 
 /** The reader's place on the Home card: the sensor it is in and the text chosen there. */

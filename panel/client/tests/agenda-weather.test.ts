@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { weekAgenda } from '../src/core/agenda.ts'
+import { weekAgenda } from '../src/core/agenda-week.ts'
 import { weekWeather } from '../src/core/agenda-weather.ts'
 import type { Entry } from '../src/core/view-model.ts'
 import type { ForecastDay } from '../src/core/weather-view.ts'

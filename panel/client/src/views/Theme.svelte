@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { MODES, PALETTES, themeLabel, applyTheme, resolveTheme, saveTheme, type ThemeChoice } from '../core/theme.ts'
+  import { applyTheme, resolveTheme, type ThemeChoice } from '../core/theme.ts'
+  import { MODES, PALETTES, themeLabel, saveTheme } from '../core/theme-choices.ts'
   import Icon from '../shell/Icon.svelte'
   import { storage, theme, themeKept } from '../shell/runtime.ts'
 
