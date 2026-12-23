@@ -568,6 +568,7 @@ returning data and sends responses with `Cache-Control: no-store`.
   `one` date, `future` for this and all later dates, or `all`. A
   calendar without an update operation, such as Google's, is changed by adding the
   new event and then removing the old one. So is every change of more than one date.
+  When a series no longer repeats, the date in the form stays and the others go.
 - **Several calendars and copies.** `into` lists the calendars for a new event, or the
   one an edited event moves to. A new event with the `source`, `revision` and dates of
   another is a copy of it, with its stored text. The new event is always added before

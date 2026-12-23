@@ -2092,6 +2092,7 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
       source: 'family', label: 'Family', available: true, create: false, revision: null,
       events: [{
         title: 'Practice', start: '2028-02-29T17:30:00-05:00', end: '2028-02-29T18:30:00-05:00',
+        day: 'Tue, Feb 29, 2028', when: '5:30 PM – 6:30 PM', times: ['5:30pm', 'until 6:30pm'], rank: 1,
         recurring: false, location: '', notes: '', edit: false, remove: false, revision: null,
       }],
     }],

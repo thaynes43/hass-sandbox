@@ -220,7 +220,7 @@ test('Home and the detail it opens draw the same view with the same words', () =
   assert.equal(card.match(/<button\b/g)?.length, 1)
   assert.match(card, /<span class="title grow ell" class:old>\{old \?\? title\}<\/span>/)
   // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.
-  assert.ok(card.includes('detail.set({ title: label, group })'))
+  assert.ok(card.includes('detail.set({ title: label, group, from: target })'))
   assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{#if entry\.photoRevision\}/)
   assert.match(sheet, /homeGroup === 'calendar' \? 'Family Calendar' : \$detail\?\.title/)
   assert.match(sheet, /<h1 class="grow ell">\{title\}<\/h1>/)

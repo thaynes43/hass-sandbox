@@ -677,6 +677,10 @@ def _settle(sent: dict[str, _Sent], target: str, rows: list[_Event]) -> None:
         del sent[key]
 
 
+def _sending(target: str, draft: _Draft, old: _Event | None) -> str:
+    return _digest([target, *draft.content, draft.rule, *((old.identity() or ()) if old else ())])
+
+
 async def _add(
     ctx: CardContext, fetcher: CalendarFetcher, sent: dict[str, _Sent], target: str, label: str, draft: _Draft,
     old: _Event | None, last: float,
@@ -685,8 +689,7 @@ async def _add(
 
     Returns whether it is there, and whether Home Assistant said that it saved it.
     """
-    uid = old.raw["uid"] if old else None
-    key = _digest([target, *draft.content, draft.rule, *((old.identity() or ()) if old else ())])
+    uid, key = old.raw["uid"] if old else None, _sending(target, draft, old)
 
     def new(row: _Event) -> bool:
         return uid is None or row.raw.get("uid") != uid
@@ -825,7 +828,8 @@ async def _handle(
         draft = _Draft(draft.data, rules.kept(series, timed=len(draft.data["dtstart"]) > 10))
     if stays and draft.content == chosen.content and (scope == "one" and not draft.rule or rules.same(series, draft.rule)):
         raise _Told("Nothing has changed.")
-    if stays and features & 4 and not draft.rule:
+    # In place only for one event. A series that no longer repeats loses its other dates below.
+    if stays and features & 4 and not draft.rule and (scope == "one" or not chosen.recurring):
         identity = chosen.identity()
         assert identity is not None
         await _acknowledged(ctx.change_calendar_event(target, "edit", *identity, draft.data))
@@ -838,7 +842,7 @@ async def _handle(
             raise ValueError("unconfirmed")
         return {"confirmed": True, "text": "Event saved."}
 
-    if scope == "all":
+    if scope == "all" and draft.rule:
         draft = _whole(draft, chosen, await _first_day(ctx, fetcher, target, member, series, started))
     elif scope == "future" and "COUNT=" in draft.rule:
         # The number counts the whole series, so the dates that stay have used some of it.
@@ -888,6 +892,7 @@ async def _replace(
         await _take_out(ctx, fetcher, target, window, before, chosen, scope, started)
     except ValueError:
         return {"confirmed": False, "text": "The changed event is saved, but the old one is still there. Try again, or delete the old one."}
-    for key in [key for key, event in sent.items() if event.replaces and event.window == draft.window]:
-        del sent[key]
+    for _, entity in into:
+        # Only this change. Another display may still have to remove its own old event.
+        sent.pop(_sending(entity, draft, chosen), None)
     return {"confirmed": True, "text": "Event saved."}

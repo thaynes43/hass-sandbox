@@ -40,10 +40,14 @@ def _refused(reply: dict[str, Any]) -> Refused:
 _RULE = re.compile(r"FREQ=(?:DAILY|WEEKLY|MONTHLY|YEARLY)(?:;[A-Z]{2,10}=[A-Z0-9,+-]{1,120}){0,8}")
 
 
+# What a person can type is limited in the form. A longer text of the calendar goes back unchanged.
+_MAX_TEXT = 65_536
+
+
 def _calendar_fields(event: object) -> bool:
     return (
         type(event) is dict and event.keys() == {"dtstart", "dtend", "summary", "description", "location"}
-        and all(type(value) is str and len(value) <= 8192 for value in event.values())
+        and all(type(value) is str and len(value) <= _MAX_TEXT for value in event.values())
     )
 
 

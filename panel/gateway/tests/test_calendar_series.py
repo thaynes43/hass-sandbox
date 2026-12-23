@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta
@@ -32,6 +33,7 @@ class Calendar(Context):
         self.hidden: set[str] = set()
         self.refuse: set[str] = set()
         self.reads: list[tuple[str, str]] = []
+        self.ids = itertools.count(1)
 
     def add(self, uid: str, start: str, end: str, title: str = "Swim class", rule: str = "", target: str = TARGET, **more: str) -> None:
         self.kept[target][uid] = {"start": start, "end": end, "summary": title, "rrule": rule, "gone": set(), "own": {}, **more}
@@ -91,10 +93,10 @@ class Calendar(Context):
         if kind == "call_service":
             data, target = message["service_data"], message["target"]["entity_id"]
             start, end = (next(value for key, value in data.items() if key.startswith(edge)) for edge in ("start_", "end_"))
-            self.add(f"new-{len(self.calls)}", start, end, data["summary"], target=target, location=data["location"], description=data["description"])
+            self.add(f"new-{next(self.ids)}", start, end, data["summary"], target=target, location=data["location"], description=data["description"])
         elif kind == "calendar/event/create":
             data = message["event"]
-            self.add(f"new-{len(self.calls)}", data["dtstart"], data["dtend"], data["summary"], data["rrule"], message["entity_id"],
+            self.add(f"new-{next(self.ids)}", data["dtstart"], data["dtend"], data["summary"], data["rrule"], message["entity_id"],
                      location=data["location"], description=data["description"])
         else:
             self._change(message)
@@ -308,6 +310,16 @@ def test_changing_the_series_keeps_its_first_date(flags: int) -> None:
     assert len(calendar.reads) < 45
 
 
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize(("scope", "left"), [("future", [day for day in TUESDAYS if day < "2026-03-17"]), ("all", [])])
+def test_a_series_that_no_longer_repeats_leaves_the_date_in_the_form(scope: str, left: list[str], flags: int) -> None:
+    calendar = weekly(flags)
+    body = calendar.ask("edit", "2026-03-17", scope=scope, repeat="")
+    body["form"]["title"] = "Diving class"
+    assert calendar.run(**body) == {"confirmed": True}
+    assert (calendar.dates("Diving class"), calendar.dates("Swim class")) == (["2026-03-17"], left)
+
+
 def test_the_first_date_is_found_across_a_long_pause_other_weekdays_and_a_moved_start() -> None:
     calendar = weekly(start="2025-09-02", rule="FREQ=WEEKLY;BYDAY=TU,SA")
     event = calendar.kept[TARGET]["class"]
@@ -388,6 +400,27 @@ def test_an_old_event_that_does_not_go_is_named_and_a_second_try_adds_nothing() 
     assert calendar.run(**body) == {"confirmed": True}
     assert calendar.writes == ["call_service", "calendar/event/delete", "calendar/event/delete"]
     assert calendar.dates("Swim class") == TUESDAYS
+
+
+def test_a_finished_change_leaves_the_second_try_of_another_display_alone() -> None:
+    calendar = weekly()
+    calendar.add("party", "2026-03-17", "2026-03-18", "Party")
+    party = calendar.ask("edit", "2026-03-17", of="Party", notes="Bring a cake")
+    calendar.refuse = {"calendar/event/delete"}
+    assert calendar.run(**party) == {"confirmed": False}
+    calendar.refuse = set()
+    calendar.done("edit", "2026-03-17", to="19:00")
+    assert calendar.run(**party) == {"confirmed": True}, calendar.said
+    assert calendar.dates("Party") == ["2026-03-17"] and not calendar.sent
+
+
+@pytest.mark.parametrize("flags", [GOOGLE, LOCAL])
+@pytest.mark.parametrize("scope", ["one", "all"])
+def test_very_long_notes_stay_when_something_else_changes(scope: str, flags: int) -> None:
+    calendar = weekly(flags)
+    notes = calendar.kept[TARGET]["class"]["description"] = "Bring a towel\n" * 800
+    calendar.done("edit", "2026-03-17", scope=scope, to="19:00")
+    assert {row["description"].strip() for row in calendar.rows()} == {notes.strip()} and len(notes) > 8192
 
 
 def test_moving_an_event_to_another_calendar() -> None:
