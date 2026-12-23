@@ -1201,10 +1201,12 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
     assert.equal(boardReading?.boardFrame, expected)
     assert.deepEqual(boardReading.attributes, {})
   }
-  const showsReadings = async (surface, prefix, status) => {
-    await surface.getByTestId('board-frame').waitFor({ state: 'detached' })
-    await surface.getByTestId(prefix + '-board_status').getByText(status, { exact: true }).waitFor()
-    await surface.getByTestId(prefix + '-board_image').getByText(/^ok$/i).waitFor()
+  // Without a frame the flaps stay, blank, and one line on them says why. No raw reading shows.
+  const showsNote = async (surface, note) => {
+    const frame = surface.getByTestId('board-frame')
+    await frame.locator('strong').getByText(note, { exact: true }).waitFor()
+    assert.deepEqual(await frame.locator('span').evaluateAll(cells => cells.map(cell => cell.textContent)), Array(132).fill(' '))
+    assert.equal(await surface.getByText(/^ok$|\d{4}-\d\d-\d\dT/i).count(), 0)
     assert.equal(Object.hasOwn(boardReading, 'boardFrame'), false)
   }
   const fitsHome = async () => {
@@ -1280,15 +1282,13 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await id('board-ttl').getByText('Expired').waitFor()
   // An idle controller still reports sleep and upcoming automations.
   await send('board idle')
-  await detail.getByTestId('board-frame').waitFor({ state: 'detached' })
-  await detail.getByText('No frame available').waitFor()
-  await detail.getByText('Sleeping until 7:30 AM').waitFor()
+  await showsNote(detail, 'Sleeping until 7:30 AM')
   await id('board-ttl').getByText('No expiry reported').waitFor()
   await id('board-schedule').getByText('Nothing queued').waitFor()
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
   await id('board-info').tap()
-  await showsReadings(detail, 'detail', /^ok$/i)
+  await id('detail-board_status').getByText(/^ok$/i).waitFor()
   await back.tap()
   await card.tap()
   await id('board-schedule').waitFor()
@@ -1317,18 +1317,17 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await page.setViewportSize({ width: 1920, height: 1080 })
 
   await send('board malformed')
-  await showsReadings(card, 'entry', /^ok$/i)
+  await showsNote(card, 'No frame available')
   await card.tap()
-  await detail.getByText('No frame available').waitFor()
+  await showsNote(detail, 'No frame available')
   await detail.getByText('Manual', { exact: true }).waitFor()
-  assert.equal(await detail.getByTestId('board-frame').count(), 0)
   await send('board update')
   await showsFrame(detail, updated)
   assert.equal(await detail.getByText('No frame available').count(), 0)
   await send('board lost')
-  await showsReadings(detail, 'detail', 'Unavailable')
+  await showsNote(detail, 'Vestaboard is not reporting')
   await back.tap()
-  await showsReadings(card, 'entry', 'Unavailable')
+  await showsNote(card, 'Vestaboard is not reporting')
 
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])

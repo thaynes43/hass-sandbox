@@ -8,7 +8,7 @@ import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
 import { boardDetail, boardTime } from '../src/core/board-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { HOME_GROUP_IDS, ROOM_GROUPS, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { HOME_GROUP_IDS, ROOM_GROUPS, boardNote, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
 // The Board's display as a grid of cells (OP1043 H12). Every frame, key and label below is made up for the test.
 
@@ -52,8 +52,8 @@ const PLAIN: Entry = { key: 'board_001', label: 'Made-up board', group: 'board',
 
 test('an idle Board can report a schedule independently of its frame', () => {
   const idle = { boardFrame: undefined, boardStatus: { sleeping: true, scheduled: [] } }
-  assert.deepEqual(board(idle), { ...PLAIN, hasBoardStatus: true })
-  assert.deepEqual(board({ ...idle, boardFrame: 'broken' }), { ...PLAIN, hasBoardStatus: true })
+  assert.deepEqual(board(idle), { ...PLAIN, hasBoardStatus: true, boardSleep: 'Sleeping' })
+  assert.deepEqual(board({ ...idle, boardFrame: 'broken' }), { ...PLAIN, hasBoardStatus: true, boardSleep: 'Sleeping' })
   for (const patch of [{ state: null }, { kind: 'image' }, { group: 'health' }, { boardStatus: [] }, { boardStatus: null }]) {
     assert.equal(board({ ...idle, ...patch }).hasBoardStatus, undefined)
   }
@@ -199,22 +199,44 @@ const card = read('../src/views/GroupCard.svelte')
 const sheet = read('../src/views/Detail.svelte')
 
 /** The cells the shared view draws for a frame, from its own server render: no browser and nothing fetched. */
-async function drawn(frame: string): Promise<{ html: string; cells: { color: string | undefined; text: string }[] }> {
+async function drawn(frame?: string, note?: string): Promise<{ html: string; cells: { color: string | undefined; text: string }[] }> {
   const { js, warnings } = compile(view, { filename: 'BoardFrame.svelte', generate: 'server' })
   assert.deepEqual(warnings, [])
   const code = js.code.replace(/from '(svelte[^']*)'/g, (_, name: string) => `from '${import.meta.resolve(name)}'`)
-  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ frame: string }> }
-  const html = render(module.default, { props: { frame } }).body.replaceAll(/<!--[^>]*-->/g, '')
+  const module = await import(`data:text/javascript,${encodeURIComponent(code)}`) as { default: Component<{ frame?: string; note?: string }> }
+  const html = render(module.default, { props: { frame, note } }).body.replaceAll(/<!--[^>]*-->/g, '')
   const unescape = (text: string) => text.replaceAll('&lt;', '<').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
   const found = [...html.matchAll(/<span(?: data-color="([a-h])")?>([^<]*)<\/span>/g)]
   return { html, cells: found.map((cell) => ({ color: cell[1], text: unescape(cell[2]) })) }
 }
 
+test('a board with nothing to show says why, and never shows a raw reading', async () => {
+  // As on the wall when AppDaemon stops: the status is gone and the picture's own state is a moment.
+  const image = parseEntry('board_002', raw({ kind: 'image', state: '2031-01-06T09:15:42.123456+00:00', boardFrame: undefined }), HOME)
+  assert.ok(image)
+  assert.doesNotMatch(describe(image, NOW).value, /\d{4}-\d\d|T\d\d:|\+00/)
+  assert.match(describe(image, NOW).value, /\d{1,2}:\d\d/)
+  assert.equal(boardNote(undefined), 'Vestaboard is not reporting')
+  assert.equal(boardNote(board({ state: null, boardFrame: undefined })), 'Vestaboard is not reporting')
+  assert.equal(boardNote(board({ boardFrame: undefined, boardStatus: {} })), 'No frame available')
+  // A sleeping board is blank on purpose. A wake time that is not one is left out.
+  const asleep = (wake: unknown, boardFrame?: string) => boardNote(board({ boardFrame, boardStatus: { sleeping: true, wake } }))
+  assert.equal(asleep('7:30 AM', BLANK), 'Sleeping until 7:30 AM')
+  assert.equal(asleep('7:30 AM'), 'Sleeping until 7:30 AM')
+  assert.equal(asleep('<b>soon</b>', BLANK), 'Sleeping')
+  // A message still up, or a blank frame someone sent, needs no explanation.
+  assert.equal(asleep('7:30 AM', FRAME), '')
+  assert.equal(boardNote(board({ boardFrame: BLANK, boardStatus: { sleeping: false } })), '')
+  // The line sits on blank flaps, which are all still there, and names the picture.
+  const { html } = await drawn(undefined, 'Vestaboard is not reporting')
+  assert.match(html, /aria-label="Vestaboard is not reporting">(?:<span> <\/span>){132}<strong[^>]*>Vestaboard is not reporting<\/strong><\/span>$/)
+})
+
 test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {
   const { html, cells: shown } = await drawn(FRAME)
   assert.match(html, /^<span class="vb" data-testid="board-frame" role="img" aria-label="[^"]+">(?:<span(?: data-color="[a-h]")?>[^<]*<\/span>){132}<\/span>$/)
   assert.match(html.replace(/ +/g, ' '), /aria-label="red orange MADE-UP BOARD 2031!.*red orange yellow green blue violet white black"/)
-  assert.match(card, /aria-label=\{board \? label : undefined\}/)
+  assert.ok(card.includes("aria-label={group === 'board' ? blank || label : undefined}"))
   assert.equal(shown.length, 132)
   for (const [at, char] of [...FRAME].entries()) {
     const chip = CHIPS.includes(char)
@@ -232,7 +254,7 @@ test('the grid has 132 cells in order: one character each, and a colour in place
 test('the view is text in spans only: nothing to press, load or inject', () => {
   assert.deepEqual(compile(view, { filename: 'BoardFrame.svelte', generate: 'client' }).warnings, [])
   const markup = view.replace(/<(script|style)[\s\S]*?<\/\1>/g, '')
-  assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
+  assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span', 'strong'])
   assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console/)
   assert.ok(markup.includes('{#each frame as cell, at (at)}'))
   assert.ok(markup.includes("<span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>"))
@@ -241,15 +263,16 @@ test('the view is text in spans only: nothing to press, load or inject', () => {
   for (const chip of CHIPS) assert.ok(chip > 'Z', chip)
 })
 
-test('Home and the detail it opens draw the same view, and fall back to the readings without a frame', () => {
+test('Home and the detail it opens draw the same view with the same words', () => {
   for (const [name, source] of [['GroupCard.svelte', card], ['Detail.svelte', sheet]] as const) {
     assert.deepEqual(compile(source, { filename: name, generate: 'client' }).warnings.map((warning) => warning.code), [], name)
     assert.match(source, /^\s*import BoardFrame from '\.\/BoardFrame\.svelte'$/m, name)
     assert.equal(source.match(/<BoardFrame\b/g)?.length, 1, name)
   }
-  // The card keeps its heading and its one button. The grid stands in for the rows only while a frame is valid.
-  assert.ok(card.includes('const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)'))
-  assert.match(card, /\{:else if board\}\s*<BoardFrame frame=\{board\} \/>\s*\{:else if weather\}/)
+  // The card keeps its heading and its one button. The grid always stands in for the rows.
+  assert.match(card, /\{:else if group === 'board'\}\s*<BoardFrame frame=\{board\?\.boardFrame\} note=\{blank\} \/>\s*\{:else if weather\}/)
+  assert.ok(card.includes("const blank = $derived(group === 'board' ? boardNote(board) : '')"))
+  assert.ok(sheet.includes('<BoardDetail frame={board.boardFrame} note={boardNote(board)} '))
   assert.equal(card.match(/<button\b/g)?.length, 1)
   assert.match(card, /<span class="title grow ell">\{title\}<\/span>/)
   // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.

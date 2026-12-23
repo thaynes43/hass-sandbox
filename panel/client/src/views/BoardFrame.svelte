@@ -1,15 +1,16 @@
 <script lang="ts">
   // The Board's display, read only: 132 cells in row order. A character is shown as written, and a to h is a colour.
-  let { frame }: { frame: string } = $props()
+  // A note says why the flaps are blank, so an empty board never looks like a broken one.
+  let { frame = ' '.repeat(132), note = '' }: { frame?: string; note?: string } = $props()
   const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'white', 'black']
   // Separate rows before speaking them so words never run together at a line break.
-  const description = $derived(frame.match(/.{22}/g)?.join(' ').replace(/([a-h])\1*/g, (_, code: string) => ' ' + colors[code.charCodeAt(0) - 97] + ' ').trim() || 'Blank board')
+  const description = $derived(frame.match(/.{22}/g)?.join(' ').replace(/([a-h])\1*/g, (_, code: string) => ' ' + colors[code.charCodeAt(0) - 97] + ' ').trim() || note || 'Blank board')
 </script>
 
 <span class="vb" data-testid="board-frame" role="img" aria-label={description}>
   {#each frame as cell, at (at)}
     <span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>
-  {/each}
+  {/each}{#if note}<strong>{note}</strong>{/if}
 </span>
 
 <style>
@@ -21,6 +22,7 @@
    * These rules are global because the editors draw single flaps of their own.
    */
   :global(.vb) {
+    position: relative;
     display: grid;
     grid-template: repeat(6, auto) / repeat(22, auto);
     place-content: center;
@@ -37,9 +39,23 @@
     margin: calc(var(--flap) * 0.21) calc(var(--flap) * -0.055);
     transform: scaleX(0.74);
     border-radius: calc(var(--flap) * 0.13);
-    background: #232426 linear-gradient(#fff1, #fff0 48%, #000a 48%, #000a 52%, #0002 52%);
+    background: #232426 linear-gradient(#fff1, #fff0 48%, #0006 48%, #0006 52%, #0001 52%);
     color: #fff;
     font: 620 calc(var(--flap) * 1.46) / 1 var(--font);
+  }
+  :global(.vb > strong) {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    max-width: 90%;
+    padding: 0.5em 1em;
+    transform: translate(-50%, -50%);
+    border-radius: 2em;
+    background: #101112;
+    color: #e8eaf0;
+    font: 500 clamp(14px, 1.7vh, 20px) / 1.2 var(--font);
+    text-align: center;
+    white-space: nowrap;
   }
   /* The colours of the real flaps. */
   :global(.vb > [data-color='a']) { background-color: #da291c; }

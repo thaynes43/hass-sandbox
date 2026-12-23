@@ -10,7 +10,7 @@
   import { cameraDemand, cameraEntries } from '../core/camera-demand.ts'
   import { detail, route, session, now, themeOpen, view } from '../shell/runtime.ts'
   import { bannerText } from '../core/status.ts'
-  import { healthReadings, type Entry } from '../core/view-model.ts'
+  import { boardNote, healthReadings, type Entry } from '../core/view-model.ts'
 
   let sheetNode = $state.raw<globalThis.HTMLElement>()
   let behavior: ReturnType<typeof sheet> | undefined
@@ -98,7 +98,7 @@
   const alternate = $derived($detail?.group === 'timers' ? { group: 'countdown', title: 'Countdown' }
     : $detail?.group === 'countdown' ? { group: 'timers', title: 'Timers' } : null)
   const homeGroup = $derived($view.viewId === 'home' && !$detail?.key ? $detail?.group : undefined)
-  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) : undefined)
+  const board = $derived(homeGroup === 'board' ? entries.find(entry => entry.boardFrame || entry.hasBoardStatus) ?? entries[0] : undefined)
   // Generic readings remain visible when a binding supplies status but no media source.
   const cameras = $derived(homeGroup === 'cameras' ? cameraEntries(entries) : [])
   const cctv = $derived(homeGroup === 'cameras' && cameras.length > 0)
@@ -156,7 +156,7 @@
   {:else if homeGroup === 'calendar' && CalendarAgenda}
     <CalendarAgenda {entries} now={$now} weather={$view.byGroup.weather} />
   {:else if BoardDetail && board && !$detail?.boardInfo}
-    <BoardDetail frame={board.boardFrame} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
+    <BoardDetail frame={board.boardFrame} note={boardNote(board)} now={$now} raw={$live.model?.[board.key]} offline={!!bannerText($live)}
       more={() => $detail && detail.set({ ...$detail, boardInfo: true })} />
   {:else if homeGroup === 'movies' && MovieDetail}
     <MovieDetail {entries} now={$now} initial={$detail?.movie} />

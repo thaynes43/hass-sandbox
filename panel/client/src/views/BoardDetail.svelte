@@ -12,8 +12,8 @@
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import BoardFrame from './BoardFrame.svelte'
 
-  let { frame, raw, now, offline, more }: {
-    frame?: string; raw: unknown; now: number; offline: boolean; more: () => void
+  let { frame, note, raw, now, offline, more }: {
+    frame?: string; note?: string; raw: unknown; now: number; offline: boolean; more: () => void
   } = $props()
   const report = $derived(boardDetail(raw))
   const scheduled = $derived(report.scheduled?.filter(event => event.at > now))
@@ -74,19 +74,15 @@
       <div class="grow"><p class="muted">{offline ? 'Last reported frame' : 'On the board now'}</p><h2 class="ell">{report.source ?? 'Unavailable'}</h2></div>
       <div class="end" data-testid="board-ttl"><p class="muted">Until</p><p>{boardTime(report.expires, now, offline) || 'No expiry reported'}</p></div>
     </div>
-    {#if frame}
-      <BoardFrame {frame} />
-    {:else}
-      <p class="grow muted">No frame available</p>
-    {/if}
+    <div class="hung"><BoardFrame {frame} {note} /></div>
     <div class="choices">
-      {#if report.sleep}<p class="warn">{report.sleep}</p>{/if}
+      {#if report.sleep && report.sleep !== note}<p class="warn">{report.sleep}</p>{/if}
       <span class="grow"></span>
       <button type="button" class="chip" data-testid="board-info" onclick={more}>More info</button>
     </div>
   </section>
   <section class="card stack">
-    <button type="button" class="chip" data-testid="board-queue" aria-expanded={expanded}
+    <button type="button" class="queue" data-testid="board-queue" aria-expanded={expanded}
       disabled={!report.sequence?.length && !scheduled?.length}
       onclick={() => expanded = !expanded}>
       <span class="grow">Queue {report.sequence && scheduled ? '· ' + (report.sequence.length + scheduled.length) : ''}</span>{expanded ? 'Show less' : 'Show all'}
@@ -128,7 +124,14 @@
   .live > .grow { display: grid; }
   .live :global(.vb) { width: 118px; }
   .board-panel { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1.7fr) minmax(320px, 1fr); gap: var(--gap); }
-  .preview :global(.vb) { container-type: size; flex: 1; min-height: 0; }
+  /* The board in its own frame, as large as the space allows in either direction. */
+  .hung { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
+  .hung > :global(.vb) { width: min(100%, 100cqh * 2.06); padding: 2.4%; border-radius: var(--inner, 10px); background: #101112; }
+  /* A heading that folds its list, not a call to action. */
+  .queue { display: flex; align-items: center; min-height: 48px; margin: -8px 0; font: 600 17px/22px var(--font); }
+  .board button.queue { background: none; color: inherit; }
+  .queue:not(:disabled)::after { content: '›'; margin-left: 10px; font-size: 22px; color: var(--muted); transform: rotate(-90deg); }
+  .queue[aria-expanded='false']::after { transform: rotate(90deg); }
   .end { text-align: right; }
   .slot { padding: 6px 0; }
   .scroll { flex: 1; min-height: 0; }

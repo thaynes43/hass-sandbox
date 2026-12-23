@@ -53,7 +53,7 @@ export const EVERYDAY_LAYOUT: LayoutDefinition = {
     { id: 'locks', label: 'Locks' },
     { id: 'cameras', label: 'Cameras' },
     { id: 'climate', label: 'Climate' },
-    { id: 'board', label: 'Board' },
+    { id: 'board', label: 'Vestaboard' },
     { id: 'calendar', label: 'Calendar' },
     { id: 'movies', label: 'Movies' },
     { id: 'photos', label: 'Photos' },
