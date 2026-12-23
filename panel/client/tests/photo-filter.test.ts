@@ -212,7 +212,11 @@ test('the card and the detail sheet show the reading with no new control', () =>
   const exit = sheet.match(cameraExit)?.[1] ?? ''
   assert.match(exit, /class="exit-cctv" id="detail-back" aria-label="Back to Home"/)
   assert.match(exit, /onclick=\{\(\) => detail\.set\(null\)\}/)
-  const buttons = sheet.replace(cameraExit, '').replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
+  // After a fault the content has one button. It only draws the content again.
+  const fault = /\{#snippet failed\(error, reset\)\}([^]*?)\{\/snippet\}/
+  assert.deepEqual(sheet.match(fault)?.[1].match(/<button\b[^>]*>/g), ['<button type="button" class="chip" onclick={retryOf(error, reset)}>'])
+  assert.ok(sheet.includes('const retryOf = (_error: unknown, reset: () => void) => reset'))
+  const buttons = sheet.replace(cameraExit, '').replace(fault, '').replace(/\{#if alternate && [^}]+\}[^]*?\{\/if\}/, '').match(/<button\b[^]*?<\/button>/g) ?? []
   assert.equal(buttons.length, 2)
   assert.match(buttons[0], /data-sheet-handle/)
   assert.match(buttons[1], /id="detail-back"/)
