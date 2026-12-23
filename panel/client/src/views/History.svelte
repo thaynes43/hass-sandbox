@@ -10,8 +10,8 @@
   let { entry, few, plain, title }: { entry: Entry; few?: boolean; plain?: boolean; title?: string } = $props()
 
   interface Picture {
-    note: string; line?: string[]; bars?: [left: number, width: number, look: string, word: string][]
-    marks?: [place: number, hour: string][]; points?: [end: number, text: string][]; rows?: [look: string, word: string, when: string][]
+    note: string; line?: string[]; bars?: [left: number, width: number, fill: string, word: string, ink: string][]
+    marks?: [place: number, hour: string][]; points?: [end: number, text: string][]; rows?: [fill: string, word: string, when: string][]
   }
   const live = session.state
   const epoch = $derived($live.phase === 'live' && $live.requestedViewId === $live.viewId && $live.epoch)
@@ -52,70 +52,62 @@
   const reading = $derived(touched < 0 ? undefined : picture?.points?.find(([end]) => touched < end)?.[1])
 </script>
 
+{#snippet drawing()}
+  <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={picture?.line?.[0]} /><path d={picture?.line?.[1]} /><path class="aim" d={picture?.line?.[2]} /></svg>
+{/snippet}
+
 {#if few ? picture !== null : picture}
-  <section class="history {plain ? 'plain' : few ? 'card few' : 'card'}" data-testid="history-{entry.key}">
-    <h2>{title ?? 'Last 24 hours'}</h2>
-    <p role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
-    {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" onclick={() => { more += 48 }}>Earlier changes</button>{/if}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
-      {#if picture?.line || few && (!told || entry.kind === 'climate')}
-        <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={picture?.line?.[0]} /><path d={picture?.line?.[1]} /><path class="aim" d={picture?.line?.[2]} /></svg>
-      {/if}
-      {#if told}<div class="bar">{#each picture?.bars as [left, width, look, word], at (at)}<span class="{look}" style:left="{left}%" style:width="{width}%">{word}</span>{/each}</div>{/if}
-      {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
-      {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
-    </div>
-    {#if told}
-      <div class="log">
-        {#each picture?.rows?.slice(0, count) as [look, word, when], at (at)}
-          <p class="{look}">{#if word[131]}<BoardFrame frame={word} />{:else}<span class="grow">{word}</span>{/if}{when}</p>
-        {/each}
+  {#if plain}
+    <div class="plain muted" data-testid="history-{entry.key}">{#if picture?.line}{@render drawing()}{:else}{picture?.note}{/if}</div>
+  {:else}
+    <section class="history card muted line" data-testid="history-{entry.key}">
+      <h2>{title ?? 'Last 24 hours'}</h2>
+      <p role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
+      {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" class:last={!few} onclick={() => { more += 48 }}>Earlier changes</button>{/if}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
+        {#if picture?.line || few && (!told || entry.kind === 'climate')}{@render drawing()}{/if}
+        {#if told && (few || picture?.bars?.length)}<div class="bar">{#each picture?.bars as [left, width, fill, word, ink], at (at)}<span style:left="{left}%" style:width="{width}%" style:background="{fill}" style:color="{ink}">{word}</span>{/each}</div>{/if}
+        {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
+        {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
       </div>
-    {/if}
-  </section>
+      {#if told}
+        <div class="log" class:few>
+          {#each picture?.rows?.slice(0, count) as [fill, word, when], at (at)}
+            <p class="row">{#if word[131]}<BoardFrame frame={word} />{:else}{#if fill}<span class="dot" style:background="{fill}"></span>{/if}<span class="grow">{word}</span>{/if}{when}</p>
+          {/each}
+        </div>
+      {/if}
+    </section>
+  {/if}
 {/if}
 
 <style>
   /* It keeps all its rows: the page around it scrolls. */
-  .history { display: flex; flex-wrap: wrap; min-height: auto; align-items: center; gap: 12px 24px; color: var(--muted); font: var(--detail); }
+  .history { flex-wrap: wrap; row-gap: 12px; min-height: auto; font: var(--detail); }
   h2 { font: var(--label); }
-  h2, [role='status'], .log span { color: var(--ink); }
+  h2, [role='status'], .grow { color: var(--ink); }
   [role='status'] { flex: 1; min-height: var(--tap); align-content: center; }
-  .field { position: relative; width: 100%; padding-bottom: 34px; touch-action: pan-y; }
+  .last { order: 1; }
+  .field, .log, svg { width: 100%; }
+  .field { position: relative; padding-bottom: 34px; touch-action: pan-y; }
   .field > * { pointer-events: none; }
-  svg { display: block; width: 100%; height: clamp(130px, 26vh, 300px); overflow: visible; }
-  path { fill: none; stroke: var(--primary); stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-  .area { fill: color-mix(in srgb, var(--primary) 16%, transparent); stroke: none; }
+  svg { display: block; height: clamp(130px, 26vh, 300px); overflow: visible; stroke: var(--primary); stroke-width: 2.5px; }
+  path { vector-effect: non-scaling-stroke; }
+  .area { fill: var(--primary); stroke: none; opacity: 0.16; }
   .aim { stroke: var(--muted); stroke-dasharray: 2 7; }
   .bar { position: relative; height: 48px; margin-top: 10px; overflow: hidden; border-radius: var(--inner); background: var(--high); }
-  .bar:empty { display: none; }
-  .bar > *, .log p::before { background: color-mix(in oklab, var(--tone, var(--primary)) var(--part, 100%), var(--surface)); }
+  .bar > *, .mark, .finger { position: absolute; bottom: 0; }
   /* A moment of motion stays visible: a day is wider than any screen. */
-  .bar span { position: absolute; inset-block: 0; min-width: 2px; overflow: hidden; align-content: center; text-indent: 8px; white-space: nowrap; color: var(--on, var(--ink)); }
-  .s0, .s2, .warm, .cool { --on: var(--surface); }
-  .s1 { --part: 40%; }
-  .s2 { --part: 72%; }
-  .s3 { --part: 24%; }
-  .warm { --tone: var(--warm); }
-  .cool { --tone: var(--cool); }
-  .idle { --tone: var(--high); }
-  .na { --tone: var(--muted); --part: 34%; }
-  .mark { position: absolute; bottom: 0; translate: -50%; }
-  .finger { position: absolute; inset: 0 auto 28px; width: 2px; background: var(--ink); }
-  .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; width: 100%; }
-  .log p { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  .log .grow { white-space: normal; }
+  .bar > * { top: 0; min-width: 2px; overflow: hidden; align-content: center; text-indent: 8px; white-space: nowrap; }
+  .mark { translate: -50%; }
+  .finger { top: 0; bottom: 28px; width: 2px; background: var(--ink); }
+  .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; align-content: start; }
+  .few { min-height: 135px; }
+  .row { min-height: 44px; border-bottom: 1px solid var(--line); }
+  .dot { width: 14px; height: 14px; border-radius: 50%; }
   .log :global(.vb) { flex: 1; max-width: 210px; margin-block: 10px; }
-  /* Beside the words there is room for it in a sheet of its own width only. */
-  .history:not(.few) button { order: 1; }
-  .few .bar { display: block; }
-  .few .log { min-height: 135px; align-content: start; }
-  .log p::before { width: 14px; height: 14px; border-radius: 50%; content: ''; }
-  .log .none::before { display: none; }
   /* The lower row of a tile, which takes the touch. */
-  .plain { min-height: 0; align-self: end; gap: 0; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; pointer-events: none; }
-  .plain h2 { display: none; }
-  .plain p { min-height: 0; padding: 0 16px; }
-  .plain :is(.field, svg) { height: 100%; padding: 0; }
+  .plain { align-self: end; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; font: var(--detail); text-indent: 16px; pointer-events: none; }
+  .plain svg { height: 100%; }
 </style>

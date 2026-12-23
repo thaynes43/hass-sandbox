@@ -13,6 +13,7 @@ from httpx2 import ASGITransport, AsyncClient, Response
 
 from panel_gateway.board_shown import SHOWN
 from panel_gateway.connected import BOARD_PUBLISHER
+from panel_gateway.history_view import LOOKS
 from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.room_history import (
     KEEP,
@@ -38,6 +39,7 @@ from tests.harness import ORIGIN, async_test, of_type
 from tests.test_lan_controls import FIRST, READER, LanHarness, approval, identities
 from tests.test_room_device_policy import OTHER, ROOM, binding
 
+LOOK = {fill: look for look, (fill, _) in LOOKS.items()}
 POWER = "sensor.fixture_heater_power"
 WASHER = "sensor.fixture_washer"
 HEAT = "climate.fixture_heat"
@@ -196,9 +198,11 @@ async def test_a_device_answers_with_the_words_of_its_tile_and_when_each_began(a
         reply = await h.ask(epoch, item_key(ROOM, WASHER), "24", address=address)
         body = reply.json()
         # The recorder had not written the newest change yet. HA's own live state adds it.
-        assert [row[:2] for row in body["rows"]] == [["s0", "Running"], ["idle", "End"], ["na", "Unavailable"]]
+        assert [[LOOK[fill], word] for fill, word, _ in body["rows"]] == [["s0", "Running"], ["idle", "End"], ["na", "Unavailable"]]
         assert body["note"] == "Running 1 time, 10 min in all · Changed 10 minutes ago" and body["rows"][0][2].endswith(" · now")
-        assert body["bars"] == [[0.463, 98.842, "idle", "End"], [0.116, 0.347, "na", ""], [99.306, 0.694, "s0", ""]]
+        assert [[left, width, LOOK[fill], word] for left, width, fill, word, _ in body["bars"]] == [
+            [0.463, 98.842, "idle", "End"], [0.116, 0.347, "na", ""], [99.306, 0.694, "s0", ""],
+        ]
         assert h.reader.asked == [(WASHER, NOW - DAY, False)] and WASHER not in reply.text
         assert not h.ha.statistics_reads and not h.ha.service_calls
 
@@ -267,7 +271,7 @@ async def test_what_a_thermostat_does_now_is_known_before_its_state_changes() ->
         h.ha.connections[-1].push({"id": h.gateway.upstream._sub_id, "type": "event", "event": {"c": {HEAT: {"+": {"a": {"hvac_action": "heating"}}}}}})
         await h.clock.advance(0)
         (row,) = (await h.ask(epoch, key, "24")).json()["rows"]
-        assert row[:2] == ["warm", "Heating"] and row[2].endswith(" · now") and len(h.reader.asked) == 2
+        assert row[:2] == ["var(--warm)", "Heating"] and row[2].endswith(" · now") and len(h.reader.asked) == 2
 
 
 @async_test

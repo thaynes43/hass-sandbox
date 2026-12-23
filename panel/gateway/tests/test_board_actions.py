@@ -462,7 +462,7 @@ def test_the_library_is_ordered_and_narrowed_as_on_the_card() -> None:
     page = ask(ctx, op="library", category="message", page=0, sort="best", creator="Gone", stars="2")
     assert [(row["key"], row["label"], row["value"]) for row in page["filters"]] == [
         ("sort", "Order", "best"), ("creator", "Creator", ""), ("stars", "Rating", "2")]
-    assert page["filters"][0]["options"] == [("new", "Newest"), ("old", "Oldest"), ("best", "Highest rated"), ("by", "By creator")]
+    assert page["filters"][0]["options"] == [("new", "Newest"), ("old", "Oldest"), ("best", "Top rated"), ("by", "By creator")]
     assert page["filters"][1]["options"] == [
         ("", "All creators"), ("Ada", "Ada"), ("Someone", "Someone"), ("Guest", "Guest"), ("ada", "ada")]
     assert page["filters"][2]["options"] == [

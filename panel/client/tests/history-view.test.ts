@@ -36,15 +36,16 @@ function shown(picture: object | null | undefined, props: { few?: boolean; plain
 }
 const DAY = {
   note: 'Low 60° · High 70° · Changed 2 hours ago', line: ['M0,9L1,9V100H0Z', 'M0,9L1,9', 'M0,5H300'],
-  bars: [[0, 50, 'idle', 'Idle'], [50, 2, 'na', ''], [52, 48, 'warm', 'Heating']], marks: [[23.6, '6 PM'], [48.6, '12 AM']],
-  points: [[50, '3:00 AM · 60° · Idle'], [100, '9:00 AM · 70° · Heating']], rows: [['warm', 'Heating', '8:00 AM · now'], ['na', 'Unavailable', '7:00 AM · 1 h']],
+  bars: [[0, 50, 'var(--high)', 'Idle', 'var(--ink)'], [50, 2, 'var(--muted)', '', 'var(--ink)'], [52, 48, 'var(--warm)', 'Heating', 'var(--surface)']], marks: [[23.6, '6 PM'], [48.6, '12 AM']],
+  points: [[50, '3:00 AM · 60° · Idle'], [100, '9:00 AM · 70° · Heating']], rows: [['var(--warm)', 'Heating', '8:00 AM · now'], ['var(--muted)', 'Unavailable', '7:00 AM · 1 h']],
 }
 
 test('the picture is shown as it came: the note, three paths, the bars, the hours and the changes', () => {
   const { body, text } = shown(DAY)
   assert.equal(text, 'Last 24 hours Low 60° · High 70° · Changed 2 hours ago Idle Heating 6 PM 12 AM Heating 8:00 AM · now Unavailable 7:00 AM · 1 h')
   assert.deepEqual([...body.matchAll(/ d="([^"]+)"/g)].map(match => match[1]), DAY.line)
-  assert.match(body, /class="warm[^"]*" style="left: 52%; width: 48%;"/)
+  assert.match(body, /style="left: 52%; width: 48%; background: var\(--warm\); color: var\(--surface\);">Heating</)
+  assert.match(body, /class="dot[^"]*" style="background: var\(--warm\);"><\/span>(?:<!--.*?-->)*<span class="grow[^"]*">Heating</)
   assert.match(shown(DAY, { title: 'Front door' }).text, /^Front door Low/)
 })
 
@@ -55,9 +56,9 @@ test('a finger reads the point it is before', () => {
 })
 
 test('a long day shows the latest changes and offers the rest', () => {
-  const rows = Array.from({ length: 60 }, (_, index) => ['s0', 'Motion ' + index, 'now'])
+  const rows = Array.from({ length: 60 }, (_, index) => ['var(--primary)', 'Motion ' + index, 'now'])
   const { body, text } = shown({ note: '', rows })
-  assert.equal(body.match(/class="s0/g)?.length, 12)
+  assert.equal(body.match(/class="dot/g)?.length, 12)
   assert.match(text, /^Last 24 hours Earlier changes Motion 0 .* Motion 11 now$/)
   assert.ok(!shown({ note: '', rows: rows.slice(0, 12) }).text.includes('Earlier'))
   // A sheet in the middle of the screen has room for three.
@@ -80,6 +81,7 @@ test('a sheet in the middle has every part it will need before the answer, and n
 test('a row of the Board is the frame its flaps showed', () => {
   const { body } = shown({ note: '1 message', rows: [['', 'HI'.padEnd(132), '8:00 AM · 2 h'], ['', 'Not reported', '7:00 AM · 1 h']] })
   assert.equal(body.match(/data-testid="board-frame"/g)?.length, 1)
+  assert.ok(!body.includes('class="dot'), 'a frame has no color of its own')
   assert.match(body, /aria-label="HI"/)
 })
 
@@ -88,6 +90,6 @@ test('nothing shows before the answer and where the gateway has none for this di
 })
 
 test('a tile has only its line, or the reason there is none', () => {
-  assert.match(shown({ note: '', line: DAY.line }, { plain: true }).body, /class="history plain/)
+  assert.match(shown({ note: '', line: DAY.line }, { plain: true }).body, /class="plain/)
   assert.match(shown({ note: 'No readings for the last 3 hours' }, { plain: true }).text, /No readings for the last 3 hours$/)
 })

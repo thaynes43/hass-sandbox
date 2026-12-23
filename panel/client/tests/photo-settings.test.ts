@@ -21,7 +21,7 @@ const MODEL: Settings = {
 }
 
 function entry(key: string, state: string, more: Record<string, unknown>) {
-  const found = parseEntry(key, { label: `Test ${key}`, group: 'photos', kind: 'sensor', state, attributes: {}, ...more }, new Set(['photos']))
+  const found = parseEntry(key, { label: `Test ${key}`, group: 'photos', kind: 'sensor', state, attributes: {}, ...more })
   assert.ok(found)
   return found
 }

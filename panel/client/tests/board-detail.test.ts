@@ -18,7 +18,7 @@ before(async () => {
   const session = { name: 'no-session', enforce: 'pre' as const,
     resolveId: (id: string) => id.endsWith('/card-actions.ts') ? '\0session' : undefined,
     load: (id: string) => id === '\0session' ? 'export const cardEpoch = () => 1; export const cardRequest = () => { throw new Error("asked") }' : undefined }
-  vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [session], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  vite = await createServer({ appType: 'custom', cacheDir: 'node_modules/.vite/board-detail', logLevel: 'error', plugins: [session], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   render = (await vite.ssrLoadModule('svelte/server')).render
   const module = await vite.ssrLoadModule('/src/views/BoardDetail.svelte')
   Detail = module.default

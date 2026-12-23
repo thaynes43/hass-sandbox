@@ -110,7 +110,7 @@ GUEST = "Guest"
 _UNNAMED = frozenset({"", "Anonymous", GUEST})
 
 # The library's orders, as the card names them.
-_SORTS = {"new": "Newest", "old": "Oldest", "best": "Highest rated", "by": "By creator"}
+_SORTS = {"new": "Newest", "old": "Oldest", "best": "Top rated", "by": "By creator"}
 
 _COMMANDS = frozenset({
     "push_frame", "push_library_frame", "save_frame", "update_frame", "move_frame", "delete_frame", "generate_art",

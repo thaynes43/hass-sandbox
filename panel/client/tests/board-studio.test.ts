@@ -25,7 +25,7 @@ before(async () => {
     }
     return code
   } }
-  vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  vite = await createServer({ appType: 'custom', cacheDir: 'node_modules/.vite/board-studio', logLevel: 'error', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   // The page and the renderer must share one copy of Svelte.
   render = (await vite.ssrLoadModule('svelte/server')).render
   Studio = (await vite.ssrLoadModule('/src/views/BoardStudio.svelte')).default
@@ -148,10 +148,10 @@ test('a saved item that is being changed is named, and can become a new one inst
 test('the library shows the choices and words the gateway sent, and what can be done with the chosen item', () => {
   const list = {
     page: 1, pages: 3, items: [saved, { ...saved, item: token('f'), name: 'Load', note: 'Guest · live values', live: true, frame: null }],
-    filters: [{ key: 'sort', label: 'Order', value: 'best', options: [['new', 'Newest'], ['best', 'Highest rated']] }, { key: 'creator', label: 'Creator', value: '', options: [['', 'All creators'], ['Ada', 'Ada']] }],
+    filters: [{ key: 'sort', label: 'Order', value: 'best', options: [['new', 'Newest'], ['best', 'Top rated']] }, { key: 'creator', label: 'Creator', value: '', options: [['', 'All creators'], ['Ada', 'Ada']] }],
   }
   const html = tapped('library', { list })
-  assert.match(html, /<select aria-label="Order"[^>]*>[\s\S]*?<option value="best"[^>]* selected[^>]*>Highest rated<\/option>/)
+  assert.match(html, /<select aria-label="Order"[^>]*>[\s\S]*?<option value="best"[^>]* selected[^>]*>Top rated<\/option>/)
   assert.match(words(html), /Ada · 2 days ago · 4 ★/)
   assert.match(words(html), /Page 2 of 3/)
   assert.doesNotMatch(html, /Edit a copy/)
