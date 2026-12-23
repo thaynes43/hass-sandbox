@@ -132,6 +132,17 @@ async function run(width, height, bundle, browser) {
     held = await slide(tilt, [10, 40, 70], [[at(48, 'closing'), { device: 'shade', a: { current_tilt_position: 5 } }], at(41), at(36)], number(tilt))
     await lands('tilt', { percent: held }, ['set_cover_tilt_position', { tilt_position: held }], { device: 'shade', a: { current_tilt_position: held } })
 
+    // A report that lands while the finger is on a button does not take the press back.
+    async function pressed(testid, op, call, proof) {
+      await quiet([at(31, 'opening')])
+      const box = await id(testid).boundingBox()
+      await touch('touchStart', { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+      await quiet([at(34)], 'nothing is sent before the release')
+      await lands(op, {}, call, proof)
+    }
+    await pressed('device-stop', 'shade_stop', ['stop_cover', null], at(35, 'open'))
+    await pressed('device-close', 'shade_close', ['close_cover', null], { device: 'shade', s: 'closing' })
+
     // Only a real reason drops a slide, and the sheet says which.
     await quiet([at(40, 'opening')])
     await slide(position, [40, 80], [at(44)], number(position))
@@ -186,6 +197,7 @@ async function run(width, height, bundle, browser) {
     await id(`entry-${keys.speaker}-volume`).tap()
     held = Number(await slide(tile('speaker'), [20, 40, 55], [loud(0.45), loud(0.7, 'paused')], shown('speaker')))
     await lands('volume', { percent: held }, ['volume_set', { volume_level: held / 100 }], loud(held / 100))
+    await pressed(`entry-${keys.shade}-shade_stop`, 'shade_stop', ['stop_cover', null], at(35, 'open'))
     await slide(tile('lamp'), [30, 60], [lit(90)], shown('lamp'))
     await quiet([{ device: 'lamp', s: 'unavailable' }])
     await dropped('Not sent · Unavailable')
@@ -213,7 +225,7 @@ async function main() {
   try {
     let sent = 0
     for (const [width, height] of [[1920, 1080], [1280, 720]]) sent += await run(width, height, bundle, browser)
-    console.log(`${sent} slides landed once each on devices that moved meanwhile; no reading touched a slide and every drop said why.`)
+    console.log(`${sent} slides and presses landed once each on devices that moved meanwhile; no reading touched one and every dropped slide said why.`)
   } finally { await browser.close() }
 }
 module.exports = { main }
