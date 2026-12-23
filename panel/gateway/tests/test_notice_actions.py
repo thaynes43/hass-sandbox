@@ -59,6 +59,8 @@ class Publisher:
         if name == "toggle_pause":
             self.paused = not self.paused
             self.resume_at = self.now + self.resume_after if self.paused and self.resume_after else None
+        elif name in ("next", "previous") and self.items:
+            self.index = (self.index + (1 if name == "next" else -1)) % len(self.items)
         elif name in ("dismiss", "dismiss_if_current") and self.items:
             if name == "dismiss_if_current":
                 current = self.items[self.index]
@@ -394,3 +396,111 @@ def test_a_failed_call_passes_on_a_fixed_code_only(error: str, code: str) -> Non
     ctx = Publisher("a", "b", paused=True)
     ctx.error = error
     assert refused(ctx, op="dismiss", notice=token(ctx)) == code and len(ctx.calls) == 1
+
+
+def named(ctx: Publisher, op: str, name: str, created: Any = int(NOW) - 60) -> dict[str, Any]:
+    return run(ctx, op=op, text=f"Sample {name}", createdAt=created)
+
+
+@pytest.mark.parametrize(("start", "wanted", "turns"), [
+    (0, "a", []), (0, "b", ["next"]), (0, "c", ["next", "next"]), (0, "e", ["previous"]), (4, "a", ["next"]),
+    (3, "b", ["previous", "previous"]),
+])
+def test_show_pauses_first_and_takes_the_shorter_way_to_the_named_notice(start: int, wanted: str, turns: list[str]) -> None:
+    ctx = Publisher("a", "b", "c", "d", "e", index=start)
+    result = named(ctx, "show", wanted)
+    assert ctx.commands == ["toggle_pause", *turns]
+    assert result["confirmed"] is True and result["paused"] is True and result["notice"]["text"] == f"Sample {wanted}"
+    assert ctx.names[ctx.index] == wanted
+    # Already paused: nothing is toggled, so a second display cannot be set turning again.
+    ctx.calls.clear()
+    named(ctx, "show", wanted)
+    assert ctx.commands == [] and ctx.paused
+
+
+def test_show_steps_past_a_withheld_notice_and_never_names_one() -> None:
+    ctx = Publisher("a", "b", "c")
+    ctx.items[1]["private"] = True
+    ctx.items.append(ctx.item("d"))
+    ctx.publish()
+    assert named(ctx, "show", "c")["notice"]["text"] == "Sample c" and ctx.names[ctx.index] == "c"
+    ctx.calls.clear()
+    assert refused(ctx, op="show", text="Sample b", createdAt=int(NOW) - 60) == "conflict" and ctx.calls == []
+
+
+@pytest.mark.parametrize("op", ["show", "clear"])
+def test_a_notice_that_is_gone_or_named_twice_or_from_another_time_sends_nothing(op: str) -> None:
+    ctx = Publisher("a", "b")
+    for text, created in (("Sample z", int(NOW) - 60), ("Sample a", int(NOW) - 61), ("Sample a", None)):
+        assert refused(ctx, op=op, text=text, createdAt=created) == "conflict"
+    ctx.items.append(ctx.item("a", id="id-other"))
+    ctx.publish()
+    assert refused(ctx, op=op, text="Sample a", createdAt=int(NOW) - 60) == "conflict"
+    assert ctx.calls == [] and len(ctx.items) == 3
+
+
+def test_a_notice_that_goes_while_it_pauses_is_not_turned_to() -> None:
+    ctx = Publisher("a", "b", "c")
+
+    def leave() -> None:
+        ctx.items = [item for item in ctx.items if item["text"] != "Sample b"]
+
+    ctx.before_command = leave
+    assert refused(ctx, op="show", text="Sample b", createdAt=int(NOW) - 60) == "conflict"
+    assert ctx.commands == ["toggle_pause"]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_clear_dismisses_only_the_named_notice_and_gives_back_the_rotation_it_paused(paused: bool) -> None:
+    ctx = Publisher("a", "b", "c", paused=paused)
+    result = named(ctx, "clear", "b")
+    assert result["confirmed"] is True and ctx.names == ["a", "c"] and ctx.paused is paused
+    turns = ["next", "dismiss_if_current"]
+    assert ctx.commands == (turns if paused else ["toggle_pause", *turns, "toggle_pause"])
+    assert "dismiss" not in ctx.commands, "the legacy positional dismissal is never sent"
+
+
+def test_clear_dismisses_nothing_when_another_display_turns_first() -> None:
+    ctx = Publisher("a", "b", "c")
+
+    def other_display() -> None:
+        if ctx.commands[-1] == "dismiss_if_current":
+            ctx.index = 2
+
+    ctx.before_command = other_display
+    assert refused(ctx, op="clear", text="Sample b", createdAt=int(NOW) - 60) == "unconfirmed"
+    assert ctx.names == ["a", "b", "c"] and ctx.paused is False
+
+
+def test_clear_of_a_notice_about_to_end_dismisses_nothing_and_resumes() -> None:
+    ctx = Publisher("a", "b")
+    ctx.items[0]["expires_at"] = NOW + 5
+    ctx.publish()
+    assert refused(ctx, op="clear", text="Sample a", createdAt=int(NOW) - 60) == "conflict"
+    assert ctx.commands == ["toggle_pause", "toggle_pause"] and ctx.names == ["a", "b"] and ctx.paused is False
+
+
+def test_an_undelivered_turn_is_never_reported_as_done() -> None:
+    ctx = Publisher("a", "b", paused=True)
+    ctx.deliver = False
+    assert refused(ctx, op="show", text="Sample b", createdAt=int(NOW) - 60) == "unconfirmed"
+    assert refused(ctx, op="clear", text="Sample b", createdAt=int(NOW) - 60) == "unconfirmed"
+    assert ctx.names == ["a", "b"] and "dismiss_if_current" not in ctx.commands
+
+
+def test_one_request_never_stands_for_more_than_sixteen_turns() -> None:
+    ctx = Publisher(*(f"n{number}" for number in range(40)))
+    assert refused(ctx, op="show", text="Sample n20", createdAt=int(NOW) - 60) == "conflict"
+    assert ctx.commands == ["toggle_pause"]
+    assert named(ctx, "show", "n16")["notice"]["text"] == "Sample n16" and ctx.commands.count("next") == 16
+
+
+@pytest.mark.parametrize("body", [
+    {"op": "show"}, {"op": "show", "text": "Sample a"}, {"op": "show", "text": "", "createdAt": None},
+    {"op": "show", "text": "x" * 513, "createdAt": None}, {"op": "show", "text": 1, "createdAt": None},
+    {"op": "show", "text": "Sample a", "createdAt": True}, {"op": "show", "text": "Sample a", "createdAt": 1.5},
+    {"op": "clear", "text": "Sample a", "createdAt": 1, "index": 0}, {"op": "clear", "text": "Sample a"},
+])
+def test_show_and_clear_accept_exactly_one_shape(body: dict[str, Any]) -> None:
+    ctx = Publisher("a")
+    assert refused(ctx, **body) == "rejected" and ctx.calls == []

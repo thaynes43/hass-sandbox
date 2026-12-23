@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cardEpoch, timerTileEpoch } from '../core/card-actions.ts'
+  import { cardEpoch, tileEpoch } from '../core/card-actions.ts'
   import { photoPlace, photoReel, photoStep, playPhoto, type Playback } from '../core/photo-reel.ts'
   import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -60,7 +60,7 @@
     while (queued) {
       const body: Playback = queued
       queued = undefined
-      const done = await playPhoto(body, () => cardEpoch() ?? timerTileEpoch())
+      const done = await playPhoto(body, () => cardEpoch() ?? tileEpoch())
       if (queued) continue
       failed = !done
       // The answer can come just before the published state.

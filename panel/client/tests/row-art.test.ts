@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { countdownSheets } from '../src/core/countdown-view.ts'
 import { movieGlance, movieTurn } from '../src/core/movie-view.ts'
-import { noticeGlance, noticeTurn } from '../src/core/notice-view.ts'
+import { noticeCard } from '../src/core/notice-view.ts'
 import { parseEntry } from '../src/core/view-model.ts'
 
 const first = '0123456789abcdef01234567'
@@ -46,16 +46,27 @@ test('movie art stays in page order across remakes and gaps', () => {
   assert.deepEqual(movieGlance(entries, 0, 4)?.rows.slice(0, 2).map(row => row.year), ['1990', '2026'])
 })
 
-test('a browsed notice follows its own current revision through a publisher update', () => {
+test('a chosen notice follows its own current revision through a publisher update', () => {
   const entries = (art: string) => [sensor('notifications', [
     { ...notice, art: first }, { text: 'Later', active: false, art },
   ])]
-  const live = noticeGlance(entries(second), 0)
-  assert.ok(live)
-  assert.equal(live.shown?.art, first)
-  const hold = noticeTurn(live, null, 1)
-  assert.equal(noticeGlance(entries(second), 0, hold)?.shown?.art, second)
-  assert.deepEqual(noticeGlance(entries('/bad'), 0, hold)?.shown, { text: 'Later', active: false })
+  const shown = (art: string, hold?: Parameters<typeof noticeCard>[2]) => {
+    const card = noticeCard(entries(art), 0, hold)
+    return card?.slides[card.at]
+  }
+  const hold = { key: 'sample', pin: { text: 'Later', index: 1 }, until: 1 }
+  assert.equal(shown(second)?.src, './assets/art/' + first)
+  assert.equal(shown(second, hold)?.src, './assets/art/' + second)
+  assert.deepEqual(shown('/bad', hold)?.notice, { text: 'Later', active: false })
+  assert.equal(shown('/bad', hold)?.src, undefined)
+})
+
+test('only an entry without notices carries the idle picture, and only as an opaque revision', () => {
+  const raw = { group: 'notifications', kind: 'sensor', label: 'Sample', state: '0 notifications', attributes: {} }
+  const idle = (patch: object) => parseEntry('sample', { ...raw, ...patch }, new Set(['notifications']))?.idleArt
+  assert.equal(idle({ idleArt: first }), first)
+  assert.equal(idle({ idleArt: first, notices: [notice] }), undefined)
+  for (const idleArt of ['/local/a.png', first.toUpperCase(), 7, null, first + '0']) assert.equal(idle({ idleArt }), undefined)
 })
 
 test('the active countdown uses its own art and never borrows from another row', () => {

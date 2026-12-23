@@ -327,7 +327,7 @@ test('the carousel shares the other paging cards’ swipe, arrow key and tap pat
   assert.match(script, /function boardInfo[^{]*\{[^}]*\}\): void \{\s*if \(group !== 'board' \|\| \$arrange.on \|\| !entries.length\) return/)
   // One place turns the page: only a card with something to turn, never while arranging, and with the clock
   // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
-  assert.ok(script.includes('const mark = $derived(movies?.label ?? countdownMark(reel) ?? noticeMark(notice))'))
+  assert.ok(script.includes('const mark = $derived(movies?.label ?? countdownMark(reel))'))
   assert.ok(script.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.equal(script.match(/movieTurn\(/g)?.length, 1)
   assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
