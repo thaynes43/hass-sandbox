@@ -104,7 +104,7 @@
           <div class="tile">
             <button type="button" class="reading" onclick={() => open(movie)}>
               {#if room > 2}<Poster revision={movie.art} />{/if}
-              <span class="caption"><span>{movie.title}</span><span>{movie.details?.subtitle}</span></span>
+              <span class="caption"><span>{movie.title}</span>{#if movie.details?.subtitle}<span>{movie.details.subtitle.replace('Added ', '')}</span>{/if}</span>
               {#if movie.details?.liked}<span class="heart" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
             </button>
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && room > 2 && 'grants' in $live && $live.grants?.length}
@@ -183,20 +183,15 @@
   }
   .cinema .tile .reading { position: relative; display: block; width: 100%; font-size: max(12px, .71em); }
   .reading > :global(.print) { width: var(--print); margin: auto; }
-  /* Two lines, whole: a long title takes both, a short one leaves the second to its detail.
-     The detail that does not fit wraps into a column outside the caption. */
-  .caption { display: flex; flex-flow: column wrap; align-content: start; height: var(--caption); padding-top: 4px; line-height: 1.2; overflow: hidden; text-align: center; }
-  .caption span { width: 100%; }
-  .caption span:first-child {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    font-weight: 600;
-    white-space: normal;
+  /* Two whole lines: a title and its date or age, or a title alone on both. The sheet has the full text. */
+  .caption { display: block; height: var(--caption); padding-top: 4px; line-height: 1.2; overflow: hidden; text-align: center; }
+  .caption span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .caption span:first-child { font-weight: 600; }
+  .caption span + span { font-size: 12px; color: var(--muted); }
+  .caption span + span::first-letter { text-transform: uppercase; }
+  @media (min-width: 1551px) {
+    .caption span:only-child { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
   }
-  .caption span + span { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .heart { position: absolute; top: 5px; left: calc((100% - var(--print)) / 2 + 5px); color: #ff4d4f; }
   .heart :global(svg) { display: block; width: 20px; height: 20px; fill: currentColor; stroke: #0008; stroke-width: 1; }
   /* The cross is small, its touch area is not. */
@@ -235,7 +230,7 @@
   @media (max-width: 1550px) {
     .tabs button { flex-direction: column; gap: 1px; }
     /* Room for one line. */
-    .caption span:first-child { display: block; white-space: nowrap; text-overflow: ellipsis; }
+    .caption span + span { display: none; }
   }
 
   /* Music's place fits the controls but no art. */

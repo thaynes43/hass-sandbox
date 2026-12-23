@@ -128,7 +128,7 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))
   assert.ok(carousel.includes("{#each rows as movie (movie.year + '/' + movie.title)}"))
   assert.ok(carousel.includes('<Poster revision={movie.art} />'))
-  assert.ok(carousel.includes('{movie.details?.subtitle}'))
+  assert.ok(carousel.includes("{#if movie.details?.subtitle}<span>{movie.details.subtitle.replace('Added ', '')}</span>{/if}"))
   assert.ok(carousel.includes('<Icon name={each.icon} />{each.tab}'))
   assert.ok(carousel.includes('onclick={() => open(movie)}'))
   assert.ok(carousel.includes("detail.set({ title: 'Media & Movies', group: 'movies', movie })"))
