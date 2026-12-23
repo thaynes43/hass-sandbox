@@ -1,4 +1,5 @@
-import { brightnessText, calendarClockText, clockText, degrees, percent, temperatureUnit, trim, words, type AttributeName, type Entry } from './view-model.ts'
+import { calendarClockText } from './sheet-words.ts'
+import { brightnessText, clockText, degrees, percent, temperatureUnit, trim, words, type AttributeName, type Entry } from './view-model.ts'
 
 const ATTRIBUTE_LABELS: Readonly<Record<AttributeName, string>> = {
   unit_of_measurement: 'Unit',

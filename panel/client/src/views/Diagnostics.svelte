@@ -3,10 +3,11 @@
   import { toWireMetrics } from '../core/telemetry.ts'
   import { sanitizeMetrics } from '../core/telemetry-report.ts'
   import { themeLabel } from '../core/theme-choices.ts'
+  // With this page, so that the button works even when nothing more can load.
+  import { resetLayout } from '../shell/arrange.ts'
   import {
     lastReport,
     moduleFaults,
-    resetLayout,
     session,
     slotOrder,
     theme,
