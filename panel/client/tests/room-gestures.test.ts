@@ -13,7 +13,7 @@ import { roomLayout, shadePresets } from '../src/core/room-sections.ts'
 import { devicePress } from '../src/views/device-press.ts'
 import { HOLD_MS, levelAt, levelSlide, REPEAT_MS, tileHold, tilePress } from '../src/views/room-gestures.ts'
 
-// Every label and reading is made up. The runtime, photo and lock buttons are stand-ins, so rendering opens no session.
+// Every label and reading is made up. The runtime, photo, graph and lock buttons are stand-ins, so rendering opens no session.
 registerHooks({
   load(url, context, next) {
     const { pathname } = new URL(url)
@@ -23,7 +23,7 @@ registerHooks({
     }
     if (pathname.endsWith('/shell/controls.ts')) return module("import { readable } from 'svelte/store'; export const controls = readable(undefined)")
     if (!pathname.endsWith('.svelte')) return next(url, context)
-    const source = /\/(Photo|EntryControls)\.svelte$/.test(pathname) ? '<i></i>'
+    const source = /\/(Photo|EntryControls|History)\.svelte$/.test(pathname) ? '<i></i>'
       : readFileSync(fileURLToPath(url), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', url.endsWith('?viewer') ? "'0'" : "'1'")
     return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
   },
