@@ -102,5 +102,7 @@
   :global {
     .place { transition: opacity var(--press); }
     .held .place:has([data-slot='home.locks'], [data-slot='home.garage']) { opacity: 0.5; }
+    /* How long ago is true only of a reading from now. The words keep their room. */
+    .held .beat > span { visibility: hidden; }
   }
 </style>

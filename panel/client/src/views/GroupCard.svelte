@@ -214,7 +214,7 @@
       </span>
     {:else if checks}
       {@const beat = plan.rows[0]?.entry}
-      <span class="beat">AppDaemon · {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span>
+      <span class="beat">AppDaemon<span> · {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
     {:else if lunch}
       {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
       <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>

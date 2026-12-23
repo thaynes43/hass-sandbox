@@ -68,7 +68,8 @@
   .toggle :global([data-icon='pause']) { stroke-width: 4; }
   .mute[data-operation='unmute'] { background-color: var(--attention); color: var(--on-attention); }
   button:active:enabled { background-color: var(--primary); color: var(--on-primary); }
-  button:disabled { opacity: .4; }
+  /* Off at once, but grey only with the notice that says why, so a quick way back Home does not flicker. */
+  button:disabled { opacity: .4; transition: opacity 0s 1s; }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: -4px; }
   [aria-busy='true'] { animation: asked .6s ease-in-out infinite alternate; }
   @keyframes asked { to { opacity: .55; } }
