@@ -66,6 +66,8 @@
     }
     if (homeGroup === 'photos' && import.meta.env.VITE_PANEL_CONTROLS === '1') {
       photoAsking = 'grants' in $live && Array.isArray($live.grants) && $live.grants.length > 0
+      // An answer that hangs must not keep the photo away.
+      setTimeout(() => { photoAsking = false }, 3000)
       void import('./PhotoSettings.svelte').then(module => PhotoSettings = module.default, () => photoAsking = false)
     }
     if (homeGroup === 'movies') {
