@@ -50,6 +50,7 @@ class FixtureModule(ModuleType):
     SERVICES: frozenset[tuple[str, str]]
     TARGETS: frozenset[str]
     FIELDS: dict[str, frozenset[str]]
+    SHARED: frozenset[str]
 
 
 def module(handler: Handler = handle) -> FixtureModule:
@@ -228,6 +229,33 @@ async def test_lock_spans_displays_and_cannot_outlive_home_admission() -> None:
         assert (await pending).status_code == 403
         assert not r.ha.service_calls
         assert (await r.request(other, address=SECOND)).status_code == 200
+
+
+@async_test
+async def test_a_declared_read_needs_no_turn_and_takes_none() -> None:
+    held, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(ctx: CardContext, body: Payload) -> Payload:
+        if body == {"op": "step"} or held.is_set():
+            return await handle(ctx, body)
+        held.set()
+        await release.wait()
+        return await handle(ctx, body)
+
+    shared = module(hold)
+    shared.SHARED = frozenset({"read"})
+    async with Cards(board=shared) as r:
+        _, epoch = await r.display_epoch()
+        _, other = await r.display_epoch(SECOND)
+        waiting = asyncio.create_task(r.request(epoch, "read"))
+        async with asyncio.timeout(2):
+            await held.wait()
+        # A display that waits for news holds back neither the other one's reads nor its commands.
+        assert (await r.request(other, "read", address=SECOND)).status_code == 200
+        assert (await r.request(other, address=SECOND)).status_code == 200
+        release.set()
+        assert (await waiting).status_code == 200
+        assert len(r.ha.service_calls) == 1
 
 
 @async_test

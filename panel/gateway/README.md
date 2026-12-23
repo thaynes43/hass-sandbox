@@ -562,3 +562,11 @@ supplies an entity ID, upstream URL or service name.
   each. A hidden date suppresses this overview. A rejected schedule field
   suppresses the reading until replaced or removed, so a fallback cannot
   reintroduce a hidden class. Selection and season inputs stay off the wire.
+
+A tap for another month of a menu waits up to 11 seconds in its own answer.
+AppDaemon fetches one menu at a time, behind a running refresh, and reports no
+failure. So a menu that is not there yet is a normal answer with `waiting` and
+a line to show, and `{"op": "read", "wait": true}` is held until it is there.
+Until then, or for 60 seconds, a second tap from any display gets `busy`. The
+gateway never repeats the command. Reads that a card names in `SHARED` take no
+turn, so a display that waits does not hold back the other one.

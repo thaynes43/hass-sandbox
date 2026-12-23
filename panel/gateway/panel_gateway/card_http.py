@@ -50,20 +50,24 @@ class _Handler:
     fields: dict[str, frozenset[str]]
     services: frozenset[tuple[str, str]]
     targets: frozenset[str]
+    # Operations that only read, and so need no turn.
+    shared: frozenset[str] = frozenset()
 
     @classmethod
     def compile(cls, module: ModuleType) -> _Handler:
         fields = dict(getattr(module, "FIELDS", {}))
         services = module.SERVICES
         targets = module.TARGETS
+        shared: frozenset[str] = getattr(module, "SHARED", frozenset())
         if (
             not callable(module.handle) or type(services) is not frozenset or type(targets) is not frozenset
+            or type(shared) is not frozenset
             or any(not _ID.fullmatch(d) or not _ID.fullmatch(s) for d, s in services)
             or any(not _ENTITY.fullmatch(e) for e in fields.keys() | targets)
             or any(type(keys) is not frozenset or not all(type(k) is str and k for k in keys) for keys in fields.values())
         ):
             raise ValueError("invalid card declaration")
-        return cls(module.handle, fields, services, targets)
+        return cls(module.handle, fields, services, targets, shared)
 
 
 def _home_climate(gateway: Gateway, handler: _Handler) -> tuple[_Handler, frozenset[str]]:
@@ -201,7 +205,8 @@ def mount_card_actions(
             return _deny(422)
         # Browsing on another device must never displace a wall's pending edit.
         slot = CALENDAR_VIEW_PATH if calendar_view else name
-        if slot in busy:
+        turn = body["op"] not in handler.shared
+        if turn and slot in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
         if calendar_view:
@@ -212,7 +217,8 @@ def mount_card_actions(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
             _restricted=calendar_view or name in {"music", "climate"},
         )
-        busy.add(slot)
+        if turn:
+            busy.add(slot)
         try:
             async with asyncio.timeout(12):
                 result = await handler.handle(ctx, body)
@@ -232,7 +238,8 @@ def mount_card_actions(
             return _deny(504)
         finally:
             active = False
-            busy.remove(slot)
+            if turn:
+                busy.remove(slot)
 
     # The route chooses the admission policy before the body is consumed.
     async def action(request: Request) -> Response:
