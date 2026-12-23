@@ -119,6 +119,8 @@ from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
 from panel_gateway.schedule_week import schedule_week
+from panel_gateway.school_card import OUT as _SCHOOL_OUT
+from panel_gateway.school_card import add_school_cards
 from panel_gateway.summaries import (
     _UNSAFE_TEXT,
     KEYS,
@@ -415,7 +417,7 @@ class ConnectedFeature(FeatureSpec):
                 elif lunch_error or state not in ("error", "failed", "stale"):
                     now = datetime.now(UTC)
                     # Apply the same season and selection gates to detail. A day out of
-                    # season keeps the next listed menu and rotation, marked schoolOut.
+                    # season keeps the next listed menu and rotation.
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
@@ -497,7 +499,7 @@ class ConnectedFeature(FeatureSpec):
             if state in ("playing", "paused", "buffering") and (cover := shown_cover(self.entity, reported)):
                 result[ART_KEY] = photo_revision(cover)  # opaque, like every other picture
         if season == "off":
-            result["schoolOut"] = True
+            result[_SCHOOL_OUT] = states.get(self.entity) not in (None, *_NO_STATE, "error", "failed", "stale")
         if days:
             result["schoolDays"] = days
         if menus:
@@ -926,4 +928,5 @@ def project_view(
     model = policy.project(view_id, states, clean)
     if view_id == "home":
         overlay_checker_rows(model, checker_prefix(policy), states, clean)
+        add_school_cards(model, now=datetime.now(UTC))
     return model

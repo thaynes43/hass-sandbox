@@ -174,7 +174,7 @@ test('an entry keeps its summary with or without a week', () => {
   const live: SchoolEntry = { ...base, state: 'Pizza', schoolDays: [row('2031-12-15', 'North School', 'Pizza')] }
   const down: SchoolEntry = { ...base, state: 'unavailable' }
   assert.equal(describe(live, NOON).value, 'Pizza')
-  assert.equal(describe(down, NOON).value, 'School lunch is not updating')
+  assert.equal(describe(down, NOON).value, 'Unavailable')
   assert.equal(schoolBoard(down.schoolDays, NOON), null)
   assert.equal(schoolBoard(live.schoolDays, NOON)?.days.length, 7)
 })
