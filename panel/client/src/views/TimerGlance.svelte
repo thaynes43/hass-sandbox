@@ -8,7 +8,6 @@
   let { card }: { card: TimerCard } = $props()
 
   const board = $derived(card.board)
-  const plan = $derived(card.stand)
 
   // The first ring loads the chime. It sounds only on a screen where someone turned it on.
   const ringing = $derived(board.rows.some(({ status }) => status === 'ringing'))
@@ -28,13 +27,10 @@
       </span>
     {/each}
   </span>
-{:else if plan}
-  {#each plan.rows as { entry } (entry.key)}
+{:else if card.stand}
+  {#each card.stand as entry (entry.key)}
     <span class="reading" data-testid="timer-countdown-{entry.key}">{describe(entry, $now).value}</span>
   {/each}
-  {#if plan.hidden > 0}
-    <span class="reading muted">{plan.hidden} more</span>
-  {/if}
 {:else}
   <!-- Fewer than three timers reported: what the others are doing is not known, so nothing is said to be off. -->
   <span class="reading muted" data-testid="timer-glance-idle" data-slots={board.slots.length}>

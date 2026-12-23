@@ -4,6 +4,7 @@
   import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls } from '../core/timer-actions.ts'
   import { pageChime } from '../core/timer-chime.ts'
+  import { timerFacts } from '../core/timer-facts.ts'
   import { timerBoard } from '../core/timer-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import { session, storage, view } from '../shell/runtime.ts'
@@ -28,13 +29,14 @@
   {#if board.slots.length > 0}
     <div class="slots" class:tall={!!$panel && $panel.mode !== 'view'}>
       {#each board.slots as slot (slot.slot)}
+        {@const { total, note, share } = timerFacts(slot, now)}
         <section class="card slot" data-timer={slot.slot} data-status={slot.status}>
           <article class="main" data-testid="detail-{slot.timer.key}" data-tone={slot.tone}>
             <h2 class="ell">{slot.name}</h2>
             <p class="time">{slot.value}</p>
-            <p class="hint ell">{slot.total}{slot.total && slot.note && ' · '}{slot.note}</p>
+            <p class="hint ell">{total}{total && note && ' · '}{note}</p>
             {#if slot.status === 'active' || slot.status === 'paused'}
-              <p class="spent"><span style:transform="scaleX({slot.share})"></span></p>
+              <p class="spent"><span style:transform="scaleX({share})"></span></p>
             {/if}
           </article>
           <article class="ring" data-testid="detail-{slot.ring.key}">

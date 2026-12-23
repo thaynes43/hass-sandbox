@@ -227,7 +227,7 @@
       <div class="card stack">
         <div class="preview" aria-label="Image preview" role="group">
           {#if current?.art && !current.expired}<Photo art revision={current.art} />{/if}
-          <CountdownWords row={{ title: draft.title, subtitle: draft.subtitle, style: draft.style, now: false,
+          <CountdownWords row={{ title: draft.title, subtitle: draft.subtitle, style: draft.style,
             text: current && current.draft.target === draft.target && current.remaining ? current.remaining : draft.target.replace('T', ' ') }} />
         </div>
         <div class="controls">

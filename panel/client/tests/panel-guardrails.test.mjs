@@ -31,7 +31,7 @@ const regressions = [
   ['notice controls on a viewer', 'src/views/NoticeGlance.svelte', '{#if acts && NoticeControls}', '{#if NoticeControls}', /R11.*untraced component NoticeControls/],
   ['notice controls without a grant', 'src/views/NoticeGlance.svelte', "&& 'grants' in $live &&", '&&', /R11.*untraced component NoticeControls/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
-  ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({row.share})"', 'style:width="{row.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],
+  ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({facts.share})"', 'style:width="{facts.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
     `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
     "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),

@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { CountdownFace, CountdownPin } from '../core/countdown-view.ts'
+  import type { CountdownFace, CountdownPin } from '../core/countdown-sheet.ts'
 
   type Pins = Readonly<Record<string, CountdownPin | null>>
 
@@ -24,8 +24,9 @@
   import CountdownWords from './CountdownWords.svelte'
   import Photo from './Photo.svelte'
   import {
-    countdownFace, countdownPin, countdownScenes, countdownSheets, countdownStep, countdownTurns, sceneOf,
-  } from '../core/countdown-view.ts'
+    countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
+  } from '../core/countdown-sheet.ts'
+  import { countdownScenes } from '../core/countdown-view.ts'
   import { keyStep, type KeyPress } from '../core/notice-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
@@ -86,7 +87,7 @@
     {:else}
       <article class="sheet" class:split={shown !== null} data-testid="detail-{entry.key}">
         {#if shown}
-          {@const scenes = countdownScenes([entry], now)}
+          {@const scenes = countdownScenes(rows)}
           <div class="card feature" role="group" aria-label="Countdown {face.at + 1} of {rows.length}"
             data-testid="countdown-active" data-view={live ? 'live' : 'browse'}>
             <div class="stage">

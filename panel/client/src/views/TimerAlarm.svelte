@@ -1,10 +1,11 @@
 <script lang="ts">
   import { timerEpoch, timerRequest } from '../core/card-actions.ts'
   import { createTimerControls, type SlotControls, type TimerOp } from '../core/timer-actions.ts'
+  import { timerFacts } from '../core/timer-facts.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import type { TimerBoard, TimerSlot, TimerSlotView } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, foreground, session, storage, view } from '../shell/runtime.ts'
+  import { detail, foreground, now, session, storage, view } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
 
   // The whole Timers card while a timer runs, waits or rings: one row for each, with its buttons
@@ -77,11 +78,12 @@
             <button type="button" class="kt-sound" data-testid="alarm-sound" onclick={chime.tap}>{$sound === 'off' ? 'Turn on sound' : 'Tap for sound'}</button>
           {/if}
         {:else}
+          {@const facts = timerFacts(row, $now)}
           <span class="kt-head">
             {#if lone}<span class="badge tint"><Icon name="timers" /></span>{/if}
             <span class="kt-name">{called(row.name)}</span>
             <span class="kt-meta" role="status">
-              {#if note}<span>{note}</span>{:else}{#if row.total}<span>{row.total}{#if row.note}&nbsp;·&nbsp;{/if}</span>{/if}<span>{row.note}</span>{/if}
+              {#if note}<span>{note}</span>{:else}{#if facts.total}<span>{facts.total}{#if facts.note}&nbsp;·&nbsp;{/if}</span>{/if}<span>{facts.note}</span>{/if}
             </span>
           </span>
           <span class="kt-digits">{row.value}</span>
@@ -91,7 +93,7 @@
             {@render button(row.slot, 'cancel', `Cancel ${row.name}`,
               ending ? 'Ending…' : armed ? lone ? 'Tap again' : 'Cancel?' : lone ? 'Cancel' : '', act.cancel, ending, armed)}
           {/if}
-          <span class="kt-bar"><span style:transform="scaleX({row.share})"></span></span>
+          <span class="kt-bar"><span style:transform="scaleX({facts.share})"></span></span>
         {/if}
       </div>
     {/each}

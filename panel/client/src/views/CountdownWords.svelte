@@ -1,16 +1,16 @@
 <script lang="ts">
-  import type { CountdownRow } from '../core/countdown-view.ts'
+  import type { Countdown } from '../core/view-model.ts'
 
   // A countdown's title and time over its picture, where and how the household put them.
   // It fills a box that is a size container, on Home and in the sheet alike.
-  let { row }: { row: Pick<CountdownRow, 'title' | 'subtitle' | 'text' | 'now' | 'style'> } = $props()
-  const { title, subtitle, text, now: due, style } = $derived(row)
+  let { row }: { row: Pick<Countdown, 'title' | 'subtitle' | 'text' | 'style'> } = $props()
+  const { title, subtitle, text, style } = $derived(row)
 </script>
 
 <span class="words" style:--size={style?.size} style:--title={style?.titleSize} style:--y={style?.position}
   style:--title-y={style?.titlePosition} style:--ink={style?.color}>
   <span class="scene-title"><span>{title}</span>{#if subtitle}<span class="scene-more">{subtitle}</span>{/if}</span>
-  <span class="scene-left" class:glow={style?.shadow ?? true} class:due>{text}</span>
+  <span class="scene-left" class:glow={style?.shadow ?? true} class:due={/^\s*now\s*$/i.test(text)}>{text}</span>
 </span>
 
 <style>

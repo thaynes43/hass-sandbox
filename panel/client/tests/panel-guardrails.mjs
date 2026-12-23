@@ -92,7 +92,7 @@ function previewStyle(file, owner, directive) {
   }
   // How much of a timer is over: a bar drawn by transform alone.
   if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
-    return directive === `style:transform='scaleX({${file === ALARM ? 'row' : 'slot'}.share})'`
+    return directive === `style:transform='scaleX({${file === ALARM ? 'facts.' : ''}share})'`
   }
   // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
   if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
@@ -265,7 +265,7 @@ function nestedView(file, node, parents, component) {
   if (file === GROUP && branches.at(-1) === 'ticking&&timers&&TimerAlarm') {
     const source = component.scripts[0].statements
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-      "$effect(()=>{if((timed||ticking)&&!TimerAlarm)voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
+      "$effect(()=>{if(ticking&&!TimerAlarm)voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
   }
   if (file === NOTICES && branches.at(-1) === 'acts&&NoticeControls') {

@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { parse } from 'svelte/compiler'
-import { cardOrder } from '../src/core/card.ts'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
 import {
-  countdownFallback, countdownReady, hasTimerSlots, timerBoard, timerCard, useTimerBoard, type SlottedEntry, type TimerSlot,
+  countdownReady, hasTimerSlots, timerBoard, timerCard, useTimerBoard, type SlottedEntry, type TimerSlot,
 } from '../src/core/timer-view.ts'
+import { timerFacts } from '../src/core/timer-facts.ts'
 import { isCountingDown, type AttributeValue, type Entry } from '../src/core/view-model.ts'
 import { assertFactCard } from './fact-card-source.ts'
 
@@ -43,8 +43,14 @@ function ends(seconds: number): string {
   return new Date(at + seconds * 1000).toISOString()
 }
 
+/** The first row, with what it says beside its name and time. */
+function first(entries: Entry[], now = at) {
+  const [row] = timerBoard(entries, now).rows
+  return { ...row, ...timerFacts(row, now) }
+}
+
 function texts(board: ReturnType<typeof timerBoard>): string[] {
-  return board.slots.flatMap(({ name, value, total, note, ringText }) => [name, value, total, note, ringText])
+  return board.slots.flatMap((slot) => [slot.name, slot.value, slot.ringText, timerFacts(slot, at).total, timerFacts(slot, at).note])
 }
 
 test('idle timers with indicators off are quiet and show no row', () => {
@@ -60,7 +66,7 @@ test('idle timers with indicators off are quiet and show no row', () => {
 
 test('a running timer counts down from the end the gateway sent, against the supplied clock', () => {
   const entries = pair(2, 'active', 'off', 'Pasta', { finishes_at: ends(272), duration: '0:05:00' })
-  const [row] = timerBoard(entries, at).rows
+  const row = first(entries)
   assert.deepEqual([row.slot, row.status, row.name, row.value, row.tone], [2, 'active', 'Pasta', '4:32', 'on'])
   assert.equal(row.total, '5 min')
   assert.match(row.note, /^done at \d{1,2}:\d\d\s?[AP]M$/)
@@ -75,9 +81,9 @@ test('a running timer counts down from the end the gateway sent, against the sup
 })
 
 test('a running timer with no end shows what was sent and never invents a time', () => {
-  const left = timerBoard(pair(1, 'active', 'off', 'Eggs', { remaining: '0:03:10' }), at).rows[0]
+  const left = first(pair(1, 'active', 'off', 'Eggs', { remaining: '0:03:10' }))
   assert.deepEqual([left.status, left.value, left.note], ['active', '3:10', ''])
-  const bare = timerBoard(pair(1, 'active', 'off', 'Eggs'), at).rows[0]
+  const bare = first(pair(1, 'active', 'off', 'Eggs'))
   assert.deepEqual([bare.status, bare.value, bare.note], ['active', 'Active', ''])
   const garbled = timerBoard(pair(1, 'active', 'off', 'Eggs', { finishes_at: 'soon' }), at).rows[0]
   assert.equal(garbled.value, 'Active')
@@ -88,7 +94,7 @@ test('the length of a timer reads as people say it, whatever Home Assistant wrot
     ['0:00:45', '45 sec'], ['0:12:00', '12 min'], ['0:12:30', '13 min'], ['0:59:40', '1 h'], ['1:00:00', '1 h'], ['1:30:00', '1 h 30 min'],
     ['1 day, 2:00:00', '26 h'], ['0:00:00', ''], ['12 min', ''],
   ]) {
-    const [row] = timerBoard(pair(1, 'active', 'off', 'Eggs', { duration, finishes_at: ends(10) }), at).rows
+    const row = first(pair(1, 'active', 'off', 'Eggs', { duration, finishes_at: ends(10) }))
     assert.equal(row.total, total, duration)
     assert.ok(row.share >= 0 && row.share <= 1, duration)
   }
@@ -97,22 +103,20 @@ test('the length of a timer reads as people say it, whatever Home Assistant wrot
 })
 
 test('a paused timer shows the time left, and says paused either way', () => {
-  const known = timerBoard(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00', duration: '0:30:00' }), at)
-  assert.deepEqual(
-    known.rows.map(({ slot, status, name, value, total, note, tone, share }) => [slot, status, name, value, total, note, tone, share]),
-    [[3, 'paused', 'Bread', '12:00', '30 min', 'paused', 'idle', 0.6]],
-  )
-  assert.equal(known.rows[0].value, timerBoard(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00' }), at + 60_000).rows[0].value)
-  const bare = timerBoard(pair(3, 'paused', 'off', 'Bread'), at).rows[0]
+  const known = first(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00', duration: '0:30:00' }))
+  assert.deepEqual([known.slot, known.status, known.name, known.value, known.total, known.note, known.tone, known.share],
+    [3, 'paused', 'Bread', '12:00', '30 min', 'paused', 'idle', 0.6])
+  assert.equal(known.value, timerBoard(pair(3, 'paused', 'off', 'Bread', { remaining: '0:12:00' }), at + 60_000).rows[0].value)
+  const bare = first(pair(3, 'paused', 'off', 'Bread'))
   assert.deepEqual([bare.value, bare.note], ['Paused', ''])
   const cases: Record<string, AttributeValue>[] = [
     { remaining: '0:12:00' }, { remaining: '0:12:00', duration: '' }, { remaining: '0:12:00', duration: 1800 },
   ]
   for (const attributes of cases) {
-    const { total, note, share } = timerBoard(pair(3, 'paused', 'off', 'Bread', attributes), at).rows[0]
+    const { total, note, share } = first(pair(3, 'paused', 'off', 'Bread', attributes))
     assert.deepEqual([total, note, share], ['', 'paused', 0])
   }
-  assert.equal(known.quiet, false)
+  assert.equal(timerBoard(pair(3, 'paused', 'off'), at).quiet, false)
 })
 
 test('a running or paused timer outranks an indicator left on, which stays reported on the detail board', () => {
@@ -128,7 +132,7 @@ test('a ringing indicator outranks every other timer state and takes its name fr
     const entries = pair(1, timerState, 'on', 'Roast', { finishes_at: ends(60), remaining: '0:01:00' })
     const board = timerBoard(entries, at)
     assert.deepEqual(
-      board.rows.map(({ status, name, value, note, tone, key, ringText }) => [status, name, value, note, tone, key, ringText]),
+      board.rows.map((row) => [row.status, row.name, row.value, timerFacts(row, at).note, row.tone, row.key, row.ringText]),
       [['ringing', 'Roast', 'Ringing', '', 'on', entries[0].key, 'Ringing']],
       String(timerState),
     )
@@ -214,7 +218,7 @@ test('an unread timer or indicator is never idle, silent or quiet', () => {
   for (const [timerState, ringState, value, note] of cases) {
     const board = timerBoard([...pair(1, timerState, ringState), ...pair(2, 'idle', 'off')], at)
     const label = `${timerState}/${ringState}`
-    assert.deepEqual(board.rows.map(({ slot, status, value, note, tone }) => [slot, status, value, note, tone]), [
+    assert.deepEqual(board.rows.map((row) => [row.slot, row.status, row.value, timerFacts(row, at).note, row.tone]), [
       [1, 'unknown', value, note, 'na'],
     ], label)
     assert.equal(board.quiet, false, label)
@@ -285,17 +289,6 @@ function countdownEntry(key: string, state: string | null, label = 'Sample count
 }
 
 const allQuiet = (): Entry[] => [...pair(1, 'idle', 'off'), ...pair(2, 'idle', 'off'), ...pair(3, 'idle', 'off')]
-
-test('the countdown plan lists the countdown entries and leaves the plain card order alone', () => {
-  const countdown = [countdownEntry('c1', '12 days to go'), countdownEntry('c2', '3 weeks to go', 'Sample second')]
-  const plan = countdownFallback(countdown)
-  assert.deepEqual(plan.rows.map(({ entry }) => entry.key), ['c1', 'c2'])
-  assert.equal(plan.hidden, 0)
-  assert.ok(plan.rows.every(({ lines }) => lines >= 1))
-  assert.deepEqual(countdownFallback([]).rows, [])
-  const entries = allQuiet()
-  assert.equal(cardOrder(entries).length, entries.length)
-})
 
 test('only three verified slots, all idle and silent, are quiet', () => {
   assert.equal(timerBoard(allQuiet(), at).quiet, true)
@@ -368,8 +361,7 @@ test('the countdown stands in only for a quiet board, and only with something to
   const ready = [countdownEntry('c1', '12 days to go'), countdownEntry('c2', 'unavailable', 'Sample second')]
   const quiet = timerCard(allQuiet(), ready, at)
   assert.ok(quiet?.stand)
-  assert.deepEqual(quiet.stand, countdownFallback(ready))
-  assert.deepEqual(quiet.stand.rows.map(({ entry }) => entry.key), ['c1', 'c2'])
+  assert.deepEqual(quiet.stand.map(({ key }) => key), ['c1', 'c2'])
   assert.deepEqual([quiet.board.quiet, quiet.board.rows.length, quiet.board.slots.length], [true, 0, 3])
   // The board the card hands on is the one a direct reading gives.
   assert.deepEqual(quiet.board, timerBoard(allQuiet(), at))
@@ -442,8 +434,8 @@ test('the Timers card keeps its slot, names itself for what it shows and opens t
   // While arranging, a countdown is one line of its own summary.
   assert.match(glance, /data-testid="timer-countdown-\{entry\.key\}">\{describe\(entry, \$now\)\.value\}</)
   assert.match(glance, /data-testid="timer-glance" data-rows=\{board\.rows\.length\}/)
-  assert.match(glance, /\{:else if plan\}/)
-  assert.equal(/timerBoard|countdownFallback/.test(glance), false)
+  assert.match(glance, /\{:else if card\.stand\}/)
+  assert.equal(/timerBoard/.test(glance), false)
   // Nothing is said to be off unless the board is quiet.
   assert.match(glance, /\{board\.quiet \? 'No timers running' : `\$\{board\.slots\.length\} of 3 timers reported`\}/)
   assert.equal(glance.match(/No timers running/g)?.length, 1)
@@ -489,7 +481,7 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   assert.deepEqual(detail.attributes.filter((name) => /^on\w+$/.test(name)), Array(4).fill('onclick'))
   detail.names = detail.names.filter((name) => name !== 'button')
   // Only the bar's length is a style, and it is drawn without layout.
-  assert.deepEqual([...detail.source.matchAll(/style:[^=]+="[^"]+"/g)].map(([style]) => style), ['style:transform="scaleX({slot.share})"'])
+  assert.deepEqual([...detail.source.matchAll(/style:[^=]+="[^"]+"/g)].map(([style]) => style), ['style:transform="scaleX({share})"'])
   detail.attributes = detail.attributes.filter((name) => name !== 'onclick' && name !== 'transform')
   assert.match(detail.source, /epoch: timerEpoch\(\), current: timerEpoch/)
   assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not available here\.</)

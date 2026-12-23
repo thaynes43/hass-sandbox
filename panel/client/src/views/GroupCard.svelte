@@ -2,7 +2,7 @@
   import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
-  import { countdownScenes } from '../core/countdown-view.ts'
+  import { countdownScenes, listedCountdowns } from '../core/countdown-view.ts'
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
@@ -49,13 +49,12 @@
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
-  // The board with the buttons takes the card while a timer is not idle, on every display. It loads as
-  // Home does, so it is there when the network is not. Until then the plain rows show.
-  const timed = $derived(!!timers)
+  // The board with the buttons takes the card while a timer is not idle, on every display. It loads with
+  // the first timer. Until then the plain rows show.
   const ticking = $derived(!!timers?.board.rows.length && !$arrange.on)
   let TimerAlarm = $state.raw<typeof import('./TimerAlarm.svelte').default>()
   $effect(() => {
-    if ((timed || ticking) && !TimerAlarm) void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
+    if (ticking && !TimerAlarm) void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
   })
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
   // The slot, the place and the arrangement stay those of the group itself.
@@ -117,7 +116,7 @@
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, room, held) : null)
   // The countdowns take the whole card. In Arrange it stays a single move target.
-  const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(timers.stand.rows.map((row) => row.entry), $now) : [])
+  const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(listedCountdowns(timers.stand, $now)) : [])
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
   const mark = $derived(movies?.label)
 

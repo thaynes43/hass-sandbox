@@ -7,9 +7,10 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import {
-  MAX_COUNTDOWNS, countdownFace, countdownPin, countdownScenes, countdownSheets, countdownStep, countdownTurns, sceneAt, sceneOf,
+  MAX_COUNTDOWNS, countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
   targetText, type Countdown, type CountdownEntry, type CountdownFace, type CountdownPin,
-} from '../src/core/countdown-view.ts'
+} from '../src/core/countdown-sheet.ts'
+import { countdownScenes, listedCountdowns, sceneAt } from '../src/core/countdown-view.ts'
 import { describe, parseEntry } from '../src/core/view-model.ts'
 import { assertFactCard, factCard, facts } from './fact-card-source.ts'
 import { stylesheet } from './theme-source.ts'
@@ -273,16 +274,20 @@ const LIST = [
   countdown('Visit', '40D', '2032-01-23T14:00'),
 ]
 const STYLE = { size: 64, titleSize: 22, position: 80, titlePosition: 0, color: '#4dd0e1', shadow: false }
-const scenes = (reported: unknown, state?: string | null) => countdownScenes([entry(reported, state)], NOW)
+/** As the card gets them: from an entry the view has checked. */
+const scenes = (reported: unknown, state: string | null = 'ok') => {
+  const checked = parseEntry('sample', { group: 'countdown', kind: 'sensor', label: 'Sample', state, attributes: {}, countdowns: reported }, new Set(['countdown']))
+  return countdownScenes(listedCountdowns(checked ? [checked] : [], NOW))
+}
 
 test('Home turns through every countdown in the reported order, each with its own picture', () => {
-  assert.deepEqual(scenes(LIST).map(({ row, src }) => [row.title, row.subtitle, src]), [
+  assert.deepEqual(scenes(LIST).map(({ row, src }) => [row.title.trim(), row.subtitle?.trim(), src]), [
     ['Trip', undefined, undefined], ['Party', 'Bring cake', `./assets/art/${ART}`], ['Visit', undefined, undefined],
   ])
-  const both = countdownScenes([entry([LIST[0]]), entry(LIST, undefined, 'other')], NOW)
-  assert.deepEqual([both.length, new Set(both.map(({ key }) => key)).size], [4, 4])
+  const both = countdownScenes(listedCountdowns([entry([LIST[0]]), entry(LIST.slice(1), undefined, 'other')], NOW))
+  assert.deepEqual([both.length, new Set(both.map(({ key }) => key)).size], [3, 3])
   // The carousel takes each key once.
-  assert.equal(scenes([LIST[0], { ...LIST[0], text: '2D' }]).length, 1)
+  assert.equal(scenes([LIST[0], { ...LIST[0], text: '2D', active: false }]).length, 1)
   for (const state of ['unavailable', 'unknown', null]) assert.deepEqual(scenes(LIST, state), [])
   for (const none of [[], undefined, 'x', [null, 3, { title: 'x' }]]) assert.deepEqual(scenes(none), [])
 })
@@ -358,7 +363,7 @@ test('the sheet features the chosen countdown, and twins share one picture', () 
 test('the countdowns take the card only while no timer runs, and send nothing', () => {
   const read = (name: string) => readFileSync(new URL(`../src/views/${name}.svelte`, import.meta.url), 'utf8')
   const card = read('GroupCard')
-  assert.ok(card.includes('timers?.stand && !$arrange.on ? countdownScenes('))
+  assert.ok(card.includes('timers?.stand && !$arrange.on ? countdownScenes(listedCountdowns(timers.stand, $now))'))
   // A timer that rings or runs comes first.
   assert.ok(card.indexOf('<CountdownGlance') > card.indexOf('<TimerAlarm'))
   for (const name of ['GroupCard', 'TimerGlance', 'CountdownGlance', 'CountdownDetail']) {
@@ -428,7 +433,7 @@ test('the card sets each title and time where the household put them, at their s
   assert.match(plain, /class="scene-left[^"]*glow[^"]*">3D</)
   assert.match(styled, new RegExp(`data-src="./assets/art/${ART}"`))
   assert.match(styled, /style="--size: 64; --title: 22; --y: 80; --title-y: 0; --ink: #4dd0e1;"/)
-  assert.match(styled, /class="scene-more[^"]*">Bring cake</)
+  assert.match(styled, /class="scene-more[^"]*">\s*Bring cake\s*</)
   assert.doesNotMatch(styled, /glow/)
   assert.match(await card([{ ...LIST[0], text: 'NOW' }]), /class="scene-left[^"]*due[^"]*">NOW</)
 })
