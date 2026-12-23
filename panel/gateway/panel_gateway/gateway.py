@@ -173,6 +173,8 @@ class Gateway:
                 "paused", "interval_seconds", "pause_auto_resume_s",
             }
         self._home_players: frozenset[str] = frozenset()
+        # The card actions installed for control displays, named to them with their Home snapshot.
+        self.card_names: tuple[str, ...] = ()
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         changed = config.policy.last_changed_entities
@@ -702,8 +704,20 @@ class Session:
                 self.ready,
                 self.model,
                 grants=self._snapshot_grants(),
+                cards=self._snapshot_cards(),
             )
         )
+
+    def _snapshot_cards(self) -> tuple[str, ...]:
+        """Name the card actions this Home may use, so its buttons need no question first.
+
+        Presentation metadata, as with grants: the card route checks every request again.
+        """
+        controls = (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+        )
+        return self.gw.card_names if self.ready and controls and self.view_id == "home" else ()
 
     def _snapshot_grants(self) -> list[str] | None:
         """Advertise only explicitly compiled actions in this admitted view.
