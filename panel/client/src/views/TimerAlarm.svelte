@@ -20,7 +20,8 @@
   const acts = $derived(epoch === undefined ? mine && $homeHeld : mine = !!$live.cards?.includes('timer'))
   const lone = $derived(board.rows.length === 1)
   const firstRing = $derived(board.rows.find(({ status }) => status === 'ringing')?.slot)
-  const { press, move, cancel, keyPress, invoke } = devicePress()
+  // A build for looking only has no buttons, so it takes none of what they need.
+  const { press, move, cancel, keyPress, invoke } = import.meta.env.VITE_PANEL_CONTROLS === '1' ? devicePress() : {} as ReturnType<typeof devicePress>
 
   // The card only draws. What sends, waits and confirms loads with the first touch of a button.
   let controls = $state.raw<TimerControls>()
@@ -28,27 +29,35 @@
   /** The button whose press waits for that, and the timer that lost one because it could not load. */
   let felt = $state.raw<{ slot: TimerSlot; op: TimerOp }>()
   let lost = $state.raw<TimerSlot>()
-  const code = firstTouch(() => import.meta.env.VITE_PANEL_CONTROLS === '1' ? import('../core/timer-send.ts') : Promise.reject(),
-    state => lost = state === 'failed' ? felt?.slot : undefined)
+  const code = import.meta.env.VITE_PANEL_CONTROLS === '1' ? firstTouch(() => import('../core/timer-send.ts'),
+    state => lost = state === 'failed' ? felt?.slot : undefined) : undefined
+  let chime = $state.raw<Chime>()
+  const sound = $derived(chime?.status)
+  const muted = $derived($sound === 'off' || $sound === 'blocked')
   let slots: readonly TimerSlotView[] = []
-  $effect(() => {
-    slots = board.slots
-    controls?.observe(slots)
-  })
-  $effect(() => {
-    void epoch
-    return () => {
-      controls?.destroy()
-      controls = lost = undefined
-    }
-  })
+  if (import.meta.env.VITE_PANEL_CONTROLS === '1') {
+    $effect(() => {
+      slots = board.slots
+      controls?.observe(slots)
+    })
+    $effect(() => {
+      void epoch
+      return () => {
+        controls?.destroy()
+        controls = lost = undefined
+      }
+    })
+    $effect(() => {
+      if (acts && firstRing) void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
+    })
+  }
   /** The handle of one touch. It acts on the timer that was on screen as the finger landed, or says that it changed. */
   function hold(slot: TimerSlot, op: TimerOp) {
-    code.wake()
+    code!.wake()
     const [seen, at, act] = [slots, epoch, controls?.hold(slot, op)]
     return () => {
       felt = { slot, op }
-      void code.press(({ timerControls }) => {
+      void code!.press(({ timerControls }) => {
         if (act) return act()
         const made = controls ??= timerControls(at, slot => chime?.quiet(slot))
         made.observe(seen)
@@ -58,15 +67,6 @@
       }, () => at === epoch).then(() => felt = undefined)
     }
   }
-
-  let chime = $state.raw<Chime>()
-  const sound = $derived(chime?.status)
-  const muted = $derived($sound === 'off' || $sound === 'blocked')
-  $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && firstRing) {
-      void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
-    }
-  })
 
   function open() {
     if (!$detail) detail.set({ title: 'Timers', group: 'timers' })
@@ -98,7 +98,7 @@
       {@const note = own?.note || (lost === slot ? 'Not available' : '')}
       <div class="kt-row" class:kt-long={row.value.length > 5} data-timer={slot} data-status={row.status} data-testid="entry-{row.key}">
         {#if row.status === 'ringing'}
-          {#if acts}
+          {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts}
             <button type="button" class="kt-ring" data-testid="timer{slot}-tile-stop" aria-busy={!!own?.sending} disabled={epoch === undefined || (own && !own.act.stop)}
               onpointerdown={event => press(event, hold(slot, 'stop'))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
               onkeydown={event => keyPress(event, hold(slot, 'stop'))} onclick={event => invoke(event, () => hold(slot, 'stop')())}
@@ -106,7 +106,7 @@
           {:else}
             <div class="kt-ring">{@render rung(row, '')}</div>
           {/if}
-          {#if acts && chime && muted && slot === firstRing}
+          {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && chime && muted && slot === firstRing}
             <button type="button" class="kt-sound" data-testid="alarm-sound" onclick={chime.tap}>{$sound === 'off' ? 'Turn on sound' : 'Tap for sound'}</button>
           {/if}
         {:else}
@@ -119,7 +119,7 @@
             </span>
           </span>
           <span class="kt-digits">{row.value}</span>
-          {#if acts && row.status !== 'unknown'}
+          {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && row.status !== 'unknown'}
             {@const ending = own?.sending === 'cancel'}
             {@render button(slot, 'add', `Add 1 minute to ${row.name}`, `+${own?.adding || 1} min`, own, !!own?.adding)}
             {@render button(slot, 'cancel', `Cancel ${row.name}`,
