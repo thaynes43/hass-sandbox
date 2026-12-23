@@ -206,6 +206,23 @@ async function roomTileLevel(display, key, percent) {
     'tile background shows the confirmed ' + percent + '% level')
 }
 
+async function assertPhotoReadings(display) {
+  const detail = display.id('detail')
+  const frame = detail.getByTestId('detail-frame')
+  await frame.getByText('Playing', { exact: true }).waitFor()
+  await frame.getByText('Sea & Sky', { exact: true }).waitFor()
+  await display.page.waitForFunction(() => {
+    const image = document.querySelector('[data-testid="detail"] .portrait img.photo')
+    return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && image.checkVisibility()
+  })
+  const fetcher = detail.getByTestId('detail-fetcher')
+  for (const text of ['Idle', 'Last fetch', 'Next fetch', 'Photos fetched', '12']) {
+    await fetcher.getByText(text, { exact: true }).waitFor()
+  }
+  assert.equal(await display.id('photo-settings').count(), 0)
+  assert.doesNotMatch(await detail.innerText(), /Manage Immich|NeverShow/)
+}
+
 async function readOnlyPhotos(display, status) {
   const pattern = '**/assets/photo-settings'
   // The fixture has no editor opt-in (real 404). Simulate the spectator denial
@@ -219,20 +236,8 @@ async function readOnlyPhotos(display, status) {
   ])
   assert.equal(response.request().method(), 'GET')
   assert.equal(response.status(), status)
+  await assertPhotoReadings(display)
   const detail = display.id('detail')
-  const frame = detail.getByTestId('detail-frame')
-  await frame.getByText('Playing', { exact: true }).waitFor()
-  await frame.getByText('Sea & Sky', { exact: true }).waitFor()
-  await display.page.waitForFunction(() => {
-    const image = document.querySelector('[data-testid="detail"] .portrait img.photo')
-    return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0
-  })
-  const fetcher = detail.getByTestId('detail-fetcher')
-  for (const text of ['Idle', 'Last fetch', 'Next fetch', 'Photos fetched', '12']) {
-    await fetcher.getByText(text, { exact: true }).waitFor()
-  }
-  assert.equal(await display.id('photo-settings').count(), 0)
-  assert.doesNotMatch(await detail.innerText(), /Manage Immich|NeverShow/)
   await detail.getByTestId('back').tap()
   await detail.waitFor({ state: 'detached' })
 }
@@ -254,31 +259,43 @@ async function photoEditor(wall) {
     const request = route.request()
     requests.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'] })
     if (request.method() === 'GET') {
-      await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
+      await route.fulfill(requests.length === 1
+        ? { status: 503, headers: { 'Cache-Control': 'no-store' }, body: '' }
+        : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
     } else if (request.method() === 'POST') {
       const body = request.postDataJSON()
       posts.push(body)
-      await route.fulfill(posts.length === 1
-        ? { status: 409, headers: { 'Cache-Control': 'no-store' }, body: '' }
+      await route.fulfill(posts.length <= 2
+        ? { status: posts.length === 1 ? 503 : 409, headers: { 'Cache-Control': 'no-store' }, body: '' }
         : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify({ ...synthetic, revision: 'b'.repeat(64), config: body.config }) })
     } else await route.fulfill({ status: 400, body: '' })
   }
   await wall.page.route(pattern, intercept)
   try {
     await wall.id('group-photos').tap()
+    const detail = wall.id('detail')
+    const unavailable = 'Photo settings are temporarily unavailable.'
+    await detail.getByText(unavailable, { exact: true }).waitFor()
+    await assertPhotoReadings(wall)
+    assert.equal(requests.length, 1, 'the failed settings read waits for an explicit retry')
+    await detail.getByRole('button', { name: 'Reload', exact: true }).tap()
     const editor = wall.id('photo-settings')
     await editor.getByTestId('photo-edit-0').tap()
+    assert.equal(await detail.getByTestId('detail-frame').count(), 0)
     const name = editor.getByLabel('Filter name', { exact: true })
     await name.fill('Synthetic renamed')
+    await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
+    await editor.getByText(unavailable, { exact: true }).waitFor()
+    assert.equal(await name.inputValue(), 'Synthetic renamed', 'a failed save must retain the unsaved draft')
     await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
     await editor.getByText('Settings changed elsewhere. Reload before saving.', { exact: true }).waitFor()
     assert.equal(await name.inputValue(), 'Synthetic renamed', 'conflict must retain the unsaved draft')
     await editor.getByRole('button', { name: 'Save changes', exact: true }).tap()
     await editor.getByText('Saved', { exact: true }).waitFor()
     const expected = { ...synthetic.config, filters: [{ ...synthetic.config.filters[0], name: 'Synthetic renamed' }] }
-    assert.deepEqual(posts, [1, 2].map(() => ({ op: 'save', revision: synthetic.revision, config: expected })))
+    assert.deepEqual(posts, [1, 2, 3].map(() => ({ op: 'save', revision: synthetic.revision, config: expected })))
     assert.ok(posts.every(body => body.config.download_quality === 'original' && body.config.filters[0].rating === 4), 'saving must preserve hidden quality and rating')
-    assert.deepEqual(requests, ['GET', 'POST', 'POST'].map(method => ({ method, epoch: String(wall.observed.current().epoch) })))
+    assert.deepEqual(requests, ['GET', 'GET', 'POST', 'POST', 'POST'].map(method => ({ method, epoch: String(wall.observed.current().epoch) })))
     await wall.page.locator('main > .scrim').tap({ position: { x: 8, y: 8 } })
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
