@@ -110,6 +110,12 @@
   const facts = $derived(curated && named ? $view.entries.filter(e =>
     e.glanceOrder && e.glanceLabel && (e.roomOrder ? rows.includes(e) : !preference.muted?.includes(e.key))) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
+  // "Vacant" means nothing without its place, so the readings of one place stay together.
+  const places = $derived(glance.reduce<(typeof glance)[]>((all, item) => {
+    if (item.group && item.group === all.at(-1)?.[0].group) all.at(-1)?.push(item)
+    else all.push([item])
+    return all
+  }, []))
 </script>
 
 {#snippet bank(section: RoomSection<Entry>, plan?: Bank<RoomSection<Entry>>)}
@@ -140,8 +146,12 @@
       <h1 class="ell">{$route.label}</h1>
       <!-- The readings share the title's line, so the devices get the height. -->
       <div class="glance room-facts grow muted" data-testid="room-status" role="list" aria-label="Room readings">
-        {#each glance as item (item.id)}
-          <span role="listitem" class:first={item.head} data-glance={item.id} data-tone={item.tone}>{#if item.head}<b>{item.head}</b>{/if}{item.text.slice(item.head?.length)}</span>
+        {#each places as place (place[0].id)}
+          <div role="presentation">
+            {#each place as item (item.id)}
+              <span role="listitem" data-glance={item.id} data-tone={item.tone}>{#if item.head}<b>{item.head}</b>{/if}{item.text.slice(item.head?.length)}</span>
+            {/each}
+          </div>
         {/each}
       </div>
       <span class="count" data-testid="room-count">

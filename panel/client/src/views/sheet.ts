@@ -115,7 +115,7 @@ export function sheet(node: HTMLElement, initial: Options) {
     window.addEventListener('pointerdown', done, true)
     window.addEventListener('touchstart', done, true)
   }
-  const scrim = backdrop(node)
+  const scrim = reduced() ? null : backdrop(node)
   // A replacement can inherit the background of a sheet that was still leaving.
   scrim?.removeAttribute('style')
   let height = 1

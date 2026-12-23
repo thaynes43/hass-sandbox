@@ -28,11 +28,11 @@
   font: 400 clamp(14px, .95vw, 18px)/1.35 var(--font);
 }
 
-.room-facts > span { white-space: nowrap; }
-.room-facts > span:not(:first-child, .first)::before { content: '\00b7'; padding: 0 .45em; color: var(--muted); }
-.room-facts > .first:not(:first-child) { margin-left: 1.3em; }
+.room-facts > div { display: flex; flex-wrap: wrap; margin-right: 1.4em; }
+.room-facts span { white-space: nowrap; }
+.room-facts span + span::before { content: '\00b7'; padding: 0 .45em; color: var(--muted); }
 .room-facts b { color: var(--ink); font-weight: 600; }
-.room-facts > [data-tone='warm'] { color: light-dark(#875005, #ffd08a); }
+.room-facts [data-tone='warm'] { color: light-dark(#875005, #ffd08a); }
 
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 
