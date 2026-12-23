@@ -6,7 +6,7 @@ import { HomePanelSession, ReadOnlyPanelSession, type ReadOnlySessionState, type
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
+import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, fileMissing } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -347,7 +347,7 @@ export function startRuntime(): void {
   observe('longtask', (entry) => telemetry.recordLongTask(entry.duration))
   // One place for every view that loads on demand, whatever it shows on a failure.
   observe('resource', (entry) => {
-    if (scriptMissing(entry as PerformanceResourceTiming)) version.scriptFailed()
+    if (fileMissing(entry as PerformanceResourceTiming)) version.fileFailed()
   })
 
   tick()

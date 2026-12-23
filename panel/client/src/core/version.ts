@@ -53,13 +53,13 @@ export function parseVersion(body: unknown): string | null {
 }
 
 /**
- * Whether a resource timing entry is a script that did not load. An error
- * status is enough, with or without a page of its own. Status 0 means no
+ * Whether a resource timing entry is a script or a style file that did not load.
+ * An error status is enough, with or without a page of its own. Status 0 means no
  * answer, but some browsers also use it for a delivered file, which has a body.
  */
-export function scriptMissing(entry: { name: string; responseStatus?: number; decodedBodySize: number }): boolean {
+export function fileMissing(entry: { name: string; responseStatus?: number; decodedBodySize: number }): boolean {
   const { name, responseStatus: status = 200, decodedBodySize } = entry
-  return name.endsWith('.js') && (status >= 400 || (status === 0 && !decodedBodySize))
+  return /\.(js|css)$/.test(name) && (status >= 400 || (status === 0 && !decodedBodySize))
 }
 
 export const RELOAD_PARAM = 'panelVersion'
@@ -168,14 +168,15 @@ export class VersionWatcher {
   }
 
   /**
-   * Call when a script of this build could not be loaded. The browser keeps
-   * that failure for as long as the page lives, so no later tap can load the
-   * script and only a new page can. The version is read at once, and every few
+   * Call when a file of this build could not be loaded. The browser keeps the
+   * failure of a script for as long as the page lives, so no later tap can load
+   * it, and after a rollout no old file comes back. Only a new page has them
+   * all. The version is read at once, and every few
    * seconds while the server does not answer. The page then reloads as it does
    * for a new version, with the same limits, but without the idle minute when
    * nothing is open.
    */
-  scriptFailed(): void {
+  fileFailed(): void {
     if (this.#broken) return
     this.#broken = true
     // Without a timer the watcher is stopped, or a read is under way that will see this.
@@ -228,7 +229,7 @@ export class VersionWatcher {
   #nextAttempt(served: string): number | null {
     const { reloadedFor, reloadAttempts, maxReloadAttempts, retryCapMs, now } = this.options
     if (served !== reloadedFor) return 1
-    // A page that has run this long was loaded well. A script it misses now is a new fault.
+    // A page that has run this long was loaded well. A file it misses now is a new fault.
     if (this.#broken && now() - this.#startedAt >= retryCapMs) return 1
     // A count that is not a positive integer cannot be trusted to bound anything.
     if (!Number.isSafeInteger(reloadAttempts) || reloadAttempts < 1) return null
@@ -255,7 +256,7 @@ export class VersionWatcher {
     const { idleMs, brokenIdleMs, busyRecheckMs, isOpen, now } = this.options
     const quiet = now() - this.#lastActivityAt
     const wait = (this.#broken && !isOpen() ? brokenIdleMs : idleMs) - quiet
-    // With a script missing, look again soon: the open sheet may close.
+    // With a file missing, look again soon: the open sheet may close.
     const remaining = this.#broken ? Math.min(wait, busyRecheckMs) : wait
     if (remaining > 0) {
       this.schedule(() => this.#reloadWhenIdle(target, attempt, false), Math.max(remaining, 1000))

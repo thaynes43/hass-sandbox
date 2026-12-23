@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createModuleSlot } from '../core/modules.ts'
   import type { ModuleLoader } from './registry.ts'
-  import { noteFault } from './runtime.ts'
+  import { goHome, noteFault } from './runtime.ts'
 
   let { slotId, label, load }: { slotId: string; label: string; load: ModuleLoader } = $props()
 
@@ -15,12 +15,17 @@
     console.error(`Panel module ${slotId} faulted`, error)
   }
 
+  // A room that failed has no sheet that could follow the finger. A pull down still closes it.
+  // A press that began before the message came is not a pull.
+  let from = Infinity
+
   // The error stays in the console. The tile never shows raw error text.
   const retryOf = (_error: unknown, reset: () => void) => reset
 </script>
 
 {#snippet fault(retry: () => void)}
-  <div class="card stack fail" role="alert" data-slot={slotId} data-state="faulted">
+  <div class="card stack fail" role="alert" data-slot={slotId} data-state="faulted"
+    onpointerdown={event => { from = event.clientY }} onpointerup={event => { if (event.clientY - from > 72) goHome() }}>
     <h2>{label} is unavailable</h2>
     <p>This part of the panel stopped. Everything else keeps working.</p>
     <button type="button" class="chip" onclick={retry}>Try again</button>

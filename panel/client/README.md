@@ -596,10 +596,11 @@ its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
 
-**A script that did not load.** Chromium keeps a failed script failed for as long
-as the page lives, also when only a file that it imports failed. A later tap
-cannot load it, so `runtime.ts` watches for a failed script of any view and
-hands it to the same watcher. The watcher reads `version.json` at once, and
+**A script or style file that did not load.** Chromium keeps a failed script
+failed for as long as the page lives, also when only a file that it imports
+failed. A later tap cannot load it. A style file can load on a later tap, but
+not after a rollout that removed it. So `runtime.ts` watches for a failed script
+or style file of any view and hands it to the same watcher. The watcher reads `version.json` at once, and
 every 5 seconds while the server does not answer. When it answers, the page
 reloads by the rules above, with one difference: it waits for 2 seconds without
 a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
@@ -608,6 +609,12 @@ reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
 half an hour and starts the same series again, for as long as the file is
 missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
+
+Until then the view says that it could not load. Rolldown moves the failure
+handler of an `import()` to a place where a missing style file never reaches it;
+`failuresOutside` in `vite.config.ts` moves it back, for every view. A room that
+could not load shows its message in the middle of the screen. "Try again" loads
+it again, and a pull down on the message or a tap beside it returns Home.
 
 ## Checks
 

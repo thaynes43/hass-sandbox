@@ -22,7 +22,7 @@ import {
   reloadAttemptsFrom,
   reloadTargetFrom,
   reloadUrl,
-  scriptMissing,
+  fileMissing,
 } from '../src/core/version.ts'
 import { flush, read } from './helpers.ts'
 
@@ -722,17 +722,22 @@ test('a touch or a command that lands while the version is being read again hold
   assert.equal(calls, 4)
 })
 
-test('a failed script is told apart from a delivered one, with or without an error page', () => {
+test('a failed script or style file is told apart from a delivered one, with or without an error page', () => {
   const entry = (name: string, responseStatus: number | undefined, decodedBodySize: number) =>
-    scriptMissing({ name: 'https://panel.invalid/assets/' + name, responseStatus, decodedBodySize })
+    fileMissing({ name: 'https://panel.invalid/assets/' + name, responseStatus, decodedBodySize })
   // The gateway answers 403 and 404 with JSON, and an ingress answers 502 and 503 with a page.
-  for (const status of [403, 404, 502, 503]) for (const size of [0, 22, 2048]) assert.ok(entry('c-1.js', status, size))
+  for (const status of [403, 404, 502, 503]) for (const size of [0, 22, 2048]) {
+    assert.ok(entry('c-1.js', status, size))
+    assert.ok(entry('c-1.css', status, size))
+  }
   assert.ok(entry('c-1.js', 0, 0), 'no answer at all')
+  assert.ok(entry('c-1.css', 0, 0))
   assert.ok(!entry('c-1.js', 0, 900), 'a delivered file without a readable status')
   assert.ok(!entry('c-1.js', 200, 900))
+  assert.ok(!entry('c-1.css', 200, 900))
   assert.ok(!entry('c-1.js', 304, 0))
   assert.ok(!entry('c-1.js', undefined, 0), 'a browser that reports no status')
-  assert.ok(!entry('c-1.css', 503, 0), 'the loader asks for a stylesheet again by itself')
+  assert.ok(!entry('Roboto-1.woff2', 503, 0), 'the page can be read without its font')
   assert.ok(!entry('frame/1', 503, 0))
 })
 
@@ -743,7 +748,7 @@ test('a script that failed to load brings a new page as soon as the server answe
   await flush()
   await idle(60_000)
   watch.noteActivity()
-  watch.scriptFailed()
+  watch.fileFailed()
   await flush()
   assert.equal(calls(), 2)
   // The network is down: a reload now would leave the display on an error page.
@@ -765,7 +770,7 @@ test('a missing script does not reload under an open sheet or a pending command'
   watch.start()
   await flush()
   watch.noteActivity()
-  watch.scriptFailed()
+  watch.fileFailed()
   await flush()
   await idle(30_000)
   assert.equal(reloads(), 0)
@@ -784,7 +789,7 @@ test('an open sheet that nobody touches is reloaded after the idle minute', asyn
   watch.start()
   await flush()
   watch.noteActivity()
-  watch.scriptFailed()
+  watch.fileFailed()
   await idle(55_000)
   assert.equal(reloads(), 0)
   await idle(5000)
@@ -802,8 +807,8 @@ test('a script that keeps failing spaces its reloads and never loops', async () 
       current: '1', reloadedFor: reloadTargetFrom(search), reloadAttempts: reloadAttemptsFrom(search),
     })
     watch.start()
-    watch.scriptFailed()
-    watch.scriptFailed()
+    watch.fileFailed()
+    watch.fileFailed()
     await flush()
     while (!targets.length) await idle(5000)
     watch.stop()

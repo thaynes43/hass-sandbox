@@ -111,6 +111,31 @@ export const chunkGroups = [
   { name: 'board', priority: 1, test: views('Board(Detail|Studio)') },
 ]
 
+/**
+ * Rolldown takes a `.then()` that directly follows an `import()` into the function it hands to the
+ * view loader. That function never runs when the styles of the view are missing, and then nothing
+ * tells the view: its sheet would say "Opening…" for ever. This puts a `.then()` that also handles
+ * failure back behind the loader, where the source has it.
+ */
+export function failuresOutside(code: string): string {
+  const moves: [then: number, load: number, end: number][] = []
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit)
+    if (!ts.isCallExpression(node)) return
+    const [view, files] = node.arguments
+    if (!view || !ts.isArrowFunction(view) || !files || !ts.isIdentifier(files) || !files.text.startsWith('__VITE_PRELOAD__')) return
+    const { body } = view
+    if (ts.isCallExpression(body) && body.arguments.length > 1 && ts.isPropertyAccessExpression(body.expression) &&
+      body.expression.name.text === 'then') moves.push([body.expression.expression.end, body.end, node.end])
+  }
+  visit(ts.createSourceFile('chunk.js', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS))
+  // Each move keeps the length of its call, so an outer one still finds its place after an inner one.
+  for (const [then, load, end] of moves.sort((a, b) => b[0] - a[0])) {
+    code = code.slice(0, then) + code.slice(load, end) + code.slice(then, load) + code.slice(end)
+  }
+  return code
+}
+
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
 function browserRuntime(): Plugin {
   return {
@@ -156,8 +181,9 @@ function browserRuntime(): Plugin {
         return code.replace(wrap, `let new_value = should_proxy && ${deepStateFlag} ? proxy(value) : value;`)
       }
     },
-    renderChunk(code) {
-      if (!code.includes(deepStateFlag)) return
+    renderChunk(chunk) {
+      const code = chunk.includes('__VITE_PRELOAD__') ? failuresOutside(chunk) : chunk
+      if (!code.includes(deepStateFlag)) return code === chunk ? undefined : code
       const needed = Array.from(this.getModuleIds()).some((id) => {
         if (id.includes(sveltePackage)) return false
         const module = this.getModuleInfo(id)
