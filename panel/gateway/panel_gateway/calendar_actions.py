@@ -77,6 +77,7 @@ _TEXT = {"title": "summary", "location": "location", "notes": "description"}
 _MAX_DAYS = 42
 _ONE = timedelta(days=1)
 Window = tuple[date, date]
+Identity = tuple[str, str | None]
 
 
 def _day(value: object) -> date:
@@ -139,7 +140,7 @@ class _Event:
     recurring: bool
     editable: bool
 
-    def identity(self) -> tuple[str, str | None] | None:
+    def identity(self) -> Identity | None:
         uid, occurrence = self.raw.get("uid"), self.raw.get("recurrence_id")
         if not _identifier(uid) or (self.recurring and not _identifier(occurrence)):
             return None
@@ -193,14 +194,24 @@ async def _fetch(ctx: CardContext, fetcher: CalendarFetcher, target: str, window
         raise ValueError("unavailable") from None
 
 
+def _unique_identities(events: list[_Event]) -> set[Identity]:
+    """A repeated UID must name distinct, fully identified occurrences throughout."""
+    rows = Counter(uid for event in events if _identifier(uid := event.raw.get("uid")))
+    ids = {identity for event in events if (identity := event.identity()) is not None}
+    distinct = Counter(uid for uid, _ in ids)
+    return {
+        (uid, occurrence) for uid, occurrence in ids
+        if rows[uid] == distinct[uid] and (rows[uid] == 1 or (uid, None) not in ids)
+    }
+
+
 def _project(source: str, window: Window, events: list[_Event], features: int) -> dict[str, Any]:
     """Never infer an identity from a summary, a time, a list index or an HA state."""
-    ids = Counter(event.identity() for event in events)
-    uids = Counter(event.raw.get("uid") for event in events if _identifier(event.raw.get("uid")))
+    ids = _unique_identities(events)
     rows = []
     for event in events:
         identity = event.identity()
-        unique = identity is not None and ids[identity] == 1 and (event.recurring or uids[identity[0]] == 1)
+        unique = identity is not None and identity in ids
         edit = unique and event.editable and bool(features & 4)
         remove = unique and bool(event.fields["title"]) and bool(features & 2)
         revision = _digest([source, *map(str, window), event.raw]) if edit or remove else None
@@ -322,10 +333,19 @@ async def _handle(
     except ValueError:
         raise ValueError("unconfirmed") from None
     if op == "delete":
-        confirmed = all(row.identity() is not None and row.identity() != identity for row in after)
+        # For a single occurrence, losing the entire visible series is not success.
+        assert identity is not None
+        uid = identity[0]
+        prior = Counter(row.identity() for row in before if row.raw.get("uid") == uid)
+        prior[identity] -= 1
+        remaining = Counter(row.identity() for row in after if row.raw.get("uid") == uid)
+        confirmed = remaining == prior and all(row.identity() is not None for row in after)
     elif op == "edit":
         current = [row for row in after if row.identity() == identity]
-        confirmed = len(current) == 1 and current[0].fields == expected
+        confirmed = (
+            identity in _unique_identities(after) and len(current) == 1
+            and current[0].editable and current[0].fields == expected
+        )
     else:
         confirmed = sum(row.fields == expected for row in after) == 1
     if not confirmed:

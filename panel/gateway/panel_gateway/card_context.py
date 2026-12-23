@@ -118,8 +118,12 @@ class CardContext:
             raise ValueError("unconfirmed")
         if reply.get("success") is not True:
             error = reply.get("error")
-            if isinstance(error, dict) and error.get("code") in ("not_supported", "unauthorized", "unknown_command"):
+            if isinstance(error, dict) and error.get("code") in (
+                "not_supported", "unauthorized", "not_allowed", "unknown_command", "not_found",
+            ):
                 raise ValueError("unavailable")
+            raise ValueError("unconfirmed")
+        if "result" not in reply or reply["result"] is not None or "error" in reply:
             raise ValueError("unconfirmed")
 
     async def call(
