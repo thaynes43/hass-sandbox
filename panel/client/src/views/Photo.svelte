@@ -77,7 +77,7 @@
         if (!response.ok || response.headers.get('content-type') !== 'image/jpeg') return show('')
         const image = await response.blob()
         if (signal.aborted) return
-        show(image.size && image.size <= (yard ? 275_000 : art ? 48_000 : 24_000) ? URL.createObjectURL(image) : '')
+        show(image.size && image.size <= (yard ? 275_000 : art ? 64_000 : 24_000) ? URL.createObjectURL(image) : '')
         shownSource = path
       } catch {
         if (signal.aborted) return
