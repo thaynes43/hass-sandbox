@@ -3,7 +3,8 @@
   import { staleNotice } from '../core/status.ts'
   import { route, session, themeOpen } from '../shell/runtime.ts'
 
-  let { revision, album, art, yard, queue }: { revision: string; album?: string; art?: boolean; yard?: boolean; queue?: PosterQueue } = $props()
+  // `keep` leaves the previous picture up until the next one is here.
+  let { revision, album, art, yard, keep, queue }: { revision: string; album?: string; art?: boolean; yard?: boolean; keep?: boolean; queue?: PosterQueue } = $props()
   const live = session.state
   const active = $derived(yard ? $route.slug === 'front-yard' : $route.kind === 'home')
   const current = $derived(!$live.denied && !$live.stale && $live.available &&
@@ -58,7 +59,7 @@
       // Keep the current image across theme changes, but defer new work
       // until the picker uncovers the panel.
       if (owned && path === shownSource) return
-      show(null)
+      if (!keep) show(null)
       if ($themeOpen) return
     }
     const controller = new globalThis.AbortController()

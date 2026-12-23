@@ -39,10 +39,16 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-/** The one Home tile allowed to use card-actions outside an open sheet. */
+/** A Home tile that uses card-actions outside an open sheet. The speaker card below is the other one. */
 export async function timerTileRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
   if (body.op !== 'read' && body.op !== 'stop') throw new Error('rejected')
   return post('timer', epoch, body, timerTileEpoch)
+}
+
+/** The speaker card keeps its controls on Home, on the same route as its sheet. */
+export async function musicTileRequest(name: string, epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (name !== 'music' || body.op === 'on' || body.op === 'off') throw new Error('rejected')
+  return post(name, epoch, body, timerTileEpoch)
 }
 
 async function post<T>(

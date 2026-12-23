@@ -140,6 +140,7 @@ session.state.subscribe((state) => {
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
+  if (state.denied) assistant.set(null)
 })
 
 route.subscribe(updateHomeView)
@@ -153,7 +154,8 @@ export const version = new VersionWatcher({
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
-  isBusy: () => 'pendingActions' in latestSession && latestSession.pendingActions.length > 0,
+  // Touches inside Music Assistant never reach this page, so an open one is not idle.
+  isBusy: () => !!assistant.get() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
 })
 
 export function noteFault(): void {
@@ -170,6 +172,12 @@ export interface DetailTarget {
   keys?: readonly string[]
 }
 export const detail = writable<DetailTarget | null>(null)
+
+/**
+ * Music Assistant over the whole page, with the view that frames it. It is kept apart
+ * from Home and its sheets: a session that drops for a moment must not end it mid-use.
+ */
+export const assistant = writable<{ View: typeof import('../views/MusicAssistant.svelte').default; url: string } | null>(null)
 
 // Diagnostics can retain the Home model. Follow the visible route and sheets too.
 function updateClock(): void {

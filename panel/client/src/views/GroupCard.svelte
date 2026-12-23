@@ -22,7 +22,6 @@
   import WeatherGlance from './WeatherGlance.svelte'
   import MovieGlance from './MovieGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
-  import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
   import { arrange, detail, foreground, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
@@ -100,8 +99,6 @@
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
-  // An empty note reserves room for a granted button. Undefined means the button is absent.
-  let playbackNote = $state.raw<string>()
   // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
@@ -236,13 +233,14 @@
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     {press} {release} {turn} cancel={() => from = undefined}
     select={label => held = { label, page: 0, until: movieDeadline() }} />
+{:else if music && !$arrange.on}
+  <MusicGlance entry={music} count={entries.length} />
 {:else}
 <button
   type="button"
   class="card group {surface(counts[0]?.flag, counts[0]?.status)}"
   class:hero={place === 0 && group === 'weather'}
   class:schedule-ready={!!schedule}
-  class:shared={playbackNote !== undefined}
   class:brief={facts && room < 3}
   data-slot={slotId}
   data-testid="group-{group}"
@@ -266,7 +264,6 @@
   ontouchcancel={() => (from = undefined)}
   ontouchend={release}
 >
-  {#if !music || $arrange.on}
   <span class="head">
     {#if badge}<span class="badge tint" class:warn={lost || badge === 'garage-open'}><Icon name={badge} /></span>{/if}
     <span class="title grow ell">{title}</span>
@@ -285,7 +282,6 @@
       <span class="muted">{weather.hidden} more</span>
     {/if}
   </span>
-  {/if}
   {#if facts && fact}<span class="fact" data-active={doing.length > 1 ? undefined : fact}>{fact}</span>{/if}
   {#if facts && (doors.length || floors.length)}
     <span class="cells">
@@ -301,7 +297,8 @@
   {#if timers}
     <TimerGlance card={timers} {countdowns} />
   {:else if music}
-    <MusicGlance entry={music} others={entries.length - 1} note={playbackNote} />
+    <!-- In Arrange the whole card remains a single move target. -->
+    <span class="reading muted">{music.label}</span>
   {:else if checks}
     <span class="checkers" data-testid="health-glance">
       {#each checkKinds as kind (kind)}
@@ -391,16 +388,10 @@
   {/if}
   {/if}
 </button>
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && music && $route.kind === 'home' && !$arrange.on}
-  <MusicPlayback entry={music} report={(note) => (playbackNote = note)} />
-{/if}
 
 {/if}
 
 <style>
-  /* The card shares the one cell of its place with Play or Pause. */
-  .shared { grid-area: 1 / 1; }
-  .shared :global(.music) { padding-right: calc(82px - var(--pad)); }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

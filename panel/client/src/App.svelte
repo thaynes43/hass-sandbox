@@ -9,6 +9,7 @@
   import { ROUTE_MODULES } from './shell/registry.ts'
   import {
     arrange,
+    assistant,
     closeTheme,
     detail,
     dismissLayers,
@@ -251,4 +252,8 @@
       </a>
     {/each}
   </nav>
+  {#if $assistant}
+    {@const { View, url } = $assistant}
+    <View {url} />
+  {/if}
 </div>

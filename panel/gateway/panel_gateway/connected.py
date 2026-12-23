@@ -215,6 +215,7 @@ _MOVIE_PUBLISHER = "sensor.media_dashboard_status"
 # PhotoFrameViewerApp publishes this sensor with state "playing" or "paused" and the
 # album title it shows as displaying_filter_name (OP1256). Only that key is retained.
 _PHOTO_PUBLISHER = "sensor.wall_display_photo_frame_status"
+_MUTED_KEY = "is_volume_muted"  # server-only: Home's speaker card says when the sound is off
 _PHOTO_FILTER_KEY = "displaying_filter_name"
 _PHOTO_STATES = frozenset({"playing", "paused"})
 _PHOTO_FILTER_UNITS = 80  # UTF-16 code units; longer names are dropped, never truncated.
@@ -283,6 +284,7 @@ class ConnectedFeature(FeatureSpec):
     expect_unlocked: bool = False
     glance: GlanceFact | None = None
     room_card: tuple[str, str, int] | None = None
+    muted_source: bool = False
 
     def value(self, states: Mapping[str, str], attributes: Attributes | None = None) -> dict[str, Any] | None:
         if self.group == "lunch" and self.kind in ("input_text", "binary_sensor"):
@@ -419,6 +421,8 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if self.muted_source and state is not None and (attributes or {}).get(self.entity, {}).get(_MUTED_KEY) is True:
+            result["muted"] = True
         if days:
             result["schoolDays"] = days
         if menus:
@@ -682,6 +686,8 @@ def load_policy(data: object) -> Policy:
                         {"paused"} if feature.group == "notifications" else set()
                     ),
                 )
+            if view_id == "home" and feature.group == "music" and feature.kind == "media_player":
+                feature = replace(feature, muted_source=True, attributes=feature.attributes | {_MUTED_KEY})
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
             if (
