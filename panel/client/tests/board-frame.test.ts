@@ -59,7 +59,9 @@ test('an idle Board can report a schedule independently of its frame', () => {
   }
 })
 
-test('Board detail reads only normalized times, zones and fixed labels for this sensor', () => {
+// What a source may be called, and that no report stands beside another state, is the gateway's: its
+// test_home_wire.py and test_board_frame.py hold that contract.
+test('Board detail words the zones, orders what is scheduled and has times in milliseconds', () => {
   const summary = {
     source: 'Calendar clock', sleeping: true, wake: '7:30 AM', expires: 1735800900,
     sequence: [{ source: 'Weather', zone: 'fallback', at: 1735800120, name: 'private' }],
@@ -70,17 +72,16 @@ test('Board detail reads only normalized times, zones and fixed labels for this 
     sequence: [{ source: 'Weather', zone: 'Fallback', at: 1735800120000 }],
     scheduled: [{ source: 'Manual', at: 1735800060000, zone: '' }, { source: 'AI art', at: 1735800900000, zone: '' }],
   })
-  assert.equal(boardDetail(raw({ boardStatus: summary, state: null })).source, undefined)
-  assert.equal(boardDetail(raw({ boardStatus: summary, kind: 'image' })).sequence, undefined)
-  assert.equal(boardDetail(raw({ boardStatus: summary, group: 'health' })).scheduled, undefined)
-  const invalid = {
-    source: '{sensor.private}', sleeping: 'yes', wake: '24:00', expires: 1735800900000,
-    sequence: [{ source: 'Manual', zone: 'private' }], scheduled: Array(33).fill(summary.scheduled[0]),
+  // A frame waiting for its turn has no time. A board that reports nothing has no lists, which is not the same as empty ones.
+  assert.deepEqual(boardDetail(raw({ boardStatus: { sequence: [{ source: 'Manual', zone: 'pending' }], scheduled: [] } })),
+    { source: undefined, expires: 0, sleep: '', sequence: [{ source: 'Manual', zone: 'Pending', at: 0 }], scheduled: [] })
+  for (const nothing of [undefined, null, raw()]) {
+    assert.deepEqual(boardDetail(nothing), { source: undefined, expires: 0, sleep: '', sequence: undefined, scheduled: undefined })
   }
-  assert.deepEqual(boardDetail(raw({ boardStatus: invalid })), boardDetail(null))
   assert.match(boardTime(60001, 0, false), /1:01 left/)
   assert.match(boardTime(3600000, 0, false), /1:00:00 left/)
   assert.match(boardTime(60000, 61000, false), /Expired/)
+  assert.deepEqual([0, 1e300, -1e300].map((at) => boardTime(at, 0, false)), ['', '', ''], 'no time, or none a calendar reaches')
   assert.equal(boardTime(60000, 61000, false, true), 'Estimate passed')
   assert.match(boardTime(60000, 0, false, true), /^Est\. .*1:00 left/)
   assert.doesNotMatch(boardTime(60000, 61000, true, true), /Expired|passed|left/)
