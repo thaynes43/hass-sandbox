@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
+  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
   import BoardFrame from './BoardFrame.svelte'
 
   let { frame, raw, now, offline, more }: {
@@ -8,8 +10,40 @@
   const report = $derived(boardDetail(raw))
   const scheduled = $derived(report.scheduled?.filter(event => event.at > now))
   let expanded = $state(true)
+
+  // The session this sheet was opened in. A viewer has none, and a later session is never used here,
+  // so the sheet stays read only until it is opened again.
+  const epoch = cardEpoch()
+  const ask: Ask | undefined = epoch === undefined ? undefined : serial(body => cardRequest('board', epoch, body))
+  let first = $state.raw<BoardRead | undefined>()
+  let Studio = $state.raw<typeof import('./BoardStudio.svelte').default>()
+  let tab = $state.raw('')
+  const tabs = $derived(first ? [
+    ['', 'Status', true], ['message', 'Message', first.can('send')], ['art', 'Artwork', first.can('send')], ['library', 'Library', first.can('library')],
+    ['ai', 'AI', first.can('art') || first.can('message')], ['schedule', 'Schedule', first.can('schedule')],
+  ].filter(row => row[2]) as [string, string, boolean][] : [])
+  $effect(() => {
+    let open = true
+    void ask?.({ op: 'read' }).then(raw => { if (open) first = readBoard(raw) }, () => {})
+    return () => { open = false }
+  })
+  function choose(next: string) {
+    tab = next
+    if (next && !Studio) void import('./BoardStudio.svelte').then(module => Studio = module.default, () => tab = '')
+  }
 </script>
 
+{#if tabs.length}
+  <div class="tabs" role="group" aria-label="Board" data-testid="board-tabs">
+    {#each tabs as [id, label] (id)}
+      <button type="button" class="chip" aria-pressed={tab === id} onclick={() => choose(id)}>{label}</button>
+    {/each}
+  </div>
+{/if}
+{#if ask && first && Studio}
+  <div class="controls" hidden={!tab}><Studio {ask} {first} {tab} {offline} {now} source={report.source} /></div>
+{/if}
+{#if !tab || !Studio}
 <div class="board-panel" data-testid="board-detail">
   <section class="card stack preview">
     <div class="row">
@@ -55,8 +89,13 @@
     </div>
   </section>
 </div>
+{/if}
 
 <style>
+  .tabs { display: flex; flex: none; flex-wrap: wrap; gap: 10px; }
+  .tabs .chip[aria-pressed='true'] { background: var(--selected); color: var(--on-selected); }
+  .controls { flex: 1; display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
+  .controls[hidden] { display: none; }
   .board-panel {
     flex: 1;
     display: grid;

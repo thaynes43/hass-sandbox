@@ -110,6 +110,7 @@ def test_read_reports_screen_values_and_no_source_identifiers() -> None:
     ctx = Context()
     result = ask(ctx, op="read")
     assert result["board"]["frame"] == OTHER and result["board"]["manual"] is False
+    assert result["board"]["source"] == "clock"
     assert result["library"] == {"message": 1, "art": 1}
     assert result["grants"] == ["send", "library", "art", "message", "schedule"]
     assert [row["auto"] for row in result["autos"]] == ["clock", "art", "ai-art", "ai-message", "weather"]
@@ -203,6 +204,7 @@ def test_a_clock_tick_keeps_the_revision_and_a_new_message_changes_it() -> None:
     assert rev(ctx) == before
     ctx.controller["displayed_source"] = "user"
     first = rev(ctx)
+    assert ask(ctx, op="read")["board"]["source"] == "manual"
     assert first != before and ask(ctx, op="read")["board"]["manual"] is True
     refused(ctx, "conflict", op="send", rev=before, frame=HELLO, minutes=5, stay=False)
     ctx.controller["displayed_frame"]["frame_id"] = "f3"
@@ -363,8 +365,9 @@ def test_reading_and_refusing_leave_the_cache_alone() -> None:
 # The deployed apps. A changed command, bound or ID there must fail here first.
 
 
-def _literal(node: ast.AST) -> Any:
-    return ast.literal_eval(node)  # type: ignore[arg-type]
+def _literal(node: ast.expr | None) -> Any:
+    assert node is not None
+    return ast.literal_eval(node)
 
 
 def test_commands_and_relay_match_the_configuration_app() -> None:
