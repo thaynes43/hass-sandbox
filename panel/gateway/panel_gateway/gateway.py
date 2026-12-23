@@ -282,7 +282,7 @@ class Gateway:
         """
         scope = frozenset(e for s in self._sessions if s.view_id is not None for e in s._view_scope())
         if self.home_kept:
-            scope |= self.config.policy.view_entities("home") | self.locks.helpers("home")
+            scope |= self.config.policy.view_entities("home")
         if self._home_players and self.config.lan_controls is not None and any(
             s.keeps_home and s.identity.profile_id == s.profile.profile_id == "lan-room-controls"
             for s in self._sessions

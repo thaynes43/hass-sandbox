@@ -15,6 +15,6 @@ export function garageCamera(entries: readonly Entry[]) {
 }
 
 export function cameraDemand(rows: readonly Entry[], live: ReadOnlySessionState, epoch: number | null, visible: boolean) {
-  if (!visible || !epoch || epoch !== live.epoch || live.viewId !== 'home' || bannerText(live)) return ''
+  if (!visible || !epoch || epoch !== live.epoch || live.viewId !== 'home' || live.phase !== 'live' || bannerText(live)) return ''
   return rows.filter(e => e.state && describe(e, 0).tone !== 'na').map(e => e.key).join()
 }

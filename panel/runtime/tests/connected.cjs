@@ -644,6 +644,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
   const captureHome = async () => {
     await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
     return backdrop.evaluate(node => {
+      // Every notice of old values from here on, however briefly it shows.
+      window.homeNotices = []
+      window.homeNoticeWatch?.disconnect()
+      window.homeNoticeWatch = new MutationObserver(records => {
+        for (const { addedNodes } of records) for (const node of addedNodes) {
+          if (node.dataset?.testid === 'stale-banner') window.homeNotices.push(node.textContent.trim())
+        }
+      })
+      window.homeNoticeWatch.observe(document.querySelector('header'), { childList: true })
       window.retainedHomeCards = [...node.querySelectorAll('.group[data-count]')]
       return window.retainedHomeCards.map(card => [card.dataset.slot, card.dataset.count, card.textContent.trim()])
     })
@@ -877,6 +886,9 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
         await tapOutside(room, i % 2)
         await bareHome()
         await focused(trigger)
+        assert.deepEqual(await page.evaluate(() => window.homeNotices), [], 'a room visit over a healthy link announces nothing')
+        assert.ok(await backdrop.evaluate(node => [...node.querySelectorAll('.group[data-count]')]
+          .every((card, i) => card === window.retainedHomeCards[i])), 'the way back keeps every Home card node')
         // Unlike a detail, a room stays mounted until its hashchange runs.
         if (slug === 'kitchen-dining') {
           await trigger.tap()
@@ -907,7 +919,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     }
   } finally {
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.evaluate(() => { delete window.retainedHomeCards })
+    await page.evaluate(() => { window.homeNoticeWatch.disconnect(); delete window.retainedHomeCards })
     await page.setViewportSize(originalViewport)
   }
 }

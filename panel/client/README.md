@@ -328,6 +328,15 @@ detail preserves room scroll and focus. The shade behind a sheet follows it. The
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
+**Back to Home.** Home stays drawn behind a room with its last readings, and
+the way back shows them at once: no notice, no other layout, every control in
+its place. The gateway keeps Home's readings live meanwhile, so its whole
+answer follows within a frame or two. Until then the controls do nothing and
+the lock and garage cards are dimmed, because their old state may be wrong.
+An answer that takes more than a second (`GRACE_MS`) is announced with the
+usual notice. Reconnecting, a silent Home Assistant and a sign-out are told at
+once, and each of them drops the Home readings held behind a room.
+
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
 is not signed in" when the gateway closed the socket with 1008, 4401 or 4403.

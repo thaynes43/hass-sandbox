@@ -7,6 +7,9 @@ import random
 from dataclasses import replace
 from typing import Any
 
+import pytest
+
+from panel_gateway import connected
 from panel_gateway.calendar_feed import CalendarFetchError
 from panel_gateway.connected import VIEW_IDS, load_policy
 from panel_gateway.gateway import Gateway
@@ -20,7 +23,7 @@ LOCK = "lock.synthetic_front"
 ROOM, OTHER_ROOM = "rooms/shed", "rooms/front-yard"
 TEMP = "sensor.synthetic_temp"
 SUN = "sun.sun"
-HOME = sorted([CAL, LOCK, SUN, WEATHER])
+HOME = sorted([CAL, LOCK, WEATHER])
 
 
 def _item(key: str, entity: str, group: str, *attributes: str) -> dict[str, Any]:
@@ -30,12 +33,13 @@ def _item(key: str, entity: str, group: str, *attributes: str) -> dict[str, Any]
 class HomeHarness(Harness):
     """One forecast, one calendar and one lock on Home; each room has one entity of its own."""
 
-    def __init__(self, fetcher: FakeFetcher | None = None) -> None:
+    def __init__(self, fetcher: FakeFetcher | None = None, extra: list[dict[str, Any]] | None = None) -> None:
         views = {view: [_item(f"lamp_{n}", LAMP, "lights")] for n, view in enumerate(VIEW_IDS)}
         views["home"] = [
             _item("weather_1", WEATHER, "weather", "temperature"),
             _item("cal_1", CAL, "calendar", "message", "start_time", "end_time"),
             _item("lock_1", LOCK, "locks"),
+            *(extra or []),
         ]
         views[OTHER_ROOM] = [_item("temp_1", TEMP, "sensors")]
         super().__init__(policy=load_policy({"version": 1, "views": views}))
@@ -47,6 +51,11 @@ class HomeHarness(Harness):
             calendar_fetcher=self.fetcher, calendar_wall=self.wall, wall=self.wall,
         )
         self.app = create_app(self.gateway)
+
+
+def _scopes(h: HomeHarness) -> list[list[str]]:
+    """The views' own subscriptions. The sun has one beside them, like the forecast."""
+    return [ids for ids in h.ha.active_scopes() if ids != [SUN]]
 
 
 async def _go(client: PanelClient, view: str, request_id: str) -> None:
@@ -92,7 +101,7 @@ async def test_home_returns_whole_and_current_before_home_assistant_answers() ->
         await h.clock.advance(0)
         h.ha.release_unsub_acks()
         await h.clock.advance(0)
-        assert h.ha.active_scopes() == [HOME]
+        assert _scopes(h) == [HOME]
         assert [m for m in wall.drain() if m["type"] != "heartbeat"] == []
         assert (len(h.ha.forecast_requests), len(h.fetcher.calls)) == (asked, reads)
 
@@ -137,7 +146,7 @@ async def test_a_room_that_still_waits_never_holds_up_the_way_back() -> None:
         h.ha.release_sub_events()
         await h.clock.advance(1)
         assert of_type(wall.drain(), "snapshot") == []  # the room that was left is never answered
-        assert h.ha.active_scopes() == [HOME]
+        assert _scopes(h) == [HOME]
 
 
 @async_test
@@ -181,6 +190,28 @@ async def test_a_view_that_fails_ends_the_session_so_the_display_can_reconnect()
         assert wall.task is not None and wall.task.done()
 
 
+def test_a_lock_request_made_behind_a_room_shows_at_once_on_the_way_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    helper = "input_select.synthetic_front_pending"
+    monkeypatch.setattr(connected, "_ENTRY_LOCK_PENDING", {LOCK: helper})
+
+    @async_test
+    async def visit() -> None:
+        async with HomeHarness(extra=[_item("lock_2", helper, "locks")]) as h:
+            h.ha.states[helper] = "idle"
+            wall = await h.client()
+            assert "pending" not in _snapshot(wall.drain())["model"]["lock_1"]
+            await _go(wall, ROOM, "r-room")
+            assert helper in _scopes(h)[0] and list(_snapshot(wall.drain())["model"]) == ["lamp_1"]
+            h.ha.push_raw_event({"c": {helper: {"+": {"s": "unlocking", "lc": int(h.wall.now.timestamp())}}}})
+            await h.clock.advance(0)
+            h.ha.hold_sub_events = h.ha.hold_unsub_acks = True
+            await _go(wall, "home", "r-home")
+            lock = _snapshot(wall.drain())["model"]["lock_1"]
+            assert (lock["state"], lock["pending"]) == ("locked", "unlocking")
+
+    visit()
+
+
 @async_test
 async def test_another_displays_slow_room_never_holds_home_back() -> None:
     async with HomeHarness() as h:
@@ -213,7 +244,7 @@ async def test_a_room_opens_on_its_first_readings_not_on_the_end_of_the_old_ones
         h.ha.hold_unsub_acks = False
         h.ha.release_unsub_acks()
         await h.clock.advance(0)
-        assert h.ha.active_scopes() == [sorted([*HOME, TEMP])]
+        assert _scopes(h) == [sorted([*HOME, TEMP])]
 
 
 @async_test
@@ -248,7 +279,7 @@ async def test_nothing_outlives_the_connection_or_the_last_display() -> None:
         assert _snapshot(wall.drain())["available"] is False
         h.ha.up = True
         await h.tick(wall, 4)
-        assert h.ha.active_scopes() == [HOME]
+        assert _scopes(h) == [HOME]
         await _go(wall, ROOM, "r-room-2")
         await wall.disconnect()
         await h.clock.advance(0)

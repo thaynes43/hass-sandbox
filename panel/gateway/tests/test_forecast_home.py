@@ -308,7 +308,7 @@ async def test_the_sun_is_followed_beside_home_and_forgotten_with_it() -> None:
         h.ha.push_raw_event({"r": ["sun.sun"]})
         await h.clock.advance(0)
         assert "night" not in h.gateway.project("home")["item_001"]
-        await home.send({"type": "view", "requestId": "to-room", "viewId": ROOM})
+        await home.disconnect()
         await h.clock.advance(0)
         assert h.gateway.upstream.sun == {} and h.gateway.upstream.available
         assert not [ids for conn in h.ha.connections for ids in conn.subs.values() if "sun.sun" in ids]

@@ -459,7 +459,7 @@ test('Home shows notices only through the carousel, never through the generic ro
   assert.match(card, /\{:else if group === 'notifications' && entries\.length && !\$arrange\.on\}\s*<NoticeGlance data-testid="group-notifications"/)
   assert.doesNotMatch(card + glance, /browsing/i)
   // The request code loads with a tap, never at start, and never on a viewer.
-  assert.match(glance, /const acts = \$derived\(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && 'grants' in \$live/)
+  assert.match(glance, /const acts = \$derived\(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && \$homeActs\)/)
   assert.equal(glance.split("'../core/notice-share.ts'").length - 1, 2, 'its type and one import')
   assert.match(glance, /if \(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && acts\) return await act\(await import\('\.\.\/core\/notice-share\.ts'\)\)/)
   assert.doesNotMatch(/\$effect\(\(\) => \{[^]*?\n {2}\}\)/.exec(glance)?.[0] ?? 'share', /share|import/)
