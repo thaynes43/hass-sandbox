@@ -26,7 +26,8 @@ registerHooks({
     }
     if (!pathname.endsWith('.svelte')) return next(url, context)
     // The existing controls need the browser runtime. A stand-in shows where they are mounted, as in a controls build.
-    let source = pathname.endsWith('/DeviceActions.svelte') && !searchParams.has('real')
+    let source = pathname.endsWith('/History.svelte') ? '<script>let { entry } = $props()</script><i data-testid="history-{entry.key}"></i>'
+      : pathname.endsWith('/DeviceActions.svelte') && !searchParams.has('real')
       ? '<script>let { entry, held } = $props()</script><i data-testid="controls-{entry.key}" data-held={!!held}></i>'
       : readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
     // SSR never runs onMount. Omit its browser-only import and choose the initial read state.
@@ -230,7 +231,8 @@ test('an open thermostat or sensor shows its own live values, every attribute an
   const zone = await draw(entries, 'a1')
   assert.deepEqual(ids(zone, 'detail'), ['a1'])
   assert.deepEqual(ids(zone, 'controls'), ['a1'])
-  for (const text of ['Back to climate', 'Heating', '41%', 'Compared with target', '2.5° below target', 'keeps no history']) assert.ok(zone.includes(text), text)
+  for (const text of ['Back to climate', 'Heating', '41%', 'Compared with target', '2.5° below target']) assert.ok(zone.includes(text), text)
+  assert.deepEqual(ids(zone, 'history'), ['a1'])
   assert.doesNotMatch(zone, /Last known|Den motion|Made-up upper/)
 
   for (const key of ['c1', 'c2', 'b1', 'd1']) {
@@ -238,6 +240,7 @@ test('an open thermostat or sensor shows its own live values, every attribute an
     const entry = entries.find((each) => each.key === key)!
     assert.deepEqual(ids(html, 'detail'), [key])
     assert.deepEqual(ids(html, 'controls'), [])
+    assert.deepEqual(ids(html, 'history'), [key])
     assert.ok(html.includes(sensorReading(entry, NOW).value))
     for (const [name, value] of attributeRows(entry, NOW)) assert.ok(html.includes(`>${name}</dt>`) && html.includes(`>${value}</dd>`), name)
   }
@@ -259,7 +262,7 @@ test('stale, unavailable and removed readings say so and keep the way back', asy
 
   const gone = await draw(read({ a1: MODEL.a1 }), 'c2')
   assert.match(gone, /This reading is no longer reported\./)
-  assert.doesNotMatch(gone, /67\.5|keeps no history/)
+  assert.doesNotMatch(gone, /67\.5|history-/)
   for (const html of [stale, lost, gone]) assert.match(html, /data-testid="climate-back"/)
 })
 

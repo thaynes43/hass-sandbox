@@ -64,6 +64,8 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/timer_actions.py \
      panel/gateway/panel_gateway/health_actions.py \
      panel/gateway/panel_gateway/health_words.py \
+     panel/gateway/panel_gateway/history_view.py \
+     panel/gateway/panel_gateway/board_shown.py \
      panel/gateway/panel_gateway/board_status.py \
      panel/gateway/panel_gateway/calendar_feed.py \
      panel/gateway/panel_gateway/camera_http.py \
@@ -97,6 +99,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/room_glance.py \
      panel/gateway/panel_gateway/room_details.py \
      panel/gateway/panel_gateway/room_history.py \
+     panel/gateway/panel_gateway/state_history.py \
      panel/gateway/panel_gateway/room_names.py \
      panel/gateway/panel_gateway/room_shades.py \
      panel/gateway/panel_gateway/room_icons.py \

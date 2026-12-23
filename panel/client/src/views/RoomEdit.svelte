@@ -99,15 +99,16 @@
         <ol>
           {#each section.entries as entry, index (entry.key)}
             {@const isHidden = hidden.has(entry.key)}
+            {@const named = section.summaryKeys?.includes(entry.key)}
             <li class:hidden={isHidden} data-edit-entry={entry.key}>
               <span class="entry-label">{entry.label}</span>
-              {#if section.summaryKeys?.includes(entry.key)}
+              {#if named}
                 {@const on = !muted.has(entry.key)}
                 {@render choice('summary', entry.key, entry.label + ' in summary', on, 'Summary',
                   () => toggleRoomSummary(room, sections, current, entry.key), `${entry.label} ${on ? 'hidden from' : 'shown in'} summary.`)}
               {/if}
-              {@render choice('visibility', entry.key, entry.label + (section.id === 'readings' ? ' tile' : ''), !isHidden,
-                section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown',
+              {@render choice('visibility', entry.key, entry.label + (named || section.id === 'readings' ? ' tile' : ''), !isHidden,
+                named || section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown',
                 () => toggleRoomEntry(room, sections, current, entry.key), `${entry.label} ${isHidden ? 'shown' : 'hidden'}.`)}
               {@render arrows(entry.label, index, section.entries.length, delta => moveRoomEntry(room, sections, current, entry.key, delta))}
             </li>

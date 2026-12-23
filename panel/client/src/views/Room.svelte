@@ -6,8 +6,9 @@
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
+  import { followed, graphed } from '../core/room-history.ts'
   import { planRoom, type Bank } from '../core/room-plan.ts'
-  import { roomLayout, shadePresets } from '../core/room-sections.ts'
+  import { roomFacts, roomLayout, shadePresets } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
@@ -16,6 +17,8 @@
   import RoomEdit from './RoomEdit.svelte'
   import YardMap from './YardMap.svelte'
   import DeviceDetail from './DeviceDetail.svelte'
+  import DeviceFacts from './DeviceFacts.svelte'
+  import History from './History.svelte'
   import Detail from './Detail.svelte'
   import StatePane from './StatePane.svelte'
 
@@ -52,9 +55,9 @@
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
   let windowHeight = $state.raw(0)
-  // A grouped shade with buttons this display may press needs a second row for them.
+  // A graph needs two rows, and so does a grouped shade with buttons this display may press.
   const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
-    entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
+    entry => graphed(entry) || !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
   let more = $state.raw(false)
   let list = $state.raw<globalThis.HTMLElement>()
   const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }
@@ -105,10 +108,8 @@
     }
     return filled
   })
-  // A summary-only reading can appear above the cards without a duplicate tile.
   const named = $derived($view.entries.some(entry => entry.glanceOrder && entry.glanceLabel))
-  const facts = $derived(curated && named ? $view.entries.filter(e =>
-    e.glanceOrder && e.glanceLabel && (e.roomOrder ? rows.includes(e) : !preference.muted?.includes(e.key))) : rows)
+  const facts = $derived(curated && named ? roomFacts($view.entries, preference.muted) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
   // "Vacant" means nothing without its place, so the readings of one place stay together.
   const places = $derived(glance.reduce<(typeof glance)[]>((all, item) => {
@@ -138,7 +139,7 @@
     {#if $detail}
       <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
-        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
+        {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{#if followed(entry)}<History {entry} few />{/if}<DeviceFacts {entry} />{/snippet}
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
