@@ -1075,7 +1075,7 @@ async function checkRoomArrange({ page, id, home, slugs }) {
 
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
-  await measureHome(display)
+  const checkLimits = await measureHome(display)
   assert.deepEqual(await ctx.cookies(), [])
 
   const detail = id('detail')
@@ -1228,6 +1228,7 @@ async function checkLan(display) {
   assert.equal(await id('panel-home').count(), 0)
   assert.deepEqual(await ctx.cookies(), [])
   assert.deepEqual(faults, [])
+  checkLimits()
 }
 
 // Hold the page's Date.now at `at` (null restores it) and make the panel clock read it once.
