@@ -1882,6 +1882,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const map = page.locator('img.yard-bg')
   const lamp = page.locator('[data-yard="5"]')
   await page.waitForFunction(() => document.querySelector('img.yard-bg')?.naturalWidth > 0)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   assert.equal(await page.locator('[data-yard]').count(), 19)
   assert.equal(await lamp.getAttribute('data-state'), 'on')
   assert.equal(await page.locator('[data-yard="1"]').getAttribute('data-state'), 'unknown')

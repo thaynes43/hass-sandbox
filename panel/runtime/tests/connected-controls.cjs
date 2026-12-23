@@ -137,6 +137,8 @@ async function display(browser, origin, agent, musicFixture = false) {
       else await page.locator(`[data-testid="panel-room"][data-room="${view.split('/')[1]}"]`).waitFor()
       await observed.wait('received', message => message.type === 'snapshot' && message.available && message.viewId === view && message.epoch > previous, 'live ' + view)
       assert.equal(observed.current().viewId, view)
+      // A room takes no press for a moment after it opens, and a finger placed by position does not wait for that.
+      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     },
     async forge(actionId, args, requestId) {
       const command = { type: 'command', requestId, epoch: observed.current().epoch, actionId, args }
