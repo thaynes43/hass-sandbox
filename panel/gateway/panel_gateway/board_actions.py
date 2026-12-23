@@ -1,0 +1,531 @@
+"""Board card actions through the deployed Vestaboard relay (OP1417).
+
+The only call this module can make is the configuration card's own relay script with
+one of the commands in ``_COMMANDS`` and a payload built here. A request never supplies
+a service, a command name, an automation ID, a library ID or a message template.
+
+``read`` and ``library`` report what the publishers say now. Every write names the
+reading it was decided on: the board (``rev``), a library item (``item``), an automation
+(``auto`` and ``rev``) or the AI picture (``art``). A reading that has changed is a
+``conflict``. The relay answers before the controller acts, so a write only ever returns
+``{"status": "sent"}``. The screen reads again to see whether it took effect.
+
+Several facts about the deployed apps shape this:
+
+* The controller stamps every manual frame with one source, and a manual frame that
+  replaces another keeps the first one's start time. ``board.manual`` warns the screen.
+* While the board sleeps the controller accepts frames but writes none of them.
+* ``preview_automation`` and ``generate_ai_message`` put a frame on the real board. Only
+  ``generate_art`` makes a preview.
+* A library send always leaves the board when its time ends.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from panel_gateway.board_frame import (
+    CELLS,
+    CODE_TO_CHAR,
+    COLOR_TO_CHAR,
+    COLUMNS,
+    board_frame,
+    valid_frame,
+)
+from panel_gateway.board_status import BoardField
+from panel_gateway.policy import last_changed_seconds
+
+
+class CardContext(Protocol):
+    """The part of ``panel_gateway.card_context.CardContext`` used here."""
+
+    @property
+    def states(self) -> Mapping[str, str]: ...
+    @property
+    def attributes(self) -> Mapping[str, Mapping[str, Any]]: ...
+    @property
+    def entities(self) -> frozenset[str]: ...
+    @property
+    def now(self) -> float: ...
+    def valid(self) -> bool: ...
+    async def call(
+        self, domain: str, service: str, target: str | None, data: dict[str, Any], *, response: bool = False
+    ) -> dict[str, Any]: ...
+
+
+CONFIGURATION = "sensor.vestaboard_configuration_status"
+CONTROLLER = "sensor.vestaboard_controller_status"
+RELAY = ("script", "vestaboard_configuration_relay")
+
+SERVICES: frozenset[tuple[str, str]] = frozenset({RELAY})
+TARGETS: frozenset[str] = frozenset()
+FIELDS: dict[str, frozenset[str]] = {
+    CONFIGURATION: frozenset({"library"}),
+    CONTROLLER: frozenset({
+        "displayed_frame", "displayed_source", "last_write_ok", "sleeping", "all_automations", "ai_art_preview",
+    }),
+}
+# The largest raw value this module will read, in characters of JSON. ``library`` is one
+# JSON string. The upstream cache must hold these fields whole, or leave them out.
+FIELD_LIMITS: dict[str, int] = {"library": 1_048_576, "all_automations": 131_072, "displayed_frame": 4096, "ai_art_preview": 4096}
+
+CODES = frozenset({"rejected", "unavailable", "conflict", "unconfirmed", "busy"})
+PAGE = 8
+MAX_LIBRARY = 2000
+MAX_MINUTES = 1440
+MAX_NAME = 40
+MAX_SUBJECT = 120
+MAX_TIMES = 12
+BLANK = " " * CELLS
+
+_COMMANDS = frozenset({
+    "push_frame", "push_library_frame", "save_frame", "update_frame", "delete_frame", "generate_art",
+    "clear_art_preview", "generate_ai_message", "preview_automation", "toggle_automation", "set_automation_config",
+})
+_CODE = {char: code for code, char in {**CODE_TO_CHAR, **COLOR_TO_CHAR}.items()}
+_TOKEN = re.compile(r"[0-9a-f]{24}", re.ASCII)
+_TIME = re.compile(r"((?:[01][0-9]|2[0-3]):[0-5][0-9])(?::[0-5][0-9])?", re.ASCII)
+
+# The settings each automation publishes for its own card, with that card's bounds.
+_MINUTES = (1, MAX_MINUTES)
+_COMMON: dict[str, tuple[int, int] | None] = {"ttl_minutes": _MINUTES, "should_expire": None}
+_FREQUENCY = {"frequency_min_minutes": _MINUTES, "frequency_max_minutes": _MINUTES}
+_CALENDAR = {
+    **_COMMON, "time_before_event_hours": (1, 720), "reminder_threshold_minutes": _MINUTES,
+    "force_push_at_reminder": None, "rotation_floor_minutes": (1, 60),
+    "cooldown_min_minutes": _MINUTES, "cooldown_max_minutes": _MINUTES,
+}
+_PAIRS = (("frequency_min_minutes", "frequency_max_minutes"), ("cooldown_min_minutes", "cooldown_max_minutes"))
+
+
+@dataclass(frozen=True)
+class _Kind:
+    id: str
+    name: str
+    settings: Mapping[str, tuple[int, int] | None]
+    times: bool = False
+
+
+# Screen name for each automation. The app's own ID stays on this side.
+_KINDS: dict[str, _Kind] = {
+    "clock": _Kind("calendar_clock", "Calendar clock", {**_COMMON, "update_interval_minutes": (1, 60)}),
+    "messages": _Kind("messages_from_library", "Message library", {**_COMMON, **_FREQUENCY, "min_stars": (0, 5)}),
+    "art": _Kind("art_from_library", "Art library", {**_COMMON, **_FREQUENCY, "min_stars": (0, 5)}),
+    "ai-art": _Kind("art_generated_by_ai", "AI art", {**_COMMON, **_FREQUENCY}),
+    "ai-message": _Kind("message_generated_by_ai", "AI message", {**_COMMON, **_FREQUENCY}),
+    "family": _Kind("calendar_summary_family", "Family calendar", _CALENDAR),
+    "hot-tub": _Kind("calendar_summary_hot_tub_maintenance", "Hot tub maintenance", _CALENDAR),
+    "holidays": _Kind("calendar_summary_holidays", "Holidays", _CALENDAR),
+    "weather": _Kind("weather_schedule", "Weather", {**_COMMON, "force_push": None}, times=True),
+}
+
+
+def _token(*facts: object) -> str:
+    return hashlib.sha256(json.dumps(facts, sort_keys=True, default=str).encode()).hexdigest()[:24]
+
+
+def _plain(value: object) -> object:
+    """The upstream cache wraps normalized Board fields. Read through the wrapper."""
+    return value.value if isinstance(value, BoardField) else value
+
+
+def _bounded(key: str, value: object) -> object:
+    if isinstance(value, str):
+        return value if len(value) <= FIELD_LIMITS[key] else None
+    try:
+        return value if len(json.dumps(value, allow_nan=False)) <= FIELD_LIMITS[key] else None
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _parsed(key: str, value: object) -> object:
+    value = _bounded(key, value)
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _cells(grid: object) -> str | None:
+    """A published grid, as JSON text or rows, as 132 cells."""
+    if isinstance(grid, list):
+        try:
+            grid = json.dumps(grid, allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            return None
+    return board_frame(grid)
+
+
+def _grid(frame: str) -> list[list[int]]:
+    codes = [_CODE[cell] for cell in frame]
+    return [codes[at:at + COLUMNS] for at in range(0, CELLS, COLUMNS)]
+
+
+def _text(value: object, limit: int) -> str | None:
+    """One trimmed line of printable text."""
+    if not isinstance(value, str) or not 0 < len(value) <= limit or value != value.strip() or not value.isprintable():
+        return None
+    return value
+
+
+def _whole(value: object, low: int, high: int) -> int | None:
+    return value if type(value) is int and low <= value <= high else None
+
+
+@dataclass(frozen=True)
+class _Item:
+    token: str
+    id: str
+    name: str
+    category: str
+    rating: int
+    frame: str | None
+    live: bool
+    created: float
+
+
+@dataclass(frozen=True)
+class _Auto:
+    kind: _Kind
+    rev: str
+    on: bool
+    settings: dict[str, Any]
+    next: int | None
+
+
+@dataclass(frozen=True)
+class _Board:
+    rev: str
+    frame: str | None
+    shown: str
+    source: str
+    sleeping: bool
+    wrote: bool | None
+    manual: bool
+
+
+def _available(ctx: CardContext) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    if (
+        not ctx.valid() or not {CONFIGURATION, CONTROLLER} <= ctx.entities
+        or ctx.states.get(CONFIGURATION) != "ok" or ctx.states.get(CONTROLLER) not in ("active", "idle")
+    ):
+        raise ValueError("unavailable")
+    return ctx.attributes.get(CONFIGURATION, {}), ctx.attributes.get(CONTROLLER, {})
+
+
+def _board(controller: Mapping[str, Any]) -> _Board:
+    sleeping = _plain(controller.get("sleeping"))
+    if type(sleeping) is not bool:
+        raise ValueError("unavailable")
+    shown = _parsed("displayed_frame", controller.get("displayed_frame"))
+    if not isinstance(shown, dict):
+        shown = {}
+    source = controller.get("displayed_source")
+    source = source if isinstance(source, str) else ""
+    identity = _token("shown", shown.get("frame_id"), shown.get("characters"))
+    manual = source == "user"
+    wrote = controller.get("last_write_ok")
+    # A clock tick must not refuse a message being written, so an automation counts only
+    # by its source. Replacing someone's own message counts by the exact message.
+    return _Board(
+        rev=_token("board", source, sleeping, identity if manual else ""), frame=_cells(shown.get("characters")),
+        shown=identity, source=source, sleeping=sleeping, wrote=wrote if type(wrote) is bool else None, manual=manual,
+    )
+
+
+def _library(configuration: Mapping[str, Any]) -> list[_Item]:
+    rows = _parsed("library", configuration.get("library"))
+    if not isinstance(rows, list) or len(rows) > MAX_LIBRARY:
+        raise ValueError("unavailable")
+    items: list[_Item] = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(key := row.get("frame_id"), str) or not key:
+            continue
+        name, rating, created = row.get("name"), row.get("rating"), row.get("created_at")
+        items.append(_Item(
+            token=_token("item", row), id=key, name=name.strip() if isinstance(name, str) else "",
+            category="art" if row.get("category") == "art" else "message",
+            rating=_whole(rating, 0, 5) or 0, frame=_cells(row.get("characters")),
+            live=isinstance(row.get("template"), str) and "{" in row["template"],
+            created=float(created) if isinstance(created, (int, float)) and not isinstance(created, bool) else 0.0,
+        ))
+    return sorted(items, key=lambda item: item.created, reverse=True)
+
+
+def _setting(kind: _Kind, key: str, value: object) -> object:
+    """``value`` as this setting's exact type, or ``None``."""
+    if key == "time_list":
+        if not kind.times or not isinstance(value, list) or not 0 < len(value) <= MAX_TIMES:
+            return None
+        times = [match.group(1) if isinstance(item, str) and (match := _TIME.fullmatch(item)) else "" for item in value]
+        return sorted(times) if all(times) and len(set(times)) == len(times) else None
+    if key not in kind.settings:
+        return None
+    bounds = kind.settings[key]
+    if bounds is None:
+        return value if type(value) is bool else None
+    return _whole(value, *bounds)
+
+
+def _autos(controller: Mapping[str, Any]) -> dict[str, _Auto]:
+    rows = _parsed("all_automations", controller.get("all_automations"))
+    if not isinstance(rows, list):
+        return {}
+    published = {row["id"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    autos: dict[str, _Auto] = {}
+    for name, kind in _KINDS.items():
+        row = published.get(kind.id)
+        if row is None or type(on := row.get("enabled")) is not bool:
+            continue
+        config = row.get("config")
+        config = config if isinstance(config, dict) else {}
+        settings: dict[str, Any] = {}
+        for key in (*kind.settings, *(("time_list",) if kind.times else ())):
+            if (value := _setting(kind, key, config.get(key))) is not None:
+                settings[key] = value
+        autos[name] = _Auto(kind, _token("auto", kind.id, on, settings), on, settings, last_changed_seconds(row.get("next_fire_time")))
+    return autos
+
+
+def _art(controller: Mapping[str, Any]) -> dict[str, Any] | None:
+    raw = _parsed("ai_art_preview", controller.get("ai_art_preview"))
+    if not isinstance(raw, dict):
+        return None
+    subject = raw.get("subject")
+    frame = _cells(raw.get("characters"))
+    return {
+        "token": _token("art", raw), "subject": subject[:MAX_SUBJECT] if isinstance(subject, str) else "",
+        # The generator publishes a blank frame when every attempt failed.
+        "frame": None if frame == BLANK else frame,
+    }
+
+
+def _read(ctx: CardContext) -> dict[str, Any]:
+    configuration, controller = _available(ctx)
+    board, autos = _board(controller), _autos(controller)
+    try:
+        items = _library(configuration)
+        counts: dict[str, int] | None = {
+            category: sum(item.category == category for item in items) for category in ("message", "art")
+        }
+    except ValueError:
+        counts = None  # The editor still works when the library is missing.
+    grants = ["send"]
+    if counts is not None:
+        grants.append("library")
+    if "ai-art" in autos:
+        grants.append("art")
+    if "ai-message" in autos:
+        grants.append("message")
+    if autos:
+        grants.append("schedule")
+    return {
+        "board": {
+            "rev": board.rev, "shown": board.shown, "frame": board.frame, "sleeping": board.sleeping,
+            "manual": board.manual, "wrote": board.wrote,
+        },
+        "library": counts,
+        "art": _art(controller),
+        "autos": [
+            {"auto": name, "name": auto.kind.name, "rev": auto.rev, "on": auto.on, "next": auto.next, "settings": auto.settings}
+            for name, auto in autos.items()
+        ],
+        "grants": grants,
+    }
+
+
+def _page(ctx: CardContext, body: Mapping[str, Any]) -> dict[str, Any]:
+    category, page = body["category"], _whole(body["page"], 0, MAX_LIBRARY)
+    if category not in ("message", "art") or page is None:
+        raise ValueError("rejected")
+    items = [item for item in _library(_available(ctx)[0]) if item.category == category]
+    pages = max(1, -(-len(items) // PAGE))
+    page = min(page, pages - 1)
+    return {
+        "category": category, "page": page, "pages": pages,
+        "items": [
+            {"item": item.token, "name": item.name[:MAX_NAME] or "Untitled", "rating": item.rating, "frame": item.frame, "live": item.live}
+            for item in items[page * PAGE:(page + 1) * PAGE]
+        ],
+    }
+
+
+def _frame(value: object) -> str:
+    if not isinstance(value, str) or not valid_frame(value) or value == BLANK:
+        raise ValueError("rejected")
+    return value
+
+
+def _minutes(value: object) -> int:
+    if (minutes := _whole(value, 1, MAX_MINUTES)) is None:
+        raise ValueError("rejected")
+    return minutes
+
+
+def _expect(token: object, current: str) -> None:
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise ValueError("rejected")
+    if token != current:
+        raise ValueError("conflict")
+
+
+def _find(items: list[_Item], token: object) -> _Item:
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise ValueError("rejected")
+    # The token covers the whole saved record, so an item edited since it was read is gone.
+    found = [item for item in items if item.token == token]
+    if len(found) != 1:
+        raise ValueError("conflict")
+    return found[0]
+
+
+def _name(value: object, items: list[_Item], own: str = "") -> str:
+    name = _text(value, MAX_NAME)
+    if name is None:
+        raise ValueError("rejected")
+    # The app drops a repeated name without a report.
+    if any(item.name.casefold() == name.casefold() and item.id != own for item in items):
+        raise ValueError("conflict")
+    return name
+
+
+def _auto(controller: Mapping[str, Any], body: Mapping[str, Any]) -> _Auto:
+    name = body["auto"]
+    if not isinstance(name, str) or name not in _KINDS:
+        raise ValueError("rejected")
+    auto = _autos(controller).get(name)
+    if auto is None:
+        raise ValueError("unavailable")
+    _expect(body["rev"], auto.rev)
+    return auto
+
+
+def _changes(auto: _Auto, raw: object) -> dict[str, Any]:
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("rejected")
+    changes: dict[str, Any] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or (checked := _setting(auto.kind, key, value)) is None:
+            raise ValueError("rejected")
+        changes[key] = checked
+    merged = {**auto.settings, **changes}
+    if any(low in merged and high in merged and merged[low] > merged[high] for low, high in _PAIRS):
+        raise ValueError("rejected")
+    if "time_list" in changes:
+        changes["time_list"] = [time + ":00" for time in changes["time_list"]]
+    return changes
+
+
+# Every request's exact keys, beside ``op``.
+_KEYS: dict[str, frozenset[str]] = {
+    "read": frozenset(),
+    "library": frozenset({"category", "page"}),
+    "send": frozenset({"rev", "frame", "minutes", "stay"}),
+    "send_saved": frozenset({"rev", "item", "minutes"}),
+    "save": frozenset({"frame", "name", "category", "rating"}),
+    "edit": frozenset({"item", "name", "rating"}),
+    "delete": frozenset({"item"}),
+    "art": frozenset({"art", "subject"}),
+    "art_clear": frozenset({"art"}),
+    "message": frozenset({"rev"}),
+    "show": frozenset({"auto", "rev", "board"}),
+    "toggle": frozenset({"auto", "rev", "on"}),
+    "settings": frozenset({"auto", "rev", "set"}),
+}
+
+
+def _write(ctx: CardContext, op: str, body: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The one relay command this request stands for, checked against the current readings."""
+    configuration, controller = _available(ctx)
+    if op == "send":
+        frame, minutes, stay = _frame(body["frame"]), _minutes(body["minutes"]), body["stay"]
+        if type(stay) is not bool:
+            raise ValueError("rejected")
+        _expect(body["rev"], _board(controller).rev)
+        # No template: the board shows exactly the cells that were previewed.
+        return "push_frame", {"frame": _grid(frame), "ttl_minutes": minutes, "should_expire": not stay}
+    if op == "send_saved":
+        minutes = _minutes(body["minutes"])
+        item = _find(_library(configuration), body["item"])
+        _expect(body["rev"], _board(controller).rev)
+        if item.frame is None or (item.frame == BLANK and not item.live):
+            raise ValueError("rejected")
+        return "push_library_frame", {"frame_id": item.id, "ttl_minutes": minutes}
+    if op == "save":
+        frame, category, rating = _frame(body["frame"]), body["category"], _whole(body["rating"], 0, 5)
+        if category not in ("message", "art") or rating is None:
+            raise ValueError("rejected")
+        items = _library(configuration)
+        name = _name(body["name"], items)
+        # The app would rename the item that already holds these cells.
+        if any(item.frame == frame for item in items):
+            raise ValueError("conflict")
+        return "save_frame", {
+            "frame": _grid(frame), "name": name, "creator": "Anonymous", "rating": rating, "category": category,
+        }
+    if op == "edit":
+        items = _library(configuration)
+        item, rating = _find(items, body["item"]), _whole(body["rating"], 0, 5)
+        if rating is None:
+            raise ValueError("rejected")
+        return "update_frame", {"frame_id": item.id, "name": _name(body["name"], items, item.id), "rating": rating}
+    if op == "delete":
+        return "delete_frame", {"frame_id": _find(_library(configuration), body["item"]).id}
+    if op in ("art", "art_clear"):
+        if "ai-art" not in _autos(controller):
+            raise ValueError("unavailable")
+        art = _art(controller)
+        if op == "art":
+            subject = _text(body["subject"], MAX_SUBJECT)
+            if subject is None:
+                raise ValueError("rejected")
+            if body["art"] is None:
+                if art is not None:
+                    raise ValueError("conflict")
+            else:
+                _expect(body["art"], art["token"] if art else "")
+            return "generate_art", {"subject": subject}
+        _expect(body["art"], art["token"] if art else "")
+        return "clear_art_preview", {}
+    if op == "message":
+        if "ai-message" not in _autos(controller):
+            raise ValueError("unavailable")
+        _expect(body["rev"], _board(controller).rev)
+        return "generate_ai_message", {}
+    auto = _auto(controller, body)
+    if op == "show":
+        _expect(body["board"], _board(controller).rev)
+        return "preview_automation", {"automation_id": auto.kind.id}
+    if op == "toggle":
+        if type(body["on"]) is not bool or body["on"] is auto.on:
+            raise ValueError("rejected")
+        return "toggle_automation", {"automation_id": auto.kind.id, "enabled": body["on"]}
+    return "set_automation_config", {"automation_id": auto.kind.id, "config": _changes(auto, body["set"])}
+
+
+async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
+    op = body.get("op") if isinstance(body, dict) else None
+    if not isinstance(op, str) or op not in _KEYS or body.keys() != _KEYS[op] | {"op"}:
+        raise ValueError("rejected")
+    if op == "read":
+        return _read(ctx)
+    if op == "library":
+        return _page(ctx, body)
+    command, payload = _write(ctx, op, body)
+    if command not in _COMMANDS:
+        raise ValueError("rejected")
+    try:
+        # Not ASCII-escaped: HA may parse the payload as a Python literal, which would
+        # turn an escaped emoji into two broken halves.
+        await ctx.call(*RELAY, None, {"command": command, "payload": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))})
+    except ValueError as error:
+        code = str(error)
+        raise ValueError(code if code in CODES else "unconfirmed") from None
+    return {"status": "sent"}
