@@ -210,9 +210,12 @@ additional events. All test events are made up.
   shows its countdown and a one-tap **Cancel** on every page of the sheet. A
   Cancel that arrives after the start says that it is too late.
 
-Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
-specialized views when opened. The ordinary live text readings remain
-available while the view loads or if it fails to load.
+A sheet with a layout of its own loads that layout when it opens. Until
+then it shows only its header, or for Board, Movies, Cameras and Photos a
+line that says it is opening. If the file fails, the ordinary live text
+readings take its place (Cameras says it is unavailable). They also come
+if a header stays alone for a second, and at once where the layout does
+not apply, such as timers without the board or a list in a room.
 
 ### Compact readings
 
