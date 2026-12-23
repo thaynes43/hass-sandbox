@@ -16,6 +16,7 @@ from html import unescape
 from typing import Any, Protocol
 
 from panel_gateway.art_reference import art_revision, countdown_art
+from panel_gateway.countdown_style import SLIDERS, countdown_style, integer
 from panel_gateway.photo_reference import REVISION, photo_revision
 from panel_gateway.summaries import _INTERNAL_NAME, _NOTICE_ID, _UNSAFE_TEXT
 
@@ -31,19 +32,10 @@ _MAX_ROWS = 100
 _PROMPT_LIMIT = 4096  # UTF-16 units, matching the editor textarea.
 _ID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 _MINUTE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
-_COLOR = re.compile(r"#[a-fA-F0-9]{6}")
 _SENSITIVE = re.compile(
     r"\b(?:bearer\s+|(?:token|password|api[_ -]?key|secret)\s*[:=]|[a-z0-9_-]{40,})",
     re.IGNORECASE | re.ASCII,
 )
-# Client field, publisher field, min, max, legacy default from the deployed editor.
-_SLIDERS = (
-    ("size", "font_size", 20, 80, 50),
-    ("titleSize", "title_size", 10, 40, 24),
-    ("position", "position_y", 0, 100, 70),
-    ("titlePosition", "title_position_y", 0, 100, 8),
-)
-_STYLE_KEYS = {"color", "shadow", *(name for name, *_ in _SLIDERS)}
 _WRITE_KEYS = {
     "add": {"draft", "generate"},
     "edit": {"key", "draft"},
@@ -67,14 +59,6 @@ class CardContext(Protocol):
         self, domain: str, service: str, target: str | None, data: dict[str, Any],
         *, response: bool = False,
     ) -> dict[str, Any]: ...
-
-
-def _integer(value: object, low: int, high: int, *, published: bool = False) -> int:
-    if published and isinstance(value, str) and re.fullmatch("[0-9]{1,3}", value):
-        value = int(value)
-    if type(value) is not int or not low <= value <= high:
-        raise ValueError("rejected")
-    return value
 
 
 def _too_long(value: str, limit: int) -> bool:
@@ -111,24 +95,6 @@ def _minute(value: object) -> str:
     return value
 
 
-def _style(value: object, *, published: bool) -> dict[str, Any]:
-    if not isinstance(value, Mapping) or (not published and value.keys() != _STYLE_KEYS):
-        raise ValueError("rejected")
-    color = value.get("color", "#ffd24a")
-    if not isinstance(color, str) or not _COLOR.fullmatch(color):
-        raise ValueError("rejected")
-    shadow = value.get("text_shadow", True) if published else value["shadow"]
-    if published and shadow in ("true", "false"):
-        shadow = shadow == "true"
-    if type(shadow) is not bool:
-        raise ValueError("rejected")
-    style: dict[str, Any] = {"color": color.lower(), "shadow": shadow}
-    for name, field, low, high, default in _SLIDERS:
-        raw = value.get(field, default) if published else value[name]
-        style[name] = _integer(raw, low, high, published=published)
-    return style
-
-
 def _draft(value: object, *, published: bool) -> dict[str, Any]:
     if not isinstance(value, Mapping) or "title" not in value:
         raise ValueError("rejected")
@@ -142,7 +108,7 @@ def _draft(value: object, *, published: bool) -> dict[str, Any]:
         "subtitle": _text(value.get("subtitle", ""), 120),
         "target": _minute(target),
         "prompt": _text(value.get("image_prompt" if published else "prompt"), _PROMPT_LIMIT, multiline=True),
-        "style": _style(value.get("text_style" if published else "style"), published=published),
+        "style": countdown_style(value.get("text_style" if published else "style"), published=published),
     }
 
 
@@ -166,7 +132,7 @@ def _snapshot(ctx: CardContext) -> _Snapshot:
     entries = attrs.get("countdowns")
     if not isinstance(entries, list) or len(entries) > _MAX_ROWS:
         raise ValueError("unavailable")
-    seconds = _integer(attrs.get("rotation_interval_s"), 1, 120, published=True)
+    seconds = integer(attrs.get("rotation_interval_s"), 1, 120, published=True)
     rows: list[dict[str, Any]] = []
     ids: dict[str, str] = {}
     seen: set[str] = set()
@@ -227,7 +193,7 @@ def _command(snapshot: _Snapshot, body: dict[str, Any]) -> tuple[str, dict[str, 
     if body["revision"] != model["revision"]:
         raise ValueError("conflict")
     if op == "interval":
-        seconds = _integer(body["seconds"], 1, 120)
+        seconds = integer(body["seconds"], 1, 120)
         if seconds == model["seconds"]:
             raise ValueError("rejected")
         return "set_rotation_interval", {"seconds": seconds}
@@ -265,7 +231,7 @@ def _command(snapshot: _Snapshot, body: dict[str, Any]) -> tuple[str, dict[str, 
         title=draft["title"], subtitle=draft["subtitle"],
         target_datetime=draft["target"], image_prompt=draft["prompt"],
         text_style={
-            **{field: style[name] for name, field, *_ in _SLIDERS},
+            **{field: style[name] for name, field, *_ in SLIDERS},
             "color": style["color"], "text_shadow": style["shadow"],
         },
     )
