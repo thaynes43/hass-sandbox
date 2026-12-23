@@ -29,7 +29,10 @@
   /* The one corner of every Home card, room tile and sheet. The cap keeps the
    * shortest card a rectangle: a larger corner would turn it into a pill. */
   --radius: min(var(--card) + 4px, 24px);
+  /* Heating, cooling and moving mean the same in every palette, whose own accent may be red or green. */
   --warm: light-dark(#a1401f, #ffb08f);
+  --cool: light-dark(#0b57a8, #9cc8ff);
+  --moving: light-dark(#c2dcff, #245892);
   /* Pictures, rows and tiles inside a card. */
   --inner: 10px;
 }
@@ -837,7 +840,7 @@ main.theming > :not(.theme) {
 }
 
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
-.busy { animation: pulse 1s ease-in-out infinite; }
+.busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.78; } }
 
 @media (prefers-reduced-motion: reduce) {
