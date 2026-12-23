@@ -3,7 +3,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 
 const cameraPath = '/media/cameras'
 const keys = Array.from({ length: 9 }, (_, index) => `qa_cam_${index + 1}`)
-const privateSource = /camera\.browser_fixture_|NeverShowCamera|\/api\/camera_proxy\/|synthetic-qa-ha-/i
+const privateSource = /camera\.(?:browser_fixture_|garage_g5_dome)|NeverShowCamera|\/api\/camera_proxy\/|synthetic-qa-ha-/i
 
 async function until(read, message, timeout = 3500) {
   const end = performance.now() + timeout
@@ -427,8 +427,32 @@ async function checkVideo(display) {
   const denied = await probe(keys[4])
   assert.equal(denied.status(), 403, 'returning Home withdraws live demand')
   assert.equal((await denied.body()).length, 0)
+  // Garage is a single selected camera immediately, even with the wall off.
+  const garage = id('garage-camera')
+  const [opening] = await Promise.all([page.waitForResponse(trace.demand), id('group-garage').tap()])
+  assert.deepEqual(opening.request().postDataJSON(), { epoch, keys: [keys[8]] })
+  assert.equal(opening.headers()['x-panel-camera-wall'], undefined)
+  await garage.getByText('Live', { exact: true }).waitFor()
+  assert.equal(await garage.getByTestId('camera-back').count(), 0)
+  const playingUrl = await playing(garage).getAttribute('src')
+  assert.ok(playingUrl.startsWith('blob:'))
+  await id('access-detail').locator('article[data-testid^="detail-"]').first().tap()
+  await send(`camera-state ${keys[0]} unavailable`)
+  await id('group-cameras').getByText('Unavailable', { exact: true }).waitFor({ state: 'attached' })
+  assert.equal(await playing(garage).getAttribute('src'), playingUrl, 'a sibling tap or Home diff restarted the player')
+  await garage.getByRole('button', { name: 'Pause video' }).tap()
+  await closed(5)
+  await garage.getByText('Snapshots', { exact: true }).waitFor()
+  assert.equal(await garage.getByText('Live', { exact: true }).count(), 0)
+  await garage.getByRole('button', { name: 'Play live' }).tap()
+  await garage.getByText('Live', { exact: true }).waitFor()
+  const [release] = await Promise.all([page.waitForResponse(trace.demand), page.keyboard.press('Escape')])
+  assert.deepEqual(release.request().postDataJSON(), { epoch, keys: [] })
+  await id('detail').waitFor({ state: 'hidden' })
+  await closed(6)
+  assert.ok(!trace.reads().some(({ path }) => path.endsWith('/mosaic')), 'Garage must never open a wall')
   const { videoOpened, videoClosed, commands } = await stats()
-  const selections = [keys[2], keys[4], keys[4], keys[4]]
+  const selections = [keys[2], keys[4], keys[4], keys[4], keys[8], keys[8]]
   assert.deepEqual(videoOpened, selections)
   assert.deepEqual(videoClosed, selections)
   assert.deepEqual(liveRequests().map(({ request }) => request.url()), selections.map(key => origin + livePath(key)))
@@ -447,7 +471,7 @@ async function checkConnectedCameras(browser, withDisplay) {
   await withDisplay(browser, 'lan', checkEnabled, false, 'on')
   console.log('Connected cameras passed default-off fallback, nine JPEGs, selected still, refresh limit and teardown')
   await withDisplay(browser, 'lan', checkVideo, false, 'video')
-  console.log('Connected camera video passed selected playback, continuity, fallback and teardown')
+  console.log('Connected camera video passed selected and automatic Garage playback, continuity, fallback and teardown')
 }
 
 module.exports = { checkConnectedCameras }

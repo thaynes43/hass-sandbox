@@ -140,7 +140,8 @@ async def main() -> None:
         home[:] = [item for item in home if item["group"] != "cameras"]
         for index in range(1, 10):
             key = f"qa_cam_{index}"
-            entity = f"camera.browser_fixture_{index}"
+            # Exercise the exact garage projection with synthetic upstream bytes.
+            entity = "camera.garage_g5_dome_medium_resolution_channel" if index == 9 else f"camera.browser_fixture_{index}"
             home.append({"entity": entity, "id": key, "label": f"Camera {index}", "group": "cameras", "attributes": []})
             records[entity] = {"s": "idle", "a": {"entity_picture": "/local/NeverShowCamera.png"}}
             buffer = io.BytesIO()

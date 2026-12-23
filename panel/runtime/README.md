@@ -124,7 +124,7 @@ bindings. Enable `PANEL_CAMERA_STILLS=1` for previews and also set
 `PANEL_CAMERA_VIDEO=1` for live playback. The runtime refuses invalid flag
 values and unsupported combinations at startup.
 
-The visible Cameras detail posts its current Home epoch and opaque camera
+The Cameras view and Garage popup post their current Home epoch and opaque camera
 keys to `POST /media/cameras`. Still reads use `GET /media/cameras/{key}`.
 The optional live reader uses `GET /media/cameras/{key}/live`. Reads carry
 `X-Panel-Epoch`. Requests require same-origin fetch metadata. Demand also
@@ -141,7 +141,10 @@ shares concurrent requests for the same camera. The focused feed and the wall
 share one live output per gateway process for at most five minutes. Playback
 requires Media Source Extensions and the reported codec. A focused view
 receives the original H.264 fragmented MP4 with optional AAC. The player is
-muted. Camera URLs, entity IDs and credentials stay on the server.
+muted. Garage requests just its marked camera and starts video automatically
+when granted, including with the wall disabled. It falls back to snapshots
+when the live slot is occupied. Video can trail the door sensors because
+Home Assistant publishes complete segments. Camera URLs, entity IDs and credentials stay on the server.
 
 When the wall is enabled, the demand response advertises
 `X-Panel-Camera-Wall: 1`. Only the admitted Home session can request
