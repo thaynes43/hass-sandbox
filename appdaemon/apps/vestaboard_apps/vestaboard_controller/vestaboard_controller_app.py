@@ -398,7 +398,9 @@ class VestaboardControllerApp(hass.Hass):
                     level="INFO",
                 )
                 await self._fill_live_values(state.displayed)
-                await self._write_to_board(state.displayed.characters, source=state.displayed.source)
+                # A frame that was replaced while the values were read stays off the board.
+                if self._queue._displayed is state.displayed:
+                    await self._write_to_board(state.displayed.characters, source=state.displayed.source)
         elif not self._was_sleeping and sleeping:
             self.log("Sleep window started — suppressing board writes", level="INFO")
 
@@ -414,8 +416,10 @@ class VestaboardControllerApp(hass.Hass):
             displayed = action.display_frame
             # It may have waited for hours: show what is true now, not when it was sent.
             await self._fill_live_values(displayed)
-            await self._write_to_board(displayed.characters, source=displayed.source)
-            self._last_template_refresh = now if (displayed.template and has_template(displayed.template)) else None
+            # The same here: the newer message wrote itself, and set its own refresh time.
+            if self._queue._displayed is displayed:
+                await self._write_to_board(displayed.characters, source=displayed.source)
+                self._last_template_refresh = now if (displayed.template and has_template(displayed.template)) else None
             self._publish_status()
         elif action.dropped_frames:
             await self._read_board_state()

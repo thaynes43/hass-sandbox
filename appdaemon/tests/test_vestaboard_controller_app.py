@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
+import pytest
+
 # Mock hassapi before importing the app
 mock_hass = MagicMock()
 mock_hass.Hass = type("_MockHass", (), {"__init__": lambda self, *a, **kw: None})
@@ -2434,21 +2436,55 @@ class TestTemplateResolution:
         _run(app._tick())
         assert self._written(app) == ["RACK 58%"]
 
-    def test_a_frame_replaced_meanwhile_stays_off_the_board(self):
-        app, frame = self._live_app("RACK {sensor.ups_load}", displayed=True)
-        newer = BoardFrame(
-            frame_id="newer", characters=_test_grid(), source="user", source_label="User", ttl_s=None, max_age_s=None,
-            override_ttl=False, created_at=time.time(), displayed_at=time.time(),
-        )
+    def test_new_values_are_the_same_message_and_a_repeat_is_another(self):
+        """The panel tells by this ID whether somebody else has sent something."""
+        app, _ = self._live_app("RACK {sensor.ups_load}", displayed=True)
+        shown = []
+        app.set_state = lambda entity, state, attributes: shown.append(attributes["displayed_frame"])
+        app._publish_status()
+        _run(app._tick())
+        assert [frame["frame_id"] for frame in shown] == ["live", "live"] and shown[0]["characters"] != shown[1]["characters"]
+        for _ in range(2):
+            app._handle_push_frame({"frame": text_to_grid("SAME"), "source": "user", "ttl_minutes": 5})
+        assert len({frame["frame_id"] for frame in shown}) == 3 and shown[2]["characters"] == shown[3]["characters"]
+
+    @pytest.mark.parametrize("path", ["refresh", "promotion", "wake"])
+    @pytest.mark.parametrize("newer", ["plain", "live", "cleared"])
+    def test_a_message_sent_while_the_values_are_read_is_not_written_over(self, path, newer):
+        """The older frame is not written after the newer one, and the newer one keeps its own refresh time."""
+        app, older = self._live_app("RACK {sensor.ups_load}", displayed=path != "promotion")
+        app._was_sleeping = path == "wake"
+        written = []
+
+        async def write(characters, source="unknown"):
+            written.append(decode_grid(characters))
+
+        app._write_to_board = write
+        tasks = []
+        app.create_task = tasks.append
+        app._router._create_task = tasks.append
+        app._router._get_state = MagicMock(return_value="99")
+        sent = []
 
         async def replaced(*_):
-            app._queue._displayed = newer
+            if not sent:
+                sent.append(newer)
+                if newer == "cleared":
+                    app._handle_clear_board()
+                else:
+                    app._handle_push_frame({
+                        "frame": text_to_grid("NEWER"), "source": "user", "ttl_minutes": 5,
+                        **({"template": "NEWER {sensor.other}", "refresh_interval_minutes": 5} if newer == "live" else {}),
+                    })
+                while tasks:
+                    await tasks.pop(0)
             return "57.80"
 
         app.get_state = replaced
         _run(app._tick())
-        app._write_to_board.assert_not_called()
-        assert app._last_template_refresh is None
+        assert sent == [newer] and app._queue._displayed is not older
+        assert [" ".join(board.split()) for board in written] == [{"plain": "NEWER", "live": "NEWER 99", "cleared": ""}[newer]]
+        assert (app._last_template_refresh is not None) == (newer == "live")
 
     def test_a_value_that_cannot_be_read_leaves_the_frame_as_it_is(self):
         app, frame = self._live_app("RACK {sensor.ups_load}", displayed=False)

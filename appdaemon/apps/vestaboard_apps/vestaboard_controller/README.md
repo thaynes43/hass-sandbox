@@ -370,6 +370,9 @@ A controller older than 1.32.0 knows only the first form. It shows a frame with 
 4. Unavailable or unknown values are substituted with `"N/A"`, without a unit.
 5. Overflow protection: if resolved text exceeds the 132-character grid capacity (6x22), values are proportionally truncated. A single word longer than its line is cut at the end of the line.
 6. A frame that waited in the queue, or that is on the board when the sleep window ends, gets its current values right before it is written.
+7. The values are read before the write, and a new message can arrive in between. The older frame is then not written, in none of the three cases (promotion, wake-up, refresh).
+
+Inside a border there are four rows. A text that starts with an empty line and needs five loses its last row, as in the card's preview.
 
 ### Template refresh on tick
 
