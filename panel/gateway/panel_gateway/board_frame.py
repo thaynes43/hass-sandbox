@@ -4,12 +4,15 @@
 with state ``"ok"`` and ``current_frame``, a JSON string of 6 rows of 22 integer
 codes. Each code maps exactly as the configuration card's ``CODE_TO_CHAR`` (code 0
 is a space) and ``COLOR_MAP`` (codes 63..70 become the letters ``a``..``h``: red,
-orange, yellow, green, blue, violet, white, black). The result is one 132-character
-ASCII string in row-major order.
+orange, yellow, green, blue, violet, white, black). Code 62, the degree sign of the
+6 by 22 board, has no key on the card. The result is one 132-character string in
+row-major order.
 
-Anything else fails closed to ``None``: a non-string, an empty or oversized source,
-non-strict JSON (booleans, floats, NaN, signed or padded numbers), the wrong shape,
-or any code the card does not map. A frame of all blanks is valid. The raw JSON is
+A code without a tile is an empty flap, as on the card. Anything else fails closed to
+``None``: a non-string, an empty or oversized source, non-strict JSON (booleans,
+floats, NaN, signed or padded numbers) or the wrong shape. With ``strict`` a code
+without a tile does too, so nobody saves a frame back without a tile that they could
+not see. A frame of all blanks is valid. The raw JSON is
 never retained; the upstream caches only the derived string.
 """
 
@@ -33,12 +36,12 @@ CODE_TO_CHAR: dict[int, str] = {
     36: "0",
     37: "!", 38: "@", 39: "#", 40: "$", 41: "(", 42: ")", 44: "-",
     46: "+", 47: "&", 48: "=", 49: ";", 50: ":", 52: "'", 53: '"',
-    54: "%", 55: ",", 56: ".", 59: "/", 60: "?",
+    54: "%", 55: ",", 56: ".", 59: "/", 60: "?", 62: "°",
 }
 # COLOR_MAP 63..70 (red, orange, yellow, green, blue, violet, white, black).
 COLOR_TO_CHAR: dict[int, str] = {code: "abcdefgh"[code - 63] for code in range(63, 71)}
 _CELL = {**CODE_TO_CHAR, **COLOR_TO_CHAR}
-_FRAME = re.compile(r"[ A-Z0-9!@#$()\-+&=;:'\"%,./?a-h]{" + str(CELLS) + "}", re.ASCII)
+_FRAME = re.compile(r"[ A-Z0-9!@#$()\-+&=;:'\"%,./?a-h°]{" + str(CELLS) + "}")
 
 
 class _NotStrict(ValueError):
@@ -56,7 +59,7 @@ def _reject(_: str) -> object:
     raise _NotStrict
 
 
-def board_frame(raw: object) -> str | None:
+def board_frame(raw: object, *, strict: bool = False) -> str | None:
     """The published frame as 132 cells, or ``None`` when it is not exactly one."""
     if not isinstance(raw, str) or not raw.strip() or len(raw) > MAX_SOURCE_LEN or not raw.isascii():
         return None
@@ -71,9 +74,9 @@ def board_frame(raw: object) -> str | None:
         if type(row) is not list or len(row) != COLUMNS:
             return None
         for code in row:
-            if type(code) is not int or code not in _CELL:
+            if type(code) is not int or strict and code not in _CELL:
                 return None
-            cells.append(_CELL[code])
+            cells.append(_CELL.get(code, " "))
     return "".join(cells)
 
 

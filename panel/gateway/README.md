@@ -443,9 +443,11 @@ gateway has an active Home view and that revision is still in its projection.
 
 For Home Board, only the Vestaboard configuration status publisher supplies a
 frame. Its `current_frame` JSON string of 6 rows of 22 codes becomes `boardFrame`,
-132 ASCII cells in row-major order, using the configuration card's character map
-(code 0 is a space) with colour codes 63 to 70 as `a` to `h`. The frame appears
-only while the publisher reads `ok`. Strict JSON only: an unknown code, a boolean or
+132 cells in row-major order, using the configuration card's character map
+(code 0 is a space), `°` for code 62 and colour codes 63 to 70 as `a` to `h`. A code
+without a tile is an empty flap; a saved frame or AI preview that holds one has no
+picture, so it cannot be saved back without it. The frame appears
+only while the publisher reads `ok`. Strict JSON only: a boolean or
 float, the wrong shape or an oversized source drops the frame, and the card keeps
 its reading. A valid report can also supply `boardStatus` with a fixed source
 label, UTC expiry, sleep flag, wake time and up to 32 queue rows and 32
