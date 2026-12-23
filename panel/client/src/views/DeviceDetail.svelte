@@ -1,315 +1,266 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
   import { brightnessPercent, describe, type Entry } from '../core/view-model.ts'
-  import { type DeviceControls } from '../core/device-controls.ts'
-  import Icon from '../shell/Icon.svelte'
+  import type { DeviceControls } from '../core/device-controls.ts'
+  import { deviceDetails, deviceReadings, FAVORITES, kelvin } from '../core/device-details.ts'
   import { now } from '../shell/runtime.ts'
   import { devicePress } from './device-press.ts'
-  import DeviceActions from './DeviceActions.svelte'
   import EntryControls from './EntryControls.svelte'
+  import Slider from './Slider.svelte'
 
+  // The viewer build has no controls: it keeps the readings and leaves the rest out.
   let { entry, controls, adjustments }: { entry: Entry; controls?: DeviceControls; adjustments?: Snippet } = $props()
 
+  const glyphs = {
+    power: 'M12 3v9M7 6a8 8 0 1 0 10 0', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
+    up: 'M12 20V4m-7 7 7-7 7 7', stop: 'M6 6h12v12H6Z', down: 'M12 4v16m-7-7 7 7 7-7',
+    play: 'M7 4l13 8-13 8Z', pause: 'M8 5v14M16 5v14', previous: 'M19 5 9 12l10 7ZM5 5v14', next: 'M5 5l10 7-10 7ZM19 5v14',
+    sound: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11', silent: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9.5l5 5m0-5-5 5',
+  } as const
+  type Act = { enabled: boolean; pending: boolean; invoke(): void }
+
+  const { kind, label } = $derived(entry)
   const reading = $derived(describe(entry, $now))
   const available = $derived(reading.tone !== 'na')
-  const stateLabel = $derived(entry.kind === 'scene' && available ? 'Available' :
-    entry.kind === 'scene' && entry.state === 'unknown' ? 'Last activation unknown' :
-      entry.kind === 'climate' && available ? words(entry.state ?? '') : reading.value)
-  const garage = $derived(entry.kind === 'cover' && ['garage', 'gate'].includes(String(entry.attributes.device_class)))
   const isOn = $derived(available && entry.state === 'on')
+  const entrance = $derived(['garage', 'gate', 'door'].includes(String(entry.attributes.device_class)))
+  const stateLabel = $derived(kind !== 'scene' || (!available && entry.state !== 'unknown') ? kind === 'climate' && available ? words(entry.state) : reading.value
+    : available ? 'Available' : 'Last activation unknown')
   const power = $derived(controls?.power(entry))
   const level = $derived(controls?.level(entry))
-  const speeds = $derived(level?.steps)
-  const kind = $derived(({ light: 'Light', fan: 'Fan', switch: 'Switch', cover: entry.attributes.device_class === 'gate' ? 'Gate' : garage ? 'Garage door' : 'Shade', climate: 'Thermostat', lock: 'Lock', scene: 'Scene' } as Record<string, string>)[entry.kind] ?? 'Device')
-  const icon = $derived(({ light: 'lights', fan: 'fans', switch: 'switches', cover: 'covers', climate: 'climate', lock: 'locks', scene: 'scenes' } as Record<string, string>)[entry.kind] ?? 'sensors')
+  const volume = $derived(controls?.volume(entry))
+  const player = $derived(controls?.playback(entry))
+  const more: Partial<ReturnType<typeof deviceDetails>> = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceDetails(controls, entry) : deviceReadings(entry))
+  const buttons = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? controls?.adjustments(entry) ?? [] : [])
+  const of = $derived(entry.key + entry.state)
 
-  function words(value: string): string {
-    const text = value.replaceAll('_', ' ')
-    return text ? text[0].toUpperCase() + text.slice(1) : 'Not reported'
+  function words(value: unknown): string {
+    const text = typeof value === 'string' ? value.replaceAll('_', ' ') : ''
+    return text && text[0].toUpperCase() + text.slice(1)
   }
-
-  function number(name: string, min = -1000, max = 1000): number | null {
-    if (!available) return null
-    const raw = entry.attributes[name]
-    const value = typeof raw === 'number' ? raw : typeof raw === 'string' && /^-?\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw) : NaN
-    return Number.isFinite(value) && value >= min && value <= max ? value : null
+  function number(name: string, min = -76, max = 212): number | null {
+    const raw = available ? entry.attributes[name] : null
+    const value = typeof raw === 'string' && /^-?\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw) : raw
+    return typeof value === 'number' && value >= min && value <= max ? value : null
   }
+  const percent = (value: number | null) => value === null ? 'Not reported' : `${Math.round(value)}%`
+  const degrees = (value: number | null) => value === null ? 'Not reported' : `${Number(value.toFixed(1))}°`
 
-  function text(name: string): string | null {
-    const raw = entry.attributes[name]
-    return available && typeof raw === 'string' && raw.trim() ? raw : null
-  }
-
-  function percent(value: number | null): string { return value === null ? 'Not reported' : `${Math.round(value)}%` }
-  function degrees(value: number | null): string { return value === null ? 'Not reported' : `${Number(value.toFixed(1))}°` }
-
-  const brightness = $derived.by(() => {
-    const value = number('brightness', 0, 255)
-    return value === null ? null : brightnessPercent(value)
-  })
-  const speed = $derived(number('percentage', 0, 100))
-  const position = $derived(number('current_position', 0, 100))
-  const current = $derived(number('current_temperature', -76, 212))
-  const target = $derived(number('temperature', -76, 212))
-  const low = $derived(number('target_temp_low', -76, 212))
-  const high = $derived(number('target_temp_high', -76, 212))
-  const targetRange = $derived(low !== null && high !== null && low <= high && (entry.state === 'auto' || entry.state === 'heat_cool'))
-  const humidity = $derived(number('current_humidity', 0, 100) ?? number('humidity', 0, 100))
-  const activity = $derived(text('hvac_action'))
-  const reportedLevel = $derived(entry.kind === 'light' ? brightness : speed)
-  const levelLabel = $derived(entry.kind === 'light' ? 'Brightness' : 'Fan speed')
-
-  // A draft belongs to one authoritative reading. Any permission, state or reading
-  // change cancels it. Only a completed pointer/key gesture may submit once.
-  interface Draft { key: string; state: string | null; source: number; value: number; pointer: number | null; invoke: (value: number) => void }
-  let draft = $state.raw<Draft | null>(null)
-  const shownLevel = $derived(draft?.key === entry.key ? draft.value : isOn ? reportedLevel : available && entry.state === 'off' ? 0 : null)
-  const levelReading = $derived(draft ? percent(shownLevel) : !available || entry.state === 'off' ? stateLabel : percent(shownLevel))
-  const canAdjust = $derived(available && !!level?.enabled && !level.pending)
-  const levelPending = $derived(!!level?.pending)
-
-  $effect(() => {
-    if (draft && (!canAdjust || draft.key !== entry.key || draft.state !== entry.state || draft.source !== level?.value)) draft = null
-  })
-
-  function start(pointer: number | null) {
-    if (!canAdjust || !level) return
-    draft = { key: entry.key, state: entry.state, source: level.value, value: level.value, pointer, invoke: level.invoke }
-  }
-
-  function preview(event: globalThis.Event) {
-    if (!draft || !canAdjust) return
-    const value = Number((event.currentTarget as globalThis.HTMLInputElement).value)
-    if (Number.isFinite(value)) draft = { ...draft, value: speeds?.[value - 1] ?? Math.max(1, Math.min(100, Math.round(value))) }
-  }
-
-  function commit(pointer: number | null) {
-    const edit = draft
-    draft = null
-    const action = level
-    if (!edit || edit.pointer !== pointer || !available || !action?.enabled || action.pending || edit.key !== entry.key || edit.state !== entry.state || edit.source !== action.value || edit.value === edit.source) return
-    edit.invoke(edit.value)
-  }
-
-  function pointerStart(event: globalThis.PointerEvent) {
-    if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return
-    start(event.pointerId)
-    if (draft) (event.currentTarget as globalThis.HTMLInputElement).setPointerCapture(event.pointerId)
-  }
-
-  function pointerEnd(event: globalThis.PointerEvent) {
-    if (!event.isTrusted || draft?.pointer !== event.pointerId) return
-    preview(event)
-    commit(event.pointerId)
-  }
-
-  function keyStart(event: globalThis.KeyboardEvent) {
-    if (!event.isTrusted || event.repeat) return
-    if (event.key === 'Escape') { draft = null; return }
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key) && !draft) start(null)
-  }
-
-  function keyEnd(event: globalThis.KeyboardEvent) {
-    if (!event.isTrusted) return
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) {
-      preview(event)
-      commit(null)
+  // The large reading: a light's brightness, a fan's speed, how far a shade is open.
+  const amount = $derived.by(() => {
+    if (kind === 'cover') return number('current_position', 0, 100)
+    if (kind === 'light') {
+      const value = number('brightness', 0, 255)
+      return value === null ? null : brightnessPercent(value)
     }
-  }
+    return kind === 'fan' ? number('percentage', 0, 100) : null
+  })
+  let draft = $state.raw<number | null>(null)
+  const shown = $derived(isOn ? amount : available && entry.state === 'off' ? 0 : null)
+  const levelText = $derived(draft !== null ? percent(draft) : isOn && amount !== null ? percent(amount) : stateLabel)
+  let place = $state.raw<number | null>(null)
+  let loud = $state.raw<number | null>(null)
+  const sounding = $derived(loud ?? volume?.value ?? (number('volume_level', 0, 1) === null ? null : Math.round(Number(number('volume_level', 0, 1)) * 100)))
+  let tilted = $state.raw<number | null>(null)
+  let warm = $state.raw<number | null>(null)
+
+  const target = $derived(number('temperature'))
+  const low = $derived(number('target_temp_low'))
+  const high = $derived(number('target_temp_high'))
+  const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
+
+  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, more.next, more.previous, more.mute, ...buttons])
+  const note = $derived(actions.find(action => action?.note)?.note)
+  const pending = $derived(actions.some(action => action?.pending))
 
   const { press, move, cancel, keyPress, invoke } = devicePress()
-  function step(delta: number): (() => void) | undefined {
-    if (!canAdjust || !level) return
-    const action = level
-    const value = speeds ? speeds[speeds.indexOf(action.value) + Math.sign(delta)] :
-      Math.max(1, Math.min(100, action.value + delta))
-    if (!value) return
-    return () => { draft = null; action.invoke(value) }
+  function step(delta: number): Act | undefined {
+    if (!level) return
+    const { value, steps, enabled } = level
+    const next = steps ? steps[steps.indexOf(value) + Math.sign(delta)] : Math.max(1, Math.min(100, value + delta))
+    return { ...level, enabled: enabled && !!next && next !== value && (delta > 0 || value > 1), invoke: () => { if (next) level.invoke(next) } }
   }
-
+  const go = (percent: number): Act | undefined => more.position &&
+    { ...more.position, enabled: more.position.enabled && percent !== more.position.value, invoke: () => more.position?.invoke(percent) }
 </script>
 
-<article class="device-focus" data-testid="device-detail" data-kind={entry.kind} data-available={available}>
-  <section class="instrument" class:warm={entry.kind === 'light' && isOn} aria-label={`${kind} reading`}>
-    {#if entry.kind === 'light'}
-      <div class="light-reading">
-        <div class="meter-labels" aria-hidden="true"><span>100</span><span>50</span><span>0</span></div>
-        <div class="light-meter" class:unreported={shownLevel === null} style:--level={`${shownLevel ?? 0}%`}>
-          <div class="light-fill" aria-hidden="true"></div>
-          <div class="meter-lines" aria-hidden="true"></div>
-          <div class="light-icon" aria-hidden="true"><Icon name="lights" /></div>
-          {#if level}
-            <input class="vertical-input" data-testid="device-level" type="range" min="1" max="100" step="1" value={shownLevel ?? level.value} disabled={!canAdjust} aria-label={`${entry.label} brightness`} aria-valuetext={levelReading} onpointerdown={pointerStart} oninput={preview} onpointerup={pointerEnd} onpointercancel={() => draft = null} onlostpointercapture={() => draft = null} onkeydown={keyStart} onkeyup={keyEnd} onblur={() => draft = null} />
-          {/if}
-        </div>
-        <div class="meter-caption"><span class="eyebrow">{draft ? 'Preview brightness' : 'Brightness'}</span><strong>{levelReading}</strong></div>
-      </div>
-    {:else if entry.kind === 'fan'}
-      <div class="fan-dial" style:--sweep={`${(shownLevel ?? 0) * 3.6}deg`}>
-        <div class="fan-disc"><span class="fan-icon" aria-hidden="true"><Icon name="fans" /></span><strong>{levelReading}</strong><span>{draft ? 'Preview speed' : 'Fan speed'}</span></div>
-      </div>
-      {#if level}
-        <label class="fan-adjust">
-          <span>Fan speed</span>
-          <input data-testid="device-level" type="range" min="1" max={speeds?.length ?? 100} step="1"
-            value={speeds ? speeds.indexOf(shownLevel ?? 0) + 1 : shownLevel ?? level.value} disabled={!canAdjust}
-            aria-label={`${entry.label} fan speed`} aria-valuetext={levelReading}
-            onpointerdown={pointerStart} oninput={preview} onpointerup={pointerEnd} onpointercancel={() => draft = null}
-            onlostpointercapture={() => draft = null} onkeydown={keyStart} onkeyup={keyEnd} onblur={() => draft = null} />
-          <span class="range-ends"><span>{speeds?.[0] ?? 1}%</span><span>100%</span></span>
-        </label>
+{#snippet key(action: Act | undefined, name: string, text = '', icon?: keyof typeof glyphs, testid?: string, look = '', tint?: string)}
+  {@const act = action?.enabled && !action.pending ? action.invoke : undefined}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+  <button type="button" class="key {look}" data-testid={testid} disabled={!act} aria-label={name} aria-busy={!!action?.pending} style:--tint={tint}
+    onpointerdown={event => press(event, act)} onpointermove={move} onpointercancel={cancel} onblur={cancel}
+    onkeydown={event => keyPress(event, act)} onclick={event => invoke(event, act)}>
+    {#if icon}<svg viewBox="0 0 24 24" aria-hidden="true"><path d={glyphs[icon]} /></svg>{/if}{text}
+  </button>
+  {/if}
+{/snippet}
+
+<article class="device-focus" data-testid="device-detail" data-kind={kind} data-available={available}>
+  {#if kind === 'light' || kind === 'fan'}
+    <div class="meter" style:--fill={kind === 'light' ? more.tint ?? 'light-dark(#f0a63a, #e9b25c)' : null}>
+      <Slider {level} {of} {shown} ondraft={value => draft = value} upright testid="device-level" text={levelText} name={`${label} ${kind === 'light' ? 'brightness' : 'fan speed'}`} />
+    </div>
+  {:else if kind === 'cover'}
+    <div class="meter window" class:entrance>
+      <Slider level={more.position} {of} shown={amount} ondraft={value => place = value} upright look="shade" min={0} testid="device-position" text={percent(place ?? amount)} name={`${label} position`} />
+    </div>
+  {:else if kind === 'climate'}
+    <div class="thermostat"><span>Now</span><strong class:missing={number('current_temperature') === null}>{degrees(number('current_temperature'))}</strong>
+      <span>{words(entry.attributes.hvac_action) || stateLabel}</span></div>
+  {/if}
+
+  <section aria-label="{label} controls">
+    <div class="reading">
+      <p>
+        {#if kind === 'light' || kind === 'fan'}
+          <strong>{levelText}</strong>
+          <span>{draft !== null ? 'Release to set' : isOn ? kind === 'light' ? 'Brightness' : 'Fan speed' : available && amount ? `Last at ${percent(amount)}` : ''}</span>
+        {:else if kind === 'cover'}
+          <strong>{place !== null ? `${place}%` : stateLabel}</strong>
+          <span>{place !== null ? 'Release to move' : amount === null ? 'Position not reported' : `${percent(amount)} open`}</span>
+        {:else if kind === 'climate'}
+          <strong>{range ? `${degrees(low)} – ${degrees(high)}` : degrees(target)}</strong><span>{range ? 'Target range' : 'Target temperature'} · {stateLabel}</span>
+        {:else if kind === 'media_player'}
+          <strong class="track clamp2">{reading.title === label ? stateLabel : reading.title}</strong>
+          <span>{reading.title === label ? '' : [entry.attributes.media_artist, stateLabel].filter(Boolean).join(' · ')}</span>
+        {:else}
+          <strong class:track={kind === 'scene'}>{stateLabel}</strong><span>{available ? reading.detail : ''}</span>
+        {/if}
+      </p>
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && level}
+        {@const what = kind === 'light' ? 'brightness' : 'fan speed'}
+        {@render key(step(-5), `Decrease ${label} ${what} by ${level.steps ? 'one step' : '5 percent'}`, '', 'minus')}
+        {@render key(step(5), `Increase ${label} ${what} by ${level.steps ? 'one step' : '5 percent'}`, '', 'plus')}
+      {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'climate'}
+        {#each buttons as button (button.id)}
+          {@render key(button, `Target ${button.label} ${label}`, '', button.id.endsWith('up') ? 'plus' : 'minus', button.id)}
+        {/each}
       {/if}
-    {:else if entry.kind === 'cover'}
-      <div class="shade-window" class:garage class:unknown={position === null} aria-hidden="true">
-        <div class="window-cross"></div>
-        <div class="shade-fabric" style:height={`${position === null ? 0 : 100 - position}%`}></div>
-        {#if position === null}<span class="shade-unknown">?</span>{/if}
-      </div>
-      <div class="instrument-caption"><span class="eyebrow">Reported position</span><strong>{position === null ? 'Not reported' : `${Math.round(position)}% open`}</strong></div>
-    {:else if entry.kind === 'climate'}
-      <div class="thermostat">
-        <span class="eyebrow">Current temperature</span><strong class:missing={current === null}>{degrees(current)}</strong>
-        <span class="climate-activity">{activity ? words(activity) : stateLabel}</span>
-      </div>
-    {:else}
-      <div class="state-emblem" class:active={isOn && entry.kind !== 'scene'} aria-hidden="true"><Icon name={icon} /></div>
-    {/if}
-  </section>
+    </div>
 
-  <section class="device-information" aria-label="Device details">
-    <div class="device-heading"><span class="eyebrow">{kind}</span><h2>{entry.label}</h2><p class="state-tag" class:unavailable={!available}><span aria-hidden="true"></span>{stateLabel}</p></div>
+    {@render adjustments?.()}
 
-    {#if adjustments}
-      {@render adjustments()}
-    {:else if entry.kind === 'climate'}
-      <div class="target-card"><span class="eyebrow">{targetRange && target === null ? 'Target range' : 'Target temperature'}</span><strong>{target !== null ? degrees(target) : targetRange ? `${degrees(low)} – ${degrees(high)}` : 'Not reported'}</strong><span class="target-note">{available ? `Mode · ${stateLabel}` : stateLabel}</span></div>
-    {/if}
-
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments}
-      {#if entry.kind === 'lock' || garage}
-        <EntryControls {entry} />
-      {:else if entry.kind === 'cover' || entry.kind === 'climate' || entry.kind === 'scene'}
-        <DeviceActions {entry} />
-      {/if}
-    {/if}
-
-    {#if power}
-      <button class="power-control" data-testid="device-power" class:on={isOn} type="button" disabled={!available || !power.enabled || power.pending} aria-label={`${isOn ? 'Turn off' : 'Turn on'} ${entry.label}`} aria-busy={power.pending} onpointerdown={event => press(event, power?.enabled && !power.pending ? power.invoke : undefined)} onpointermove={move} onpointercancel={cancel} onblur={cancel} onkeydown={event => keyPress(event, power?.enabled && !power.pending ? power.invoke : undefined)} onclick={event => invoke(event, power?.enabled && !power.pending ? power.invoke : undefined)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M7 6a8 8 0 1 0 10 0"/></svg><span>{power.pending ? 'Updating…' : isOn ? 'Turn off' : 'Turn on'}</span></button>
-    {/if}
-
-    {#if level}
-      <div class="level-steps" aria-label={`${levelLabel} adjustments`}>
-        {#each [-5, 5] as delta (delta)}
-          <button type="button" disabled={!canAdjust || (delta < 0 ? level.value <= (speeds?.[0] ?? 1) : level.value >= 100)}
-            aria-label={`${delta < 0 ? 'Decrease' : 'Increase'} ${entry.label} ${levelLabel.toLowerCase()} by ${speeds ? 'one step' : '5 percent'}`}
-            onpointerdown={event => press(event, step(delta))} onpointermove={move} onpointercancel={cancel}
-            onblur={cancel} onkeydown={event => keyPress(event, step(delta))} onclick={event => invoke(event, step(delta))}>
-            {speeds ? delta < 0 ? 'Slower' : 'Faster' : delta < 0 ? '−5%' : '+5%'}
-          </button>
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && power}
+      <!-- One side is where the device is now. Only the other can be pressed. A state that is
+           neither on nor off marks no side. -->
+      <div class="pair" class:warm={kind === 'light'}>
+        {#each [false, true] as on (on)}
+          {@const here = entry.state === (on ? 'on' : 'off')}
+          {@render key(here ? undefined : power, `Turn ${on ? 'on' : 'off'} ${label}`, on ? 'On' : 'Off', undefined, here || (!isOn && !on) ? undefined : 'device-power', here ? 'here' : '')}
         {/each}
       </div>
     {/if}
 
-    {#if levelPending}<p class="control-feedback" role="status">Updating {levelLabel.toLowerCase()}…</p>{:else if draft}<p class="control-feedback">Release to set {levelLabel.toLowerCase()}.</p>{/if}
-    {#if power?.note || level?.note}<p class="control-note" role="status">{power?.note || level?.note}</p>{/if}
-
-    {#if !adjustments}
-      <dl class="device-facts">
-        {#if entry.kind === 'light' || entry.kind === 'fan'}
-          {#if available && entry.state === 'off' && reportedLevel !== null}<div><dt>Saved {levelLabel.toLowerCase()}</dt><dd>{percent(reportedLevel)}</dd></div>{/if}
-        {:else if entry.kind === 'cover'}
-          {#if text('device_class')}<div><dt>Type</dt><dd>{words(text('device_class') ?? '')}</dd></div>{/if}
-        {:else if entry.kind === 'climate'}
-          <div><dt>Activity</dt><dd>{activity ? words(activity) : 'Not reported'}</dd></div>
-          <div><dt>Humidity</dt><dd>{percent(humidity)}</dd></div>
-        {:else if text('message')}
-          <div><dt>Status</dt><dd>{text('message')}</dd></div>
-        {/if}
-      </dl>
-      {#if !available}<p class="reading-note">A current reading is not available for this device.</p>{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments && (kind === 'lock' || (kind === 'cover' && entrance))}
+      <EntryControls {entry} />
+    {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'cover' && buttons.length}
+      <div class="row">
+        {#each buttons as button (button.id)}
+          {@render key(button, `${button.label} ${label}`, button.label, ({ Open: 'up', Stop: 'stop', Close: 'down' } as const)[button.label], button.id)}
+        {/each}
+      </div>
+    {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind === 'scene'}
+      {#each buttons as button (button.id)}{@render key(button, `${button.label} ${label}`, button.label, 'play', button.id, 'main')}{/each}
     {/if}
+
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.position}
+      <div class="row" role="group" aria-label="Positions">
+        {#each [25, 50, 75] as percent (percent)}{@render key(go(percent), `Set ${label} to ${percent} percent open`, `${percent}%`)}{/each}
+      </div>
+    {/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.tilt}
+      <div class="tune"><p>Tilt <span>{tilted ?? more.tilt.value}%</span></p>
+        <Slider level={more.tilt} {of} shown={more.tilt.value} ondraft={value => tilted = value} min={0} testid="device-tilt" text={percent(tilted ?? more.tilt.value)} name={`${label} tilt`} /></div>
+    {/if}
+
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.warmth}
+      {@const value = warm ?? more.warmth.value}
+      <div class="tune warmth"><p>Color temperature <span>{value < 0 ? '' : `${kelvin(value)} K`}</span></p>
+        <Slider level={more.warmth} {of} shown={more.warmth.value < 0 ? null : more.warmth.value} ondraft={value => warm = value} look="mark" min={more.warmth.min} max={more.warmth.max}
+          testid="device-warmth" text={value < 0 ? 'Not reported' : `${kelvin(value)} K`} name={`${label} color temperature`} /></div>
+    {/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.hue}
+      <div class="tune hue"><p>Color</p>
+        <Slider level={more.hue} {of} shown={more.hue.value < 0 ? null : more.hue.value} look="mark" min={0} max={71} testid="device-hue"
+          text={more.hue.value < 0 ? 'White' : `Hue ${more.hue.value * 5} degrees`} name={`${label} color`} /></div>
+      <div class="row swatches" role="group" aria-label="Favorite colors" style:--tint={`hsl(${more.hue.value * 5} 100% 60%)`}>
+        {#each FAVORITES as shade (shade.name)}{@render key(more.favorite?.(shade), `${shade.name} for ${label}`, '', undefined, undefined, 'swatch', `hsl(${shade.hue * 5} 100% ${100 - shade.saturation / 2}%)`)}{/each}
+        {#if more.vivid}
+          <Slider level={more.vivid} {of} shown={more.vivid.value} look="mark" min={1} max={5} text={`${more.vivid.value * 20}%`} name={`${label} color strength`} />
+        {/if}
+      </div>
+    {/if}
+
+    {#if kind === 'media_player'}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && player}
+        <div class="transport">
+          {#if more.previous}{@render key(more.previous, `Previous track ${label}`, '', 'previous', 'media-previous')}{/if}
+          {@render key(player, `${player.operation === 'play' ? 'Play' : 'Pause'} ${label}`, '', player.operation, `media-${player.operation}`, 'main')}
+          {#if more.next}{@render key(more.next, `Next track ${label}`, '', 'next', 'media-next')}{/if}
+        </div>
+      {/if}
+      {#if sounding !== null}
+        <div class="tune"><p class="volume">Volume <span>{more.muted ? 'Muted' : `${sounding}%`}</span></p>
+          <div class="row">
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.mute}{@render key(more.mute, `${more.muted ? 'Unmute' : 'Mute'} ${label}`, '', more.muted ? 'silent' : 'sound', 'media-mute', more.muted ? 'here' : '')}{/if}
+            {#each buttons.filter(button => button.id === 'volume-down') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'minus', button.id)}{/each}
+            <Slider level={volume} {of} shown={volume?.value ?? sounding} ondraft={value => loud = value} min={0} testid="device-volume" text={`${sounding}%`} name={`${label} volume`} />
+            {#each buttons.filter(button => button.id === 'volume-up') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'plus', button.id)}{/each}
+          </div></div>
+      {/if}
+    {:else if kind === 'climate' && number('current_humidity', 0, 100) !== null}
+      <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
+    {/if}
+
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (pending || note)}<p class="told" class:fault={!pending && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>{/if}
   </section>
 </article>
 
 <style>
-  .device-focus { display: grid; flex: 1; min-width: 0; width: 100%; box-sizing: border-box; grid-template-columns: minmax(190px, .9fr) minmax(0, 1.1fr); align-items: stretch; gap: 24px; min-height: 0; max-height: 100%; padding: 18px; border: 1px solid var(--line); border-radius: var(--card); background: var(--surface); overflow-y: auto; color: var(--ink); touch-action: pan-y; }
-  .instrument { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-width: 0; padding: 16px; border-radius: var(--card); background: var(--canvas); }
-  .instrument.warm { background: color-mix(in srgb, var(--attention) 18%, var(--canvas)); }
-  .device-information { display: flex; flex-direction: column; justify-content: center; gap: 14px; min-width: 0; }
-  .eyebrow { display: block; color: var(--muted); font-size: 15px; line-height: 1.3; }
-  h2 { margin: 5px 0 12px; font-size: clamp(24px, 2.5vw, 32px); font-weight: 500; line-height: 1.12; overflow-wrap: anywhere; }
-  .state-tag { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 6px 12px; border-radius: var(--pill); background: var(--high); color: var(--ink); font-size: 16px; }
-  .state-tag > span { width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
-  .instrument.warm + .device-information .state-tag { color: light-dark(#794100, #ffd08a); background: color-mix(in srgb, var(--attention) 45%, var(--surface)); }
-  .state-tag.unavailable { color: var(--muted); }
-  .device-facts { margin: 0; }
-  .device-facts:empty { display: none; }
-  .device-facts > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
-  dt { color: var(--muted); font-size: 16px; }
-  dd { margin: 0; text-align: right; font-size: 17px; overflow-wrap: anywhere; }
-  .instrument-caption, .meter-caption { text-align: center; }
-  .instrument-caption strong, .meter-caption strong { display: block; margin-top: 4px; font-size: 28px; font-weight: 500; }
-  .light-reading { display: grid; grid-template-columns: 24px minmax(90px, 130px); gap: 10px 16px; justify-content: center; width: 100%; }
-  .meter-labels { display: flex; flex-direction: column; justify-content: space-between; padding: 5px 0; color: var(--muted); font-size: 14px; text-align: right; }
-  .light-meter { position: relative; height: 200px; overflow: hidden; border: 2px solid var(--line); border-radius: 30px; background: var(--high); }
-  .light-fill { position: absolute; inset: auto 0 0; height: var(--level); background: linear-gradient(to top, light-dark(#d77a11, #eba145), light-dark(#ffca6a, #ffe4a5)); }
-  .meter-lines { position: absolute; inset: 8px 14px; background: repeating-linear-gradient(to top, transparent 0, transparent calc(10% - 1px), #10182833 calc(10% - 1px), #10182833 10%); }
-  .light-icon { position: absolute; inset: auto 0 16px; display: flex; justify-content: center; }
-  .light-icon :global(svg) { width: 38px; height: 38px; padding: 6px; border-radius: 50%; background: var(--surface); }
-  .vertical-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; writing-mode: vertical-lr; direction: rtl; cursor: ns-resize; touch-action: none; }
-  .light-meter:has(input:focus-visible) { outline: 3px solid var(--primary); outline-offset: 3px; }
-  .light-meter.unreported { border-style: dashed; }
-  .meter-caption { grid-column: 1 / -1; }
-  .fan-dial { display: grid; place-items: center; width: min(100%, 180px); aspect-ratio: 1; padding: 10px; border-radius: 50%; background: conic-gradient(from 220deg, var(--primary) 0 var(--sweep), var(--line) var(--sweep) 360deg); }
-  .fan-disc { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; width: 100%; height: 100%; border-radius: 50%; background: var(--surface); }
-  .fan-icon { color: var(--muted); }
-  .fan-icon :global(svg) { width: 38px; height: 38px; }
-  .fan-disc strong { font-size: 28px; font-weight: 500; }
-  .fan-disc > span:last-child { color: var(--muted); font-size: 14px; }
-  .fan-adjust { display: flex; flex-direction: column; width: 100%; font-size: 15px; }
-  .fan-adjust > span:first-child { display: none; }
-  .fan-adjust input { min-height: 64px; width: 100%; margin: 0; accent-color: var(--primary); touch-action: none; }
-  .range-ends { display: flex; justify-content: space-between; color: var(--muted); font-size: 13px; }
-  .shade-window { position: relative; width: min(100%, 190px); height: 180px; overflow: hidden; border: 8px solid var(--line); border-radius: 6px; background: var(--surface); }
-  .window-cross { position: absolute; inset: 0; background: linear-gradient(to right, transparent 48%, var(--line) 48% 52%, transparent 52%); }
-  .shade-fabric { position: absolute; inset: 0 0 auto; min-height: 4px; border-bottom: 4px solid var(--primary); background: repeating-linear-gradient(to bottom, var(--high) 0 15px, var(--line) 15px 17px); }
-  .garage .window-cross { display: none; }
-  .garage .shade-fabric { background: repeating-linear-gradient(to bottom, var(--high) 0 35px, var(--line) 35px 39px); }
-  .shade-window.unknown { border-style: dashed; background: var(--high); }
-  .shade-window.unknown .window-cross, .shade-window.unknown .shade-fabric { display: none; }
-  .shade-unknown { position: absolute; inset: 0; display: grid; place-items: center; font-size: 60px; color: var(--muted); }
-  .thermostat { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; width: min(100%, 205px); aspect-ratio: 1; padding: 16px; border: 2px solid var(--line); border-radius: 50%; background: var(--surface); text-align: center; }
-  .thermostat > strong { font-size: 52px; line-height: 1.1; font-weight: 500; }
-  .thermostat > strong.missing { font-size: 24px; }
-  .climate-activity { font-size: 16px; color: var(--muted); }
-  .target-card { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: var(--card); background: var(--canvas); }
-  .target-card > strong { font-size: 28px; font-weight: 500; }
-  .target-note { color: var(--muted); font-size: 15px; }
-  .state-emblem { display: grid; place-items: center; width: min(100%, 160px); aspect-ratio: 1; border: 2px solid var(--line); border-radius: 50%; background: var(--surface); color: var(--muted); }
-  .state-emblem.active { background: var(--selected); color: var(--on-selected); border-color: var(--primary); }
-  .state-emblem :global(svg) { width: 46%; height: 46%; }
-  .power-control, .level-steps button { min-height: 52px; min-width: 48px; border: 1px solid var(--line); border-radius: var(--control); background: var(--high); color: var(--ink); font-size: 19px; touch-action: pan-y; }
-  .power-control { min-height: 64px; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 16px; text-align: left; }
-  .power-control.on { background: var(--selected); color: var(--on-selected); border-color: var(--primary); }
-  .power-control svg { width: 26px; height: 26px; }
-  .level-steps { display: flex; gap: 12px; }
-  .level-steps button { flex: 1; display: grid; place-items: center; padding: 10px; }
-  button:focus-visible, .fan-adjust input:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
-  button:disabled { opacity: .6; cursor: default; }
-  .reading-note, .control-feedback, .control-note { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.35; }
-  .control-note { color: var(--on-error); background: var(--error); border-radius: var(--control); padding: 10px; }
-  [data-available='false'] .instrument { color: var(--muted); }
+  .device-focus { display: flex; gap: 36px; padding: 4px 12px 12px; color: var(--ink); }
+  .meter { display: flex; }
+  section { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
+  .reading, .row, .transport { display: flex; align-items: center; gap: 10px; }
+  .reading > p { flex: 1; min-width: 0; }
+  .reading strong { display: block; font: 500 clamp(36px, 3vw, 52px)/1.1 var(--font); letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .reading .track { font-size: clamp(26px, 2vw, 34px); line-height: 1.2; }
+  .reading span, .thermostat > span { display: block; min-height: 24px; color: var(--muted); font: 400 18px/24px var(--font); }
+  .key { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 64px; min-height: 64px; padding: 0 12px; border-radius: 18px; background: var(--high); color: var(--ink); font: 500 19px/1.2 var(--font); touch-action: pan-y; }
+  .reading .key, .tune .key { flex: none; width: 64px; padding: 0; }
+  .key svg { width: 24px; height: 24px; }
+  .key:disabled { opacity: .55; }
+  .key:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .key.here, .key.main { background: var(--selected); color: var(--on-selected); }
+  .key.here:disabled { opacity: 1; }
+  .pair { display: flex; gap: 4px; padding: 4px; border-radius: 22px; background: var(--high); }
+  .pair .key { min-height: 64px; background: none; }
+  .pair .key.here { background: var(--selected); }
+  .pair.warm .key.here:last-child { background: var(--attention); color: var(--ink); }
+  .pair .key[aria-busy='true'] { opacity: 1; background: color-mix(in srgb, var(--selected) 50%, transparent); }
+  .transport { justify-content: center; gap: 20px; }
+  .transport .key { flex: none; width: 72px; height: 72px; padding: 0; border-radius: 50%; }
+  .transport .main { width: 88px; height: 88px; }
+  .key.swatch { flex: none; width: 56px; min-width: 56px; min-height: 56px; padding: 0; border-radius: 50%; background: var(--tint); }
+  .tune { display: flex; flex-direction: column; gap: 6px; }
+  .tune > p { display: flex; justify-content: space-between; font: 500 17px/22px var(--font); }
+  .tune > p > span { color: var(--muted); }
+  .warmth { --track: linear-gradient(to right, #ff9a3d, #ffd9a8 35%, #fff6ea 62%, #cfe0ff); }
+  .hue { --track: linear-gradient(to right, red, #ff0 17%, lime 33%, cyan 50%, blue 67%, #f0f 83%, red); }
+  .swatches { --track: linear-gradient(to right, #fff, var(--tint)); }
+  .window { --slat: 20px; --track: linear-gradient(light-dark(#b9dcf7, #41678a), light-dark(#e6f3fb, #6f94ad)); --fill: repeating-linear-gradient(light-dark(#f4f1ea, #56627a) 0 calc(var(--slat) - 3px), light-dark(#d8d3c7, #465169) 0 var(--slat)); }
+  .window.entrance { --slat: 40px; }
+  .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
+  .thermostat strong { font: 500 54px/1.1 var(--font); }
+  .thermostat strong.missing { font-size: 22px; }
+  .told { color: var(--muted); font: 400 17px/22px var(--font); }
+  .told.fault { padding: 10px 14px; border-radius: 14px; background: var(--error); color: var(--on-error); }
   @media (max-height: 780px) {
-    .device-focus { padding: 10px; gap: 18px; }
-    .instrument { padding: 10px; gap: 8px; }
-    .light-meter { height: 148px; }
-    .device-information { gap: 8px; }
-    .device-heading h2 { margin: 2px 0 6px; font-size: 24px; }
-    .device-heading { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; }
-    .state-tag { grid-area: 1 / 2 / 3; }
-    .power-control { padding: 6px 12px; }
-    .level-steps button { min-height: 48px; padding: 6px; }
-    .thermostat { width: min(100%, 182px); }
+    .device-focus { gap: 28px; padding: 0 6px 6px; }
+    section { gap: 11px; }
+    .key { min-height: 56px; }
+    .thermostat { width: 180px; height: 180px; }
+    .transport .key { width: 64px; height: 64px; }
+    .transport .main { width: 76px; height: 76px; }
   }
-  @media (max-width: 540px) { .device-focus { grid-template-columns: minmax(0, 1fr); gap: 16px; } .instrument { padding: 12px; } .light-meter { height: 160px; } }
+  @media (max-width: 540px) { .device-focus { flex-direction: column; align-items: stretch; } .meter, .thermostat { align-self: center; } }
 </style>

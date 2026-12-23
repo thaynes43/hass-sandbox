@@ -4,14 +4,19 @@
   import { ago, daysLeft, failure, listMark, movieRequests, showDay, titleOf, withExtra, type MovieExtra, type MovieLists, type MovieTitle, type Write } from '../core/movie-actions.ts'
   import { chosenTitle, isPicked, movieMeta, pickOf, titleFacts, type MoviePick } from '../core/movie-title.ts'
   import { movieShelves, type MovieEntry, type MovieRow } from '../core/movie-view.ts'
-  import { moviePosters as queue } from '../core/movie-posters.ts'
+  import { posters } from '../core/posters.ts'
   import FactCard from './FactCard.svelte'
   import Poster from './Poster.svelte'
   import Icon from '../shell/Icon.svelte'
 
   let { entries, now, initial }: { entries: readonly MovieEntry[]; now: number; initial?: MoviePick } = $props()
-  const priority: typeof queue = (path, signal, load) => queue(path, signal, load, true)
   const lists: Record<string, globalThis.HTMLDivElement> = {}
+  // Which shelves have been moved from their start, or to their end. An arrow that leads nowhere is not shown.
+  let moved = $state.raw<Record<string, number>>({})
+  function along(id: string, list: globalThis.HTMLElement) {
+    const next = list.scrollLeft < 4 ? -1 : list.scrollLeft + list.clientWidth > list.scrollWidth - 4 ? 1 : 0
+    if (next !== (moved[id] ?? -1)) moved = { ...moved, [id]: next }
+  }
   const shelves = $derived(movieShelves(entries))
   const illustrated = $derived(shelves.some(shelf => shelf.rows?.some(row => row.art)))
   // Only which title is open is kept. Its facts are read from the live rows, so a
@@ -55,6 +60,26 @@
     if (pick && document.activeElement?.id === 'detail-back') focusBack()
   })
 
+  // Only posters in view are asked for, the chosen title's first. Those Home holds are here already.
+  const me = {}
+  let inView = $state.raw<readonly string[]>([])
+  $effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))
+  $effect(() => {
+    void shelves
+    const here: { tile: globalThis.Element; art: string }[] = []
+    const watch = new globalThis.IntersectionObserver(seen => {
+      for (const { target: tile, isIntersecting } of seen) {
+        const at = here.findIndex(each => each.tile === tile)
+        if (at >= 0) here.splice(at, 1)
+        if (isIntersecting) here.push({ tile, art: tile.getAttribute('data-art') ?? '' })
+      }
+      inView = here.map(({ art }) => art)
+    })
+    for (const tile of sheet.querySelectorAll('[data-art]')) watch.observe(tile)
+    return () => watch.disconnect()
+  })
+  onMount(() => () => posters.want(me, []))
+
   function focusBack() {
     sheet.querySelector<globalThis.HTMLButtonElement>('.back')?.focus({ preventScroll: true })
   }
@@ -64,8 +89,9 @@
     try {
       const next = await requests.read()
       if (next) held = next
-    } catch {
+    } catch (error) {
       held = null
+      missing = failure(error, 'detail')
     }
   }
 
@@ -94,7 +120,7 @@
     if (wanted === key || !wanted) loading = false
   }
 
-  async function ask() {
+  async function confirm() {
     asking = true
     await tick()
     sheet.querySelector<globalThis.HTMLButtonElement>('[data-testid="movie-keep"]')?.focus({ preventScroll: true })
@@ -122,13 +148,13 @@
     pending = null
   }
 
-  async function open(row: MovieRow, confirm = false) {
+  async function open(row: MovieRow, dismissing = false) {
     pick = pickOf(row)
-    asking = confirm
+    asking = dismissing
     note = ''
     await tick()
     sheet.scrollTop = 0
-    if (confirm) await ask()
+    if (interactive && dismissing) await confirm()
     else focusBack()
   }
 
@@ -156,13 +182,13 @@
   {#if can('like')}
     <button type="button" data-testid={row ? 'movie-shelf-like' : 'movie-like'} aria-label={row && 'Like ' + item.title}
       aria-pressed={item.liked} disabled={!!pending} onclick={() => write('like', item.key, !item.liked)}>
-      <span aria-hidden="true">{item.liked ? '♥' : '♡'}</span>
+      <span class="love"><Icon name="heart" /></span>
       {#if !row}{item.liked ? 'Liked' : 'Like'}{/if}
     </button>
   {/if}
   {#if can('dismiss')}
     <button type="button" data-testid={row ? 'movie-shelf-dismiss' : 'movie-dismiss'} aria-label={row && 'Dismiss ' + item.title}
-      disabled={!!pending} onclick={() => row ? open(row, true) : ask()}>
+      disabled={!!pending} onclick={() => row ? open(row, true) : confirm()}>
       <span class="dismiss"><Icon name="close" /></span>
       {#if !row}Dismiss{/if}
     </button>
@@ -180,7 +206,7 @@
         {#if chosen.row && facts}
           <div class="about">
             {#if chosen.row.art}
-              <div class="print"><Poster queue={priority} revision={chosen.row.art} title={chosen.row.title} /></div>
+              <div class="print"><Poster revision={chosen.row.art} /></div>
             {/if}
             <div class="words">
               <h2>{chosen.row.title}</h2>
@@ -194,17 +220,20 @@
               {#each facts.lines as line, index (index)}
                 <p class="muted">{line}</p>
               {/each}
-              {#if interactive && mine && (can('like') || can('dismiss'))}
-                <div class="actions">
-                  {#if asking && can('dismiss')}
-                    <span>Dismiss this title?</span>
-                    <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
-                    <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
-                    <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
-                  {:else}
-                    {@render actions(mine)}
-                  {/if}
-                </div>
+              <!-- `interactive` stands alone, here and below: only then does the viewer's build leave out what it guards. -->
+              {#if interactive}
+                {#if mine && (can('like') || can('dismiss'))}
+                  <div class="actions">
+                    {#if asking && can('dismiss')}
+                      <span>Dismiss this title?</span>
+                      <!-- Keep comes first so a double tap cannot confirm Dismiss. -->
+                      <button type="button" data-testid="movie-keep" onclick={() => asking = false}>Keep</button>
+                      <button type="button" class="fail" data-testid="movie-dismiss-yes" disabled={!!pending} onclick={() => write('dismiss', mine.key)}>Dismiss</button>
+                    {:else}
+                      {@render actions(mine)}
+                    {/if}
+                  </div>
+                {/if}
               {/if}
             </div>
           </div>
@@ -212,7 +241,7 @@
           {#if interactive && more?.facts.summary}<p class="summary" data-testid="movie-summary">{more.facts.summary}</p>{/if}
           {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
           {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
-          {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
+          {#if facts.showing && !more && !loading && (!requests || missing || held && !mine)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
           {#if interactive && more && (days.length || more.showtimes.note)}
             <div class="shows" data-testid="movie-showtimes">
               <h2>Showtimes</h2>
@@ -244,29 +273,28 @@
 
     <div class="catalog">
       {#each shelves as shelf (shelf.id)}
-        {@const hidden = interactive && held?.hidden.filter(title => title.category === shelf.id)}
         <section aria-label={shelf.label}>
           <h2><Icon name={shelf.icon} />{shelf.id.startsWith('plex') ? 'Plex ' + shelf.tab : shelf.label}</h2>
           <div class="railwrap">
             {#if illustrated && (shelf.rows?.length ?? 0) > 2}
               {#each [-1, 1] as direction (direction)}
-                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label}
+                <button type="button" class="arrow" aria-label={(direction < 0 ? 'Previous ' : 'Next ') + shelf.label} disabled={direction === (moved[shelf.id] ?? -1)}
                   onclick={() => lists[shelf.id].scrollBy({ left: direction * lists[shelf.id].clientWidth })}>
                   <Icon name={direction < 0 ? 'back' : 'next'} />
                 </button>
               {/each}
             {/if}
-            <div class="films" bind:this={lists[shelf.id]} data-testid="movie-shelf-{shelf.id}">
+            <div class="films" bind:this={lists[shelf.id]} onscroll={event => along(shelf.id, event.currentTarget)} data-testid="movie-shelf-{shelf.id}">
               {#each shelf.rows ?? [] as row, index (index)}
                 {@const item = interactive ? titleOf(held, row) : undefined}
-                <div class="tile" class:selected={isPicked(row, chosen)}>
+                <div class="tile" class:selected={isPicked(row, chosen)} data-art={row.art}>
                   <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
-                    {#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}
+                    {#if illustrated}<Poster revision={row.art} />{/if}
                     <span class="caption">
                       <span data-testid="movie-row" class:clamp2={illustrated}>{row.title}</span>
-                      <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle || movieMeta(row)}</span>
+                      <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle?.replace('· Added', '·') || movieMeta(row)}</span>
                     </span>
-                    {#if item?.liked}<span class="liked" role="img" aria-label="Liked">♥</span>{/if}
+                    {#if interactive && item?.liked}<span class="liked" role="img" aria-label="Liked"><Icon name="heart" /></span>{/if}
                   </button>
                   {#if interactive && item}
                     <div class="quick">{@render actions(item, row)}</div>
@@ -277,18 +305,21 @@
               {/each}
             </div>
           </div>
-          {#if hidden && hidden.length}
-            <button type="button" class="hidden" data-testid="movie-hidden" aria-expanded={showHidden === shelf.id}
-              onclick={() => showHidden = showHidden === shelf.id ? '' : shelf.id}>Hidden titles {hidden.length}</button>
-            {#if showHidden === shelf.id}
-              {#each hidden as title, index (index)}
-                <div class="row">
-                  <span class="grow">{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
-                  {#if can('restore')}
-                    <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
-                  {/if}
-                </div>
-              {/each}
+          {#if interactive}
+            {@const hidden = held?.hidden.filter(title => title.category === shelf.id)}
+            {#if hidden?.length}
+              <button type="button" class="hidden" data-testid="movie-hidden" aria-expanded={showHidden === shelf.id}
+                onclick={() => showHidden = showHidden === shelf.id ? '' : shelf.id}>Hidden titles {hidden.length}</button>
+              {#if showHidden === shelf.id}
+                {#each hidden as title, index (index)}
+                  <div class="row">
+                    <span class="grow">{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
+                    {#if can('restore')}
+                      <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+                    {/if}
+                  </div>
+                {/each}
+              {/if}
             {/if}
           {/if}
         </section>
@@ -333,9 +364,6 @@
   .movies :global(svg) { width: 1.4em; height: 1.4em; }
   h2 {
     font: 700 1em/1.3 var(--font);
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: .1em;
     margin-bottom: 8px;
   }
 
@@ -347,6 +375,7 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: var(--gap);
   }
+  .catalog h2 { font-size: clamp(14px, 1.5vh, 17px); }
   section { margin-bottom: 12px; }
   .railwrap { position: relative; }
   .films { max-height: 68vh; }
@@ -359,21 +388,17 @@
   .film > span { display: block; }
   .film .muted { display: block; font-size: .92em; font-weight: 400; }
   .dismiss { display: flex; border: 1px solid; border-radius: 50%; font-size: 11px; }
-  .film .liked {
-    position: absolute;
-    left: 6px;
-    top: 3px;
-    color: #ff5757;
-    font-size: 22px;
-    text-shadow: 0 1px 4px black;
-  }
+  .film .liked { position: absolute; left: 5px; top: 5px; color: #ff4d4f; }
+  .film .liked :global(svg) { display: block; width: 22px; height: 22px; fill: currentColor; stroke: #0008; stroke-width: 1; }
+  .film :global(.print) { border-radius: 0; }
   .movies:not(.illustrated) .liked { left: auto; right: 6px; }
   .movies:not(.illustrated) .film { padding-right: 26px; }
   .selected { outline: 2px solid var(--primary); outline-offset: -2px; }
   .quick { gap: 0; }
   .quick button { flex: 1; justify-content: center; border-top: 1px solid var(--line); }
-  button > span[aria-hidden] { font: 22px/1 Arial, sans-serif; }
-  button[aria-pressed='true']:not(.film) { color: #ff6262; }
+  .love { display: flex; }
+  [aria-pressed='true'] > .love { color: #ff4d4f; }
+  [aria-pressed='true'] > .love :global(svg) { fill: currentColor; }
 
   /* Keep whole 2:3 prints between the arrows. A swipe and a page step
      land on the same snap points even when the scrollbar takes space. */
@@ -393,7 +418,7 @@
     scroll-snap-align: start;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--inner);
     background: var(--surface);
   }
   .illustrated .film { padding: 0; }
@@ -418,6 +443,7 @@
     justify-content: center;
   }
   .arrow + .arrow { left: auto; right: -4px; }
+  .arrow:disabled { visibility: hidden; }
   @media (min-width: 1501px) {
     .railwrap:not(:has(.tile:nth-child(15))) .arrow { display: none; }
   }
@@ -453,12 +479,9 @@
   }
   .back, .footer button, .catalog .row button { color: var(--primary); }
   .about { align-items: flex-start; gap: 14px; margin-bottom: 10px; }
-  .print { flex: none; width: clamp(90px, 12vh, 130px); border-radius: 6px; overflow: hidden; }
+  .print { flex: none; width: clamp(90px, 12vh, 130px); }
   .words { display: grid; gap: 6px; min-width: 0; }
   .words h2 {
-    color: inherit;
-    text-transform: none;
-    letter-spacing: 0;
     font-size: 1.3em;
     margin: 0;
   }

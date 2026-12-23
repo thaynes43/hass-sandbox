@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from panel_gateway.connected import load_policy, project_view
+from panel_gateway.room_icons import _PATHS
 from tests.test_connected import _item, binding
 
 _VIEW = "rooms/front-yard"
@@ -54,12 +55,13 @@ def test_a_bound_position_survives_missing_or_unavailable_state(yard_entities: l
     states = {} if state is None else {entity: state}
     model = project_view(load_policy(data), _VIEW, states, {entity: {"brightness": 20, "yard": 1}})
     assert model == {"lamp": {
-        "label": "Item",
+        "label": "Left Calla 3",
         "group": "lights",
         "kind": "light",
         "state": "off" if state == "off" else None,
         "attributes": {"brightness": 20} if state == "off" else {},
         "yard": 12,
+        "icon": _PATHS["flower"],  # The list beside the map draws it on the light's tile.
     }}
 
 

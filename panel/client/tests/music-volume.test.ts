@@ -44,13 +44,12 @@ test('a tap or drag previews locally and sends one whole percentage on release',
   assert.equal(calls.length, 1)
 })
 
-test('a changed player, revision, grant or pending state cancels a held drag', () => {
+test('another speaker, a lost grant or a pending state cancels a held drag, a new track does not', () => {
   const { calls, shown, drag, volume, at, key } = slider()
   for (const end of [
     () => drag.cancel(),
     () => drag.keydown(key('Escape'), player, volume),
     () => drag.sync({ ...player, id: 'two' }, volume),
-    () => drag.sync({ ...player, revision: 'second' }, volume),
     () => drag.sync(player, { ...volume, pending: true }),
     () => drag.sync(player, { ...volume, enabled: false }),
     () => drag.sync(undefined, undefined),
@@ -61,6 +60,10 @@ test('a changed player, revision, grant or pending state cancels a held drag', (
     assert.deepEqual(calls, [])
     assert.equal(shown.at(-1), null)
   }
+  drag.down(at(200), player, volume)
+  drag.sync({ ...player, revision: 'second', title: 'Next track' }, volume)
+  drag.up(at(200))
+  assert.deepEqual(calls, [50])
 })
 
 test('synthetic events, secondary presses, invalid geometry and failed capture cannot set volume', () => {
@@ -106,4 +109,22 @@ test('held keys move precisely, Escape cancels, and Home and End reach both endp
     drag.keyup(key(name))
   }
   assert.deepEqual(calls, [37, 0, 100])
+})
+
+test('a slide that began before its code was there is done in order, with the pointer it already holds', () => {
+  const { calls, shown, drag, volume, at, track } = slider()
+  track.setPointerCapture = () => { throw new Error('the finger has left') }
+  const steps = [at(160), at(200), at(200)].map(event => Object.assign(event, { currentTarget: null }))
+  // Home knew the speaker by its own key only. Then the gateway's first reading names it.
+  const resting = { ...player, id: '' }
+  drag.down(steps[0], resting, volume, track as unknown as Parameters<typeof drag.down>[3])
+  drag.sync(player, volume)
+  drag.move(steps[1])
+  drag.up(steps[2])
+  drag.cancel()
+  assert.deepEqual([shown, calls], [[30, 50, 50, null], [50]])
+  drag.down(at(160), resting, volume, track as unknown as Parameters<typeof drag.down>[3])
+  drag.sync({ ...player, home: 'other' }, volume)
+  drag.up(at(200))
+  assert.deepEqual(calls, [50], 'another speaker still ends it')
 })

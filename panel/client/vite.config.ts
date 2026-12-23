@@ -76,23 +76,39 @@ export function usesDeepState(code: string): boolean {
 
 // Compress Home together, then the views that open over it. A file of its own
 // for every sheet costs each one a fresh gzip window, an import list and more
-// requests on its first tap, so related sheets share a file. Rolldown keeps
-// everything not named here apart: rooms, Diagnostics, Theme, the ring's Stop
-// button, cameras, Photos, the Board and the editors. A module goes to the first
-// group that claims it, so each group brings only what nothing before it holds.
+// requests on its first tap, so what is used together shares a file. Rolldown keeps
+// everything not named here apart: rooms, Diagnostics, Theme and the countdown editor. A module goes to the
+// first group that claims it, together with whatever it imports that no group before
+// it holds. So the parts that several groups use must stand first.
 const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte$`)
+// Svelte's index lists these for every page, but only a field one can type in or pick
+// from uses them, and Home has none. The tag already covers all that Home imports, so
+// its group need not follow the imports a second time and bring them back.
+const fields = /\/svelte\/src\/internal\/client\/dom\/elements\/bindings\/(input|select)\.js$/
 export const chunkGroups = [
-  { name: 'panel-initial', priority: 4, tags: ['$initial' as const] },
-  // A ring needs its sound at once, and nothing else that opens.
+  { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
+  // The sound of a ring, and nothing else that opens.
   { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
-  // Small parts that the Stop button, Theme and Diagnostics share with the
-  // sheets. Those three must keep working when a sheet cannot load.
-  { name: 'common', priority: 3, test: /\/src\/(core\/(card-actions|theme-choices|timer-actions)\.ts|views\/Facts\.svelte)$/ },
+  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
+  // when a sheet cannot load. This stands before every other group with a component: Svelte's
+  // index names the form fields too, so the first component would take them along.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
+  // What Home loads by itself once a timer runs. It counts as Home. The Timers sheet draws
+  // some of the same parts, which are apart so that it does not load the card.
+  { name: 'parts', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/device-press\.ts)$/ },
+  { name: 'timers', priority: 3, test: views('TimerAlarm') },
+  // What a press on Home does: it sends and follows the finger. It waits for the first touch.
+  { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
+  // The styles of all sheets, in one file: apart they are many small ones. A view that a
+  // room uses, or that two sheets share, stays out: its styles belong with the sheet file,
+  // which a room loads too.
+  { name: 'sheet-styles', priority: 3, test: /\/src\/views\/(Access|Board|Calendar|Camera|Climate|Countdown|Health|Lunch|Movie|MusicControls|Notice|NowPlaying|Photo|School|TimerDetail|Weather)\w*\.svelte\?.*type=style/ },
   // The sheet itself, and whatever else two or more views use.
   { name: 'sheet', priority: 2, minShareCount: 2 },
   { name: 'day', priority: 1, test: views('Calendar|School|Lunch') },
   { name: 'status', priority: 1, test: views('(Weather|Climate|Health|Notice|Access|Timer|Countdown)Detail') },
-  { name: 'media', priority: 1, test: views('NowPlaying|Movie') },
+  { name: 'media', priority: 1, test: views('NowPlaying|Movie|Camera|PhotoSettings') },
+  { name: 'board', priority: 1, test: views('Board(Detail|Studio)') },
 ]
 
 /** Specializes the production browser bundle for a mounted SPA that never hydrates server markup. */
@@ -108,6 +124,9 @@ function browserRuntime(): Plugin {
       return { build: { rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } } } }
     },
     transform(code, id) {
+      // They only declare functions. Rolldown would have Home load their file for the
+      // sake of what they import in turn, and Home has all of that already.
+      if (fields.test(id)) return { moduleSideEffects: false }
       if (id.endsWith(`${clientRuntime}dom/hydration.js`)) {
         // main.ts uses mount. Svelte's mutable flag otherwise retains hydration branches.
         const flag = 'export let hydrating = false;'

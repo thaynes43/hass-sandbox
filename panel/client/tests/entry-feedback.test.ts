@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test'
 import { bindRoom, entryButtons, type DeviceControls } from '../src/core/device-controls.ts'
-import { ConnectedPanelSession, DEFAULT_TIMINGS } from '../src/core/session.ts'
+import { ConnectedPanelSession } from '../src/core/commands.ts'
+import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import type { Model } from '../src/core/protocol.ts'
 import { deviceIcon } from '../src/views/device-icons.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
@@ -227,6 +229,28 @@ test('the reported garage class distinguishes a room cover from a shade regardle
   }
 })
 
+test('a device keeps the icon the gateway sends, and its name never chooses one', () => {
+  const icon = (row: Model) => deviceIcon(readView('rooms/primary', { [key]: {
+    label: 'Nightstands', group: 'lights', kind: 'light', state: 'off', attributes: {}, ...row,
+  } }).entries[0])
+  // A made-up drawing: it goes in as it came, and always as a filled shape.
+  const drawing = 'M4 4h16v16H4Zm2.5 2,.5-1a3 3 0 0 1-2 2Z'
+  assert.deepEqual(icon({ icon: drawing, label: 'Night floor lamp spotlight' }), { name: 'own', path: drawing, filled: true })
+  assert.deepEqual([icon({ icon: 'fan' }), icon({ icon: 'bike' })].map(({ name, filled }) => [name, filled]), [['fan', true], ['bike', false]])
+  // No icon, or one this client cannot draw, gives the plain icon of the kind.
+  for (const label of ['Nightstands', 'Night light', 'Dining main chandelier', 'Wall sconce']) assert.equal(icon({ label }).name, 'bulb')
+  const plain = icon({})
+  for (const unusable of ['mdi:lamp', 'lamp', 'toString', '__proto__', '', 7, null, [drawing], { path: drawing },
+    // Only path data goes into the page, all of it, and no more than a fixed length.
+    'M', 'm4 4h16', '4 4h16', ' ' + drawing, drawing + '\n', drawing + '"', drawing + '"/><script>', 'M4 4url(#a)', 'M4 4&#34;', 'M4\u00a04',
+    'M' + '1 '.repeat(200) + '1',
+  ]) assert.deepEqual(icon({ icon: unusable }), plain, JSON.stringify(unusable))
+  assert.equal(icon({ icon: 'M' + '1 '.repeat(200) }).name, 'own')
+  const kinds = [['cover', 'covers', 'closed', 'shades'], ['cover', 'covers', 'open', 'shades'], ['media_player', 'media', 'idle', 'media'],
+    ['switch', 'switches', 'on', 'switch'], ['fan', 'fans', 'on', 'fan'], ['sensor', 'sensors', '5', 'sensor']] as const
+  for (const [kind, group, state, expected] of kinds) assert.equal(icon({ kind, group, state }).name, expected)
+})
+
 for (const [initial, direction, moving] of [
   ['closed', 'open_door', 'opening'], ['open', 'close_door', 'closing'],
 ] as const) {
@@ -284,4 +308,51 @@ test('a refused Stop never confirms motion, replays or revives a held Stop', t =
   change('unknown')
   assert.equal(tile().controls.action(tile().entry, 'stop_door')?.enabled, false)
   assert.equal(commands().length, 2)
+})
+
+test('a lock request nobody has answered says so until the house gives up, and a refusal keeps its own words', t => {
+  const { net, tile } = panel(t, lock, ['unlock', 'lock'])
+  let seq = 0
+  const report = (pending?: string) => net.last.push({ type: 'diff', epoch: 1, seq: ++seq, removed: [],
+    changes: { [key]: { ...lock, ...(pending ? { pending } : {}) } } })
+  const result = (status: string) => net.last.push({ type: 'result', requestId: net.last.sent.at(-1)?.requestId, status })
+  const ask = () => { const { entry, controls } = tile(); controls.action(entry, 'unlock')?.invoke() }
+  ask()
+  report('unlocking')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: true, note: '' })
+  // Ten seconds: the command ends. Every display still reads Unlocking.
+  result('error')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: false, note: 'Not confirmed yet' })
+  assert.equal(tile().row?.busy?.op, 'unlock')
+  // After that, and on a display that pressed nothing, only the time since the request can tell. The sheet keeps it.
+  mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: true, note: '' })
+  // The house gives up, or the lock answers late.
+  report('error')
+  assert.equal(tile().feedback, undefined)
+  assert.equal(tile().row?.busy, undefined)
+  report()
+  ask()
+  report('unlocking')
+  result('rejected')
+  assert.equal(tile().feedback?.note, 'Change refused')
+})
+
+test('the cards that may act on Home come and go with the grants of its snapshot', t => {
+  const { net, session } = panel(t, lock, ['lock'])
+  const cards = () => read(session.state).cards
+  const home = (epoch: number, extra: object) => {
+    session.setView('home')
+    net.last.push({ ...snapshot(net.last.sent.at(-1)!.requestId as string, 'home', epoch), model: { [key]: lock }, grants: [key + '.lock'], ...extra })
+  }
+  assert.equal(cards(), undefined)
+  home(2, { cards: ['music', 'timer'] })
+  assert.deepEqual(cards(), ['music', 'timer'])
+  home(3, { cards: ['timer'], grants: undefined })
+  assert.equal(cards(), undefined, 'a display without grants acts on nothing')
+  for (const [at, cards_] of ['timer', [5], ['Timer'], ['timer.add'], Array(33).fill('timer')].entries()) {
+    home(4 + at, { cards: cards_ })
+    assert.equal(cards(), undefined, JSON.stringify(cards_))
+    assert.ok(read(session.state).grants, 'the rest of the snapshot stands')
+  }
 })

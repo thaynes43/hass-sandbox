@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { EVERYDAY_LAYOUT, resolveOrder, swapSlots } from '../src/core/layout.ts'
 import { ROOMS, ROUTES } from '../src/core/router.ts'
-import { DENIED_CLOSE_CODES, PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DENIED_CLOSE_CODES } from '../src/core/session.ts'
 import { planCard } from '../src/core/card.ts'
 import { bannerText, paneKind, paneText, showsReadings, staleNotice } from '../src/core/status.ts'
 import { roomGlance } from '../src/core/room-glance.ts'
@@ -487,9 +488,13 @@ test('a text sensor in lunch, schedule, countdown or notifications reads in its 
   assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: 'made_up_text here' }), NOW).value, 'made_up_text here')
   assert.equal(describe(entry({ group: 'lunch', kind: 'sensor', state: '  ' }), NOW).value, 'Nothing reported')
   assert.equal(describe(entry({ group: 'countdown', kind: 'sensor', state: '12', attributes: { unit_of_measurement: 'days' } }), NOW).value, '12 days')
-  // Unavailable is said outright, never left as a blank text.
-  for (const state of [null, 'unavailable']) {
-    assert.deepEqual(describe(entry({ group: 'lunch', kind: 'sensor', state }), NOW), { title: 'Test item', value: 'Unavailable', detail: '', tone: 'na' })
+  // Unavailable is said outright, never left as a blank text. A school card brings its own words for it,
+  // so that a fault never reads like a day off.
+  const card = { today: '2031-01-06', when: '', title: '', flag: '', note: 'Made-up source is not updating', rows: [] }
+  for (const state of [null, 'unavailable', 'error']) {
+    const lost = entry({ group: 'lunch', kind: 'sensor', state })
+    if (state !== 'error') assert.deepEqual(describe(lost, NOW), { title: 'Test item', value: 'Unavailable', detail: '', tone: 'na' })
+    assert.deepEqual(describe({ ...lost, schoolCard: card }, NOW), { title: 'Test item', value: card.note, detail: '', tone: 'na', note: true })
   }
   // Other groups and shaped kinds keep their own readings.
   assert.equal(isNote(entry({ group: 'weather', kind: 'sensor', state: text })), false)
@@ -1020,7 +1025,7 @@ test('nothing under src is a fixture, demo or sample, and only the gated binding
     assert.doesNotMatch(text, /createFixtureGateway|fixture-gateway|VITE_PANEL_TRANSPORT|lamp\.set|\bdemo\b|sample data/i, path)
     // Generic command API stays in the isolated harness. Only the view binding
     // calls the connected session's grant-checked sender.
-    if (!path.endsWith(join('core', 'session.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
+    if (!path.endsWith(join('core', 'commands.ts'))) assert.doesNotMatch(text, /\.command\(/, path)
     grantedCalls.push(...Array.from(text.matchAll(/\.sendGranted\s*\(/g), () => path))
     // Same origin only: no address is written into the client.
     assert.doesNotMatch(text, /https?:\/\/|wss?:\/\//, path)

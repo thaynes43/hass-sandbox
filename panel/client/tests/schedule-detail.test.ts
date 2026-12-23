@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { classLine, rotationMatrix } from '../src/core/schedule-detail.ts'
+import { readSchool } from '../src/core/school-wire.ts'
 import { readView } from '../src/core/view-model.ts'
 
 const now = Date.UTC(2025, 2, 10, 16)
@@ -14,10 +15,10 @@ const schoolDays = [
   { date: '2025-03-12', title: 'Day 2', status: 'normal', text: 'Science, Gym, Art' },
 ]
 function entry(scheduleCycle: unknown, changes = {}) {
-  return readView('home', { rotation: {
+  return readSchool(readView('home', { rotation: {
     label: 'Rotation', group: 'schedule', kind: 'sensor', state: 'Today', attributes: {},
     schoolDays, scheduleCycle, ...changes,
-  } }).entries[0]
+  } }).entries[0])
 }
 
 test('the rotation merges skipped periods, preserves repeated classes and explains each subject once', () => {
@@ -35,7 +36,7 @@ test('the rotation merges skipped periods, preserves repeated classes and explai
 test('the later published rotation can lie outside the weekly date buttons', () => {
   const scheduleGlance = [{ date: '2025-03-18', day: 6, note: '', icons: ['palette'] }]
   const matrix = rotationMatrix(entry(cycle, { schoolDays: [], scheduleGlance }), now)
-  assert.equal(matrix?.columns[5].tag, 'Tuesday')
+  assert.equal(matrix?.columns[5].tag, 'Tue, Mar 18')
 })
 
 test('bad rotation fields leave dated rows and legacy summaries usable', () => {

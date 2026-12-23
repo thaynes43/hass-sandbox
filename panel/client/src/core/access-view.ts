@@ -15,6 +15,7 @@ export type AccessFlag = 'fail' | 'warn' | 'quiet' | ''
 /** Every status in the order the summary counts them, with its flag. */
 export const ACCESS_ORDER: readonly (readonly [AccessStatus, AccessFlag])[] = [
   ['jammed', 'fail'],
+  ['failed', 'fail'],
   ['unlocked', 'warn'],
   ['open', 'warn'],
   ['moving', 'warn'],
@@ -55,6 +56,8 @@ export interface AccessCount {
   flag: AccessFlag
   count: number
   text: string
+  /** The one lock, contact or fault that is not as expected. */
+  entry?: Entry
 }
 
 /**
@@ -71,9 +74,12 @@ export function accessCounts(entries: readonly Entry[]): AccessCount[] {
     const rank = (row: (typeof states)[number]) => accessRank(row.status, row.entry === matched)
     const first = states.reduce((lead, row) => (rank(row) < rank(lead) ? row : lead))
     const flag = flagOf(first)
-    const text = !count ? 'All OK' : flag === 'fail' ? 'Jammed' :
-      count === 1 && first.entry.label.length <= 12 ? 'Check ' + first.entry.label : count + ' to check'
-    return [{ status: first.status ?? 'locked', flag, count, text }]
+    // One exception has no text here: its own name and reading say more.
+    const text = !count ? 'All OK' : count === 1 ? ''
+      : flag === 'fail' ? `${first.status === 'failed' ? 'Error' : 'Jammed'} +${count - 1}`
+      : states.every((row) => !flagOf(row) || row.status === first.status) ? `${count} ${first.status}`
+      : `${count} to check`
+    return [{ status: first.status ?? 'locked', flag, count, text, ...(count === 1 && { entry: first.entry }) }]
   }
   return ACCESS_ORDER.flatMap(([status, flag]) => {
     const count = states.filter((row) => row.status === status).length

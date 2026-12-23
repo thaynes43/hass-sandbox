@@ -15,11 +15,11 @@ the HA origin derived from the configured WebSocket URL: no token, no cookies, n
 redirect (only 200), JPEG or PNG only, bounded time and at most 5 MiB. That byte limit
 belongs to :class:`YardReader` alone; camera, photo and art reads keep theirs. The
 bytes are decoded within fixed limits and re-encoded by ``render_still`` as a JPEG of
-at most 1440x960 and 275000 bytes with every metadata block dropped, on one worker
+at most 1600x900 and 275000 bytes with every metadata block dropped, on one worker
 thread, off the event loop.
 
 Both renders are cached for every display and tab (two entries at most) and outlive a
-session, but are returned only while a session qualifies. An entry older than an hour
+session, but are returned only while a session qualifies. An entry older than a day
 is never returned; it is read again. Reads of one name share a fetch. A failed name
 can be tried again after a cooldown. Fetches and refusals draw on separate token
 buckets. Errors carry a fixed reason only, nothing here logs, and no HA service is
@@ -55,15 +55,17 @@ YARD_SOURCES: Final[Mapping[str, str]] = MappingProxyType(
 )
 YARD_LIMITS: Final = StillLimits(
     max_input_bytes=MAX_YARD_BYTES,
-    max_width=1440,
-    max_height=960,
+    max_width=1600,
+    max_height=900,
     max_output_bytes=275_000,
+    quality=80,
 )
 _JPEG: Final = b"\xff\xd8\xff"
 _PNG: Final = b"\x89PNG\r\n\x1a\n"
 # Photo.svelte makes one retry after six seconds, within an 18-second total budget.
 _FAILURE_COOLDOWN: Final = 5.0
-_MAX_AGE: Final = 3600.0
+# An upload ID names one fixed file, so only a new ID in the card changes the picture.
+_MAX_AGE: Final = 86_400.0
 
 
 class YardReader(CameraReader):
@@ -117,7 +119,7 @@ class YardFrame:
         self._render = render
         self._limits = limits
         self._clock = clock or MonotonicClock()
-        # Two names, each read about once an hour: a small burst covers a cold start and a retry.
+        # Two names, each read about once a day: a small burst covers a cold start and a retry.
         self._fetches = _Bucket(self._clock, burst=4, per_second=0.1)
         self._misses = _Bucket(self._clock, burst=20, per_second=0.5)
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="yard-frame")

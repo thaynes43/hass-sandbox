@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
   import CalendarBrowser from './CalendarBrowser.svelte'
   import CalendarEvent from './CalendarEvent.svelte'
+  import Icon from '../shell/Icon.svelte'
   import { calendarEpoch, calendarRequest } from '../core/card-actions.ts'
   import { calendarSession, type CalendarSession } from '../core/calendar-session.ts'
   import type { Page } from '../core/calendar-range.ts'
@@ -128,14 +129,14 @@
         Month
       </button>
     {/if}
-    <button type="button" class="chip" data-testid="agenda-prev" disabled={at < 1} onclick={() => pick(plan.days[at - 1].iso)}>Previous</button>
+    <button type="button" class="chip" aria-label="Previous day" data-testid="agenda-prev" disabled={at < 1} onclick={() => pick(plan.days[at - 1].iso)}><Icon name="back" /></button>
     <button type="button" class="chip" class:tint={at < 0} aria-pressed={at < 0} data-testid="agenda-week" onclick={() => pick(null)}>Week</button>
     {#each plan.days as day, index (day.iso)}
       <button type="button" class="chip" class:tint={at === index} aria-pressed={at === index} aria-label="{day.name}, {day.date}" data-testid="agenda-pick-{day.iso}" onclick={() => pick(day.iso)}>
         {day.today ? 'Today' : day.date.replace(/, .* /, ' ')}
       </button>
     {/each}
-    <button type="button" class="chip" data-testid="agenda-next" disabled={at === plan.days.length - 1} onclick={() => pick(plan.days[at + 1].iso)}>Next</button>
+    <button type="button" class="chip" aria-label="Next day" data-testid="agenda-next" disabled={at === plan.days.length - 1} onclick={() => pick(plan.days[at + 1].iso)}><Icon name="next" /></button>
   </div>
   <div class="agenda-days" class:one={at >= 0} bind:this={list}>
     {#each shown as day (day.day)}
@@ -342,6 +343,9 @@
   }
 
   .agenda-nav > :disabled { opacity: 0.4; }
+
+  /* A row is as tall as its longest day. Without this the shared grid squeezes them until the days overlap. */
+  .agenda-days { grid-auto-rows: max-content; }
 
   .agenda-days.one { grid-template-columns: minmax(0, 1fr); }
 

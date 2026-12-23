@@ -26,6 +26,20 @@
   --tap: 64px;
   --press: 90ms;
   --gap: 14px;
+  /* The one corner of every Home card, room tile and sheet. The cap keeps the
+   * shortest card a rectangle: a larger corner would turn it into a pill. */
+  --radius: min(var(--card) + 4px, 24px);
+  /* These mean the same in every palette, whose own accent may be red or green. Amber: look at it. Red: a fault. */
+  --attention: light-dark(#ffdc9c, #75500f);
+  --on-attention: light-dark(#573300, #ffe7bd);
+  --error: light-dark(#ffdad6, #7a2d35);
+  --on-error: light-dark(#861c19, #ffdcdb);
+  --warm: light-dark(#a1401f, #ffb08f);
+  --cool: light-dark(#0b57a8, #9cc8ff);
+  --moving: light-dark(#c2dcff, #245892);
+  --good: light-dark(#006959, #80dfc9);
+  /* Pictures, rows and tiles inside a card. */
+  --inner: 10px;
 }
 
 [data-mode='auto'] {
@@ -53,10 +67,6 @@
   --on-primary: light-dark(#ffffff, #06203d);
   --selected: light-dark(#cce1ff, #1c4f8c);
   --on-selected: light-dark(#0a3b78, #e1eeff);
-  --attention: light-dark(#ffdc9c, #75500f);
-  --on-attention: light-dark(#573300, #ffe7bd);
-  --error: light-dark(#ffdad6, #7a2d35);
-  --on-error: light-dark(#861c19, #ffdcdb);
   --card: 12px;
   --control: 10px;
 }
@@ -73,10 +83,6 @@
   --on-primary: light-dark(#ffffff, #001f2e);
   --selected: light-dark(#b5e8f7, #004f66);
   --on-selected: light-dark(#00475a, #b8ecff);
-  --attention: light-dark(#ffd180, #7a4a00);
-  --on-attention: light-dark(#4e2f00, #ffe0b2);
-  --error: light-dark(#ffd9d4, #6e2424);
-  --on-error: light-dark(#8c1d18, #ffdad6);
   --card: 16px;
   --control: 12px;
 }
@@ -93,10 +99,6 @@
   --on-primary: light-dark(#ffffff, #1b2430);
   --selected: light-dark(#c3cddb, #434e5e);
   --on-selected: light-dark(#1f2a38, #e3eaf3);
-  --attention: light-dark(#ffdb9a, #6f4d14);
-  --on-attention: light-dark(#573300, #ffe6bd);
-  --error: light-dark(#ffdbd7, #6b2b2b);
-  --on-error: light-dark(#861c19, #ffdad6);
   --card: 20px;
   --control: 14px;
 }
@@ -113,10 +115,6 @@
   --on-primary: light-dark(#ffffff, #00382e);
   --selected: light-dark(#bcefe0, #174d42);
   --on-selected: light-dark(#004d40, #aff5df);
-  --attention: light-dark(#ffda93, #7b4709);
-  --on-attention: light-dark(#593300, #ffe6be);
-  --error: light-dark(#ffdad6, #652929);
-  --on-error: light-dark(#861c19, #ffdad6);
   --card: 28px;
   --control: 16px;
 }
@@ -137,6 +135,8 @@ body {
   color: var(--ink);
   font: var(--body);
   font-variant-numeric: tabular-nums;
+  /* The press style below answers a finger, not a square of the browser's own. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 h1,
@@ -187,8 +187,10 @@ button {
   transition: transform var(--press) ease-out;
 }
 
-button:active:enabled {
+/* One answer to a finger, on everything that can be pressed: the control lights up in its own text color. */
+button:active:enabled, a.chip:active {
   transform: scale(0.97);
+  box-shadow: inset 0 0 0 50vmax color-mix(in srgb, currentColor 18%, transparent);
 }
 
 button:disabled,
@@ -298,9 +300,8 @@ main.theming > :not(.theme) {
 
 .ell {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .grid {
@@ -316,12 +317,13 @@ main.theming > :not(.theme) {
 }
 
 .clock {
-  font: 400 54px/1 var(--font);
+  font-weight: 400;
+  line-height: 1;
   white-space: nowrap;
 }
 
 .date {
-  font: 400 22px/1.2 var(--font);
+  line-height: 1.2;
   margin-left: 14px;
   white-space: nowrap;
 }
@@ -346,8 +348,7 @@ main.theming > :not(.theme) {
   flex: 0 1 400px;
 }
 
-.clamp2,
-.note {
+.clamp2 {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -425,8 +426,8 @@ main.theming > :not(.theme) {
 
 .val {
   flex: none;
-  max-width: 62%;
-  font: var(--label);
+  max-width: 100%;
+  font-weight: 500;
 }
 
 [data-tone='on'] > .val,
@@ -447,11 +448,6 @@ main.theming > :not(.theme) {
   display: grid;
 }
 
-.home > .pane,
-.home > .detail {
-  grid-column: 1 / -1;
-}
-
 .place {
   display: grid;
   min-width: 0;
@@ -461,11 +457,12 @@ main.theming > :not(.theme) {
 .group {
   --row: max(1.4em, 2.25vh);
   --text: clamp(13px, min(1.02vw, 1.7vh), 18px);
-  --badge: clamp(22px, 2.65vh, 29px);
-  --pad: clamp(11px, 1.65vh, 19px);
-  padding: var(--pad) clamp(13px, 1.1vw, 21px);
+  /* One inset on all four sides and one icon tile, so headings line up across the columns. */
+  --badge: clamp(22px, 2.6vh, 28px);
+  --pad: clamp(8px, 1.5vh, 16px);
+  padding: var(--pad);
   font: 400 var(--text)/1.24 var(--font);
-  border-radius: calc(var(--card) + 4px);
+  border-radius: var(--radius);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -519,15 +516,6 @@ main.theming > :not(.theme) {
   display: flex;
   align-items: baseline;
   gap: 12px;
-  font: var(--detail);
-}
-
-.sub > .val {
-  max-width: 100%;
-}
-
-.note.dense {
-  font: var(--detail);
 }
 
 .note[data-tone='na'] {
@@ -535,31 +523,15 @@ main.theming > :not(.theme) {
   font-style: italic;
 }
 
-.full {
-  font: var(--title);
-  white-space: pre-line;
-}
-
 .more {
   color: var(--primary);
-  font: var(--label);
+  font-weight: 500;
 }
 
 .more svg,
 .tag svg {
   width: 22px;
   height: 22px;
-}
-
-.hero {
-  background: var(--selected);
-  color: var(--on-selected);
-}
-
-.hero [data-tone] > .val,
-.hero [data-tone] > .sub > .val,
-.hero [data-tone] > .big {
-  color: inherit;
 }
 
 .tag {
@@ -599,28 +571,10 @@ main.theming > :not(.theme) {
   gap: 8px;
 }
 
-.roomhead h1,
-.detail h1 {
-  font: var(--value);
-  letter-spacing: -0.015em;
-}
-
-.glance > [data-tone='on'] {
-  color: var(--primary);
-}
-
-.glance > [data-tone='na'] {
-  font-style: italic;
-}
-
 .unit {
   width: 100%;
   min-height: var(--tap);
   padding: 6px 0;
-}
-
-.unit + .unit {
-  border-top: 1px solid var(--line);
 }
 
 .two {
@@ -632,11 +586,7 @@ main.theming > :not(.theme) {
   gap: 16px;
   padding: 24px;
   background: var(--high);
-  border-radius: calc(var(--card) + 4px);
-}
-
-.room > .detail {
-  flex: 1;
+  border-radius: var(--radius);
 }
 
 .detail > .line {
@@ -665,57 +615,8 @@ main.theming > :not(.theme) {
   font: var(--title);
 }
 
-/*
- * Theme picker. An option is a card-sized button. The one in use has a border
- * in the primary color and says so in words, so it does not rely on color.
- */
-.theme h2 {
-  flex: none;
-}
-
-.palettes,
-.modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--gap);
-  flex: 1 0 470px;
-  min-height: 0;
-}
-
-.modes {
-  flex: none;
-}
-
-.pick {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  border: 4px solid var(--surface);
-}
-
-.pick.across {
-  flex-direction: row;
-  align-items: center;
-  min-height: 96px;
-}
-
-.pick[aria-pressed='true'] {
-  border-color: var(--primary);
-}
-
-/* Inside the border, so the focus ring and the selected border never cover each other. */
-.pick:focus-visible {
-  outline-offset: -12px;
-}
-
-.pick .tag {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-}
-
-/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents. */
+/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents.
+   The message board's color buttons take their edge from it too. */
 .swatch {
   display: grid;
   flex: 1;
@@ -728,111 +629,15 @@ main.theming > :not(.theme) {
   background: var(--canvas);
 }
 
-.mini {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 14px;
-  border-radius: var(--control);
-  background: var(--surface);
-}
-
-.mini.raised {
-  background: var(--high);
-}
-
-.bar {
-  flex: none;
-  width: 72%;
-  height: 12px;
-  border-radius: var(--pill);
-  background: var(--ink);
-}
-
-.bar.short {
-  width: 44%;
-  background: var(--muted);
-}
-
-.dots {
-  display: flex;
-  gap: 10px;
-  margin-top: auto;
-}
-
-.dot {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--control);
-  background: var(--primary);
-}
-
-.dot.chosen {
-  background: var(--selected);
-}
-
-.dot.notice {
-  background: var(--attention);
-}
-
-/* A mode drawn in that mode: the canvas and ink of the palette in use. */
-.shade {
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--line);
-  background: var(--canvas);
-  color: var(--ink);
-}
-
-/* The rail: twelve rooms, always on screen. */
-.rail {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  border-radius: var(--card);
-}
-
-.rail a {
-  display: grid;
-  grid-template-rows: auto auto;
-  justify-items: center;
-  align-content: center;
-  min-height: 54px;
-  min-width: 0;
-  padding: 4px 3px;
-  font: 400 clamp(11px, .71vw, 14px)/1.2 var(--font);
-  text-wrap: balance;
-  text-align: center;
-}
-
-.rail .room-label { min-width: 0; }
-
-.rail span:first-child {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 60px;
-  border-radius: var(--pill);
-}
-
-.rail a[aria-current],
-.rail a:active {
-  background: var(--selected);
-  color: var(--on-selected);
-}
-
-.rail a[aria-current] { border-color: var(--primary); }
-
-.rail a[aria-current] span:first-child {
-  background: var(--primary);
-  color: var(--on-primary);
-}
+/* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
+.busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.78; } }
 
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;
   }
+  .busy { animation: none; }
 }
 
 /* A calendar keeps its accent across Home and the month view. */
@@ -840,161 +645,15 @@ main.theming > :not(.theme) {
 [data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
 [data-calendar-color='6'] { --calendar-color: light-dark(#674196, #c9afff); }
 
-/* Keep the entire Home preview inside the card. The heading always opens the calendar. */
-.cal-open { color: var(--primary); font-weight: 500; }
+/* The heading always opens the calendar. CalendarGlance has the rows. */
+.cal-open { color: var(--primary); font-size: max(12px, 0.86em); font-weight: 500; white-space: nowrap; }
 .cal-open::after { content: ' ›'; }
-.cal-open, .cal-time { font-size: max(12px, 0.86em); white-space: nowrap; }
 
-.cal-preview {
-  min-height: 0;
-  flex: 1;
-  overflow: clip;
-  gap: clamp(3px, 0.5vh, 6px);
-}
-
-.cal-row {
-  display: grid;
-  flex: 1 0 auto;
-  grid-template-columns: 4.8em minmax(0, 1fr);
-  align-items: center;
-  gap: 0.6em;
-  padding: 2px 0.55em;
-  border-left: 3px solid var(--calendar-color);
-  border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--calendar-color) 6%, transparent);
-  font-size: max(13px, 0.94em);
-  font-weight: 500;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.cal-row[aria-hidden='true'] { visibility: hidden; }
-
-.cal-time {
-  display: grid;
-  color: var(--muted);
-  font-weight: 400;
-}
-.cal-time > :last-child { color: var(--ink); }
-.cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); font-weight: 500; }
-
-/* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
- * Keep the gaps inside that budget so every row and column stays visible. */
-.vb {
-  display: grid;
-  grid-template-columns: repeat(22, auto);
-  grid-template-rows: repeat(6, auto);
-  place-content: center;
-  gap: 1px;
-  min-width: 0;
-  container-type: inline-size;
-}
-
-.group > .vb {
-  flex: 1;
-  min-height: 0;
-  container-type: size;
-}
-
-.vb > span {
-  --cell-width: min((100cqw - 21px) / 22, (100cqh - 5px) / 6 * 0.58);
-  display: grid;
-  place-items: center;
-  width: var(--cell-width);
-  height: calc(var(--cell-width) / 0.58);
-  min-width: 0;
-  border-radius: 1px;
-  background-color: #111111;
-  background-image: linear-gradient(to bottom, #ffffff08, transparent 47%, #0007 49%, #0007 51%, transparent 53%);
-  color: #ffffff;
-  font: 600 calc(var(--cell-width) * 1.04) / 1 var(--font);
-  text-align: center;
-}
-
-.vb > [data-color='a'] {
-  background-color: #e74c3c;
-}
-
-.vb > [data-color='b'] {
-  background-color: #e67e22;
-}
-
-.vb > [data-color='c'] {
-  background-color: #f1c40f;
-}
-
-.vb > [data-color='d'] {
-  background-color: #2ecc71;
-}
-
-.vb > [data-color='e'] {
-  background-color: #3498db;
-}
-
-.vb > [data-color='f'] {
-  background-color: #9b59b6;
-}
-
-.vb > [data-color='g'] {
-  background-color: #ecf0f1;
-}
-
-.vb > [data-color='h'] {
-  background-color: #2d3436;
-}
-
-/* A leading weather card shows the current temperature beside its description. */
-.group[data-slot='home.weather'].hero .lead {
-  display: grid;
-  align-items: center;
-  column-gap: 16px;
-  margin-block: 0.55vh;
-}
-
-.group[data-slot='home.weather'].hero .lead .big {
-  grid-row: 1 / 3;
-  align-self: center;
-}
-
-.group[data-slot='home.weather'].hero .lead .ell:nth-child(2):last-child { grid-row: 1 / 3; }
-
-.group .event {
-  flex: 1 0 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.18em;
-  text-align: center;
-  align-items: center;
-  font-weight: 500;
-}
-.group .event .remaining {
-  line-height: 1.13;
-  color: var(--primary);
-  letter-spacing: -0.03em;
-}
-.group .event .muted { font-size: 0.76em; font-weight: 400; }
-
-.free .place:first-child .group[data-slot='home.climate'] .reading:not(.more) {
-  min-height: 1.6em;
-  height: calc(var(--row) * 1.65);
-}
-.group[data-slot='home.climate'] .val { font-size: 1em; }
-.group[data-slot='home.climate'] .reading + .reading:not(.more) {
-  border-top: 1px solid var(--line);
-}
 .group .reading.more { margin-top: auto; }
 .group .reading.tall .sub { font-size: 0.85em; }
-.free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: 1.8em; }
 
 @media (max-height: 960px), (max-width: 1500px) {
   header .chip { padding-inline: 10px; }
-}
-
-@media (max-height: 790px) {
-  .free .place:first-child .group[data-slot='home.climate'] .reading:not(.more),
-  .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: var(--row); min-height: 0; }
 }
 
 /* A small color cue distinguishes each family without recoloring its readings. */
@@ -1006,9 +665,6 @@ main.theming > :not(.theme) {
 .group[data-slot='home.lunch'] .badge { color: light-dark(#8d4f0b, #ffca83); }
 .group[data-slot='home.health'] .badge,
 .group[data-slot='home.photos'] .badge,
-.group[data-slot='home.climate'] .badge { color: light-dark(#006959, #80dfc9); }
+.brief .badge { color: var(--good); }
 .group[data-slot='home.movies'] .badge,
 .group[data-slot='home.board'] .badge { color: light-dark(#a52953, #ffabc1); }
-
-.group[data-slot='home.timers'] .time { font-size: min(1.75vw, 3.2vh); }
-.group[data-slot='home.timers'] .name { font-size: var(--text); }

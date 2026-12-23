@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import ast
 import copy
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -257,13 +257,14 @@ def test_today_is_the_new_york_civil_date(now: datetime, today: str) -> None:
     tomorrow_boundary = _glance(attrs, now=later)
     # One minute later is still the same civil date unless we were at 23:59.
     if now.astimezone(UTC).minute == 59:
-        assert tomorrow_boundary is None
+        # The day that is over leaves at once; the publisher adds the new one seconds later.
+        assert tomorrow_boundary == [{"date": "2025-12-01", "day": 2, "note": "", "icons": []}]
     else:
         assert tomorrow_boundary == _glance(attrs, now=now)
 
 
 @pytest.mark.parametrize("change", [
-    {"today": {"date": "2025-03-09", "day": 2}},  # yesterday's publication
+    {"today": {"date": "2025-03-08", "day": 2}},  # a publisher that missed a whole day
     {"today": {"date": "2025-03-11", "day": 3}},
     {"next": {"date": "2025-03-10", "day": 2}},  # not strictly future
     {"next": {"date": "2025-03-09", "day": 2}},
@@ -273,7 +274,7 @@ def test_today_is_the_new_york_civil_date(now: datetime, today: str) -> None:
     {"next": {"date": "2025-03-11T00:00", "day": 3}},
     {"next": {"date": 20250311, "day": 3}},
     {"next": {"date": None, "day": 3}},
-    {"next": {"date": "", "note": "No school days scheduled"}},  # unplaceable note
+    {"next": {"date": "", "day": 3}},  # an unplaceable day
     {"next": {"day": 3}},
 ])
 def test_a_stale_misplaced_or_undated_row_omits_the_whole_glance(change: dict[str, Any]) -> None:
@@ -358,19 +359,59 @@ def test_invalid_partial_or_hidden_sources_omit_the_whole_glance(damage: Any) ->
     assert _glance(attrs) is None
 
 
-@pytest.mark.parametrize("attrs", [
-    # Note-only rows.
-    {"days": {}, "cycle": {}, "today": {"date": "2025-03-10", "note": "No school"}, "next": {"date": "", "note": ""}},
-    # A day without icons, and icons without a day.
-    {
+def test_a_day_off_or_an_unknown_rotation_is_a_reading_and_nothing_at_all_is_not() -> None:
+    # The last day of the year: a day off, and the publisher's own words for no next day.
+    off = {"date": "2025-03-10", "note": "No school"}
+    attrs: dict[str, Any] = {"days": {}, "cycle": {}, "today": off, "next": {"date": "", "note": "No school days scheduled"}}
+    assert _glance(attrs) == [{"date": "2025-03-10", "day": None, "note": "No school", "icons": []}]
+    # A rotation the calendar missed keeps its classes without a number.
+    attrs = {
         "days": {"2025-03-11": {"classes": [_cls("Science", "mdi:flask")]}}, "cycle": {},
         "today": {"date": "2025-03-10", "day": 1}, "next": {"date": "2025-03-11"},
-    },
-    # Nothing at all.
-    {"days": {}, "cycle": {}, "today": {"date": "2025-03-10"}, "next": {"date": ""}},
-])
-def test_no_valid_day_with_icons_anywhere_omits_the_glance(attrs: dict[str, Any]) -> None:
-    assert _glance(attrs) is None
+    }
+    assert _glance(attrs) == [
+        {"date": "2025-03-10", "day": 1, "note": "", "icons": []},
+        {"date": "2025-03-11", "day": None, "note": "", "icons": ["flask"]},
+    ]
+    assert _glance({"days": {}, "cycle": {}, "today": {"date": "2025-03-10"}, "next": {"date": ""}}) is None
+
+
+def _break(today: str, turned: bool = True) -> dict[str, Any]:
+    """The publisher during an invented break: early release on the 23rd, back on the 5th."""
+    classes = [_cls("Science", "mdi:flask"), _cls("Art", "mdi:palette")]
+    published = today if turned else date.fromisoformat(today).replace(day=int(today[-2:]) - 1).isoformat()
+    summaries = {
+        "2025-12-23": {"date": "2025-12-23", "day": 2, "note": "Early release"},
+        "2026-01-05": {"date": "2026-01-05", "day": 3},
+        "2026-01-06": {"date": "2026-01-06", "day": 4},
+    }
+    later = [stamp for stamp in summaries if stamp > published]
+    return {
+        "days": {}, "cycle": {"2": classes, "3": classes, "4": classes},
+        "today": summaries.get(published, {"date": published, "note": "Winter Break --No School"}),
+        "next": summaries[later[0]] if later else {"date": "", "note": "No school days scheduled"},
+    }
+
+
+@pytest.mark.parametrize("today", ["2025-12-24", "2025-12-25", "2025-12-27", "2025-12-31", "2026-01-01", "2026-01-04"])
+def test_every_day_of_a_break_shows_the_reason_and_the_first_day_back(today: str) -> None:
+    for hour in (5, 12, 23):
+        now = datetime.fromisoformat(f"{today}T{hour:02d}:00:00-05:00")
+        assert _glance(_break(today), now=now) == [
+            {"date": today, "day": None, "note": "Winter Break --No School", "icons": []},
+            {"date": "2026-01-05", "day": 3, "note": "", "icons": ["flask", "palette"]},
+        ]
+
+
+def test_midnight_never_loses_the_card_while_the_publisher_still_says_yesterday() -> None:
+    # Into the break: the early release is over, and the first day back is still right.
+    rows = _glance(_break("2025-12-24", turned=False), now=datetime(2025, 12, 24, 5, 0, 5, tzinfo=UTC))
+    assert [row["date"] for row in rows] == ["2026-01-05"]
+    # Back to school: what was next is today.
+    rows = _glance(_break("2026-01-05", turned=False), now=datetime(2026, 1, 5, 5, 0, 5, tzinfo=UTC))
+    assert [(row["date"], row["day"]) for row in rows] == [("2026-01-05", 3)]
+    rows = _glance(_break("2026-01-05"), now=datetime(2026, 1, 5, 5, 1, tzinfo=UTC))
+    assert [(row["date"], row["day"]) for row in rows] == [("2026-01-05", 3), ("2026-01-06", 4)]
 
 
 def test_inputs_are_not_mutated_and_old_projections_are_unchanged() -> None:
@@ -441,7 +482,7 @@ def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_p
     assert rotation["state"] == summary("schedule", _published(), now=NOW, source_state="ok")
     assert rotation["schoolDays"] == schedule_week(_published(), now=NOW, source_state="ok", season=True)
     assert rotation["attributes"] == {}
-    assert set(rotation) == {"label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance"}
+    assert set(rotation) == {"label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance", "schoolCard"}
     for private in ("Private", "closure", "powerschool", "calendar-clock", "mdi:"):
         assert private not in repr(model)
     partial = project_view(glance_policy, "home", {**STATES, SCHEDULE: "partial"}, {SCHEDULE: _published()})
@@ -452,8 +493,28 @@ def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_p
     assert glance_policy.actions == {} and glance_policy.allowed_calls == frozenset()
 
 
+def test_a_day_out_of_season_says_so_and_keeps_only_the_listings(glance_policy: Policy) -> None:
+    def first(states: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
+        model = project_view(glance_policy, "home", states, {SCHEDULE: _published()})["rotation"]
+        assert "schoolOut" not in model
+        return model, [row["text"] for row in model["schoolCard"]["rows"]]
+
+    model, texts = first({SEASON: "off", SCHEDULE: "ok"})
+    assert (model["state"], model["attributes"], model["scheduleGlance"]) == (None, {}, EXPECTED)
+    assert texts[0] == "No school" and len(texts) == 2
+    # The reason never depends on the publisher, and a source that failed adds no listing.
+    for state in ("unavailable", "error"):
+        model, texts = first({SEASON: "off", SCHEDULE: state})
+        assert model["state"] is None and "scheduleGlance" not in model
+        assert texts == ["No school", f"{model['label']} is not updating"]
+    # In season nothing says so. A season nobody reported is a fault.
+    assert "No school" not in first({SEASON: "on", SCHEDULE: "ok"})[1]
+    for season in ({SEASON: "unknown"}, {SEASON: "unavailable"}, {}):
+        model, texts = first({**season, SCHEDULE: "ok"})
+        assert texts == [] and model["schoolCard"]["note"] == f"{model['label']} is not updating"
+
+
 @pytest.mark.parametrize("states", [
-    {SEASON: "off", SCHEDULE: "ok"},
     {SEASON: "unknown", SCHEDULE: "ok"},
     {SCHEDULE: "ok"},
     {SEASON: "on", SCHEDULE: "error"},
@@ -521,8 +582,8 @@ async def test_live_updates_replace_and_remove_the_glance(glance_policy: Policy)
             # A hidden today removes the whole glance.
             ({"c": {SCHEDULE: {"+": {"a": {"today": _published()["today"] | {"hidden": "true"}}}}}}, None),
             ({"c": {SCHEDULE: {"+": {"a": {"today": _published()["today"]}}}}}, [EXPECTED[0], {**EXPECTED[1], "note": "Field trip"}]),
-            # Season off removes it.
-            ({"c": {SEASON: {"+": {"s": "off"}}}}, None),
+            # A season nobody can read removes it.
+            ({"c": {SEASON: {"+": {"s": "unavailable"}}}}, None),
         ]
         for event, expected in steps:
             h.ha.push_raw_event(event)
@@ -568,7 +629,7 @@ def test_cycle_is_ordered_bounded_and_excludes_private_metadata(glance_policy: P
         ],
     }
     assert "Private" not in repr(entry)
-    for changes in ({SEASON: "off"}, {SCHEDULE: "unavailable"}, {SCHEDULE: "error"}):
+    for changes in ({SEASON: "unknown"}, {SCHEDULE: "unavailable"}, {SCHEDULE: "error"}):
         model = project_view(glance_policy, "home", {**states, **changes}, {SCHEDULE: attrs})
         assert "scheduleCycle" not in model["rotation"]
 

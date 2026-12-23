@@ -6,21 +6,35 @@ import ts from 'typescript'
 const ENTRY = 'index.html'
 const MAIN = 'src/main.ts'
 const APP = 'src/App.svelte'
+const DOCK = 'src/views/Dock.svelte'
 const HOME = 'src/views/Home.svelte'
 const REGISTRY = 'src/shell/registry.ts'
 const SLOT = 'src/shell/ModuleSlot.svelte'
 const GROUP = 'src/views/GroupCard.svelte'
 const ALARM = 'src/views/TimerAlarm.svelte'
+const TIMER_DETAIL = 'src/views/TimerDetail.svelte'
+const SCENES = 'src/views/CountdownWords.svelte'
+const NOTICES = 'src/views/NoticeGlance.svelte'
 const ICON = 'src/shell/Icon.svelte'
 const PHOTO = 'src/views/Photo.svelte'
+const PHOTO_CARD = 'src/views/PhotoGlance.svelte'
+const CAROUSEL = 'src/views/Carousel.svelte'
 const DETAIL = 'src/views/Detail.svelte'
 const CAMERA = 'src/views/CameraDetail.svelte'
 const CAMERA_VIDEO = 'src/views/CameraVideo.svelte'
 const CAMERA_DRIVER = 'src/views/camera-video.ts'
 const NOW_PLAYING = 'src/views/NowPlaying.svelte'
 const MUSIC_CONTROLS = 'src/views/MusicControls.svelte'
+const MUSIC_GLANCE = 'src/views/MusicGlance.svelte'
+const MUSIC_TILE = 'src/views/MusicTile.svelte'
+const MUSIC_LAUNCH = 'src/views/MusicLaunch.svelte'
+const MUSIC_ASSISTANT = 'src/views/MusicAssistant.svelte'
+const VOLUME = 'src/views/VolumeSlider.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
+const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
+const MOVIE_DISMISS = 'src/views/MovieDismiss.svelte'
+const POSTER = 'src/views/Poster.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
 const BOARD = 'src/views/BoardDetail.svelte'
 const DRAW = 'src/views/BoardDraw.svelte'
@@ -28,6 +42,9 @@ const STUDIO = 'src/views/BoardStudio.svelte'
 const COUNTDOWN_SETTINGS = 'src/views/CountdownSettings.svelte'
 const COUNTDOWN_EDITOR = 'src/views/CountdownEditor.svelte'
 const ROOM_GESTURES = 'src/views/room-gestures.ts'
+const PRESS_SHIELD = 'src/views/press-shield.ts'
+const OPENING = 'src/core/opening.ts'
+const SHEET = 'src/views/sheet.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
@@ -72,30 +89,40 @@ function editorField(file, node, name) {
 function previewStyle(file, owner, directive) {
   if (owner?.type !== 'RegularElement') return false
   if (owner.name === 'span' && classes(owner).includes('volume-fill')) {
-    if (file === MUSIC_CONTROLS) return directive === "style:width='{shown}%'"
-    if (file === 'src/views/MusicGlance.svelte') return directive === "style:width='{parseInt(playing.volume,10)}%'"
+    return file === VOLUME && directive === "style:width='{shown}%'"
   }
   if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
     return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
       directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
   }
-  if (file === COUNTDOWN_EDITOR && owner.name === 'div' && classes(owner).includes('caption')) {
-    return ["style:top={draft.style.titlePosition+'%'}", "style:top={draft.style.position+'%'}",
-      "style:font-size={draft.style.titleSize+'px'}", "style:font-size={draft.style.size+'px'}",
-      'style:color={draft.style.color}'].includes(directive)
+  // The carousel moves whole slides and their track, by transform and translate alone.
+  if (file === CAROUSEL && owner.name === 'span') {
+    return (classes(owner).includes('deck-track') && directive === "style:transform='translateX({x*100}%)'") ||
+      (classes(owner).includes('deck-slide') && directive === "style:translate='{place(slide)*100}%'")
+  }
+  // How much of a timer is over: a bar drawn by transform alone.
+  if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
+    return directive === `style:transform='scaleX({${file === ALARM ? 'facts.' : ''}share})'`
+  }
+  // The place, sizes and colour kept with a countdown, as custom properties the stylesheet reads.
+  if (file === SCENES && owner.name === 'span' && classes(owner).includes('words')) {
+    return ['style:--size={style?.size}', 'style:--title={style?.titleSize}', 'style:--y={style?.position}',
+      'style:--title-y={style?.titlePosition}', 'style:--ink={style?.color}'].includes(directive)
   }
   return false
 }
 
 const homeTemplates = new Set([
-  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
-  ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
+  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
+  ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
+  MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
 const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
+const COMMANDS = 'src/core/commands.ts'
 const VERSION = 'src/core/version.ts'
 const TELEMETRY = 'src/core/telemetry.ts'
 
@@ -247,12 +274,23 @@ function nestedView(file, node, parents, component) {
       "$effect(()=>{if(!$themeOpen||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
     ))) return 'src/views/Theme.svelte'
   }
-  if (file === GROUP && branches.at(-1) === 'alarm&&timers&&TimerAlarm') {
+  if (file === GROUP && branches.at(-1) === 'ticking&&timers&&TimerAlarm') {
     const source = component.scripts[0].statements
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-      "$effect(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&alarm&&!TimerAlarm){voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
+      "$effect(()=>{if(ticking&&!TimerAlarm)voidimport('./TimerAlarm.svelte').then(module=>TimerAlarm=module.default,",
     ))) return ALARM
   }
+  // Dismissing loads on a touch of the cross, which only a display with grants has.
+  if (file === MOVIE_GLANCE && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&may&&Dismiss&&asking") {
+    const value = name => compact(variable(component.scripts[0], name)?.getText() ?? '')
+    if (value('may') === '$derived(room>2&&$homeActs)' &&
+        value('asking') === '$derived(rows.find(row=>name(row)===asked))' && method('ask').some(step => compact(step.getText()).startsWith(
+      "voidimport('./MovieDismiss.svelte').then(module=>Dismiss=module.default,"))) return MOVIE_DISMISS
+  }
+  // Music Assistant covers the page. Only its launch button hands over the view and the address.
+  if (file === APP && branches.at(-1) === '$assistant' && text(node) === '<View{url}/>' &&
+      parents.some(parent => parent.type === 'Fragment' &&
+        parent.nodes.some(item => item.type === 'ConstTag' && text(item) === '{@const{View,url}=$assistant}'))) return MUSIC_ASSISTANT
   if (file === ACCESS && branches.slice(-2).join() === 'camera&&epoch,CameraDetail') {
     const source = component.scripts[0].statements
     if (compact(variable(component.scripts[0], 'watching')?.getText() ?? '') === '$derived(!!camera&&!!epoch)' &&
@@ -335,18 +373,63 @@ function inspectCameraVideoSource(driver, component, complain) {
   inspectHomeImports(driver, (message) => complain(CAMERA_DRIVER, message))
 }
 
-// Exactly one cross-origin surface in the controls-only, lazy music detail.
-// The gateway pins frame-src. The frame must take only a live launcher handle
-// after a tap, with no forms, popups, top navigation or referrer.
+// Exactly one cross-origin surface: Music Assistant, over the whole page beside its
+// Back bar. The gateway pins frame-src. Forms are needed to sign in and to edit
+// there. No popups, top navigation, modals, downloads or referrer.
 function musicFrame(component, node, parents) {
-  const gate = parents.findLast(parent => parent.type === 'IfBlock')
   const section = parents.findLast(parent => parent.type === 'RegularElement')
   const { source } = component
-  return gate && component.ast.fragment.nodes.includes(gate) && gate.consequent.nodes.includes(section) &&
-    compact(source.slice(gate.test.start, gate.test.end)) === 'home&&$sheet.launched&&$sheet.launcher' &&
-    section?.name === 'section' && section.fragment.nodes.includes(node) &&
+  return section?.name === 'section' && component.ast.fragment.nodes.includes(section) && section.fragment.nodes.includes(node) &&
     source.slice(node.start, node.end) ===
-      '<iframe title="Music Assistant" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" src={$sheet.launcher.url}></iframe>'
+      '<iframe title="Music Assistant" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer" src={url}></iframe>'
+}
+
+// The speaker's controls on Home. Only the controls build has them, and only a display with grants draws them.
+function speakerControls(node, parents, component) {
+  const gate = parents.findLast(parent => parent.type === 'IfBlock')
+  const steps = component.scripts[0].statements.filter(ts.isExpressionStatement).map(step => compact(step.getText()))
+  return !!gate && parents.includes(gate.consequent) &&
+    compact(component.source.slice(gate.test.start, gate.test.end)) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&acts" &&
+    component.source.match(/\bacts = /g)?.length === 2 &&
+    compact(variable(component.scripts[0], 'acts')?.getText() ?? '') === '$state.raw(false)' &&
+    steps.some(step => step.startsWith("$effect.pre(()=>{if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&") &&
+      step.includes("acts='grants'in$live&&Array.isArray($live.grants)&&$live.grants.length>0"))
+}
+
+// The address in that frame starts as the launcher the gateway sent on a live read.
+// It opens on a tap of the one launch button, and nothing else can fill the layer.
+function inspectMusicLaunch(components, scripts, complain) {
+  const text = file => compact(components.get(file)?.source ?? '')
+  const all = [...[...components].map(([file, { source }]) => [file, source]),
+    ...[...scripts].map(([file, tree]) => [file, tree.getFullText()])]
+  const opened = all.flatMap(([file, source]) =>
+    [...compact(source).matchAll(/assistant\.set\((?!null\))/g)].map(() => file))
+  if (opened.join() !== MUSIC_LAUNCH ||
+      !text(MUSIC_LAUNCH).includes('aria-busy={opening}onpointerdown={wake}onclick={open}>') ||
+      // Named twice: where it is written and on the button. Nothing else can call it.
+      components.get(MUSIC_LAUNCH).source.match(/\bopen\b/g)?.length !== 2 ||
+      !text(MUSIC_LAUNCH).includes("asyncfunctionopen(){if(opening)return") ||
+      !text(MUSIC_LAUNCH).includes("const{default:View}=awaitimport('./MusicAssistant.svelte')consturl=awaitaddress()if(here&&url)assistant.set({View,url})")) {
+    complain(MUSIC_LAUNCH, 'only a tap on the launch button may open Music Assistant')
+  }
+  // The Music sheet has the launcher of its last read. The Home card asks for it with the tap.
+  const code = file => compact(scripts.get(file)?.getFullText() ?? '')
+  for (const [file, mount, live] of [
+    [MUSIC_CONTROLS, 'address={()=>$sheet.launcher}', true],
+    [MUSIC_TILE, 'address={launcher}wake={touch.wake}', components.get(MUSIC_TILE)?.source.match(/\blauncher\b/g)?.length === 3 &&
+      text(MUSIC_TILE).includes('constlauncher=()=>touch.press(code=>code.launcher(),here())') &&
+      text(MUSIC_TILE).includes("const{homeMusic}=awaitimport('../core/music-home.ts')") &&
+      code('src/core/music-home.ts').includes('launcher:()=>ready().address(),') &&
+      code('src/core/music-sheet.ts').includes('return!at||live()!==at?undefined:model.get().launcher}')],
+  ]) {
+    const mounts = [...text(file).matchAll(/<MusicLaunch((?:=>|[^>])*)\/>/g)].map(match => match[1])
+    if (mounts.join() !== mount || !live) complain(file, 'the launch must take the live launcher of this display')
+  }
+  const model = compact(scripts.get('src/core/music-sheet.ts')?.getFullText() ?? '')
+  if (model.split('launcher:').length !== 3 || !model.includes('const{players,launcher:raw}=reply') ||
+      !model.includes('launcher:launcherFor(raw,origin)')) {
+    complain('src/core/music-sheet.ts', 'the launcher must pass its address check')
+  }
 }
 
 function inspectHome(files, components, scripts, report) {
@@ -360,6 +443,7 @@ function inspectHome(files, components, scripts, report) {
   let homeSlots = 0
   let videoSlots = 0
   let musicSlots = 0
+  let musicTiles = 0
   let musicFrames = 0
 
   const registry = scripts.get(REGISTRY)
@@ -437,13 +521,22 @@ function inspectHome(files, components, scripts, report) {
           name === 'img' && ++photos === 1 &&
           attr(node, 'src').length === 1 && attr(node, 'src')[0].expression?.name === 'url' &&
           node.attributes.every((item) => ['class', 'src', 'alt', 'decoding', 'onerror'].includes(item.name))
+        // One image per slide, a decoded one that the picture store holds. It is not draggable,
+        // so a finger moves the slide.
+        const slide = file === CAROUSEL && name === 'img' && ++photos === 1 && component.source.includes('{@const url = print(slide)}') &&
+          compact(variable(component.scripts[0], 'print')?.getText() ?? '').endsWith("=>src?$held.get(src)?.src:''") &&
+          compact(component.source.slice(node.start, node.end)) === "<imgsrc={url}alt=''decoding='sync'draggable='false'/>"
+        // One poster, from an object URL that the poster store holds, by its approved revision.
+        const poster = file === POSTER && name === 'img' && ++photos === 1 &&
+          compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
+          compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
-        const assistant = file === MUSIC_CONTROLS && name === 'iframe' && ++musicFrames === 1 &&
+        const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -457,7 +550,7 @@ function inspectHome(files, components, scripts, report) {
           const href = attr(node, 'href')
           const expression = href[0]?.expression
           const internal = href.length === 1 && (href[0].data?.startsWith('#') ||
-            (file === APP && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
+            ((file === APP || file === DOCK) && expression?.type === 'CallExpression' && expression.callee.name === 'hrefFor'))
           if (!internal) complain(file, 'link leaves the internal panel routes')
         }
       }
@@ -477,7 +570,9 @@ function inspectHome(files, components, scripts, report) {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
         if ((file === APP && node.name === 'Theme') || (file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
-            (file === GROUP && node.name === 'TimerAlarm') || (file === ACCESS && node.name === 'CameraDetail')) {
+            (file === GROUP && node.name === 'TimerAlarm') ||
+            (file === APP && node.name === 'View') ||
+            (file === MOVIE_GLANCE && node.name === 'Dismiss') || (file === ACCESS && node.name === 'CameraDetail')) {
           const target = nestedView(file, node, parents, component)
           if (imported) complain(file, `${node.name} must load on demand`)
           else if (target) visit(target)
@@ -491,6 +586,10 @@ function inspectHome(files, components, scripts, report) {
         } else if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
+          if (imported === MUSIC_TILE || (file === MUSIC_GLANCE && node.name === 'MusicTile')) {
+            if (file === MUSIC_GLANCE && imported === MUSIC_TILE && musicTiles === 0 && speakerControls(node, parents, component)) musicTiles += 1
+            else complain(file, 'MusicTile must mount once, in the controls build and for a display with grants')
+          }
           if (imported === MUSIC_CONTROLS) {
             const gate = parents.findLast(parent => parent.type === 'IfBlock')
             if (file === NOW_PLAYING && gate?.consequent.nodes.includes(node) &&
@@ -542,7 +641,8 @@ function inspectHome(files, components, scripts, report) {
   for (const template of homeTemplates) {
     if (!visited.has(template)) complain(template, 'missing reachable template coverage')
   }
-  if (musicSlots !== 1 || musicFrames !== 1) complain(MUSIC_CONTROLS, 'missing or duplicate music launcher coverage')
+  if (musicSlots !== 1 || musicTiles !== 1 || musicFrames !== 1) complain(MUSIC_ASSISTANT, 'missing or duplicate music launcher coverage')
+  inspectMusicLaunch(components, scripts, complain)
   if (videoSlots !== 1) complain(CAMERA, 'missing camera wall video coverage')
   inspectCameraVideoSource(scripts.get(CAMERA_DRIVER), components.get(CAMERA_VIDEO), complain)
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
@@ -649,6 +749,40 @@ function inspectTimers(scripts, components, report) {
       compact(stop?.body?.getText() ?? '') === '{clearTimeout(timer)start=undefined}'
   }
 
+  // A sheet that opens takes no press for at most 350 ms: one timer that is never set again.
+  // Check its exact call, that end() clears it, and that the one sheet that starts it ends it.
+  function openingShield(node, owner) {
+    const shield = scripts.get(PRESS_SHIELD)
+    const timer = node.parent
+    const delay = variable(scripts.get(OPENING), 'OPENING_MS')
+    const imported = shield.statements.some(step => compact(step.getText()) === "import{OPENING_MS}from'../core/opening.ts'")
+    if (owner?.name?.getText() !== 'coverOpening' || owner.parent !== shield || timer.parent?.parent?.parent !== owner.body ||
+        compact(timer.parent.getText()) !== 'consttimer=setTimeout(end,OPENING_MS)' || !imported ||
+        !(numeric(delay) > 0 && numeric(delay) <= 350) || !(delay.parent.parent.flags & ts.NodeFlags.Const)) return false
+    const end = owner.body.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'end')
+    if (compact(end?.body?.getText() ?? '') !== "{clearTimeout(timer)document.removeEventListener('visibilitychange',hidden)release()}" ||
+        compact(owner.body.statements.at(-1).getText()) !== 'returnend') return false
+    // Its declaration here, and the import and the one call in the sheet.
+    const uses = [...scripts].map(([file, tree]) => [file, tree.text])
+      .concat([...components].map(([file, { source }]) => [file, source]))
+      .flatMap(([file, text]) => Array(text.match(/\bcoverOpening\b/g)?.length ?? 0).fill(file))
+    const sheet = scripts.get(SHEET)?.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'sheet')
+    const answer = sheet?.body.statements.at(-1)?.expression
+    const destroy = answer && ts.isObjectLiteralExpression(answer) && answer.properties.find(item => item.name?.getText() === 'destroy')
+    return uses.sort().join() === [PRESS_SHIELD, SHEET, SHEET].join() &&
+      sheet?.body.statements.some(step => compact(step.getText()) === 'constopened=coverOpening()') &&
+      !!destroy && compact(destroy.body?.statements[0]?.getText() ?? '') === 'opened()'
+  }
+
+  // A slide glides once per turn or spring back: one transform, at most 280 ms, never repeated.
+  function carouselGlide(node, owner) {
+    if (owner?.name?.getText() !== 'glide' || compact(node.getText()) !==
+        "track?.animate({transform:[from,to].map((part)=>`translateX(${part*100}%)`)},{duration:still?0:280,easing:'cubic-bezier(.2,.7,.3,1)'})") return false
+    const still = owner.body.statements.filter(ts.isVariableStatement).flatMap(step => [...step.declarationList.declarations])
+      .find(item => item.name.getText() === 'still')
+    return compact(still?.initializer?.getText() ?? '') === "globalThis.matchMedia('(prefers-reduced-motion:reduce)').matches"
+  }
+
   // The player has two watchdog arms, one delayed restart and a one-shot
   // stop at the original deadline. Check their actual delays and callbacks.
   function cameraTimer(node, owner) {
@@ -694,7 +828,8 @@ function inspectTimers(scripts, components, report) {
       const [callback, delay] = node.arguments
       const delayText = delay ? compact(delay.getText()) : ''
       if (callee === 'animate' && !ts.isIdentifier(node.expression)) {
-        complain(file, 'unreviewed Web Animation API call')
+        if (file === CAROUSEL && carouselGlide(node, owner)) exception(file, 'carousel glide')
+        else complain(file, 'unreviewed Web Animation API call')
       }
       if (file === VERSION && node.expression.getText() === 'this.schedule') {
         const knownDelay = new Set(['pollMs', 'Math.min(wait,pollMs)', 'Math.max(remaining,1000)', 'this.options.busyRecheckMs'])
@@ -724,11 +859,17 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'version scheduling adapter')
         } else if (knownTimeout && file === ROOM_GESTURES && roomHold(node, owner)) {
           exception(file, 'room tile hold')
+        } else if (knownTimeout && file === PRESS_SHIELD && openingShield(node, owner)) {
+          exception(file, 'opening shield')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
+          if (knownTimeout && file === SESSION && delayText === 'GRACE_MS') ms = numeric(variable(scripts.get(SESSION), 'GRACE_MS'))
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
             ms = numeric(property(defaults, delayText.slice('this.timings.'.length)))
+          }
+          if (knownTimeout && file === COMMANDS && delayText.startsWith('this.#host.timings.')) {
+            ms = numeric(property(defaults, delayText.slice('this.#host.timings.'.length)))
           }
           if ((callee !== 'setTimeout' && callee !== 'setInterval') || !(ms >= 1000)) {
             complain(file, `${callee} has sub-second or unclassified delay (${delayText || 'none'})`)
@@ -762,7 +903,8 @@ function inspectTimers(scripts, components, report) {
     })
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
-    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold']) {
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold', 'opening shield',
+    'carousel glide']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')
@@ -776,6 +918,9 @@ export function inspectPanel(files) {
   const scripts = new Map([...files].filter(([file]) => /\.[cm]?[jt]sx?$/.test(file))
     .map(([file, source]) => [file, script(source, file)]))
   const home = inspectHome(files, components, scripts, report)
+  // Controls that stay on a held Home follow one flag. Only the grants of Home's own answer set it.
+  const acts = [...files].flatMap(([file, source]) => [...source.matchAll(/\bhomeActs\.(?:set|update)\(.*/g)].map(([call]) => `${file} ${call}`))
+  if (files.has(RUNTIME) && acts.join() !== RUNTIME + ' homeActs.set(!!grants(state)?.length)') report('R11', RUNTIME, 'homeActs must follow the grants alone')
 
   const styles = [...files].filter(([file]) => file.endsWith('.css'))
   for (const [file, { ast, source }] of components) {

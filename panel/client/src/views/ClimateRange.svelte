@@ -41,18 +41,18 @@
 <style>
   .steps {
     display: grid;
-    grid-template-columns: auto repeat(2, minmax(0, 1fr));
+    grid-template-columns: auto 1fr 1fr auto 1fr 1fr;
     align-items: center;
     gap: 8px 12px;
   }
 
   button {
     min-height: 52px;
+    background: var(--high);
     padding: 0 8px;
     touch-action: pan-y;
     font: 500 19px/1.2 var(--font);
   }
 
-  button:enabled { background: var(--selected); color: var(--on-selected); }
   button:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
 </style>

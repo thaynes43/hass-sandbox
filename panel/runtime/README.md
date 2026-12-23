@@ -21,9 +21,10 @@ Set these values explicitly in the deployment environment.
 | `PANEL_BINDINGS_FILE` | Absolute path to the private connected-policy bindings JSON. |
 | `PANEL_ADMISSION` | `token` (default) or `lan` (read-only by default). |
 | `PANEL_DISPLAYS_FILE` | Absolute path to a private JSON object mapping each token digest or LAN address to a unique display ID. By default all displays use the read-only `everyday` profile. |
-| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel. Omit to disable. |
+| `PANEL_MUSIC_ORIGIN` | Optional separate HTTPS origin of the Music Assistant player. Requires card actions. Only control displays receive that frame permission and launcher. The player loads after a tap, keeps its own authentication and closes on return to the panel, or after half an hour if nobody answers its question. Its sign-in is kept by the browser for this origin and is shared with a Home Assistant dashboard that frames the same player, when all three hosts are under one registrable domain. “Sign in with Home Assistant” cannot open inside the panel, because Home Assistant refuses to be framed by another origin: use a Music Assistant name and password. Omit to disable. |
 | `PANEL_CARD_ACTIONS` | Set to `1` for Home card actions. Requires LAN controls and the current display session on Home. |
 | `PANEL_GARAGE_STOP` | Set to `1` to include confirmed Stop actions for the two mapped garage covers. Requires existing entry controls. |
+| `PANEL_ROOM_DETAILS` | Set to `1` to add color, position, tilt and track commands to room devices that already have the matching grant. Off by default. See below. |
 | `PANEL_PHOTO_SETTINGS` | Optional. Set to `1` only for the controls build and its admitted display addresses. |
 | `PANEL_CONTROLS_FILE` | Optional absolute path to the private grants file for the LAN controls client. |
 | `PANEL_DIST_DIR` | Absolute path to the built client directory containing `index.html`, `version.json`, and `assets/`. |
@@ -72,15 +73,47 @@ The gateway rechecks the active view, grant, freshness and current state and
 requires a matching Home Assistant observation. An unconfirmed response is
 never retried. Check actual state before trying again.
 
+A shade's Stop is the one exception. Many shades report `open` or `closed`
+while they still move, so nothing shows that they stopped. There the answer
+means only that Home Assistant accepted the Stop. Stop also works while a move
+from the panel is still waiting, and it ends that move's command.
+
 The optional `refresh_room_sources: true` setting requires the three exact
 Study shade scene rows and Back Yard spa transport row. It selects the current
 Office scenes and spa source before validating grants. Missing, ambiguous or
 unexpected source rows prevent startup. Scene activation confirms a reported
 activation time. It does not prove physical travel.
 
-To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
+`PANEL_ROOM_DETAILS=1` adds commands to room devices that the controls file
+already grants. It needs no new grant, and only the control displays get them:
+
+| Existing room grant | Added commands |
+| --- | --- |
+| Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
+| Known shade open and close, both | `position` and `tilt`, whole percents |
+| Speaker `volume` | `next`, `previous` and `mute` |
+
+A command exists only while the device reports that it supports it, and only
+inside the range it reports. Locks, garage doors, thermostats, scenes, switches
+and Home get nothing. A cover that reports itself as a garage, door or gate is
+refused. Room items also carry a `details` field with these readings for every
+display. To turn it off, unset it or set `0` and restart: the policy is then the
+same as without the feature, and the room sheets hide these controls.
+
+Set it only after every control display runs a client from the same release or a
+later one. An older client refuses a room's whole list of grants when it finds a
+command it does not know, so that room would show no controls at all.
+
+To disable control, unset `PANEL_MUSIC_ORIGIN`, `PANEL_CARD_ACTIONS`, `PANEL_GARAGE_STOP`, `PANEL_ROOM_DETAILS` and `PANEL_PHOTO_SETTINGS`, remove the controls file setting and select `/app/dist`
 in the same rollout. The original display map and Home Assistant credential
 remain unchanged. Verify zero actions and check the live read-only views.
+
+At startup the runtime logs one line of counts, for example
+`Home locks: 4 bound, 4 with a pending helper`. It is a WARNING when either
+number is below four: a lock without its bound `input_select.*_lock_pending`
+helper reads Locked while an unlock is pending or has failed. The line has no
+names or states.
+
 OP1378 adds a separate, default-off Photos editor. It requires the LAN controls
 profile and the two existing Home publishers. Route GET and POST for
 `/assets/photo-settings` to the application without caching. The browser sends
@@ -91,9 +124,28 @@ Keep request and response bodies out of logs. The public Home model is unchanged
 
 AppDaemon remains the only writer. The gateway maps typed operations to the
 two existing relay scripts, with no client-selected service or entity. Explicit
-fetch can use a paused filter once. Navigation observes a frame change, which
-can also happen during rotation. Pause uses the existing toggle and checks
-the reported target state. The UI does not automatically retry commands.
+fetch can use a paused filter once. Pause uses the existing toggle and checks
+the reported target state. The UI does not automatically retry commands, except
+while the frame is busy with another display.
+
+The same flag enables previous, pause and next on Home. These need the photo
+frame alone, not a readable fetcher configuration, and answer with an empty
+object. `show` names one of the few photos the display already has beside the
+current one, pauses the frame if it plays and selects that photo. A repeated
+request changes nothing. `next` and `previous` also pause first. They serve a
+display that has no names for the neighbors.
+
+Home photos come from `/assets/frame/<name>-<width>x<height>`. The name is the
+opaque revision of the current photo or of one up to three places away. The
+order comes from the options of the frame's own picker,
+`input_select.wall_display_photo_frame_image`, when Home binds it. Otherwise the
+gateway follows the file numbers up to the count of the latest fetch, and a step
+of one photo is the frame's own Next or Previous, which skips a photo that
+failed to download. Each JPEG
+has exactly the requested size, at most 800,000 pixels, and a byte limit of
+0.184 per pixel: 44,000 for the picture on a 1920 by 1080 display, and never more than
+96,000. A larger or denser display asks for the largest size of the same shape and enlarges it.
+
 Saves require the current revision, a complete valid configuration and a
 matching AppDaemon save acknowledgment and readback. An independent writer
 can still race after the revision check. Reload after conflicts or uncertain
@@ -257,7 +309,7 @@ uv sync --directory panel/gateway --locked
 uv pip install --python panel/gateway/.venv/bin/python -r panel/runtime/requirements.txt
 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
 nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
-NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs measured
+NODE_PATH="$PWD/panel/tools/node_modules" timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs measured
 NODE_PATH="$PWD/panel/tools/node_modules" timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
 ```
 

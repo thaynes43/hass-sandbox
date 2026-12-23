@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { paletteRules, rulesFor, stylesheet } from './theme-source.ts'
 
@@ -37,25 +38,29 @@ function pixels(text: string, [width, height]: Size, em = NaN): number {
   return Number(length[1]) * { px: 1, em, vw: width / 100, vh: height / 100 }[length[2] as 'px' | 'em' | 'vw' | 'vh']
 }
 
+const timers = readFileSync(new URL('../src/styles/timers.css', import.meta.url), 'utf8')
+const calendarCard = readFileSync(new URL('../src/views/CalendarGlance.svelte', import.meta.url), 'utf8')
+const calendarSize = (selector: string): string => new RegExp(`\\n  \\${selector} \\{[^}]*font-size: ([^;]+);`).exec(calendarCard)?.[1] ?? assert.fail(selector)
+
 const TITLE = '.home .place > .group .title'
-const HERO = ".home .place > .group[data-slot='home.weather'].hero .lead .big"
+const HERO = '.hero .lead .big'
 
 for (const [name, size] of Object.entries(DISPLAYS)) {
   test(`${name}: a card has a quiet label, a readable value and one large highlight`, () => {
     const text = pixels(value('.group', '--text'), size)
     const label = pixels(value(TITLE, 'font-size'), size, text)
     const reading = pixels(value('.group .reading:not(.tall) > .val', 'font-size'), size, text)
-    const event = pixels(value('.cal-row', 'font-size'), size, text)
+    const event = pixels(calendarSize('.cal-row'), size, text)
     assert.ok(text >= 13 && event >= 13 && label >= 13, `${text} ${event} ${label}`)
     assert.ok(label <= text, 'a label is never larger than its reading')
     assert.ok(reading >= text, 'a value is never smaller than its name')
-    for (const selector of [HERO, '.home .place > .group .event .remaining', ".home .group .timers[data-rows='1'] .timer .time"]) {
-      assert.ok(pixels(value(selector, 'font-size'), size, text) >= text * 1.7, `${selector} stands out`)
-    }
-    for (const selector of ['.cal-open', '.cal-time']) {
-      assert.ok(pixels(value(selector, 'font-size'), size, event) >= 12, selector)
-    }
-    assert.ok(pixels(value('.home .group.hero .lead .muted', 'font-size'), size, text) >= 12)
+    assert.ok(pixels(value(HERO, 'font-size'), size, text) >= text * 1.7, 'the temperature stands out')
+    // The time left is the largest thing on a timer's row, with one timer or with three.
+    const digits = [...timers.matchAll(/--digits: ([^;]+);/g)].map((match) => pixels(match[1], size, text))
+    assert.ok(digits.length > 4 && Math.min(...digits) >= text * 1.5, `${digits} over ${text}`)
+    assert.ok(pixels(value('.cal-open', 'font-size'), size, text) >= 12)
+    for (const selector of ['.cal-time', '.cal-date']) assert.ok(pixels(calendarSize(selector), size, event) >= 12, selector)
+    assert.ok(pixels(value('.hero .lead .muted', 'font-size'), size, text) >= 12)
     // A smaller caption never takes the touch target with it.
     assert.ok(pixels(value('.frame header .chip', 'min-height'), size) >= 48)
   })
@@ -64,11 +69,11 @@ for (const [name, size] of Object.entries(DISPLAYS)) {
 test('size and ink carry the hierarchy, with a medium label and regular large numerals', () => {
   assert.equal(value(TITLE, 'font-weight'), '500')
   assert.equal(value(TITLE, 'color'), 'var(--muted)')
-  assert.match(value('.clock', 'font'), /^400 /)
+  assert.equal(value('.clock', 'font-weight'), '400')
   assert.equal(value('.forecast .range + span', 'font-weight'), '500')
   // Secondary text on the weather card keeps its own ink.
   stylesheet.walkRules((rule) => {
-    if (!rule.selectors.some((selector) => /\.hero \.muted$/.test(selector))) return
+    if (!rule.selectors.some((selector) => /\.(hero|lead) \.muted$/.test(selector))) return
     rule.walkDecls('color', () => assert.fail(rule.selector))
   })
 })

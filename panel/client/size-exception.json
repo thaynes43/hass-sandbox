@@ -1,0 +1,8 @@
+{
+  "issue": "https://github.com/thaynes43/hass-sandbox/issues/434",
+  "work": "OP1463",
+  "reason": "The owner accepted the go-live release over two limits. The limits themselves did not change.",
+  "from": "2026-12-23",
+  "until": "2027-01-15",
+  "accepted": { "homeJs": 63900, "package": 252400 }
+}

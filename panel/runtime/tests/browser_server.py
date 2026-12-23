@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import uvicorn
 from panel_gateway.connected import HOME_GROUPS, VIEW_IDS
+from panel_gateway.gateway import Gateway
 from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import ServerConnection, serve
@@ -34,6 +35,7 @@ from panel.runtime.tests.week_fixture import (
     lunch_schools,
     notice_attributes,
     schedule_attributes,
+    sun_record,
 )
 
 LAN_DISPLAY = b"10.254.123.10"
@@ -147,7 +149,9 @@ async def main() -> None:
             key = f"qa_cam_{index}"
             # Exercise the exact garage projection with synthetic upstream bytes.
             entity = "camera.garage_g5_dome_medium_resolution_channel" if index == 9 else f"camera.browser_fixture_{index}"
-            home.append({"entity": entity, "id": key, "label": f"Camera {index}", "group": "cameras", "attributes": []})
+            # The wall shows the first one by its short name only.
+            label = f"Camera {index}" + (" G5 Dome Medium resolution channel" if index == 1 else "")
+            home.append({"entity": entity, "id": key, "label": label, "group": "cameras", "attributes": []})
             records[entity] = {"s": "idle", "a": {"entity_picture": "/local/NeverShowCamera.png"}}
             buffer = io.BytesIO()
             Image.new("RGB", (64 + index, 48), color=(20 * index, 100, 150)).save(buffer, format="PNG")
@@ -250,7 +254,7 @@ async def main() -> None:
             response.headers["Content-Length"] = str(len(source))
             return response
         if week and (request.path in images or request.path in {
-            "/local/photo-frame/live/5/photo_0001.jpg", "/local/photo-frame/live/5/photo_0002.jpg"
+            f"/local/photo-frame/live/{album}/photo_000{number}.jpg" for album in (5, 6) for number in (1, 2)
         }):
             # Exercise the real reader and thumbnailer, with distinct shapes to prove rotation.
             assert "Authorization" not in request.headers
@@ -266,6 +270,8 @@ async def main() -> None:
             response.headers["Content-Type"] = "image/jpeg" if ".jpg" in request.path else "image/png"
             response.headers["Content-Length"] = str(len(response.body))
             return response
+        if request.path.startswith("/local/photo-frame/live/"):
+            return connection.respond(404, "")  # a neighbor photo this house does not have
         assert week and request.headers.get("Authorization") == f"Bearer {upstream}"
         response = connection.respond(200, json.dumps(calendar_events(request.path)))
         del response.headers["Content-Type"]
@@ -282,7 +288,7 @@ async def main() -> None:
         if outage:
             await ws.close(code=1012)
             return
-        daily = set()
+        extras = {}  # Home's weather extras on this socket: subscription id to kind, each kind once at a time.
         clients.add(ws)
         try:
             await send({"type": "auth_required"})
@@ -304,11 +310,19 @@ async def main() -> None:
                     await controls.acknowledge(ws, msg)
                     continue
                 if week and kind == "weather/subscribe_forecast":
-                    assert msg["entity_id"] == weather and msg["forecast_type"] == "daily"
-                    assert not daily
-                    daily.add(mid)
+                    wanted = msg["forecast_type"]
+                    assert msg["entity_id"] == weather and wanted in ("daily", "hourly")
+                    assert wanted not in extras.values()
+                    extras[mid] = wanted
                     await send({"type": "result", "id": mid, "success": True})
-                    await send({"type": "event", "id": mid, "event": forecast_event()})
+                    await send({"type": "event", "id": mid, "event": forecast_event(wanted)})
+                    continue
+                if week and kind == "subscribe_entities" and msg.get("entity_ids") == ["sun.sun"]:
+                    # Read beside Home, never inside a view's own subscription, which stays exact below.
+                    assert "sun" not in extras.values()
+                    extras[mid] = "sun"
+                    await send({"type": "result", "id": mid, "success": True})
+                    await send({"type": "event", "id": mid, "event": {"a": {"sun.sun": sun_record()}}})
                     continue
                 if kind.startswith("subscribe_"):
                     ids = msg.get("entity_ids")
@@ -329,9 +343,7 @@ async def main() -> None:
                     seen.add(matching[0])
                     active[(ws, mid)] = ids
                 elif kind == "unsubscribe_events":
-                    if msg["subscription"] in daily:
-                        daily.remove(msg["subscription"])
-                    else:
+                    if extras.pop(msg["subscription"], None) is None:
                         del active[(ws, msg["subscription"])]
                     await send({"type": "result", "id": mid, "success": True})
                 else:
@@ -415,12 +427,24 @@ async def main() -> None:
                     probes.append({"request": request, "result": json.loads(await probe.recv())})
             assert len(frames) == len(probes)
             frames.clear()  # Only the two probes have run so far.
+            if controls is not None:
+                # The browser answers the card route itself, so only the names of what may act are set.
+                build = Gateway.__init__
+
+                def named(self, *args, **kwargs) -> None:
+                    build(self, *args, **kwargs)
+                    self.card_names = ("timer",)
+
+                patcher = patch.object(Gateway, "__init__", named)
+                patcher.start()
             if video_fixture:
                 assert camera_fixture
                 with patch("panel_gateway.camera_video.CameraVideoReader", SyntheticVideoReader):
                     app = create_app()
             else:
                 app = create_app()
+            if controls is not None:
+                patcher.stop()
 
             async def simulated_ingress(scope, receive, send):
                 nonlocal refused
@@ -604,6 +628,10 @@ async def main() -> None:
                             record = records[key]
                             if args[0] == "lost":
                                 value = "unavailable"
+                            elif args[0] == "image":
+                                # Home Assistant reports when an image last changed as its state.
+                                key = BOARD_IMAGE
+                                value = "2025-01-01T11:58:42.123456+00:00"
                             else:
                                 attr = {
                                     "update": board_frame(updated=True),
@@ -668,7 +696,7 @@ async def main() -> None:
                         elif cmd == "week" and args[0] == "new_album":
                             assert week
                             key = PHOTO_FRAME
-                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/5/photo_0001.jpg"}
+                            attrs = {"displaying_filter_name": "Sea & Sky", "image_url": "/local/photo-frame/live/6/photo_0001.jpg"}
                             records[key]["a"].update(attrs)
                             change = {"a": attrs}
                         elif cmd == "week" and args[0] in ("portrait", "landscape", "no_photo"):
@@ -694,7 +722,7 @@ async def main() -> None:
                         elif cmd == "week" and args[0] in ("no_current", "no_high", "restore_targets"):
                             key = "climate.test_range"
                             if args[0] == "restore_targets":
-                                update = {"current_temperature": 68, "target_temp_high": 74}
+                                update = {"current_temperature": 68.5, "target_temp_high": 78.5}
                                 records[key]["a"].update(update)
                                 change = {"a": update}
                             else:
@@ -733,7 +761,7 @@ async def main() -> None:
                             records[key]["a"]["categories"] = rows
                             records[key]["s"] = "partial"
                             change = {"s": "partial", "a": {"categories": rows}}
-                        elif cmd == "week" and args[0] in ("notice_rotate_paused", "notice_remove", "notice_restore"):
+                        elif cmd == "week" and args[0] in ("notice_rotate_paused", "notice_remove", "notice_restore", "notice_new", "notice_drop"):
                             key = "sensor.test_notices"
                             attrs = records[key]["a"]
                             if args[0] == "notice_rotate_paused":
@@ -742,6 +770,11 @@ async def main() -> None:
                                 items = attrs["notifications"]
                                 # Remove Pool reopening. Delivery expected stays active at its new raw index.
                                 update = {"active_index": 2, "notifications": items[:2] + items[3:]}
+                            elif args[0] == "notice_new":
+                                new = {"text": "Side gate open", "image_url": "/local/dashboard-notify/test_notice.png?v=2"}
+                                update = {"active_index": 0, "notifications": [new, *attrs["notifications"]]}
+                            elif args[0] == "notice_drop":
+                                update = {"active_index": 0, "notifications": attrs["notifications"][1:]}
                             else:
                                 update = notice_attributes()
                             attrs.update(update)

@@ -366,7 +366,7 @@ async function checkVideo(display) {
   // Wait for each applied HA diff, then deliver a fresh fragment to the same player.
   const sample = '0000000c6d6f6f666d6f7265'
   let received = bytes
-  for (const [state, label] of [['unavailable', 'Unavailable'], ['idle', 'Idle']]) {
+  for (const [state, label] of [['unavailable', '1 offline'], ['idle', 'All online']]) {
     await send(`camera-state ${keys[0]} ${state}`)
     await id('group-cameras').getByText(label, { exact: true }).waitFor({ state: 'attached' })
     assert.equal(await playing(selected).getAttribute('src', { timeout: 2000 }), liveUrl)
@@ -446,7 +446,7 @@ async function checkVideo(display) {
   }
   await id('access-detail').locator('article[data-testid^="detail-"]').first().tap()
   await send(`camera-state ${keys[0]} unavailable`)
-  await id('group-cameras').getByText('Unavailable', { exact: true }).waitFor({ state: 'attached' })
+  await id('group-cameras').getByText('1 offline', { exact: true }).waitFor({ state: 'attached' })
   assert.equal(await playing(garage).getAttribute('src'), playingUrl, 'a sibling tap or Home diff restarted the player')
   await garage.getByRole('button', { name: 'Pause video' }).tap()
   await closed(5)
@@ -488,6 +488,7 @@ module.exports = { checkConnectedCameras }
 
 async function checkWall(page, grid) {
   const saved = page.viewportSize()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   for (const [width, height] of [[1280, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
     assert.deepEqual(await grid.boundingBox(), { x: 0, y: 0, width, height })

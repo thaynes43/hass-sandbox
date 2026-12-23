@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { bindRoom } from '../src/core/device-controls.ts'
 import type { Model } from '../src/core/protocol.ts'
-import { PanelSession, type FeedbackReason, type SessionState } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import type { FeedbackReason, SessionState } from '../src/core/session.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { describe, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 import { devicePress } from '../src/views/device-press.ts'
@@ -388,12 +389,42 @@ test('media actions stay independent and use bounded, reported volume', () => {
   assert.equal(unknown.buttons[0].enabled, false)
 })
 
+test('a speaker volume slider sends one whole percent and refuses everything else', () => {
+  const key = 'item_' + 'c'.repeat(24)
+  const allowed = [key + '.volume']
+  const speaker = (state: string | null, volume_level: unknown) =>
+    ({ [key]: { label: 'Speaker', group: 'media', kind: 'media_player', state, attributes: { volume_level } } })
+  const { update, calls } = setup(speaker('paused', 0.254))
+  const { controls, entries } = update(live(speaker('paused', 0.254)), allowed)
+  const volume = controls.volume(get(entries, key))
+  assert.equal(volume?.value, 25)
+  assert.equal(volume?.enabled, true)
+  for (const percent of [25, -1, 101, 30.5, NaN, Infinity]) volume?.invoke(percent)
+  assert.deepEqual(calls, [])
+  volume?.invoke(0)
+  volume?.invoke(100)
+  assert.deepEqual(calls, [0, 100].map(percent => ({ id: key + '.volume', args: { percent } })))
+  // Another speaker's or another control's grant gives no slider.
+  for (const grants of [[], [key + '.play'], [lightKey + '.volume']]) {
+    const next = update(live(speaker('paused', 0.25)), grants)
+    assert.equal(next.controls.volume(get(next.entries, key)), undefined)
+  }
+  for (const [state, level] of [['off', 0.2], ['unknown', 0.2], [null, 0.2], ['playing', 1.2], ['playing', -0.1], ['playing', '0.2'], ['playing', undefined]] as const) {
+    const next = update(live(speaker(state, level)), allowed)
+    assert.equal(next.controls.volume(get(next.entries, key)), undefined, `${state} ${level}`)
+  }
+})
+
 test('shades, scenes and switches each require their own grant and reading', () => {
   const ops = ['shade_open', 'shade_close', 'shade_stop']
   const moving = device('cover', 'covers', 'opening', {}, ops)
   assert.deepEqual(moving.buttons.map(item => item.enabled), [false, true, true])
   for (const button of moving.buttons) button.invoke()
   assert.deepEqual(moving.calls.map(item => item.id), [lightKey + '.shade_stop', lightKey + '.shade_close'])
+  for (const state of ['open', 'closed', 'opening', 'closing', 'unknown', 'unavailable', null]) {
+    const stop = device('cover', 'covers', state, {}, ops).buttons[1]
+    assert.deepEqual([stop.label, stop.enabled], ['Stop', !!state && state.length < 8 && state !== 'unknown'], String(state))
+  }
   for (const device_class of ['garage', 'gate', 'door']) {
     assert.deepEqual(device('cover', 'covers', 'open', { device_class }, ops).buttons, [])
   }
@@ -428,7 +459,7 @@ test('a shade reporting open may open further only at a known partial position',
   for (const current_position of [undefined, null, true, '44', -1, 0, 100, 101, NaN, Infinity, 0.5, 44, 99.5]) {
     const { buttons, calls } = device('cover', 'covers', 'open', { current_position }, ['shade_open', 'shade_close', 'shade_stop'])
     const partial = typeof current_position === 'number' && current_position > 0 && current_position < 100
-    assert.deepEqual(buttons.map(button => button.enabled), [partial, false, true])
+    assert.deepEqual(buttons.map(button => button.enabled), [partial, true, true])
     buttons[0].invoke()
     assert.deepEqual(calls, partial ? [{ id: lightKey + '.shade_open', args: {} }] : [])
   }
@@ -455,6 +486,23 @@ test('a native button click uses its original handle once and a moved, cancelled
   invoke(pointer, current)
   invoke({ ...pointer, isTrusted: false, detail: 0 }, current)
   assert.deepEqual(hits, ['original'])
+})
+
+test('a finger that landed on a disabled button sends nothing, even if it lifts once the button is enabled', () => {
+  const { press, invoke } = devicePress()
+  const target = Object.assign(new EventTarget(), { disabled: true })
+  const pointer = {
+    isTrusted: true, currentTarget: target, isPrimary: true, pointerId: 1, button: 0, clientX: 0, clientY: 0, detail: 1,
+  } as unknown as PointerEvent
+  let sent = 0
+  const send = () => { sent += 1 }
+  press(pointer, send)
+  target.disabled = false
+  invoke(pointer, send)
+  assert.equal(sent, 0)
+  press(pointer, send)
+  invoke(pointer, send)
+  assert.equal(sent, 1, 'the next press counts')
 })
 
 test('Home playback offers the one action that fits the reported state, and only when granted', () => {
@@ -513,5 +561,26 @@ test('Home playback retains the submitted action across player updates and repor
       assert.equal(update(to, { feedback }, []), undefined)
       assert.equal(update(to, {})?.operation, both ? reverse : undefined)
     }
+  }
+})
+
+test('a shade offers its Stop, and only its Stop, while a move is pending', () => {
+  const key = 'item_' + 'c'.repeat(24)
+  const model = { [key]: { label: 'Shade', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 40 } } }
+  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt'].map(op => `${key}.${op}`)
+  for (const move of ['shade_open', 'shade_close', 'position', 'tilt']) {
+    const { update, calls } = setup(model)
+    const enabled = (pending: string[]) => {
+      const { controls, entries } = update(live(model, { pendingActions: pending.map(op => `${key}.${op}`) }), ops)
+      const entry = get(entries, key)
+      controls.handle(entry, 'position', true)?.submit({ percent: 10 })
+      controls.action(entry, 'shade_stop')?.invoke()
+      return ['shade_open', 'shade_close'].map(op => controls.action(entry, op as 'shade_open')?.enabled)
+        .concat(controls.handle(entry, 'position', true)?.enabled, controls.action(entry, 'shade_stop')?.enabled)
+    }
+    assert.deepEqual(enabled([move]), [false, false, false, true], move)
+    assert.deepEqual(calls, [{ id: `${key}.shade_stop`, args: {} }])
+    assert.deepEqual(enabled([move, 'shade_stop']), [false, false, false, false], move)
+    assert.equal(calls.length, 1)
   }
 })

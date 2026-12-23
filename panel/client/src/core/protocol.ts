@@ -67,6 +67,8 @@ export interface SnapshotMessage {
   schemaVersion: 1
   /** Optional, view-scoped capabilities. Invalid lists are discarded in full. */
   readonly grants?: readonly string[]
+  /** The card actions this display may use on Home. The gateway checks each request again. */
+  readonly cards?: readonly string[]
 }
 export interface DiffMessage {
   type: 'diff'
@@ -84,17 +86,19 @@ export type ServerMessage = SnapshotMessage | DiffMessage | ResultMessage | Hear
 
 const MAX_ID_LENGTH = 128
 const RESULT_STATUSES: readonly string[] = ['accepted', 'confirmed', 'rejected', 'error', 'interrupted']
-const DEVICE_ACTION = /^item_[0-9a-f]{24}\.(level|set|shade_open|shade_close|shade_stop|activate|temperature|play|pause|volume|lock|unlock|open_door|close_door|stop_door)$/
+const NAMED_ACTION = /^item_[0-9a-f]{24}\.[a-z][a-z_]{0,31}$/
+const KNOWN_ACTION = /\.(level|set|warmth|color|shade_(open|close|stop)|(open|close|stop)_door|position|tilt|activate|temperature|play|pause|volume|next|previous|mute|(un)?lock)$/
 
+/**
+ * The actions this client can send. A newer gateway may name one that this client does not know:
+ * that one is left out and the rest stay. A malformed, repeated or overlong list grants nothing.
+ */
 function snapshotGrants(value: unknown): readonly string[] | undefined {
-  // The gateway accepts up to 128 items per view, with at most three intents each.
-  if (!Array.isArray(value) || !value.length || value.length > 384) return
-  const grants: string[] = []
-  for (const id of value) {
-    if (typeof id !== 'string' || !DEVICE_ACTION.test(id) || grants.includes(id)) return
-    grants.push(id)
-  }
-  return Object.freeze(grants)
+  // The gateway accepts up to 128 items per view, with at most six intents each.
+  if (!Array.isArray(value) || value.length > 768 || new Set(value).size < value.length ||
+      !value.every(id => typeof id === 'string' && NAMED_ACTION.test(id))) return
+  const grants: string[] = value.filter(id => KNOWN_ACTION.test(id))
+  return grants.length ? Object.freeze(grants) : undefined
 }
 
 export function isModel(value: unknown): value is Model {
@@ -135,6 +139,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
         raw.schemaVersion === SCHEMA_VERSION
       ) {
         const grants = snapshotGrants(raw.grants)
+        const { cards } = raw
         return {
           type: 'snapshot',
           requestId: raw.requestId,
@@ -145,6 +150,7 @@ export function parseServerMessage(text: string): ServerMessage | null {
           model: raw.model,
           schemaVersion: SCHEMA_VERSION,
           ...(grants === undefined ? {} : { grants }),
+          ...(Array.isArray(cards) && cards.length < 33 && cards.every(name => typeof name === 'string' && /^[a-z]{1,16}$/.test(name)) ? { cards } : {}),
         }
       }
       return null

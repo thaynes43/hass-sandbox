@@ -1,0 +1,163 @@
+/* The Timers card while a timer runs, waits or rings (views/TimerAlarm.svelte). The card's code loads with the first
+   timer. Its styles are here because they pack far smaller beside Home's. Every rule starts with the card. */
+/* A second is all a step of the clock needs: nothing here moves on its own except a ringing bell. */
+.kt { position: relative; }
+.kt .kt-open { position: absolute; inset: 0; }
+.kt .kt-open:active:enabled { transform: none; }
+.kt .kt-open:active + .kt-rows { opacity: 0.7; }
+.kt .kt-rows {
+  position: relative;
+  display: grid;
+  flex: 1;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 0.55vh;
+  min-height: 0;
+  margin: calc(-0.6 * var(--pad));
+  pointer-events: none;
+  --digits: min(2.6vw, 4.65vh);
+}
+.kt .kt-rows[data-rows='3'] { --digits: min(2vw, 3.5vh); }
+.kt .kt-rows button { pointer-events: auto; }
+
+.kt .kt-row {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  column-gap: 0.45vw;
+  min-height: 0;
+  padding-inline: 0.62vw 0.4vw;
+  overflow: hidden;
+  border-radius: var(--inner);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.kt .kt-head { display: grid; min-width: 0; }
+.kt .kt-name {
+  font-size: max(14px, 1.75vh);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.kt .kt-name, .kt .kt-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* One line. Where both parts do not fit, the last one shows: when it is done matters more than how long it was. */
+.kt .kt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  height: 1.35em;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: max(12px, 1.2vh);
+  line-height: 1.35;
+}
+.kt .kt-digits {
+  font-size: var(--digits);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+}
+.kt .kt-long { --digits: min(1.6vw, 2.8vh); }
+.kt [data-rows='2'] > .kt-long { --digits: min(2vw, 3.5vh); }
+.kt [data-status='paused'] > .kt-digits { opacity: 0.5; }
+.kt :is([data-status='unknown'], [data-status='ringing']) > .kt-digits { font-size: max(14px, 1.75vh); font-weight: 400; letter-spacing: 0; opacity: 0.7; }
+
+.kt .kt-button {
+  display: grid;
+  place-items: center;
+  min-width: max(56px, 3.95vw);
+  height: 48px;
+  min-height: 0;
+  max-height: calc(100% - 4px);
+  padding-inline: 4px;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--ink) 15%, transparent);
+  font-size: max(13px, 1.4vh);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.kt .kt-button[data-op='cancel'] { min-width: max(52px, 3.35vw); }
+.kt .kt-button > svg { width: 22px; height: 22px; }
+.kt .kt-button:active:enabled, .kt .kt-busy { background: var(--primary); color: var(--on-primary); }
+.kt .kt-button[data-op='cancel']:is(:active:enabled, .kt-busy) { background: #b91c1c; color: #fff; }
+.kt .kt-button:disabled { opacity: 0.55; }
+
+.kt .kt-bar { position: absolute; inset: auto 0 0; height: 4px; overflow: hidden; background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.kt .kt-bar > span { display: block; height: 100%; background: #f59e0b; transform-origin: 0 0; }
+
+/* The name has the whole width, and what a tap does stands under it. */
+.kt .kt-ring {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  display: grid;
+  grid-template: auto auto / auto minmax(0, 1fr);
+  place-content: center stretch;
+  align-items: center;
+  column-gap: 0.6vw;
+  text-align: left;
+  padding-inline: 0.62vw;
+  border: 2px solid #fcd34d;
+  border-radius: inherit;
+  background: linear-gradient(160deg, #c2410c, #9a3412);
+  color: #fff;
+}
+.kt .kt-ring > svg { width: 2.8vh; height: 2.8vh; grid-row: 1 / 3; color: #fde68a; animation: kt-ring 1s ease-in-out infinite; }
+.kt .kt-ring > .kt-name { font-size: max(15px, 2vh); }
+.kt .kt-hint { font-size: max(12px, 1.4vh); font-weight: 700; line-height: 1.2; }
+.kt .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 88px; }
+.kt .kt-sound {
+  position: absolute;
+  right: 8px;
+  width: 74px;
+  height: 48px;
+  min-height: 0;
+  max-height: calc(100% - 8px);
+  border-radius: 14px;
+  background: #fff3;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+}
+@keyframes kt-ring { 25% { transform: rotate(14deg); } 75% { transform: rotate(-14deg); } }
+@media (prefers-reduced-motion: reduce) { .kt .kt-ring > svg { animation: none; } }
+
+/* One timer has the whole card: its time in the largest type, and buttons as wide as it is. */
+.kt .kt-lone { margin: 0; --digits: min(5.4vw, 9.6vh); }
+.kt .kt-lone > .kt-long { --digits: min(4.4vw, 7.8vh); }
+.kt .kt-lone > .kt-row {
+  grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  padding: 0;
+  overflow: visible;
+  background: none;
+}
+.kt .kt-lone .kt-head { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.kt .kt-lone .kt-name { flex: 0 1 auto; font-size: max(15px, 1.75vh); }
+.kt .kt-lone .kt-meta { flex: none; max-width: 70%; justify-content: flex-end; font-size: max(12px, 1.48vh); }
+.kt .kt-lone .kt-digits { grid-column: 1 / -1; text-align: center; }
+.kt .kt-lone .kt-bar { position: static; grid-area: 3 / 1 / 4 / -1; height: 8px; border-radius: 4px; }
+.kt .kt-lone .kt-button { grid-row: 4; max-height: none; font-size: 16px; }
+.kt .kt-lone .kt-ring { display: flex; flex-direction: column; justify-content: center; text-align: center; inset: calc(-1 * var(--pad)); padding: 8px; border-radius: var(--radius); gap: 0.7vh; }
+.kt .kt-lone .kt-ring > svg { width: 5vh; height: 5vh; }
+.kt .kt-lone .kt-ring > .kt-name { max-width: 100%; font-size: 3.7vh; }
+.kt .kt-lone .kt-hint { font-size: max(13px, 1.67vh); }
+.kt .kt-lone .kt-sound { top: -8px; right: -8px; }
+.kt .kt-say { font-size: max(12px, 1.4vh); opacity: 0.8; }
+
+@media (max-height: 850px) {
+  /* The end time stays whole beside the buttons. */
+  .kt [data-rows='2'] { --digits: 3.5vh; }
+  .kt [data-rows] > .kt-long { --digits: 2.72vh; }
+  .kt .kt-rows:not(.kt-lone) > .kt-row:has(> .kt-sound) > .kt-ring { padding-right: 78px; }
+  .kt .kt-sound { width: 68px; font-size: 12px; }
+  .kt .kt-lone > .kt-row { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) auto auto; gap: 6px; }
+  .kt .kt-lone { --digits: min(3.9vw, 6.9vh); }
+  .kt .kt-lone > .kt-long { --digits: min(2.8vw, 5vh); }
+  .kt .kt-lone .kt-digits { grid-area: 2 / 1; text-align: left; }
+  .kt .kt-lone .kt-bar { height: 6px; }
+  .kt .kt-lone .kt-button { grid-row: 2; min-width: 60px; font-size: 14px; }
+  .kt .kt-lone .kt-button[data-op='cancel'] { min-width: 66px; }
+}

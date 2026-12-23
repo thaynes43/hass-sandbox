@@ -413,7 +413,10 @@ test('the component compiles clean on theme roles, keeps the agreed hooks and st
     } else if (entry.name === 'camera-video.ts' && entry.parentPath.endsWith('/src/views')) {
       assert.equal(text.match(/createObjectURL/g)?.length, 1)
       assert.ok(text.includes('URL.createObjectURL(source)'))
-    } else if (entry.name !== 'Photo.svelte') assert.doesNotMatch(text, /createObjectURL/)
+    } else if (entry.name === 'carousel.ts' && entry.parentPath.endsWith('/src/core')) {
+      assert.equal(text.match(/createObjectURL/g)?.length, 1)
+      assert.ok(text.includes('URL.createObjectURL(image)'))
+    } else assert.doesNotMatch(text, /createObjectURL/)
     assert.doesNotMatch(text, /tests\/|mountFrame|createFrame/, `${entry.name} does not reach into the tests`)
   }
 })

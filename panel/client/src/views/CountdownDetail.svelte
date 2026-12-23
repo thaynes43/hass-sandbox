@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { CountdownFace, CountdownPin } from '../core/countdown-view.ts'
+  import type { CountdownFace, CountdownPin } from '../core/countdown-sheet.ts'
 
   type Pins = Readonly<Record<string, CountdownPin | null>>
 
@@ -19,12 +19,15 @@
 
 <script lang="ts">
   import FactCard from './FactCard.svelte'
+  import Carousel from './Carousel.svelte'
   import CountdownSettings from './CountdownSettings.svelte'
+  import CountdownWords from './CountdownWords.svelte'
   import Photo from './Photo.svelte'
   import {
-    countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns,
-  } from '../core/countdown-view.ts'
-  import { keyStep, swipeStep, type KeyPress } from '../core/notice-view.ts'
+    countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
+  } from '../core/countdown-sheet.ts'
+  import { countdownScenes } from '../core/countdown-view.ts'
+  import { keyStep, type KeyPress } from '../core/notice-detail.ts'
   import { type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
 
@@ -40,7 +43,6 @@
   let managing = $state.raw(false)
   let pins: Pins = $state.raw({})
   let root: { checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean } | undefined = $state.raw()
-  let touch: globalThis.PointerEvent | null = null
   const faces = $derived(countdownSheets(entries, now).map((sheet) =>
     countdownFace(sheet, Object.hasOwn(pins, sheet.entry.key) ? pins[sheet.entry.key] : null)))
 
@@ -68,17 +70,6 @@
     event.preventDefault()
     turn(face, step)
   }
-
-  // A mouse keeps its drag for selecting text. A vertical move scrolls and ends here as a cancel.
-  function down(event: globalThis.PointerEvent): void {
-    touch = event.isPrimary && event.pointerType !== 'mouse' ? event : null
-  }
-
-  function up(face: CountdownFace, event: globalThis.PointerEvent): void {
-    const start = touch
-    touch = null
-    if (start?.pointerId === event.pointerId) turn(face, swipeStep(event.clientX - start.clientX, event.clientY - start.clientY))
-  }
 </script>
 
 <svelte:window {onkeydown} />
@@ -96,44 +87,26 @@
     {:else}
       <article class="sheet" class:split={shown !== null} data-testid="detail-{entry.key}">
         {#if shown}
-          <div
-            class="card hero feature"
-            role="group"
-            aria-label="Countdown {face.at + 1} of {rows.length}"
-            data-testid="countdown-active"
-            data-view={live ? 'live' : 'browse'}
-            onpointerdown={down}
-            onpointerup={(event) => up(face, event)}
-            onpointercancel={() => (touch = null)}
-          >
-            {#if faces.length === 1 && shown.art}
-              <Photo art revision={shown.art} />
-            {/if}
-            <span class="tag">{shown.active ? 'Active countdown' : 'Selected countdown'}</span>
-            <p class="name">{shown.title}</p>
-            {#if shown.subtitle}
-              <p class="title" data-testid="countdown-subtitle">{shown.subtitle}</p>
-            {/if}
-            <p class="count" class:warn={shown.now}>{shown.text}</p>
-            {#if shown.when}
-              <p class="title">{shown.when}</p>
-            {/if}
-            {#if countdownTurns(face)}
-              <nav aria-label="{entry.label} selection">
-                <button type="button" class="chip step" aria-label="Previous countdown" data-testid="countdown-previous" onclick={() => turn(face, -1)}>
-                  <Icon name="back" />
-                </button>
-                <span data-testid="countdown-position">{face.at + 1} of {rows.length}</span>
-                <button type="button" class="chip step" aria-label="Next countdown" data-testid="countdown-next" onclick={() => turn(face, 1)}>
-                  <Icon name="next" />
-                </button>
-                {#if !live}
-                  <button type="button" class="chip step" data-testid="countdown-live" onclick={() => place(entry.key, null)}>
-                    <Icon name="undo" />{active ? 'Show active' : 'Clear selection'}
-                  </button>
-                {/if}
-              </nav>
-            {/if}
+          {@const scenes = countdownScenes(rows)}
+          <div class="card feature" role="group" aria-label="Countdown {face.at + 1} of {rows.length}"
+            data-testid="countdown-active" data-view={live ? 'live' : 'browse'}>
+            <div class="stage">
+              <Carousel slides={scenes} at={sceneOf(scenes, shown)} icon="countdown"
+                label="{entry.label} selection" turn={(step) => turn(face, step)}>
+                {#snippet children({ row })}<CountdownWords {row} />{/snippet}
+                {#snippet foot()}
+                  <span class="grow">
+                    <span class="title">{shown.when || shown.title}</span>
+                    <span class="muted" data-testid="countdown-position">{shown.active ? 'On Home now' : 'Selected here'} · {face.at + 1} of {rows.length}</span>
+                  </span>
+                  {#if !live}
+                    <button type="button" class="chip" data-testid="countdown-live" onclick={() => place(entry.key, null)}>
+                      <Icon name="undo" />{active ? 'Show active' : 'Clear selection'}
+                    </button>
+                  {/if}
+                {/snippet}
+              </Carousel>
+            </div>
           </div>
         {/if}
         <div class="list">
@@ -154,6 +127,9 @@
               data-testid="countdown-row"
               onclick={() => place(entry.key, countdownPin(row))}
             >
+              <span class="thumb">
+                {#if row.art}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}
+              </span>
               <span class="grow">
                 <span class="title">{row.title}</span>
                 {#if row.subtitle}
@@ -214,44 +190,30 @@
   .feature {
     position: sticky;
     top: 0;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: clamp(6px, 1vh, 12px);
-    padding: 1.4vh 1vw;
-    overflow-wrap: anywhere;
-    touch-action: pan-y;
   }
 
-  .feature :global(.art) { height: clamp(110px, 44vh - 173px, 320px); pointer-events: none; }
+  /* The whole picture, in the shape of the Home card. */
+  .stage :global(.deck) { height: auto; gap: 12px; }
+  .stage :global(.deck-view) { aspect-ratio: 460 / 269; border-radius: var(--inner); }
+  .stage :global(.deck-slide) { container-type: size; grid-template: 100% / 100%; }
+  .stage :global(.deck-slide > *) { grid-area: 1 / 1; }
+  .stage :global(.deck-bar) { gap: 8px; min-height: 56px; }
+  .stage .grow > span { display: block; }
 
-  .name {
-    font: 600 clamp(28px, 3vw, 48px)/1.16 var(--font);
-    letter-spacing: -1.5px;
-  }
-
-  .count {
-    font: 600 clamp(38px, 3.6vw, 72px)/1.18 var(--font);
-    letter-spacing: -1px;
-    border-radius: var(--card);
-  }
-
-  .count.warn {
-    padding: 0 28px;
-  }
-
-  nav {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    font: var(--title);
-  }
-
-  .step {
+  .thumb {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 108px;
+    height: 64px;
+    overflow: hidden;
+    border-radius: var(--inner);
     background: var(--high);
-    color: var(--ink);
+    color: var(--muted);
   }
+
+  .thumb :global(.art) { height: 100%; }
+  .thumb > :global(svg) { width: 28px; height: 28px; }
 
   .list {
     display: grid;
@@ -270,7 +232,7 @@
   .row {
     gap: 16px;
     min-height: 96px;
-    padding: 16px 24px;
+    padding: 14px 20px 14px 14px;
     overflow-wrap: anywhere;
   }
 
@@ -293,5 +255,14 @@
 
   .left.warn {
     padding: 4px 16px;
+  }
+
+  /* The name and the date keep one line each beside the time. */
+  @media (max-height: 850px) {
+    .split .row { gap: 12px; min-height: 84px; padding: 10px 14px 10px 10px; font-size: 18px; }
+    .split .thumb { width: 92px; height: 54px; }
+    .split .left { font-size: 26px; }
+    .stage .title { font-size: 20px; }
+    .stage .muted { font-size: 18px; }
   }
 </style>

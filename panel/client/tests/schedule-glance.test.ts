@@ -3,10 +3,12 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { compile } from 'svelte/compiler'
 import { planCard } from '../src/core/card.ts'
-import { schoolBoard, scheduleGlance } from '../src/core/school-view.ts'
+import { schoolBoard } from '../src/core/school-view.ts'
+import { readSchool } from '../src/core/school-wire.ts'
 import { describe, readView, type Entry } from '../src/core/view-model.ts'
 
-// Synthetic rows only. No school, class, note or date here is a real one.
+// Synthetic rows only. No school, class, note or date here is a real one. The gateway words the card itself;
+// gateway/tests/test_school_card.py covers the days, the reasons and the faults.
 // Noon in New York on Tuesday 15 December 2026.
 const NOW = Date.UTC(2026, 11, 15, 17)
 const TODAY = { date: '2026-12-15', day: 3, note: '', icons: ['flask', 'palette', 'calculator-variant'] }
@@ -18,67 +20,30 @@ const WEEK = [
 ]
 const sensor = { label: 'Schedule', group: 'schedule', kind: 'sensor', state: SUMMARY, attributes: {}, schoolDays: WEEK }
 
+/** The entry as the sheet reads it when it opens. */
 function entries(scheduleGlance: unknown, changes: Record<string, unknown> = {}): readonly Entry[] {
-  return readView('home', { classes: { ...sensor, scheduleGlance, ...changes } }).entries
+  return readView('home', { classes: { ...sensor, scheduleGlance, ...changes } }).entries.map(readSchool)
 }
 
-function glance(rows: unknown, changes: Record<string, unknown> = {}, now = NOW) {
-  return scheduleGlance(entries(rows, changes), now)
-}
+const dates = (rows: unknown) => entries(rows)[0].scheduleGlance
 
-test('today and the next rotation are read in the publisher order with their day, icons and note', () => {
-  const read = glance([{ ...TODAY, debug: 'internal' }, NEXT])
-  assert.deepEqual(read, {
-    rows: [{ ...TODAY, when: 'Today', dateLabel: 'Dec 15' }, { ...NEXT, when: 'Wed', dateLabel: 'Dec 16' }],
-    partial: false,
-  })
-  // One row is enough: today alone, or the next rotation alone on a day without school.
-  assert.deepEqual(glance([TODAY])?.rows.map((row) => row.when), ['Today'])
-  assert.deepEqual(glance([NEXT])?.rows.map((row) => row.when), ['Wed'])
-  // The next rotation may be past the week. A weekday alone would then name the wrong date.
-  const far = (date: string) => glance([TODAY, { ...NEXT, date }])?.rows[1].when
-  assert.deepEqual([far('2026-12-21'), far('2026-12-22'), far('2027-01-04')], ['Mon', 'Dec 22', 'Jan 4'])
-})
-
-test('today is the civil date in New York, and a row before it sends the card back to the text', () => {
-  // 04:30 UTC on the 16th is still the 15th in New York.
-  assert.equal(glance([TODAY, NEXT], {}, Date.UTC(2026, 11, 16, 4, 30))?.rows[0].when, 'Today')
-  // After midnight there the published today is yesterday: nothing is renamed or dropped to fit.
-  assert.equal(glance([TODAY, NEXT], {}, Date.UTC(2026, 11, 16, 5, 30)), null)
-  assert.equal(glance([TODAY], {}, Date.UTC(2026, 11, 16, 5, 30)), null)
-  assert.equal(glance([NEXT], {}, Date.UTC(2026, 11, 16, 5, 30))?.rows[0].when, 'Today')
-  for (const clock of [NaN, Infinity, 9e15]) assert.equal(glance([TODAY, NEXT], {}, clock), null)
-})
-
-test('partial shows from the summary or from a row of the week, and not otherwise', () => {
-  assert.equal(glance([TODAY, NEXT], { state: `Partial · ${SUMMARY}` })?.partial, true)
-  assert.equal(glance([TODAY, NEXT], { schoolDays: WEEK.map((day) => ({ ...day, status: 'partial' })) })?.partial, true)
-  assert.equal(glance([TODAY, NEXT], { schoolDays: undefined })?.partial, false)
-  assert.equal(glance([TODAY, NEXT], { state: `About Partial · ${SUMMARY}` })?.partial, false)
-})
-
-test('a day without classes or with only a note is kept beside a day that has classes', () => {
-  const none = { date: '2026-12-15', day: null, note: 'No school', icons: [] }
-  assert.deepEqual(glance([none, NEXT])?.rows[0], { ...none, when: 'Today', dateLabel: 'Dec 15' })
-  assert.deepEqual(glance([{ ...TODAY, icons: [] }, NEXT])?.rows[0].icons, [])
-  // No day with icons anywhere: the text says more than two bare rows would.
-  assert.equal(glance([none]), null)
-  assert.equal(glance([{ ...TODAY, icons: [] }, { ...NEXT, day: null }]), null)
-  // A hollow row is never drawn.
-  assert.equal(glance([TODAY, { date: '2026-12-16', day: null, note: '', icons: [] }]), null)
-  assert.equal(glance([TODAY, { date: '2026-12-16', day: null, note: '  ', icons: [] }]), null)
-})
-
-test('a note is retained up to 80 units, and an unknown icon token is kept for the neutral shape', () => {
+test('the sheet reads the dated rotations with their day, icons and note, and nothing else', () => {
+  assert.deepEqual(dates([{ ...TODAY, debug: 'internal' }, NEXT]), [TODAY, NEXT])
+  const off = { date: '2026-12-15', day: null, note: 'No school', icons: [] }
+  for (const rows of [[TODAY], [NEXT], [off], [off, NEXT], [{ ...TODAY, icons: [] }]]) assert.deepEqual(dates(rows), rows)
+  // A hollow row is never read.
+  for (const note of ['', '  ']) assert.equal(dates([TODAY, { date: '2026-12-16', day: null, note, icons: [] }]), undefined)
   const note = `${'n'.repeat(78)}😀`
-  assert.equal(glance([{ ...TODAY, note }])?.rows[0].note, note)
-  assert.equal(glance([{ ...TODAY, note: `${note}!` }]), null)
-  assert.deepEqual(glance([{ ...TODAY, icons: ['home', 'telescope', 'flask'] }])?.rows[0].icons, ['home', 'telescope', 'flask'])
-  assert.equal(glance([{ ...TODAY, icons: Array(9).fill('school') }])?.rows[0].icons.length, 9)
+  assert.equal(dates([{ ...TODAY, note }])?.[0].note, note)
+  assert.equal(dates([{ ...TODAY, note: `${note}!` }]), undefined)
+  // An unknown icon token is kept for the neutral shape.
+  assert.deepEqual(dates([{ ...TODAY, icons: ['home', 'telescope', 'flask'] }])?.[0].icons, ['home', 'telescope', 'flask'])
+  assert.equal(dates([{ ...TODAY, icons: Array(9).fill('school') }])?.[0].icons.length, 9)
 })
 
 test('a malformed glance is dropped whole and the summary, the week and the detail stay as they were', () => {
-  const plain = readView('home', { classes: sensor }).entries
+  const plain = entries(undefined)
+  const readings = (list: readonly Entry[]) => list.map((entry) => ({ ...entry, school: undefined }))
   for (const [name, rows] of Object.entries({
     missing: undefined,
     null: null,
@@ -119,8 +84,7 @@ test('a malformed glance is dropped whole and the summary, the week and the deta
   })) {
     const read = entries(rows)
     assert.equal(read[0].scheduleGlance, undefined, name)
-    assert.deepEqual(read, plain, name)
-    assert.equal(scheduleGlance(read, NOW), null, name)
+    assert.deepEqual(readings(read), readings(plain), name)
   }
   // The fallback is the reading the card had before: the summary as a wrapped note, and the same week behind it.
   const [entry] = plain
@@ -129,23 +93,18 @@ test('a malformed glance is dropped whole and the summary, the week and the deta
   assert.equal(schoolBoard(entry.schoolDays, NOW)?.days[0].rows[0].text, 'Science, Art, Math')
 })
 
-test('only a Home schedule sensor with a reading carries the glance, and the week keeps its class names', () => {
+test('only a Home schedule sensor carries the dated rotations, and the week keeps its class names', () => {
   const rows = [TODAY, NEXT]
-  for (const changes of [{ group: 'lunch' }, { group: 'board' }, { kind: 'input_text' }, { state: null }, { state: 'unavailable' }, { state: 'unknown' }]) {
+  for (const changes of [{ group: 'lunch' }, { group: 'board' }, { kind: 'input_text' }, { state: 'unavailable' }, { state: 'unknown' }]) {
     assert.equal(entries(rows, changes)[0].scheduleGlance, undefined, JSON.stringify(changes))
   }
   assert.equal(readView('kitchen', { classes: { ...sensor, scheduleGlance: rows } }).entries.length, 0)
-  // Two entries in the group: the card lists both as before.
-  const two = readView('home', { a: { ...sensor, scheduleGlance: rows }, b: { ...sensor, scheduleGlance: rows } }).entries
-  assert.equal(scheduleGlance(two, NOW), null)
-  assert.equal(scheduleGlance([], NOW), null)
+  // Out of season there is no reading, and the rotation stays for the sheet.
+  assert.deepEqual(entries(rows, { state: null })[0].scheduleGlance, rows)
   // The glance adds to the entry and takes nothing from it.
   const [entry] = entries(rows)
-  assert.deepEqual({ ...entry, scheduleGlance: undefined }, { ...readView('home', { classes: sensor }).entries[0], scheduleGlance: undefined })
+  assert.deepEqual({ ...entry, scheduleGlance: undefined, school: undefined }, { ...entries(undefined)[0], scheduleGlance: undefined, school: undefined })
   assert.deepEqual(schoolBoard(entry.schoolDays, NOW)?.days.slice(0, 2).map((day) => day.rows[0].text), ['Science, Art, Math', 'Club, Music — Early release'])
-  // Other groups are read as before, glance field or not.
-  const other = { label: 'Lunch', group: 'lunch', kind: 'sensor', state: 'Soup', attributes: {} }
-  assert.deepEqual(readView('home', { menu: { ...other, scheduleGlance: rows } }).entries, readView('home', { menu: other }).entries)
 })
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -153,12 +112,14 @@ const card = read('../src/views/GroupCard.svelte')
 const rowsView = read('../src/views/ScheduleGlance.svelte')
 const icon = read('../src/shell/Icon.svelte')
 
-test('the card gives two rotation rows the full card and keeps notes in detail', () => {
+test('the card gives two rotation rows the full card, with a mark for an early release', () => {
   for (const [name, source] of [['GroupCard.svelte', card], ['ScheduleGlance.svelte', rowsView], ['Icon.svelte', icon]] as const) {
     assert.deepEqual(compile(source, { filename: name, generate: 'client' }).warnings.map((warning) => warning.code), [], name)
   }
-  assert.ok(card.includes("group === 'schedule' ? scheduleGlance(entries, $now) : null"))
-  assert.match(card, /\{:else if schedule\}\s*<ScheduleGlance rows=\{schedule\.rows\} partial=\{schedule\.partial\} \/>/)
+  // One sensor fills the card. Two in the group list both readings instead.
+  assert.ok(card.includes('entries.length === 1 ? entries[0].schoolCard : undefined'))
+  assert.ok(card.includes("group === 'schedule' && school?.rows.length ? school : null"))
+  assert.match(card, /\{:else if schedule\}\s*<ScheduleGlance card=\{schedule\} \{fresh\} \/>/)
   assert.ok(card.includes('class:schedule-ready={!!schedule}'))
   assert.ok(card.includes('.schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }'))
   // The summary fallback keeps its existing line budget.
@@ -166,18 +127,18 @@ test('the card gives two rotation rows the full card and keeps notes in detail',
   assert.equal(card.match(/<button\b/g)?.length, 1)
 
   const markup = rowsView.replace(/<(script|style)[\s\S]*?<\/\1>/g, '')
-  assert.match(markup, /^\s*<span class="rotation" data-testid="schedule-glance">\s*\{#each rows as row, at \(row\.date\)\}\s*<span class="rotation-row" data-testid="schedule-row" data-date=\{row\.date\}>/)
+  assert.match(markup, /^\s*<span class="rotation" data-testid="schedule-glance">\s*\{#each card\.rows as row, at \(at\)\}\s*<span class="rotation-row" data-testid="schedule-row">/)
   assert.ok(markup.includes('<Icon name={icon} set="subject" />'))
-  for (const part of ['{row.when}', '{row.dateLabel}', "{row.day ?? '–'}", 'No classes listed', 'No school', 'schedule-partial']) assert.ok(markup.includes(part), part)
-  assert.doesNotMatch(markup, /row\.note|note-chip/)
-  assert.match(markup, /\{#if partial && at === 0\}/)
+  for (const part of ["{fresh ? row.when : ''}", '{row.title}', "{row.day ?? '–'}", '{row.text}', 'schedule-partial']) assert.ok(markup.includes(part), part)
+  assert.match(markup, /\{#if row\.text && row\.icons\.length\}\s*<span class="rotation-note" data-testid="schedule-note"><Icon name="clock-alert" \/><span>\{row\.text\}<\/span><\/span>/)
+  assert.match(markup, /\{#if card\.flag && !at\}/)
   // Text and local outlines only: nothing to press, load or inject.
   assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))].sort(), ['Icon', 'span'])
   for (const source of [rowsView, icon]) {
     assert.doesNotMatch(source, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:/)
   }
-  assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><\/svg>/)
-  // Notes do not enter the icon grid or change its equal column allocation.
+  assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><path class="sun" d=\{name === 'weather-partlycloudy' \? '[^']+' : null\} \/><\/svg>/)
+  // The mark is one more equal column beside the classes.
   assert.match(rowsView, /grid-auto-rows: minmax\(0, 1fr\)/)
   assert.match(rowsView, /grid-auto-columns: minmax\(0, 1fr\)/)
   assert.match(rowsView, /width: min\(30px, 100%\)/)

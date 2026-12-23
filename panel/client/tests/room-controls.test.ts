@@ -3,7 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { Model } from '../src/core/protocol.ts'
-import { DEFAULT_TIMINGS, PanelSession, type SessionState } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DEFAULT_TIMINGS, type SessionState } from '../src/core/session.ts'
 import { writable } from '../src/core/store.ts'
 import {
   ACTION_IDS,

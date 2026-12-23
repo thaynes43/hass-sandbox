@@ -11,8 +11,10 @@ import random
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from panel_gateway.art_reference import COVER_KEYS, IDLE_URL_KEY, idle_art, player_cover
 from panel_gateway.board_frame import board_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -20,9 +22,14 @@ from panel_gateway.checker_rows import compact_checkers
 from panel_gateway.clock import Clock, wait_for
 from panel_gateway.config import Limits
 from panel_gateway.countdown_rows import compact_countdown, compact_countdowns
-from panel_gateway.forecast import Row, sanitize_daily
+from panel_gateway.forecast import Row, sanitize_daily, sanitize_hourly
 from panel_gateway.movie_rows import listing
-from panel_gateway.photo_reference import PHOTO_URL_KEY, photo_reference
+from panel_gateway.photo_reference import (
+    PHOTO_OPTIONS_KEY,
+    PHOTO_URL_KEY,
+    photo_names,
+    photo_reference,
+)
 from panel_gateway.policy import (
     LAST_CHANGED_MARKER,
     AttributeValue,
@@ -32,6 +39,7 @@ from panel_gateway.policy import (
 )
 from panel_gateway.summaries import compact_notifications
 from panel_gateway.transport import Connection, Transport
+from panel_gateway.weather_home import SUN, sun_row
 
 log = logging.getLogger("panel_gateway.upstream")
 
@@ -39,6 +47,11 @@ _MAX_STATE_LEN = 255
 _MAX_CONTEXT_LEN = 64
 _OBSERVATIONS_PER_ENTITY = 8
 _NOT_CONTROLLABLE = frozenset({"unavailable", "unknown"})
+# The states whose change time is kept, for the entities that opt in.
+_TIMED_STATES: Mapping[str, frozenset[str]] = {
+    "cover": frozenset({"open", "opening", "closed", "closing"}),
+    "lock": frozenset({"locked", "locking", "unlocked", "unlocking", "jammed", "open", "opening"}),
+}
 _MAX_ATTRIBUTE_STR = 255
 _MAX_ATTRIBUTE_NUMBER = 1e15
 _MAX_JSON = 65536
@@ -62,6 +75,14 @@ def attribute_value(value: object) -> AttributeValue | None:
     return None
 
 
+def color_text(value: object) -> str | None:
+    """HA's ``[hue, saturation]`` as whole-number text, or ``None`` when it is not one."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2 or any(type(n) not in (int, float) for n in value):
+        return None
+    hue, saturation = value
+    return f"{round(hue)},{round(saturation)}" if 0 <= hue <= 360 and 0 <= saturation <= 100 else None
+
+
 def _json_size(value: object) -> int | None:
     try:
         return len(json.dumps(value, allow_nan=False, separators=(",", ":")))
@@ -71,6 +92,10 @@ def _json_size(value: object) -> int | None:
 
 def upstream_value(key: str, raw: object, updated: object = None) -> object:
     """Retain one bounded JSON value only for a declared Home summary field."""
+    if key == "hs_color":
+        return color_text(raw)
+    if key == "supported_color_modes":
+        return ",".join(raw) if isinstance(raw, list) and all(isinstance(m, str) and len(m) < 16 for m in raw[:12]) and len(raw) <= 12 else None
     if key == "categories":
         # Cache only plain display rows and, server-only, each row's poster path in its
         # exact published shape. No artwork field ever enters the view model.
@@ -78,6 +103,15 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
     if key == PHOTO_URL_KEY:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
         return photo_reference(raw)
+    if key == IDLE_URL_KEY:
+        # Only the exact placeholder path of the notices publisher, and server-only as well.
+        return idle_art(raw)
+    if key == PHOTO_OPTIONS_KEY:
+        # The names beside it on the photo frame's picker, kept whole or not at all.
+        return photo_names(raw)
+    if key in COVER_KEYS:
+        # Only which player it names and the cover's hash: never HA's access token, and no path.
+        return player_cover(raw)
     if key == _CHECKER_KEY:
         # Keep only fixed checker rows and sanitized, bounded results.
         # Discard IDs, arbitrary names, links and free text (OP1329, OP1393).
@@ -133,6 +167,9 @@ class UpstreamError(Exception):
 
 _Observation = tuple[int, str | None, Mapping[str, str], Mapping[str, object], bool]
 _EMPTY: Mapping[str, object] = {}
+_Forecast = tuple[str, str]  # weather entity, and sun, daily or hourly
+_KEPT_FORECAST = 900.0  # as old as a calendar reading may get
+Reading = tuple[str, int | None]  # a state, and when HA last changed it
 
 
 class UpstreamListener(Protocol):
@@ -177,11 +214,13 @@ class Upstream:
         limits: Limits,
         attribute_keys: Mapping[str, frozenset[str]] | None = None,
         forecast_entities: frozenset[str] = frozenset(),
+        weather_extras: bool = False,
         observed_attributes: Mapping[str, frozenset[str]] | None = None,
         last_changed_entities: frozenset[str] = frozenset(),
         observed_states: frozenset[str] = frozenset(),
         unknown_calls: frozenset[ServiceCall] = frozenset(),
         photo_settings: bool = False,
+        optional_entities: frozenset[str] = frozenset(),
     ) -> None:
         self._transport = transport
         self._url = url
@@ -249,9 +288,25 @@ class Upstream:
         )
         self._forecast_demand: frozenset[str] = frozenset()
         self.forecasts: dict[str, list[Row]] = {}
-        self._fc_subs: dict[str, int] = {}  # subscriptions on the current connection, including pending removals
-        self._fc_ids: dict[int, str] = {}  # subscription id -> entity for messages we still accept
-        self._fc_unsupported: set[str] = set()  # HA refused it during its current period of eligibility
+        self.hourly: dict[str, list[Row]] = {}
+        self.updated: dict[str, float] = {}  # when HA last updated a forecast entity, in epoch seconds
+        self.sun: dict[str, Row] = {}  # the sun beside each weather entity
+        self._fc_rows: dict[str, dict[str, Any]] = {"sun": self.sun, "daily": self.forecasts, "hourly": self.hourly}
+        # Each wanted entity has a daily subscription and, when asked for, one for the hours and
+        # one for the sun. Each stands alone: HA may refuse, delay or never answer it, and
+        # neither the entity subscription nor a snapshot ever waits for it.
+        self._fc_kinds = ("sun", "daily", "hourly") if weather_extras else ("daily",)
+        self._fc_kept: dict[_Forecast, tuple[float, Any]] = {}  # the last rows, from when nobody read them any more
+        self._fc_subs: dict[_Forecast, int] = {}  # subscriptions on the current connection, including pending removals
+        self._fc_ids: dict[int, _Forecast] = {}  # subscription id -> forecast for messages we still accept
+        self._fc_unsupported: set[_Forecast] = set()  # HA refused it during its current period of eligibility
+        # Entities read beside the views in one subscription of their own. No view waits for it,
+        # and a refusal is not asked again on this connection.
+        self._optional_entities = optional_entities - entity_ids
+        self._optional_desired: frozenset[str] = frozenset()
+        self._optional_sub: tuple[int, frozenset[str]] | None = None
+        self._optional_refused: frozenset[str] = frozenset()
+        self.optional: dict[str, Reading] = {}
 
     def configure_card_fields(self, fields: Mapping[str, frozenset[str]]) -> None:
         """Opt in only already mapped entities. This never changes subscription scope."""
@@ -295,12 +350,14 @@ class Upstream:
             self._task = None
 
     async def set_scope(
-        self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None
+        self, entities: frozenset[str], *, forecast_demand: frozenset[str] | None = None,
+        optional: frozenset[str] = frozenset(),
     ) -> None:
-        """Set both scopes before yielding to the worker.
+        """Set every scope before yielding to the worker.
 
         Forecast demand may further restrict the configured forecast entities in scope.
         """
+        self._optional_desired = optional & self._optional_entities
         self.desired = entities & self.entity_ids
         forecasts = self._forecast_entities & self.desired
         if forecast_demand is not None:
@@ -309,7 +366,7 @@ class Upstream:
         self._forecast_demand = forecasts
         changed = False
         for eid in dropped:
-            changed |= self._drop_forecast(eid)
+            changed |= self._drop_forecast(eid, keep=True)
         if changed:
             self._notify()
         self._scope_version += 1
@@ -323,7 +380,10 @@ class Upstream:
         # which converges on whatever scope is desired by the time it runs.
         await asyncio.shield(fut)
 
-    async def call_service(self, call: ServiceCall, generation: int) -> Dispatch:
+    async def call_service(
+        self, call: ServiceCall, generation: int, sending: Callable[[], None] | None = None,
+    ) -> Dispatch:
+        """``sending`` is told only once every check has passed and the call is on its way."""
         if call not in self._allowed_calls or call.entity_id not in self.entity_ids or not call.well_formed:
             raise PolicyError("service_not_allowed")
         conn = self._conn
@@ -345,6 +405,8 @@ class Upstream:
         if data is not None:
             msg["service_data"] = data
         mark = self._obs_seq
+        if sending is not None:
+            sending()
         reply = await self._request(conn, msg, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
@@ -358,7 +420,7 @@ class Upstream:
 
         if not self._photo_settings or generation != self.generation or not self.scope_ready(PUBLISHERS):
             raise UpstreamError("unavailable")
-        if command in {"toggle_pause", "set_interval", "set_pause_auto_resume", "next", "previous"}:
+        if command in {"toggle_pause", "set_interval", "set_pause_auto_resume", "next", "previous", "select"}:
             script = "wall_display_photo_frame_relay"
         elif command in {"update_config", "sync_filter", "refresh_now"}:
             script = "immich_fetcher_relay"
@@ -374,6 +436,23 @@ class Upstream:
         }, self._limits.service_timeout)
         if reply.get("type") != "result" or reply.get("success") is not True:
             raise UpstreamError("service_failed")
+
+    async def five_minute_means(self, entity_id: str, start: int, generation: int) -> object:
+        """HA's own means of one subscribed sensor since ``start`` (epoch seconds). Reads only."""
+        conn = self._conn
+        if (
+            conn is None or generation != self.generation or not entity_id.startswith("sensor.")
+            or not self.scope_ready(frozenset({entity_id}))
+        ):
+            raise UpstreamError("unavailable")
+        reply = await self._request(conn, {
+            "type": "recorder/statistics_during_period", "statistic_ids": [entity_id], "period": "5minute", "types": ["mean"],
+            "start_time": datetime.fromtimestamp(start, UTC).isoformat(),
+        }, self._limits.service_timeout)
+        found = reply.get("result")
+        if reply.get("type") != "result" or reply.get("success") is not True or not isinstance(found, dict):
+            raise UpstreamError("history_failed")
+        return found.get(entity_id, [])
 
     def scope_ready(self, entities: frozenset[str]) -> bool:
         """True when HA is available and has sent the first event for every entity in ``entities``.
@@ -562,6 +641,7 @@ class Upstream:
                 if conn is self._conn:
                     try:
                         await self._sync_forecasts(conn)
+                        await self._sync_optional(conn)
                     except OSError as exc:  # the socket is gone; the reader ends this connection
                         log.info("upstream forecast sync failed kind=%s", type(exc).__name__)
                         return
@@ -605,7 +685,9 @@ class Upstream:
             self._sub_id = None  # events for the old subscription are ignored from here on
             self.subscribed = frozenset()
             self._clear_state()
-            self.forecasts.clear()  # subscriptions are dropped by the forecast sync that follows
+            self.forecasts.clear()
+            self.hourly.clear()
+            self.sun.clear()  # subscriptions are dropped by the forecast sync that follows
         if old is not None:
             reply = await self._request(
                 conn,
@@ -647,6 +729,7 @@ class Upstream:
                 self._conn = None
                 self._sub_id = None
                 self.subscribed = frozenset()
+                self._reset_optional()
                 if self._reset_forecasts():
                     self._notify()
                 for fut in self._pending.values():
@@ -687,6 +770,9 @@ class Upstream:
             if isinstance(mid, int) and mid in self._fc_ids:
                 self._forecast_message(mid, msg)
                 continue
+            if self._optional_sub is not None and mid == self._optional_sub[0]:
+                self._optional_message(msg)
+                continue
             if kind == "event" and isinstance(msg.get("event"), dict) and mid is not None:
                 before = self._forecast_wanted()
                 if nxt is not None and mid == nxt[0] and not nxt[2].done():
@@ -702,8 +788,8 @@ class Upstream:
                 else:
                     continue
                 after = self._forecast_wanted()
-                for eid in before - after:
-                    self._drop_forecast(eid)
+                for eid in (before | self._forecast_demand & self.subscribed) - after:
+                    self._drop_forecast(eid, keep=eid not in self.subscribed)
                 if after != before and self._scope_kick is not None:
                     self._scope_kick.set()
                 self._notify()
@@ -723,6 +809,7 @@ class Upstream:
         self.states.clear()
         self.attributes.clear()
         self.card_attributes.clear()
+        self.updated.clear()
         self._contexts.clear()
         self.state_revision += 1
 
@@ -833,84 +920,164 @@ class Upstream:
     def _forecast_wanted(self) -> frozenset[str]:
         return frozenset(eid for eid in self._forecast_demand if self._forecast_eligible(eid))
 
-    def _drop_forecast(self, eid: str) -> bool:
+    def forecast(self, eid: str, kind: str) -> Any:
+        """HA's rows, or the last ones of before until HA answers the subscription that replaces theirs."""
+        rows = self._fc_rows[kind].get(eid)
+        kept = self._fc_kept.get((eid, kind))
+        if rows is None and kept and self._forecast_eligible(eid) and self._clock.now() - kept[0] <= _KEPT_FORECAST:
+            return kept[1]
+        return rows
+
+    def _drop_forecast(self, eid: str, *, keep: bool = False) -> bool:
+        """End its forecasts. ``keep`` their rows for a reader that comes back, unless its state is unusable."""
         # Retain the old ID for unsubscribe. Messages for it are invalid immediately,
         # including when demand or a usable state returns before the worker runs.
-        sub_id = self._fc_subs.get(eid)
-        if sub_id is not None:
-            self._fc_ids.pop(sub_id, None)
-        self._fc_unsupported.discard(eid)
-        return self.forecasts.pop(eid, None) is not None
+        had = False
+        for kind in self._fc_kinds:
+            sub_id = self._fc_subs.get((eid, kind))
+            if sub_id is not None:
+                self._fc_ids.pop(sub_id, None)
+            self._fc_unsupported.discard((eid, kind))
+            rows = self._fc_rows[kind].pop(eid, None)
+            had |= rows is not None
+            if not keep:
+                self._fc_kept.pop((eid, kind), None)
+            elif rows is not None:
+                self._fc_kept[eid, kind] = self._clock.now(), rows
+        return had
 
     def _reset_forecasts(self) -> bool:
         """Forget every forecast subscription and row (a new or lost connection)."""
-        had = bool(self.forecasts)
-        self.forecasts.clear()
+        had = any(self._fc_rows.values())
+        for rows in self._fc_rows.values():
+            rows.clear()
+        self._fc_kept.clear()
         self._fc_subs.clear()
         self._fc_ids.clear()
         self._fc_unsupported.clear()
         return had
 
     async def _sync_forecasts(self, conn: Connection) -> None:
-        """Hold one daily forecast subscription per wanted entity. Scope worker only.
+        """Hold one subscription per wanted entity and kind of forecast. Scope worker only.
 
         Messages are sent without waiting for HA's result: the reader handles results and
         events, so a slow or refused forecast never delays a scope move or its ack. An entity
         that leaves the wanted set is forgotten before its unsubscribe is sent, so anything
         HA still sends for it is ignored. A refused unsubscribe is harmless and ignored.
         """
-        for eid, sub_id in sorted(self._fc_subs.items()):
+        for held, sub_id in sorted(self._fc_subs.items()):
             if sub_id in self._fc_ids:
                 continue
-            self._fc_subs.pop(eid, None)
+            self._fc_subs.pop(held, None)
             await conn.send(
                 json.dumps({"id": self._id(), "type": "unsubscribe_events", "subscription": sub_id})
             )
-        wanted = self._forecast_wanted()
-        for eid in sorted(wanted - set(self._fc_subs) - self._fc_unsupported):
+        # The sun is asked for first, so a night sky normally arrives with the forecast.
+        for eid, kind in [(eid, kind) for eid in sorted(self._forecast_wanted()) for kind in self._fc_kinds]:
+            if (eid, kind) in self._fc_subs or (eid, kind) in self._fc_unsupported:
+                continue
             if conn is not self._conn:
                 break
             if not self._forecast_eligible(eid):
                 continue  # eligibility may have changed during a previous send
             sub_id = self._id()
-            self._fc_subs[eid] = sub_id
-            self._fc_ids[sub_id] = eid
+            self._fc_subs[eid, kind] = sub_id
+            self._fc_ids[sub_id] = eid, kind
             await conn.send(
                 json.dumps(
                     {
                         "id": sub_id,
-                        "type": "weather/subscribe_forecast",
-                        "entity_id": eid,
-                        "forecast_type": "daily",
+                        **({"type": "subscribe_entities", "entity_ids": [SUN]} if kind == "sun" else
+                           {"type": "weather/subscribe_forecast", "entity_id": eid, "forecast_type": kind}),
                     }
                 )
             )
 
+    def optional_wanted(self, entity: str) -> bool:
+        """An open view wants this optional entity now, and HA is there to ask."""
+        return self.available and entity in self._optional_desired
+
+    def _reset_optional(self) -> None:
+        self._optional_sub = None
+        self._optional_refused = frozenset()
+        self.optional.clear()
+
+    async def _sync_optional(self, conn: Connection) -> None:
+        """Hold one subscription for the optional entities. Scope worker only, and never waited for."""
+        wanted, held = self._optional_desired, self._optional_sub
+        if held is not None and held[1] != wanted:
+            old = held[0]
+            self._optional_sub = held = None
+            self.optional.clear()
+            await conn.send(json.dumps({"id": self._id(), "type": "unsubscribe_events", "subscription": old}))
+        if held is None and wanted and wanted != self._optional_refused and conn is self._conn:
+            self._optional_sub = (self._id(), wanted)
+            await conn.send(json.dumps(
+                {"id": self._optional_sub[0], "type": "subscribe_entities", "entity_ids": sorted(wanted)}
+            ))
+
+    def _optional_message(self, msg: dict[str, Any]) -> None:
+        """Keep the state and change time of each optional entity from HA's compact events."""
+        assert self._optional_sub is not None
+        entities = self._optional_sub[1]
+        if msg.get("type") == "result" and msg.get("success") is not True:
+            self._reset_optional()
+            self._optional_refused = entities
+            log.info("upstream optional entities refused count=%d", len(entities))
+        event = msg.get("event")
+        if msg.get("type") != "event" or not isinstance(event, dict):
+            return
+        for part in ("a", "c"):
+            rows = event.get(part)
+            for eid, data in rows.items() if isinstance(rows, dict) else ():
+                if part == "c" and isinstance(data, dict):
+                    data = data.get("+")
+                if eid not in entities or not isinstance(data, dict) or "s" not in data:
+                    continue
+                state, prior = data["s"], self.optional.get(eid)
+                if not isinstance(state, str):
+                    self.optional.pop(eid, None)
+                elif "lc" in data or part == "a" or prior is None or prior[0] != state:
+                    self.optional[eid] = state, last_changed_seconds(data.get("lc"))
+        removed = event.get("r")
+        for eid in removed if isinstance(removed, list) else ():
+            if isinstance(eid, str):
+                self.optional.pop(eid, None)
+        self._notify()
+
     def _forecast_message(self, sub_id: int, msg: dict[str, Any]) -> None:
         """Apply a forecast subscription's result or event; never touches entity state."""
-        eid = self._fc_ids[sub_id]
+        held = self._fc_ids[sub_id]
+        eid, forecast = held
+        store = self._fc_rows[forecast]
         kind = msg.get("type")
         if kind == "result":
-            if msg.get("success") is not True:  # not found, or no daily forecast
+            if msg.get("success") is not True:  # not found, or no such forecast
                 del self._fc_ids[sub_id]
-                self._fc_subs.pop(eid, None)
-                self._fc_unsupported.add(eid)
-                if self.forecasts.pop(eid, None) is not None:
+                self._fc_subs.pop(held, None)
+                self._fc_unsupported.add(held)
+                kept = self._fc_kept.pop(held, None) is not None
+                if store.pop(eid, None) is not None or kept:
                     self._notify()
             return
         if kind != "event":
             return
-        rows = sanitize_daily(msg.get("event"))
+        event = msg.get("event")
+        kept = self._fc_kept.pop(held, None) is not None  # HA has answered, whatever it said
+        rows = (sun_row(store.get(eid), event) if forecast == "sun"
+                else sanitize_daily(event) if forecast == "daily" else sanitize_hourly(event))
         if rows is None or not self._forecast_eligible(eid):
-            if self.forecasts.pop(eid, None) is not None:
+            if store.pop(eid, None) is not None or kept:
                 self._notify()
-        elif self.forecasts.get(eid) != rows:
-            self.forecasts[eid] = rows
+        elif store.get(eid) != rows:
+            store[eid] = rows
             self._notify()
 
     def _merge_attributes(self, eid: str, delta: object, updated: object = None) -> None:
         """Replace stale values with bounded data, a schedule rejection marker, or absence."""
         self._merge_card_fields(eid, delta)
+        if eid in self._forecast_entities and isinstance(updated, (int, float)):
+            self.updated[eid] = updated
         allowed = self._attribute_keys.get(eid)
         if not allowed or not isinstance(delta, dict):
             return
@@ -934,15 +1101,15 @@ class Upstream:
     def _track_last_changed(self, eid: str, data: Mapping[str, object], state: str | None, *, keep: bool) -> None:
         """Keep or clear ``eid``'s HA last-changed time from this event's top-level ``lc`` only.
 
-        Only for opted-in garage covers and kitchen alarm indicators. A missing or unrecognized state clears
-        it; so does a malformed ``lc``, or a replaced state that carries no ``lc``. Nested
-        HA attributes, ``lu`` and receipt time are never read.
+        Only for opted-in garage covers, entry locks and kitchen alarm indicators. A missing or
+        unrecognized state clears it; so does a malformed ``lc``, or a replaced state that carries
+        no ``lc``. Nested HA attributes, ``lu`` and receipt time are never read.
         """
         if eid not in self._last_changed:
             return
         seconds: int | None = None
         alarm = eid.startswith("input_boolean.kitchen_timer_") and eid.endswith("_ringing")
-        if state in (("on", "off") if alarm else ("open", "opening", "closed", "closing")):
+        if state in (("on", "off") if alarm else _TIMED_STATES.get(eid.partition(".")[0], ())):
             if "lc" in data:
                 seconds = last_changed_seconds(data["lc"])
             elif keep:
@@ -952,7 +1119,7 @@ class Upstream:
             if attrs is not None:
                 attrs.pop(LAST_CHANGED_MARKER, None)
         else:
-            # The garage shows whole seconds. Alarm episode checks need the exact
+            # The garage and the locks show whole seconds. Alarm episode checks need the exact
             # validated change time, including fractions, for rapid replacements.
             self.attributes.setdefault(eid, {})[LAST_CHANGED_MARKER] = data["lc"] if alarm else seconds
 

@@ -24,10 +24,10 @@ function fixture(t) {
   return {
     write,
     // The rows a real build has for the views that must open without a sheet's file.
-    views: () => {
+    views: (sheet = {}) => {
       mkdirSync(join(cwd, 'dist', '.vite'))
-      write('dist/.vite/manifest.json', JSON.stringify(Object.fromEntries(['Theme', 'Diagnostics'].map((name) =>
-        [`src/views/${name}.svelte`, { file: 'assets/main.js', name }]))))
+      write('dist/.vite/manifest.json', JSON.stringify({ ...sheet, ...Object.fromEntries(['Theme', 'Diagnostics'].map((name) =>
+        [`src/views/${name}.svelte`, { file: 'assets/main.js', name }])) }))
     },
     remove: (name) => rmSync(join(cwd, name), { recursive: true, force: true }),
     link: (name, target) => symlinkSync(target, join(cwd, name)),
@@ -49,7 +49,7 @@ test('checks tracked source and built files, while ignoring untracked source', (
 
 test('the CLI reports each load and the packaged total even when the package exceeds its limit', (t) => {
   const input = fixture(t)
-  input.views()
+  input.views({ sheet: { file: 'assets/sheet.js', name: 'sheet' } })
   input.write('dist/assets/main.js', 'export const open = () => import("./sheet.js")')
   input.write('dist/assets/sheet.js', 'export {}')
   const { status, stdout, stderr } = input.run('--packaged-limit=1')

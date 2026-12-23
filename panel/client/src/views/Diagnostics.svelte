@@ -1,6 +1,7 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
   import { toWireMetrics } from '../core/telemetry.ts'
+  import { sanitizeMetrics } from '../core/telemetry-report.ts'
   import { themeLabel } from '../core/theme-choices.ts'
   import {
     lastReport,
@@ -42,7 +43,7 @@
     ['Update waiting for idle', $versionState.updateAvailable ? 'Yes' : 'No'],
     ['Layout order', $slotOrder.join(', ')],
     ['Theme', `${themeLabel($theme)}${$themeKept ? '' : ' (not saved in this browser)'}`],
-    ['Last telemetry report', JSON.stringify($lastReport)],
+    ['Last telemetry report', JSON.stringify(sanitizeMetrics($lastReport))],
     ['Sent to gateway', JSON.stringify(toWireMetrics($lastReport) ?? {})],
   ])
 </script>

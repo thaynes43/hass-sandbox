@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
-import { checkBundle, checkIndependent } from '../scripts/check-bundle.mjs'
+import { acceptedSizes, checkBundle, checkIndependent } from '../scripts/check-bundle.mjs'
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'panel-bundle-'))
@@ -61,7 +61,7 @@ function splitFixture(t) {
   const manifest = {
     'index.html': { file: 'assets/main.js', imports: ['shared'], css: ['assets/main.css'], dynamicImports: ['detail'] },
     shared: { file: 'assets/shared.js' },
-    detail: { file: 'assets/view.js', imports: ['shared', 'child'], css: ['assets/view.css'], assets: ['assets/view.woff2'] },
+    detail: { file: 'assets/view.js', name: 'sheet', imports: ['shared', 'child'], css: ['assets/view.css'], assets: ['assets/view.woff2'] },
     child: { file: 'assets/child.js' },
   }
   write('index.html', '<script type="module" src="./assets/main.js"></script>')
@@ -101,9 +101,61 @@ test('Theme, Diagnostics, the chime and the Stop button may not need a sheet fil
     assert.throws(() => check(true), new RegExp(source.replace('.', '\\.') + ' needs the file "sheet"'))
     manifest[source].imports = imports
   }
+  // The timers' file may stand under the name of its group. It may need a sheet no more than before.
+  const { [ring[0]]: alarm } = manifest
+  delete manifest[ring[0]]
+  manifest.timers = { ...alarm, name: 'timers' }
+  assert.deepEqual(check(true), [...views, ...ring])
+  manifest.timers.imports = ['common', 'sheet']
+  assert.throws(() => check(true), /TimerAlarm\.svelte needs the file "sheet"/)
+  manifest.timers.imports = ['common']
   // A sheet reached through a shared file stops them all the same.
   manifest.common.imports.push('sheet')
   assert.throws(() => check(false), /needs the file "sheet"/)
+})
+
+test('counts what Home loads without a tap, an address or a ring as Home, with all it needs', (t) => {
+  const { directory, write, gzip, manifest, saveManifest } = splitFixture(t)
+  const own = ['assets/main.js', 'assets/shared.js']
+  write('assets/main.js', `import "./shared.js"
+    export const open = () => import("./view.js")
+    export const start = () => import("./tile.js")`)
+  write('assets/tile.js', 'import "./helper.js"; export const more = () => import("./next.js"); export const open = () => import("./theme.js")')
+  write('assets/tile.css', 'b {}')
+  write('assets/helper.js', 'export const helper = 3')
+  write('assets/next.js', 'export const next = 4')
+  write('assets/theme.js', 'export const theme = 5')
+  manifest['index.html'].dynamicImports.push('tile')
+  manifest.tile = { file: 'assets/tile.js', src: 'src/views/NoticeControls.svelte', imports: ['helper'], css: ['assets/tile.css'], dynamicImports: ['next', 'theme'] }
+  manifest.helper = { file: 'assets/helper.js', name: 'common' }
+  manifest.next = { file: 'assets/next.js', src: 'src/views/Next.svelte' }
+  manifest.theme = { file: 'assets/theme.js', src: 'src/views/Theme.svelte' }
+  saveManifest()
+  const { js, css, started, homeFiles, initialFiles, lazyFiles, onDemand } = checkBundle(directory)
+  // The tile, what it needs and what it loads by itself. What it opens on a tap stays out.
+  assert.equal(js, gzip(...own, 'assets/tile.js', 'assets/helper.js', 'assets/next.js'))
+  assert.equal(css, gzip('assets/main.css', 'assets/tile.css'))
+  assert.deepEqual([...started].map(([source, sizes]) => [source, sizes.js]), [
+    ['src/views/NoticeControls.svelte', gzip('assets/tile.js', 'assets/helper.js')], ['src/views/Next.svelte', gzip('assets/next.js')],
+  ])
+  assert.ok(['assets/tile.js', 'assets/helper.js', 'assets/next.js'].every((file) => homeFiles.has(file) && !initialFiles.has(file) && !lazyFiles.has(file)))
+  assert.deepEqual([...onDemand.keys()].sort(), ['assets/theme.js', 'assets/view.js'])
+  // Together they break Home's limit, where each file alone does not.
+  write('assets/shared.js', script(35_000).replace('value', 'shared'))
+  checkBundle(directory)
+  write('assets/next.js', script(35_000))
+  assert.throws(() => checkBundle(directory), /Bundle js is/)
+})
+
+test('a file that a tap opens counts as Home once Home loads it by itself as well', (t) => {
+  const { directory, write, gzip, manifest, saveManifest } = splitFixture(t)
+  write('assets/main.js', 'export { shared } from "./shared.js"; export const open = () => import("./view.js"); export const start = () => import("./tile.js")')
+  write('assets/tile.js', 'import "./view.js"; export {}')
+  manifest.tile = { file: 'assets/tile.js', src: 'src/views/NoticeControls.svelte', imports: ['detail'] }
+  saveManifest()
+  const { js, lazyFiles } = checkBundle(directory)
+  assert.equal(js, gzip('assets/main.js', 'assets/shared.js', 'assets/tile.js', 'assets/view.js', 'assets/child.js'))
+  assert.equal(lazyFiles.size, 0)
 })
 
 test('exempts only output reached exclusively through a real dynamic import', (t) => {
@@ -192,7 +244,7 @@ function navigationFixture(t) {
   const { write, manifest, saveManifest } = split
   manifest['index.html'].dynamicImports.push('room')
   manifest.detail.imports.push('index.html')
-  manifest.room = { file: 'assets/room.js', imports: ['index.html', 'child'], css: ['assets/room.css'] }
+  manifest.room = { file: 'assets/room.js', src: 'src/views/Room.svelte', imports: ['index.html', 'child'], css: ['assets/room.css'] }
   write('assets/main.js', `
     export { shared } from "./shared.js"
     export const detail = () => import("./view.js")
@@ -251,7 +303,7 @@ test('separate loader branches keep their own eager dependencies and share uncon
     }
   `)
   write('assets/always.js', 'export {}')
-  manifest.always = { file: 'assets/always.js' }
+  manifest.always = { file: 'assets/always.js', src: 'src/views/Theme.svelte' }
   saveManifest()
   const { onDemand } = checkBundle(directory)
   assert.equal(onDemand.get('assets/always.js + assets/room.js').js, gzip('assets/always.js', 'assets/room.js', 'assets/child.js'))
@@ -321,6 +373,28 @@ test('the packaged override cannot bypass the Home or navigation transfer limits
   assert.throws(check, /On-demand bundle total is .*limit 150000/)
   write('assets/other.bin', randomBytes(155_000))
   assert.throws(check, /Bundle total is .*limit 150000/)
+})
+
+test('a dated exception accepts named sizes until its last day, and nothing beyond them', (t) => {
+  const exception = {
+    issue: 'https://github.com/owner/repo/issues/1', from: '2030-01-01', until: '2030-01-15', accepted: { homeJs: 70_000, package: 200_000 },
+  }
+  const directory = fixture(t)
+  writeFileSync(join(directory, 'assets', 'large.js'), randomBytes(65_000))
+  const accepted = acceptedSizes(exception, '2030-01-15')
+  assert.throws(() => checkBundle(directory), /Bundle js is .*limit 60000/)
+  const { excused } = checkBundle(directory, { accepted })
+  assert.equal(excused.length, 1)
+  assert.match(excused[0], /Bundle js is \d+ bytes gzip \(limit 60000\), accepted up to 70000/)
+  assert.throws(() => checkBundle(directory, { accepted: acceptedSizes(exception, '2030-01-16') }), /Bundle js is/, 'it ends by itself')
+  assert.throws(() => checkBundle(directory, { accepted: { homeJs: 65_000 } }), /Bundle js is/, 'an accepted size may not grow')
+  // Styles, one load of Home and every other load keep their limits.
+  writeFileSync(join(directory, 'assets', 'large.css'), randomBytes(17_000))
+  assert.throws(() => checkBundle(directory, { accepted }), /Bundle css is/)
+  for (const wrong of [undefined, {}, { ...exception, issue: 'later' }, { ...exception, until: undefined }, { ...exception, until: '2029-01-01' },
+    { ...exception, accepted: { css: 1 } }, { ...exception, accepted: { homeJs: '70000' } }]) {
+    assert.throws(() => acceptedSizes(wrong, '2030-01-02'), /Invalid size exception/)
+  }
 })
 
 test('rejects invalid packaged limits', (t) => {

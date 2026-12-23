@@ -9,8 +9,7 @@
   --on-primary: light-dark(#ffffff, #39230a);
   --selected: light-dark(#ffd8db, #881c37);
   --on-selected: light-dark(#68162e, #fff4df);
-  --attention: light-dark(#ffe2a1, #76480e);
-  --on-attention: light-dark(#4f2d00, #fff0c8);
+  /* Its own red: the shared one is too near to its selected color. */
   --error: light-dark(#ffdad0, #812817);
   --on-error: light-dark(#751709, #ffe6d9);
   --card: 16px;
@@ -25,12 +24,15 @@
 
 [data-palette='christmas'] .clock,
 [data-palette='christmas'] .rail a:not([aria-current]) span:first-child,
-[data-palette='christmas'] .home .group .badge {
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) .badge {
   color: var(--primary);
 }
 
 [data-palette='christmas'] .home .group {
   box-shadow: inset 0 0 0 1px light-dark(#905c223d, #ffdc934d);
+}
+
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) {
   background-image: linear-gradient(135deg, var(--high), transparent 75%);
 }
 

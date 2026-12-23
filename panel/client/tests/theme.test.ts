@@ -183,7 +183,11 @@ function contrast(first: string, second: string): number {
   return (high + 0.05) / (low + 0.05)
 }
 
-const palettes = new Map([...paletteRules].map(([id, rule]) => [id, { rule, tokens: tokensOf(rule) }]))
+// A role stands in the palette's own block, or in the root block when every palette may share it.
+const root = rulesFor(':root').find((rule) => rule.selector === ':root')
+assert.ok(root)
+const shared = Object.fromEntries(Object.entries(tokensOf(root)).filter(([name]) => ROLES.includes(name)))
+const palettes = new Map([...paletteRules].map(([id, rule]) => [id, { rule, tokens: { ...shared, ...tokensOf(rule) } }]))
 
 test('every palette defines every color role once, as a light and a dark flat color', () => {
   for (const [id, { tokens }] of palettes) {
@@ -211,6 +215,14 @@ test('text meets 4.5:1 on every fill it is drawn on, muted text included, in lig
       assert.notEqual(tokens.attention[scheme], tokens.error[scheme], `${id} ${scheme}: warning and error`)
     }
   }
+})
+
+test('amber is one color in every palette, and red is, except where the palette itself is red', () => {
+  for (const [id, { rule }] of palettes) {
+    const own = Object.keys(tokensOf(rule)).filter((name) => name in shared)
+    assert.deepEqual(own, id === 'christmas' ? ['error', 'on-error'] : [], id)
+  }
+  assert.deepEqual(Object.keys(shared).sort(), ['attention', 'error', 'on-attention', 'on-error'])
 })
 
 test('Christmas headings and readings stay legible at the cranberry end of the gradients', () => {
@@ -285,7 +297,7 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.match(picker, /data-testid="theme-close"/)
   assert.match(picker, /data-testid="theme-\{palette\.id\}"/)
   assert.match(picker, /data-testid="mode-\{mode\.id\}"/)
-  assert.equal(picker.match(/aria-pressed=/g)?.length, 2)
+  assert.equal(picker.match(/aria-pressed=\{/g)?.length, 2)
   assert.match(picker, /data-palette=\{palette\.id\}/)
   assert.match(picker, /data-mode=\{mode\.id\}/)
   for (const source of [picker, readFileSync(join(src, 'core', 'theme.ts'), 'utf8')]) {

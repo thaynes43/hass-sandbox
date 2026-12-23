@@ -1,8 +1,49 @@
 import type { DeviceControls } from '../core/device-controls.ts'
 import type { Entry } from '../core/view-model.ts'
+import { devicePress } from './device-press.ts'
 
 export const HOLD_MS = 500
+/** A second tap this soon after the first is part of the same gesture. */
+export const REPEAT_MS = 700
+/** A finger that bounces after a slide can land on another button. Nobody reaches one on purpose this soon. */
+export const BOUNCE_MS = 250
 const TAP_SLOP = 10
+
+/**
+ * A press on part of a tile. One that sends something does nothing within
+ * REPEAT_MS of the last one that did on the same button, so a double tap cannot
+ * undo itself once the first tap has landed. Another button waits only for BOUNCE_MS.
+ */
+export function tilePress() {
+  type Run = (() => void) | undefined
+  const { press, move, cancel, keyPress, invoke } = devicePress()
+  let acted = -Infinity
+  let actor: EventTarget | null
+  let stamp = 0
+  let x = 0
+  let y = 0
+  /** This button just acted in another way, such as a slide. */
+  const rest = (event: Event) => { acted = event.timeStamp; actor = event.currentTarget }
+  return {
+    cancel, keyPress, rest,
+    press(event: PointerEvent, run: Run, sends: boolean) {
+      x = event.clientX
+      y = event.clientY
+      const { currentTarget } = event
+      const again = event.timeStamp - acted < (currentTarget === actor ? REPEAT_MS : BOUNCE_MS)
+      press(event, !sends || !run ? run : again ? undefined : () => { acted = stamp; actor = currentTarget; run() })
+    },
+    /** True once the finger has gone too far for a tap. */
+    move(event: PointerEvent) {
+      move(event)
+      return Math.hypot(event.clientX - x, event.clientY - y) > TAP_SLOP
+    },
+    invoke(event: MouseEvent, run: Run) {
+      stamp = event.timeStamp
+      invoke(event, run)
+    },
+  }
+}
 const SLIDE_START = 12
 /** Sliding this far above or below the tile drops the level without sending it. */
 const SLIDE_EXIT = 48
@@ -72,6 +113,9 @@ export function tileHold(root: () => EventTarget = () => window) {
   return { down, move, menu, stop }
 }
 
+/** What a slide sets: the level of a light or fan, or a speaker's volume. */
+export type Dial = Pick<DeviceControls, 'level' | 'power'> & { zero?: boolean }
+
 interface Drag {
   entry: Entry
   pointer: number
@@ -82,6 +126,7 @@ interface Drag {
   steps?: readonly number[]
   set(percent: number): void
   off?: () => void
+  zero: boolean
   percent: number | null
 }
 
@@ -95,20 +140,20 @@ export function levelAt(x: number, { left, width }: Pick<DOMRect, 'left' | 'widt
 /**
  * Slide across a tile to set its level, sent once on release. The first
  * movement picks the axis, so a scroll that starts on a tile stays a scroll.
- * Zero turns the device off through its power grant. All handles come from the
- * press, so a newer reading or grant makes the release do nothing.
+ * Zero turns the device off through its power grant; on a speaker it is a level like any other. All handles come from the
+ * press, so a newer reading or grant makes the release do nothing. `sent`
+ * hears the level just before it goes out, so the tile need not fall back to
+ * its old reading while it waits.
  */
-export function levelSlide(show: (percent: number | null) => void) {
+export function levelSlide(show: (percent: number | null) => void, sent?: (percent: number) => void) {
   let drag: Drag | undefined
-  let slid = false
 
   function cancel() {
     if (drag?.percent != null) show(null)
     drag = undefined
   }
-  function down(event: PointerEvent, entry: Entry, controls: DeviceControls | undefined, box: Drag['box'] | undefined) {
+  function down(event: PointerEvent, entry: Entry, controls: Dial | undefined, box: Drag['box'] | undefined) {
     cancel()
-    slid = false
     if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !box) return
     const level = controls?.level(entry)
     if (!level?.enabled || level.pending) return
@@ -116,7 +161,7 @@ export function levelSlide(show: (percent: number | null) => void) {
     drag = {
       entry, box, pointer: event.pointerId, x: event.clientX, y: event.clientY,
       source: level.value, steps: level.steps, set: level.invoke,
-      off: power?.enabled ? power.invoke : undefined, percent: null,
+      off: power?.enabled ? power.invoke : undefined, zero: !!(power?.enabled || controls?.zero), percent: null,
     }
   }
   function move(event: PointerEvent) {
@@ -126,7 +171,6 @@ export function levelSlide(show: (percent: number | null) => void) {
       const dy = Math.abs(event.clientY - drag.y)
       if (dy > TAP_SLOP) return cancel()
       if (dx < SLIDE_START || dx < dy * 2) return
-      slid = true
       const button = event.currentTarget as HTMLElement | null
       try {
         button?.setPointerCapture?.(event.pointerId)
@@ -136,7 +180,7 @@ export function levelSlide(show: (percent: number | null) => void) {
     } else if (event.clientY < drag.box.top - SLIDE_EXIT || event.clientY > drag.box.bottom + SLIDE_EXIT) {
       return cancel()
     }
-    drag.percent = levelAt(event.clientX, drag.box, drag.steps, !!drag.off)
+    drag.percent = levelAt(event.clientX, drag.box, drag.steps, drag.zero)
     show(drag.percent)
   }
   function lost(event: PointerEvent) {
@@ -144,20 +188,23 @@ export function levelSlide(show: (percent: number | null) => void) {
     // button takes over the slide. Only losing the button cancels it.
     if (event.target === event.currentTarget && event.pointerId === drag?.pointer) cancel()
   }
+  /** True when the release sent a level. */
   function up(event: PointerEvent) {
-    if (!drag || drag.pointer !== event.pointerId || !event.isTrusted) return
+    if (!drag || drag.pointer !== event.pointerId || !event.isTrusted) return false
     if (drag.percent !== null) move(event)
     const done = drag
     cancel()
-    if (!done || done.percent === null || done.percent === done.source) return
-    if (done.percent === 0) done.off?.()
+    if (!done || done.percent === null || done.percent === done.source) return false
+    sent?.(done.percent)
+    if (done.percent === 0 && done.off) done.off()
     else done.set(done.percent)
+    return true
   }
   /** Drop the preview as soon as its reading or permission changes. */
-  function check(entry: Entry, controls: DeviceControls | undefined) {
+  function check(entry: Entry, controls: Dial | undefined) {
     if (!drag) return
     const level = controls?.level(entry)
     if (drag.entry !== entry || !level?.enabled || level.pending || level.value !== drag.source) cancel()
   }
-  return { down, move, up, lost, cancel, check, slid: () => slid }
+  return { down, move, up, lost, cancel, check }
 }

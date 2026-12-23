@@ -24,8 +24,10 @@ from panel_gateway.connected import (
     ConnectedFeature,
     checker_prefix,
     kitchen_alarm_pairs,
-    overlay_checker_rows,
+    lock_helpers,
+    overlay_home,
 )
+from panel_gateway.entry_locks import Ask, EntryLocks
 from panel_gateway.policy import (
     ActionSpec,
     FeatureSpec,
@@ -35,6 +37,8 @@ from panel_gateway.policy import (
 )
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
+from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
+from panel_gateway.weather_home import HomeWeather, utc_now
 
 log = logging.getLogger("panel_gateway")
 
@@ -60,6 +64,9 @@ class TokenBucket:
         return False
 
 
+_SHADE_MOTIONS = frozenset({"shade_open", "shade_close", "position", "tilt"})
+
+
 @dataclass
 class _Queued:
     request_id: str
@@ -71,6 +78,9 @@ class _Queued:
     confirming: bool = False
     initial_value: Any = None
     interrupted: bool = False
+    answer: str | None = None  # the last result sent to the display
+    asked: Ask | None = None  # what every display shows of a lock command, once it was sent
+    silent: bool = False  # nobody answered it: neither HA with a failure nor the target
 
     @property
     def door_stop(self) -> bool:
@@ -86,6 +96,24 @@ class _Queued:
             and self.call.service in ("open_cover", "close_cover")
             and self.action.action_id in (self.action.feature + ".open_door", self.action.feature + ".close_door")
         )
+
+    @property
+    def shade_stop(self) -> bool:
+        return (
+            self.call is not None and self.call.domain == "cover" and self.call.service == "stop_cover"
+            and self.action.action_id == self.action.feature + ".shade_stop"
+        )
+
+    @property
+    def shade_motion(self) -> bool:
+        return (
+            self.call is not None and self.call.domain == "cover"
+            and self.action.action_id.removeprefix(self.action.feature + ".") in _SHADE_MOTIONS
+        )
+
+    def stops(self, motion: _Queued) -> bool:
+        """Whether this is the Stop for that motion: a garage's or a shade's own, never the other's."""
+        return (self.door_stop and motion.door_motion) or (self.shade_stop and motion.shade_motion)
 
     @property
     def reserved_target(self) -> str | None:
@@ -104,6 +132,7 @@ class Gateway:
         calendar_fetcher: CalendarFetcher | None = None,
         calendar_wall: Callable[[], datetime] | None = None,
         calendar_limits: CalendarLimits | None = None,
+        wall: Callable[[], datetime] = utc_now,
     ) -> None:
         self.config = config
         self.clock: Clock = clock or MonotonicClock()
@@ -119,6 +148,11 @@ class Gateway:
         # OP1329: set only when Home health binds the health check publisher.
         self._checker_prefix = checker_prefix(policy)
         attribute_keys = dict(policy.entity_attributes)
+        # Read for Home's weather only. The projection still carries just the approved fields.
+        self._wall = wall
+        self._weather = HomeWeather()
+        for entity in self._forecast_entities:
+            attribute_keys[entity] = attribute_keys.get(entity, frozenset()) | WEATHER_FIELDS
         if config.photo_settings:
             from panel_gateway.config import ConfigError
             from panel_gateway.photo_config import FETCH_FIELDS
@@ -139,6 +173,8 @@ class Gateway:
                 "paused", "interval_seconds", "pause_auto_resume_s",
             }
         self._home_players: frozenset[str] = frozenset()
+        # The card actions installed for control displays, named to them with their Home snapshot.
+        self.card_names: tuple[str, ...] = ()
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
         changed = config.policy.last_changed_entities
@@ -165,11 +201,15 @@ class Gateway:
             rng=rng or random.Random(),  # jitter only, not security
             limits=config.limits,
             forecast_entities=self._forecast_entities,
+            weather_extras=True,
             observed_attributes=config.policy.confirm_attributes,
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
             last_changed_entities=changed,
+            optional_entities=frozenset(lock_helpers(policy).values()),
         )
+        self.locks = EntryLocks(policy, self.upstream, self.clock, wall, self._model_changed)
+        self.upstream.add_listener(self.locks)
         # The seven-day calendar feed exists only when a fetcher is explicitly wired.
         self.calendar: CalendarFeed | None = None
         if calendar_fetcher is not None:
@@ -178,7 +218,7 @@ class Gateway:
                 config.policy,
                 self.upstream,
                 self.clock,
-                self._calendar_changed,
+                self._model_changed,
                 wall=calendar_wall,
                 limits=calendar_limits,
             )
@@ -199,26 +239,34 @@ class Gateway:
             await self.calendar.start()
 
     async def stop(self) -> None:
+        self.locks.stop()
         if self.calendar is not None:
             await self.calendar.stop()
         await self.upstream.stop()
 
-    def _calendar_changed(self) -> None:
+    def _model_changed(self) -> None:
         for session in list(self._sessions):
             session.model_changed()
 
     def project(self, view_id: str) -> dict[str, Any]:
         """The policy projection with any authorised Home detail available now."""
         model = self.config.policy.project(view_id, self.upstream.states, self.upstream.attributes)
+        self.locks.overlay(view_id, model)
         if view_id == "home":
             for feature in self._forecast_features:
                 item = model.get(feature.key)
-                rows = self.upstream.forecasts.get(feature.entity)
-                if rows and item is not None and item["state"]:
-                    item["forecast"] = rows
-            if self._checker_prefix is not None:
-                # Before the calendar overlay, which treats every model key as taken.
-                overlay_checker_rows(model, self._checker_prefix, self.upstream.states, self.upstream.attributes)
+                if item is not None and item["state"]:
+                    self._weather.overlay(
+                        item, feature.entity,
+                        daily=self.upstream.forecast(feature.entity, "daily"),
+                        hourly=self.upstream.forecast(feature.entity, "hourly"),
+                        attributes=self.upstream.attributes.get(feature.entity, {}),
+                        updated=self.upstream.updated.get(feature.entity),
+                        sun=self.upstream.forecast(feature.entity, "sun") or {},
+                        now=self._wall(),
+                    )
+            # Before the calendar overlay, which treats every model key as taken.
+            overlay_home(model, self._checker_prefix, self.upstream.states, self.upstream.attributes, now=self._wall())
         if self.calendar is not None:
             model = self.calendar.overlay(view_id, model)
         return model
@@ -258,7 +306,10 @@ class Gateway:
         home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
-        await self.upstream.set_scope(scope, forecast_demand=self._forecast_entities if home else frozenset())
+        await self.upstream.set_scope(
+            scope, forecast_demand=self._forecast_entities if home else frozenset(),
+            optional=self.locks.helpers(s.view_id for s in self._sessions),
+        )
 
     def next_epoch(self) -> int:
         return next(self._epochs)
@@ -356,6 +407,7 @@ class Session:
         limits = gw.config.limits
         self.limits = limits
         self.view_id: str | None = None
+        self._opening: asyncio.Task[None] | None = None
         self.request_id: str | None = None
         self.epoch: int | None = None
         self.generation: int | None = None  # upstream generation the current snapshot came from
@@ -392,15 +444,16 @@ class Session:
         self.upstream_changed()
 
     def model_changed(self) -> None:
-        """Derived content changed (calendar feed): re-project, without touching confirmations."""
+        """Derived content changed (calendar feed, a lock's request): re-project, without touching confirmations."""
         self._wake.set()
 
     # -- lifecycle -------------------------------------------------------------------
 
-    def _spawn(self, coro: Any) -> None:
+    def _spawn(self, coro: Any) -> asyncio.Task[None]:
         task: asyncio.Task[None] = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def run(self) -> None:
         reader = asyncio.ensure_future(self._reader())
@@ -462,7 +515,7 @@ class Session:
             if not self._view_allowed(hello.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
-            await self._activate(hello.view_id, hello.request_id)
+            self._open(hello.view_id, hello.request_id)
             self._spawn(self._heartbeat())
             self._spawn(self._pump())
             self._spawn(self._dispatcher())
@@ -497,7 +550,7 @@ class Session:
             if not self._view_allowed(msg.view_id):
                 self.deny("view_not_allowed")
                 return await self.close(p.CLOSE_FORBIDDEN)
-            await self._activate(msg.view_id, msg.request_id)
+            self._open(msg.view_id, msg.request_id)
         elif isinstance(msg, p.HeartbeatEcho):
             if msg.probe_id in self._probes:
                 self._probes.pop(msg.probe_id)
@@ -552,11 +605,24 @@ class Session:
 
     # -- state stream ----------------------------------------------------------------
 
+    def _open(self, view_id: str, request_id: str) -> None:
+        """Answer the newest request. A room that still waits for HA never holds up the way back Home."""
+        if self._opening is not None:
+            self._opening.cancel()
+        self.epoch = None  # no command is valid from here until the snapshot
+        self._opening = self._spawn(self._activate(view_id, request_id))
+        self._opening.add_done_callback(self._opened)
+
+    def _opened(self, opening: asyncio.Task[None]) -> None:
+        if not opening.cancelled() and opening.exception() is not None:
+            log.info("view failed kind=%s display=%s", type(opening.exception()).__name__, self.identity.display_id)
+            self._done.set()  # the display reconnects rather than wait for an answer that never comes
+
     async def _activate(self, view_id: str, request_id: str) -> None:
+        self.view_id = view_id
+        self.request_id = request_id
+        self.epoch = None  # no command is valid while the scope moves
         async with self._send_lock:
-            self.view_id = view_id
-            self.request_id = request_id
-            self.epoch = None  # no command is valid while the scope moves
             await self.gw.refresh_scope()
             await self._snapshot()
 
@@ -581,8 +647,20 @@ class Session:
                 self.ready,
                 self.model,
                 grants=self._snapshot_grants(),
+                cards=self._snapshot_cards(),
             )
         )
+
+    def _snapshot_cards(self) -> tuple[str, ...]:
+        """Name the card actions this Home may use, so its buttons need no question first.
+
+        Presentation metadata, as with grants: the card route checks every request again.
+        """
+        controls = (
+            self.gw.config.lan_controls is not None
+            and self.identity.profile_id == self.profile.profile_id == "lan-room-controls"
+        )
+        return self.gw.card_names if self.ready and controls and self.view_id == "home" else ()
 
     def _snapshot_grants(self) -> list[str] | None:
         """Advertise only explicitly compiled actions in this admitted view.
@@ -710,11 +788,11 @@ class Session:
         # waiting in the queue as well as dispatch and confirmation.
         item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call)
         target = item.reserved_target
-        # Only a separately granted, moving-only garage Stop can overlap an
-        # Open/Close. It holds its own reservation through confirmation, even
+        # Only a separately granted Stop can overlap a motion: a garage's, while the
+        # door moves, or a shade's. It holds its own reservation until its answer, even
         # if the original command finishes first or belongs to another display.
         if target is not None and any(
-            not (item.door_stop and prior.door_motion)
+            not item.stops(prior)
             for session in self.gw._sessions for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("volume_pending" if call.volume_level is not None else "target_pending")
@@ -784,7 +862,7 @@ class Session:
                     type(exc).__name__,
                     self.identity.display_id,
                 )
-                await self._send(p.result(item.request_id, "error"))
+                await self._answer(item, "error")
             finally:
                 if not item.confirming:
                     self._release_target(item)
@@ -795,12 +873,20 @@ class Session:
             held.remove(item)
             if not held:
                 del self._reserved_targets[target]
+            if item.asked is not None:
+                self.gw.locks.answer(target, item.asked, None if item.silent else item.answer)
 
-    def _interrupt_motion(self, entity_id: str, generation: int) -> None:
-        # An ACK, a timeout or an unrelated change is never proof of a stop.
+    async def _answer(self, item: _Queued, status: str) -> None:
+        item.answer = status
+        await self._send(p.result(item.request_id, status))
+
+    def _interrupt_motion(self, stop: _Queued, entity_id: str, generation: int) -> None:
+        # An ACK, a timeout or an unrelated change is never proof of a stop. A shade that does
+        # not report its movement gives no proof at all: there the accepted Stop ends the motion's
+        # command, so that nobody waits for an end it was told not to reach. It claims no more.
         for session in self.gw._sessions:
             for prior in session._reserved_targets.get(entity_id, ()):
-                if prior.door_motion and prior.generation == generation:
+                if stop.stops(prior) and prior.generation == generation:
                     prior.interrupted = True
                     session.upstream_changed()
 
@@ -809,66 +895,80 @@ class Session:
         if self._closed:
             return
         if item.interrupted:
-            return await self._send(p.result(item.request_id, "interrupted"))
-        # A previously queued Open/Close must not restart a stopped door
+            return await self._answer(item, "interrupted")
+        # A previously queued motion must not restart a stopped door or shade
         # while the Stop is still awaiting its own correlated observation.
-        if item.door_motion and (target := item.reserved_target) is not None and any(
-            prior.door_stop for session in self.gw._sessions
+        if (target := item.reserved_target) is not None and any(
+            prior.stops(item) for session in self.gw._sessions
             for prior in session._reserved_targets.get(target, ())
         ):
             self.deny("target_pending")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if item.epoch != self.epoch:
             self.deny("stale_epoch_at_dispatch")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if item.action.action_id not in self.profile.actions:
             self.deny("action_not_allowed")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if not self.gw.upstream.available:
             self.deny("upstream_unavailable")
-            return await self._send(p.result(item.request_id, "error"))
+            return await self._answer(item, "error")
         if item.generation != self.gw.upstream.generation or item.generation != self.generation:
             self.deny("stale_generation_at_dispatch")
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         if not self._scope_ready():
             self.deny("scope_not_ready_at_dispatch")
-            return await self._send(p.result(item.request_id, "error"))
+            return await self._answer(item, "error")
         try:
             call = item.action.service_call(item.args)
             if item.call is not None and item.call != call:
                 raise PolicyError("call_changed")
             if not self.gw.upstream.controllable(call.entity_id, allow_unknown=item.action.allow_unknown):
                 self.deny("target_unavailable_at_dispatch")
-                return await self._send(p.result(item.request_id, "rejected"))
+                return await self._answer(item, "rejected")
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
             if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=item.action.allow_unknown)) or not (
                 self._admits(item.action, item.args)
             ):
                 self.deny("target_ineligible_at_dispatch")
-                return await self._send(p.result(item.request_id, "rejected"))
-            if item.action.confirm_observation is not None:
+                return await self._answer(item, "rejected")
+            if item.action.confirm_observation is not None or item.action.settled is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
-            dispatch = await self.gw.upstream.call_service(call, item.generation)
+
+            def sending() -> None:
+                # Every display shows this as asked of the lock. A command that is still queued,
+                # or is refused before it leaves, is news only to the display that made it.
+                if call.domain == "lock":
+                    item.asked = self.gw.locks.ask(call.entity_id, call.service)
+
+            dispatch = await self.gw.upstream.call_service(call, item.generation, sending)
         except PolicyError as exc:
             self.deny(str(exc))
-            return await self._send(p.result(item.request_id, "rejected"))
+            return await self._answer(item, "rejected")
         except UpstreamError as exc:
+            item.silent = str(exc) in ("timeout", "disconnected")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
-            return await self._send(p.result(item.request_id, "error"))
-        await self._send(p.result(item.request_id, "accepted"))
+            return await self._answer(item, "error")
+        await self._answer(item, "accepted")
         self._spawn(self._confirm(item, call.entity_id, dispatch))
         item.confirming = True
 
     async def _confirm(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
         try:
+            if item.action.settled is not None and item.action.settled(item.initial_value):
+                self._interrupt_motion(item, entity_id, dispatch.generation)
+                return await self._answer(item, "confirmed")
             await self._await_observation(item, entity_id, dispatch)
         finally:
             self._release_target(item)
 
     async def _await_observation(self, item: _Queued, entity_id: str, dispatch: Dispatch) -> None:
-        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache."""
+        """Confirm only on a post-dispatch HA observation of the target, never on the ACK or cache.
+
+        ``_confirm`` has already answered an action whose ``settled`` rule held at dispatch.
+        """
         clock = self.gw.clock
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[item.action.feature]
@@ -876,7 +976,7 @@ class Session:
         deadline = clock.now() + timeout
         while not self._closed:
             if item.interrupted:
-                return await self._send(p.result(item.request_id, "interrupted"))
+                return await self._answer(item, "interrupted")
             if upstream.generation != dispatch.generation:
                 break  # HA reconnected: nothing on the new connection proves this command
             observed_rule = item.action.confirm_observation
@@ -884,25 +984,25 @@ class Session:
                 for states, reported in upstream.correlated_observations(entity_id, dispatch, item.action.require_context):
                     attributes = {key: value for key, value in reported.items() if key in item.action.confirm_attributes}
                     if observed_rule(item.args, item.initial_value, states.get(entity_id), attributes):
-                        return await self._send(p.result(item.request_id, "confirmed"))
+                        return await self._answer(item, "confirmed")
             else:
                 for value in self._correlated_values(item.action, feature, entity_id, dispatch):
                     # Judge this observation, never a mix with the cache now.
                     if item.action.confirm(item.args, value):
-                        if item.door_stop:
-                            self._interrupt_motion(entity_id, dispatch.generation)
-                        return await self._send(p.result(item.request_id, "confirmed"))
+                        self._interrupt_motion(item, entity_id, dispatch.generation)
+                        return await self._answer(item, "confirmed")
             remaining = deadline - clock.now()
             if remaining <= 0:
                 break
             changed = self._state_changed
             with contextlib.suppress(TimeoutError):
                 await wait_for(clock, changed.wait(), remaining)
+        item.silent = True
         log.info(
             "command error kind=confirmation_timeout display=%s",
             self.identity.display_id,
         )
-        await self._send(p.result(item.request_id, "error"))
+        await self._answer(item, "error")
 
     def _correlated_values(
         self, action: ActionSpec, feature: FeatureSpec, entity_id: str, dispatch: Dispatch

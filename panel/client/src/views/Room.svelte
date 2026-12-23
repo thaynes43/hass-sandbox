@@ -6,7 +6,8 @@
   import type { Entry } from '../core/view-model.ts'
   import { loadRoomPreference, roomSections, resetRoomPreference, saveRoomPreference,
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
-  import { roomLayout } from '../core/room-sections.ts'
+  import { planRoom, type Bank } from '../core/room-plan.ts'
+  import { roomLayout, shadePresets } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/room.css'
@@ -41,7 +42,8 @@
   const live: Readable<ReadOnlySessionState & Pick<SessionState, 'grants'>> = session.state
   // Arrange suspends gestures, but should show the same default layout.
   const grants = $derived($live.grants)
-  const sections = $derived(roomLayout($view, grants))
+  const presets = $derived(shadePresets($view))
+  const sections = $derived(roomLayout($view, grants, presets))
   const curated = $derived($view.entries.some(e => e.roomOrder))
   let changed = $state.raw<RoomPreference | null>(null)
   let kept = $state.raw(true)
@@ -49,6 +51,14 @@
   const preference = $derived(changed ?? loadRoomPreference(storage(), DISPLAY_ID, slotId, sections))
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
+  let windowHeight = $state.raw(0)
+  // A grouped shade with buttons this display may press needs a second row for them.
+  const plan = $derived(planRoom($route.slug ?? '', visible, windowHeight,
+    entry => !!presets.get(entry.key)?.some(p => grants?.includes(p.entry.key + '.activate'))))
+  let more = $state.raw(false)
+  let list = $state.raw<globalThis.HTMLElement>()
+  const mark = () => { more = !!list && list.scrollHeight - list.scrollTop - list.clientHeight > 4 }
+  $effect(() => { if (plan) mark() })
   const yard = $derived($route.slug === 'front-yard' && rows.filter(e => e.yard))
 
   function closeDetail() {
@@ -100,11 +110,17 @@
   const facts = $derived(curated && named ? $view.entries.filter(e =>
     e.glanceOrder && e.glanceLabel && (e.roomOrder ? rows.includes(e) : !preference.muted?.includes(e.key))) : rows)
   const glance = $derived(shown ? roomGlance(facts) : [])
+  // "Vacant" means nothing without its place, so the readings of one place stay together.
+  const places = $derived(glance.reduce<(typeof glance)[]>((all, item) => {
+    if (item.group && item.group === all.at(-1)?.[0].group) all.at(-1)?.push(item)
+    else all.push([item])
+    return all
+  }, []))
 </script>
 
-{#snippet bank(section: RoomSection<Entry>)}
+{#snippet bank(section: RoomSection<Entry>, plan?: Bank<RoomSection<Entry>>)}
   <svelte:boundary onerror={noteFault}>
-    <RoomBank {section} {curated} {controls} />
+    <RoomBank {section} {plan} {presets} {controls} />
     {#snippet failed(error, reset)}
       <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
     {/snippet}
@@ -127,36 +143,40 @@
     {/if}
     <div class="line roomhead" inert={!!$detail}>
       <button type="button" class="chip close" aria-label="Close room" data-testid={$detail ? undefined : 'back'} data-sheet-close><Icon name="close" />Close</button>
-      <h1 class="grow ell">{$route.label}</h1>
-      {#if !named && glance.length > 0}
-        <span class="glance muted" data-testid="room-status">
-          {#each glance as item, index (item.id)}{index > 0 ? ' · ' : ''}<span data-glance={item.id} data-tone={item.tone}>{item.text}</span>{/each}
-        </span>
-      {/if}
-      <span class="muted" data-testid="room-count">
+      <h1 class="ell">{$route.label}</h1>
+      <!-- The readings share the title's line, so the devices get the height. -->
+      <div class="glance room-facts grow muted" data-testid="room-status" role="list" aria-label="Room readings">
+        {#each places as place (place[0].id)}
+          <div role="presentation">
+            {#each place as item (item.id)}
+              <span role="listitem" data-glance={item.id} data-tone={item.tone}>{#if item.head}<b>{item.head}</b>{/if}{item.text.slice(item.head?.length)}</span>
+            {/each}
+          </div>
+        {/each}
+      </div>
+      <span class="count" data-testid="room-count">
         {rows.length === 1 ? '1 item' : `${rows.length} items`}
       </span>
       <button type="button" class="chip" bind:this={arrangeButton} data-testid="room-arrange"
         onclick={() => editingRoom.set(true)}><Icon name="swap" />Arrange</button>
     </div>
     {#if !kept}<div role="status">Changes last until you leave this room.</div>{/if}
-    {#if named && glance.length > 0}
-      <div class="glance room-facts muted" data-testid="room-status" role="list" aria-label="Room readings" inert={!!$detail}>
-        {#each glance as item (item.id)}
-          <span role="listitem" data-glance={item.id} data-tone={item.tone}>{item.text}</span>
-        {/each}
-      </div>
-    {/if}
-    <div class="bank-window" inert={!!$detail}>
+    <div class="bank-window" bind:clientHeight={windowHeight} inert={!!$detail}>
       {#if yard && yard.length}
         <YardMap entries={yard} {controls} revision={($theme.mode === 'auto' ? night : $theme.mode === 'dark') ? 'dusk' : 'day'} />
       {/if}
-      <div class="banks" class:curated class:three={curated && $route.slug === 'entrance' && visible.length === 3} data-testid="room-scroll">
+      <div class="banks" class:curated bind:this={list} onscroll={mark} data-testid="room-scroll"
+        style:--snap-step={curated ? `${plan.step}px` : undefined} style:--head={curated ? `${plan.head}px` : undefined}
+        style:--room={curated ? `${plan.height}px` : undefined}>
         {#if !rows.length}
           <p class="card muted empty">{sections.length ? 'All items hidden. Open Arrange to show them.' : 'Nothing is reported for this room.'}</p>
         {:else if curated}
-          {#each visible as section (section.id)}
-            {@render bank(section)}
+          {#each plan.bands as band, i (i)}
+            <div class="band" class:pair={band.length > 1}>
+              {#each band as side, j (j)}
+                <div>{#each side as item (item.section.id)}{@render bank(item.section, item)}{/each}</div>
+              {/each}
+            </div>
           {/each}
         {:else}
           {#each columns as column, index (index)}
@@ -168,63 +188,22 @@
           {/each}
         {/if}
       </div>
+      {#if curated && more}<div class="more" aria-hidden="true">More<Icon name="next" /></div>{/if}
     </div>
   {/if}
 </div>
 
 <style>
-  .room .banks.curated {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: clamp(18px, 1.5vw, 32px);
-    row-gap: 0;
-    /* A stop must land between rows, including where a heading crosses the edge. */
-    --snap-step: 62px;
-    --room-line: 22px;
-    --tile-pad: 5px;
-  }
-  @media (max-height: 820px) {
-    .room .banks.curated {
-      --snap-step: 56px;
-      --room-line: 20px;
-      --tile-pad: 4px;
-    }
-  }
-  /* Continue the four Overview columns through the two pairs below. */
-  .room[data-room='kitchen-dining'] .banks.curated { column-gap: 10px; }
-  /* The Kitchen has seven rows including its headings. Keep a literal px
-     value so scrollend can read the same step even on older WebViews. */
-  @container (min-height: 504px) {
-    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 72px; }
-  }
-  @container (min-height: 588px) {
-    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 84px; }
-  }
-  @container (min-height: 658px) {
-    .room[data-room='kitchen-dining'] .banks.curated { --snap-step: 94px; }
-  }
-  /* Three short areas read down the sheet in their saved order. Give each
-     its own column so the final devices stay above the fold on Connect. */
-  @media (min-width: 1150px) {
-    .room .banks.curated.three {
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-  }
-  @container (min-height: 432px) {
-    .room .banks.curated.three { --snap-step: 72px; }
-  }
-  @container (min-height: 528px) {
-    .room .banks.curated.three { --snap-step: 88px; }
-  }
-  .room .roomhead { font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
-  .roomhead > .chip { flex: none; font: inherit; }
-  .room .room-facts {
-    gap: 6px 10px;
-    font-size: clamp(14px, .92vw, 17px);
-  }
-  .room .room-facts > span {
-    border: none;
-    padding: 5px 10px;
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--muted) 7%, transparent);
-  }
+  .room .banks.curated { display: block; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(18px, 1.5vw, 32px); }
+  /* The Kitchen's four top columns continue through the two pairs below. */
+  .room[data-room='kitchen-dining'] .pair { column-gap: 10px; }
+  .roomhead > .chip, h1 { flex: none; }
+  .roomhead > .chip { font: inherit; }
+  .count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A room taller than its sheet says so. The list itself stops between rows. */
+  .bank-window { position: relative; }
+  .more { position: absolute; bottom: 0; left: 50%; display: flex; align-items: center; gap: 6px; padding: 5px 14px 5px 18px; border-radius: 20px;
+    transform: translateX(-50%); background: var(--high); color: var(--ink); font: 500 15px/1.2 var(--font); box-shadow: 0 2px 14px #0008; pointer-events: none; }
+  .more :global(svg) { width: 18px; height: 18px; transform: rotate(90deg); }
 </style>

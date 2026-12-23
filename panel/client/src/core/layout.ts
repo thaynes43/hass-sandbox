@@ -53,7 +53,7 @@ export const EVERYDAY_LAYOUT: LayoutDefinition = {
     { id: 'locks', label: 'Locks' },
     { id: 'cameras', label: 'Cameras' },
     { id: 'climate', label: 'Climate' },
-    { id: 'board', label: 'Board' },
+    { id: 'board', label: 'Vestaboard' },
     { id: 'calendar', label: 'Calendar' },
     { id: 'movies', label: 'Movies' },
     { id: 'photos', label: 'Photos' },
@@ -71,7 +71,7 @@ export const EVERYDAY_LAYOUT: LayoutDefinition = {
     { column: 2, fit: 'compact' },
     { column: 2, fit: 'half' },
     { column: 2, fit: 'half' },
-    { column: 2, fit: 'snug' },
+    { column: 2, fit: 'compact' },
     { column: 3, fit: 'regular' },
     { column: 3, fit: 'regular' },
     { column: 3, fit: 'regular' },
@@ -126,10 +126,7 @@ function oldDefault(order: unknown): boolean {
     'notifications weather countdown calendar music movies photos garage locks climate cameras health board',
     'weather calendar notifications cameras garage locks music movies climate photos health board',
     'weather notifications health garage locks cameras climate board calendar movies photos music',
-  ].some((previous) => {
-    const ids = previous.split(' ')
-    return ids.length === order.length && ids.every((id, index) => id === order[index])
-  })
+  ].includes(order.join(' '))
 }
 
 /** Missing, unreadable or wrongly shaped preferences load the default. */

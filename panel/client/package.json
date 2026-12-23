@@ -8,7 +8,7 @@
     "test": "node --test --test-concurrency=1",
     "build": "vite build",
     "build:controls": "VITE_PANEL_CONTROLS=1 vite build --outDir dist-controls",
-    "check:controls": "node scripts/check-bundle.mjs --controls --packaged-limit=246000",
+    "check:controls": "node scripts/check-bundle.mjs --controls --packaged-limit=246000 --exception=size-exception.json",
     "check:bundle": "node scripts/check-bundle.mjs --packaged-limit=190000"
   },
   "devDependencies": {

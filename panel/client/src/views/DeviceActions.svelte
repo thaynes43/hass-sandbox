@@ -3,7 +3,8 @@
   import type { Entry } from '../core/view-model.ts'
   import { controls } from '../shell/controls.ts'
 
-  let { entry }: { entry: Entry } = $props()
+  // `held` keeps the buttons in place, grey, while what they would change is being read.
+  let { entry, held }: { entry: Entry; held?: boolean } = $props()
   const buttons = $derived($controls?.adjustments(entry) ?? [])
   const pending = $derived(buttons.some(button => button.pending))
   const note = $derived(buttons.find(button => button.note)?.note)
@@ -15,7 +16,7 @@
     {#each buttons as button (button.id)}
       {@const what = button.id.startsWith('volume') ? 'Volume ' : entry.kind === 'climate' ? 'Target ' : ''}
       <button type="button" class="chip" data-testid={button.id} aria-label={what + button.label + ' ' + entry.label}
-        disabled={!button.enabled} aria-busy={button.pending}
+        disabled={held || !button.enabled} aria-busy={button.pending}
         onpointerdown={event => press(event, button.invoke)} onpointermove={move} onpointercancel={cancel}
         onkeydown={event => keyPress(event, button.invoke)} onblur={cancel}
         onclick={event => invoke(event, button.invoke)}>{button.label}</button>

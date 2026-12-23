@@ -9,6 +9,27 @@ const limits = { js: 60_000, css: 15_000, total: 150_000 }
 const defaultPackagedLimit = 150_000
 const manifestFile = '.vite/manifest.json'
 
+/**
+ * The files Home asks for only after a tap or at an address, by source or
+ * by group. Every other file that Home imports later is counted as Home, with
+ * all it needs, because a display loads it untouched: a grant, a reading or a
+ * running timer is no tap. The ring's sound counts too, since a running timer loads
+ * it where the sound is on. Name a file here only when one of those two starts it.
+ */
+const startedBy = {
+  ...Object.fromEntries([
+    'sheet', 'day', 'status', 'media', 'board', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
+    'src/views/CameraDetail.svelte', 'src/views/CountdownEditor.svelte', 'src/views/PhotoSettings.svelte',
+    'src/core/photo-play.ts', 'src/core/notice-share.ts', 'src/views/MovieDismiss.svelte',
+    'src/views/MusicAssistant.svelte', 'acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
+    'src/core/timer-send.ts',
+  ].map((source) => [source, 'a tap on a card'])),
+  'src/views/Theme.svelte': 'a tap on the theme button',
+  'src/views/Room.svelte': 'the address of a room',
+  'src/views/ConnectedRoom.svelte': 'the address of a room',
+  'src/views/Diagnostics.svelte': 'its address',
+}
+
 class BundleBudgetError extends Error {}
 
 function assetType(name) {
@@ -162,7 +183,7 @@ function moduleImports(assets, name, code) {
       for (const file of scope.preloads) preloads.add(file)
     }
     if (!roots.size) throw new Error('Unassociated bundle preloads')
-    lazy.push({ label: [...roots].sort().join(' + '), targets: [...roots, ...preloads] })
+    lazy.push({ label: [...roots].sort().join(' + '), roots, targets: [...roots, ...preloads] })
   }
   return { eager, lazy }
 }
@@ -178,7 +199,8 @@ function stylesheetImports(assets, name, code) {
 
 function manifestResources(directory, assets) {
   const resources = new Map()
-  if (!assets.has(manifestFile)) return resources
+  const sources = new Map()
+  if (!assets.has(manifestFile)) return { resources, sources }
   const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error('Invalid bundle manifest')
   function entries(row, key) {
@@ -199,8 +221,9 @@ function manifestResources(directory, assets) {
       }
     }
     resources.set(name, files)
+    sources.set(name, row.src ?? row.name)
   }
-  return resources
+  return { resources, sources }
 }
 
 function eagerClosure(roots, graph) {
@@ -221,20 +244,39 @@ function sizesOf(files, assets) {
   return sizes
 }
 
-function enforce({ initial, packaged, onDemand }, packagedLimit) {
-  function check(sizes, label, budget, target = '') {
-    for (const [asset, limit] of Object.entries(budget)) {
-      if (sizes[asset] > limit) {
-        throw new BundleBudgetError(`${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`)
-      }
-    }
+/**
+ * A dated exception the owner gave for a release. It names the size accepted for
+ * Home's JavaScript and for the package, and never for anything else. It ends by
+ * itself after its last day. `limits` and the packaged limit stay as they are.
+ */
+export function acceptedSizes(exception, today = new Date().toISOString().slice(0, 10)) {
+  const { issue, from, until, accepted } = exception ?? {}
+  const day = /^\d{4}-\d{2}-\d{2}$/
+  if (!/^https:\/\/github\.com\/\S+\/issues\/\d+$/.test(issue ?? '') || !day.test(from ?? '') || !day.test(until ?? '') || until < from ||
+      !accepted || !Object.entries(accepted).every(([name, size]) => ['homeJs', 'package'].includes(name) && Number.isSafeInteger(size) && size > 0)) {
+    throw new BundleBudgetError('Invalid size exception')
   }
-  check(initial, 'Bundle', limits)
-  for (const [target, sizes] of onDemand) check(sizes, 'On-demand bundle', limits, ` for ${target}`)
-  check(packaged, 'Packaged bundle', { total: packagedLimit })
+  return today <= until ? accepted : {}
 }
 
-function measureBundle(directory) {
+/** Throws for a size over its limit. Gives back what is over a limit and within an accepted size. */
+function enforce({ initial, packaged, onDemand }, packagedLimit, accepted = {}) {
+  const excused = []
+  function check(sizes, label, budget, target = '', excuse = {}) {
+    for (const [asset, limit] of Object.entries(budget)) {
+      if (sizes[asset] <= limit) continue
+      const over = `${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`
+      if (!(sizes[asset] <= excuse[asset])) throw new BundleBudgetError(over)
+      excused.push(`${over}, accepted up to ${excuse[asset]}`)
+    }
+  }
+  check(initial, 'Bundle', limits, '', { js: accepted.homeJs })
+  for (const [target, sizes] of onDemand) check(sizes, 'On-demand bundle', limits, ` for ${target}`)
+  check(packaged, 'Packaged bundle', { total: packagedLimit }, '', { total: accepted.package })
+  return excused
+}
+
+export function measureBundle(directory) {
   const html = readFileSync(join(directory, 'index.html'), 'utf8')
   if (!html.length) throw new Error('Bundle index is empty')
   const assets = new Map()
@@ -247,7 +289,7 @@ function measureBundle(directory) {
     assets.set(name, { type: assetType(name), gzip: gzipSync(bytes).length, decoded: bytes.length })
   }
   const roots = htmlRoots(html, assets)
-  const resources = manifestResources(directory, assets)
+  const { resources, sources } = manifestResources(directory, assets)
   const imports = new Map()
   function graph(name) {
     if (!imports.has(name)) {
@@ -267,12 +309,29 @@ function measureBundle(directory) {
   }
 
   const initialFiles = eagerClosure(roots, graph)
+  // Add what Home asks for by itself, and what that asks for in turn.
+  const homeFiles = new Set(initialFiles)
+  const started = new Map()
+  const untouched = (name, group) => homeFiles.has(name) && [...group.roots].some((root) => !Object.hasOwn(startedBy, sources.get(root) ?? ''))
+  for (const name of homeFiles) {
+    for (const group of graph(name).lazy) {
+      if (!untouched(name, group)) continue
+      const files = [...eagerClosure(group.targets, graph)].filter((file) => !homeFiles.has(file))
+      if (files.length) started.set([...group.roots].map((root) => sources.get(root) ?? root).sort().join(' + '), sizesOf(files, assets))
+      for (const file of files) homeFiles.add(file)
+    }
+  }
   // Discover nested loaders, but stop each individual traversal at the next
   // loader boundary. Returning to the main module must not open its siblings.
   const discovered = new Set(initialFiles)
   const paths = new Map()
   for (const name of discovered) {
-    for (const { label, targets } of graph(name).lazy) {
+    for (const group of graph(name).lazy) {
+      const { label, targets } = group
+      if (untouched(name, group)) {
+        for (const file of targets) discovered.add(file)
+        continue
+      }
       // Two call sites for the same target may specify different preloads.
       if (!paths.has(label)) paths.set(label, new Set())
       const files = paths.get(label)
@@ -287,33 +346,36 @@ function measureBundle(directory) {
   // Reserve unproven output in Home. Only actual eager files can be assumed
   // warm on a subsequent navigation. A missing manifest proves no exclusions.
   const complete = [...discovered].every((name) => assets.get(name).type !== 'js' || resources.has(name))
-  const lazyFiles = new Set(complete ? [...discovered].filter((name) => !initialFiles.has(name)) : [])
+  const lazyFiles = new Set(complete ? [...discovered].filter((name) => !homeFiles.has(name)) : [])
   const initial = sizesOf([...assets.keys()].filter((name) => !lazyFiles.has(name)), assets)
   const packaged = sizesOf(assets.keys(), assets)
-  return { js: initial.js, css: initial.css, total: packaged.total, initial, packaged, assets, initialFiles, lazyFiles, onDemand }
+  return { js: initial.js, css: initial.css, total: packaged.total, initial, packaged, assets, initialFiles, homeFiles, started, lazyFiles, onDemand }
 }
 
 /**
  * Source modules that must load when a sheet's file does not, with the build
  * they are in. Each may load Home and these shared files, and nothing else. A
- * module without a manifest row of its own was merged into another file.
+ * module has a manifest row of its own, or its group in `vite.config.ts` has.
+ * Without either it was merged into another file.
  */
 const independent = {
   both: ['src/views/Theme.svelte', 'src/views/Diagnostics.svelte'],
   controls: ['src/views/TimerAlarm.svelte', 'src/core/timer-chime.ts'],
 }
-const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime']
+const groupOf = { 'src/views/TimerAlarm.svelte': 'timers', 'src/core/timer-chime.ts': 'chime' }
+const sharedFiles = ['index', 'rolldown-runtime', 'common', 'chime', 'parts', 'timers']
 
 export function checkIndependent(directory, { controls = false } = {}) {
   const manifest = JSON.parse(readFileSync(join(directory, manifestFile), 'utf8'))
   const sources = controls ? [...independent.both, ...independent.controls] : independent.both
   for (const source of sources) {
-    if (!manifest[source]) throw new BundleBudgetError(`${source} has no file of its own`)
-    const needed = new Set([source])
+    const own = manifest[source] ? source : Object.keys(manifest).find((key) => groupOf[source] && manifest[key].name === groupOf[source])
+    if (!own) throw new BundleBudgetError(`${source} has no file of its own`)
+    const needed = new Set([own])
     for (const key of needed) {
       const row = manifest[key]
       if (!row) throw new Error('Missing bundle manifest entry')
-      if (key !== source && !sharedFiles.includes(row.name)) {
+      if (key !== own && !sharedFiles.includes(row.name)) {
         throw new BundleBudgetError(`${source} needs the file "${row.name}", so it fails when that file does`)
       }
       for (const next of row.imports ?? []) needed.add(next)
@@ -326,24 +388,24 @@ function validateLimit(limit) {
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new BundleBudgetError('Expected a positive packaged byte limit')
 }
 
-export function checkBundle(directory, { packagedLimit = defaultPackagedLimit } = {}) {
+export function checkBundle(directory, { packagedLimit = defaultPackagedLimit, accepted } = {}) {
   validateLimit(packagedLimit)
   const proof = measureBundle(directory)
-  enforce(proof, packagedLimit)
-  return proof
+  return { ...proof, excused: enforce(proof, packagedLimit, accepted) }
 }
 
 async function main() {
   const { checkLeakage } = await import('./check-leakage.mjs')
-  let output, packagedLimit, controls
+  let output, packagedLimit, controls, exception
   try {
-    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' } } })
+    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' }, exception: { type: 'string' } } })
     controls = values.controls ?? false
     output = controls ? 'dist-controls' : 'dist'
     packagedLimit = Number(values['packaged-limit'] ?? defaultPackagedLimit)
     validateLimit(packagedLimit)
+    if (values.exception) exception = JSON.parse(readFileSync(values.exception, 'utf8'))
   } catch {
-    console.error('Expected [--controls] [--packaged-limit=BYTES] with a positive integer limit')
+    console.error('Expected [--controls] [--packaged-limit=BYTES] [--exception=FILE] with a positive integer limit and a JSON file')
     return 1
   }
   const { source, bundle, error } = checkLeakage(process.cwd(), output)
@@ -363,17 +425,35 @@ async function main() {
 
   try {
     const proof = measureBundle(output)
-    const { initial, packaged, onDemand } = proof
+    const { initial, packaged, onDemand, started } = proof
     console.log(`Home gzip bytes — JS ${initial.js}, CSS ${initial.css}, total ${initial.total}`)
+    for (const [source, sizes] of started) {
+      console.log(`Of these, loaded without a tap — ${source}, JS ${sizes.js}, CSS ${sizes.css}, total ${sizes.total}`)
+    }
     for (const [target, sizes] of onDemand) {
       console.log(`On-demand gzip bytes — ${target}, JS ${sizes.js}, CSS ${sizes.css}, total ${sizes.total}`)
     }
     console.log(`Packaged gzip bytes — JS ${packaged.js}, CSS ${packaged.css}, total ${packaged.total} (limit ${packagedLimit})`)
-    enforce(proof, packagedLimit)
-    console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`)
-    return 0
-  } catch (error) {
-    console.error(error instanceof BundleBudgetError ? error.message : 'Bundle size check failed')
+    let failed = 0
+    for (const check of [
+      () => {
+        const excused = enforce(proof, packagedLimit, exception && acceptedSizes(exception))
+        const mark = process.env.GITHUB_ACTIONS ? '::warning title=Over a size limit::' : 'WARNING: '
+        for (const line of excused) console.warn(`${mark}${line} until ${exception.until} (${exception.issue}, ${exception.work})`)
+      },
+      () => console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`),
+    ]) {
+      try {
+        check()
+      } catch (error) {
+        if (!(error instanceof BundleBudgetError)) throw error
+        console.error(error.message)
+        failed = 1
+      }
+    }
+    return failed
+  } catch {
+    console.error('Bundle size check failed')
     return 1
   }
 }

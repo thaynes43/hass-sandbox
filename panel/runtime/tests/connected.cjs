@@ -563,6 +563,7 @@ async function checkFailedLoad({ origin, page, id, home }) {
   const lost = route => route.abort('internetdisconnected')
   await page.route('**/version.json', lost)
   await fail(lost)
+  await delay(350) // What has just opened takes no press for this long, and without the sheet nothing on the page shows it.
   await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await failed.waitFor({ state: 'detached' })
   // Without a server the page must stay: a reload would leave the display on an error page.
@@ -591,6 +592,56 @@ async function checkFailedLoad({ origin, page, id, home }) {
   const again = page.waitForEvent('load', { timeout: 12_000 })
   await page.unroute('**/assets/*.js', restarting)
   await recover(again)
+}
+
+// The first opening of a sheet waits for the sheet's own file and shows only its header, so nothing is drawn and then
+// replaced. The plain row is for a file that is lost, or that takes longer than a second.
+async function checkSheetFile({ origin, page, id, home }) {
+  const files = '**/assets/*.js'
+  // When each part first appeared, in the page's own time.
+  async function open(answer) {
+    await page.goto(origin + '/')
+    await home()
+    // Another sheet brings the files that all sheets share. A script asked for after it is the forecast's own.
+    await id('group-schedule').tap()
+    await id('detail').getByTestId(/^detail-/).first().waitFor()
+    await id('back').tap()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await home()
+    await page.route(files, answer)
+    await page.evaluate(() => {
+      const parts = { sheet: '[data-testid="detail"] h1', plain: '[data-testid="detail"] .sheets', real: '[data-testid="weather-detail"]' }
+      const seen = window.sheetParts = {}
+      new MutationObserver(() => {
+        for (const [name, part] of Object.entries(parts)) if (!(name in seen) && document.querySelector(part)) seen[name] = performance.now()
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    await Promise.all([page.waitForRequest(files), id('group-weather').tap()])
+  }
+  const seen = () => page.evaluate(() => window.sheetParts)
+  const plain = id('detail').locator('.sheets')
+
+  await open(route => route.continue())
+  await id('weather-detail').waitFor()
+  assert.deepEqual(Object.keys(await seen()), ['sheet', 'real'], 'the plain row is never drawn before the layout')
+  await page.unroute(files)
+
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await open(async route => { await held; await route.continue() })
+  await plain.waitFor()
+  const slow = await seen()
+  assert.ok(slow.plain - slow.sheet > 900 && !slow.real, 'a slow file leaves the header alone for a second: ' + JSON.stringify(slow))
+  release()
+  await id('weather-detail').waitFor()
+  assert.equal(await plain.count(), 0)
+  await page.unroute(files)
+
+  await open(route => route.abort('internetdisconnected'))
+  await plain.waitFor()
+  const lost = await seen()
+  assert.ok(lost.plain - lost.sheet < 1000 && !lost.real, 'a lost file brings the plain row at once: ' + JSON.stringify(lost))
+  await page.unroute(files)
 }
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
@@ -644,6 +695,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
   const captureHome = async () => {
     await page.waitForFunction(() => !document.querySelector('.home-layer .wide[inert]'))
     return backdrop.evaluate(node => {
+      // Every notice of old values from here on, however briefly it shows.
+      window.homeNotices = []
+      window.homeNoticeWatch?.disconnect()
+      window.homeNoticeWatch = new MutationObserver(records => {
+        for (const { addedNodes } of records) for (const node of addedNodes) {
+          if (node.dataset?.testid === 'stale-banner') window.homeNotices.push(node.textContent.trim())
+        }
+      })
+      window.homeNoticeWatch.observe(document.querySelector('header'), { childList: true })
       window.retainedHomeCards = [...node.querySelectorAll('.group[data-count]')]
       return window.retainedHomeCards.map(card => [card.dataset.slot, card.dataset.count, card.textContent.trim()])
     })
@@ -775,8 +835,15 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     await touch('touchStart')
     await touch('touchMove', distance / 2)
     await touch('touchMove', distance)
+    // What is behind the sheet comes back as it goes down.
+    const shade = await layer.evaluate(node => {
+      const scrim = document.querySelector('.scrim:not(.under-sheet)')
+      return scrim && [Number(getComputedStyle(scrim).opacity), node.clientHeight, matchMedia('(prefers-reduced-motion: reduce)').matches]
+    })
+    if (shade) assert.ok(Math.abs(shade[0] - (shade[2] ? 1 : 1 - distance / shade[1])) < 0.05, 'the dark background must follow the sheet: ' + shade)
     if (trace) await traceExit(layer, 'touchend', box.y + distance, () => touch('touchEnd'))
     else await touch('touchEnd')
+    if (shade && !trace && distance < 50) await page.waitForFunction(() => getComputedStyle(document.querySelector('.scrim')).opacity === '1')
   }
   const tapOutside = async (layer, side) => {
     const box = await settled(layer)
@@ -870,6 +937,9 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
         await tapOutside(room, i % 2)
         await bareHome()
         await focused(trigger)
+        assert.deepEqual(await page.evaluate(() => window.homeNotices), [], 'a room visit over a healthy link announces nothing')
+        assert.ok(await backdrop.evaluate(node => [...node.querySelectorAll('.group[data-count]')]
+          .every((card, i) => card === window.retainedHomeCards[i])), 'the way back keeps every Home card node')
         // Unlike a detail, a room stays mounted until its hashchange runs.
         if (slug === 'kitchen-dining') {
           await trigger.tap()
@@ -900,7 +970,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     }
   } finally {
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.evaluate(() => { delete window.retainedHomeCards })
+    await page.evaluate(() => { window.homeNoticeWatch.disconnect(); delete window.retainedHomeCards })
     await page.setViewportSize(originalViewport)
   }
 }
@@ -1056,11 +1126,19 @@ async function checkRoomArrange({ page, id, home, slugs }) {
 
 async function checkLan(display) {
   const { origin, groups, slugs, ctx, page, id, home, audit, send, sockets, snapshots, faults } = display
-  await measureHome(display)
+  const checkLimits = await measureHome(display)
   assert.deepEqual(await ctx.cookies(), [])
 
   const detail = id('detail')
   const back = id('back')
+  // A sheet takes no press for its first 350 ms and while it leaves, and there are some 90 sheets here. The page looks
+  // for that on every frame. tap() and waitFor() look again only after pauses of up to half a second.
+  const leave = async () => {
+    const pressable = () => page.waitForFunction(() => !document.querySelector('.sheet-exit'))
+    await pressable()
+    await back.tap()
+    await pressable()
+  }
   const detailRows = detail.locator('[data-testid^="detail-row_"]')
   assert.equal(groups.length, 16)
   for (const [i, group] of groups.entries()) {
@@ -1080,6 +1158,16 @@ async function checkLan(display) {
       // source row in the Week fallback, after the month request settles.
       await id('agenda-sources').getByTestId(row).getByText(label, { exact: true }).waitFor()
       await id('agenda').getByText('Month unavailable. Showing this week.', { exact: true }).waitFor()
+    } else if (group === 'board') {
+      // The board has a sheet of its own, and the plain row is never drawn before it.
+      // This fixture has no frame. More info lists the source.
+      await id('board-detail').getByText('Vestaboard is not reporting', { exact: true }).waitFor()
+      assert.equal(await detailRows.count(), 0, 'no plain row beside the board')
+      await id('board-info').tap()
+      await detail.getByTestId(row).getByRole('heading', { name: 'Board connection', exact: true }).waitFor()
+    } else if (group === 'weather') {
+      // The plain row and its heading are only there until the forecast sheet has loaded.
+      await id('weather-detail').getByTestId(row).getByText(label, { exact: true }).waitFor()
     } else {
       await detail.getByTestId(row).getByRole('heading', { name: label, exact: true }).waitFor()
     }
@@ -1089,7 +1177,7 @@ async function checkLan(display) {
       await id('open-row_0_' + i).waitFor()
       assert.equal(await id('climate-reading').count(), 0)
     }
-    await back.tap()
+    await leave()
     await card.waitFor()
   }
 
@@ -1109,7 +1197,7 @@ async function checkLan(display) {
       await room.getByTestId(`group-${group}-detail`).tap()
       for (const [j, value] of entries) await detailReading(j, value)
       assert.equal(await detailRows.count(), entries.length)
-      await back.tap()
+      await leave()
 
       for (const [j, value] of entries) {
         const entry = room.getByTestId(`entry-row_${n}_${j}`)
@@ -1117,11 +1205,11 @@ async function checkLan(display) {
         await entry.tap()
         await detailReading(j, value)
         assert.equal(await detailRows.count(), 1)
-        await back.tap()
+        await leave()
         await entry.waitFor()
       }
     }
-    await back.tap()
+    await leave()
     await home()
   }
 
@@ -1202,6 +1290,7 @@ async function checkLan(display) {
   assert.equal(await id('panel-home').count(), 0)
   assert.deepEqual(await ctx.cookies(), [])
   assert.deepEqual(faults, [])
+  checkLimits()
 }
 
 // Hold the page's Date.now at `at` (null restores it) and make the panel clock read it once.
@@ -1260,10 +1349,12 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
     assert.equal(boardReading?.boardFrame, expected)
     assert.deepEqual(boardReading.attributes, {})
   }
-  const showsReadings = async (surface, prefix, status) => {
-    await surface.getByTestId('board-frame').waitFor({ state: 'detached' })
-    await surface.getByTestId(prefix + '-board_status').getByText(status, { exact: true }).waitFor()
-    await surface.getByTestId(prefix + '-board_image').getByText(/^ok$/i).waitFor()
+  // Without a frame the flaps stay, blank, and one line on them says why. No raw reading shows.
+  const showsNote = async (surface, note) => {
+    const frame = surface.getByTestId('board-frame')
+    await frame.locator('.say').getByText(note, { exact: true }).waitFor()
+    assert.deepEqual(await frame.locator('span:not(.say)').evaluateAll(cells => cells.map(cell => cell.textContent)), Array(132).fill(' '))
+    assert.equal(await surface.getByText(/^ok$|\d{4}-\d\d-\d\dT/i).count(), 0)
     assert.equal(Object.hasOwn(boardReading, 'boardFrame'), false)
   }
   const fitsHome = async () => {
@@ -1278,6 +1369,16 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
         top: Math.min(...cells.map(cell => cell.top)), bottom: Math.max(...cells.map(cell => cell.bottom)),
       }
       const range = document.createRange()
+      const pen = document.createElement('canvas').getContext('2d')
+      // The ink of a letter, not its line box: that keeps room for accents and tails no flap can show.
+      const ink = cell => {
+        range.selectNodeContents(cell)
+        const { left, right, top } = range.getBoundingClientRect()
+        pen.font = getComputedStyle(cell).font
+        const drawn = pen.measureText(cell.textContent)
+        const line = top + drawn.fontBoundingBoxAscent
+        return { left, right, top: line - drawn.actualBoundingBoxAscent, bottom: line + drawn.actualBoundingBoxDescent }
+      }
       const glyphs = [...frame.children].filter(cell => cell.textContent.trim())
       return {
         heightFill: (active.bottom - active.top) / tile.height,
@@ -1290,9 +1391,11 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
         portrait: cells.every(cell => cell.width > 0 && cell.height > cell.width),
         fits: cells.every(cell => inside(cell, bounds)) && inside(active, tile) &&
           inside(active, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }),
+        // Whole on its flap, with the flap showing above and below it.
         glyphsFit: glyphs.length > 0 && glyphs.every(cell => {
-          range.selectNodeContents(cell)
-          return inside(range.getBoundingClientRect(), cell.getBoundingClientRect())
+          const flap = cell.getBoundingClientRect()
+          const letter = ink(cell)
+          return inside(letter, flap) && letter.top > flap.top + 1 && letter.bottom < flap.bottom - 1
         }),
         fontSize: Math.min(...glyphs.map(cell => parseFloat(getComputedStyle(cell).fontSize))),
       }
@@ -1339,15 +1442,20 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await id('board-ttl').getByText('Expired').waitFor()
   // An idle controller still reports sleep and upcoming automations.
   await send('board idle')
-  await detail.getByTestId('board-frame').waitFor({ state: 'detached' })
-  await detail.getByText('No frame available').waitFor()
-  await detail.getByText('Sleeping until 7:30 AM').waitFor()
+  await showsNote(detail, 'Sleeping until 7:30 AM')
   await id('board-ttl').getByText('No expiry reported').waitFor()
   await id('board-schedule').getByText('Nothing queued').waitFor()
   await id('board-schedule').getByText('Weather', { exact: true }).waitFor()
   assert.equal(await detail.getByText('Calendar clock', { exact: true }).count(), 0)
   await id('board-info').tap()
-  await showsReadings(detail, 'detail', /^ok$/i)
+  await id('detail-board_status').getByText('Board connection', { exact: true }).waitFor()
+  await id('detail-board_status').getByText('Working', { exact: true }).waitFor()
+  assert.equal(await id('detail-board_status').getByText(/^ok$/i).count(), 0)
+  // The image's own reading is a time to read, never the raw timestamp.
+  await send('board image')
+  await id('detail-board_image').getByText(/\b\d{1,2}:58 [AP]M\b/).waitFor()
+  await id('detail-board_image').getByText('Last changed', { exact: true }).waitFor()
+  assert.doesNotMatch(await id('detail-board_image').innerText(), /\d{4}-\d\d-\d\d|T\d\d:|\+00/)
   await back.tap()
   await card.tap()
   await id('board-schedule').waitFor()
@@ -1376,18 +1484,17 @@ async function checkBoard({ origin, page, cdp, home, id, send, faults, requests 
   await page.setViewportSize({ width: 1920, height: 1080 })
 
   await send('board malformed')
-  await showsReadings(card, 'entry', /^ok$/i)
+  await showsNote(card, 'No frame available')
   await card.tap()
-  await detail.getByText('No frame available').waitFor()
+  await showsNote(detail, 'No frame available')
   await detail.getByText('Manual', { exact: true }).waitFor()
-  assert.equal(await detail.getByTestId('board-frame').count(), 0)
   await send('board update')
   await showsFrame(detail, updated)
   assert.equal(await detail.getByText('No frame available').count(), 0)
   await send('board lost')
-  await showsReadings(detail, 'detail', 'Unavailable')
+  await showsNote(detail, 'Vestaboard is not reporting')
   await back.tap()
-  await showsReadings(card, 'entry', 'Unavailable')
+  await showsNote(card, 'Vestaboard is not reporting')
 
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
@@ -1543,20 +1650,21 @@ async function checkArtwork(display) {
   }
   await page.goto(origin + '/')
   await home()
-  const start = Math.floor(Date.now() / 60_000) * 60_000
+  // Home opens on the first shelf and gives it a whole turn. The clock is held in the fifteen seconds it stands in now.
+  const start = Math.floor(Date.now() / 15_000) * 15_000
   await setPanelTime(page, start + 1000)
   await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
-  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art, .notices img, .scenes img')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
-  const notice = id('group-notifications').locator('img.art')
-  assert.ok(await id('notice-glance').evaluate(text => {
+  const notice = id('group-notifications').locator('img')
+  assert.ok(await id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]').evaluate(text => {
     const card = text.closest('.group').getBoundingClientRect()
     const image = text.previousElementSibling.getBoundingClientRect()
     const note = text.getBoundingClientRect()
     return image.height > 0 && image.bottom <= note.top && note.bottom <= card.bottom + 1 &&
       text.scrollHeight <= text.clientHeight + 1 && text.scrollWidth <= text.clientWidth + 1
   }), 'illustration leaves the entire notice visible')
-  const timer = id('group-timers').locator('img.art')
+  const timer = id('group-timers').locator('[aria-hidden=false] img')
   const src = async (el) => {
     const url = await el.getAttribute('src')
     assert.ok(url.startsWith('blob:' + origin + '/'))
@@ -1565,6 +1673,11 @@ async function checkArtwork(display) {
   const first = await src(posters)
   const current = await src(notice)
   const trip = await src(timer)
+  // Home also fetches the first page of every other shelf, ahead of its turn, and then nothing more.
+  for (let seen = -1; seen !== count();) {
+    seen = count()
+    await page.waitForTimeout(1000)
+  }
   const initial = count()
   for (const seconds of [2, 3, 4]) {
     await setPanelTime(page, start + seconds * 1000)
@@ -1581,12 +1694,21 @@ async function checkArtwork(display) {
   assert.equal(await src(posters), first)
   assert.equal(count(), initial)
   await id('back').tap()
+  await id('detail').waitFor({ state: 'detached' })
+  // Closing a sheet never turns the shelf under the finger. It stays for one whole turn, and then the next one shows.
+  for (const seconds of [16, 30]) {
+    await setPanelTime(page, start + seconds * 1000)
+    await stable()
+    await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
+    assert.equal(await src(posters), first)
+  }
+  await setPanelTime(page, start + 46_000)
   await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
   await page.waitForFunction(url => {
     const poster = document.querySelector('[data-testid="group-movies"] img.art')
     return poster?.naturalWidth && poster.src !== url
   }, first)
-  assert.equal(count(), initial + 1)
+  assert.equal(count(), initial, 'a turn shows posters that are already here')
   const plex = await src(posters)
 
   // Open the photo shelves while the Home movie stays on Plex. Keep the
@@ -1595,7 +1717,6 @@ async function checkArtwork(display) {
   await stable()
   assert.equal(await src(posters), plex, 'a refresh on another shelf keeps the current poster')
   const beforeOpen = requests.length
-  const started = performance.now()
   const artSince = at => requests.slice(at).filter(url => url.startsWith(origin + '/assets/art/'))
   await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
@@ -1612,23 +1733,19 @@ async function checkArtwork(display) {
   await decoded(firstFilm)
   await stable()
   assert.equal(await lastFilm.locator('img').count(), 0)
-  const burst = new Set(artSince(beforeOpen))
-  assert.ok(burst.size > 0 && burst.size <= 8 + Math.floor((performance.now() - started) / 1000),
-    'first eight cold posters then at most one additional poster per second')
-  // A wider shelf fills past the initial burst at the existing one-per-second rate.
-  const loadedShelf = () => page.waitForFunction(() => {
+  const loadedShelf = many => page.waitForFunction(many => {
     const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
-    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
-  }, null, { timeout: 20_000 })
-  await loadedShelf()
-  // The other three shelves each have one poster on this screen. The queue admits one
-  // read per second in no fixed order, so any of the three can be the last. Let all of
-  // them finish before measuring additional reads for paging.
-  for (const shelf of ['plex_movies', 'plex_shows', 'coming_soon']) {
-    await decoded(sheet.getByTestId('movie-shelf-' + shelf).locator('.film').first())
-  }
+    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === many
+  }, many, { timeout: 20_000 })
+  await loadedShelf(14)
+  // The other two visible shelves each have one poster on this screen.
+  // Let both finish before measuring additional reads for paging.
+  await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
+  await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
+  const opened = artSince(beforeOpen)
+  assert.ok(opened.length <= 14 && new Set(opened).size === opened.length, 'only posters in view, each asked for once')
   const reads = count()
-  await setPanelTime(page, start + 20_000)
+  await setPanelTime(page, start + 80_000)
   await stable()
   assert.equal(count(), reads)
   const next = sheet.getByRole('button', { name: 'Next In theaters' })
@@ -1638,15 +1755,13 @@ async function checkArtwork(display) {
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   await next.tap()
-  // IntersectionObserver can still report the first fourteen on the tap frame.
-  await firstFilm.locator('img').waitFor({ state: 'detached' })
-  await loadedShelf()
+  await loadedShelf(20)
   await decoded(lastFilm)
   assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
   assert.equal(await src(cinema.locator('.film').nth(9).locator('img.art')), kept)
   const lastPage = artSince(beforeLast)
+  assert.equal(lastPage.length, 6)
   assert.equal(new Set(lastPage).size, 6)
-  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
@@ -1664,53 +1779,108 @@ async function checkArtwork(display) {
   const homeReads = count()
   await id('group-notifications').tap()
   const message = id('notice-detail')
-  await decoded(message)
+  const reading = message.locator('[aria-hidden=false]')
+  const wording = words => reading.getByTestId('notice-text').filter({ hasText: words }).waitFor()
+  await reading.locator('img').waitFor()
+  await reading.locator('img').evaluate(img => img.decode())
   assert.ok(await id('theme-open').evaluate(node => !!node.closest('[inert]')))
-  await decoded(message)
-  assert.equal(count(), homeReads + 1)
-  assert.equal(await id('notice-text').innerText(), 'Recycling day')
-  await id('notice-next').tap()
-  await id('notice-text').filter({ hasText: 'Pool reopening' }).waitFor()
-  await message.locator('img.art').waitFor({ state: 'detached' })
-  assert.equal(count(), homeReads + 1)
+  assert.equal(count(), homeReads, 'the sheet shows the picture Home already has')
+  await wording('Recycling day')
+  await message.getByRole('button', { name: 'Next', exact: true }).tap()
+  await wording('Pool reopening')
+  assert.equal(await reading.locator('img').count(), 0)
+  await message.getByRole('button', { name: 'Previous', exact: true }).tap()
+  await wording('Recycling day')
+  await reading.locator('img').waitFor()
+  assert.equal(count(), homeReads, 'a turn asks for no picture that is already here')
+  await id('notice-live').tap()
   // An art failure cannot suppress the notice or reuse the prior image.
-  await page.route('**/assets/art/*', route => route.fulfill({ status: 404 }), { times: 1 })
+  const fail = route => route.fulfill({ status: 404 })
+  await page.route('**/assets/art/*', fail)
   const missing = page.waitForResponse(r => r.url().includes('/assets/art/') && r.status() === 404)
-  await id('notice-previous').tap()
+  await send('week notice_new')
   await missing
+  await wording('Side gate open')
   await stable()
-  assert.equal(await message.locator('img.art').count(), 0)
-  assert.equal(await id('notice-text').innerText(), 'Recycling day')
+  assert.equal(await reading.locator('img').count(), 0)
+  await send('week notice_drop')
+  await wording('Recycling day')
+  await page.unroute('**/assets/art/*', fail)
   await id('back').tap()
   await home()
   assert.equal(await src(notice), current)
   await id('group-timers').tap()
-  const feature = id('countdown-active')
-  await decoded(feature)
-  assert.match(await feature.innerText(), /Day trip/)
+  // The sheet shows the same whole picture, on the same carousel.
+  const feature = id('countdown-active').locator('[aria-hidden=false]')
+  const framed = async () => {
+    await feature.locator('img').waitFor()
+    await feature.locator('img').evaluate(img => img.decode())
+  }
+  await framed()
+  assert.match(await feature.innerText(), /Day trip/i)
   await id('back').tap()
   await id('theme-open').tap()
   await id('theme-close').waitFor()
   const covered = count()
   await send('week art_revision')
-  await feature.locator('img.art').waitFor({ state: 'detached' })
   await stable()
   assert.equal(count(), covered)
   await id('theme-close').tap()
   await id('group-timers').tap()
-  await decoded(feature)
+  await framed()
   await send('week birthday')
   await feature.getByText('Birthday').waitFor()
-  await feature.locator('img.art').waitFor({ state: 'detached' })
+  assert.equal(await feature.locator('img').count(), 0)
   assert.match(await feature.innerText(), /NOW/)
   await id('back').tap()
-  await id('group-timers').getByText('Birthday').waitFor()
+  await id('group-timers').locator('[aria-hidden=false]').getByText('Birthday').waitFor()
   assert.equal(await timer.count(), 0)
+  await checkLatePosters(display)
   await checkYard(display)
   await checkCuratedSummary(display)
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
   assert.ok(requests.every(r => r.startsWith(origin + '/') || r.startsWith('blob:' + origin + '/')))
+}
+
+// One poster of the next shelf does not exist and one is never sent. The shelf turns all the same,
+// after a short wait, with the two titles in place of their posters.
+async function checkLatePosters({ page, id, home, origin }) {
+  const art = new Map()
+  const note = value => {
+    if (!value || typeof value !== 'object') return
+    if (value.title && value.art) art.set(value.art, value.title)
+    Object.values(value).forEach(note)
+  }
+  page.once('websocket', ws => ws.on('framereceived', ({ payload }) => note(JSON.parse(String(payload)))))
+  const met = new Set()
+  const answer = route => {
+    const title = art.get(route.request().url().split('/').at(-1))
+    met.add(title)
+    if (title === 'Art feature number 1') return route.fulfill({ status: 404 })
+    if (title !== 'Art feature number 2') return route.continue()
+  }
+  await page.route('**/assets/art/*', answer)
+  await page.goto(origin + '/')
+  await home()
+  const start = Math.floor(Date.now() / 15_000) * 15_000
+  await setPanelTime(page, start)
+  const drawn = expected => page.waitForFunction(expected => {
+    const tiles = [...document.querySelectorAll('[data-testid="movie-glance"] .tile')].slice(0, expected.length)
+    return tiles.length === expected.length &&
+      tiles.every((tile, at) => !!tile.querySelector('img.art')?.naturalWidth === expected[at] && tile.textContent.includes('Art feature number ' + (at + 1)))
+  }, expected)
+  await drawn([false, false, true, true])
+  await id('movie-glance').getByRole('button', { name: 'Coming soon', exact: true }).tap()
+  await glanceShows(page, 'Coming soon', 'The Jetty', ['Art feature'])
+  const turned = now()
+  await setPanelTime(page, start + 45_000)
+  await glanceShows(page, 'In theaters', 'Art feature number 1', ['The Jetty'])
+  assert.ok(now() - turned > 2500, 'the shelf waits for a poster that may still come')
+  assert.ok(met.has('Art feature number 1') && met.has('Art feature number 2'))
+  await drawn([false, false, true, true])
+  await page.unroute('**/assets/art/*', answer)
+  await setPanelTime(page, null)
 }
 
 // Reuse the artwork session so the initial Home request budget is exercised first.
@@ -1721,6 +1891,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const map = page.locator('img.yard-bg')
   const lamp = page.locator('[data-yard="5"]')
   await page.waitForFunction(() => document.querySelector('img.yard-bg')?.naturalWidth > 0)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   assert.equal(await page.locator('[data-yard]').count(), 19)
   assert.equal(await lamp.getAttribute('data-state'), 'on')
   assert.equal(await page.locator('[data-yard="1"]').getAttribute('data-state'), 'unknown')
@@ -1730,18 +1901,39 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
     assert.ok(await map.evaluate(img => {
       const box = img.getBoundingClientRect()
       const room = document.querySelector('.bank-window').getBoundingClientRect()
-      return box.width > room.width / 2 && box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
+      // The picture fills its sheet in one direction, as the original map does.
+      return (box.width > room.width * 0.97 || box.height > room.height * 0.97) &&
+        box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
         [...document.querySelectorAll('[data-yard]')].every(button => {
           const b = button.getBoundingClientRect()
           const x = b.left + b.width / 2
           const y = b.top + b.height / 2
-          return b.width >= 36 && b.height >= 36 && document.elementFromPoint(x, y) === button &&
+          return b.width >= 48 && b.height >= 48 && button.contains(document.elementFromPoint(x, y)) &&
             b.left >= box.x - 1 && b.right <= box.right + 1 && b.top >= box.y - 1 && b.bottom <= box.bottom + 1
         })
     }), 'visible map and reachable controls at ' + width)
   }
+  // Every state looks different, and an unlit flower keeps its own tint.
+  const look = n => page.locator(`[data-yard="${n}"] .mark`).evaluate(mark => {
+    const { color, borderStyle, backgroundImage } = getComputedStyle(mark)
+    return [color, borderStyle, backgroundImage === 'none'].join()
+  })
+  assert.equal(await look(6), 'rgb(255, 217, 241),solid,true', 'an unlit calla is pale pink')
+  assert.match(await look(1), /dashed,true$/, 'an unknown light is dashed')
+  assert.match(await look(5), /none,false$/, 'a lit lamp is filled')
+  // The map has the sheet to itself. One press brings the named list beside it.
+  const listed = id('entry-yard_5')
+  const toggle = page.locator('.yard-list')
+  assert.equal(await listed.isVisible(), false)
+  await toggle.tap()
+  await listed.waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  const [beside, picture] = [await listed.boundingBox(), await map.boundingBox()]
+  assert.ok(beside.x >= picture.x + picture.width, 'the list sits beside the map')
+  await toggle.tap()
+  await listed.waitFor({ state: 'hidden' })
   await lamp.tap()
-  await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
+  await id('detail').getByText('Lamp Post', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   await page.touchscreen.tap(52, 520)
   await id('detail').waitFor({state:'hidden'})
@@ -1771,7 +1963,10 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const refused = page.waitForResponse(r => r.url().endsWith('/assets/yard/day') && r.status() === 404)
   await id('nav-front-yard').tap()
   await refused
-  const row = id('entry-yard_5')
+  // The markers hold their places for a moment, then the full-width list stands in.
+  await lamp.waitFor()
+  assert.equal(await listed.isVisible(), false)
+  const row = listed
   await row.waitFor()
   assert.equal(await map.count(), 0)
   assert.equal(await lamp.isVisible(), false)
@@ -1866,14 +2061,22 @@ async function checkViewerCalendar({ origin, page, id }, epoch) {
     await open()
     const browser = id('calendar-browser')
     const leapDay = id('calendar-day-2028-02-29')
-    await leapDay.getByText('Practice', { exact: true }).waitFor()
+    // One event in the cell, its time and title whole.
+    await leapDay.getByText('5:30pm Practice', { exact: true }).waitFor()
+    assert.deepEqual(await leapDay.locator('.entry').evaluateAll(entries => entries.map(el => {
+      const cell = el.parentElement.getBoundingClientRect(), rect = el.getBoundingClientRect()
+      return rect.top >= cell.top && rect.bottom <= cell.bottom && rect.left >= cell.left && rect.right <= cell.right &&
+        el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
+    })), [true])
+    const writes = browser.getByRole('button', { name: /Add|Edit|Delete/ })
+    assert.equal(await writes.count(), 0)
     assert.equal(await browser.locator('[data-testid^="calendar-day-"]').count(), 29)
     assert.match(await leapDay.innerText(), /5:30pm/)
     assert.deepEqual(calls, [read])
     await leapDay.tap()
     await id('calendar-list').getByRole('heading', { name: 'Practice' }).waitFor()
     assert.equal(await id('calendar-list').getByRole('button').count(), 0)
-    assert.equal(await browser.getByRole('button', { name: /Add to|Edit|Delete/ }).count(), 0)
+    assert.equal(await writes.count(), 0)
     assert.equal(await id('calendar-editor').count(), 0)
     await browser.getByRole('button', { name: 'Back to month' }).tap()
     await id('calendar-week').tap()
@@ -1912,7 +2115,16 @@ async function checkWeek(display) {
   })
   await checkBoard(display)
   const calendar = id('group-calendar')
-  for (const [width, height] of [[1728,1072],[1440,900],[1280,720],[1920,1080]]) {
+  // The fixture's six events: one tomorrow, four the day after, one two days later. The card starts a
+  // day while fewer than four events are listed, draws whole rows only and counts every event it leaves out.
+  const nyToday = Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format())
+  const [tomorrow, dayAfter] = [1, 2].map(days => new Date(nyToday + days * 864e5).toISOString().slice(0, 10))
+  const allDay = ['School orchestra rehearsal in the main hall', 'Third']
+  // Where the whole range would crowd the titles, the start stands alone. At 720p the last row has no room.
+  for (const [width, height, late, walk] of [
+    [1728, 1072, '8:30 – 9:30 PM', '9:30 – 10:30 PM'], [1440, 900, '8:30 PM', '9:30 PM'],
+    [1280, 720, '8:30 PM', undefined], [1920, 1080, '8:30 – 9:30 PM', '9:30 – 10:30 PM'],
+  ]) {
     await page.setViewportSize({width, height})
     const homeCards = page.locator('.home .group')
     assert.equal(await homeCards.count(), 15)
@@ -1922,18 +2134,40 @@ async function checkWeek(display) {
     assert.ok((await calendar.boundingBox()).width > width * 0.22)
     // Check individual title and time lines, including a wrapped title at 720p.
     await calendar.getByText('Late evening', { exact: true }).waitFor()
-    assert.ok(await id('calendar-preview').evaluate(list => {
+    const week = await id('calendar-preview').evaluate(async list => {
+      // The card fits its rows in the frame after a resize.
+      for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame)
+      const seen = el => el.checkVisibility({ visibilityProperty: true })
       const bounds = list.getBoundingClientRect()
-      return list.scrollHeight <= list.clientHeight + 1 &&
-        list.querySelectorAll('.cal-row[aria-hidden="false"]').length === 4 &&
-        [...list.querySelectorAll('.cal-row span')].every(el => {
-          const rect = el.getBoundingClientRect()
-          return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
-            rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
-            el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
-        })
-    }), 'four complete calendar events must fit at ' + width)
-    assert.match(await id('calendar-open').innerText(), /1 more [A-Z][a-z]{2} · 1 later/)
+      const whole = el => {
+        const rect = el.getBoundingClientRect()
+        return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 &&
+          rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+          el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1
+      }
+      const parts = el => [el, ...el.querySelectorAll('span')]
+      const rows = [...list.querySelectorAll('.cal-row')]
+      const drawn = rows.filter(seen)
+      return {
+        days: [...list.querySelectorAll('[data-day]')].map(day => [day.dataset.day, parts(day).some(seen),
+          [...day.querySelectorAll('.cal-row')].filter(seen).map(row => row.innerText.split('\n'))]),
+        cut: drawn.filter(row => !parts(row).filter(seen).every(whole)).map(row => row.innerText),
+        overlaps: drawn.filter((row, n) => n && row.getBoundingClientRect().top < drawn[n - 1].getBoundingClientRect().bottom)
+          .map(row => row.innerText),
+        remains: rows.filter(row => !seen(row) && parts(row).some(seen)).map(row => row.textContent),
+        misread: rows.filter(row => (row.getAttribute('aria-hidden') === 'true') === seen(row)).map(row => row.textContent),
+      }
+    })
+    // Two events of one day that both last all day have no order of their own.
+    week.days[1]?.[2].splice(0, 2, ...week.days[1][2].slice(0, 2).sort())
+    assert.deepEqual(week, {
+      days: [
+        [tomorrow, true, [['Early', 'All day']]],
+        [dayAfter, true, [...allDay.map(title => [title, 'All day']), ['Late evening', late], ...(walk ? [['Night walk', walk]] : [])]],
+      ],
+      cut: [], overlaps: [], remains: [], misread: [],
+    }, 'whole calendar events at ' + width)
+    assert.equal(await id('calendar-open').innerText(), walk ? '1 more this week' : '2 more this week')
     // UniFi Connect Home, measured on screen independent of DOM order.
     const box = await homeCards.evaluateAll(cards => Object.fromEntries(cards.map(card =>
       [card.dataset.slot.slice('home.'.length), card.getBoundingClientRect().toJSON()])))
@@ -1963,10 +2197,7 @@ async function checkWeek(display) {
     assert.equal(rooms.length, 12)
     assert.ok(rooms.every(room => room.top > box.health.bottom && room.bottom <= height && room.left >= 0 && room.right <= width))
   }
-  await calendar.getByText('Late evening', { exact: true }).waitFor()
-  assert.equal(await calendar.getByText('Later in week').count(), 0)
-  assert.equal(await calendar.getByText('Night walk').count(), 0)
-  assert.equal(await calendar.locator('[data-day]').count(), 4)
+  assert.equal(await calendar.getByText('Later in week').count(), 0, 'the event it leaves out is counted, not drawn')
   await id('forecast-days').waitFor()
   await checkViewerCalendar(display, homeEpoch)
 
@@ -2015,123 +2246,106 @@ async function checkWeek(display) {
     assert.equal(await id(surface).locator('img, picture, video, audio, canvas').count(), 0)
   }
   await photoShows('group-photos', 'Playing', initialFilter)
-  // The real same-origin endpoint follows only the current frame. No browser
-  // access to HA, filenames or an album. Never keep obsolete frames on screen.
+  // The gateway draws each photo at the picture's exact size, so nothing on the display scales,
+  // letterboxes or blurs one. No browser access to HA, filenames or an album.
   const photoCardBefore = await photos.boundingBox()
-  const currentFrame = async (portrait) => {
-    await page.waitForFunction((portrait) => {
-      const frame = document.querySelector('img.photo')
-      return frame?.complete && frame.naturalWidth > 0 && frame.naturalHeight > 0 &&
-        (frame.naturalHeight > frame.naturalWidth) === portrait
-    }, portrait)
-    assert.equal(await page.locator('img').count(), 1)
-    assert.match(await page.locator('img.photo').getAttribute('src'), /^blob:/)
-    assert.match(photoReading.photoRevision, /^[a-f0-9]{24}$/)
-    const fit = await page.locator('img.photo').evaluate(image => {
-      const stage = image.parentElement.getBoundingClientRect()
-      const box = image.getBoundingClientRect()
-      const ratio = image.naturalWidth / image.naturalHeight
+  const photoRequests = () => requests.filter((url) => url.includes('/assets/frame/'))
+  const picture = (surface) => page.locator(`[data-testid="${surface}"] .deck-slide[aria-hidden="false"] img`)
+  const currentFrame = async (surface) => {
+    const revision = photoReading.photoRevision
+    assert.match(revision, /^[a-f0-9]{24}$/)
+    await page.waitForFunction(({ surface, revision }) => {
+      const view = document.querySelector(`[data-testid="${surface}"] .deck-view`)
+      const image = view?.querySelector('.deck-slide[aria-hidden="false"] img')
+      return view?.dataset.key === revision && image?.complete && image.naturalWidth > 0
+    }, { surface, revision })
+    const fit = await picture(surface).evaluate(image => {
+      const view = image.closest('.deck-view')
       return {
-        stage: stage.toJSON(), box: box.toJSON(), ratio,
-        background: getComputedStyle(image).backgroundColor,
-        stageBackground: getComputedStyle(image.parentElement).backgroundColor,
-        objectFit: getComputedStyle(image).objectFit,
-        position: getComputedStyle(image).objectPosition,
+        source: image.getAttribute('src'), natural: [image.naturalWidth, image.naturalHeight],
+        view: [view.clientWidth, view.clientHeight].map(side => Math.round(side * devicePixelRatio)),
+        gap: Math.max(...['left', 'top', 'right', 'bottom'].map(side =>
+          Math.abs(image.getBoundingClientRect()[side] - view.getBoundingClientRect()[side]))),
+        filter: getComputedStyle(image).filter, slides: view.querySelectorAll('img').length,
       }
     })
-    const expectedWidth = Math.min(fit.stage.width, fit.stage.height * fit.ratio)
-    assert.ok(Math.abs(fit.box.width - expectedWidth) < 1, 'photo uses the largest proportional fit')
-    // Landscape images are letterboxed within the full-height transparent box.
-    assert.ok(Math.abs(fit.box.height - fit.stage.height) < 1, 'photo can use the entire frame height')
-    assert.equal(fit.position, '50% 50%')
-    assert.ok(Math.abs((fit.box.left + fit.box.right) - (fit.stage.left + fit.stage.right)) < 1, 'photo centres horizontally')
-    assert.ok(Math.abs((fit.box.top + fit.box.bottom) - (fit.stage.top + fit.stage.bottom)) < 1, 'photo centres vertically')
-    assert.equal(fit.background, 'rgba(0, 0, 0, 0)')
-    assert.equal(fit.stageBackground, 'rgba(0, 0, 0, 0)')
-    assert.equal(fit.objectFit, 'contain')
+    assert.match(fit.source, /^blob:/)
+    assert.deepEqual(fit.natural, fit.view, 'the photo has the exact size of its picture')
+    assert.ok(fit.gap < 1, 'the photo fills its picture to every edge')
+    assert.equal(fit.filter, 'none')
+    assert.equal(fit.slides, 1, 'a display that cannot turn photos never loads the others')
+    assert.ok(photoRequests().some((url) => url.endsWith(`/assets/frame/${revision}-${fit.view.join('x')}`)))
+    return fit.source
   }
-  let portraitBytes
-  await page.route('**/assets/frame/*', async route => {
-    const response = await route.fetch()
-    portraitBytes = await response.body()
-    await route.fulfill({ response })
-  }, { times: 1 })
-  await send('week portrait')
-  await currentFrame(true)
-  assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a portrait preserves the Home card geometry')
-  assert.ok(portraitBytes.length)
+  // The browser hears of a new photo a moment after the fixture publishes it.
+  const publishPhoto = async (command) => {
+    const before = photoReading?.photoRevision
+    await send(command)
+    for (const end = Date.now() + 5000; !photoReading?.photoRevision || photoReading.photoRevision === before;) {
+      assert.ok(Date.now() < end, `${command} did not reach the browser`)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  await publishPhoto('week portrait')
+  const portraitOnCard = await currentFrame('group-photos')
+  assert.deepEqual(await photos.boundingBox(), photoCardBefore, 'loading a photo preserves the Home card geometry')
+  for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
+    assert.equal(await photos.getByRole('button', { name, exact: true }).count(), 0, 'a viewer only looks')
+  }
   const firstRevision = photoReading.photoRevision
-  await photos.tap()
+  await photos.getByTitle('Photo settings').tap()
   await id('detail').waitFor()
-  await currentFrame(true)
+  await currentFrame('detail')
   const fetcher = id('detail-fetcher')
   await fetcher.getByText('Last fetch', {exact: true}).waitFor()
   await fetcher.getByText('Next fetch', {exact: true}).waitFor()
   await fetcher.getByText('12', {exact: true}).waitFor()
   assert.doesNotMatch(await fetcher.innerText(), /NeverShow/)
-  // During a transient failure, keep the last good image until the bounded retry.
-  const oldFrame = await page.locator('img.photo').getAttribute('src')
+  assert.equal(photoRequests().length, 2, 'one for the card and one for the larger picture')
+  // During a transient failure, keep the last good photo until the bounded retry.
+  const oldFrame = await picture('detail').getAttribute('src')
   await page.route('**/assets/frame/*', route => route.fulfill({ status: 503 }), { times: 1 })
   const transient = page.waitForResponse(r => r.url().includes('/assets/frame/') && r.status() === 503)
   await send('week landscape')
   await transient
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  assert.equal(await page.locator('img.photo').getAttribute('src'), oldFrame)
-  await currentFrame(false)
+  assert.equal(await picture('detail').getAttribute('src'), oldFrame)
+  assert.notEqual(await currentFrame('detail'), oldFrame)
   assert.notEqual(photoReading.photoRevision, firstRevision)
+  assert.equal(photoRequests().length, 4)
+  assert.equal(await picture('group-photos').getAttribute('src'), portraitOnCard, 'the covered card rests')
   await id('back').tap()
-  await currentFrame(false)
+  await currentFrame('group-photos')
+  assert.equal(photoRequests().length, 5)
   await send('week no_photo')
-  await photos.locator('img.photo').waitFor({ state: 'detached' })
+  await photos.locator('img').waitFor({ state: 'detached' })
   assert.equal(photoReading.photoRevision, undefined)
   assert.ok(!requests.some((url) => url.includes('/local/')))
-  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 5)
-  // Changing albums clears the old photo even if the next image has not
-  // arrived. A late name for the same revision must not fetch it again.
-  await send('week portrait')
-  await currentFrame(true)
-  const samePhoto = await page.locator('img.photo').getAttribute('src')
+  // A photo that was here a moment ago is still here. A late name for it needs no request either.
+  await publishPhoto('week portrait')
+  const samePhoto = await currentFrame('group-photos')
+  assert.equal(samePhoto, portraitOnCard)
   await send('week photo_rename')
-  await photos.getByText(renamedFilter, { exact: false }).first().waitFor()
-  assert.equal(await page.locator('img.photo').getAttribute('src'), samePhoto)
+  await photos.getByText(renamedFilter, { exact: true }).waitFor()
+  assert.equal(await picture('group-photos').getAttribute('src'), samePhoto)
+  assert.equal(photoRequests().length, 5)
+  // A new photo that is slow to arrive never blanks the picture.
   let release
   const pending = new Promise(resolve => { release = resolve })
   await page.route('**/assets/frame/*', async route => { await pending; await route.continue() }, { times: 1 })
   const loading = page.waitForRequest(r => r.url().includes('/assets/frame/'))
   try {
-    await send('week landscape')
+    await send('week new_album')
     await loading
-    assert.equal(await page.locator('img.photo').getAttribute('src'), samePhoto)
-    await send('week photo_clear')
-    await photos.locator('img.photo').waitFor({ state: 'detached' })
+    assert.equal(await picture('group-photos').getAttribute('src'), samePhoto)
   } finally {
     release()
   }
-  await currentFrame(false)
-  await photos.tap()
-  await currentFrame(false)
-  let resumeFrame
-  const pendingDetail = new Promise(resolve => { resumeFrame = resolve })
-  // Replay the first real response for the same revision so the fast test
-  // sequence does not exhaust the gateway's three-image burst allowance.
-  await page.route('**/assets/frame/*', async route => {
-    await pendingDetail
-    await route.fulfill({ contentType: 'image/jpeg', body: portraitBytes })
-  }, { times: 1 })
-  const switching = page.waitForRequest(r => r.url().includes('/assets/frame/'))
-  try {
-    await send('week new_album')
-    await switching
-    await id('detail-frame').getByText(initialFilter, { exact: false }).first().waitFor()
-    assert.equal(await page.locator('img.photo').count(), 0)
-  } finally {
-    resumeFrame()
-  }
-  await currentFrame(true)
+  assert.notEqual(await currentFrame('group-photos'), samePhoto)
+  assert.equal(photoRequests().length, 6)
+  await photos.getByText(initialFilter, { exact: true }).waitFor()
   await send('week no_photo')
-  await page.locator('img.photo').waitFor({ state: 'detached' })
-  await id('back').tap()
-  assert.equal(requests.filter((url) => url.includes('/assets/frame/')).length, 9)
+  await photos.locator('img').waitFor({ state: 'detached' })
   await photoShows('group-photos', 'Playing', initialFilter)
   await photos.tap()
   await photoShows('detail-frame', 'Playing', initialFilter)
@@ -2155,19 +2369,23 @@ async function checkWeek(display) {
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  // H3: the Home card browses one notice at a time without changing the publisher.
+  // H3: a viewer turns and holds its own Home card without changing the publisher.
   const notices = id('group-notifications')
-  const glance = notices.getByTestId('notice-glance')
-  const paused = notices.getByTestId('notice-paused')
-  const allNotices = ['Recycling day', 'Pool reopening', 'Delivery expected']
-  const noticeShows = async (message, browsing) => {
-    await glance.filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
-    await notices.getByTestId('notice-browsing').waitFor({ state: browsing ? 'attached' : 'detached' })
-    const displayed = await notices.innerText()
-    assert.deepEqual(allNotices.filter(item => displayed.includes(item)), [message])
-    assert.doesNotMatch(displayed, /NeverShow/)
+  const noticeView = notices.getByTestId('carousel-view')
+  const noticePress = (name) => notices.getByRole('button', { name, exact: true }).tap()
+  const noticeShows = async (message, held) => {
+    await notices.locator('[aria-hidden=false] [data-testid=notice-glance]')
+      .filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
+    await notices.getByRole('button', { name: held ? 'Play' : 'Pause', exact: true }).waitFor()
+    assert.equal(await notices.locator('[aria-hidden=false]').count(), 1)
+    assert.doesNotMatch(await notices.innerText(), /NeverShow/)
     assert.equal(await id('notice-detail').count(), 0)
+    assert.equal(await id('notice-clear').count(), 0, 'a viewer cannot dismiss')
   }
+  // Chromium takes a quick swipe that nobody claims for a fling, and then the next tap, on any
+  // button, for the finger that stops it: down and up arrive, and no click.
+  await page.evaluate(() => addEventListener('touchmove', event => { window.swipeClaimed = event.defaultPrevented }))
+  const swipeClaimed = async () => assert.equal(await page.evaluate(() => window.swipeClaimed), true, 'a swipe must not cost the next tap')
   const swipeNotice = async (from, to) => {
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     const rect = await notices.boundingBox()
@@ -2178,75 +2396,75 @@ async function checkWeek(display) {
     await move('touchMove', (from + to) / 2)
     await move('touchMove', to)
     await move('touchEnd')
+    await swipeClaimed()
   }
   await noticeShows('Recycling day', false)
-  assert.equal(await paused.count(), 0)
-  await notices.press('ArrowRight')
+  await noticeView.press('ArrowRight')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowLeft')
+  await noticeView.press('ArrowLeft')
+  await noticeShows('Recycling day', true)
+  await noticePress('Play')
   await noticeShows('Recycling day', false)
   await swipeNotice(0.8, 0.2)
   await noticeShows('Pool reopening', true)
+  // A held notice stays through the publisher's own turn. Play goes to the one on display.
   await send('week notice_rotate_paused')
-  // The pause marker confirms the same publisher update that changed the active notice arrived.
-  await paused.waitFor()
-  assert.equal((await paused.innerText()).trim(), 'Paused')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowRight')
+  await noticePress('Play')
   await noticeShows('Delivery expected', false)
-  await notices.press('ArrowLeft')
+  await noticePress('Previous')
   await noticeShows('Pool reopening', true)
   await send('week notice_remove')
   await noticeShows('Delivery expected', false)
   await send('week notice_restore')
   await noticeShows('Recycling day', false)
-  await paused.waitFor({ state: 'detached' })
-  await notices.press('ArrowRight')
+  await noticePress('Next')
   await noticeShows('Pool reopening', true)
   await swipeNotice(0.2, 0.8)
-  await noticeShows('Recycling day', false)
+  await noticeShows('Recycling day', true)
 
-  await glance.tap()
+  await noticeView.tap()
   await id('notice-detail').waitFor()
-  await id('notice-following').waitFor()
-  await text('Recycling day')
+  const noticeSlide = id('notice-detail').locator('[aria-hidden=false]')
+  const readingTurn = name => id('notice-detail').getByRole('button', { name, exact: true }).tap()
+  const readingIs = words => noticeSlide.getByTestId('notice-text').filter({ hasText: words }).waitFor()
+  const following = () => id('notice-detail').locator('[data-view=live]').waitFor()
+  await following()
+  await readingIs('Recycling day')
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  await id('notice-next').tap()
-  await text('Pool reopening')
-  await id('notice-inactive').waitFor()
-  await id('notice-previous').tap()
-  await id('notice-active').waitFor()
+  await readingTurn('Next')
+  await readingIs('Pool reopening')
+  await noticeSlide.getByTestId('notice-inactive').waitFor()
+  await readingTurn('Previous')
+  await noticeSlide.getByTestId('notice-active').waitFor()
   await send('week rotate')
-  await id('notice-inactive').waitFor()
-  assert.equal(await id('notice-text').innerText(), 'Recycling day')
-  await id('notice-next').tap()
-  await text('Pool reopening')
-  assert.equal(await id('notice-text').innerText(), 'Pool reopening')
+  await noticeSlide.getByTestId('notice-inactive').waitFor()
+  await readingIs('Recycling day')
+  await readingTurn('Next')
+  await readingIs('Pool reopening')
   await page.keyboard.press('ArrowLeft')
-  await text('Recycling day')
-  const stage = await id('notice-stage').boundingBox()
+  await readingIs('Recycling day')
+  const stage = await id('notice-detail').getByTestId('carousel-view').boundingBox()
   const touch = (x) => ({ x: Math.round(stage.x + stage.width * x), y: Math.round(stage.y + stage.height / 2) })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touch(0.7)] })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.5)] })
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.31)] })
-  // End the drag at rest so Chromium does not treat the next tap as braking a fling.
-  await delay(160)
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.30)] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [touch(0.3)] })
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  await text('Pool reopening')
+  await swipeClaimed()
+  await readingIs('Pool reopening')
   await id('notice-live').tap()
-  await id('notice-following').waitFor()
-  assert.equal(await id('notice-text').innerText(), 'Delivery expected')
-  await id('notice-previous').tap()
-  await text('Pool reopening')
+  await following()
+  await readingIs('Delivery expected')
+  await readingTurn('Previous')
+  await readingIs('Pool reopening')
   await send('week remove')
   await id('notice-lost').waitFor()
-  await id('notice-following').waitFor()
+  await following()
   await send('week return')
   await id('notice-position').filter({ hasText: '3 of 3' }).waitFor()
-  assert.equal(await id('notice-text').innerText(), 'Delivery expected')
+  await readingIs('Delivery expected')
   await id('notice-lost-ok').tap()
   await send('week clear')
   await text('Unavailable')
@@ -2258,22 +2476,20 @@ async function checkWeek(display) {
   const homeMusic = id('music-glance')
   await homeMusic.getByText('Paper Sails').waitFor()
   await homeMusic.getByText('Test Artist').waitFor()
-  assert.equal(await homeMusic.getByTestId('music-volume').innerText(), 'Vol. 25%')
   const beforeMusic = page.viewportSize()
   await page.setViewportSize({ width: 1280, height: 720 })
   assert.ok(await homeMusic.locator('.words').evaluate(words => {
     const title = words.querySelector('.track')
     const original = title.textContent
+    const line = title.getBoundingClientRect().height
     title.textContent = original.repeat(20)
-    words.scrollTop = words.scrollHeight
-    const reached = words.scrollTop > 0 && words.scrollWidth <= words.clientWidth + 1 &&
-      words.lastElementChild.getBoundingClientRect().bottom <= words.getBoundingClientRect().bottom + 1
+    const whole = title.getBoundingClientRect().height >= 1.9 * line && words.scrollWidth <= words.clientWidth + 1 &&
+      words.lastElementChild.getBoundingClientRect().bottom <= words.closest('.card').getBoundingClientRect().bottom
     title.textContent = original
-    words.scrollTop = 0
-    return reached
-  }), 'long tracks still allow reaching the artist')
+    return whole
+  }), 'a long track takes a second line and keeps its artist on the card')
   await page.setViewportSize(beforeMusic)
-  await id('group-music').tap()
+  await homeMusic.locator('.words').tap()
   await id('now-playing').waitFor()
   await text('Paper Sails')
   await text('Test Artist')
@@ -2331,20 +2547,28 @@ async function checkWeek(display) {
     ['Shows on Plex', 'A small world'],
     ['Coming soon', 'The Jetty'],
   ]
-  const startSlot = Math.ceil((await page.evaluate(() => Date.now())) / 60_000) * 4
+  // Past the whole turn a shelf keeps after the last sheet closed. Which shelf that is depends on the visit so far.
+  const startSlot = Math.floor((await page.evaluate(() => Date.now())) / 15_000) + 2
+  await setPanelTime(page, startSlot * 15_000)
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const standing = await id('movie-glance').locator('.tabs button[aria-pressed="true"]').getAttribute('aria-label')
+  const from = shelves.findIndex(([label]) => label === standing)
+  assert.ok(from >= 0)
+  const shelfShows = async turns => {
+    const [label, title] = shelves[(from + turns) % shelves.length]
+    await glanceShows(page, label, title, shelves.map(([, other]) => other).filter((other) => other !== title))
+  }
   // Start just before the next shelf, then let the real clock callback advance
   // the card without a second visibility event. A minute-only clock times out.
   await page.evaluate(start => {
-    window.realDateNow = Date.now
-    const offset = start + 14_000 - Date.now()
+    const offset = start + 14_000 - window.realDateNow()
     Date.now = () => window.realDateNow() + offset
     document.dispatchEvent(new Event('visibilitychange'))
   }, startSlot * 15_000)
-  await glanceShows(page, 'Movies on Plex', 'Blue Friday', ['Paper Birds'])
-  for (let step = 0; step <= shelves.length; step++) {
-    await setPanelTime(page, (startSlot + step) * 15_000 + 7500)
-    const [label, title] = shelves[step % shelves.length]
-    await glanceShows(page, label, title, shelves.map(([, other]) => other).filter((other) => other !== title))
+  await shelfShows(1)
+  for (let turns = 2; turns <= shelves.length + 1; turns++) {
+    await setPanelTime(page, (startSlot + turns) * 15_000 + 7500)
+    await shelfShows(turns)
   }
   assert.equal((await send('audit')).commands, 0)
   await setPanelTime(page, null)
@@ -2408,10 +2632,33 @@ async function checkWeek(display) {
   const preview = id('movie-glance')
   const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
+  await preview.getByRole('button', { name: 'In theaters', exact: true }).tap()
+  // The row holds every title and scrolls. Only whole tiles inside it count as shown.
+  const inRow = () => preview.locator('.titles').evaluate(row => {
+    const frame = row.getBoundingClientRect()
+    return [...row.querySelectorAll('.tile')].filter(tile => {
+      const box = tile.getBoundingClientRect()
+      return box.left >= frame.left - 2 && box.right <= frame.right + 2
+    }).map(tile => Number(/Test feature number (\d+)/.exec(tile.textContent)[1]))
+  })
+  // A row still gliding can pass four whole tiles on its way, so it must also have stopped.
+  const settled = async wanted => {
+    const limit = Date.now() + 8000
+    const left = () => preview.locator('.titles').evaluate(row => row.scrollLeft)
+    let titles
+    let still
+    do {
+      const before = await left()
+      await page.waitForTimeout(100)
+      titles = await inRow()
+      still = before === await left()
+    } while (!(still && wanted(titles)) && Date.now() < limit)
+    assert.ok(still && wanted(titles), 'titles shown: ' + titles + (still ? '' : ', still moving'))
+    return titles
+  }
   const pageOf = async (number, label = 'In theaters') => {
     await glanceShows(page, label, 'Test feature number ' + number, [])
-    const titles = (await preview.innerText()).match(/Test feature number \d+/g)
-    assert.deepEqual(titles, [number, number + 1, number + 2, number + 3].map(n => 'Test feature number ' + n))
+    await settled(titles => titles.join() === [number, number + 1, number + 2, number + 3].join())
     assert.ok(await within(movies))
     assert.equal(await id('movie-detail').count(), 0)
   }
@@ -2426,26 +2673,67 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await pageOf(1)
-  await swipe(0.8, 0.2)
-  await pageOf(5)
-  await setPanelTime(page, first + 20_000)
-  await pageOf(5)
-  await swipe(0.2, 0.8)
+  // A line of a caption is whole or absent, never cut through its letters.
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    assert.deepEqual(await preview.locator('.caption').evaluateAll(all => all.flatMap(caption => {
+      const box = caption.getBoundingClientRect()
+      return [...caption.children].filter(line => {
+        const text = line.getBoundingClientRect()
+        return text.height && text.left < box.right - 1 && text.bottom > box.bottom + 1
+      }).map(line => line.textContent)
+    })), [], 'whole caption lines at ' + width)
+  }
   await pageOf(1)
-  await movies.getByRole('button', { name: 'Next titles' }).tap()
+  // The posters follow the finger and come to rest on whole tiles, as far on as it went.
+  await swipe(0.8, 0.2)
+  const moved = await settled(titles => titles.length === 4 && titles[0] > 1)
+  assert.deepEqual(moved, moved.map((_, at) => moved[0] + at))
+  await setPanelTime(page, first + 20_000)
+  await page.waitForTimeout(300)
+  assert.deepEqual(await inRow(), moved)
+  assert.ok(await movies.getByRole('button', { name: 'Previous titles' }).isEnabled(), 'the way back stays while the clock runs')
+  // The first swipe has no pace of its own and may run up to the end of the row, so the way back takes as many
+  // swipes as it needs. Each of them must move the row.
+  for (let at = moved[0], swipes = 0; at > 1; swipes++) {
+    assert.ok(swipes < 8, 'eight swipes back reach the first title, now at ' + at)
+    await swipe(0.2, 0.8)
+    const [now] = await settled(titles => titles.length === 4 && titles[0] < at)
+    at = now
+  }
+  await pageOf(1)
+  // A finger on the arrows, at the smaller size and with the row gliding as it does on the wall.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const onward = movies.getByRole('button', { name: 'Next titles' })
+  const backward = movies.getByRole('button', { name: 'Previous titles', includeHidden: true })
+  await pageOf(1)
+  assert.ok(await backward.isDisabled())
+  await onward.tap()
   await pageOf(5)
-  await movies.getByRole('button', { name: 'Previous titles' }).tap()
+  assert.ok(await backward.isEnabled())
+  await onward.tap()
+  await pageOf(9)
+  await backward.tap()
+  await pageOf(5)
+  await backward.tap()
   await pageOf(1)
   await movies.press('ArrowRight')
   await pageOf(5)
   await movies.press('ArrowLeft')
   await pageOf(1)
-  await setPanelTime(page, first + 49_999)
-  await pageOf(1)
-  await setPanelTime(page, first + 50_000)
-  await pageOf(1, 'Coming soon')
-  await setPanelTime(page, first + 75_000)
+  await onward.tap()
+  await pageOf(5)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  // The last touch was in the second fifteen seconds. The shelf stays where it was left for two whole turns of
+  // the clock after that, and the next shelf starts at its first title.
+  await setPanelTime(page, first + 57_999)
+  await pageOf(5)
+  await setPanelTime(page, first + 58_000)
   await pageOf(1, 'Movies on Plex')
+  await setPanelTime(page, first + 75_000)
+  await pageOf(1, 'Shows on Plex')
   await library.tap()
   await id('movie-detail').waitFor()
   assert.equal(await id('movie-row').count(), 80)
@@ -2460,9 +2748,9 @@ async function checkWeek(display) {
   await id('back').tap()
   await id('group-movies').waitFor()
   assert.equal(await id('movie-glance').count(), 0)
-  const doors = () => id('group-garage').locator('.doors > span').evaluateAll(items =>
+  const doors = () => id('group-garage').locator('.cells > span').evaluateAll(items =>
     items.map(item => item.innerText.trim().replace(/\s+/g, ' ')))
-  const namedDoors = state => ['Side Entrance · Unknown', 'Main Workshop · ' + state, 'Passenger Side · Closed']
+  const namedDoors = state => ['Side Entrance Unknown', 'Main Workshop ' + state, 'Passenger Side Closed']
   assert.deepEqual(await doors(), namedDoors('Opening'))
   await id('group-garage').tap()
   await id('access-detail').waitFor()
@@ -2472,7 +2760,7 @@ async function checkWeek(display) {
   assert.equal(await id('detail-ambiguous').locator('.big').innerText(), 'Unknown')
   await checkDoorTime(display)
   await id('back').tap()
-  assert.deepEqual(await doors(), namedDoors('Unavailable'))
+  assert.deepEqual(await doors(), namedDoors('Offline'))
 
   const locks = id('group-locks')
   assert.match(await locks.innerText(), /1 jammed/i)
@@ -2498,7 +2786,7 @@ async function checkWeek(display) {
     await id('climate-current-' + key).getByText(current, { exact: true }).waitFor()
     await id('climate-target-' + key).filter({hasText: target}).waitFor()
   }
-  const compact = () => reading('dual', '68', '64–74°')
+  const compact = () => reading('dual', '68.5', '62.5–78.5°')
   await compact()
   assert.equal(await climate.locator('[data-testid^="entry-"]').first().getAttribute('data-testid'), 'entry-dual')
   await reading('zone_1', '66', '70°')
@@ -2507,16 +2795,26 @@ async function checkWeek(display) {
   await id('group-garage').tap()
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
-  assert.match(await climate.locator('.head').innerText(), /2 more/)
-  for (const row of [range, id('entry-zone_1')]) {
-    assert.ok(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')
+  // The cell hides what does not fit, so each temperature answers for its own width.
+  for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
+    await page.setViewportSize({ width, height })
+    for (const part of ['entry-dual', 'climate-current-dual', 'climate-target-dual', 'entry-zone_1', 'climate-current-zone_1', 'climate-target-zone_1']) {
+      assert.ok(await id(part).evaluate(el => el.scrollWidth <= el.clientWidth + 1), part + ' is whole at ' + width)
+    }
+    // A range takes two lines here. A cell grows with its text, so the row that holds the cells is the measure.
+    // The range is as wide as its longest part, so its line says whether that is cut at the side.
+    assert.ok(await range.evaluate(cell => {
+      const [name, now, set, row] = [...cell.children, cell.querySelector('.set'), cell.parentElement].map(el => el.getBoundingClientRect())
+      return set.top >= name.bottom - 1 && set.bottom <= Math.min(now.bottom, row.bottom) + 1 && set.right <= now.right + 1
+    }), 'both lines of the range fit at ' + width)
   }
   await send('week no_current')
-  await reading('dual', '—', '64–74°')
+  await reading('dual', '—', '62.5–78.5°')
   await send('week restore_targets')
   await compact()
   await send('week no_high')
-  await reading('dual', '68', '—')
+  await reading('dual', '68.5', '—')
   await send('week restore_targets')
   await compact()
   await id('arrange').tap()
@@ -2527,8 +2825,8 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await send('week range_lost')
   await id('climate-mode-dual').filter({hasText: 'Unavailable'}).waitFor()
-  await reading('dual', '—', '—')
-  for (const stale of ['64°', '74°', '68°']) assert.equal(await range.getByText(stale).count(), 0)
+  await reading('dual', '—', 'Offline')
+  for (const stale of ['62.5', '78.5', '68.5']) assert.equal(await range.getByText(stale).count(), 0)
   await reading('zone_1', '66', '70°')
   await send('week range_back')
   await compact()
@@ -2536,9 +2834,9 @@ async function checkWeek(display) {
 
   await climate.tap()
   await id('climate-detail').waitFor()
-  for (const word of ['66°', '67°', '68°', '70°', 'Heating', '38%']) await text(word)
-  await text('64°')
-  await text('74°')
+  for (const word of ['66°', '67°', '68.5°', '70°', 'Heating', '38%']) await text(word)
+  await text('62.5°')
+  await text('78.5°')
   await send('week zone_lost')
   await text('66°', false)
   await text('Unavailable')
@@ -2551,46 +2849,43 @@ async function checkWeek(display) {
   await text('Heating')
   await id('back').tap()
   assert.equal(await id('group-countdown').count(), 0)
-  assert.equal(await page.getByText('Countdown', {exact:true}).count(), 1)
+  assert.equal(await page.locator('.scenes').count(), 1)
   const icons = page.locator('.frame svg path[data-icon]')
   assert.ok(await icons.evaluateAll(paths => paths.length >= 31 &&
     paths.every(path => path.hasAttribute('d') && path.getTotalLength() > 0)), 'Home icons have native SVG geometry')
   const countdown = id('group-timers')
-  const countdownTitle = (await countdown.locator('.head .title').innerText()).trim()
   await countdown.tap()
   await id('countdown-detail').waitFor()
   await id('switch-time').tap()
   await id('timer-detail').waitFor()
   await id('switch-time').tap()
   assert.equal(await id('countdown-row').count(), 2)
-  assert.match(await id('countdown-active').innerText(), /Day trip/)
-  await id('countdown-next').tap()
-  await id('countdown-active').getByText('Birthday').waitFor()
+  assert.match(await id('countdown-active').innerText(), /Day trip/i)
+  const featured = id('countdown-active').locator('[aria-hidden=false]')
+  await id('countdown-active').getByRole('button', { name: 'Next' }).tap()
+  await featured.getByText('Birthday').waitFor()
   assert.equal(await id('countdown-active').getAttribute('data-view'), 'browse')
   await id('countdown-live').tap()
-  await id('countdown-active').getByText('Day trip').waitFor()
+  await featured.getByText('Day trip').waitFor()
   assert.equal(await id('countdown-active').getAttribute('data-view'), 'live')
   await send('week birthday')
-  await id('countdown-active').getByText('Birthday').waitFor()
-  assert.match(await id('countdown-active').innerText(), /NOW/)
+  await featured.getByText('Birthday').waitFor()
+  assert.match(await featured.innerText(), /NOW/)
   await id('back').tap()
   const timers = id('group-timers')
-  const timerTitle = timers.locator('.head .title')
-  const quiet = timers.getByTestId('timer-countdown-next')
-  await quiet.waitFor()
-  assert.match(await quiet.innerText(), /Birthday/)
+  const quiet = timers.locator('[aria-hidden=false]')
+  await quiet.getByText('Birthday').waitFor()
   assert.match(await quiet.innerText(), /NOW/)
-  assert.equal((await timerTitle.innerText()).trim(), countdownTitle)
   await quiet.tap()
   await id('countdown-detail').waitFor()
-  assert.equal((await detail.getByRole('heading', { level: 1 }).innerText()).trim(), countdownTitle)
-  assert.match(await id('countdown-active').innerText(), /Birthday/)
+  assert.equal((await detail.getByRole('heading', { level: 1 }).innerText()).trim(), 'Countdown')
+  assert.match(await featured.innerText(), /Birthday/i)
   await id('back').tap()
   await home()
   // The source can go idle with the last active item still in its attributes.
   await send('week countdown_idle')
   await id('timer-glance-idle').waitFor()
-  assert.equal((await timerTitle.innerText()).trim(), 'Timers')
+  assert.equal((await timers.locator('.head .title').innerText()).trim(), 'Timers')
   assert.equal(await quiet.count(), 0)
   await timers.tap()
   await id('timer-detail').waitFor()
@@ -2601,14 +2896,13 @@ async function checkWeek(display) {
   for (const [command, status] of [['pause', 'paused'], ['run', 'active'], ['ring', 'ringing']]) {
     await send('week ' + command)
     await timers.locator('[data-status="' + status + '"]').waitFor()
-    assert.equal((await timerTitle.innerText()).trim(), 'Timers')
     assert.ok(await within(timers), 'three active rows fit the fixed slot')
   }
   assert.equal(await timers.locator('[data-status]').count(), 3)
-  assert.equal(await timers.locator('[data-status]').first().getAttribute('data-status'), 'ringing')
-  assert.equal(await id('timer-countdown-next').count(), 0)
+  // A ring takes the attention, not another timer's place.
+  assert.deepEqual(await timers.locator('[data-status]').evaluateAll(rows => rows.map(row => row.dataset.timer)), ['1', '2', '3'])
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
-  assert.equal(await page.getByText('Countdown', {exact:true}).count(), 0)
+  assert.equal(await page.locator('.scenes').count(), 0)
   await timers.tap()
   await id('timer-detail').waitFor()
   for (const word of ['Tea', 'Ringing', 'Pasta', 'Bread']) await text(word)
@@ -2630,21 +2924,25 @@ async function checkWeek(display) {
   const current = lunchReport.schoolDays.filter(row => row.date === date)
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
-  assert.equal(await menu.getAttribute('data-date'), date)
-  assert.equal(await menu.getByTestId('lunch-date').innerText(), new Intl.DateTimeFormat('en-US', {
+  // The card's heading names the day the menu is for.
+  assert.match(await lunch.getByTestId('lunch-date').innerText(), new RegExp('^(?:Today|Tomorrow|Next) · ' + new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
-  }).format(new Date(date + 'T12:00:00Z')))
+  }).format(new Date(date + 'T12:00:00Z')) + '$'))
   assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
+  assert.deepEqual(lunchReport.schoolCard.rows.map(row => row.title), current.map(row => row.title))
   const sections = menu.getByTestId('lunch-school-section')
   const ports = menu.getByTestId('lunch-menu-scroll')
   assert.equal(await sections.count(), 2)
   assert.equal(await ports.count(), 2)
+  // The whole published menus. The day's summary text stops at 512 characters, the card does not.
+  const choices = current.map(({ title }) => lunchReport.lunchMenus.schools
+    .find(school => school.title === title).days.find(day => day.date === date).options)
+  assert.deepEqual(choices.map(list => list.length), [18, 18])
   for (let school = 0; school < current.length; school++) {
-    // These synthetic fixture names contain no commas. Preserve each complete
-    // choice in source order, allowing separately rendered option numbers.
+    // Preserve each complete choice in source order, allowing separately rendered option numbers.
     const rendered = await sections.nth(school).locator('.lunch-menu').innerText()
     let after = 0
-    for (const choice of current[school].text.split(', ')) {
+    for (const choice of choices[school]) {
       const found = rendered.indexOf(choice, after)
       assert.ok(found >= after, 'complete published choice for ' + current[school].title + ': ' + choice)
       after = found + choice.length
@@ -2653,7 +2951,7 @@ async function checkWeek(display) {
   const items = /\b(?:Soup|Salad|Fruit bowl|Yogurt cup) \d\b/g
   const shown = (await menu.innerText()).match(items) ?? []
   assert.equal(shown.length, 4)
-  assert.deepEqual([...shown].sort(), current.flatMap(row => row.text.match(items) ?? []).sort())
+  assert.deepEqual([...shown].sort(), choices.flat().filter(choice => choice.match(items)).sort())
   // Both school names and some food remain in view together. The containing
   // board stays fixed; only the two independent menu regions can scroll.
   for (const [width, height] of [[1280, 720], [1440, 900], [1728, 1072], [1920, 1080]]) {
@@ -2666,7 +2964,15 @@ async function checkWeek(display) {
       const card = el.closest('button').getBoundingClientRect()
       const inside = (rect, bounds) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
         rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1
+      const words = selector => {
+        const range = document.createRange()
+        range.selectNodeContents(el.closest('button').querySelector(selector))
+        return [...range.getClientRects()]
+      }
       return {
+        // With the warning beside them the name keeps one line, and the day is whole.
+        name: words('.head > .title').length,
+        day: words('[data-testid="lunch-date"]').every(line => inside(line, card) && line.bottom <= clip.top + 1),
         fixed: el.scrollHeight <= el.clientHeight + 1 && inside(clip, card),
         schools: Array.from(el.querySelectorAll('[data-testid="lunch-school-section"]'), section => {
           const school = section.querySelector('.lunch-school')
@@ -2696,6 +3002,8 @@ async function checkWeek(display) {
       }
     })
     assert.ok(preview.fixed, 'lunch board fits its fixed card at ' + width)
+    assert.equal(preview.name, 1, 'the name of the card stays on one line at ' + width)
+    assert.ok(preview.day, 'the day of the menu is whole at ' + width)
     assert.equal(preview.schools.length, 2)
     for (const school of preview.schools) {
       assert.ok(school.heading && school.viewport && school.food, 'both school meals are simultaneously visible at ' + width)
@@ -2739,7 +3047,7 @@ async function checkWeek(display) {
     }
     assert.ok(await port.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1), 'finger scroll reaches the end of ' + current[school].title)
     assert.equal(await sibling.evaluate(el => el.scrollTop), siblingTop, 'scrolling one school preserves the other menu')
-    const lastItem = current[school].text.match(items).at(-1)
+    const lastItem = choices[school].at(-1)
     assert.match(lastItem, /^(?:Fruit bowl|Yogurt cup)/)
     assert.ok(await port.evaluate((el, item) => {
       const clip = el.getBoundingClientRect()
@@ -2780,7 +3088,10 @@ async function checkWeek(display) {
   const schedule = id('group-schedule')
   const scheduleGlance = schedule.getByTestId('schedule-glance')
   const rows = scheduleGlance.getByTestId('schedule-row')
-  const scheduleRow = date => rows.and(scheduleGlance.locator(`[data-date="${date}"]`))
+  // The card has one row for today and one for the next school day, in that order.
+  const scheduleRow = date => rows.nth(scheduleDates.indexOf(date))
+  const monthDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' })
+  const dateNames = () => rotationReport?.schoolCard?.rows.map(row => row.title)
   // Republish just before checking Home. The rest of the week test may have crossed New York midnight.
   let { scheduleDates } = await send('week schedule_current')
   const nyDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', dateStyle: 'short' })
@@ -2801,27 +3112,30 @@ async function checkWeek(display) {
     { date: next, day: 2, note: '', icons: ['palette'] },
   ]
   assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
-  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
-  const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
+  assert.equal(await rows.count(), 2)
+  assert.equal(rotationReport.schoolCard.today, today)
+  assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
   assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
-  assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
-  for (const { date, day, icons } of expectedSchedule) {
+  // The next school day here is the day after, which the original card calls Tomorrow too.
+  assert.match(await scheduleRow(next).innerText(), new RegExp(`^Tomorrow\\s+${monthDay.format(new Date(next))}\\b`))
+  for (const { date, day, icons, note } of expectedSchedule) {
     const row = scheduleRow(date)
     assert.deepEqual(await row.locator('.rotation-day > span').allTextContents(), ['Day', String(day)])
     await row.locator(`[data-icon="${icons[0]}"]`).waitFor()
-    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)), icons)
+    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)),
+      note ? [...icons, 'clock-alert'] : icons)
   }
   const dense = scheduleRow(today)
-  assert.doesNotMatch(await scheduleGlance.innerText(), /Early release/,
-    'descriptive notes stay in the detail instead of taking space from Home icons')
+  assert.equal(await dense.getByTestId('schedule-note').textContent(), 'Early release',
+    'an early release is marked beside the classes, with its words for assistive technology')
   assert.ok(await dense.locator('.rotation-icons').evaluate(el => {
     const clip = el.getBoundingClientRect()
     const icons = [...el.querySelectorAll('svg')].map(icon => icon.getBoundingClientRect())
-    return icons.length === 9 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
+    return icons.length === 10 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
       icon.width >= 16 && icon.height >= 16 && icon.left >= clip.left - 1 && icon.right <= clip.right + 1 &&
       icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1) &&
       Math.max(...icons.map(icon => icon.width)) - Math.min(...icons.map(icon => icon.width)) <= 1
-  }), 'all nine icons remain fully visible with equal sizes')
+  }), 'all nine classes and the note remain fully visible with equal sizes')
   await schedule.getByText(/^Partial$/i).waitFor()
   assert.ok(await within(schedule), 'the two schedule rows fit the fixed slot')
   assert.doesNotMatch(await schedule.innerText(), /NeverShow/)
@@ -2858,16 +3172,22 @@ async function checkWeek(display) {
   assert.doesNotMatch(await detail.innerText(), /NeverShow/)
   await id('school-rotation-rotation').tap()
   await matrix.waitFor()
+  // Out of season the summary goes, and what the calendar lists stays, so Home can say when school is back.
+  assert.doesNotMatch(await id(`school-day-rotation-${today}`).innerText(), /No school/)
   await send('week summer')
-  await matrix.waitFor({ state: 'detached' })
-  await text('Lab', false)
-  assert.equal(Object.hasOwn(rotationReport, 'scheduleCycle'), false)
+  await id(`school-day-rotation-${today}`).getByText('No school').waitFor()
+  // The source still reports only a part, and those listings still show, so the warning stays with them.
+  assert.match(await id('school-notice-rotation-partial').innerText(), /^Partial · Some classes may be missing$/)
   assert.equal(rotationReport?.state, null)
-  assert.equal(Object.hasOwn(rotationReport, 'scheduleGlance'), false)
-  assert.equal(Object.hasOwn(rotationReport, 'schoolDays'), false)
+  assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
+  assert.deepEqual(dateNames(), [today, next].map(date => monthDay.format(new Date(date))))
   await id('back').tap()
   await home()
-  await scheduleGlance.waitFor({ state: 'detached' })
+  assert.equal(await rows.count(), 2)
+  // The season input says so on its own, although the calendar still lists classes today.
+  assert.match(await scheduleRow(today).innerText(), /Today[^]*No school/i)
+  assert.equal(await scheduleRow(today).locator('[data-icon]').count(), 0)
+  assert.doesNotMatch(await schedule.innerText(), /Unavailable|not updating/)
   await setPanelTime(page, null)
 
   // The shared clock checks the heartbeat on Home and inside the open sheet.
@@ -2938,10 +3258,13 @@ async function checkWeek(display) {
   // Chromium also reports local object URL loads as requests. Only a JPEG
   // created by this same-origin renderer may use one, never an HTTP redirect.
   const blobs = requests.filter(url => url.startsWith('blob:'))
-  // Four decoded frames for rotation and four for the two filter transitions.
+  // Two photos, each for the card and for the sheet, and the new album's.
   // Neither the 503 nor a label-only update may create another object URL.
   assert.ok(blobs.length <= 8)
-  assert.equal(new Set(blobs).size, blobs.length)
+  // The card's first photo returns once after "no photo". It is drawn from the address the store kept,
+  // in a new element, which Chromium may report again. No other address may load twice.
+  const again = blobs.filter((url, at) => blobs.indexOf(url) !== at)
+  assert.ok(again.length <= 1 && again.every(url => url === portraitOnCard), 'loaded again: ' + again.join(' '))
   assert.ok(blobs.every(url => url.startsWith('blob:' + origin + '/') && /^[-a-f0-9]{36}$/.test(url.split('/').pop())))
   assert.ok(requests.every(url => url.startsWith(origin + '/') || blobs.includes(url)))
 }
@@ -2960,6 +3283,7 @@ const parts = {
     )
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
+    await withDisplay(browser, 'lan', checkSheetFile)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

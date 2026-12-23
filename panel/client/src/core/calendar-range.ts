@@ -1,3 +1,4 @@
+import { calendarColor } from './calendar-color.ts'
 import { DAY_MS, HOME_ZONE, civilTime, isoDate, utcFormat } from './civil.ts'
 
 /** Calendar bounds and all-day events both have an exclusive end on the wire. */
@@ -5,6 +6,8 @@ export interface Range { start: string; end: string }
 export interface EventFields extends Range { title: string; location: string; notes: string }
 export interface CalendarEvent extends EventFields {
   recurring: boolean
+  /** The repeat rule in words, when it is a plain one. */
+  repeat?: string
   revision: string | null
   edit: boolean
   remove: boolean
@@ -24,6 +27,9 @@ export interface Form extends EventFields { allDay: boolean; from: string; to: s
 const monthName = utcFormat({ month: 'long', year: 'numeric' })
 const fullDay = utcFormat({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })
 const clock = new Intl.DateTimeFormat('en-US', {
+  timeZone: HOME_ZONE, hour: 'numeric', minute: '2-digit',
+})
+const zoned = new Intl.DateTimeFormat('en-US', {
   timeZone: HOME_ZONE, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 })
 
@@ -32,9 +38,17 @@ export function shift(date: string, days: number): string {
   return at === null ? '' : isoDate(at + DAY_MS * days)
 }
 
+/** A month in whole weeks from Sunday, so its first and last rows show the days next to it. */
 export function monthOf(date: string, offset = 0): Range {
   const [year, month] = date.split('-').map(Number)
-  return { start: isoDate(Date.UTC(year, month - 1 + offset, 1)), end: isoDate(Date.UTC(year, month + offset, 1)) }
+  const first = Date.UTC(year, month - 1 + offset, 1), next = Date.UTC(year, month + offset, 1)
+  const weekday = (at: number) => new Date(at).getUTCDay()
+  return { start: isoDate(first - weekday(first) * DAY_MS), end: isoDate(next + (7 - weekday(next)) % 7 * DAY_MS) }
+}
+
+/** A date in the month of a page that `monthOf` or the gateway made. */
+export function inMonth(range: Range): string {
+  return shift(range.start, 7)
 }
 
 export function customRange(first: string, last: string): Range | undefined {
@@ -45,9 +59,16 @@ export function customRange(first: string, last: string): Range | undefined {
 }
 
 export function moveRange(range: Range, direction: -1 | 1, monthly: boolean): Range {
-  if (monthly) return monthOf(range.start, direction)
+  if (monthly) return monthOf(inMonth(range), direction)
   const days = direction * (Date.parse(range.end) - Date.parse(range.start)) / DAY_MS
   return { start: shift(range.start, days), end: shift(range.end, days) }
+}
+
+/** The day a new event starts on: the open day, else today, else the first day on view. */
+export function newDate(page: Page, picked: string, today: string, monthly: boolean): string {
+  if (picked) return picked
+  if (today >= page.start && today < page.end) return today
+  return monthly ? inMonth(page).slice(0, 8) + '01' : page.start
 }
 
 export function dateLabel(date: string): string {
@@ -55,35 +76,60 @@ export function dateLabel(date: string): string {
 }
 
 export function rangeLabel(range: Range, monthly: boolean): string {
-  return monthly ? monthName.format(Date.parse(range.start)) : `${dateLabel(range.start)} – ${dateLabel(shift(range.end, -1))}`
+  return monthly ? monthName.format(Date.parse(inMonth(range))) : `${dateLabel(range.start)} – ${dateLabel(shift(range.end, -1))}`
 }
 
 /** The gateway already rendered timed starts in the household's zone. */
 export function cellTime(event: Range, date: string): string {
   if (event.start.length === 10) return ''
-  if (!event.start.startsWith(date)) return 'Cont.'
-  const hour = Number(event.start.slice(11, 13))
-  const minutes = event.start.slice(14, 16)
-  return `${hour % 12 || 12}${minutes === '00' ? '' : ':' + minutes}${hour < 12 ? 'am' : 'pm'}`
+  const starts = event.start.startsWith(date)
+  if (!starts && !event.end.startsWith(date)) return ''
+  const at = starts ? event.start : event.end
+  const hour = Number(at.slice(11, 13))
+  const minutes = at.slice(14, 16)
+  return `${starts ? '' : 'until '}${hour % 12 || 12}${minutes === '00' ? '' : ':' + minutes}${hour < 12 ? 'am' : 'pm'}`
 }
 
 /** Match CalendarBrowser's row gap, date header and event line heights. */
 export function cellFit(height: number, weeks: number) {
   const row = Math.floor((height + 4) / weeks) - 4
-  const compact = row < 105
+  // Smaller text until the larger one can hold four events.
+  const compact = row < 130
   const lines = Math.floor(compact ? (row - 22) / 18 : (row - 30) / 25)
   return { compact, limit: Math.max(1, Math.min(5, lines)) }
 }
 
-export function when(event: EventFields): string {
+/**
+ * A day's events for its cell with the lines each may use. The longest titles,
+ * chores last, take the lines a day leaves empty. The lines never add up to
+ * more than the cell holds.
+ */
+export function cellRows(events: readonly Choice[], limit: number): [Choice, number][] {
+  const long = events.filter(({ event }) => event.title.length > 11)
+    .sort((a, b) => Number(rank(a) > 1) - Number(rank(b) > 1) || b.event.title.length - a.event.title.length)
+    .slice(0, Math.max(0, limit - events.length))
+  return events.slice(0, limit).map(choice => [choice, long.includes(choice) ? 2 : 1])
+}
+
+/** The day view already names the day. The zone is named only when the clock changes during the event. */
+export function when(event: EventFields, date = ''): string {
+  // The day view also names the year.
+  const label = (day: string) => date ? dateLabel(day).slice(0, -6) : dateLabel(day)
   if (event.start.length === 10) {
     const last = shift(event.end, -1)
-    return (last === event.start ? dateLabel(last) : `${dateLabel(event.start)} – ${dateLabel(last)}`) + ' · All day'
+    if (last !== event.start) return `All day · ${label(event.start)} – ${label(last)}`
+    return last === date ? 'All day' : label(last) + ' · All day'
   }
   const from = event.start.slice(0, 10)
   const to = event.end.slice(0, 10)
-  const until = from === to ? '' : `${dateLabel(to)} · `
-  return `${dateLabel(from)} · ${clock.format(Date.parse(event.start))} – ${until}${clock.format(Date.parse(event.end))}`
+  const until = from === to ? '' : `${label(to)} · `
+  const time = event.start.slice(-6) === event.end.slice(-6) ? clock : zoned
+  return `${from === date ? '' : label(from) + ' · '}${time.format(Date.parse(event.start))} – ${until}${time.format(Date.parse(event.end))}`
+}
+
+/** All-day events first and household chores last, as on Home. */
+function rank({ calendar, event }: Choice): number {
+  return calendarColor(calendar.label) === 6 ? 2 : event.start.length === 10 ? 0 : 1
 }
 
 /** The gateway supplies New York offsets. A timed event ending at midnight
@@ -91,10 +137,7 @@ export function when(event: EventFields): string {
 export function daysOf(page: Page, hidden: readonly string[]) {
   const items = page.calendars.flatMap(calendar =>
     calendar.available && !hidden.includes(calendar.source) ? calendar.events.map(event => ({ calendar, event })) : [],
-  ).sort((a, b) => {
-    const x = a.event.start, y = b.event.start
-    return (x.length === 10 ? 0 : 1) - (y.length === 10 ? 0 : 1) || Date.parse(x) - Date.parse(y)
-  })
+  ).sort((a, b) => rank(a) - rank(b) || Date.parse(a.event.start) - Date.parse(b.event.start))
   const days = []
   for (let date = page.start; date < page.end && days.length < 42; date = shift(date, 1)) {
     const events = items.filter(({ event }) => {

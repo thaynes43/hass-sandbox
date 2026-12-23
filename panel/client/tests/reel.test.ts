@@ -2,17 +2,16 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { GLANCE_MS, HOLD_MS, SHELF_ROWS, SHELVES, movieGlance, movieTurn, populatedShelves, type MovieEntry, type MovieRow, type ShelfHold } from '../src/core/movie-view.ts'
-import { swipeStep } from '../src/core/notice-view.ts'
+import { GLANCE_MS, HOLD_MS, SHELF_ROWS, SHELVES, movieGlance, populatedShelves, titlesShown, turnShelf, type MovieEntry, type MovieRow, type ShelfHold } from '../src/core/movie-view.ts'
 import type { Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
-// The component receives intact rows. Compare just the displayed fields on
-// different pages so these timing tests remain independent of poster metadata.
+// The component receives intact rows. Compare just the names, so these timing
+// tests remain independent of poster metadata.
 function preview(...args: Parameters<typeof movieGlance>) {
   const page = movieGlance(...args)
-  return page && { label: page.label, titles: page.rows.map(row => row.title), page: page.page, pages: page.pages }
+  return page && { label: page.shelf.label, titles: page.shelf.rows?.map(row => row.title), held: page.held }
 }
 
 const LABELS = SHELVES.map(([, label]) => label)
@@ -31,7 +30,7 @@ function sensor(movieRows?: readonly MovieRow[], patch: Partial<Entry> = {}): Mo
 const FULL = [sensor(SHELVES.flatMap(([id]) => rows(id, 4)))]
 
 function labelAt(entries: readonly MovieEntry[], now: number): string | null {
-  return preview(entries, now, 4)?.label ?? null
+  return preview(entries, now)?.label ?? null
 }
 
 test('one shelf shows for fifteen seconds of the clock and the next takes over on the boundary', () => {
@@ -74,19 +73,15 @@ test('a shelf with no reported title is skipped, whether it is empty or not repo
 })
 
 test('regular places show four posters, tall places three larger posters and compact places one title', () => {
-  const titles = (room: number, entries = FULL): string[] | undefined => preview(entries, 0, room)?.titles
-  const first = rows('in_theaters', 4).map((row) => row.title)
-  assert.deepEqual(titles(4), first)
-  assert.deepEqual(titles(3), first)
-  assert.deepEqual(titles(2), first.slice(0, 1))
-  assert.deepEqual(titles(5), first.slice(0, 3))
-  assert.deepEqual(titles(7), first.slice(0, 3))
-  assert.deepEqual(titles(1), first.slice(0, 1))
-  assert.deepEqual(titles(0), first.slice(0, 1))
-  // A short shelf lists what it has and nothing is made up to fill the card.
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 7].map(titlesShown), [1, 1, 1, 4, 4, 3, 3])
+})
+
+test('the card is handed every title of its shelf in order, and nothing is made up to fill it', () => {
+  const full = rows('plex_movies', SHELF_ROWS)
+  assert.deepEqual(movieGlance([sensor(full)], 0)?.shelf.rows, full)
   const short = [sensor([...rows('in_theaters', 1), ...rows('plex_movies', 2)])]
-  assert.deepEqual(preview(short, 0, 4), { label: THEATERS, titles: ['Sample in_theaters 1'], page: 0, pages: 1 })
-  assert.deepEqual(preview(short, GLANCE_MS, 4), { label: MOVIES, titles: ['Sample plex_movies 1', 'Sample plex_movies 2'], page: 0, pages: 1 })
+  assert.deepEqual(preview(short, 0)?.titles, ['Sample in_theaters 1'])
+  assert.deepEqual(preview(short, GLANCE_MS)?.titles, ['Sample plex_movies 1', 'Sample plex_movies 2'])
 })
 
 test('without a reported title there is no preview at any time', () => {
@@ -100,7 +95,7 @@ test('without a reported title there is no preview at any time', () => {
     [sensor([{ category: 'archive', title: 'Sample other', year: '', runtime: '' }])],
   ]
   for (const entries of none) {
-    for (const now of [0, 14_999, 15_000, 1_924_000_000_000]) assert.equal(preview(entries, now, 4), null)
+    for (const now of [0, 14_999, 15_000, 1_924_000_000_000]) assert.equal(preview(entries, now), null)
   }
 })
 
@@ -111,15 +106,15 @@ test('a clock that is not a usable time still shows a reported shelf and never t
 test('the preview reads the entries it is handed and changes none of them', () => {
   const list = Object.freeze(rows('plex_shows', 3).map((row) => Object.freeze(row)))
   const entries = Object.freeze([Object.freeze(sensor(list))])
-  assert.deepEqual(preview(entries, 0, 3), { label: SHOWS, titles: list.map(row => row.title), page: 0, pages: 1 })
+  assert.deepEqual(preview(entries, 0), { label: SHOWS, titles: list.map(row => row.title), held: false })
   // New rows are read the next time, and the earlier answer is not kept.
-  assert.deepEqual(preview([sensor(rows('coming_soon', 1))], 0, 3), { label: SOON, titles: ['Sample coming_soon 1'], page: 0, pages: 1 })
-  assert.equal(preview([sensor()], 0, 3), null)
+  assert.deepEqual(preview([sensor(rows('coming_soon', 1))], 0), { label: SOON, titles: ['Sample coming_soon 1'], held: false })
+  assert.equal(preview([sensor()], 0), null)
   assert.equal(list.length, 3)
 })
 
 const source = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
-const markup = source.replace(/<script[\s\S]*?<\/script>/, '')
+const markup = source.replace(/<script[\s\S]*?<\/script>/g, '')
 
 const carousel = readFileSync(new URL('../src/views/MovieGlance.svelte', import.meta.url), 'utf8')
 
@@ -127,37 +122,86 @@ test('the Home card uses the shared clock and native sibling buttons outside Arr
   for (const [file, code] of [['GroupCard', source], ['MovieGlance', carousel]]) {
     assert.deepEqual(compile(code, { filename: file + '.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
   }
-  assert.ok(source.includes("if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now"))
-  assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, room, held) : null"))
+  // A sheet, a room and the picker cover the card. The shelf outlives the card, which leaves the page behind a room.
+  assert.match(source, /<script module lang="ts">[^<]*const turn: ShelfTurn = \{ time: 0, next: 0 \}\s*<\/script>/)
+  assert.match(source, /\n {2}if \(untrack\(\(\) => group\) === 'movies'\) turn\.next = 0\n {2}const movieTime = \$derived\.by\(\(\) => \{\s*void held\s*return turnShelf\(turn, \$now, !!\$detail \|\| \$themeOpen \|\| \$route\.kind !== 'home'\)\s*\}\)/)
+  assert.ok(source.includes("group === 'movies' ? movieGlance(entries, movieTime, held) : null"))
   assert.match(markup, /\{:else if movies && !\$arrange.on\}\s*<MovieGlance data-testid="movie-glance"[^]*?\{:else\}\s*<button/)
-  assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => show()}>Media &amp; Movies</button>'))
-  assert.ok(carousel.includes("{#each movies.rows as row (row.year + '/' + row.title)}"))
-  assert.ok(carousel.includes('{#if row.art}<Photo art revision={row.art} />{/if}'))
-  assert.ok(carousel.includes('{row.details?.subtitle}'))
-  assert.ok(carousel.includes('<Icon name={shelf.icon} />{shelf.tab}'))
-  assert.ok(carousel.includes('onclick={() => show(row)}'))
+  assert.ok(carousel.includes('aria-label="All movies and shows" onclick={() => open()}>'))
+  assert.ok(carousel.includes("{#each rows as movie (movie.year + '/' + movie.title)}"))
+  assert.ok(carousel.includes('<Poster revision={movie.art} />'))
+  assert.ok(carousel.includes("{#if movie.details?.subtitle}<span>{movie.details.subtitle.replace('Added ', '')}</span>{/if}"))
+  assert.ok(carousel.includes('<Icon name={each.icon} />{each.tab}'))
+  assert.ok(carousel.includes('onclick={() => open(movie)}'))
   assert.ok(carousel.includes("detail.set({ title: 'Media & Movies', group: 'movies', movie })"))
-  assert.ok(carousel.includes('onclick={() => select(shelf.label)}'))
-  assert.ok(carousel.includes('aria-pressed={shelf.label === movies.label}'))
-  assert.ok(carousel.includes('aria-label="Previous titles" disabled={!movies.page} onclick={event => turn(-1, event)}'))
-  assert.ok(carousel.includes('aria-label="Next titles" disabled={movies.page === movies.pages - 1} onclick={event => turn(1, event)}'))
-  assert.ok(markup.includes('select={label => held = { label, page: 0, until: movieDeadline() }}'))
-  assert.ok(source.includes('if (button) return button.click()'))
-  assert.doesNotMatch(carousel, /setTimeout|setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
+  assert.ok(carousel.includes('onclick={() => hold(each.label)}'))
+  assert.ok(carousel.includes('aria-pressed={each.id === shelf.id}'))
+  assert.ok(carousel.includes('aria-label="Previous titles" disabled={!at} onclick={() => go(-1)}'))
+  assert.ok(carousel.includes('aria-label="Next titles" disabled={at + show >= rows.length} onclick={() => go(1)}'))
+  // The space around the posters still opens the library.
+  assert.ok(carousel.includes("if (!(event.target as globalThis.Element).closest('button, .ask')) open()"))
+  // One wait, for the posters of the next shelf.
+  assert.equal(carousel.match(/setTimeout/g)?.length, 1)
+  assert.doesNotMatch(carousel, /setInterval|fetch\(|callService|cardRequest|href|style=|url\(|\{@html/)
 })
 
-test('each named category starts on its own first page, holds, then yields to the clock', () => {
-  const page = movieGlance(FULL, 0, 4)
+test('no shelf is passed over: the card starts at the first and goes on to the next, whatever covered it', () => {
+  const turn = { time: 0, next: 0 }
+  const seen = (seconds: number, covered = false) => labelAt(FULL, turnShelf(turn, seconds * 1000, covered))
+  // It opens late in a slot of the clock. The first shelf has its whole turn, and each boundary after it brings the next.
+  assert.deepEqual([44, 45, 59, 60, 60.5, 74, 75, 90, 105, 120].map(at => seen(at)),
+    [THEATERS, THEATERS, THEATERS, MOVIES, MOVIES, MOVIES, SHOWS, SOON, THEATERS, MOVIES])
+  // Under a sheet it stays, however long. After it closes it stays for one whole turn, and the shelf after it is next.
+  assert.deepEqual([121, 135, 400].map(at => seen(at, true)), [MOVIES, MOVIES, MOVIES])
+  assert.deepEqual([401, 405, 419, 420, 434, 435].map(at => seen(at)), [MOVIES, MOVIES, MOVIES, SHOWS, SHOWS, SOON])
+  // A clock that jumps ahead turns it once, not by as many shelves as it missed.
+  assert.deepEqual([4000, 4004, 4005].map(at => seen(at)), [THEATERS, THEATERS, MOVIES])
+})
+
+test('after a touch the shelf stays for at least thirty seconds, and the one after it follows', () => {
+  assert.match(source, new RegExp(String.raw`function hold\(label: string\) \{
+    turn\.time = movies!\.shelves\.findIndex\(shelf => shelf\.label === label\) \* GLANCE_MS
+    turn\.next = Math\.floor\(movieDeadline\(\) / GLANCE_MS\) \+ 1
+    held = \{ label, until: turn\.time \+ GLANCE_MS \}
+  \}`))
+  // What the card does with a touch on Shows at 61 s, read at each boundary.
+  const turn = { time: 2 * GLANCE_MS, next: Math.floor((61_000 + HOLD_MS) / GLANCE_MS) + 1 }
+  const hold: ShelfHold = { label: SHOWS, until: turn.time + GLANCE_MS }
+  assert.deepEqual([61, 75, 90, 91, 105, 120].map(at => {
+    const page = movieGlance(FULL, turnShelf(turn, at * 1000, false), hold)
+    return [page?.shelf.label, page?.held]
+  }), [[SHOWS, true], [SHOWS, true], [SHOWS, true], [SHOWS, true], [SOON, false], [THEATERS, false]])
+})
+
+test('a touched category stays for thirty seconds of the clock, then yields to it', () => {
+  assert.equal(HOLD_MS, 30_000)
+  const page = movieGlance(FULL, 0)
   assert.deepEqual(page?.shelves.map(shelf => shelf.tab), ['Theaters', 'Movies', 'Shows', 'Soon'])
   assert.deepEqual(page?.shelves.map(shelf => shelf.icon), ['movies', 'plex', 'plex', 'calendar-clock'])
   for (const shelf of page?.shelves ?? []) {
-    const hold = { label: shelf.label, page: 0, until: HOLD_MS }
-    const manual = movieGlance(FULL, HOLD_MS - 1, 4, hold)
-    assert.deepEqual(manual?.rows, shelf.rows)
-    assert.equal(movieGlance(FULL, HOLD_MS, 4, hold)?.label, SHOWS)
+    const hold = { label: shelf.label, until: HOLD_MS }
+    // The clock passes a turn and the shelf stays.
+    for (const now of [0, GLANCE_MS, HOLD_MS - 1]) assert.deepEqual(movieGlance(FULL, now, hold)?.shelf, shelf)
+    assert.equal(movieGlance(FULL, HOLD_MS - 1, hold)?.held, true)
+    for (const now of [HOLD_MS, 45_000, 75_000]) assert.deepEqual(movieGlance(FULL, now, hold), movieGlance(FULL, now))
   }
-  const sparse = movieGlance([sensor(rows('plex_shows', 2))], 0, 4)
+  const sparse = movieGlance([sensor(rows('plex_shows', 2))], 0)
   assert.deepEqual(sparse?.shelves.map(shelf => shelf.tab), ['Shows'])
+})
+
+test('a hold on a list that went away, or that names no shelf, leaves the turn to the clock', () => {
+  const hold: ShelfHold = { label: THEATERS, until: HOLD_MS }
+  const gone = [sensor([...rows('plex_movies', 2), ...rows('coming_soon', 1)])]
+  const unreported = [sensor([...rows('in_theaters', 7), ...rows('plex_shows', 2)], { movieCategories: ['plex_shows'] })]
+  for (const entries of [gone, unreported]) {
+    for (const now of [0, GLANCE_MS]) assert.deepEqual(movieGlance(entries, now, hold), movieGlance(entries, now))
+  }
+  // It is held again if it comes back while the hold lasts.
+  assert.equal(preview(FULL, GLANCE_MS, hold)?.label, THEATERS)
+  for (const bad of [{ label: 'Sample', until: HOLD_MS }, { label: THEATERS, until: Number.NaN }, { label: THEATERS, until: 0 }]) {
+    assert.deepEqual(movieGlance(FULL, GLANCE_MS, bad), movieGlance(FULL, GLANCE_MS))
+  }
+  for (const entries of [[], [sensor()], [sensor([])]]) assert.equal(movieGlance(entries, 0, hold), null)
 })
 
 test('the card adds no clock, timer, request or action and still opens the detail on a tap', () => {
@@ -178,174 +222,56 @@ test('only reported, populated shelves in the first listing drive rotation', () 
   assert.equal(populatedShelves([sensor(rows('in_theaters', 2))]).length, 1)
 })
 
-// Paging. A step is 1 for the next page and -1 for the one before, as a swipe or an arrow key gives it.
-
-/** Ten titles on the first shelf and five on each other one. */
-const LONG = [sensor([...rows('in_theaters', 10), ...SHELVES.slice(1).flatMap(([id]) => rows(id, 5))])]
-const numbers = (titles: readonly string[] | undefined): number[] => (titles ?? []).map((title) => Number(title.split(' ').at(-1)))
-
-/** Steps taken one after another at one clock time, and what the card then shows. */
-function after(entries: readonly MovieEntry[], now: number, room: number, steps: readonly number[], hold: ShelfHold | null = null) {
-  for (const step of steps) hold = movieTurn(entries, now, room, hold, step)
-  return { hold, glance: preview(entries, now, room, hold) }
-}
-
-test('a step shows the next or the previous page of the shelf on show, by the titles the card has room for', () => {
-  // Stop with the last poster at the right edge, even for an incomplete final page.
-  assert.deepEqual(numbers(preview(LONG, 0, 4)?.titles), [1, 2, 3, 4])
-  assert.equal(preview(LONG, 0, 4)?.pages, 3)
-  assert.deepEqual(numbers(after(LONG, 0, 4, [1]).glance?.titles), [5, 6, 7, 8])
-  assert.deepEqual(numbers(after(LONG, 0, 4, [1, 1]).glance?.titles), [7, 8, 9, 10])
-  assert.deepEqual(numbers(after(LONG, 0, 4, [1, 1, -1]).glance?.titles), [5, 6, 7, 8])
-  assert.deepEqual(numbers(after(LONG, 0, 5, [1]).glance?.titles), [4, 5, 6])
-  assert.equal(after(LONG, 0, 5, [1]).glance?.pages, 4)
-  assert.deepEqual(numbers(after(LONG, 0, 2, [1, 1]).glance?.titles), [3])
-  assert.equal(after(LONG, 0, 2, [1, 1]).glance?.pages, 10)
-  // The shelf does not change: every page is of the shelf that was on show.
-  for (const steps of [[1], [1, 1], [1, 1, 1, 1], [-1]]) assert.equal(after(LONG, 0, 4, steps).glance?.label, THEATERS)
-  const second = after(LONG, GLANCE_MS, 3, [1]).glance
-  assert.deepEqual([second?.label, numbers(second?.titles), second?.page, second?.pages], [MOVIES, [2, 3, 4, 5], 1, 2])
-})
-
-test('a step past the first or the last page stays on that page', () => {
-  assert.deepEqual(after(LONG, 0, 4, [-1]).glance, { ...preview(LONG, 0, 4) })
-  assert.equal(after(LONG, 0, 4, [-1, -1, -1]).hold?.page, 0)
-  const end = after(LONG, 0, 4, [1, 1, 1, 1, 1])
-  assert.deepEqual([end.hold?.page, numbers(end.glance?.titles)], [2, [7, 8, 9, 10]])
-  // One step back from the end is the page before it, however many steps ran into the end.
-  assert.deepEqual(numbers(after(LONG, 0, 4, [1, 1, 1, 1, 1, -1]).glance?.titles), [5, 6, 7, 8])
-  // A shelf of one page has nowhere to go, and still holds.
-  const one = [sensor(rows('plex_movies', 2))]
-  assert.deepEqual(after(one, 0, 4, [1]).hold, { label: MOVIES, page: 0, until: HOLD_MS })
-  assert.deepEqual(after(one, 0, 4, [-1]).glance, { label: MOVIES, titles: ['Sample plex_movies 1', 'Sample plex_movies 2'], page: 0, pages: 1 })
-})
-
-test('every published title is reachable in order and the final page stays full', () => {
-  for (const [room, size] of [[2, 1], [4, 4], [6, 3]]) {
-    for (let count = 1; count <= SHELF_ROWS; count++) {
-      const sourceRows = rows('plex_movies', count)
-      const entries = [sensor(sourceRows)]
-      const seen = new Set<MovieRow>()
-      for (let page = 0; page < Math.ceil(count / size); page++) {
-        const glance = movieGlance(entries, 0, room, { label: MOVIES, page, until: HOLD_MS })
-        assert.ok(glance)
-        assert.equal(glance.page, page)
-        assert.equal(glance.rows.length, Math.min(count, size))
-        for (const row of glance.rows) seen.add(row)
-      }
-      assert.deepEqual([...seen], sourceRows)
-    }
-  }
-})
-
-test('the paged shelf stays for thirty seconds of the clock and the turns then go on as before', () => {
-  assert.equal(HOLD_MS, 30_000)
-  const start = 14_000
-  const hold = movieTurn(LONG, start, 4, null, 1)
-  assert.deepEqual(hold, { label: THEATERS, page: 1, until: start + HOLD_MS })
-  // The clock passes two turns and the shelf and its page stay.
-  for (const now of [start, 15_000, 30_000, start + HOLD_MS - 1]) {
-    const glance = preview(LONG, now, 4, hold)
-    assert.deepEqual([glance?.label, glance?.page, numbers(glance?.titles)], [THEATERS, 1, [5, 6, 7, 8]])
-  }
-  // At thirty seconds the clock chooses again, exactly as it does without a hold, from the first page.
-  for (const now of [start + HOLD_MS, 45_000, 60_000, 75_000]) assert.deepEqual(preview(LONG, now, 4, hold), preview(LONG, now, 4))
-  // A later step counts the thirty seconds again, from that step and on the shelf still held.
-  const again = movieTurn(LONG, start + 20_000, 4, hold, 1)
-  assert.deepEqual(again, { label: THEATERS, page: 2, until: start + 20_000 + HOLD_MS })
-  assert.equal(preview(LONG, start + HOLD_MS + 5_000, 4, again)?.label, THEATERS)
-  // A step after the hold has ended starts from what the clock shows then.
-  assert.deepEqual(movieTurn(LONG, 45_000, 4, hold, 1), { label: SOON, page: 1, until: 45_000 + HOLD_MS })
-  // No hold, or a null one, is the plain preview.
-  assert.deepEqual(preview(LONG, start, 4, null), preview(LONG, start, 4))
-})
-
-test('a hold on titles that changed or went away shows what is reported now', () => {
-  const hold: ShelfHold = { label: THEATERS, page: 2, until: HOLD_MS }
-  // Fewer titles: the last page that still exists.
-  const fewer = [sensor([...rows('in_theaters', 5), ...rows('plex_movies', 2)])]
-  assert.deepEqual(preview(fewer, 0, 4, hold), { label: THEATERS, titles: rows('in_theaters', 5).slice(1).map(row => row.title), page: 1, pages: 2 })
-  assert.deepEqual(movieTurn(fewer, 0, 4, hold, -1), { label: THEATERS, page: 0, until: HOLD_MS })
-  // A card moved to a place with fewer or more rows pages by its new count.
-  assert.deepEqual(numbers(preview(LONG, 0, 2, hold)?.titles), [3])
-  assert.deepEqual(numbers(preview(LONG, 0, 7, hold)?.titles), [7, 8, 9])
-  // The held shelf lists nothing, or is not reported: the clock chooses among the rest.
-  const gone = [sensor([...rows('plex_movies', 2), ...rows('coming_soon', 1)])]
-  const unreported = [sensor([...rows('in_theaters', 7), ...rows('plex_shows', 2)], { movieCategories: ['plex_shows'] })]
-  for (const entries of [gone, unreported]) {
-    for (const now of [0, GLANCE_MS]) assert.deepEqual(preview(entries, now, 4, hold), preview(entries, now, 4))
-  }
-  assert.deepEqual(movieTurn(gone, 0, 4, hold, 1), { label: MOVIES, page: 0, until: HOLD_MS })
-  // It is held again if it comes back while the hold lasts.
-  assert.equal(preview(LONG, GLANCE_MS, 4, hold)?.label, THEATERS)
-  // No title at all: no preview and no hold, at any step.
-  for (const entries of [[], [sensor()], [sensor([])], [sensor(undefined, { state: null })]]) {
-    assert.equal(preview(entries, 0, 4, hold), null)
-    for (const step of [-1, 0, 1]) assert.equal(movieTurn(entries, 0, 4, hold, step), null)
-  }
-})
-
-test('a hold or a clock that is not usable never throws and falls back to the first page or the plain turns', () => {
-  for (const page of [Number.NaN, -3, 1.5, Number.POSITIVE_INFINITY]) {
-    const glance = preview(LONG, 0, 4, { label: THEATERS, page, until: HOLD_MS })
-    assert.equal(glance?.label, THEATERS)
-    assert.ok(glance.titles.length > 0 && Number.isInteger(glance.page) && glance.page >= 0 && glance.page < glance.pages)
-  }
-  assert.deepEqual(numbers(preview(LONG, 0, 4, { label: THEATERS, page: 1.5, until: HOLD_MS })?.titles), [5, 6, 7, 8])
-  // A name that is no shelf, or an end that is not a time, holds nothing.
-  for (const hold of [{ label: 'Sample', page: 1, until: HOLD_MS }, { label: THEATERS, page: 1, until: Number.NaN }, { label: THEATERS, page: 1, until: 0 }]) {
-    assert.deepEqual(preview(LONG, GLANCE_MS, 4, hold), preview(LONG, GLANCE_MS, 4))
-  }
-  // Without a usable clock the reported shelf still shows, and a step holds nothing.
-  for (const now of [Number.NaN, Number.POSITIVE_INFINITY]) {
-    const hold = movieTurn(LONG, now, 4, null, 1)
-    assert.equal(preview(LONG, now, 4, hold)?.label, THEATERS)
-    assert.deepEqual(preview(LONG, now, 4, hold)?.page, 0)
-  }
-  // The entries and the hold are read and not changed.
-  const frozen = Object.freeze({ label: THEATERS, page: 1, until: HOLD_MS })
-  assert.deepEqual(movieTurn(Object.freeze([...LONG]), 0, 4, frozen, 1), { label: THEATERS, page: 2, until: HOLD_MS })
-  assert.deepEqual(frozen, { label: THEATERS, page: 1, until: HOLD_MS })
-})
-
-test('only a clear sideways swipe is a step, so a tap, a short drag or a scroll pages nothing', () => {
-  assert.deepEqual([swipeStep(-80, 0), swipeStep(80, 10)], [1, -1])
-  for (const [dx, dy] of [[0, 0], [6, 2], [-40, 0], [-80, 60], [0, -120], [Number.NaN, 0]]) assert.equal(swipeStep(dx ?? 0, dy ?? 0), 0)
-})
-
-test('the carousel shares the other paging cards’ swipe, arrow key and tap paths', () => {
-  const script = /<script[\s\S]*?<\/script>/.exec(source)?.[0] ?? ''
-  const button = /<button\b[\s\S]*?\n>/.exec(markup)?.[0] ?? ''
-  assert.ok(carousel.includes('ontouchstart={press} ontouchend={release} ontouchcancel={cancel}'))
-  assert.ok(carousel.includes('onkeydown={event => turn(keyStep(event), event)}'))
-  assert.ok(button.includes('onkeydown={(event) => turn(keyStep(event), event)}'))
-  assert.ok(button.includes('ontouchstart={press}') && button.includes('ontouchend={release}'))
-  assert.deepEqual([...markup.matchAll(/\bon[a-z]+=/g)].map((match) => match[0]).sort(), [
-    'onclick=', 'oncontextmenu=', 'onkeydown=', 'onpointercancel=', 'onpointerdown=', 'onpointerleave=',
-    'onpointerup=', 'ontouchcancel=', 'ontouchend=', 'ontouchstart=',
-  ])
-  assert.match(script, /function boardInfo[^{]*\{[^}]*\}\): void \{\s*if \(group !== 'board' \|\| \$arrange.on \|\| !entries.length\) return/)
-  // One place turns the page: only a card with something to turn, never while arranging, and with the clock
-  // every card shares. What a swipe set out to turn is the shelf's name here, before anything of another card.
-  assert.ok(script.includes('const mark = $derived(movies?.label ?? countdownMark(reel) ?? noticeMark(notice))'))
-  assert.ok(script.includes('if (!step || mark === undefined || $arrange.on) return'))
-  assert.equal(script.match(/movieTurn\(/g)?.length, 1)
-  assert.ok(script.includes('held = movieTurn(entries, $now, room, held, step, movieDeadline())'))
-  assert.ok(script.includes('const dx = at.clientX - start.x, dy = at.clientY - start.y'))
-  assert.ok(script.includes('swipeStep(dx, dy)'))
-  assert.match(script, /event\.cancelable && mark === start\.label && !\$arrange\.on && Math\.hypot\(dx, dy\) < 9\) \{\s+event\.preventDefault\(\)\s+tap\(event\)/)
-  assert.ok(script.includes('if (event.cancelable) event.preventDefault()'))
-  assert.ok(script.includes('? { x: at.clientX, y: at.clientY, label: mark, id: at.identifier } : undefined'))
-  assert.ok(script.includes('if (mark === start.label) turn(step, event)'))
+test('the row scrolls natively under the finger, and a touch holds the shelf before it can turn', () => {
+  const script = source.slice(0, source.lastIndexOf('</script>'))
+  // Native scrolling: no touch handler to swallow a swipe, and the page behind never moves with it.
+  assert.doesNotMatch(carousel, /ontouch|touchstart|touchmove|touchend/)
+  for (const rule of ['scroll-snap-type: x mandatory', 'scroll-snap-align: start', 'overscroll-behavior-x: contain', 'touch-action: pan-x']) assert.ok(carousel.includes(rule), rule)
+  assert.ok(carousel.includes('onpointerdown={() => hold(shelf.label)}'))
+  assert.match(markup, /<MovieGlance [^>]*\{hold\} \/>/)
+  // The arrow keys and the arrows share one path. The frame around the cards turns none of them.
+  assert.ok(carousel.includes('const step = arrowStep(event)') && carousel.includes('go(step)'))
+  assert.doesNotMatch(source, /swipeStep|keyStep|arrowStep|ontouch/)
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.
   assert.ok(script.includes('let held: ShelfHold | null = $state.raw(null)'))
   assert.doesNotMatch(source, /localStorage|sessionStorage|location\.|history\.|\.set\((?!\{ title: label, group(?:, boardInfo: true)? \}\))/)
 })
 
-test('expiry starts at the gesture even with an older displayed clock sample', () => {
-  const until = 14_900 + HOLD_MS
-  const held = movieTurn(LONG, 0, 4, null, 1, until)
-  assert.equal(preview(LONG, until - 1, 4, held)?.page, 1)
-  assert.equal(preview(LONG, until, 4, held)?.page, 0)
+test('the next posters are here before a turn, and a turn waits for them', () => {
+  assert.ok(carousel.includes('movies.held || late === due || first(next).every(art => $held.has(art))'))
+  // The wait is short, starts once for each shelf that is due, and ends with it.
+  assert.match(carousel, /\$effect\(\(\) => \{\s*late = ''\s*if \(id === due\) return\s*const timer = setTimeout\(\(\) => late = due, 3000\)\s*return \(\) => clearTimeout\(timer\)\s*\}\)/)
+  assert.ok(carousel.includes('[...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)]'))
+  // Nothing is asked for behind a locked screen or the theme picker, or without a live session, and a refused display keeps nothing.
+  assert.ok(carousel.includes("$foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale"))
+  assert.ok(carousel.includes('if ($live.denied) posters.clear()'))
+  const poster = readFileSync(new URL('../src/views/Poster.svelte', import.meta.url), 'utf8')
+  assert.match(poster, /decoding="sync"/)
+  assert.match(poster, /aspect-ratio: 2 \/ 3/)
+  assert.match(poster, /object-fit: contain/)
+})
+
+test('the place in the row survives the clock, and a title that moves to the front is shown', () => {
+  // Not `shelf.id` itself: the shelf is rebuilt at every tick, which would forget the page.
+  assert.match(carousel, /const id = \$derived\(shelf\.id\)\s+\$effect\.pre\(\(\) => \{\s+void id\s+at = aim = 0\s+\}\)/)
+  // Only the first title counts. A touch renews the hold, and must not send a row back that an arrow just started.
+  assert.match(carousel, /\$effect\(\(\) => \{\s*void lead\s+if \(!aim && !untrack\(\(\) => at\)\) row\?\.scrollTo\(0, 0\)\s*\}\)/)
+})
+
+test('dismissing from Home is offered only to a display with grants, and asks on the poster it names', () => {
+  // Both the cross and the question need the same grants, and the question one title of this shelf.
+  assert.ok(carousel.includes("const may = $derived(room > 2 && $homeActs)"))
+  assert.equal(carousel.match(/VITE_PANEL_CONTROLS === '1' && may\b/g)?.length, 2)
+  assert.ok(carousel.includes('const asking = $derived(rows.find(row => name(row) === asked))'))
+  assert.ok(carousel.includes("const name = (movie: MovieRow) => shelf.id + movie.year + '/' + movie.title"))
+  const ask = readFileSync(new URL('../src/views/MovieDismiss.svelte', import.meta.url), 'utf8')
+  assert.deepEqual(compile(ask, { filename: 'MovieDismiss.svelte', generate: 'client' }).warnings.map((warning) => warning.code), [])
+  // The title is fixed when the question opens, and its key is looked up for exactly that title.
+  assert.ok(ask.includes('const title = movie\n'))
+  assert.ok(ask.includes('titleOf(await requests?.read() ?? null, title)?.key'))
+  assert.ok(ask.includes("await requests.write({ op: 'dismiss', key })"))
+  assert.equal(ask.match(/requests\.write/g)?.length, 1)
+  // Keep comes first and holds the focus, so a second tap on the cross cannot confirm.
+  assert.ok(ask.indexOf('movie-tile-keep') < ask.indexOf('movie-tile-yes') && ask.includes('keep.focus('))
 })

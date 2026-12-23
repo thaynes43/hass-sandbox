@@ -9,6 +9,7 @@ import '../src/styles/christmas.css'
 import '../src/styles/checkers.css'
 import '../src/styles/glance.css'
 import '../src/styles/overlay.css'
+import '../src/styles/timers.css'
 // The rules that every sheet shares are in this component's style block.
 import '../src/views/Detail.svelte'
 import '../src/styles/room.css'

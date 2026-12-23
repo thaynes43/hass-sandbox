@@ -19,12 +19,12 @@ const entry = (state: string | null, attributes: Record<string, AttributeValue> 
 test('current, single target and mode stay distinct, with shared precision and the reported scale', () => {
   assert.deepEqual(climateGlance(entry('heat', {
     current_temperature: 68.44, temperature: 70.5, hvac_action: 'idle', unit_of_measurement: '°F',
-  })), { label: 'Sample lower', current: '68.4', target: '70.5°F', mode: 'Heat', tone: 'on', unit: '°F' })
+  })), { label: 'Sample lower', current: '68.4', target: '70.5°F', mode: 'Heat', tone: 'on', unit: '°F', active: '', doing: 'Heat' })
   assert.deepEqual(climateGlance(entry('cool', {
     current_temperature: '21.04', temperature: '20.5', hvac_action: 'heating', unit_of_measurement: '°C',
-  })), { label: 'Sample lower', current: '21', target: '20.5°C', mode: 'Cool', tone: 'on', unit: '°C' })
+  })), { label: 'Sample lower', current: '21', target: '20.5°C', mode: 'Cool', tone: 'on', unit: '°C', active: '', doing: 'Cool' })
   assert.deepEqual(climateGlance(entry('off', { current_temperature: 0, temperature: 0 })),
-    { label: 'Sample lower', current: '0', target: '0°', mode: 'Off', tone: 'idle', unit: '°' })
+    { label: 'Sample lower', current: '0', target: '0°', mode: 'Off', tone: 'idle', unit: '°', active: '', doing: 'Off' })
   const kelvin = climateGlance(entry('heat', { current_temperature: 289.5, temperature: 290, unit_of_measurement: 'K' }))
   assert.equal(kelvin.current, '289.5')
   assert.equal(kelvin.target, '290K')
@@ -43,6 +43,20 @@ test('automatic targets retain both endpoints and never guess a missing or unsup
     ['heat', pair], ['off', pair], ['auto', { ...pair, target_temp_high: 65 }],
     ['auto', { target_temp_low: 66 }], ['auto', { target_temp_high: 72 }],
   ] as const) assert.equal(climateGlance(entry(mode, attributes)).target, null)
+})
+
+test('heating or cooling is named only while the thermostat reports it and its mode allows it', () => {
+  const pair = { target_temp_low: 66, target_temp_high: 72 }
+  for (const [state, action, attributes, doing] of [
+    ['heat', 'heating', { temperature: 70 }, 'Heating'],
+    ['cool', 'cooling', { temperature: 70 }, 'Cooling'],
+    ['heat_cool', 'cooling', pair, 'Cooling'],
+    ['auto', 'heating', pair, 'Heating'],
+    ['heat', 'cooling', { temperature: 70 }, 'Heat'],
+    ['heat', 'idle', { temperature: 70 }, 'Heat'],
+    ['off', 'heating', { temperature: 70 }, 'Off'],
+    ['unavailable', 'heating', { temperature: 70 }, 'Unavailable'],
+  ] as const) assert.equal(climateGlance(entry(state, { ...attributes, hvac_action: action })).doing, doing, `${state} ${action}`)
 })
 
 test('unavailable and unknown states conceal retained measurements while missing values stay missing', () => {
@@ -92,15 +106,25 @@ test('the Home floor is read-only, named, and keeps current, target and mode acc
   const module = await import(new URL('../src/views/ClimateGlance.svelte', import.meta.url).href) as
     { default: Component<{ entry: Entry }> }
   const draw = (item: Entry) => render(module.default, { props: { entry: item } }).body
+  const words = (item: Entry) => draw(item).replace(/<[^>]*>/g, '')
   const html = draw(entry('heat', { current_temperature: 68.5, temperature: 70, hvac_action: 'idle', unit_of_measurement: '°F' }))
-  for (const text of ['Sample lower', 'Mode:', 'Current:', 'Target:', '68.5', '70°F', 'data-testid="entry-z01"', 'data-testid="climate-current-z01"', 'data-testid="climate-mode-z01"', 'data-testid="climate-target-z01"']) {
+  for (const text of ['Sample lower', 'Mode:', 'Current:', 'Target:', '68.5', 'data-testid="entry-z01"', 'data-testid="climate-current-z01"', 'data-testid="climate-mode-z01"', 'data-testid="climate-target-z01"']) {
     assert.ok(html.includes(text), text)
   }
+  assert.match(words(entry('heat', { current_temperature: 68.5, temperature: 70, unit_of_measurement: '°F' })), /Current: 68\.5°F Target: set70°F/)
+  assert.match(html, /<span class="word[^>]*>set<\/span>/, 'a target reads as a setting, never as a second temperature')
+  // A range keeps its half degrees. It is marked, so that a short place can break it after the dash.
+  const range = draw(entry('heat_cool', { current_temperature: 69.3, target_temp_low: 62.5, target_temp_high: 78.5 }))
+  assert.match(range, /class="set[^"]* pair"/)
+  assert.match(range.replace(/<[^>]*>/g, ''), /Current: 69\.3° Target: 62\.5–78\.5°/)
+  assert.doesNotMatch(html, /class="[^"]*\bpair\b/)
+  // It stays so in the narrowest cell, where only a degree sign may go.
+  assert.doesNotMatch(readFileSync(new URL('../src/views/ClimateGlance.svelte', import.meta.url), 'utf8'), /\.word \{ display: none/)
   assert.doesNotMatch(html, /<button|<input|<select|Heating|Idle/)
   assert.equal(climateGlance({ ...entry('heat'), label: 'Sample lower Ecobee' }).label, 'Sample lower')
   assert.equal(climateGlance({ ...entry('heat'), label: 'Ecobee' }).label, 'Ecobee')
   const absent = draw(entry('unavailable', { current_temperature: 68.5, temperature: 70 }))
-  assert.ok(absent.includes('Unavailable'))
+  assert.ok(absent.includes('Offline'))
   assert.ok(absent.includes('Current: Not reported') && absent.includes('Target: Not reported'))
   assert.doesNotMatch(absent, /68\.5|70°/)
 })

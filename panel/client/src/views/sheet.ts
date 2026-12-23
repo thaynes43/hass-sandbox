@@ -1,5 +1,6 @@
 import type { Readable } from '../core/store.ts'
 import { sheetGesture, type SheetPoint } from '../core/sheet-gesture.ts'
+import { cover, coverOpening } from './press-shield.ts'
 
 interface Lifetime { epoch: number | null; available: boolean; stale: boolean; denied: boolean; requestedViewId: string; grants?: unknown }
 interface Options { close(): void; enabled?: boolean; state?: Readable<Lifetime> }
@@ -18,6 +19,9 @@ export function sheetSpace(target: Element, root: HTMLElement): boolean {
   return true
 }
 
+/** What dims the page behind this sheet: Home's own, or the room's when a detail covers a room. */
+const backdrop = (node: HTMLElement) => (node.parentElement?.closest('[data-sheet]') ?? document).querySelector<HTMLElement>('.scrim')
+
 let cancelExit: (() => void) | undefined
 
 /** Capture just this sheet. The browser retains pixels (including scroll and
@@ -25,27 +29,26 @@ let cancelExit: (() => void) | undefined
 function slideOut(node: HTMLElement, { close, state }: Options) {
   const hash = window.location.hash
   const room = node.classList.contains('room')
-  const shield = document.createElement('div')
-  shield.className = 'sheet-exit'
-  shield.setAttribute('aria-hidden', 'true')
   // Keep a second press from reaching the exposed controls or stealing focus.
-  const swallow = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() }
-  for (const type of ['pointerdown', 'touchstart', 'click']) shield.addEventListener(type, swallow, { passive: false })
-  document.body.append(shield)
+  const uncover = cover()
   node.style.viewTransitionName = 'sheet'
+  // It leaves the page with the sheet, so its last picture fades beside it.
+  const scrim = backdrop(node)
+  if (scrim) scrim.style.viewTransitionName = 'scrim'
   function unmount() {
     // A skipped transition still invokes its callback. Never dismiss a replacement.
     if (!node.isConnected || window.location.hash !== hash) return
     // goHome() queues a hashchange. Hide the real room now so even the
     // intervening frame can only show the browser's old image.
     node.style.display = 'none'
+    if (scrim) scrim.style.display = 'none'
     close()
   }
   let transition: ViewTransition
   try {
     transition = document.startViewTransition(unmount)
   } catch {
-    shield.remove()
+    uncover()
     unmount()
     return
   }
@@ -71,7 +74,7 @@ function slideOut(node: HTMLElement, { close, state }: Options) {
     unsubscribe?.()
     window.removeEventListener('hashchange', navigated)
     document.removeEventListener('visibilitychange', hidden)
-    shield.remove()
+    uncover()
   }
   // Skipping rejects ready, but finished still waits for the update callback.
   void transition.ready.catch(() => {})
@@ -80,6 +83,8 @@ function slideOut(node: HTMLElement, { close, state }: Options) {
 
 export function sheet(node: HTMLElement, initial: Options) {
   cancelExit?.()
+  // The second tap of a double tap must not land on a control that has just come under the finger.
+  const opened = coverOpening()
   let options = initial
   let closing = false
   let spent = false
@@ -107,8 +112,16 @@ export function sheet(node: HTMLElement, initial: Options) {
     window.addEventListener('pointerdown', done, true)
     window.addEventListener('touchstart', done, true)
   }
+  const scrim = reduced() ? null : backdrop(node)
+  // A replacement can inherit the background of a sheet that was still leaving.
+  scrim?.removeAttribute('style')
+  let height = 1
   function place(offset: number) {
     node.style.transform = `translateY(${offset}px)`
+    if (!scrim) return
+    // What is behind the sheet comes back as it goes down.
+    scrim.style.transition = 'none'
+    scrim.style.opacity = String(Math.max(0, 1 - offset / height))
   }
   // If pressed during an entrance or a short pull's return, take over at
   // the displayed position. Normal presses and moves need no style read.
@@ -123,6 +136,7 @@ export function sheet(node: HTMLElement, initial: Options) {
   function began(next: SheetPoint) {
     origin = next
     spent = false
+    height = node.clientHeight || 1
     gesture.begin(next, interrupt())
   }
   function offsetAt(next: SheetPoint) {
@@ -133,7 +147,9 @@ export function sheet(node: HTMLElement, initial: Options) {
     gesture.cancel()
     pointer = undefined
     touch = undefined
-    if (!closing) node.style.transform = ''
+    if (closing) return
+    node.style.transform = ''
+    scrim?.removeAttribute('style')
   }
   function settle() {
     if (closing) return
@@ -247,6 +263,7 @@ export function sheet(node: HTMLElement, initial: Options) {
       if (next.enabled === false) { node.classList.remove('sheet-enter', 'sheet-settle'); reset() }
     },
     destroy() {
+      opened()
       node.classList.remove('sheet-enter', 'sheet-settle')
       reset()
       listeners.abort()

@@ -1,8 +1,9 @@
 <script lang="ts">
-  import FactCard from './FactCard.svelte'
   import Icon from '../shell/Icon.svelte'
+  import { forecastSections } from '../core/forecast-words.ts'
   import { type Entry } from '../core/view-model.ts'
-  import { forecastSections, weatherIcon, weatherReading } from '../core/weather-view.ts'
+  import { weatherMore } from '../core/weather-more.ts'
+  import { weatherIcon, weatherReading } from '../core/weather-view.ts'
 
   // Rendered inside the detail sheet, under its Back heading, in place of the sheets.
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
@@ -11,150 +12,80 @@
 </script>
 
 <div class="weather" data-testid="weather-detail">
-  <div class="side">
-    {#each entries as entry (entry.key)}
-      {@const reading = weatherReading(entry, now)}
-      {@const icon = entry.kind === 'weather' && weatherIcon(entry.state)}
-      <div class="current">
-        {#if icon}<Icon name={icon} />{/if}
-        <FactCard {entry} {now} {reading} said={reading.condition} />
+  {#each entries as entry (entry.key)}
+    {@const reading = weatherReading(entry, now)}
+    {@const icon = entry.kind === 'weather' && weatherIcon(entry.state, entry.night)}
+    {@const { hours, air, source } = weatherMore(entry, now)}
+    <p class="card now" data-testid="detail-{entry.key}" data-tone={reading.tone}>
+      {#if icon}<Icon name={icon} />{/if}
+      <span class="temp">{reading.value}</span>
+      <span class="said">
+        <span>{reading.condition ?? (entry.kind === 'weather' ? '' : entry.label)}</span>
+        <span class="muted">{reading.detail}{reading.detail && air && ' · '}{air}</span>
+        {#if entry.old}<span class="old">{entry.old}</span>{/if}
+      </span>
+      {#if source}<span class="muted by">{source}</span>{/if}
+    </p>
+    {#if hours.length}
+      <div class="card hours" role="list" aria-label="Next hours" data-testid="weather-hours">
+        {#each hours as hour (hour.at)}
+          {@const sky = weatherIcon(hour.condition)}
+          <p role="listitem">
+            <span class="muted">{hour.at > now ? hour.hour : 'Now'}</span>
+            <span class="sky">{#if sky}<Icon name={sky} />{/if}</span>
+            <span class="hot">{Math.round(hour.temperature) + 0}°</span>
+            <span class="rain">{hour.precipitation ?? ''}</span>
+          </p>
+        {/each}
       </div>
-    {:else}
-      <p class="card muted">This is no longer reported.</p>
-    {/each}
-  </div>
-  <div class="side">
-    {#each forecasts as forecast (forecast.key)}
-      <section class="card outlook" data-testid="weather-forecast-{forecast.key}" aria-label="Daily forecast for {forecast.label}">
-        <div class="line">
-          <h2 class="grow ell">Daily forecast{forecasts.length > 1 ? ` · ${forecast.label}` : ''}</h2>
-          {#if forecast.unit}
-            <span class="muted">Temperatures in {forecast.unit}</span>
-          {/if}
-        </div>
-        <div role="table" aria-label="Daily forecast for {forecast.label}">
-          <div class="frow heads muted" role="row">
-            <span role="columnheader">Day</span>
-            <span role="columnheader">Conditions</span>
-            <span class="num" role="columnheader">Precipitation</span>
-            <span class="num" role="columnheader">High</span>
-            <span class="num" role="columnheader">Low</span>
-          </div>
-          {#each forecast.days as day (day.date)}
-            <div class="frow" role="row" data-testid="forecast-day-{day.date}">
-              <span class="when" role="rowheader">{day.name} <span class="dated muted">{day.monthDay}</span></span>
-              {#if day.condition}
-                <span class="sky said" role="cell">
-                  {#if day.icon}<Icon name={day.icon} />{/if}
-                  {day.condition}
-                </span>
-              {:else}
-                <span class="said muted" role="cell">Not reported</span>
-              {/if}
-              <span class="num said" role="cell">
-                {#if day.precipitation}{day.precipitation}{:else}<span class="muted">Not reported</span>{/if}
-              </span>
-              <span class="num temp" role="cell">
-                {#if day.high}{day.high}{:else}<span class="muted">Not reported</span>{/if}
-              </span>
-              <span class="num temp low" role="cell">
-                {#if day.low}{day.low}{:else}<span class="muted">Not reported</span>{/if}
-              </span>
-            </div>
-          {/each}
-        </div>
-      </section>
-    {:else}
-      <p class="card muted">No daily forecast is reported.</p>
-    {/each}
-  </div>
+    {/if}
+  {/each}
+  {#each forecasts as { key, label, days } (key)}
+    {@const bounds = days.flatMap((day) => day.range ?? [])}
+    <div class="card forecast" role="list" aria-label="Daily forecast for {label}" data-testid="weather-forecast-{key}"
+      data-min={Math.min(...bounds)} data-max={Math.max(...bounds)}>
+      {#each days as day (day.date)}
+        <p class="day" role="listitem" data-testid="forecast-day-{day.date}">
+          <span>{day.name} <span class="muted">{day.monthDay}</span></span>
+          <span class="sky">{#if day.icon}<Icon name={day.icon} />{/if}{day.condition}</span>
+          <span class="rain">{#if day.precipitation}<span class="sr">Precipitation </span>{day.precipitation}{/if}</span>
+          <span class="muted"><span class="sr">Low </span>{day.low ?? '–'}</span>
+          <span class="range" data-from={day.range?.[0]} data-to={day.range?.[1]} data-at={day.at}></span>
+          <span><span class="sr">High </span>{day.high ?? '–'}</span>
+        </p>
+      {/each}
+    </div>
+  {:else}
+    <p class="card muted">No daily forecast is reported.</p>
+  {/each}
 </div>
 
 <style>
-  /* Current readings on the left, the days of the forecast on the right. */
+  /* Now, the hours ahead, then the days. */
   .weather {
     display: grid;
     flex: 1;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+    grid-auto-rows: max-content;
     gap: var(--gap);
     align-content: start;
-    align-items: start;
     min-height: 0;
     overflow-y: auto;
     touch-action: pan-y;
+    font-size: clamp(16px, 2.2vh, 24px);
   }
-
-  .side {
-    display: flex;
-    flex-direction: column;
-    gap: var(--gap);
-    min-width: 0;
-  }
-
-  .current {
-    display: flex;
-    background: var(--surface);
-    border-radius: var(--card);
-  }
-
-  .current > :global(svg) { margin: 20px 0 0 20px; color: var(--primary); }
-  .current > :global(.fact) { flex: 1; min-width: 0; }
-  .sky { display: flex; align-items: center; gap: 8px; }
-
-  .outlook {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .frow {
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 4fr) minmax(0, 3fr) minmax(0, 3fr);
-    gap: 16px;
-    align-items: center;
-    min-height: 64px;
-    overflow-wrap: anywhere;
-  }
-
-  .frow + .frow {
-    border-top: 1px solid var(--line);
-  }
-
-  .heads {
-    min-height: 40px;
-    font: var(--label);
-  }
-
-  .when {
-    font: var(--title);
-    letter-spacing: -0.5px;
-  }
-
-  .dated,
-  .said {
-    font: var(--body);
-    letter-spacing: 0;
-  }
-
-  .num {
-    text-align: right;
-  }
-
-  .temp {
-    font: var(--value);
-    font-size: clamp(18px, 1.65vw, 32px);
-    white-space: nowrap;
-    letter-spacing: -1px;
-  }
-
-  .low {
-    color: var(--muted);
-  }
-
-  /* A missing value is said in words at reading size, not as a large blank. */
-  .num > .muted {
-    font: var(--body);
-    letter-spacing: 0;
-    white-space: normal;
-  }
+  .now { display: flex; align-items: center; gap: 1em; }
+  .now > :global(svg) { width: 5em; height: 5em; stroke-width: 1.3; }
+  .said > span { display: block; }
+  .temp { font-size: 4em; line-height: 1; }
+  [data-tone='na'] .temp { font-size: 1.4em; }
+  .hot { font-weight: 500; }
+  .by { align-self: end; margin-left: auto; font-size: 0.75em; }
+  /* Twelve hours and half of the next one, so it is plain that there are more. */
+  .hours { display: flex; margin: 0; padding-inline: 0; overflow-x: auto; touch-action: pan-x pan-y; }
+  .hours p { display: grid; flex: 0 0 8%; gap: 0.2em; align-content: start; justify-items: center; }
+  .hours .rain { color: var(--primary); }
+  .hours :global(svg) { width: 1.8em; height: 1.8em; }
+  .day { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-height: max(2.15em, 7.6vh - 20px); }
+  .day + .day { border-top: 1px solid var(--line); }
+  .weather .forecast { column-gap: 1em; font-size: 1em; }
 </style>

@@ -4,7 +4,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { Model } from '../src/core/protocol.ts'
-import { DEFAULT_TIMINGS, PanelSession } from '../src/core/session.ts'
+import { PanelSession } from '../src/core/commands.ts'
+import { DEFAULT_TIMINGS } from '../src/core/session.ts'
 import { MockNet, read } from './helpers.ts'
 import { ROOM_VIEW_IDS, actionIdOf, createPower, isGranted, readPower, type PowerRow } from './room-power/power.ts'
 
@@ -363,9 +364,9 @@ test('the component compiles clean, keeps the agreed hooks and props and uses th
 
 test('the list stays test code with no I/O of its own, and nothing in src imports it', () => {
   const allowed: Record<string, string[]> = {
-    'Power.svelte': ['../../src/core/session.ts', '../held-press.ts', './power.ts'],
-    'power.ts': ['../../src/core/session.ts', '../../src/core/store.ts'],
-    'mount.ts': ['svelte', '../../src/core/session.ts', './Power.svelte'],
+    'Power.svelte': ['../../src/core/commands.ts', '../held-press.ts', './power.ts'],
+    'power.ts': ['../../src/core/commands.ts', '../../src/core/session.ts', '../../src/core/store.ts'],
+    'mount.ts': ['svelte', '../../src/core/commands.ts', './Power.svelte'],
   }
   assert.deepEqual(readdirSync(dir).sort(), Object.keys(allowed).sort())
   for (const [name, imports] of Object.entries(allowed)) {
@@ -374,8 +375,9 @@ test('the list stays test code with no I/O of its own, and nothing in src import
     assert.doesNotMatch(source, /\bfetch\b|WebSocket|XMLHttpRequest|EventSource|setTimeout|setInterval|requestAnimationFrame|localStorage|sessionStorage|callService|\blocation\b|import\(|console\.|process\.env|https?:\/\//, name)
   }
   // The session is only ever a type here: the list runs no session code of its own.
-  assert.match(sourceOf('power.ts'), /^import type \{ FeedbackReason, PanelSession, SessionState \} from '..\/..\/src\/core\/session.ts'$/m)
-  assert.match(sourceOf('Power.svelte'), /^ {2}import type \{ PanelSession \} from '..\/..\/src\/core\/session.ts'$/m)
+  assert.match(sourceOf('power.ts'), /^import type \{ PanelSession \} from '..\/..\/src\/core\/commands.ts'$/m)
+  assert.match(sourceOf('power.ts'), /^import type \{ FeedbackReason, SessionState \} from '..\/..\/src\/core\/session.ts'$/m)
+  assert.match(sourceOf('Power.svelte'), /^ {2}import type \{ PanelSession \} from '..\/..\/src\/core\/commands.ts'$/m)
   const src = new URL('../src/', import.meta.url)
   const files = readdirSync(src, { recursive: true, withFileTypes: true }).filter((item) => item.isFile())
   assert.ok(files.length > 20)
