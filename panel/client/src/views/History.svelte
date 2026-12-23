@@ -6,7 +6,8 @@
   // What one device did in the last 24 hours. The gateway sends it drawn and worded, so this only shows it.
   // It has none of a door or a lock for a display that only looks, and then nothing shows here.
   // `plain` is the line of the last three, for a tile that says the rest. `title` heads one of several.
-  let { entry, plain, title }: { entry: Entry; plain?: boolean; title?: string } = $props()
+  // `few` is for a sheet that stands in the middle: it has its height before the answer, so nothing moves.
+  let { entry, few, plain, title }: { entry: Entry; few?: boolean; plain?: boolean; title?: string } = $props()
 
   interface Picture {
     note: string; line?: string[]; bars?: [left: number, width: number, look: string, word: string][]
@@ -16,7 +17,8 @@
   const epoch = $derived($live.phase === 'live' && $live.requestedViewId === $live.viewId && $live.epoch)
   const path = $derived(`./assets/room-history/${entry.key}/${plain ? 3 : 24}`)
   // A change is read at once. A number changes all the time and waits for the next minute.
-  const word = $derived(entry.attributes.unit_of_measurement ? '' : `${entry.state} ${entry.attributes.hvac_action}`)
+  const told = $derived(!entry.attributes.unit_of_measurement)
+  const word = $derived(told && `${entry.state} ${entry.attributes.hvac_action}`)
   let picture = $state.raw<Picture | null>()
   let shown = ''
 
@@ -37,7 +39,8 @@
     return () => { stop.abort(); globalThis.clearInterval(timer) }
   })
 
-  let count = $state.raw(12)
+  let more = $state.raw(0)
+  const count = $derived(more + (few ? 3 : 12))
   let touched = $state.raw(-1)
   let rest: ReturnType<typeof setTimeout>
   // It stays long enough to be read.
@@ -49,25 +52,27 @@
   const reading = $derived(touched < 0 ? undefined : picture?.points?.find(([end]) => touched < end)?.[1])
 </script>
 
-{#if picture}
-  <section class="history {plain ? 'plain' : 'card'}" data-testid="history-{entry.key}">
+{#if few ? picture !== null : picture}
+  <section class="history {plain ? 'plain' : few ? 'card few' : 'card'}" data-testid="history-{entry.key}">
     <h2>{title ?? 'Last 24 hours'}</h2>
-    <p role="status">{reading ?? picture.note}</p>
+    <p role="status">{reading ?? picture?.note}</p>
+    {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" onclick={() => { more += 48 }}>Earlier changes</button>{/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
-      {#if picture.line}
-        <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={picture.line[0]} /><path d={picture.line[1]} /><path class="aim" d={picture.line[2]} /></svg>
+      {#if picture?.line || few && (!told || entry.kind === 'climate')}
+        <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden="true"><path class="area" d={picture?.line?.[0]} /><path d={picture?.line?.[1]} /><path class="aim" d={picture?.line?.[2]} /></svg>
       {/if}
-      <div class="bar">{#each picture.bars as [left, width, look, word], at (at)}<span class="{look}" style:left="{left}%" style:width="{width}%">{word}</span>{/each}</div>
-      {#each picture.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
+      {#if told}<div class="bar">{#each picture?.bars as [left, width, look, word], at (at)}<span class="{look}" style:left="{left}%" style:width="{width}%">{word}</span>{/each}</div>{/if}
+      {#each picture?.marks as [place, hour] (place)}<span class="mark" style:left="{place}%">{hour}</span>{/each}
       {#if reading}<span class="finger" style:left="{touched}%"></span>{/if}
     </div>
-    <div class="log">
-      {#each picture.rows?.slice(0, count) as [look, word, when], at (at)}
-        <p class="{look}">{#if word[131]}<BoardFrame frame={word} />{:else}<span class="grow">{word}</span>{/if}{when}</p>
-      {/each}
-    </div>
-    {#if picture.rows && picture.rows.length > count}<button type="button" class="chip" onclick={() => { count += 48 }}>Show earlier changes</button>{/if}
+    {#if told}
+      <div class="log">
+        {#each picture?.rows?.slice(0, count) as [look, word, when], at (at)}
+          <p class="{look}">{#if word[131]}<BoardFrame frame={word} />{:else}<span class="grow">{word}</span>{/if}{when}</p>
+        {/each}
+      </div>
+    {/if}
   </section>
 {/if}
 
@@ -75,7 +80,7 @@
   .history { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 24px; color: var(--muted); font: var(--detail); }
   h2 { font: var(--label); }
   h2, [role='status'], .log span { color: var(--ink); }
-  [role='status'] { flex: 1; }
+  [role='status'] { flex: 1; min-height: 48px; }
   .field { position: relative; width: 100%; padding-bottom: 34px; touch-action: pan-y; }
   .field > * { pointer-events: none; }
   svg { display: block; width: 100%; height: clamp(130px, 26vh, 300px); overflow: visible; }
@@ -99,10 +104,12 @@
   .finger { position: absolute; inset: 0 auto 28px; width: 2px; background: var(--ink); }
   .log { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 0 36px; width: 100%; }
   .log p { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 1px solid var(--line); }
+  .few .bar { display: block; }
+  .few .log { min-height: 135px; align-content: start; }
   .log p::before { width: 14px; height: 14px; border-radius: 50%; content: ''; }
   /* The lower row of a tile, which takes the touch. */
   .plain { align-self: end; gap: 0; height: calc(var(--snap-step) - 4px); margin-bottom: 4px; overflow: hidden; border-radius: 0 0 17px 17px; pointer-events: none; }
   .plain h2 { display: none; }
-  .plain p { padding: 0 16px; }
+  .plain p { min-height: 0; padding: 0 16px; }
   .plain :is(.field, svg) { height: 100%; padding: 0; }
 </style>

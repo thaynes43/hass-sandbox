@@ -29,9 +29,9 @@ registerHooks({
 const { default: View } = await import('../src/views/History.svelte')
 
 const entry = { key: 'k', group: 'x', kind: 'sensor', state: 'on', label: 'Made-up device', attributes: {} } as unknown as Entry
-function shown(picture: object | null | undefined, props: { plain?: boolean; title?: string } = {}, touched = -1) {
+function shown(picture: object | null | undefined, props: { few?: boolean; plain?: boolean; title?: string } = {}, touched = -1, of = entry) {
   Object.assign(given, { picture, touched })
-  const { body } = render(View, { props: { entry, ...props } })
+  const { body } = render(View, { props: { entry: of, ...props } })
   return { body, text: body.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }
 }
 const DAY = {
@@ -58,8 +58,22 @@ test('a long day shows the latest changes and offers the rest', () => {
   const rows = Array.from({ length: 60 }, (_, index) => ['s0', 'Motion ' + index, 'now'])
   const { body, text } = shown({ note: '', rows })
   assert.equal(body.match(/class="s0/g)?.length, 12)
-  assert.match(text, /Motion 11 now Show earlier changes$/)
-  assert.ok(!shown({ note: '', rows: rows.slice(0, 12) }).text.includes('Show'))
+  assert.match(text, /^Last 24 hours Earlier changes Motion 0 .* Motion 11 now$/)
+  assert.ok(!shown({ note: '', rows: rows.slice(0, 12) }).text.includes('Earlier'))
+  // A sheet in the middle of the screen has room for three.
+  assert.match(shown({ note: '', rows }, { few: true }).text, /Earlier changes Motion 0 now Motion 1 now Motion 2 now$/)
+  assert.ok(!shown({ note: '', rows: rows.slice(0, 3) }, { few: true }).text.includes('Earlier'))
+})
+
+test('a sheet in the middle has every part it will need before the answer, and none when there is none', () => {
+  const of = (kind: string, unit?: string) => ({ ...entry, kind, attributes: { unit_of_measurement: unit } }) as unknown as Entry
+  const parts = (item: Entry, picture: object | null | undefined) => ['<svg', 'class="bar', 'class="log'].map(part => shown(picture, { few: true }, -1, item).body.includes(part))
+  const answers = [undefined, { note: 'No readings' }, { note: 'The history did not load.' }]
+  for (const [item, expected] of [[of('sensor', '°F'), [true, false, false]], [of('light'), [false, true, true]], [of('climate'), [true, true, true]]] as const) {
+    for (const picture of answers) assert.deepEqual(parts(item, picture), expected, item.kind)
+    assert.equal(shown(null, { few: true }, -1, item).text, '')
+  }
+  assert.deepEqual(parts(of('sensor', '°F'), { note: '', line: DAY.line }), [true, false, false])
 })
 
 test('a row of the Board is the frame its flaps showed', () => {

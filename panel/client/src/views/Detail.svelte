@@ -299,14 +299,13 @@
       display: none;
     }
 
-    /* One device: a card as tall as what it holds, over the room it belongs to. It hangs from the top,
-     * so its controls stay in place while the history comes in below them. */
+    /* One device: a centred card as tall as its controls, over the room it belongs to. */
     .frame main .room > .detail.compact:not(.cctv) {
       inset: 0;
       width: min(720px, 100% - 2 * var(--inset));
       height: fit-content;
       max-height: calc(100% - 2 * var(--sheet-edge));
-      margin: var(--sheet-edge) auto auto;
+      margin: auto;
       border-radius: calc(var(--card) + 4px);
     }
 
