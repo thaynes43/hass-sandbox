@@ -563,6 +563,7 @@ async function checkFailedLoad({ origin, page, id, home }) {
   const lost = route => route.abort('internetdisconnected')
   await page.route('**/version.json', lost)
   await fail(lost)
+  await delay(350) // What has just opened takes no press for this long, and without the sheet nothing on the page shows it.
   await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await failed.waitFor({ state: 'detached' })
   // Without a server the page must stay: a reload would leave the display on an error page.
@@ -591,6 +592,56 @@ async function checkFailedLoad({ origin, page, id, home }) {
   const again = page.waitForEvent('load', { timeout: 12_000 })
   await page.unroute('**/assets/*.js', restarting)
   await recover(again)
+}
+
+// The first opening of a sheet waits for the sheet's own file and shows only its header, so nothing is drawn and then
+// replaced. The plain row is for a file that is lost, or that takes longer than a second.
+async function checkSheetFile({ origin, page, id, home }) {
+  const files = '**/assets/*.js'
+  // When each part first appeared, in the page's own time.
+  async function open(answer) {
+    await page.goto(origin + '/')
+    await home()
+    // Another sheet brings the files that all sheets share. A script asked for after it is the forecast's own.
+    await id('group-schedule').tap()
+    await id('detail').getByTestId(/^detail-/).first().waitFor()
+    await id('back').tap()
+    await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    await home()
+    await page.route(files, answer)
+    await page.evaluate(() => {
+      const parts = { sheet: '[data-testid="detail"] h1', plain: '[data-testid="detail"] .sheets', real: '[data-testid="weather-detail"]' }
+      const seen = window.sheetParts = {}
+      new MutationObserver(() => {
+        for (const [name, part] of Object.entries(parts)) if (!(name in seen) && document.querySelector(part)) seen[name] = performance.now()
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+    await Promise.all([page.waitForRequest(files), id('group-weather').tap()])
+  }
+  const seen = () => page.evaluate(() => window.sheetParts)
+  const plain = id('detail').locator('.sheets')
+
+  await open(route => route.continue())
+  await id('weather-detail').waitFor()
+  assert.deepEqual(Object.keys(await seen()), ['sheet', 'real'], 'the plain row is never drawn before the layout')
+  await page.unroute(files)
+
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await open(async route => { await held; await route.continue() })
+  await plain.waitFor()
+  const slow = await seen()
+  assert.ok(slow.plain - slow.sheet > 900 && !slow.real, 'a slow file leaves the header alone for a second: ' + JSON.stringify(slow))
+  release()
+  await id('weather-detail').waitFor()
+  assert.equal(await plain.count(), 0)
+  await page.unroute(files)
+
+  await open(route => route.abort('internetdisconnected'))
+  await plain.waitFor()
+  const lost = await seen()
+  assert.ok(lost.plain - lost.sheet < 1000 && !lost.real, 'a lost file brings the plain row at once: ' + JSON.stringify(lost))
+  await page.unroute(files)
 }
 
 // Multiple browsers on one LAN computer share a display identity. The HTML
@@ -1080,6 +1131,14 @@ async function checkLan(display) {
 
   const detail = id('detail')
   const back = id('back')
+  // A sheet takes no press for its first 350 ms and while it leaves, and there are some 90 sheets here. The page looks
+  // for that on every frame. tap() and waitFor() look again only after pauses of up to half a second.
+  const leave = async () => {
+    const pressable = () => page.waitForFunction(() => !document.querySelector('.sheet-exit'))
+    await pressable()
+    await back.tap()
+    await pressable()
+  }
   const detailRows = detail.locator('[data-testid^="detail-row_"]')
   assert.equal(groups.length, 16)
   for (const [i, group] of groups.entries()) {
@@ -1118,7 +1177,7 @@ async function checkLan(display) {
       await id('open-row_0_' + i).waitFor()
       assert.equal(await id('climate-reading').count(), 0)
     }
-    await back.tap()
+    await leave()
     await card.waitFor()
   }
 
@@ -1138,7 +1197,7 @@ async function checkLan(display) {
       await room.getByTestId(`group-${group}-detail`).tap()
       for (const [j, value] of entries) await detailReading(j, value)
       assert.equal(await detailRows.count(), entries.length)
-      await back.tap()
+      await leave()
 
       for (const [j, value] of entries) {
         const entry = room.getByTestId(`entry-row_${n}_${j}`)
@@ -1146,11 +1205,11 @@ async function checkLan(display) {
         await entry.tap()
         await detailReading(j, value)
         assert.equal(await detailRows.count(), 1)
-        await back.tap()
+        await leave()
         await entry.waitFor()
       }
     }
-    await back.tap()
+    await leave()
     await home()
   }
 
@@ -1832,6 +1891,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const map = page.locator('img.yard-bg')
   const lamp = page.locator('[data-yard="5"]')
   await page.waitForFunction(() => document.querySelector('img.yard-bg')?.naturalWidth > 0)
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   assert.equal(await page.locator('[data-yard]').count(), 19)
   assert.equal(await lamp.getAttribute('data-state'), 'on')
   assert.equal(await page.locator('[data-yard="1"]').getAttribute('data-state'), 'unknown')
@@ -2633,10 +2693,14 @@ async function checkWeek(display) {
   await page.waitForTimeout(300)
   assert.deepEqual(await inRow(), moved)
   assert.ok(await movies.getByRole('button', { name: 'Previous titles' }).isEnabled(), 'the way back stays while the clock runs')
-  await swipe(0.2, 0.8)
-  await swipe(0.2, 0.8)
-  await swipe(0.2, 0.8)
-  await swipe(0.2, 0.8)
+  // The first swipe has no pace of its own and may run up to the end of the row, so the way back takes as many
+  // swipes as it needs. Each of them must move the row.
+  for (let at = moved[0], swipes = 0; at > 1; swipes++) {
+    assert.ok(swipes < 8, 'eight swipes back reach the first title, now at ' + at)
+    await swipe(0.2, 0.8)
+    const [now] = await settled(titles => titles.length === 4 && titles[0] < at)
+    at = now
+  }
   await pageOf(1)
   // A finger on the arrows, at the smaller size and with the row gliding as it does on the wall.
   await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -3219,6 +3283,7 @@ const parts = {
     )
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
+    await withDisplay(browser, 'lan', checkSheetFile)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

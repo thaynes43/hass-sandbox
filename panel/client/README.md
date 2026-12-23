@@ -167,6 +167,10 @@ additional events. All test events are made up.
   falls between steps, the buttons show the exact temperatures they will request.
   The same display can choose a mode from the thermostat's reported list.
   The selection changes when the thermostat reports the new mode.
+  The keys stand in their places as soon as the sheet opens and stay grey
+  until the gateway has said what they may do. The first sheet after a page
+  load also waits up to three seconds for the answer that says below which
+  thermostat a sensor belongs.
 - Lunch shows the selected schools together, whole and without a touch. It
   takes the largest type that fits. A crowded day runs its dishes together
   before the type gets small, and only a menu too long for the smallest
@@ -197,9 +201,12 @@ additional events. All test events are made up.
   checks. The list identifies muted alerts and a check can report when
   its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
 
-Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
-specialized views when opened. The ordinary live text readings remain
-available while the view loads or if it fails to load.
+A sheet with a layout of its own loads that layout when it opens. Until
+then it shows only its header, or for Board, Movies, Cameras and Photos a
+line that says it is opening. If the file fails, the ordinary live text
+readings take its place (Cameras says it is unavailable). They also come
+if a header stays alone for a second, and at once where the layout does
+not apply, such as timers without the board or a list in a room.
 
 ### Compact readings
 
@@ -338,7 +345,8 @@ Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
 detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
-behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
+behind a sheet. For its first 350 ms a sheet or room takes no press, so the
+second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
 
 **Back to Home.** Home stays drawn behind a room with the readings it had when

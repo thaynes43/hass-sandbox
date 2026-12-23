@@ -1,5 +1,6 @@
 import type { Readable } from '../core/store.ts'
 import { sheetGesture, type SheetPoint } from '../core/sheet-gesture.ts'
+import { cover, coverOpening } from './press-shield.ts'
 
 interface Lifetime { epoch: number | null; available: boolean; stale: boolean; denied: boolean; requestedViewId: string; grants?: unknown }
 interface Options { close(): void; enabled?: boolean; state?: Readable<Lifetime> }
@@ -28,13 +29,8 @@ let cancelExit: (() => void) | undefined
 function slideOut(node: HTMLElement, { close, state }: Options) {
   const hash = window.location.hash
   const room = node.classList.contains('room')
-  const shield = document.createElement('div')
-  shield.className = 'sheet-exit'
-  shield.setAttribute('aria-hidden', 'true')
   // Keep a second press from reaching the exposed controls or stealing focus.
-  const swallow = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() }
-  for (const type of ['pointerdown', 'touchstart', 'click']) shield.addEventListener(type, swallow, { passive: false })
-  document.body.append(shield)
+  const uncover = cover()
   node.style.viewTransitionName = 'sheet'
   // It leaves the page with the sheet, so its last picture fades beside it.
   const scrim = backdrop(node)
@@ -52,7 +48,7 @@ function slideOut(node: HTMLElement, { close, state }: Options) {
   try {
     transition = document.startViewTransition(unmount)
   } catch {
-    shield.remove()
+    uncover()
     unmount()
     return
   }
@@ -78,7 +74,7 @@ function slideOut(node: HTMLElement, { close, state }: Options) {
     unsubscribe?.()
     window.removeEventListener('hashchange', navigated)
     document.removeEventListener('visibilitychange', hidden)
-    shield.remove()
+    uncover()
   }
   // Skipping rejects ready, but finished still waits for the update callback.
   void transition.ready.catch(() => {})
@@ -87,6 +83,8 @@ function slideOut(node: HTMLElement, { close, state }: Options) {
 
 export function sheet(node: HTMLElement, initial: Options) {
   cancelExit?.()
+  // The second tap of a double tap must not land on a control that has just come under the finger.
+  const opened = coverOpening()
   let options = initial
   let closing = false
   let spent = false
@@ -265,6 +263,7 @@ export function sheet(node: HTMLElement, initial: Options) {
       if (next.enabled === false) { node.classList.remove('sheet-enter', 'sheet-settle'); reset() }
     },
     destroy() {
+      opened()
       node.classList.remove('sheet-enter', 'sheet-settle')
       reset()
       listeners.abort()

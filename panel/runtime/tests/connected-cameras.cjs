@@ -488,6 +488,7 @@ module.exports = { checkConnectedCameras }
 
 async function checkWall(page, grid) {
   const saved = page.viewportSize()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   for (const [width, height] of [[1280, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
     assert.deepEqual(await grid.boundingBox(), { x: 0, y: 0, width, height })

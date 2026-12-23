@@ -488,6 +488,23 @@ test('a native button click uses its original handle once and a moved, cancelled
   assert.deepEqual(hits, ['original'])
 })
 
+test('a finger that landed on a disabled button sends nothing, even if it lifts once the button is enabled', () => {
+  const { press, invoke } = devicePress()
+  const target = Object.assign(new EventTarget(), { disabled: true })
+  const pointer = {
+    isTrusted: true, currentTarget: target, isPrimary: true, pointerId: 1, button: 0, clientX: 0, clientY: 0, detail: 1,
+  } as unknown as PointerEvent
+  let sent = 0
+  const send = () => { sent += 1 }
+  press(pointer, send)
+  target.disabled = false
+  invoke(pointer, send)
+  assert.equal(sent, 0)
+  press(pointer, send)
+  invoke(pointer, send)
+  assert.equal(sent, 1, 'the next press counts')
+})
+
 test('Home playback offers the one action that fits the reported state, and only when granted', () => {
   const media = (state: string | null, ops: string[]) => device('media_player', 'music', state, {}, ops, 'home')
   for (const [state, operation] of [['playing', 'pause'], ['paused', 'play'], ['idle', 'play']]) {

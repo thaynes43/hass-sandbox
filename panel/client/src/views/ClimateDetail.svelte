@@ -3,7 +3,7 @@
   import { NOT_REPORTED, comfortView, groupReadings, sensorReading, type Zone } from '../core/comfort-view.ts'
   import { type Entry } from '../core/view-model.ts'
   import { connectClimate } from '../core/climate-connection.ts'
-  import { matches, type ClimateState } from '../core/climate-range.ts'
+  import { thermostatKeys, type ClimateState } from '../core/climate-range.ts'
   import ClimateModes from './ClimateModes.svelte'
   import ClimateRange from './ClimateRange.svelte'
   import Icon from '../shell/Icon.svelte'
@@ -62,9 +62,7 @@
 <svelte:document {onkeydown} />
 
 {#snippet readings(zone: Zone)}
-  {@const floor = climate.zones.find(row => row.key === zone.entry.key)}
-  {@const range = floor?.range}
-  {@const modes = link && link.allowed(zone.entry) && floor?.modes && matches(zone.entry, floor.modes) ? floor.modes : undefined}
+  {@const { range, modes } = thermostatKeys(zone.entry, climate, !!link?.allowed(zone.entry))}
   {@const enabled = climate.ready && !climate.adjusting?.includes(zone.entry.key)}
   {#if zone.live}
     <div class="temps">
@@ -75,10 +73,10 @@
         </p>
       {/each}
       {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && !stale}
-        {#if link && link.allowed(zone.entry) && range && matches(zone.entry, range)}
+        {#if link && range}
           <ClimateRange entry={zone.entry} {range} {enabled} step={link.step} />
-        {:else if climate.ready && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
-          <DeviceActions entry={zone.entry} />
+        {:else if (climate.ready || link?.allowed(zone.entry)) && (zone.entry.state === 'heat' || zone.entry.state === 'cool')}
+          <DeviceActions entry={zone.entry} held={!climate.ready} />
         {/if}
       {/if}
     </div>
@@ -157,12 +155,14 @@
         {/each}
       </div>
     {/if}
-    {#each floors.sections as section (section.title)}
-      <section data-testid="climate-section">
-        <h2>{section.title}</h2>
-        {@render tiles(section.entries)}
-      </section>
-    {/each}
+    {#if !climate.placing || stale}
+      {#each floors.sections as section (section.title)}
+        <section data-testid="climate-section">
+          <h2>{section.title}</h2>
+          {@render tiles(section.entries)}
+        </section>
+      {/each}
+    {/if}
     {#if entries.length === 0}
       <p class="card muted">This is no longer reported.</p>
     {/if}
@@ -252,9 +252,9 @@
   .temps > :global([role='status']) { flex-basis: 100%; }
   .comfort .temps > :global(.actions > button) {
     background: var(--high);
-    color: var(--ink);
     font-size: 24px;
   }
+  .comfort .temps > :global(.actions > button:enabled) { color: var(--ink); }
 
   .temp {
     display: flex;

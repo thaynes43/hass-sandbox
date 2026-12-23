@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { climateSession, matches, readFloors, type ClimateState, type Floor, type Modes, type Targets } from '../src/core/climate-range.ts'
+import { climateSession, matches, readFloors, thermostatKeys, type ClimateState, type Floor, type Modes, type Targets } from '../src/core/climate-range.ts'
 import { comfortView, groupReadings } from '../src/core/comfort-view.ts'
 import type { Entry } from '../src/core/view-model.ts'
 
@@ -251,6 +251,98 @@ test('no mode write from a viewer, a revoked floor, a different epoch or an inco
     }
     await s.setMode(s.live, reading, 'off')
     assert.ok(s.requests.every(request => request.op === 'read'))
+    s.close()
+  }
+})
+
+test('before the answer every key stands in its place and none of them can act', async () => {
+  const heat: Entry = { ...entry(1), state: 'heat', attributes: { temperature: 70 } }
+  const none = { ready: false, zones: [] }
+  assert.deepEqual(thermostatKeys(heat, none, true), {
+    range: undefined, modes: { mode: 'heat', choices: ['off', 'heat', 'cool', 'heat_cool'], targets: [], revision: '' },
+  })
+  const auto = thermostatKeys(entry(1), none, true)
+  assert.deepEqual(auto.range, { mode: 'auto', low: 67, high: 73, revision: '', choices: {} })
+  assert.deepEqual(auto.modes?.choices, ['off', 'heat', 'cool', 'auto'])
+  // Without the grant, and for a thermostat that cannot be read, nothing is drawn.
+  assert.deepEqual(thermostatKeys(heat, none, false), {})
+  assert.deepEqual(thermostatKeys({ ...heat, state: 'unavailable' }, none, true), { range: undefined, modes: undefined })
+  assert.deepEqual(thermostatKeys({ ...heat, state: null }, none, true), { range: undefined, modes: undefined })
+
+  // What was read stays the only thing that counts once there is an answer.
+  const row = { ...floor(), modes: options() }
+  assert.deepEqual(thermostatKeys(entry(1), { ready: true, zones: [row] }, true), { range: row.range, modes: row.modes })
+  assert.deepEqual(thermostatKeys(entry(1, 68), { ready: true, zones: [row] }, true), { range: undefined, modes: undefined })
+  // While it is read again the same keys stay, also for a target that has moved since.
+  const moved = thermostatKeys(entry(1, 68), { ready: false, zones: [row] }, true)
+  assert.deepEqual(moved.modes?.choices, row.modes.choices)
+  assert.deepEqual(moved.range, { mode: 'auto', low: 68, high: 73, revision: '', choices: {} })
+  // A thermostat that got no modes, or was not named, does not grow keys at each reading.
+  for (const zones of [[floor(2)], [{ ...floor(), range: null, modes: null }]]) {
+    assert.deepEqual(thermostatKeys(entry(1), { ready: false, zones }, true), { range: undefined, modes: undefined })
+  }
+
+  const s = setup(4)
+  await s.step(s.live, auto.range!, 'lowUp')
+  await s.setMode(s.live, auto.modes!, 'off')
+  s.replies[0].resolve({ zones: [row] })
+  await settle()
+  await s.step(s.live, { ...auto.range!, choices: { lowUp: 67.5 } }, 'lowUp')
+  await s.setMode(s.live, auto.modes!, 'off')
+  assert.deepEqual(s.requests, [{ op: 'read' }])
+  s.close()
+})
+
+test('the next sheet starts from the last answer, and is not ready before its own', async () => {
+  const first = setup(4)
+  const row = { ...floor(), modes: options() }
+  first.replies[0].resolve({ zones: [row] })
+  await settle()
+  first.close()
+
+  const s = setup(4)
+  assert.deepEqual([s.state().zones, s.state().ready, s.state().placing], [[row], false, false])
+  const { range, modes } = thermostatKeys(s.live, s.state(), true)
+  await s.step(s.live, range!, 'lowUp')
+  await s.setMode(s.live, modes!, 'off')
+  assert.deepEqual(s.requests, [{ op: 'read' }], 'a remembered key sends nothing')
+  // Nor does it after the answer: that brings its own.
+  s.replies[0].resolve(structuredClone({ zones: [row] }))
+  await settle()
+  assert.equal(s.state().ready, true)
+  await s.setMode(s.live, modes!, 'off')
+  assert.equal(s.requests.length, 1)
+  s.close()
+  // A display without grants gets none of it, and asks for nothing.
+  const viewer = setup(undefined)
+  assert.deepEqual([viewer.state().zones, viewer.requests], [[], []])
+})
+
+test('sensors wait for the first answer that places them, and for three seconds at most', async (t) => {
+  // An answer without a floor leaves nothing for the sheets below to start from.
+  const before = setup(4)
+  before.replies[0].resolve({ zones: [] })
+  await settle()
+  assert.ok(!before.state().placing)
+  before.observe([entry(1, 68)])
+  assert.ok(!before.state().placing, 'an answer without a floor is an answer')
+  before.close()
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const end of ['answer', 'failure', 'close', 'late']) {
+    const s = setup(4)
+    assert.equal(s.state().placing, true, end)
+    t.mock.timers.tick(2999)
+    assert.equal(s.state().placing, true, end)
+    if (end === 'answer') s.replies[0].resolve({ zones: [] })
+    if (end === 'failure') s.replies[0].reject(new Error('failed'))
+    if (end === 'close') s.close()
+    if (end === 'late') t.mock.timers.tick(1)
+    await settle()
+    assert.ok(!s.state().placing, end)
+    const seen = s.state()
+    t.mock.timers.tick(5000)
+    assert.equal(s.state(), seen, end + ': no timer is left behind')
     s.close()
   }
 })

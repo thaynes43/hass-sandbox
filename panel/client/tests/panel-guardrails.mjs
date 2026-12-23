@@ -42,6 +42,9 @@ const STUDIO = 'src/views/BoardStudio.svelte'
 const COUNTDOWN_SETTINGS = 'src/views/CountdownSettings.svelte'
 const COUNTDOWN_EDITOR = 'src/views/CountdownEditor.svelte'
 const ROOM_GESTURES = 'src/views/room-gestures.ts'
+const PRESS_SHIELD = 'src/views/press-shield.ts'
+const OPENING = 'src/core/opening.ts'
+const SHEET = 'src/views/sheet.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
@@ -746,6 +749,31 @@ function inspectTimers(scripts, components, report) {
       compact(stop?.body?.getText() ?? '') === '{clearTimeout(timer)start=undefined}'
   }
 
+  // A sheet that opens takes no press for at most 350 ms: one timer that is never set again.
+  // Check its exact call, that end() clears it, and that the one sheet that starts it ends it.
+  function openingShield(node, owner) {
+    const shield = scripts.get(PRESS_SHIELD)
+    const timer = node.parent
+    const delay = variable(scripts.get(OPENING), 'OPENING_MS')
+    const imported = shield.statements.some(step => compact(step.getText()) === "import{OPENING_MS}from'../core/opening.ts'")
+    if (owner?.name?.getText() !== 'coverOpening' || owner.parent !== shield || timer.parent?.parent?.parent !== owner.body ||
+        compact(timer.parent.getText()) !== 'consttimer=setTimeout(end,OPENING_MS)' || !imported ||
+        !(numeric(delay) > 0 && numeric(delay) <= 350) || !(delay.parent.parent.flags & ts.NodeFlags.Const)) return false
+    const end = owner.body.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'end')
+    if (compact(end?.body?.getText() ?? '') !== "{clearTimeout(timer)document.removeEventListener('visibilitychange',hidden)release()}" ||
+        compact(owner.body.statements.at(-1).getText()) !== 'returnend') return false
+    // Its declaration here, and the import and the one call in the sheet.
+    const uses = [...scripts].map(([file, tree]) => [file, tree.text])
+      .concat([...components].map(([file, { source }]) => [file, source]))
+      .flatMap(([file, text]) => Array(text.match(/\bcoverOpening\b/g)?.length ?? 0).fill(file))
+    const sheet = scripts.get(SHEET)?.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'sheet')
+    const answer = sheet?.body.statements.at(-1)?.expression
+    const destroy = answer && ts.isObjectLiteralExpression(answer) && answer.properties.find(item => item.name?.getText() === 'destroy')
+    return uses.sort().join() === [PRESS_SHIELD, SHEET, SHEET].join() &&
+      sheet?.body.statements.some(step => compact(step.getText()) === 'constopened=coverOpening()') &&
+      !!destroy && compact(destroy.body?.statements[0]?.getText() ?? '') === 'opened()'
+  }
+
   // A slide glides once per turn or spring back: one transform, at most 280 ms, never repeated.
   function carouselGlide(node, owner) {
     if (owner?.name?.getText() !== 'glide' || compact(node.getText()) !==
@@ -831,6 +859,8 @@ function inspectTimers(scripts, components, report) {
           exception(file, 'version scheduling adapter')
         } else if (knownTimeout && file === ROOM_GESTURES && roomHold(node, owner)) {
           exception(file, 'room tile hold')
+        } else if (knownTimeout && file === PRESS_SHIELD && openingShield(node, owner)) {
+          exception(file, 'opening shield')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
@@ -873,7 +903,7 @@ function inspectTimers(scripts, components, report) {
     })
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
-    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold',
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold', 'opening shield',
     'carousel glide']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }

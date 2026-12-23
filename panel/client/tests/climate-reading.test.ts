@@ -24,7 +24,7 @@ registerHooks({
     if (!pathname.endsWith('.svelte')) return next(url, context)
     // The existing controls need the browser runtime. A stand-in shows where they are mounted, as in a controls build.
     let source = pathname.endsWith('/DeviceActions.svelte')
-      ? '<script>let { entry } = $props()</script><i data-testid="controls-{entry.key}"></i>'
+      ? '<script>let { entry, held } = $props()</script><i data-testid="controls-{entry.key}" data-held={!!held}></i>'
       : readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8').replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'1'")
     // SSR never runs onMount. Omit its browser-only import and choose the initial read state.
     if (pathname.endsWith('/ClimateDetail.svelte')) {
@@ -36,6 +36,9 @@ registerHooks({
         ]
         source = source.replace('zones: [], ready: false', `zones: ${JSON.stringify(zones)}, ready: true`)
           .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: () => true, setMode() {} })')
+      } else if (searchParams.has('opening')) {
+        source = source.replace('zones: [], ready: false', `zones: ${searchParams.get('opening')}, ready: false, placing: ${searchParams.get('opening') === '[]'}`)
+          .replace('$state.raw<ReturnType<typeof connectClimate>>()', '$state.raw({ allowed: entry => entry.key === "a1", setMode() {} })')
       } else if (!searchParams.has('readonly')) source = source.replace('zones: [], ready: false', 'zones: [], ready: true')
     }
     const key = searchParams.get('opened')
@@ -152,6 +155,27 @@ test('the controls build shows each floor’s own choices, with only the reporte
   const changed = read({ a1: raw('climate', 'Made-up lower', 'heat', { temperature: 69 }), a2: MODEL.a2 })
   assert.deepEqual(ids(drawModes(changed), 'climate-mode'), [])
   assert.deepEqual(ids(drawModes(both, true), 'climate-mode'), [])
+})
+
+test('a display with grants opens on its keys, grey, and nothing is drawn that will move', async () => {
+  const open = async (zones: string) => {
+    const module = await import(`${VIEW.href}?opening=${encodeURIComponent(zones)}`) as { default: Component<{ entries: readonly Entry[]; now: number }> }
+    return render(module.default, { props: { entries: read({ ...MODEL, a2: raw('climate', 'Made-up upper', 'cool', { temperature: 72 }) }), now: NOW } }).body
+  }
+  for (const [zones, choices] of [
+    ['[]', ['off', 'heat', 'cool', 'heat_cool']],
+    [JSON.stringify([{ key: 'a1', members: ['b1', 'c2'], range: null, modes: { mode: 'heat', choices: ['off', 'heat'], targets: [70, null, null] } }]), ['off', 'heat']],
+  ] as const) {
+    const html = await open(zones)
+    assert.deepEqual(ids(html, 'climate-mode'), choices, 'and only for the thermostat with a grant')
+    assert.equal(html.match(/data-testid="climate-mode-[^>]* disabled/g)?.length, choices.length)
+    assert.deepEqual([...html.matchAll(/data-testid="controls-([^"]+)" data-held="?(\w+)/g)].map(([, ...seen]) => seen), [['a1', 'true']])
+    // Its mode is on the pressed key, not in the line of readings as well.
+    assert.equal(html.match(/>Mode</g)?.length, 1)
+    // The first time nobody knows yet where a sensor belongs.
+    assert.equal(ids(html, 'open').length, zones === '[]' ? 2 : Object.keys(MODEL).length)
+    assert.equal(html.includes('climate-section'), zones !== '[]')
+  }
 })
 
 test('an open thermostat or sensor shows its own live values, every attribute and a way back', async () => {
