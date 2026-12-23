@@ -95,7 +95,7 @@ const KNOWN_ACTION = /\.(level|set|warmth|color|shade_(open|close|stop)|(open|cl
  * that one is left out and the rest stay. A malformed, repeated or overlong list grants nothing.
  */
 function snapshotGrants(value: unknown): readonly string[] | undefined {
-  // Far above any room: the largest has 24 items, with at most ten intents each.
+  // Far above any room: the largest has 24 items, with at most thirteen intents each.
   if (!Array.isArray(value) || value.length > 768 || new Set(value).size < value.length ||
       !value.every(id => typeof id === 'string' && NAMED_ACTION.test(id))) return
   const grants: string[] = value.filter(id => KNOWN_ACTION.test(id))

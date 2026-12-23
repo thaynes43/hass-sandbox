@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from panel_gateway.lan_controls import compile_lan_controls
+from panel_gateway.policy import PolicyError
 from tests.conftest import KNOWN, unknown_to_the_client
 from tests.test_device_controls import SCENE, device_approval, device_grant
 from tests.test_entry_commands import entries
@@ -41,6 +44,23 @@ def test_the_client_knows_every_command_and_no_other() -> None:
     plain, end = KNOWN.rsplit("|", 1)
     assert end == "key_[a-z_]+" and described and all(re.fullmatch(end, name) for name in described)
     assert sent - described == spelled_out(plain), "a command in only one of the two lists"
+
+
+def test_a_described_key_takes_only_arguments_of_its_own_kind() -> None:
+    """The client sends what stands in the list and does not judge it. ``True == 1``, so the kind is checked first."""
+    keys = [action for action in compiled().policy.actions.values() if action.action_id.split(".")[1].startswith("key_")]
+    kinds = {kind for action in keys for kind in action.args.values()}
+    assert kinds == {"bool", "percent"} and len(keys) > 10
+    for action in keys:
+        right = {name: True if kind == "bool" else 1 for name, kind in action.args.items()}
+        assert action.validate_args(right) == right
+        for name, value in right.items():
+            for wrong in (1 if value is True else True, 1.0, "1", None, -1, 101, [1]):
+                with pytest.raises(PolicyError, match="^args_type$"):
+                    action.validate_args(right | {name: wrong})
+        for odd in (right | {"extra": 1}, {"other": 1}, None, []):
+            with pytest.raises(PolicyError, match="^args_shape$"):
+                action.validate_args(odd)
 
 
 def test_a_command_that_the_client_lacks_is_named() -> None:
