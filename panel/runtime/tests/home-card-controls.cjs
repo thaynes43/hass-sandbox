@@ -13,6 +13,37 @@ async function back(display) {
   await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
 }
 
+// A short, quick swipe down on the open sheet: on the free space at its edge, or from its handle.
+// It says how fast the finger is, so a busy machine cannot make it rest.
+async function flick({ id, page }, handle = false) {
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  const sheet = id('detail')
+  const box = await (handle ? sheet.locator(':scope > [data-sheet-handle]') : sheet).boundingBox()
+  const x = box.x + (handle ? box.width / 2 : 32)
+  const y = box.y + (handle ? box.height / 2 : 9)
+  const start = Date.now() - 48
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    for (const [type, down, ms] of [['touchStart', 0, 0], ['touchMove', 20, 16], ['touchMove', 40, 32], ['touchEnd', 0, 48]]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + down }], timestamp: (start + ms) / 1000,
+      })
+    }
+  } finally {
+    await cdp.detach()
+  }
+}
+async function flickCloses(display, handle) {
+  await flick(display, handle)
+  await display.id('detail').waitFor({ state: 'detached' })
+  await display.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+}
+async function flickKeeps(display, field, value, why) {
+  await flick(display)
+  await display.page.waitForTimeout(500)
+  assert.equal(await field.inputValue(), value, why)
+}
+
 // Keep the command assertions outside the route callback so failures surface
 // directly in the browser runner, even if the UI handles a failed fetch.
 async function checkCard(wall, name, group, reply, exercise) {
@@ -65,7 +96,8 @@ async function board(wall) {
     return {
       board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send'], autos: [],
+      grants: ['send', 'schedule'],
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 } }],
     }
   }, async calls => {
     await button(id('board-tabs'), 'Artwork').tap()
@@ -85,6 +117,14 @@ async function board(wall) {
     await id('board-note').getByText('The controller is now showing it.').waitFor()
     assert.deepEqual(calls().filter(body => body.op !== 'read'), [{ op: 'send', rev, frame, minutes: 5, stay: false }])
     assert.deepEqual(calls().at(-1), read, 'the controller must report the new frame')
+    // The settings of an automation can be numbers alone. A changed one is not lost to a swipe either.
+    await button(id('board-tabs'), 'Automations').tap()
+    const automations = id('board-automations')
+    await button(automations, 'Synthetic rotation settings').tap()
+    const floor = automations.getByLabel('Least time per event')
+    await floor.fill('9')
+    await flickKeeps(wall, floor, '9', 'a changed automation is kept')
+    await button(automations, 'Discard changes').tap()
   })
 }
 
@@ -428,22 +468,7 @@ async function calendar(wall) {
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
     const title = editor.getByLabel('Title', { exact: true })
     await title.fill('Family picnic')
-    // A short swipe on free space closes any other sheet, but typed words are not lost to one.
-    const cdp = await page.context().newCDPSession(page)
-    const flick = async (x, y) => {
-      const start = Date.now() - 48
-      const touch = (type, dy, ms) => cdp.send('Input.dispatchTouchEvent', {
-        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }], timestamp: (start + ms) / 1000,
-      })
-      await touch('touchStart', 0, 0)
-      await touch('touchMove', 20, 16)
-      await touch('touchMove', 40, 32)
-      await touch('touchEnd', 0, 48)
-    }
-    const sheet = await id('detail').boundingBox()
-    await flick(sheet.x + 32, sheet.y + 9)
-    await page.waitForTimeout(500)
-    assert.equal(await title.inputValue(), 'Family picnic', 'a swipe beside the fields keeps the event')
+    await flickKeeps(wall, title, 'Family picnic', 'a swipe beside the fields keeps the event')
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
@@ -465,15 +490,11 @@ async function calendar(wall) {
     await button(browser, '+ Add event').tap()
     await title.waitFor()
     for (const handle of [true, false]) {
-      const from = await (handle ? id('detail').locator(':scope > [data-sheet-handle]') : id('detail')).boundingBox()
-      await flick(from.x + (handle ? from.width / 2 : 32), from.y + (handle ? from.height / 2 : 9))
-      await id('detail').waitFor({ state: 'detached' })
-      await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+      await flickCloses(wall, handle)
       await id('group-calendar').tap()
       await browser.waitFor()
       await page.locator('.sheet-exit').waitFor({ state: 'detached' })
     }
-    await cdp.detach()
   })
 }
 
@@ -756,4 +777,4 @@ async function homeCards(wall, spectator, send) {
   await musicViewer(spectator)
 }
 
-module.exports = { homeCards, musicRoot, speaker }
+module.exports = { flickCloses, flickKeeps, homeCards, musicRoot, speaker }

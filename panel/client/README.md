@@ -158,7 +158,15 @@ additional events. All test events are made up.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
-  **Stop** is available with a separate grant once the door reports motion.
+  A new reading takes the question back. **Stop** is available with a separate
+  grant once the door reports motion. Its question stays open while that door
+  keeps moving, for the same ten seconds, and **Confirm** stops the door
+  wherever it is by then. It closes when the door comes to rest or the
+  connection changes.
+  When a question ends by itself, or a report changes the keys, **Open**,
+  **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
+  none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
+  never waits.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.
@@ -347,8 +355,9 @@ tap the margin or × Close, or press Escape to dismiss one layer. Closing a nest
 detail preserves room scroll and focus. A swipe that has started closes: from the
 release the sheet goes on at the speed of the finger and leaves within 300 ms. It
 returns only when the finger goes back up, moves further to the side than down,
-or rests near the start before it lifts. While a field to type in is open, a
-swipe starts at the handle only, so typed words are not lost. Every other way out uses the same motion. Nothing is taken away, and no
+or rests near the start before it lifts. While a field for words
+is open, or a form holds changes that are not saved (`data-unsaved`), a swipe
+starts at the handle only, so nothing typed is lost. Every other way out uses the same motion. Nothing is taken away, and no
 address changes, before the sheet is gone. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. For its first 350 ms a sheet or room takes no press, so the
 second tap of a double tap neither closes it nor moves a control in it. Reduced motion skips the slide. CCTV keeps its full-screen wall.

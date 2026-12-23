@@ -20,6 +20,7 @@ SHADE = "cover.kitchen_shade"
 THERMOSTAT = "climate.fixture_thermostat"
 LOCK = "lock.fixture_entry"
 GARAGE = "cover.fixture_garage"
+GARAGE_ROOM = "rooms/driveway-garage"
 FAN_ROOM = "rooms/shed"
 FAN = "fan.fixture_room_fan"
 MEDIA = "media_player.kitchen"
@@ -66,6 +67,9 @@ class ControlsFixture:
             home.append({"id": item_key("home", entity), "entity": entity,
                          "label": label, "group": group, "attributes": list(attrs)})
             records[entity] = {"s": state, "a": attrs}
+        # The same door again in its room, as in the house.
+        views[GARAGE_ROOM].append({"id": item_key(GARAGE_ROOM, GARAGE), "entity": GARAGE, "label": "Garage door",
+                                   "group": "covers", "attributes": ["current_position", "device_class"]})
 
     @property
     def config(self) -> dict:
@@ -80,8 +84,8 @@ class ControlsFixture:
                     {"view": ROOM, "key": item_key(ROOM, MEDIA), "entity": MEDIA,
                      "actions": ["play", "pause", "volume"]},
                 ],
-                "entry_grants": [{"view": "home", "key": item_key("home", entity), "entity": entity}
-                                 for entity in (LOCK, GARAGE)]}
+                "entry_grants": [{"view": view, "key": item_key(view, entity), "entity": entity}
+                                 for view, entity in (("home", LOCK), ("home", GARAGE), (GARAGE_ROOM, GARAGE))]}
 
     @property
     def description(self) -> dict:
@@ -93,6 +97,8 @@ class ControlsFixture:
                 "thermostat": {"key": item_key(ROOM, THERMOSTAT), "entity": THERMOSTAT},
                 "fan": {"view": FAN_ROOM, "key": item_key(FAN_ROOM, FAN), "entity": FAN},
                 "media": {"key": item_key(ROOM, MEDIA), "entity": MEDIA},
+                "garage": {"entity": GARAGE, "key": item_key("home", GARAGE),
+                           "room": GARAGE_ROOM, "roomKey": item_key(GARAGE_ROOM, GARAGE)},
                 "entries": [{"key": item_key("home", entity), "entity": entity, "group": group,
                              "action": action, "domain": domain, "service": service, "state": state}
                             for entity, group, action, domain, service, state in (
@@ -125,7 +131,7 @@ class ControlsFixture:
             SHADE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             THERMOSTAT: ("climate", {"set_temperature"}),
             LOCK: ("lock", {"lock", "unlock"}),
-            GARAGE: ("cover", {"open_cover", "close_cover"}),
+            GARAGE: ("cover", {"open_cover", "close_cover", "stop_cover"}),
             FAN: ("fan", {"turn_off", "set_percentage"}),
             MEDIA: ("media_player", {"media_play", "media_pause", "volume_set"}),
         }
@@ -159,7 +165,20 @@ class ControlsFixture:
         self.observed.set()
 
     async def command(self, args: list[str], active: dict) -> dict:
-        assert args and args[0] in ("stats", "wait", "confirm")
+        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock")
+        if args[0] in ("door", "lock"):
+            # They report on their own: `door opening 35`, `lock unlocked`. HA sends only what changed.
+            entity = GARAGE if args[0] == "door" else LOCK
+            record = self.records[entity]
+            seen = {"s": args[1], "a": {"current_position": int(args[2])} if entity == GARAGE else {}}
+            change: dict = {"c": "synthetic-door"}
+            if record["s"] != seen["s"]:
+                change["s"] = record["s"] = seen["s"]
+            if not seen["a"].items() <= record["a"].items():
+                change["a"] = seen["a"]
+                record["a"].update(seen["a"])
+            if len(change) > 1:
+                await self.deliver(active, entity, change)
         if args[0] == "wait":
             expected = int(args[1])
             async with asyncio.timeout(5):
@@ -167,6 +186,9 @@ class ControlsFixture:
                     self.observed.clear()
                     await self.observed.wait()
         if args[0] == "confirm":
+            if len(self.pending) == 2 and self.pending[1]["call"]["service"] == "stop_cover":
+                # The motion it ends gets no answer of its own.
+                assert self.pending.pop(0)["call"]["target"] == self.pending[0]["call"]["target"]
             assert len(self.pending) == 1
             pending = self.pending.pop(0)
             call = pending["call"]
@@ -177,15 +199,23 @@ class ControlsFixture:
                 "stop_cover": "open", "set_temperature": "heat", "lock": "locked", "unlock": "unlocked",
                 "set_percentage": "on", "media_play": "playing", "media_pause": "paused",
             }.get(call["service"], record["s"])
+            if len(args) > 1:
+                # `confirm closed`: the door got there before its Stop did.
+                assert call["service"] == "stop_cover" and args[1] in ("open", "closed")
+                record["s"] = args[1]
             record["a"].update(call.get("service_data", {}))
             if entity in (SHADE, GARAGE) and call["service"] != "stop_cover":
                 record["a"]["current_position"] = 100 if record["s"] == "open" else 0
             change = {"s": record["s"], "a": dict(record["a"]), "c": pending["context"]}
-            delivered = 0
-            for (ws, mid), ids in list(active.items()):
-                if entity in ids:
-                    await ws.send(json.dumps({"type": "event", "id": mid,
-                                              "event": {"c": {entity: {"+": change}}}}))
-                    delivered += 1
-            assert delivered > 0
+            assert await self.deliver(active, entity, change) > 0
         return self.stats()
+
+    @staticmethod
+    async def deliver(active: dict, entity: str, change: dict) -> int:
+        delivered = 0
+        for (ws, mid), ids in list(active.items()):
+            if entity in ids:
+                await ws.send(json.dumps({"type": "event", "id": mid,
+                                          "event": {"c": {entity: {"+": change}}}}))
+                delivered += 1
+        return delivered
