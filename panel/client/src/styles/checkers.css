@@ -1,7 +1,6 @@
 /* Home keeps a glance; the Health detail always contains every check. */
 .home .place > .group:has(> .checkers) {
-  --badge: 26px;
-  padding: 8px 14px;
+  padding-block: 7px;
   container-type: scroll-state;
   scrollbar-color: var(--primary) transparent;
 }
@@ -23,7 +22,6 @@
   flex-wrap: wrap;
   justify-content: space-between;
   column-gap: 6px;
-  font-weight: 450;
 }
 .checkers .dependency:not(:empty) + .checker:not(:empty) {
   margin-top: 4px;
@@ -32,9 +30,12 @@
 }
 .checkers .checker {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr));
   column-gap: 6px;
+  color: var(--muted);
 }
+/* A healthy check stays quiet. One that needs a look takes the full ink. */
+.checkers :is([data-state='warning'], [data-state='degraded'], [data-state='critical']) { color: var(--ink); }
 
 /* Every mark has a distinct shape and a spoken state. Draw the tick so
  * that it works even on displays without a symbol font. */
