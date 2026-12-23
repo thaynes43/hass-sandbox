@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import { sheet } from './sheet.ts'
   import { hrefFor } from '../core/router.ts'
   import { showsReadings } from '../core/status.ts'
   import { roomGlance, type Entry } from '../core/view-model.ts'
@@ -6,7 +8,7 @@
     type RoomPreference, type RoomSection } from '../core/room-order.ts'
   import { roomLayout } from '../core/room-sections.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault } from '../shell/runtime.ts'
+  import { detail, route, session, theme, view, editingRoom, storage, DISPLAY_ID, noteFault, goHome } from '../shell/runtime.ts'
   import '../styles/yard.css'
   import RoomBank from './RoomBank.svelte'
   import RoomEdit from './RoomEdit.svelte'
@@ -21,6 +23,19 @@
 
   let { slotId, controls }: { slotId: string; controls?: DeviceControls } = $props()
 
+  let sheetNode = $state.raw<globalThis.HTMLElement>()
+  let behavior: ReturnType<typeof sheet> | undefined
+  onMount(() => {
+    if (!sheetNode) return
+    behavior = sheet(sheetNode, { close: goHome, enabled: !$detail, state: session.state })
+    if (!document.querySelector('main.theming')) sheetNode.querySelector<globalThis.HTMLElement>('[data-sheet-handle]')?.focus({ preventScroll: true })
+    return () => behavior?.destroy()
+  })
+  $effect(() => {
+    const enabled = !$detail
+    behavior?.update({ close: goHome, enabled, state: session.state })
+  })
+
   const retryOf = (_error: unknown, reset: () => void) => reset
   const live: Readable<ReadOnlySessionState & Pick<SessionState, 'grants'>> = session.state
   // Arrange suspends gestures, but should show the same default layout.
@@ -34,6 +49,11 @@
   const visible = $derived(roomSections(sections, preference))
   const rows = $derived(visible.flatMap(section => section.entries))
   const yard = $derived($route.slug === 'front-yard' && rows.filter(e => e.yard))
+
+  function closeDetail() {
+    const popup = sheetNode?.querySelector('[data-sheet]')
+    if (!popup || popup.dispatchEvent(new globalThis.Event('sheet-dismiss', { cancelable: true }))) detail.set(null)
+  }
 
   function save(next: RoomPreference, reset: boolean) {
     kept = reset
@@ -90,20 +110,23 @@
   </svelte:boundary>
 {/snippet}
 
-<div class="room" data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}>
+<div class="room" class:sheet-covered={!!$detail} bind:this={sheetNode} data-view={slotId} data-testid="panel-room" data-room={$route.slug} role="dialog" aria-label={$route.label}>
+  <button type="button" class="sheet-handle" data-sheet-handle data-sheet-close aria-label="Dismiss room" inert={!!$detail}><span></span></button>
+  <button type="button" class="chip icon sheet-close" aria-label="Close room" data-sheet-close inert={!!$detail}>×</button>
   {#if !shown}
     <StatePane label={$route.label} />
   {:else if $editingRoom}
     <RoomEdit room={slotId} label={$route.label} {sections} {preference} onsave={save} oncancel={() => editingRoom.set(false)} />
   {:else}
     {#if $detail}
+      <button type="button" class="scrim room-scrim" tabindex="-1" aria-label="Dismiss details" onclick={closeDetail}></button>
       <Detail {controls}>
         {#snippet device(entry: Entry)}<DeviceDetail {entry} {controls} />{/snippet}
       </Detail>
     {/if}
     <div class="line roomhead" inert={!!$detail}>
       {#if !$detail}
-        <a class="chip" href={hrefFor('home')} data-testid="back"><Icon name="back" />Back to Home</a>
+        <a class="chip" href={hrefFor('home')} data-testid="back" data-sheet-close><Icon name="back" />Back to Home</a>
       {/if}
       <h1 class="grow ell">{$route.label}</h1>
       {#if !named && glance.length > 0}

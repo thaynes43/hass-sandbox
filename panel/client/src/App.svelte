@@ -31,6 +31,7 @@
   const live = session.state
   const versionState = version.state
   const cctv = $derived($route.kind === 'home' && $detail?.group === 'cameras' && !$detail.key)
+  const popup = $derived($route.kind === 'room' || !!$detail)
 
   const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
 
@@ -97,14 +98,14 @@
     dismiss()
   }
 
-  // Keep the dock reachable for switching rooms. Only the covered Home is inert.
+  // Return focus to the room opener after the popup unmounts.
   let previousRoom: string | null = null
   $effect(() => {
     const current = $route
     const previous = previousRoom
     previousRoom = current.slug
     if (current.kind === 'room') {
-      void tick().then(() => document.getElementById('room-close')?.focus({ preventScroll: true }))
+      void tick().then(() => document.querySelector<globalThis.HTMLElement>('.room [data-sheet-handle]')?.focus({ preventScroll: true }))
     } else if (previous && current.kind === 'home') {
       void tick().then(() => {
         // Preserve focus when Home itself was selected in the header.
@@ -115,12 +116,20 @@
     }
   })
 
+  // Lazy popup actions own motion. A fallback still closes a loading/failed popup.
+  function dismissSheet(): boolean {
+    const nodes = document.querySelectorAll('[data-sheet]')
+    const top = nodes[nodes.length - 1]
+    return !!top && !top.dispatchEvent(new globalThis.Event('sheet-dismiss', { cancelable: true }))
+  }
+
   function dismiss(): void {
     if ($themeOpen) shutTheme()
-    else if ($detail) detail.set(null)
+    else if ($detail) { if (!dismissSheet()) detail.set(null) }
     else if ($editingRoom) editingRoom.set(false)
     else if ($arrange.on) toggleArrange()
     else if ($route.kind === 'room') {
+      if (dismissSheet()) return
       document.querySelector<globalThis.HTMLElement>('.rail [aria-current]')?.focus({ preventScroll: true })
       goHome()
     }
@@ -130,7 +139,7 @@
 <svelte:window {onkeydown} />
 
 <div class="frame">
-  <header class="line" inert={cctv}>
+  <header class="line" inert={popup}>
     <div class="row">
       <span class="clock" data-testid="clock">{clockFace($now)}</span>
       <span class="date muted" data-testid="date">{dateFormat.format($now)}</span>
@@ -209,10 +218,7 @@
       </div>
     {/if}
     {#if $route.kind === 'room' || $detail}
-      <button type="button" class="scrim" inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
-      {#if !$detail}
-        <button type="button" class="chip icon close" id="room-close" aria-label="Close room" onclick={dismiss}>×</button>
-      {/if}
+      <button type="button" class="scrim" class:under-sheet={$route.kind === 'room' && !!$detail} inert={cctv} tabindex="-1" aria-label="Dismiss" onclick={dismiss}></button>
     {/if}
     {#if $route.kind !== 'home'}
       {#key $route.id}
@@ -224,7 +230,7 @@
     {/if}
   </main>
 
-  <nav inert={cctv} class="rail" aria-label="Rooms" data-testid="rail">
+  <nav inert={popup} class="rail" aria-label="Rooms" data-testid="rail">
     {#each ROOMS as [slug, label] (slug)}
       <a
         href={hrefFor(`rooms/${slug}`)}
