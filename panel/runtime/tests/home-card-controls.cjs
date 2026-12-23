@@ -113,7 +113,12 @@ async function countdown(wall) {
 
 async function timer(wall, spectator, send) {
   const { id } = wall
-  await send('week pause')
+  const episode = 'c'.repeat(32)
+  const slots = [
+    { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] },
+    ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] })),
+  ]
+  await homeTimer(wall, slots, () => send('week pause'))
   for (const display of [wall, spectator]) {
     await display.id('group-timers').locator('[data-status="paused"]').waitFor()
   }
@@ -133,11 +138,6 @@ async function timer(wall, spectator, send) {
     await spectator.page.unroute(endpoint, deny)
   }
 
-  const episode = 'c'.repeat(32)
-  const slots = [
-    { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] },
-    ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] })),
-  ]
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
@@ -151,6 +151,41 @@ async function timer(wall, spectator, send) {
     await wall.page.locator('[data-testid="timer1-cancel"]:enabled').waitFor()
     assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }, read])
   })
+}
+
+/** The row on Home: every tap is sent once and in order, however fast, and Cancel takes two taps. */
+async function homeTimer({ id, page }, slots, start) {
+  const sent = []
+  let held
+  let episode = slots[0].episode
+  const intercept = async route => {
+    const { body } = route.request().postDataJSON()
+    if (body.op !== 'read') sent.push(body)
+    // The first answer waits until the taps after it are made.
+    if (sent.length === 1 && !held) await new Promise(resolve => { held = resolve })
+    if (body.op === 'add') episode = String(sent.length).repeat(32)
+    await route.fulfill({ json: { confirmed: body.op !== 'read', slots: [{ ...slots[0], episode }, ...slots.slice(1)] } })
+  }
+  await page.route(endpoint, intercept)
+  try {
+    await start()
+    const add = id('timer1-tile-add')
+    await page.locator('[data-testid="timer1-tile-add"]:enabled').waitFor()
+    for (let taps = 0; taps < 3; taps += 1) await add.tap()
+    assert.match(await add.innerText(), /\+3 min/)
+    await id('timer1-tile-cancel').tap()
+    assert.match(await id('timer1-tile-cancel').innerText(), /Tap again/)
+    assert.equal(sent.length, 1, 'one request at a time')
+    held()
+    await add.filter({ hasText: '+1 min' }).waitFor()
+    assert.equal(await id('detail').count(), 0, 'a button on Home does not open the sheet')
+    // Three seconds without the second tap, and nothing is ended.
+    await id('timer1-tile-cancel').filter({ hasNotText: 'Tap again' }).waitFor()
+    assert.deepEqual(sent, [slots[0].episode, '1'.repeat(32), '2'.repeat(32)].map(episode => ({ op: 'add', slot: 1, episode })))
+  } finally {
+    held?.()
+    await page.unroute(endpoint, intercept)
+  }
 }
 
 async function alarm(wall, spectator, send) {
@@ -209,17 +244,18 @@ async function alarm(wall, spectator, send) {
     await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
     await back(wall)
     await stop.waitFor()
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read], 'opening and closing details never writes')
+    // The card keeps its reading under the sheet, so it asks nothing again.
+    assert.deepEqual(calls.map(call => call.payload.body), [read, read], 'opening and closing details never writes')
     await stop.tap()
     await stop.filter({ hasText: 'Timer changed' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
     const write = { op: 'stop', slot: 3, episode }
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read, write, read])
+    assert.deepEqual(calls.map(call => call.payload.body), [read, read, write, read])
     // A fresh tap on a valid ring sends one more stop. The report remains
     // visible and disabled until the authoritative indicator turns off.
     await stop.tap()
     await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
-    const bodies = [read, read, read, write, read, write]
+    const bodies = [read, read, write, read, write]
     assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
     assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
     await send('week silence')

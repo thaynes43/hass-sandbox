@@ -1,5 +1,4 @@
-import { planCard, type CardPlan } from './card.ts'
-import { describe, type Entry, type Tone } from './view-model.ts'
+import { instant, span, type AttributeValue, type Entry, type Tone } from './view-model.ts'
 
 /**
  * The kitchen timer board, read from the Timers group. A slot is one timer
@@ -24,8 +23,10 @@ export interface TimerSlotView {
   name: string
   /** The time left, or the status in a word. */
   value: string
-  /** Supporting text, or an empty string. */
-  note: string
+  /** The seconds left, or NaN when that is not known. */
+  left: number
+  /** When a running timer ends, or null. */
+  ends: number | null
   tone: Tone
   /** What the indicator alone reports, for the detail board. */
   ringText: string
@@ -36,7 +37,7 @@ export interface TimerSlotView {
 export interface TimerBoard {
   /** Verified slots, lowest number first. */
   slots: TimerSlotView[]
-  /** Slots that are not idle, most urgent first: at most three. */
+  /** Slots that are not idle, each in its own place: a ring never moves a button under a finger. */
   rows: TimerSlotView[]
   /** Entries of the group that belong to no verified slot, in the order they came in. */
   others: Entry[]
@@ -53,48 +54,46 @@ export interface TimerBoard {
 /** What the Timers card shows in place of the plain rows. */
 export interface TimerCard {
   board: TimerBoard
-  /** The countdown's rows while it stands in for the quiet board, or null. */
-  stand: CardPlan | null
+  /** The countdown's entries while they stand in for the quiet board, or null. */
+  stand: readonly Entry[] | null
 }
 
 const SLOTS: readonly TimerSlot[] = [1, 2, 3]
-const URGENCY: Readonly<Record<TimerStatus, number>> = { ringing: 0, active: 1, paused: 2, unknown: 3, idle: 4 }
-/** Rows under the Timers heading, and about how many letters fit on one of them. */
-const FALLBACK_ROOM = 6
-const FALLBACK_PER_LINE = 36
 
 /** The word for a state that is not one the board knows: never off, idle or silent. */
 function unreadWord(state: string | null): string {
   return state === null || state === 'unavailable' ? 'Unavailable' : 'Unknown'
 }
 
+/** Seconds in a duration as Home Assistant writes it, or NaN. */
+export function seconds(value: AttributeValue | undefined): number {
+  const [, days = 0, hours, minutes, rest] = /^(?:(\d+) days?, )?(\d+):(\d\d):(\d\d(?:\.\d+)?)$/.exec(String(value)) ?? []
+  return ((+days * 24 + +hours) * 60 + +minutes) * 60 + +rest
+}
+
 function readSlot(slot: TimerSlot, timer: Entry, ring: Entry, now: number): TimerSlotView {
-  const { state, attributes } = timer
+  const { state, attributes: { finishes_at, remaining } } = timer
   const ringText = ring.state === 'on' ? 'Ringing' : ring.state === 'off' ? 'Not ringing' : unreadWord(ring.state)
-  const base = { slot, timer, ring, ringText, name: timer.label, key: timer.key }
+  const base = { slot, timer, ring, ringText, name: timer.label, key: timer.key, left: NaN, ends: null }
   // A running or paused timer outranks an indicator left on during an extension.
-  // An idle timer needs the explicit off signal as well.
-  if (state === 'active' || (state === 'idle' && ring.state === 'off')) {
-    const { value, detail, tone } = describe(timer, now)
-    return { ...base, status: state, value, note: detail, tone }
-  }
-  if (state === 'paused') {
-    const { remaining, duration } = attributes
-    const left = typeof remaining === 'string' && remaining
+  if (state === 'active' || state === 'paused') {
+    const ends = state === 'active' ? instant(finishes_at) : null
+    const left = ends === null ? seconds(remaining) : Math.max(0, ends - now) / 1000
     return {
-      ...base, status: state, tone: 'idle', value: left || 'Paused',
-      note: !left ? '' : typeof duration === 'string' && duration ? `Paused · of ${duration}` : 'Paused',
+      ...base, status: state, tone: state === 'active' ? 'on' : 'idle', left, ends,
+      value: left >= 0 ? span(left * 1000) : state === 'active' ? 'Active' : 'Paused',
     }
   }
+  // An idle timer needs the explicit off signal as well.
+  if (state === 'idle' && ring.state === 'off') return { ...base, status: state, tone: 'idle', value: 'Idle' }
   if (ring.state === 'on') {
     const name = ring.label.replace(/^Ringing · /, '') || ring.label
-    return { ...base, status: 'ringing', name, value: ringText, note: '', tone: 'on', key: ring.key }
+    return { ...base, status: 'ringing', name, value: ringText, tone: 'on', key: ring.key }
   }
   // Never infer silence from an unreadable timer or indicator.
   return {
     ...base, status: 'unknown', tone: 'na',
     value: state === 'idle' ? ringText : unreadWord(state),
-    note: state === 'idle' ? 'Ringing not reported' : '',
   }
 }
 
@@ -111,9 +110,7 @@ export function timerBoard(entries: readonly Entry[], now: number): TimerBoard {
     slots.push(readSlot(slot, timer, ring, now))
     used.add(timer).add(ring)
   }
-  const rows = slots
-    .filter(({ status }) => status !== 'idle')
-    .sort((a, b) => URGENCY[a.status] - URGENCY[b.status])
+  const rows = slots.filter(({ status }) => status !== 'idle')
   const others = entries.filter((entry) => !used.has(entry))
   const whole = others.every((entry) => entry.kind !== 'timer' && entry.kind !== 'input_boolean')
   // One or two slots can show what is running, but cannot say that nothing is.
@@ -123,11 +120,6 @@ export function timerBoard(entries: readonly Entry[], now: number): TimerBoard {
 /** True when the group has at least one verified slot, so the board can stand in for the plain card. */
 export function hasTimerSlots(entries: readonly Entry[]): boolean {
   return timerBoard(entries, 0).slots.length > 0
-}
-
-/** How the countdown's entries fill the Timers card while every timer is quiet. */
-export function countdownFallback(countdown: readonly Entry[]): CardPlan {
-  return planCard(countdown, FALLBACK_ROOM, FALLBACK_PER_LINE)
 }
 
 /** The publisher reports idle when it has no visible countdown. Status words do not replace timers. */
@@ -143,7 +135,7 @@ export function countdownReady(countdown: readonly Entry[]): boolean {
 export function timerCard(entries: readonly Entry[], countdown: readonly Entry[], now: number): TimerCard | null {
   const board = timerBoard(entries, now)
   if (!board.whole || board.slots.length === 0) return null
-  return { board, stand: board.quiet && countdownReady(countdown) ? countdownFallback(countdown) : null }
+  return { board, stand: board.quiet && countdownReady(countdown) ? countdown : null }
 }
 
 /** An unmatched timer or ringing indicator must stay visible in the ordinary card. */

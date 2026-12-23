@@ -58,8 +58,8 @@
   }
 
   // Bound when the finger lands, so a notice that turns before it lifts is not the one dismissed.
-  // Null is a tap that came too soon. A key press has no finger, so it means the notice on screen.
-  let aim: NoticeSlide | null = null
+  // None is a tap that came too soon. A key press has no finger, so it means the notice on screen.
+  let aim: NoticeSlide | undefined
   let note: { key: string; text: string; busy?: boolean } | undefined = $state.raw()
   async function dismiss(event: globalThis.MouseEvent): Promise<void> {
     const to = event.detail ? aim : slide
@@ -91,7 +91,7 @@
     {#if acts && slide?.notice}
       <div class="controls">
         <button type="button" class="clear" aria-label="Dismiss on every display" data-testid="notice-clear" disabled={note?.busy}
-          onpointerdown={() => aim = !card.held && Date.now() - turned < SETTLE_MS ? null : slide} onclick={dismiss}><Icon name="trash" /></button>
+          onpointerdown={() => aim = !card.held && Date.now() - turned < SETTLE_MS ? undefined : slide} onclick={dismiss}><Icon name="trash" /></button>
         {#if note?.key === slide.key}<span class="tag" role="status" data-testid="notice-note">{note.text}</span>{/if}
       </div>
     {/if}

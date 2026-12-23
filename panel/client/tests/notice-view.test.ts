@@ -18,14 +18,13 @@ import {
 } from '../src/core/notice-detail.ts'
 import { noticeTile } from '../src/core/notice-tile.ts'
 import {
-  SWIPE_MIN_PX,
   keyStep,
   lifetimeText,
   noticeCard,
-  swipeStep,
   type Notice,
   type NoticeHold,
 } from '../src/core/notice-view.ts'
+import { SWIPE_MIN_PX, swipeStep } from '../src/core/swipe.ts'
 import { formatClock, parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
@@ -467,7 +466,7 @@ test('Home shows notices only through the carousel, never through the generic ro
   assert.doesNotMatch(glance, /card-actions|tileRequest/)
   assert.match(glance, /\{#if acts && slide\?\.notice\}[\s\S]*data-testid="notice-clear"/)
   // The notice is bound when the finger lands, and one that has only just come up asks for a second tap.
-  assert.match(glance, /onpointerdown=\{\(\) => aim = !card\.held && Date\.now\(\) - turned < SETTLE_MS \? null : slide\} onclick=\{dismiss\}/)
+  assert.match(glance, /onpointerdown=\{\(\) => aim = !card\.held && Date\.now\(\) - turned < SETTLE_MS \? undefined : slide\} onclick=\{dismiss\}/)
   // Words and buttons go by the slide the carousel reports on screen, not by the publisher's, whose picture can be late.
   assert.match(glance, /let slide: NoticeSlide \| undefined = \$state\.raw\(\)/)
   assert.match(glance, /if \(next\.key !== last\) turned = Date\.now\(\)\n\s+slide = next\n/)

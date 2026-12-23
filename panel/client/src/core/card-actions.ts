@@ -1,10 +1,10 @@
 import { detail } from '../shell/runtime.ts'
-import { cardEpoch, homeEpoch, tileEpoch } from './card-epoch.ts'
+import { cardEpoch, openEpoch, tileEpoch, timerEpoch } from './card-epoch.ts'
 
-export { cardEpoch, tileEpoch }
+export { cardEpoch, tileEpoch, timerEpoch }
 
 /** Viewers can browse dates, without access to the card action route. */
-export const calendarEpoch = () => detail.get()?.group === 'calendar' ? homeEpoch(false, true) : undefined
+export const calendarEpoch = () => detail.get()?.group === 'calendar' ? openEpoch(true, true) : undefined
 
 export async function calendarRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (name !== 'calendar' || calendarEpoch() !== epoch) throw new Error('unavailable')
@@ -26,7 +26,6 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
 
 /** The only card actions a Home tile may use outside an open sheet. */
 const tileOps = {
-  timer: ['read', 'stop'],
   // Dismissing asks first, on the card.
   movie: ['read', 'dismiss'],
   notice: ['show', 'clear', 'pause'],
@@ -37,6 +36,12 @@ const tileOps = {
 export async function tileRequest<T = unknown>(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
   return post<T>(name, epoch, body, tileEpoch)
+}
+
+/** Timer rows keep their own epoch: a queued minute or a cancel outlives an opening sheet. */
+export async function timerRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (!['read', 'add', 'cancel', 'stop'].includes(String(body.op))) throw new Error('rejected')
+  return post('timer', epoch, body, timerEpoch)
 }
 
 async function post<T>(
@@ -51,6 +56,6 @@ async function post<T>(
   }).catch(() => { throw new Error('unconfirmed') })
   if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
   const result: T = await response.json()
-  if (detail.get() !== sheet || current() !== epoch) throw new Error('unconfirmed')
+  if ((current !== timerEpoch && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result
 }

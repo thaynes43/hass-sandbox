@@ -34,6 +34,7 @@ const regressions = [
   ['a second image beside a poster', 'src/views/Poster.svelte', '{:else}', '<img src={revision} alt="" />{:else}', /R11.*Poster.*<img>/],
   ['a faster poster retry', 'src/core/posters.ts', '10_000', '100', /R12.*posters\.ts.*sub-second/],
   ['an embedded alarm frame', 'src/views/TimerAlarm.svelte', '</button>', '<iframe></iframe></button>', /R11.*TimerAlarm.*<iframe>/],
+  ['a timer bar that changes layout', 'src/views/TimerAlarm.svelte', 'style:transform="scaleX({facts.share})"', 'style:width="{facts.share * 100}%"', /R11.*TimerAlarm.*StyleDirective/],
   ...['CalendarAgenda', 'NoticeDetail', 'TimerDetail', 'CountdownDetail'].map(name => [
     `a changed ${name} import`, 'src/views/Detail.svelte', `void import('./${name}.svelte')`,
     "void import('./Other.svelte')", new RegExp(`R11.*untraced component ${name}`),
@@ -52,7 +53,7 @@ const regressions = [
   ['a dynamic board cursor asset', 'src/views/BoardDraw.svelte', 'style:left=', 'style:background=', /R11.*BoardDraw.*StyleDirective/],
   ['a changed countdown editor import', 'src/views/CountdownSettings.svelte', "await import('./CountdownEditor.svelte')", "await import('./Other.svelte')", /R11.*untraced component CountdownEditor/],
   ['a countdown editor without permission', 'src/views/CountdownSettings.svelte', 'active && allowed', 'active', /R11.*untraced component CountdownEditor/],
-  ['an arbitrary countdown caption color', 'src/views/CountdownEditor.svelte', 'style:color={draft.style.color}', 'style:color={draft.title}', /R11.*CountdownEditor.*StyleDirective/],
+  ['an arbitrary countdown caption color', 'src/views/CountdownWords.svelte', 'style:--ink={style?.color}', 'style:color={title}', /R11.*CountdownWords.*StyleDirective/],
   ['a changed garage preview import', 'src/views/AccessDetail.svelte', "void import('./CameraDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component CameraDetail/],
   ['a garage preview without an epoch', 'src/views/AccessDetail.svelte', '{#if camera && epoch}', '{#if camera}', /R11.*untraced component CameraDetail/],
   ['a changed board import', 'src/views/Detail.svelte', "void import('./BoardDetail.svelte')", "void import('./Other.svelte')", /R11.*untraced component BoardDetail/],

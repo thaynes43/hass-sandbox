@@ -92,8 +92,6 @@
 .home .group[data-slot='home.timers'] {
   background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--surface), #a464ab 21%));
 }
-.home .group .timer .time { line-height: 1.1; }
-.home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
 .home .group[data-slot='home.weather'].hero {
   background: linear-gradient(145deg, color-mix(in srgb, var(--selected), var(--surface) 34%), var(--surface));
   color: var(--ink);
@@ -181,18 +179,7 @@ main {
 .chip.close svg { width: 22px; height: 22px; }
 .room .roomhead h1, .detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
 .home > .detail, .room > .detail { min-height: 0; }
-@media (max-height: 850px) {
-  .home .group[data-slot='home.timers']:not([data-arr]) .head { display: none; }
-}
-
-/* The single running timer stays readable from across the kitchen. */
-.home .group .timers[data-rows='1'] .timer .time {
-  font-size: min(3.2vw, 6vh);
-  line-height: 1.08;
-}
-.home .group .timers[data-rows='3'] .time { font-size: min(1.68vw, 2.84vh); }
 .home .group .reading.more,
-.home .group .timer .hint,
 .home .group .sub, .home .group .reading .muted {
   font-size: max(12px, 0.88em);
 }
@@ -218,28 +205,6 @@ main {
 .art { width: 100%; object-fit: cover; border-radius: var(--inner); min-height: 0; }
 .group > .art { flex: 1 0 7vh; }
 .home .group:has(.art):not([data-arr]) > .head { display: none; }
-.home .group:has(.event .art) { padding: 0; }
-.home .group .event:has(.art) {
-  position: relative;
-  isolation: isolate;
-  padding: 0.6em 0.8em;
-  color: white;
-  text-shadow: 0 1px 4px #000;
-}
-.event .art, .event:has(.art)::before {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  z-index: -2;
-}
-.event:has(.art)::before {
-  content: '';
-  background: linear-gradient(#000b, transparent 43%, #0003 53%, #000c 85%);
-  z-index: -1;
-}
-.event .art + span { margin-bottom: auto; font-weight: 500; letter-spacing: 0.04em; }
-.home .event:has(.art) :is(.remaining, .muted) { color: white; }
-.home .event:has(.art) .remaining { letter-spacing: 0.02em; }
 /* Shorter displays still need space for each status row and tap target. */
 @media (max-height: 980px) {
   .home .place[data-place='3'] { grid-row: 1 / span 5; }

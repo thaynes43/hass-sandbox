@@ -2,18 +2,19 @@
   import { accessCounts, accessFlag, garageName, type AccessStatus } from '../core/access-view.ts'
   import { planGlance, PLACE_ROWS, weatherIcon } from '../core/weather-view.ts'
   import { timerCard } from '../core/timer-view.ts'
-  import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
+  import { countdownScenes, listedCountdowns } from '../core/countdown-view.ts'
   import { homeAgenda, previewCue } from '../core/agenda.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
   import { movieGlance, type ShelfHold } from '../core/movie-view.ts'
-  import { keyStep, noticeCard, swipeStep } from '../core/notice-view.ts'
+  import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, boardNote, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
   import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
+  import CountdownGlance from './CountdownGlance.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
@@ -25,7 +26,7 @@
   import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
   import Icon from '../shell/Icon.svelte'
-  import { arrange, detail, foreground, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
+  import { arrange, detail, themeOpen, now, movieDeadline, pickGroup, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
   let { slotId }: { slotId: string } = $props()
 
@@ -47,15 +48,12 @@
   const entries = $derived(onlyCountdown ? $view.byGroup.countdown : health ?? source)
   // The Timers board, read once for the heading, the tap and the rows. Null for every other group.
   const timers = $derived(group === 'timers' ? timerCard(entries, $view.byGroup.countdown ?? [], $now) : null)
-  // Keep the ordinary detail button until the ringing controls load. A
-  // covered or retained Home never mounts a second set of timer controls.
-  const alarm = $derived(timers?.board.rows[0]?.status === 'ringing' && $route.kind === 'home' &&
-    'grants' in $live && $foreground && !$detail && !$themeOpen && !$arrange.on)
+  // The board with the buttons takes the card while a timer is not idle, on every display. It loads with
+  // the first timer. Until then the plain rows show.
+  const ticking = $derived(!!timers?.board.rows.length && !$arrange.on)
   let TimerAlarm = $state.raw<typeof import('./TimerAlarm.svelte').default>()
   $effect(() => {
-    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && alarm && !TimerAlarm) {
-      void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
-    }
+    if (ticking && !TimerAlarm) void import('./TimerAlarm.svelte').then(module => TimerAlarm = module.default, () => {})
   })
   // While the countdown stands in for a quiet board, the card is named for it and opens its detail.
   // The slot, the place and the arrangement stay those of the group itself.
@@ -116,62 +114,11 @@
     if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
-  // Countdown: a swipe or an arrow key shows another countdown for a while, then the card follows the
-  // publisher again. A timer that takes the card ends the choice. Nothing is sent.
-  let chosen: CountdownHold | null = $state.raw(null)
-  const countdowns = $derived(timers?.stand ? countdownGlance(timers.stand.rows.map((row) => row.entry), $now, chosen) : null)
-  const reel = $derived(countdowns?.find(countdownTurns))
-  // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(countdownMark(reel))
-
-  $effect(() => {
-    if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
-  })
+  // The countdowns take the whole card. In Arrange it stays a single move target.
+  const scenes = $derived(timers?.stand && !$arrange.on ? countdownScenes(listedCountdowns(timers.stand, $now)) : [])
 
   /** Calendar rows that fit, for the count of the others. */
   let visible = $state.raw(0)
-
-  interface Contact { clientX: number; clientY: number; identifier: number }
-  interface Gesture {
-    target: unknown
-    touches: ArrayLike<Contact>
-    changedTouches: ArrayLike<Contact>
-    cancelable: boolean
-    preventDefault(): void
-  }
-  let from: { x: number; y: number; label: string; id: number } | undefined
-
-  function turn(step: number, event: { cancelable: boolean; preventDefault(): void }): void {
-    if (!step || mark === undefined || $arrange.on) return
-    if (event.cancelable) event.preventDefault()
-    if (reel) chosen = countdownTurn(reel, step, movieDeadline())
-  }
-
-  function press(event: Gesture): void {
-    const at = event.touches[0]
-    from = mark !== undefined && !$arrange.on && event.touches.length === 1
-      ? { x: at.clientX, y: at.clientY, label: mark, id: at.identifier } : undefined
-  }
-
-  function release(event: Gesture): void {
-    const start = from
-    from = undefined
-    const at = event.changedTouches[0]
-    if (!start || !at || at.identifier !== start.id || event.touches.length) return
-    const dx = at.clientX - start.x, dy = at.clientY - start.y
-    const step = swipeStep(dx, dy)
-    // Chromium may suppress the synthetic click of a tap right after a swipe.
-    // Handle a stationary touch here on the paging cards, exactly once.
-    if (!step) {
-      if (event.cancelable && mark === start.label && !$arrange.on && Math.hypot(dx, dy) < 9) {
-        event.preventDefault()
-        tap(event)
-      }
-      return
-    }
-    if (mark === start.label) turn(step, event)
-    else if (event.cancelable) event.preventDefault()
-  }
 
   // Chromium delivers a touch hold as a context menu. Pointer duration also
   // covers mouse presses and displays whose webview disables that menu.
@@ -197,10 +144,10 @@
   }
 </script>
 
-{#if alarm && timers && TimerAlarm}
-  {#key $live.epoch}
-    <TimerAlarm board={timers.board} count={entries.length} />
-  {/key}
+{#if ticking && timers && TimerAlarm}
+  <TimerAlarm board={timers.board} count={entries.length} />
+{:else if scenes.length}
+  <CountdownGlance {scenes} count={entries.length} />
 {:else if movies && !$arrange.on}
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     hold={label => held = { label, until: movieDeadline() }} />
@@ -234,10 +181,6 @@
         Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 9) boardInfo(event)
     start = undefined
   }}
-  onkeydown={(event) => turn(keyStep(event), event)}
-  ontouchstart={press}
-  ontouchcancel={() => (from = undefined)}
-  ontouchend={release}
 >
   <span class="head">
     {#if badge}<span class="badge tint" class:warn={lost || badge === 'garage-open'}><Icon name={badge} /></span>{/if}
@@ -273,7 +216,7 @@
     </span>
   {/if}
   {#if timers}
-    <TimerGlance card={timers} {countdowns} />
+    <TimerGlance card={timers} />
   {:else if music}
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{music.label}</span>
