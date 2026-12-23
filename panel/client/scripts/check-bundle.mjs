@@ -20,7 +20,7 @@ const startedBy = {
     'sheet', 'day', 'status', 'media', 'editors', 'src/views/BoardDetail.svelte', 'src/views/BoardStudio.svelte',
     'src/views/CameraDetail.svelte', 'src/views/CountdownEditor.svelte', 'src/views/PhotoSettings.svelte',
     'src/core/photo-play.ts', 'src/core/notice-share.ts', 'src/views/MovieDismiss.svelte',
-    'src/views/MusicAssistant.svelte',
+    'src/views/MusicAssistant.svelte', 'music-acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
   ].map((source) => [source, 'a tap on a card'])),
   'src/views/Theme.svelte': 'a tap on the theme button',
   'src/views/Room.svelte': 'the address of a room',
