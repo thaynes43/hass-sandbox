@@ -18,7 +18,7 @@
     epoch: cardEpoch(), current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('timer', epoch, body),
   }) : null
   const panel = controls?.view
-  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' ? pageChime({ view, session, storage }) : null
+  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && cardEpoch() !== undefined ? pageChime({ view, session, storage }) : null
   const sound = chime?.status
   $effect(() => controls?.observe(board.slots))
   if (controls) onDestroy(controls.destroy)
@@ -61,7 +61,7 @@
           aria-pressed={$sound === 'on'} onclick={chime.tap}>
           {$sound === 'on' ? 'Sound on' : $sound === 'blocked' ? 'Tap for sound' : 'Turn on sound'}
         </button>
-        <p class="muted">Chimes on this screen while Home is open.</p>
+        <p class="muted">Chimes on this screen in Home and rooms.</p>
       {/if}
       {#if !$panel || $panel.mode === 'view'}
         <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not available here.</p>

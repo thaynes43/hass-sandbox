@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { CHIME_KEY, MAX_RING_MS, createChime, ringing } from '../src/core/timer-chime.ts'
-import type { ViewData } from '../src/core/view-model.ts'
+import { readView, type ViewData } from '../src/core/view-model.ts'
 import { read } from './helpers.ts'
 
 // The kitchen timer chime (OP1418), over a stand-in for Web Audio.
@@ -16,6 +16,7 @@ class Audio extends EventTarget {
   static allow = true
   static tones = 0
   static made = 0
+  static cuts = 0
   state = 'suspended'
   currentTime = 0
   destination = {}
@@ -23,12 +24,12 @@ class Audio extends EventTarget {
   async resume() { if (Audio.allow) this.turn('running') }
   async suspend() { this.turn('suspended') }
   turn(state: string) { this.state = state; this.dispatchEvent(new Event('statechange')) }
-  createGain() { return { gain: param(), connect() {} } }
+  createGain() { return { gain: param(), connect() {}, disconnect() { Audio.cuts += 1 } } }
   createOscillator() { return { type: '', frequency: param(), connect() {}, start() { Audio.tones += 1 }, stop() {} } }
 }
 
 function rig({ kept = null as string | null, allow = true, none = false } = {}) {
-  Object.assign(Audio, { allow, tones: 0, made: 0 })
+  Object.assign(Audio, { allow, tones: 0, made: 0, cuts: 0 })
   const store = new Map<string, string>(kept === null ? [] : [[CHIME_KEY, kept]])
   const touches = new EventTarget()
   const chime = createChime({
@@ -125,17 +126,77 @@ test('a screen without audio says it is unsupported, and lost storage does no ha
   assert.equal(read(chime.status), 'unsupported')
 })
 
-test('only a live Home view rings, and a running timer beside a stale ring does not', () => {
-  const live = { denied: false, stale: false, available: true, phase: 'live' as const }
+const live = (viewId: string) => ({
+  denied: false, stale: false, available: true, phase: 'live' as const, epoch: 4, requestedViewId: viewId, viewId,
+})
+const home = { ...live('home'), grants: ['admitted'] }
+const room = live('rooms/kitchen-dining')
+
+test('Home needs wall admission and a verified idle timer paired with an active indicator', () => {
   const pair = (slot: number, state: string, ring: string) => [
     { key: `t${slot}`, label: 'T', kind: 'timer', state, attributes: {}, timerSlot: slot },
     { key: `r${slot}`, label: 'T', kind: 'input_boolean', state: ring, attributes: {}, timerSlot: slot },
   ]
-  const view = (viewId: string) => ({ viewId, entries: [], skipped: 0,
-    byGroup: { timers: [...pair(1, 'idle', 'on'), ...pair(2, 'active', 'on'), ...pair(3, 'idle', 'off')] } }) as unknown as ViewData
-  assert.deepEqual(ringing(view('home'), live), ['r1'])
-  assert.equal(ringing(view('rooms/kitchen'), live), null)
-  for (const change of [{ denied: true }, { stale: true }, { available: false }, { phase: 'syncing' as never }]) {
-    assert.equal(ringing(view('home'), { ...live, ...change }), null)
+  const view = { viewId: 'home', entries: [], skipped: 0,
+    byGroup: { timers: [...pair(1, 'idle', 'on'), ...pair(2, 'active', 'on'), ...pair(3, 'unavailable', 'on')] } } as unknown as ViewData
+  assert.deepEqual(ringing(view, home), ['1'])
+  assert.equal(ringing(view, live('home')), null)
+  for (const change of [{ denied: true }, { stale: true }, { available: false }, { phase: 'syncing' as const },
+    { requestedViewId: room.viewId }, { epoch: null }, { grants: [] }]) {
+    assert.equal(ringing(view, { ...home, ...change }), null)
   }
+})
+
+test('only a current room alarm projection rings, without exposing extra room entries', () => {
+  const view = readView(room.viewId, { ringingSlots: [1, 3] })
+  assert.deepEqual([view.entries, view.skipped, ringing(view, room)], [[], 0, ['1', '3']])
+  assert.deepEqual(ringing(readView(room.viewId, {}), room), [])
+  assert.equal(readView('home', { ringingSlots: [1] }).ringingSlots, undefined)
+  for (const change of [home, { denied: true }, { stale: true }, { available: false }, { phase: 'syncing' as const },
+    { requestedViewId: 'home' }, { epoch: null }]) assert.equal(ringing(view, { ...room, ...change }), null)
+  for (const invalid of [[1, 1], [1, 0], [4], ['3'], [1, 2, 3, 4], null, true, 1]) {
+    assert.deepEqual(ringing(readView(room.viewId, { ringingSlots: invalid }), room), [])
+  }
+})
+
+test('a rapid view switch mutes scheduled tones without restarting the bell or its cap', async () => {
+  const r = rig({ kept: 'on' })
+  await settle()
+  r.chime.rings(['1'])
+  mock.timers.tick(300)
+  r.chime.rings(null)
+  assert.equal(Audio.cuts, 1)
+  r.chime.rings(ringing(readView(room.viewId, { ringingSlots: [1] }), room))
+  assert.equal(r.bells(), 1)
+  mock.timers.tick(4700)
+  assert.equal(r.bells(), 2)
+  r.chime.rings([])
+  assert.equal(Audio.cuts, 2)
+  mock.timers.tick(60_000)
+  assert.equal(r.bells(), 2)
+})
+
+test('a stop tap cuts the last bell immediately and a failed stop does not mute a live alarm', async () => {
+  const r = rig({ kept: 'on' })
+  await settle()
+  r.chime.rings(['1', '2'])
+  r.chime.quiet(1)
+  assert.equal(Audio.cuts, 0)
+  r.chime.rings(['2'])
+  r.chime.quiet(2)
+  assert.equal(Audio.cuts, 1)
+  mock.timers.tick(5000)
+  assert.deepEqual([r.bells(), r.status()], [2, 'on'])
+})
+
+test('unlocking sound after a ring clears does not play the old alarm', async () => {
+  const r = rig({ allow: false })
+  r.chime.rings(['1'])
+  r.chime.tap()
+  await settle()
+  r.chime.rings([])
+  Audio.allow = true
+  r.touch()
+  await settle()
+  assert.deepEqual([r.bells(), r.status()], [0, 'on'])
 })
