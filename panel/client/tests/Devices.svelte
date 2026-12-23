@@ -13,7 +13,8 @@
   const focused = $derived(entries.find(e => e.key === $detail?.key))
 </script>
 
-<!-- As in the app: a room takes its place on the screen from `main`. -->
+<!-- The tiles take their width from the room, so it needs the app's own: `main` places it, and Room.svelte's
+     style makes an arranged bank a block. -->
 <main>
   <section class="room" data-room="kitchen-dining">
     {#if focused}
@@ -34,4 +35,5 @@
 
 <style>
   main { height: 100vh; }
+  .room .banks.curated { display: block; }
 </style>

@@ -188,7 +188,7 @@
       </div>
     {/each}
   </div>
-{:else if controls && publication && (publication.previous || publication.next)}
+{:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && publication && (publication.previous || publication.next)}
   <div class="lunch-more" role="group" aria-label="Load another published menu">
     <span>Load a menu for all displays</span>
     {#each ['previous', 'next'] as direction (direction)}
