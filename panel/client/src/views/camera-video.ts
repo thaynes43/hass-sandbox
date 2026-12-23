@@ -2,88 +2,65 @@ export type CameraPhase = 'idle' | 'starting' | 'playing' | 'stalled' | 'failed'
 const validKey = (key: unknown) => typeof key === 'string' && /^[\w-]{1,64}$/.test(key)
 const visible = () => !document.hidden && document.visibilityState === 'visible'
 const playbackTimeout = 18_000
-const cooldown = 300_000
-const recoveryKey = 'panel-camera-recovery'
-let nextRecovery = 0
+// Cameras stay on screen for hours. A stream that ends is opened again after these waits,
+// so a camera or a decoder that keeps failing costs one attempt a minute at most.
+const RETRY_MS = [2000, 5000, 15_000, 30_000, 60_000]
+const STEADY_MS = 60_000
 
-// Share the watchdog cooldown across wall/focus changes. Store only a time,
-// never camera keys, epochs or media. Restricted displays can use memory alone.
-function coolingDown() {
-  if (performance.now() < nextRecovery) return true
-  try {
-    const last = Number(window.localStorage.getItem(recoveryKey))
-    const age = Date.now() - last
-    return Number.isSafeInteger(last) && last > 0 && age >= 0 && age < cooldown
-  } catch {
-    return false
-  }
-}
-
-// One view owns one request, one SourceBuffer and one object URL. The parent
-// keeps the still underneath until play() confirms playback.
+// One view owns one request, one SourceBuffer and one object URL at a time. The
+// parent keeps the still underneath until play() confirms playback.
 export function playCamera(
   video: HTMLVideoElement, target: string | readonly string[], epoch: number,
-  show: (state: CameraPhase) => void, switching = false,
+  show: (state: CameraPhase, sound?: boolean) => void,
 ) {
   // Retain the exact admitted order even if the calling view replaces its list.
   const requested = Array.isArray(target) ? [...target] : target
-  const opened = performance.now()
-  const deadline = opened + 300_000 // A recovery cannot extend the original live output.
   let attempt: AbortController
   let timer: ReturnType<typeof setTimeout>
   let done = false
-  function finish(state: 'idle' | 'failed') {
+  let tries = 0
+  let seen = false
+
+  function stop() {
     if (done) return
     done = true
     clearTimeout(timer)
     document.removeEventListener('visibilitychange', stop)
     attempt.abort()
-    show(state)
-  }
-  const stop = () => finish('idle')
-  const fail = () => finish('failed')
-
-  function recover() {
-    if (done || !visible()) return stop()
-    const remaining = deadline - performance.now()
-    // Avoid starting a stream that would need a sub-second stop timer.
-    if (remaining < 1000 || coolingDown()) return fail()
-    nextRecovery = performance.now() + cooldown
-    try {
-      window.localStorage.setItem(recoveryKey, String(Date.now()))
-    } catch { /* the in-memory deadline still applies */ }
-    timer = setTimeout(fail, remaining)
-    start(true)
+    show('idle')
   }
 
-  function start(retry: boolean) {
+  function start() {
+    if (!visible()) return stop()
+    let since = Infinity
     attempt = new AbortController()
     show('starting')
-    connect(video, requested, epoch, attempt.signal, switching && !retry, state => {
-      if (state === 'playing') return show(state)
-      if (state === 'failed' || retry || coolingDown()) return fail()
-      // Release the slot at the existing 18s cutoff. Wait on stills for
-      // 30s without progress and at least 45s since this player opened.
-      const now = performance.now()
-      const due = Math.max(opened + 45_000, now + 30_000 - playbackTimeout)
-      if (due >= deadline) return fail()
+    connect(video, requested, epoch, attempt.signal, (playing, sound) => {
+      if (playing) {
+        seen = true
+        since = performance.now()
+        return show('playing', sound)
+      }
       attempt.abort()
-      timer = setTimeout(recover, due - now)
-      show('stalled')
+      if (performance.now() - since >= STEADY_MS) tries = 0
+      timer = setTimeout(start, RETRY_MS[Math.min(tries++, 4)])
+      show(seen ? 'stalled' : 'failed')
     })
   }
 
   if (!visible()) return () => {}
   document.addEventListener('visibilitychange', stop)
-  start(false)
+  video.muted = true
+  start()
   return stop
 }
 
 function connect(
   video: HTMLVideoElement, target: string | readonly string[], epoch: number,
-  signal: AbortSignal, switching: boolean, report: (state: 'playing' | 'stalled' | 'failed') => void,
+  signal: AbortSignal, report: (playing: boolean, sound?: boolean) => void,
 ) {
   let url = ''
+  let codecs = ''
   let pending = 0
   let timer: ReturnType<typeof setTimeout>
 
@@ -95,32 +72,53 @@ function connect(
       video.load()
     }
   }, { once: true })
-  const fail = () => { if (!signal.aborted) report('failed') }
+  const fail = () => { if (!signal.aborted) report(false) }
 
   function watchPlayback() {
     let last = video.currentTime
     if (!Number.isFinite(last) || last < 0) return fail()
-    let advanced = false
-    function stalled() {
-      // A missing event alone does not establish a freeze. Only retry when
-      // the clock is still at the last observed playback position.
-      if (!advanced || video.currentTime !== last || video.paused || video.ended || video.seeking || !visible()) return fail()
-      report('stalled')
-    }
     clearTimeout(timer)
-    timer = setTimeout(stalled, playbackTimeout)
+    timer = setTimeout(fail, playbackTimeout)
     video.addEventListener('timeupdate', () => {
       const time = video.currentTime
       if (!Number.isFinite(time) || time < 0) return fail()
       if (time <= last || video.paused || video.ended || video.seeking) return
       last = time
-      advanced = true
       pending = 0
       clearTimeout(timer)
-      timer = setTimeout(stalled, playbackTimeout)
+      timer = setTimeout(fail, playbackTimeout)
     }, { signal })
-    report('playing')
+    report(true, codecs.includes(','))
   }
+
+  // Every pause of the network or the display leaves the picture further behind, for hours.
+  // What was never needed for half a minute is such a delay, so skip it.
+  function follow(buffer: SourceBuffer) {
+    let spare = Infinity
+    let since = performance.now()
+    video.addEventListener('timeupdate', () => {
+      const ranges = buffer.buffered
+      if (!ranges.length || video.seeking) return
+      spare = Math.min(spare, ranges.end(ranges.length - 1) - video.currentTime)
+      if (performance.now() - since < 30_000) return
+      if (spare > 3) video.currentTime += spare - 1
+      spare = Infinity
+      since = performance.now()
+    }, { signal })
+  }
+
+  // Only a tap turns the sound on. If the browser refuses it after a restart, play without.
+  async function play() {
+    try {
+      await video.play()
+    } catch (error) {
+      if (signal.aborted || video.muted) throw error
+      video.muted = true
+      await video.play()
+    }
+    if (!signal.aborted) watchPlayback()
+  }
+
   function once(target: EventTarget, event: string) {
     return new Promise<void>((resolve) => {
       target.addEventListener(event, () => resolve(), { once: true, signal })
@@ -138,23 +136,13 @@ function connect(
       if (!Array.isArray(target) || target.length !== 9 || new Set(target).size !== 9 || !target.every(validKey)) return fail()
       headers['X-Panel-Keys'] = target.join()
     }
-    const open = () => fetch(path, {
+    const response = await fetch(path, {
       method: 'GET', mode: 'same-origin', cache: 'no-store', redirect: 'error',
       headers, signal,
     })
-    let response = await open()
-    // A just-aborted player may still be releasing the gateway's one slot.
-    if (switching && !signal.aborted && !response.redirected && response.status === 503) {
-      await response.body?.cancel()
-      if (signal.aborted) return
-      await new Promise<void>(resolve => setTimeout(resolve, 1000))
-      if (signal.aborted || !visible()) return fail()
-      response = await open()
-    }
     if (response.redirected || response.status !== 200 || response.headers.get('content-type') !== 'application/octet-stream' || !response.body) return fail()
     if (signal.aborted) return
     const reader = response.body.getReader()
-    let codecs = ''
     let buffer: SourceBuffer | undefined
     let started = false
     while (!signal.aborted) {
@@ -175,13 +163,13 @@ function connect(
         const source = new MediaSource()
         source.addEventListener('sourceclose', fail, { signal })
         video.addEventListener('error', fail, { signal })
-        video.muted = true
         url = URL.createObjectURL(source)
         video.src = url
         await once(source, 'sourceopen')
         if (signal.aborted) return
         buffer = source.addSourceBuffer(type)
         buffer.addEventListener('error', fail, { signal })
+        follow(buffer)
         bytes = bytes.subarray(count + 1)
       }
 
@@ -201,9 +189,7 @@ function connect(
           started = true
           // HLS fragments need not start at timestamp zero.
           video.currentTime = ranges.start(0)
-          void video.play().then(() => {
-            if (!signal.aborted) watchPlayback()
-          }, fail)
+          void play().catch(fail)
         }
         while (ranges.end(ranges.length - 1) - video.currentTime > 8) {
           await once(video, 'timeupdate')

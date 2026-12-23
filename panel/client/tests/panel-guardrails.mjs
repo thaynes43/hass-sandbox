@@ -533,7 +533,7 @@ function inspectHome(files, components, scripts, report) {
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
-            "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
+            "<video bind:this={video} muted playsinline class:playing={phase === 'playing'} onvolumechange={() => muted = video.muted}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
         if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
@@ -783,17 +783,21 @@ function inspectTimers(scripts, components, report) {
     return compact(still?.initializer?.getText() ?? '') === "globalThis.matchMedia('(prefers-reduced-motion:reduce)').matches"
   }
 
-  // The player has two watchdog arms, one delayed restart and a one-shot
-  // stop at the original deadline. Check their actual delays and callbacks.
+  // The player has two watchdog arms and one delayed restart. It may open a stream again and
+  // again, as cameras stay on screen, but only after it released the last one, with waits that
+  // grow to a minute and start over only after a minute of playback.
   function cameraTimer(node, owner) {
     const assignment = node.parent
     const block = assignment.parent?.parent
     if (!ts.isBinaryExpression(assignment) || !block || !ts.isBlock(block)) return false
     const call = compact(assignment.getText())
     const name = owner?.name?.getText()
-    const value = (scope, key) => compact(variable(scope, key)?.getText() ?? '')
-    const timeout = numeric(variable(scripts.get(CAMERA_DRIVER), 'playbackTimeout'))
-    if (name === 'watchPlayback' && call === 'timer=setTimeout(stalled,playbackTimeout)' && timeout === 18_000) {
+    const driver = scripts.get(CAMERA_DRIVER)
+    const constant = (key) => {
+      const value = variable(driver, key)
+      return value && (value.parent.parent.flags & ts.NodeFlags.Const) ? compact(value.getText()) : ''
+    }
+    if (name === 'watchPlayback' && call === 'timer=setTimeout(fail,playbackTimeout)' && constant('playbackTimeout') === '18_000') {
       const listener = block.parent.parent
       if (block === owner.body) exception(CAMERA_DRIVER, 'camera startup watchdog')
       else if (ts.isCallExpression(listener) && listener.expression.getText() === 'video.addEventListener' &&
@@ -801,23 +805,13 @@ function inspectTimers(scripts, components, report) {
       else return false
       return true
     }
-    const player = owner?.parent
-    if (player?.parent?.name?.getText() !== 'playCamera' || value(player, 'opened') !== 'performance.now()' ||
-        value(player, 'deadline') !== 'opened+300_000') return false
-    if (name === 'start' && call === 'timer=setTimeout(recover,due-now)' && timeout === 18_000 &&
-        value(block, 'now') === 'performance.now()' &&
-        value(block, 'due') === 'Math.max(opened+45_000,now+30_000-playbackTimeout)') {
-      exception(CAMERA_DRIVER, 'camera retry')
-      return true
-    }
-    const minimum = block.statements[2]
-    if (name === 'recover' && call === 'timer=setTimeout(fail,remaining)' &&
-        minimum && compact(minimum.getText()) === 'if(remaining<1000||coolingDown())returnfail()' &&
-        value(block, 'remaining') === 'deadline-performance.now()' && value(player, 'fail') === "()=>finish('failed')") {
-      exception(CAMERA_DRIVER, 'camera deadline')
-      return true
-    }
-    return false
+    if (name !== 'start' || owner.parent?.parent?.name?.getText() !== 'playCamera' ||
+        call !== 'timer=setTimeout(start,RETRY_MS[Math.min(tries++,4)])' ||
+        constant('RETRY_MS') !== '[2000,5000,15_000,30_000,60_000]' || constant('STEADY_MS') !== '60_000') return false
+    const before = block.statements.slice(0, block.statements.indexOf(assignment.parent)).map(step => compact(step.getText()))
+    if (before.slice(-2).join() !== 'attempt.abort(),if(performance.now()-since>=STEADY_MS)tries=0') return false
+    exception(CAMERA_DRIVER, 'camera retry')
+    return true
   }
 
   function visit(file, node, owner) {
@@ -903,7 +897,7 @@ function inspectTimers(scripts, components, report) {
     })
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
-    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold', 'opening shield',
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'room tile hold', 'opening shield',
     'carousel glide']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }

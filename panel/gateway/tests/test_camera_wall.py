@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from contextlib import aclosing
 
 import pytest
@@ -22,10 +22,12 @@ class Feeds:
         self.started = asyncio.Event()
         self.opened: set[str] = set()
         self.closed: set[str] = set()
+        self.log: list[str] = []
         self.consumed: asyncio.Queue[bytes] = asyncio.Queue()
 
     async def source(self, entity: str) -> AsyncIterator[bytes]:
         self.opened.add(entity)
+        self.log.append(entity)
         if self.opened == set(CAMERAS):
             self.started.set()
         try:
@@ -115,6 +117,135 @@ async def test_one_ready_tile_starts_wall_despite_failed_and_stalled_sources(enc
         assert await anext(stream) == b"------c--"
     assert encoder.outputs == 2 and encoder.closed == 1
     assert encoder.writer != threading.get_ident()
+    feeds.assert_stopped()
+
+
+def viewer(wall: camera_wall.CameraWall) -> AsyncGenerator[bytes, None]:
+    return wall.stream(CAMERAS)
+
+
+@async_test
+async def test_displays_share_one_wall_and_a_late_one_starts_with_the_head(encoder: Encoder) -> None:
+    feeds = Feeds()
+    wall = camera_wall.CameraWall(feeds.source)
+    async with asyncio.timeout(3), aclosing(viewer(wall)) as first:
+        feeds.segments[CAMERAS[0]].put_nowait(b"a")
+        head = await anext(first)
+        async with aclosing(viewer(wall)) as second:
+            assert await anext(second) == head
+            feeds.segments[CAMERAS[0]].put_nowait(b"b")
+            assert (await anext(first))[1:] == (await anext(second))[1:] == b"-" * 8
+            async with aclosing(viewer(wall)) as third:
+                assert await anext(third) == head
+        assert len(feeds.log) == len(CAMERAS) and not feeds.closed  # nobody else opened or closed a camera
+        assert (await anext(first))[1:] == b"-" * 8
+    assert encoder.closed == 1
+    feeds.assert_stopped()
+
+
+@async_test
+async def test_the_first_display_can_leave_and_the_wall_reopens_after_the_last(encoder: Encoder) -> None:
+    feeds = Feeds()
+    wall = camera_wall.CameraWall(feeds.source)
+    async with asyncio.timeout(3):
+        first, second = viewer(wall), viewer(wall)
+        feeds.segments[CAMERAS[0]].put_nowait(b"a")
+        await anext(first)
+        await anext(second)
+        await first.aclose()
+        assert not feeds.closed and await anext(second)
+        await second.aclose()
+        feeds.assert_stopped()
+        feeds.closed.clear()
+        feeds.segments[CAMERAS[0]].put_nowait(b"b")
+        async with aclosing(viewer(wall)) as again:
+            assert await anext(again) == b"b--------"
+    assert encoder.closed == 2 and len(feeds.log) == 2 * len(CAMERAS)
+    feeds.assert_stopped()
+
+
+@async_test
+async def test_a_display_that_cannot_follow_is_dropped_alone(encoder: Encoder, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(camera_wall, "_BEHIND", 2)
+    feeds = Feeds()
+    wall = camera_wall.CameraWall(feeds.source)
+    async with asyncio.timeout(4), aclosing(viewer(wall)) as good, aclosing(viewer(wall)) as slow:
+        feeds.segments[CAMERAS[0]].put_nowait(b"a")
+        await anext(good)
+        await anext(slow)
+        for _ in range(4):
+            await anext(good)
+        with pytest.raises(StopAsyncIteration):
+            await anext(slow)
+        assert await anext(good) and not feeds.closed
+    feeds.assert_stopped()
+
+
+@async_test
+async def test_a_camera_that_dropped_out_returns_to_the_open_wall(encoder: Encoder, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(camera_wall, "_RETRY", (0.01, 0.05))
+    feeds = Feeds()
+    wall = camera_wall.CameraWall(feeds.source)
+    async with asyncio.timeout(4), aclosing(viewer(wall)) as stream:
+        feeds.segments[CAMERAS[0]].put_nowait(b"a")
+        assert (await anext(stream))[:1] == b"a"
+        for _ in range(3):
+            feeds.segments[CAMERAS[4]].put_nowait(None)
+        feeds.segments[CAMERAS[4]].put_nowait(b"x")
+        while (await anext(stream))[4:5] != b"x":
+            pass
+        assert feeds.log.count(CAMERAS[4]) == 4 and feeds.log.count(CAMERAS[0]) == 1
+    assert encoder.closed == 1
+    feeds.assert_stopped()
+
+
+@async_test
+async def test_lost_feeds_wait_longer_each_time_and_start_over_after_a_steady_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, waits, runs = [0.0], list[float](), iter([0, 0, 0, 0, 0, 0, 90, 0])
+    real = asyncio.sleep
+
+    class Loop:
+        def time(self) -> float:
+            return clock[0]
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        await real(0)
+
+    async def source(entity: str) -> AsyncIterator[bytes]:
+        lasted = next(runs, None)
+        if lasted is None:
+            await real(3600)
+        clock[0] += lasted or 0
+        raise OSError
+        yield b""
+
+    monkeypatch.setattr(camera_wall.asyncio, "get_running_loop", Loop)
+    monkeypatch.setattr(camera_wall.asyncio, "sleep", sleep)
+    tile, ready = camera_wall._Tile(), asyncio.Event()
+    task = asyncio.create_task(camera_wall.CameraWall(source)._read(CAMERAS[0], tile, ready))
+    while len(waits) < 8:
+        await real(0)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert waits == [5, 10, 20, 40, 60, 60, 5, 10] and tile.tried and ready.is_set()
+
+
+@async_test
+async def test_a_wall_without_any_picture_ends_for_everyone_and_closes_its_encoder(
+    encoder: Encoder, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(camera_wall, "_HOLD", 0.0)
+    monkeypatch.setattr(camera_wall, "_SILENT", 0.3)
+    feeds = Feeds()
+    wall = camera_wall.CameraWall(feeds.source)
+    async with asyncio.timeout(3), aclosing(viewer(wall)) as first, aclosing(viewer(wall)) as second:
+        feeds.segments[CAMERAS[0]].put_nowait(b"a")
+        assert await anext(first) == await anext(second) == b"a--------"
+        for stream in (first, second):
+            async for _ in stream:
+                pass
+    assert encoder.closed == 1 and len(feeds.log) == len(CAMERAS)
     feeds.assert_stopped()
 
 

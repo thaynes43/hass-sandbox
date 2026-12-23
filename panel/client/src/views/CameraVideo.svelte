@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { bannerText } from '../core/status.ts'
+  import Icon from '../shell/Icon.svelte'
   import { session } from '../shell/runtime.ts'
   import { playCamera, type CameraPhase } from './camera-video.ts'
 
@@ -16,24 +17,27 @@
   const current = $derived($live.viewId === 'home' && $live.epoch === epoch && !bannerText($live))
   let video: globalThis.HTMLVideoElement
   let phase = $state.raw<CameraPhase>('idle')
+  // What this feed carries, and whether it is heard. Every camera opens muted.
+  let sound = $state.raw(false)
+  let muted = $state.raw(true)
   const active = $derived(phase === 'starting' || phase === 'playing' || phase === 'stalled')
   let cancel: (() => void) | undefined
-  let switching = false
 
-  function start(retryBusy: boolean) {
-    cancel = playCamera(video, cameraKey || wallKeys.split(','), epoch, next => {
+  function start() {
+    cancel?.()
+    cancel = playCamera(video, cameraKey || wallKeys.split(','), epoch, (next, audible) => {
       phase = next
+      sound = !!audible
       onphase(next)
-    }, retryBusy)
+    })
   }
 
-  // A queued recovery belongs to this target and grant. Stop and terminal
-  // failures leave the player idle until another tap.
+  // The player and its next attempts belong to this target and grant. A stopped
+  // one stays idle until another tap.
   $effect(() => {
     if (!current || !epoch || !(cameraKey || wallKeys)) return
-    if (inline || wallEnabled) untrack(() => start(switching))
+    if (inline || wallEnabled) untrack(start)
     return () => {
-      switching = active
       cancel?.()
       cancel = undefined
       phase = 'idle'
@@ -42,11 +46,11 @@
 
   function toggle() {
     if (active) cancel?.()
-    else if (current) start(false)
+    else if (current) start()
   }
 </script>
 
-<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>
+<video bind:this={video} muted playsinline class:playing={phase === 'playing'} onvolumechange={() => muted = video.muted}></video>
 {#if cameraKey || phase !== 'playing'}
   <div>
     {#if cameraKey && phase === 'stalled'}
@@ -54,9 +58,16 @@
     {:else if cameraKey && (phase === 'starting' || phase === 'failed')}
       <span role="status">{phase === 'starting' ? 'Connecting…' : 'Video unavailable'}</span>
     {/if}
-    <button type="button" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
-      {active ? inline ? 'Pause video' : 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
-    </button>
+    <p>
+      {#if cameraKey && sound}
+        <button type="button" data-testid="camera-sound" aria-pressed={!muted} onclick={() => video.muted = !muted}>
+          <Icon name={muted ? 'muted' : 'volume'} />{muted ? 'Unmute' : 'Mute'}
+        </button>
+      {/if}
+      <button type="button" data-testid="camera-video-toggle" disabled={!current} onclick={toggle}>
+        {active ? inline ? 'Pause video' : 'Stop' : phase === 'failed' ? 'Retry live' : 'Play live'}
+      </button>
+    </p>
   </div>
 {/if}
 
@@ -87,5 +98,7 @@
   }
   span, button { background: #000a; border-radius: 4px; color: #fff; }
   span { padding: 4px 8px; }
-  button { min-width: 44px; min-height: 48px; padding-inline: 16px; }
+  p { display: flex; gap: 8px; }
+  button { display: flex; align-items: center; gap: 8px; min-width: 48px; min-height: 48px; padding-inline: 16px; }
+  button :global(svg) { width: 23px; height: 23px; }
 </style>
