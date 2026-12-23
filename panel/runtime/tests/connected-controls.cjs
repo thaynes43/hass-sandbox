@@ -9,6 +9,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { chromium } = require('playwright')
 const { flickCloses, flickKeeps, homeCards, musicRoot, speaker } = require('./home-card-controls.cjs')
 const { garageStop } = require('./garage-stop.cjs')
+const { lockRetry } = require('./lock-retry.cjs')
 
 async function bounded(promise, label, timeout = 10_000) {
   let timer
@@ -852,7 +853,9 @@ async function check(browser, fixture, send) {
 async function keys(browser, { origin, controls: { wallAgent, garage, entries } }, send) {
   const wall = await display(browser, origin, wallAgent, false, true)
   try {
-    await garageStop(wall, garage, entries.find(entry => entry.group === 'locks'), send, process.argv[3] === 'all')
+    const lock = entries.find(entry => entry.group === 'locks')
+    await lockRetry(wall, lock, send)
+    await garageStop(wall, garage, lock, send, process.argv[3] === 'all')
     assert.deepEqual(wall.observed.diagnostics().errors, [])
   } finally { await wall.context.close() }
 }

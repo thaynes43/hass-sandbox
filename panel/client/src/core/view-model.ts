@@ -425,7 +425,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (pending && state !== null) entry.pending = pending
   }
   if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
-  if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
+  if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || kind === 'lock' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
     return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
@@ -703,12 +703,6 @@ export function clockText(value: AttributeValue | undefined, now: number): strin
   return formatClock(at, now)
 }
 
-export function calendarClockText(value: AttributeValue | undefined, now: number): string | null {
-  if (typeof value !== 'string' || value.trim() === '') return null
-  const at = calendarInstant(value)
-  return at === null || value.length === 10 ? value : formatClock(at, now)
-}
-
 export function span(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000))
   const hours = Math.floor(total / 3600)
@@ -721,30 +715,21 @@ const HEARTBEAT_STALE_MS = 180_000
 const HEARTBEAT_SKEW_MS = 5000
 const HEARTBEAT_DATE_TIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/
 
+/** How old AppDaemon's last report is. Its state is HA's wall time, read in the display's own time zone. */
 function heartbeatAge(state: string, now: number): number | 'stale' | null {
-  if (state.length !== 19 || !HEARTBEAT_DATE_TIME.test(state)) return null
-  // Like the legacy card, read HA's wall time in the display's local time zone.
-  const at = new Date(state.replace(' ', 'T'))
-  const age = now - at.getTime()
-  if (!Number.isFinite(age) || age < -HEARTBEAT_SKEW_MS) return null
-  // Date may roll impossible dates or local times forward. Accept only the reported fields.
-  const reported = state.split(/[- :]/).map(Number)
-  const local = [at.getFullYear(), at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()]
-  if (!local.every((part, index) => part === reported[index])) return null
-
-  // Date chooses the earlier instant when a wall time repeats. Check whether
-  // the following offset also maps to this time, including half-hour changes.
-  const nextDay = new Date(at.getTime() + 86_400_000)
-  const shift = nextDay.getTimezoneOffset() - at.getTimezoneOffset()
-  if (shift > 0) {
-    const later = new Date(at.getTime() + shift * 60_000)
-    const laterAge = now - later.getTime()
-    if (later.getTimezoneOffset() === nextDay.getTimezoneOffset() && laterAge >= -HEARTBEAT_SKEW_MS) {
-      // Both times are plausible. Only call it stale when both are overdue.
-      return laterAge > HEARTBEAT_STALE_MS ? 'stale' : null
-    }
+  if (!HEARTBEAT_DATE_TIME.test(state)) return null
+  const iso = state.replace(' ', 'T')
+  const at = Date.parse(iso)
+  const plausible = (time: number) => now - time >= -HEARTBEAT_SKEW_MS
+  // Date rolls an impossible date or time forward. Accept only one that reads back as reported.
+  const reads = (time: number) => new Date(time - new Date(time).getTimezoneOffset() * 60_000).toISOString().slice(0, 19) === iso
+  if (!plausible(at) || !reads(at)) return null
+  // Date chooses the earlier instant when a wall time repeats. When the later one is plausible too, the age
+  // is not known: only call it stale when both are overdue. One zone turns back by half an hour.
+  for (const shift of [1_800_000, 3_600_000]) {
+    if (reads(at + shift) && plausible(at + shift)) return now - at - shift > HEARTBEAT_STALE_MS ? 'stale' : null
   }
-  return age
+  return now - at
 }
 
 /** AppDaemon's overall status, one of its checks or something they depend on. */
@@ -846,7 +831,7 @@ const BINARY: Readonly<Record<string, readonly [string, string]>> = {
 
 const QUIET = new Set(['off', 'idle', 'closed', 'locked', 'standby', 'paused', 'clear', 'not_home'])
 
-function join(parts: (string | null | false | undefined)[]): string {
+export function join(parts: (string | null | false | undefined)[]): string {
   return parts.filter(Boolean).join(' · ')
 }
 
@@ -976,19 +961,6 @@ export function describe(entry: Entry, now: number): Reading {
           typeof a.duration === 'string' && `of ${a.duration}`,
         ]),
         tone: state === 'active' ? 'on' : 'idle',
-      }
-    }
-    case 'calendar': {
-      if (message && a.start_time === undefined && state === 'off') {
-        return { title: label, value: message, detail: '', tone: 'idle' }
-      }
-      const start = calendarClockText(a.start_time, now)
-      const end = calendarClockText(a.end_time, now)
-      return {
-        title: message ?? label,
-        value: start ?? (state === 'on' ? 'Now' : 'No start reported'),
-        detail: join([state === 'on' && 'Now', end && `until ${end}`, message && label]),
-        tone: state === 'on' ? 'on' : 'idle',
       }
     }
     default: {

@@ -10,6 +10,9 @@ const { setTimeout: delay } = require('node:timers/promises')
 // CLOCK_MONOTONIC in ms. On Linux the fault server's time.monotonic_ns() reads the same clock.
 const now = () => Number(process.hrtime.bigint()) / 1e6
 
+/** Cards have changed places in this Arrange. What moves them loads with its first tap, and Done does not wait for it. */
+const arrangeMoved = (page) => page.locator('[data-testid="arrange-undo"]:enabled').waitFor()
+
 async function withDisplay(browser, admission, check, week = false, cameras = null, hasTouch = true) {
   const proc = spawn(
     process.env.TEST_PYTHON || 'panel/gateway/.venv/bin/python',
@@ -159,27 +162,30 @@ async function checkToken({ origin, activation, slugs, ctx, page, id, home, audi
   await id('stale-banner').waitFor({ state: 'hidden' })
   await updated()
   assert.ok(snapshots.length > before && snapshots.at(-1) === 'home')
-  const first = () => page.locator('[data-place="0"] [data-testid^="group-"]').getAttribute('data-testid')
+  // How cards change places loads with the first tap on Arrange, so an order is awaited and never read at once.
+  const leads = (group) => page.locator(`[data-place="0"] [data-testid="${group}"]`).waitFor()
   const swap = async () => {
     await id('group-notifications').tap()
     await id('group-weather').tap()
   }
-  assert.equal(await first(), 'group-weather')
+  await leads('group-weather')
   await swap()
-  assert.equal(await first(), 'group-notifications')
+  await leads('group-notifications')
   await id('arrange-undo').tap()
-  assert.equal(await first(), 'group-weather')
+  await leads('group-weather')
   await swap()
+  await leads('group-notifications')
   await id('arrange').tap()
+  await id('arrange-bar').waitFor({ state: 'hidden' })
   assert.deepEqual(sockets, [origin.replace('https:', 'wss:') + '/ws'])
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.reload()
   await home()
   await updated()
-  assert.equal(await first(), 'group-notifications')
+  await leads('group-notifications')
   await id('arrange').tap()
   await id('arrange-reset').tap()
-  assert.equal(await first(), 'group-weather')
+  await leads('group-weather')
   await id('arrange').tap()
   await audit()
   assert.equal(sockets.length, 2)
@@ -316,6 +322,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await id('arrange').tap()
   await id('group-weather').tap()
   await id('group-music').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   await page.reload()
   await home()
@@ -323,6 +330,7 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   await page.locator('[data-place="0"] [data-testid="group-music"]').waitFor()
   await id('arrange').tap()
   await id('arrange-reset').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await canvas(), graphite)
   await id('group-weather').tap()
@@ -2254,6 +2262,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await id('group-notifications').tap()
   await weather.tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   await id('forecast-days').waitFor()
   await id('forecast-days').getByText('Fog', { exact: true }).waitFor()
@@ -2567,6 +2576,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await id('group-movies').tap()
   await id('group-cameras').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   await page.locator('[data-fit="half"] [data-testid="movie-glance"] .reading:not(.muted)').first().waitFor()
   await id('arrange').tap()
@@ -2826,6 +2836,7 @@ async function checkWeek(display) {
   await id('arrange').tap()
   await climate.tap()
   await id('group-garage').tap()
+  await arrangeMoved(page)
   await id('arrange').tap()
   assert.equal(await climate.locator('[data-testid^="entry-"]').count(), 2)
   assert.doesNotMatch(await climate.innerText(), /more/, 'a count of other readings explains nothing')

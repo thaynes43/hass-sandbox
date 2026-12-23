@@ -1,5 +1,5 @@
 import { calendarColor } from './calendar-color.ts'
-import { DAY_MS, HOME_ZONE, civilTime, isoDate, utcFormat } from './civil.ts'
+import { DAY_MS, HOME_ZONE, civilTime, isoDate, utcFormat, wall } from './civil.ts'
 
 /** Calendar bounds and all-day events both have an exclusive end on the wire. */
 export interface Range { start: string; end: string }
@@ -162,20 +162,10 @@ export function formFor(date: string, event?: CalendarEvent): Form {
   }
 }
 
-const eastern = new Intl.DateTimeFormat('en-US', {
-  timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
-  hourCycle: 'h23', hour: '2-digit', minute: '2-digit',
-})
-
-/** Both possible Eastern offsets are tested. Skip nonexistent and repeated minutes. */
+/** Both possible offsets of the household are tested. Skip nonexistent and repeated minutes. */
 function validMinute(local: string): boolean {
-  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(local)) return false
-  return ['-04:00', '-05:00'].filter(offset => {
-    const at = Date.parse(local + offset)
-    if (!Number.isFinite(at)) return false
-    const parts = Object.fromEntries(eastern.formatToParts(at).map(part => [part.type, part.value]))
-    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}` === local
-  }).length === 1
+  const at = Date.parse(local + 'Z')
+  return new Date(at).toJSON()?.slice(0, 16) === local && [4, 5].filter(behind => wall(at + behind * 3_600_000) === at).length === 1
 }
 
 export function draft(form: Form): EventFields | undefined {

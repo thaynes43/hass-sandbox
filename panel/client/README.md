@@ -156,8 +156,8 @@ additional events. All test events are made up.
   garage camera starts automatically when live video is enabled, even
   with the nine-camera wall disabled. **Pause video** leaves the door
   controls alone. The viewer labels stills separately from live video.
-  If the connection drops, reopen Garage after recovery to start a fresh
-  viewing session.
+  If the connection drops, the sheet closes. Reopened before the connection is
+  back, it stays, and the keys and a fresh viewing session come with the new one.
 - On a control display, confirm a door or lock action to start feedback
   on that button. Its pulse starts before the first sensor update. The
   reported position or lock state only changes with Home Assistant.
@@ -170,6 +170,11 @@ additional events. All test events are made up.
   **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
   none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
   never waits.
+  A lock that is jammed or unknown, or whose last request failed, offers both
+  **Lock** and **Unlock**, as often as it takes. There **Confirm** takes the place of
+  the key that was pressed and **Cancel** that of the other one, so a place only ever
+  confirms its own key. **Confirm** takes a tap a second after the last finger has left
+  the row, and looks quiet until then. A lock that Home Assistant cannot reach offers neither and says so.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.

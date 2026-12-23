@@ -183,7 +183,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
   }, source)
   for (const [text, allowedImports] of [
     [markup, ['svelte', '../core/card-actions.ts', '../core/movie-actions.ts', '../core/movie-title.ts', '../core/movie-view.ts', '../core/posters.ts', './FactCard.svelte', './Poster.svelte', '../shell/Icon.svelte']],
-    [factCard, ['./Facts.svelte', '../core/attribute-rows.ts', '../core/view-model.ts']],
+    [factCard, ['./Facts.svelte', '../core/attribute-rows.ts', '../core/sheet-words.ts', '../core/view-model.ts']],
     [facts, []],
   ] as const) {
     assert.doesNotMatch(text, /<(?:img|picture|video|canvas|iframe|a|button|input|select|form)\b/)

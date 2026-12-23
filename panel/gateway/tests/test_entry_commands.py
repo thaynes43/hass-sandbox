@@ -38,7 +38,7 @@ def test_arrival_only(entity: str, op: str, service: str, initial: str, moving: 
     assert action.service_call({}) == ServiceCall(entity.partition(".")[0], service, entity)
     assert action.require_context and action.reserve_target and action.confirm_state
     assert action.permits({}, initial)
-    for invalid in (None, "unavailable", "unknown", "jammed", moving, result):
+    for invalid in (None, "", "unavailable", moving, *(("unknown", "jammed", result) if entity == DOOR else ())):
         assert not action.permits({}, invalid)
     assert action.admits({}, {"state": initial, "attributes": {"device_class": "garage"}})
     if entity == DOOR:
@@ -48,6 +48,29 @@ def test_arrival_only(entity: str, op: str, service: str, initial: str, moving: 
     assert action.confirm({}, {"state": result})
     with pytest.raises(PolicyError):
         action.validate_args({"entity_id": "other"})
+
+
+@pytest.mark.parametrize(("op", "initial", "result"), [("lock", "unlocked", "locked"), ("unlock", "locked", "unlocked")])
+def test_a_lock_that_may_stand_either_way_can_be_sent_either_way(op: str, initial: str, result: str) -> None:
+    raw = grant(LOCK, "home")
+    policy = compile_entry_commands(entries(), [raw])
+    action, item = policy.actions[raw["key"] + "." + op], policy.features[raw["key"]]
+    assert action.same_state and action.allow_unknown
+
+    def takes(state: str, pending: str | None = None) -> bool:
+        value = item.value({LOCK: state}) | ({"pending": pending} if pending else {})
+        return action.permits({}, state) and action.admits({}, value)
+
+    for state in (initial, "jammed", "open", "unknown"):
+        assert takes(state)
+        assert takes(state, "error")
+    # The state it already reports, only where its last request failed.
+    assert not takes(result)
+    assert not takes(result, "locking") and not takes(result, "unlocking")
+    assert takes(result, "error")
+    for state in ("unavailable", "", "locking", "unlocking", "opening", "Locked"):
+        assert not takes(state) and not takes(state, "error")
+    assert action.settled is None, "acceptance alone never proves where a bolt is"
 
 
 def test_no_implicit_or_malformed_entry_grants() -> None:
