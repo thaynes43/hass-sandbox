@@ -104,6 +104,8 @@ The Home Health publisher can add `healthReport` to a `checker` or
 Each result has a fixed or numbered `name`, a `state`, a recognized
 `value` and the local time `changed`. Unknown readings and times are
 null. The publisher can omit individual passing results for large groups.
+A failing report also carries `since`, the epoch second its oldest failing
+result began, so the panel can count the time on any clock.
 The gateway never forwards arbitrary device names, links, error messages,
 or repair details. The report can include the mute state and its end time.
 A shared limit of 20 transitions covers recent checks, alert muting and
@@ -304,13 +306,15 @@ current state keep the time. A replacement state without `lc`, a malformed
 until HA reports a new one. The time is never kept for other entities or shown
 in other groups, including the same cover in a room view.
 
-When Home binds exactly the four entry locks, each of them carries the same
+Each of the four entry locks that Home binds carries the same
 `attributes.last_changed`. If Home also binds a lock's request helper
 (`input_select.*_lock_pending`, the one the wall dashboard sets), that lock may
 carry `pending`: `locking`, `unlocking` or `error`. It is sent only beside a
 `locked` or `unlocked` reading. A request ends when the lock arrives. An error
 ends when the helper is reset or the lock reports a change after it. A helper
-that is not bound is never read, and no action uses this field.
+that is not bound is never read, and no action uses this field. Each lock has
+its own helper: a missing lock or helper changes nothing for the others. Only
+`expectUnlocked` needs the complete set of four.
 
 The Home countdown publisher can additionally supply up to 32 visible
 `countdowns` with title, remaining text, local target time and an active flag.
@@ -465,6 +469,10 @@ supplies an entity ID, upstream URL or service name.
   about night. `more` holds up to 24 hours ahead, the wind and the forecast's
   credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.
+- The sun and the hours are extras with a subscription each. HA may refuse,
+  omit or never answer either one: Home still goes live at once, and the
+  gateway neither reconnects nor asks again. An extra never joins the entity
+  subscription of a view, which names exactly that view's entities.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
@@ -480,7 +488,15 @@ supplies an entity ID, upstream URL or service name.
   With Home controls enabled, authorized walls in rooms can receive
   `ringingSlots` over their existing socket. Only slot numbers travel with
   the room. Timer commands require the active Home session.
-- In season, `schoolDays` contains date, title, text and status for up to 28
+- `scheduleGlance` has one or two dated rows: today, and the next school day.
+  A day off keeps the calendar's own note with no rotation day. For the few
+  seconds after midnight before the publisher moves on, the day that is over
+  is left out. A publisher that missed a whole day gets no glance.
+- `schoolOut` is true on both school sensors only while the season input reads
+  exactly `off`. The state is then null and the listings stay, so the panel can
+  say when school is back. A missing or unknown season input is a fault: it sends
+  neither the mark nor the listings.
+- `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
   numbered choices. Optional `classLines` preserve the day's note and up to
   32 visible classes, including repeated periods and reported time ranges.

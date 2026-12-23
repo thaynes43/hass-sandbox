@@ -29,7 +29,7 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 The Home locks group may mark the lock expected to be unlocked with
 ``expectUnlocked: true`` when it binds the complete wall-display entry lock set.
-Each lock of that set may also carry attributes.last_changed, as the garage covers do,
+Each of those locks, alone or not, may also carry attributes.last_changed, as the garage covers do,
 and ``pending`` (locking, unlocking or error) from its own request helper, only when
 Home binds that helper too (see lock_pending).
 Room scenes carry a last activation in household time or a null reading.
@@ -348,6 +348,9 @@ class ConnectedFeature(FeatureSpec):
         idle: str | None = None
         paused: bool | None = None
         attrs: dict[str, AttributeValue] = {}
+        # The deployed dashboard hides both school cards while this input is off. An input
+        # that is missing or unknown is a fault, and is never read as a day off.
+        season = states.get(self.season) if self.season and self.group in ("lunch", "schedule") else None
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
         elif self.group == "timers" and self.entity in _KITCHEN_TIMER_NAME_ENTITIES and _ENTITY_ID_IN_TEXT.search(state):
@@ -389,12 +392,13 @@ class ConnectedFeature(FeatureSpec):
                 rejected = self.group == "schedule" and any(
                     value is REJECTED_SCHEDULE_FIELD for value in reported.values()
                 )
-                if rejected or (school_summary and (not self.season or states.get(self.season) != "on")):
+                if rejected or (school_summary and season not in ("on", "off")):
                     state = None
                     attrs.clear()
                 elif lunch_error or state not in ("error", "failed", "stale"):
                     now = datetime.now(UTC)
-                    # Apply the same positive season and selection gates to detail.
+                    # Apply the same season and selection gates to detail. A day out of
+                    # season keeps the next listed menu and rotation, marked schoolOut.
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
@@ -420,6 +424,9 @@ class ConnectedFeature(FeatureSpec):
                         if school_summary and not lunch_error:
                             state = None
                             attrs.clear()
+        if season == "off":
+            state = None  # The listings stay; a day off has no summary or fault of its own.
+            attrs.clear()
         # The declared contact type is needed even with no reading. Never keep
         # a previous measurement or message alongside unknown/unavailable.
         if (state is None and self.group in ("garage", "locks") and self.kind == "binary_sensor"
@@ -471,6 +478,8 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if season == "off":
+            result["schoolOut"] = True
         if days:
             result["schoolDays"] = days
         if menus:
@@ -690,15 +699,15 @@ def kitchen_alarm_pairs(policy: Policy) -> tuple[tuple[int, str, str], ...]:
     )
 
 
-def home_lock_counts(policy: Policy) -> tuple[int, int]:
-    """How many locks Home's locks group binds, and how many of them have their request helper."""
+def home_lock_counts(policy: Policy) -> tuple[int, int, int]:
+    """How many entry locks Home binds, how many of them have their request helper, and how many exist."""
     home = policy.views.get("home")
-    locks = [
-        feature for key in (home.features if home else ())
+    helped = {
+        feature.entity: feature.pending_helper is not None for key in (home.features if home else ())
         if isinstance(feature := policy.features[key], ConnectedFeature)
-        and feature.group == "locks" and feature.kind == "lock"
-    ]
-    return len(locks), sum(feature.pending_helper is not None for feature in locks)
+        and feature.group == "locks" and feature.entity in _ENTRY_LOCK_PENDING
+    }
+    return len(helped), sum(helped.values()), len(_ENTRY_LOCK_PENDING)
 
 
 def _feature(view_id: str, item: object) -> ConnectedFeature:
@@ -796,11 +805,13 @@ def load_policy(data: object) -> Policy:
                 )
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
-            if entry_locks_match and feature.group == "locks":
-                if feature.kind == "lock":
-                    helper = _ENTRY_LOCK_PENDING.get(entity)
+            if view_id == "home" and feature.group == "locks":
+                # A missing lock takes only the "normally unlocked" mark from the others, so that the
+                # card cannot say all is well for three doors. Each keeps its own request and error.
+                if (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
                     feature = replace(
-                        feature, last_changed=True, expect_unlocked=_ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
+                        feature, last_changed=True,
+                        expect_unlocked=entry_locks_match and _ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
                         pending_helper=helper if helper in lock_helpers and bound[helper] == 1 else None,
                     )
                 elif entity in _ENTRY_LOCK_PENDING.values():

@@ -79,8 +79,8 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.parametrize(("missing", "level", "line"), [
     (None, logging.INFO, "Home locks: 4 bound, 4 with a pending helper"),
     ("input_select.synthetic_gate_b_pending", logging.WARNING, "Home locks: 4 bound, 3 with a pending helper"),
-    ("lock.synthetic_gate_b", logging.WARNING, "Home locks: 3 bound, 0 with a pending helper"),
-    ("all", logging.INFO, "Home locks: 0 bound, 0 with a pending helper"),
+    ("lock.synthetic_gate_b", logging.WARNING, "Home locks: 3 bound, 3 with a pending helper"),
+    ("all", logging.WARNING, "Home locks: 0 bound, 0 with a pending helper"),
 ])
 def test_startup_counts_the_entry_locks_and_their_helpers(
     config: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,

@@ -128,6 +128,8 @@ export interface Entry {
   lunchMenus?: LunchMenus
   /** Today and the next rotation, in that order. Only on a Schedule sensor that has a reading. */
   scheduleGlance?: readonly GlanceDay[]
+  /** The season input is off: a reported day off, never a fault. */
+  schoolOut?: true
   /** The rotation's classes. Validated by the on-demand Schedule view. */
   scheduleCycle?: unknown
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
@@ -267,12 +269,11 @@ function lunchMenus(raw: unknown): LunchMenus | undefined {
 // Not plain text: control and layout characters and lone surrogates.
 const NOT_PLAIN = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
 
-// One or two rows in date order, none of them empty and at least one with a day
-// and its icons. Any fault drops the whole list, and the summary text shows as before.
+// One or two rows in date order, none of them empty. A day off may be the only
+// one. Any fault drops the whole list, and the summary text shows as before.
 function scheduleGlance(raw: unknown): GlanceDay[] | undefined {
   if (!Array.isArray(raw) || !raw.length || raw.length > 2) return
   const rows: GlanceDay[] = []
-  let classes = false
   for (const row of raw) {
     if (!isModel(row)) return
     const { date, day, note, icons } = row
@@ -281,10 +282,9 @@ function scheduleGlance(raw: unknown): GlanceDay[] | undefined {
     // A token is a short lower-case word. Its shape is looked up in the stylesheet, never fetched.
     if (!Array.isArray(icons) || icons.length > 9 || !icons.every((icon) => isText(icon, 24) && /^[a-z]+(-[a-z]+)*$/.test(icon))) return
     if (day === null && !note.trim() && !icons.length) return
-    classes ||= day !== null && icons.length > 0
     rows.push({ date, day, note, icons })
   }
-  return classes ? rows : undefined
+  return rows
 }
 
 const conditions = new Set([
@@ -437,9 +437,10 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     const menus = lunchMenus(raw.lunchMenus)
     if (menus) entry.lunchMenus = menus
   }
+  if (kind === 'sensor' && (group === 'lunch' || group === 'schedule') && raw.schoolOut === true) entry.schoolOut = true
   if (group === 'schedule' && kind === 'sensor' && !/^un(available|known)$/.test(state ?? '')) {
     if (isModel(raw.scheduleCycle)) entry.scheduleCycle = raw.scheduleCycle
-    const glance = state === null ? undefined : scheduleGlance(raw.scheduleGlance)
+    const glance = state === null && !entry.schoolOut ? undefined : scheduleGlance(raw.scheduleGlance)
     if (glance) entry.scheduleGlance = glance
   }
   if (group === 'weather' && kind === 'weather' && state !== null) {
@@ -762,26 +763,27 @@ export function healthReadings(entries: readonly Entry[], now: number, offline: 
     : entries.map((row) => ['checker', 'dependency', 'appdaemon'].includes(row.kind) ? { ...row, state: null, healthReport: undefined } : row)
 }
 
+/** The largest whole unit of a time, as the original health card counts: 40s, 12m, 3h or 2d. */
+export function elapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  for (const [size, unit] of [[86_400, 'd'], [3600, 'h'], [60, 'm']] as const) {
+    if (seconds >= size) return Math.floor(seconds / size) + unit
+  }
+  return `${seconds}s`
+}
+
 function describeHeartbeat(label: string, state: string, now: number): Reading {
   const age = heartbeatAge(state, now)
   if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
-  if (age === 'stale') return { title: label, value: 'Stale', detail: `Last reported ${state}`, tone: 'on' }
+  const detail = `Last reported ${clockText(state, now)}`
+  if (age === 'stale') return { title: label, value: 'Stale', detail, tone: 'on' }
   // Independent clocks may differ slightly. Avoid inventing an exact elapsed time.
-  if (age < 0) return { title: label, value: 'Within 5s', detail: `Last reported ${state}`, tone: 'idle' }
-  const seconds = Math.floor(age / 1000)
-  const elapsed =
-    seconds < 60
-      ? `${seconds}s`
-      : seconds < 3600
-        ? `${Math.floor(seconds / 60)}m`
-        : seconds < 86_400
-          ? `${Math.floor(seconds / 3600)}h`
-          : `${Math.floor(seconds / 86_400)}d`
+  if (age < 0) return { title: label, value: 'Within 5s', detail, tone: 'idle' }
   const stale = age > HEARTBEAT_STALE_MS
   return {
     title: label,
-    value: stale ? `Stale · ${elapsed}` : `${elapsed} ago`,
-    detail: `Last reported ${state}`,
+    value: stale ? `Stale · ${elapsed(age)}` : `${elapsed(age)} ago`,
+    detail,
     tone: stale ? 'on' : 'idle',
   }
 }
@@ -862,7 +864,10 @@ export function describe(entry: Entry, now: number): Reading {
   const message = typeof a.message === 'string' && a.message !== '' ? a.message : null
   const access = accessState(entry)
   const unknown = state === 'unknown' || access?.status === 'unknown'
-  if (state === null || state === 'unavailable' || unknown) {
+  const school = kind === 'sensor' && (entry.group === 'lunch' || entry.group === 'schedule')
+  if (state === null || state === 'unavailable' || unknown || (school && state === 'error')) {
+    if (entry.schoolOut) return { title: label, value: 'No school. The next school day is not listed yet.', detail: '', tone: 'idle', note: true }
+    if (school) return { title: label, value: `${label} is not updating`, detail: '', tone: 'na', note: true }
     return { title: label, value: unknown ? 'Unknown' : UNAVAILABLE, detail: '', tone: 'na' }
   }
   if (entry.healthHeartbeat) return describeHeartbeat(label, state, now)

@@ -12,6 +12,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 PUBLISHER = "sensor.health_check_status"
 ATTRIBUTE = "checkers"
@@ -108,6 +109,15 @@ def _stamp(raw: object) -> str | None:
         except ValueError:
             pass
     return None
+
+
+_HOME_ZONE = ZoneInfo("America/New_York")
+
+
+def _since(results: Collection[_Result]) -> int | None:
+    """When the longest running fault began, in epoch seconds, as the deployed card counts it."""
+    stamps = [r.changed for r in results if r.state not in (None, "ok") and r.changed is not None]
+    return int(datetime.fromisoformat(min(stamps)).replace(tzinfo=_HOME_ZONE).timestamp()) if stamps else None
 
 
 def _value(raw: object) -> str | None:
@@ -337,6 +347,8 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
             }
             if data.muted is not None:
                 result.update(muted=data.muted, until=data.until)
+            if status not in (None, "ok") and (since := _since(data.results)) is not None:
+                result["since"] = since
             if index in history:
                 result["history"] = history[index]
             rows[key]["healthReport"] = result

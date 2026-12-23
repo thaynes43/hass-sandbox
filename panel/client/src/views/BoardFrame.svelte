@@ -1,7 +1,8 @@
 <script lang="ts">
   // The Board's display, read only: 132 cells in row order. A character is shown as written, and a to h is a colour.
   // A note says why the flaps are blank, so an empty board never looks like a broken one.
-  let { frame = ' '.repeat(132), note = '' }: { frame?: string; note?: string } = $props()
+  let { frame: cells, note }: { frame?: string; note?: string } = $props()
+  const frame = $derived(cells ?? ' '.repeat(132)) // A default in the line above would pull the proxy code into Home.
   const colors = ['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'white', 'black']
   // Separate rows before speaking them so words never run together at a line break.
   const description = $derived(frame.match(/.{22}/g)?.join(' ').replace(/([a-h])\1*/g, (_, code: string) => ' ' + colors[code.charCodeAt(0) - 97] + ' ').trim() || note || 'Blank board')

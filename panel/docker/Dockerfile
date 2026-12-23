@@ -47,6 +47,7 @@ COPY --from=gateway /opt/panel/venv /opt/panel/venv
 # Only the modules the connected runtime imports; the fixture server stays out.
 COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/art_frame.py \
+     panel/gateway/panel_gateway/countdown_style.py \
      panel/gateway/panel_gateway/art_reference.py \
      panel/gateway/panel_gateway/board_frame.py \
      panel/gateway/panel_gateway/climate_actions.py \
@@ -89,6 +90,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/protocol.py \
      panel/gateway/panel_gateway/room_exterior.py \
      panel/gateway/panel_gateway/room_facts.py \
+     panel/gateway/panel_gateway/room_icons.py \
      panel/gateway/panel_gateway/room_levels.py \
      panel/gateway/panel_gateway/room_power.py \
      panel/gateway/panel_gateway/device_controls.py \
@@ -101,6 +103,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/schedule_week.py \
      panel/gateway/panel_gateway/stills.py \
      panel/gateway/panel_gateway/summaries.py \
+     panel/gateway/panel_gateway/weather_home.py \
      panel/gateway/panel_gateway/transport.py \
      panel/gateway/panel_gateway/upstream.py \
      /app/panel/gateway/panel_gateway/
