@@ -5,7 +5,6 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { lunchChoice, lunchMonth, lunchWeek, type LunchAccess } from '../src/core/school-view.ts'
-import { readSchool } from '../src/core/school-wire.ts'
 import { readView, type LunchMenus } from '../src/core/view-model.ts'
 
 // Synthetic menus only. Wednesday 2031-10-29 10:00 in New York is 14:00 UTC.
@@ -29,7 +28,7 @@ const [NORTH, SOUTH, EAST] = MENUS.schools
 const base = { label: 'School', group: 'lunch', kind: 'sensor', state: null, attributes: {} }
 
 function parsed(lunchMenus: unknown, changes = {}) {
-  return readSchool(readView('home', { menu: { ...base, ...changes, lunchMenus } }).entries[0]).lunchMenus
+  return readView('home', { menu: { ...base, ...changes, lunchMenus } }).entries[0].lunchMenus
 }
 
 test('the week is Monday to Friday of the target week for every school, with blanks kept', () => {

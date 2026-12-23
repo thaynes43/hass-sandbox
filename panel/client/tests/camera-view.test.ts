@@ -35,6 +35,7 @@ test('only bound Home cameras in the open epoch can request pictures, with stabl
   }
 })
 
+// The gateway marks a camera on Home only, and with true only: its test_home_wire.py holds that contract.
 test('garage requires one marked Home camera and scopes every request to that opaque key', async t => {
   const named = { ...front, label: 'Garage' }
   const marked = { ...front, garageCamera: true }
@@ -42,12 +43,10 @@ test('garage requires one marked Home camera and scopes every request to that op
   const camera = garageCamera(home)
   assert.ok(camera)
   assert.equal(camera.key, 'garage')
-  for (const other of [{ ...named }, { ...marked, garageCamera: 1 },
-    { ...marked, kind: 'binary_sensor' }, { ...marked, group: 'garage' }]) {
+  for (const other of [{ ...named }, { ...marked, kind: 'binary_sensor' }, { ...marked, group: 'garage' }]) {
     assert.equal(garageCamera(readView('home', { other }).entries), undefined)
   }
   assert.equal(garageCamera(readView('home', { one: marked, two: marked }).entries), undefined)
-  assert.equal(garageCamera(readView('rooms/driveway-garage', { garage: marked }).entries), undefined)
   assert.equal(cameraDemand([{ ...camera, state: null }], live, 7, true), '')
   const { calls, open, tick, revoked } = rig(t)
   const feed = open(cameraDemand([camera], live, 7, true).split(','))

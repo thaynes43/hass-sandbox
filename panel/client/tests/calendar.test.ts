@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import test from 'node:test'
+import { readEvents } from '../src/core/agenda.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { sheetReading } from '../src/core/sheet-words.ts'
 import { readView } from '../src/core/view-model.ts'
@@ -13,6 +14,15 @@ function calendar(state: string | null, start?: string | number) {
     state,
     attributes: start === undefined ? {} : { start_time: start },
   }
+}
+
+// Home and the sheet put the calendars in order themselves, from the readings as they came.
+const order = (model: Record<string, object>, now: number) => {
+  const view = readView('home', model)
+  assert.equal(view.skipped, 0)
+  assert.deepEqual(view.entries.map(({ key }) => key), Object.keys(model))
+  const { events, empty, others } = readEvents(view.byGroup.calendar, now)
+  return { events: events.map(({ entry }) => entry.key), rest: [...empty, ...others].map(({ key }) => key) }
 }
 
 test('calendar keeps current readings first and preserves every source and tie', () => {
@@ -35,18 +45,20 @@ test('calendar keeps current readings first and preserves every source and tie',
     p_schedule: { ...calendar('off', '2031-12-14'), group: 'schedule' },
     q_schedule: { ...calendar('on', '2031-01-01'), group: 'schedule' },
   }
-  const view = readView('home', model)
-
-  assert.deepEqual(view.byGroup.calendar.map(({ key }) => key), [
-    'h_active', 'f_active', 'j_undated', 'e_tie', 'g_tie', 'c_upcoming', 'a_unknown', 'b_malformed', 'd_unavailable',
-    'i_missing', 'k_invalid_clock', 'l_invalid_offset', 'm_invalid_date_only', 'n_numeric', 'o_invalid_state',
-  ])
-  assert.deepEqual(view.entries.map(({ key }) => key), Object.keys(model))
-  assert.deepEqual(view.byGroup.schedule.map(({ key }) => key), ['p_schedule', 'q_schedule'])
-  assert.equal(view.skipped, 0)
+  assert.deepEqual(order(model, Date.parse('2031-01-15T12:00:00Z')), {
+    events: ['h_active', 'f_active', 'j_undated', 'e_tie', 'g_tie', 'c_upcoming'],
+    rest: ['a_unknown', 'b_malformed', 'd_unavailable', 'i_missing', 'k_invalid_clock', 'l_invalid_offset', 'm_invalid_date_only', 'n_numeric', 'o_invalid_state'],
+  })
+  assert.deepEqual(readView('home', model).byGroup.schedule.map(({ key }) => key), ['p_schedule', 'q_schedule'])
 })
 
-test('calendar compares offset instants with floating times and dates in the panel time zone', () => {
+test('of two events at one time, the one its calendar reports as on goes first', () => {
+  const during = { end_time: '2031-03-01T10:00:00Z', start_time: '2031-03-01T08:00:00Z' }
+  const model = { a: { ...calendar('off'), attributes: during }, b: { ...calendar('on'), attributes: during } }
+  for (const now of ['2031-03-01T07:00:00Z', '2031-03-01T09:00:00Z']) assert.deepEqual(order(model, Date.parse(now)).events, ['b', 'a'], now)
+})
+
+test('calendar compares offset instants with floating times and dates in the household time zone', () => {
   const model = {
     a_floating: calendar('off', '2031-12-14 01:00:00'),
     b_utc: calendar('off', '2031-12-14T08:30:00Z'),
@@ -54,14 +66,12 @@ test('calendar compares offset instants with floating times and dates in the pan
     d_offset: calendar('off', '2031-12-14T09:30:00+02:00'),
     e_offset: calendar('off', '2031-12-14T01:00:00-08:00'),
   }
-  const keys = () => readView('home', model).byGroup.calendar.map(({ key }) => key)
   const previousZone = env.TZ
   try {
-    env.TZ = 'UTC'
-    assert.deepEqual(keys(), ['c_all_day', 'a_floating', 'd_offset', 'b_utc', 'e_offset'])
-
-    env.TZ = 'America/Los_Angeles'
-    assert.deepEqual(keys(), ['d_offset', 'c_all_day', 'b_utc', 'a_floating', 'e_offset'])
+    for (const zone of ['America/New_York', 'UTC', 'America/Los_Angeles']) {
+      env.TZ = zone
+      assert.deepEqual(order(model, Date.parse('2031-12-01T12:00:00Z')).events, ['c_all_day', 'a_floating', 'd_offset', 'b_utc', 'e_offset'], zone)
+    }
   } finally {
     if (previousZone === undefined) delete env.TZ
     else env.TZ = previousZone
@@ -71,15 +81,16 @@ test('calendar compares offset instants with floating times and dates in the pan
 test('calendar displays unreadable starts as sent and preserves all-day dates and availability', () => {
   const invalid = '2031-02-29T08:00:00Z'
   const now = Date.parse('2031-03-01T08:00:00Z')
-  const { entries } = readView('home', {
+  const { byGroup } = readView('home', {
     invalid: calendar('off', invalid),
     date_only: calendar('off', '2031-12-14'),
     no_start: calendar('off', '  '),
     active: calendar('on'),
     unavailable: calendar('unavailable', '2031-03-01T08:00:00Z'),
   })
-  assert.deepEqual(entries.map((entry) => sheetReading(entry, now).value), [
-    'Now', '2031-12-14', invalid, 'No start reported', 'Unavailable',
-  ])
-  assert.deepEqual(attributeRows(entries[2], now), [['Starts', invalid]])
+  const words = Object.fromEntries(byGroup.calendar.map((entry) => [entry.key, sheetReading(entry, now).value]))
+  assert.deepEqual(words, {
+    active: 'Now', date_only: '2031-12-14', invalid, no_start: 'No start reported', unavailable: 'Unavailable',
+  })
+  assert.deepEqual(attributeRows(byGroup.calendar.find(({ key }) => key === 'invalid')!, now), [['Starts', invalid]])
 })

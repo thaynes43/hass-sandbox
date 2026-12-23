@@ -26,6 +26,7 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
+  ['a changed Arrange import', 'src/App.svelte', "void import('./views/ArrangeBar.svelte')", "void import('./Other.svelte')", /R11.*untraced component ArrangeBar/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
   ['a changed dismiss import', 'src/views/MovieGlance.svelte', "void import('./MovieDismiss.svelte')", "void import('./Other.svelte')", /R11.*untraced component Dismiss/],
   ['a dismiss cross on a display that only looks', 'src/views/MovieGlance.svelte', 'room > 2 && $homeActs', 'room > 2', /R11.*untraced component Dismiss/],
