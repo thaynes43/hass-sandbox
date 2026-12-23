@@ -24,7 +24,14 @@ from tests.test_calendar_actions import (
     FixedClockCard,
     rest_event,
 )
-from tests.test_calendar_feed import CAL_ATTRS, FakeFetcher, body
+from tests.test_calendar_feed import (
+    CAL_ATTRS,
+    SERVICE_DISPLAY,
+    SERVICE_TITLE,
+    UNSAFE_SERVICE_TITLES,
+    FakeFetcher,
+    body,
+)
 from tests.test_card_http import Cards, module
 from tests.test_lan_controls import FIRST, READER, SECOND, approval, identities
 from tests.test_room_device_policy import LAMP, ROOM, binding
@@ -109,6 +116,32 @@ async def test_viewer_and_wall_get_the_same_minimal_page_only_on_the_read_route(
         event = source["events"][0]
         assert source["create"] and source["revision"] and event["revision"] and event["edit"] and event["remove"]
         assert event["location"] == "Park" and event["notes"] == "Bring drinks"
+        assert not r.ha.service_calls
+
+
+@async_test
+async def test_month_display_separators_never_make_a_hidden_title_actionable(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Unique IDs and a normal, editable event prove that the title policy is the only restriction.
+    rows = [
+        rest_event({**SAVED, "uid": f"event-{index}", "summary": title})
+        for index, title in enumerate((SERVICE_TITLE, *UNSAFE_SERVICE_TITLES))
+    ]
+    fetcher = FakeFetcher(body([*rows, rest_event(SAVED)]))
+    async with calendars(monkeypatch, fetcher) as r:
+        _, guest = await r.display_epoch(READER)
+        _, wall = await r.display_epoch()
+        viewer = await r.request(guest, address=READER, path=PATH, raw=request())
+        controller = await r.request(wall, raw=request())
+        for reply, can_write in ((viewer, False), (controller, True)):
+            assert reply.status_code == 200
+            events = reply.json()["calendars"][0]["events"]
+            expected = [SERVICE_DISPLAY] + [""] * len(UNSAFE_SERVICE_TITLES) + ["Lunch"]
+            assert [event["title"] for event in events] == expected
+            for event in events[:-1]:
+                assert event["revision"] is None and not event["edit"] and not event["remove"]
+            normal = events[-1]
+            assert normal["edit"] is can_write
+            assert normal["remove"] is can_write
         assert not r.ha.service_calls
 
 
