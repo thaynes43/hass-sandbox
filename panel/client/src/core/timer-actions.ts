@@ -257,7 +257,7 @@ export function createTimerControls({ epoch, current, request, onStop, now = Dat
       if (!grantFor(slot)) {
         await read(at)
         // It changed once more before the answer: that answer is not about it either.
-        if (live[slot]?.run === run && live[slot] !== asked[slot] && --press.tries) continue
+        if (line.includes(press) && live[slot]?.run === run && live[slot] !== asked[slot] && --press.tries) continue
       }
       if (line.includes(press) && fresh()) await send(press, at)
       publish()

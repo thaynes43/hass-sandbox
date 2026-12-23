@@ -101,13 +101,13 @@ export interface ReadOnlySessionState {
    */
   denied: boolean
   stats: SessionStats
+  /** The card actions this Home may use, such as `timer`. Only a session with grants has them. */
+  readonly cards?: readonly string[]
 }
 
 export interface SessionState extends ReadOnlySessionState {
   /** Exact actions from this view's accepted snapshot, absent once revoked. */
   readonly grants?: readonly string[]
-  /** The card actions this Home may use, such as `timer`. They come and go with the grants. */
-  readonly cards?: readonly string[]
   /**
    * The model with optimistic values of commands still in flight laid over it.
    * Once a command ends, however it ends, this is the model again.

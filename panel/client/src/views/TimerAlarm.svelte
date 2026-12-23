@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
   import { timerEpoch } from '../core/card-epoch.ts'
   import type { SlotControls, TimerControls, TimerOp } from '../core/timer-actions.ts'
   import type { Chime } from '../core/timer-chime.ts'
@@ -7,7 +6,7 @@
   import type { TimerBoard, TimerSlot, TimerSlotView } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
   import { detail, foreground, now, session, storage, view } from '../shell/runtime.ts'
-  import { devicePress } from './device-press.ts'
+  import { devicePress, firstTouch } from './device-press.ts'
 
   // The whole Timers card while a timer runs, waits or rings: one row for each, with its buttons
   // where this display may act. A tap anywhere else opens the sheet.
@@ -22,57 +21,39 @@
   const { press, move, cancel, keyPress, invoke } = devicePress()
 
   // The card only draws. What sends, waits and confirms loads with the first touch of a button.
-  // Until it is here, the touches and every change of the timers wait in their order.
   let controls = $state.raw<TimerControls>()
-  let steps: ((controls: TimerControls) => void)[] | undefined
-  /** A button pressed before that, and a timer whose press was lost because it could not load. */
-  let felt = $state.raw('')
-  let lost = $state.raw<string | TimerSlot>('')
   const panel = $derived(controls?.view)
-  function tell(step: (controls: TimerControls) => void) {
-    if (controls) step(controls)
-    else steps?.push(step)
-  }
+  /** The button whose press waits for that, and the timer that lost one because it could not load. */
+  let felt = $state.raw<{ slot: TimerSlot; op: TimerOp }>()
+  let lost = $state.raw<TimerSlot>()
+  const code = firstTouch(() => import.meta.env.VITE_PANEL_CONTROLS === '1' ? import('../core/timer-send.ts') : Promise.reject(),
+    state => lost = state === 'failed' ? felt?.slot : undefined)
+  let slots: readonly TimerSlotView[] = []
   $effect(() => {
-    const { slots } = board
-    untrack(() => tell(made => made.observe(slots)))
+    slots = board.slots
+    controls?.observe(slots)
   })
   $effect(() => {
     void epoch
     return () => {
       controls?.destroy()
-      controls = steps = undefined
-      felt = ''
+      controls = lost = undefined
     }
   })
-  function load() {
-    if (controls || steps) return
-    const { slots } = board
-    const mine: typeof steps = steps = [made => made.observe(slots)]
-    lost = ''
-    const at = epoch
-    import('../core/timer-send.ts').then(({ timerControls }) => {
-      const made = timerControls(at, slot => chime?.quiet(slot))
-      for (const step of mine) step(made)
-      if (steps !== mine) return made.destroy()
-      controls = made
-      steps = undefined
-      felt = ''
-    }, () => {
-      if (steps !== mine) return
-      steps = undefined
-      lost = felt && Number(felt.at(-1)) as TimerSlot
-      felt = ''
-    })
-  }
-  /** The handle of one touch: it acts on the timer that was on screen as the finger landed. */
+  /** The handle of one touch. It acts on the timer that was on screen as the finger landed, or says that it changed. */
   function hold(slot: TimerSlot, op: TimerOp) {
-    load()
-    let act: (() => void) | undefined
-    tell(made => act = made.hold(slot, op))
+    code.wake()
+    const [seen, at, act] = [slots, epoch, controls?.hold(slot, op)]
     return () => {
-      if (steps) felt = op + slot
-      tell(() => act?.())
+      felt = { slot, op }
+      void code.press(({ timerControls }) => {
+        if (act) return act()
+        const made = controls ??= timerControls(at, slot => chime?.quiet(slot))
+        made.observe(seen)
+        const late = made.hold(slot, op)
+        made.observe(slots)
+        late()
+      }, () => at === epoch).then(() => felt = undefined)
     }
   }
 
@@ -80,7 +61,9 @@
   const sound = $derived(chime?.status)
   const muted = $derived($sound === 'off' || $sound === 'blocked')
   $effect(() => {
-    if (acts && firstRing) void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
+    if (import.meta.env.VITE_PANEL_CONTROLS === '1' && acts && firstRing) {
+      void import('../core/timer-chime.ts').then(module => chime = module.pageChime({ session, storage, view }), () => {})
+    }
   })
 
   function open() {
@@ -90,7 +73,7 @@
 </script>
 
 {#snippet button(slot: TimerSlot, op: TimerOp, name: string, text: string, own?: SlotControls, busy = false, armed = false)}
-  <button type="button" class="kt-button" class:kt-busy={busy || armed || felt === op + slot} data-op={op} data-testid="timer{slot}-tile-{op}" aria-label={name} aria-busy={busy}
+  <button type="button" class="kt-button" class:kt-busy={busy || armed || (felt?.slot === slot && felt.op === op)} data-op={op} data-testid="timer{slot}-tile-{op}" aria-label={name} aria-busy={busy}
     disabled={own && !own.act[op]} onpointerdown={event => press(event, hold(slot, op))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, hold(slot, op))} onclick={event => invoke(event, () => hold(slot, op)())}>
     {#if text}{text}{#if armed && lone}<span class="kt-wide">&nbsp;to cancel</span>{/if}{:else}<Icon name="close" />{/if}
@@ -117,11 +100,11 @@
             <button type="button" class="kt-ring" data-testid="timer{slot}-tile-stop" aria-busy={!!own?.sending} disabled={own && !own.act.stop}
               onpointerdown={event => press(event, hold(slot, 'stop'))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
               onkeydown={event => keyPress(event, hold(slot, 'stop'))} onclick={event => invoke(event, () => hold(slot, 'stop')())}
-            >{@render rung(row, own?.sending || felt === 'stop' + slot ? 'Stopping…' : note)}</button>
+            >{@render rung(row, own?.sending || felt?.slot === slot ? 'Stopping…' : note)}</button>
           {:else}
             <div class="kt-ring">{@render rung(row, '')}</div>
           {/if}
-          {#if chime && muted && slot === firstRing}
+          {#if acts && chime && muted && slot === firstRing}
             <button type="button" class="kt-sound" data-testid="alarm-sound" onclick={chime.tap}>{$sound === 'off' ? 'Turn on sound' : 'Tap for sound'}</button>
           {/if}
         {:else}

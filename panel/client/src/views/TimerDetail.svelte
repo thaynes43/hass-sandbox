@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import FactCard from './FactCard.svelte'
   import { timerEpoch } from '../core/card-epoch.ts'
   import { pageChime } from '../core/timer-chime.ts'
@@ -16,10 +16,11 @@
   // A timer's name is on its slot already.
   const others = $derived(board.others.filter(({ kind }) => !board.slots.length || kind !== 'input_text'))
 
+  const live = session.state
   // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
-  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' && session.state.get().cards?.includes('timer') ? timerEpoch() : undefined
-  const chime = epoch === undefined ? null : pageChime({ view, session, storage })
-  const controls = chime && timerControls(epoch, chime.quiet)
+  const epoch = import.meta.env.VITE_PANEL_CONTROLS === '1' && untrack(() => $live.cards)?.includes('timer') ? timerEpoch() : undefined
+  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' && epoch !== undefined ? pageChime({ view, session, storage }) : null
+  const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' && chime ? timerControls(epoch, chime.quiet) : null
   const panel = controls?.view
   const sound = chime?.status
   $effect(() => controls?.observe(board.slots))
