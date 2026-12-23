@@ -196,7 +196,7 @@ def test_current_read_has_exactly_the_asked_size_and_no_metadata() -> None:
     assert b"SyntheticCam" not in data and b"synthetic-comment" not in data
 
 
-@pytest.mark.parametrize(("size", "most"), [("-432x554", 44_100), ("-286x334", 17_600), ("-900x700", 116_000)])
+@pytest.mark.parametrize(("size", "most"), [("-432x554", 44_100), ("-286x334", 17_600), ("-900x700", 96_000), ("-774x1033", 96_000)])
 def test_detailed_frame_keeps_its_size_and_a_byte_limit_per_pixel(size: str, most: int) -> None:
     pixels = random.Random(42).randbytes(600 * 800 * 3)
     buf = io.BytesIO()
