@@ -102,9 +102,10 @@ const CHOICE = '$state.raw<MoviePick | null>(null)'
 interface Held { held?: MovieLists; extra?: MovieExtra; loading?: boolean; missing?: string; asking?: boolean; note?: string; showHidden?: boolean; day?: string }
 
 /** The view's own server render with a title already open. The image, icon, fact card and requests are stand-ins. */
-async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0): Promise<string> {
+async function drawn(entries: readonly MovieEntry[], pick: MoviePick | null, state: Held = {}, now = 0, controls = true): Promise<string> {
   assert.ok(view.includes(CHOICE))
   let source = view.replace(CHOICE, `$state.raw<MoviePick | null>(${JSON.stringify(pick)})`)
+  source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', controls ? "'1'" : "'0'")
   for (const [name, value] of Object.entries(state)) {
     const start = new RegExp(`(let ${name} = \\$state\\.raw(?:<[^>]*>)?)\\([^)]*\\)`)
     assert.match(source, start)
@@ -178,6 +179,12 @@ const open = pickOf(row('Harbor'))
 test('a display that only looks is offered no command', async () => {
   const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open)
   assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes)|Loading/)
+})
+
+test('the viewer keeps title facts and has no commands even with prefilled list data', async () => {
+  const html = await drawn([sensor([row('Harbor', { details: FACTS })])], open, { held: LISTS, extra: EXTRA }, noon, false)
+  assert.match(html, /PG-13/)
+  assert.doesNotMatch(html, /movie-(?:tools|like|dismiss|refresh|hidden|showtimes)|A port town waits/)
 })
 
 test('an open title shows its synopsis, its chosen day and its own like', async () => {

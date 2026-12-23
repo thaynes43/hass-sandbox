@@ -83,7 +83,9 @@
 
 <svelte:window {onkeydown} />
 
-<CountdownSettings available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} bind:managing />
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1'}
+  <CountdownSettings available={faces.length === 1 && faces[0].sheet.reading.tone !== 'na'} bind:managing />
+{/if}
 {#if !managing}
 <div class="page scroll" data-testid="countdown-detail" bind:this={root}>
   {#each faces as face (face.sheet.entry.key)}

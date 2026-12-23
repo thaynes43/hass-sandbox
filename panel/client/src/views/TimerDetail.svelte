@@ -14,21 +14,20 @@
   const board = $derived(timerBoard(entries, now))
 
   // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
-  const controls = createTimerControls({
+  const controls = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createTimerControls({
     epoch: cardEpoch(), current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('timer', epoch, body),
-  })
-  const panel = controls.view
-  const chime = pageChime({ view, session, storage })
-  const sound = chime.status
-  $effect(() => controls.observe(board.slots))
-  onDestroy(controls.destroy)
+  }) : null
+  const panel = controls?.view
+  const chime = import.meta.env.VITE_PANEL_CONTROLS === '1' ? pageChime({ view, session, storage }) : null
+  const sound = chime?.status
+  $effect(() => controls?.observe(board.slots))
+  if (controls) onDestroy(controls.destroy)
 </script>
 
 <div class="board" data-testid="timer-detail" data-slots={board.slots.length}>
   {#if board.slots.length > 0}
-    <div class="slots" class:tall={$panel.mode !== 'view'}>
+    <div class="slots" class:tall={!!$panel && $panel.mode !== 'view'}>
       {#each board.slots as slot (slot.slot)}
-        {@const { ops, armed, sending, note } = $panel.slots[slot.slot]}
         <section class="card slot" data-timer={slot.slot} data-status={slot.status}>
           <article class="main" data-testid="detail-{slot.timer.key}" data-tone={slot.tone}>
             <h2 class="ell">{slot.name}</h2>
@@ -37,9 +36,10 @@
           </article>
           <article class="ring" data-testid="detail-{slot.ring.key}">
             <h2 class="grow ell">Timer {slot.slot}</h2>
-            <p class="ell" role="status" data-testid="timer{slot.slot}-note">{note || (slot.status === 'ringing' ? 'Alarm on' : slot.ringText)}</p>
+            <p class="ell" role="status" data-testid="timer{slot.slot}-note">{$panel?.slots[slot.slot].note || (slot.status === 'ringing' ? 'Alarm on' : slot.ringText)}</p>
           </article>
-          {#if $panel.mode !== 'view'}
+          {#if controls && $panel && $panel.mode !== 'view'}
+            {@const { ops, armed, sending } = $panel.slots[slot.slot]}
             <div class="actions">
               {#if slot.status === 'ringing'}
                 <button type="button" class="chip primary" data-testid="timer{slot.slot}-stop" aria-busy={sending === 'stop'}
@@ -56,14 +56,14 @@
       {/each}
     </div>
     <div class="row">
-      {#if $sound !== 'unsupported'}
+      {#if chime && $sound !== 'unsupported'}
         <button type="button" class="chip" class:tint={$sound === 'on'} class:warn={$sound === 'blocked'} data-testid="timer-sound"
           aria-pressed={$sound === 'on'} onclick={chime.tap}>
           {$sound === 'on' ? 'Sound on' : $sound === 'blocked' ? 'Tap for sound' : 'Turn on sound'}
         </button>
         <p class="muted">Chimes on this screen while Home is open.</p>
       {/if}
-      {#if $panel.mode === 'view'}
+      {#if !$panel || $panel.mode === 'view'}
         <p class="muted" data-testid="timer-view-only">View only. Timer buttons are not available here.</p>
       {/if}
     </div>

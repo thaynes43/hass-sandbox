@@ -20,8 +20,9 @@
 
   // A display without an epoch only looks. Everything below stays empty for it, as it
   // does when the first read fails, and the sheet is then the plain list it always was.
-  const epoch = cardEpoch()
-  const requests = epoch === undefined ? null
+  const interactive = import.meta.env.VITE_PANEL_CONTROLS === '1'
+  const epoch = interactive ? cardEpoch() : undefined
+  const requests = !interactive || epoch === undefined ? null
     : movieRequests(cardRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
   let held = $state.raw<MovieLists | null>(null)
   let extra = $state.raw<MovieExtra | null>(null)
@@ -32,19 +33,21 @@
   let asking = $state.raw(false)
   let showHidden = $state.raw(false)
   let day = $state.raw('')
-  const mine = $derived(titleOf(held, chosen?.row))
+  const mine = $derived(interactive ? titleOf(held, chosen?.row) : undefined)
   const more = $derived(extra && extra.key === mine?.key ? extra : null)
-  const facts = $derived(chosen?.row ? titleFacts(withExtra(chosen.row, more)) : null)
-  const days = $derived(daysLeft(more, now))
+  const facts = $derived(chosen?.row ? titleFacts(interactive ? withExtra(chosen.row, more) : chosen.row) : null)
+  const days = $derived(interactive ? daysLeft(more, now) : [])
   const can = (action: string) => !!held?.actions.includes(action)
 
   // Home's titles changing is the sign that the keys, likes and hidden titles did too.
-  const mark = $derived(listMark(entries.find(entry => entry.movieRows)?.movieRows))
-  $effect(() => {
-    void mark
-    untrack(() => void read())
-  })
-  onMount(() => () => requests?.close())
+  if (interactive) {
+    const mark = $derived(listMark(entries.find(entry => entry.movieRows)?.movieRows))
+    $effect(() => {
+      void mark
+      untrack(() => void read())
+    })
+    onMount(() => () => requests?.close())
+  }
 
   async function read() {
     if (!requests) return
@@ -58,10 +61,12 @@
 
   // The chosen title's own request, sent once its key is known.
   const wanted = $derived(can('detail') ? mine?.key : undefined)
-  $effect(() => {
-    const key = wanted
-    if (key) untrack(() => void look(key))
-  })
+  if (interactive) {
+    $effect(() => {
+      const key = wanted
+      if (key) untrack(() => void look(key))
+    })
+  }
 
   async function look(key: string) {
     if (!requests || extra?.key === key) return
@@ -136,7 +141,7 @@
 
 <div class="movies" class:illustrated class:open={!!chosen || !!held || !!note} data-testid="movie-detail" role="presentation" {onkeydown} bind:this={sheet}>
   <!-- What became of a write stays on screen, even when the lists cannot be read after it. -->
-  {#if held || note}
+  {#if interactive && (held || note)}
     <div class="tools" data-testid="movie-tools">
       {#if can('refresh')}<button type="button" class="chip" data-testid="movie-refresh" disabled={!!pending} onclick={() => write('refresh')}>Refresh</button>{/if}
       {#if held?.hidden.length}
@@ -175,11 +180,11 @@
               <p>{line}</p>
             {/each}
             {#if facts.tagline}<p class="muted">“{facts.tagline}”</p>{/if}
-            {#if more?.facts.summary}<p data-testid="movie-summary">{more.facts.summary}</p>{/if}
-            {#if wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
-            {:else if missing && !more}<p class="muted" role="status">{missing}</p>{/if}
+            {#if interactive && more?.facts.summary}<p data-testid="movie-summary">{more.facts.summary}</p>{/if}
+            {#if interactive && wanted && loading && !more}<p class="muted" role="status">Loading details…</p>
+            {:else if interactive && missing && !more}<p class="muted" role="status">{missing}</p>{/if}
             {#if facts.showing && !more && !(wanted && loading)}<p>A local theater lists showtimes. The times are not available on this display.</p>{/if}
-            {#if mine}
+            {#if interactive && mine}
               <div class="tools">
                 {#if asking}
                   <span>Dismiss this title?</span>
@@ -194,7 +199,7 @@
             {/if}
           </div>
         </div>
-        {#if more && (days.length || more.showtimes.note)}
+        {#if interactive && more && (days.length || more.showtimes.note)}
           <div class="shows" data-testid="movie-showtimes">
             <h2>Showtimes</h2>
             {#if more.showtimes.note}<p class="muted">{more.showtimes.note}</p>{/if}
