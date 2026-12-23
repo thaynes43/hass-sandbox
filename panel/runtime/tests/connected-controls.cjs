@@ -455,6 +455,44 @@ async function check(browser, fixture, send) {
     }
 
     await wall.visit(room)
+    // Start on nested text. Real touch capture moves from that span to the
+    // button on drag, which a mouse or a synthetic pointer event won't test.
+    const tile = wall.id('entry-' + key)
+    await tile.scrollIntoViewIfNeeded()
+    const touch = await wall.context.newCDPSession(wall.page)
+    const finger = (type, x, y) => touch.send('Input.dispatchTouchEvent', {
+      type, touchPoints: x === undefined ? [] : [{ id: 1, x, y }],
+    })
+    const caption = await tile.locator('.name').boundingBox()
+    const x = caption.x + 5
+    const y = caption.y + caption.height / 2
+    await finger('touchStart', x, y)
+    await wall.id('device-detail').waitFor()
+    await finger('touchEnd')
+    assert.equal((await send('controls stats')).controlCalls.length, calls, 'a hold only opens details')
+    await wall.id('detail').getByTestId('back').tap()
+    await wall.id('device-detail').waitFor({ state: 'hidden' })
+    await tile.scrollIntoViewIfNeeded()
+    const box = await tile.locator('..').boundingBox()
+    await perform(key + '.level', { percent: 80 }, {
+      domain: 'light', service: 'turn_on', target: { entity_id: entity }, service_data: { brightness: 204 },
+    }, async () => {
+      await finger('touchStart', x, y)
+      await finger('touchMove', x + 22, y)
+      await finger('touchMove', box.x + box.width * 0.8, y)
+      await tile.getByText('Release for 80%').waitFor()
+      await delay(140) // settle at the chosen level before releasing
+      assert.equal((await send('controls stats')).controlCalls.length, calls, 'a drag waits for release')
+      await finger('touchEnd')
+    }, async state => {
+      assert.equal(state.controlBrightness, 255)
+    }, async () => {
+      await tile.getByText(/On.*80%/).waitFor()
+      assert.equal(await wall.id('device-detail').count(), 0, 'release must not open details')
+    })
+    // Chromium suppresses the click immediately following a swipe.
+    await wall.observed.pace()
+    await touch.detach()
     await wall.id('entry-' + shade.key).tap()
     await wall.id('device-detail').waitFor()
     await perform(shade.key + '.shade_open', {}, {
@@ -567,7 +605,7 @@ async function check(browser, fixture, send) {
       await wall.id('detail').getByTestId('back').tap()
       await spectator.id('detail').getByTestId('back').tap()
     }
-    assert.equal((await send('controls stats')).controlCalls.length, 11)
+    assert.equal((await send('controls stats')).controlCalls.length, 12)
     wall.observed.audit()
     spectator.observed.audit()
   } catch (error) {

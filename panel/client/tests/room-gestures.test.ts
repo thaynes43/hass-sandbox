@@ -86,6 +86,16 @@ test('a slide previews under the finger and sends one level on release', () => {
   assert.equal(slide.slid(), true, 'the click after a slide must not open details')
 })
 
+test('a caption can hand a touch slide to the button without losing the preview', () => {
+  const { slide, shown, calls } = sliding(LAMP)
+  slide.move(at(320))
+  slide.lost(at(320, 230, { target: new EventTarget() }))
+  slide.lost(at(320, 230, { target, pointerId: 2 }))
+  assert.deepEqual(shown, [55])
+  slide.up(at(380))
+  assert.deepEqual(calls, [[LAMP + '.level', { percent: 70 }]])
+})
+
 test('taps, scrolls, diagonals, exits and cancelled or foreign pointers send nothing', () => {
   const paths: [string, (slide: ReturnType<typeof levelSlide>) => void][] = [
     ['tap', s => s.up(at(300))],
@@ -93,6 +103,8 @@ test('taps, scrolls, diagonals, exits and cancelled or foreign pointers send not
     ['scroll, then sideways', s => { s.move(at(303, 245)); s.move(at(480, 245)); s.up(at(480, 245)) }],
     ['steep diagonal', s => { s.move(at(314, 239)); s.up(at(314, 239)) }],
     ['left the tile', s => { s.move(at(400)); s.move(at(400, 320)); s.move(at(400)); s.up(at(400)) }],
+    ['button lost capture', s => { s.move(at(400)); s.lost(at(400, 230, { target })); s.up(at(400)) }],
+    ['capture refused', s => { s.move(at(400, 230, { currentTarget: { setPointerCapture() { throw new Error() } } })); s.up(at(400)) }],
     ['pointercancel', s => { s.move(at(400)); s.cancel(); s.up(at(400)) }],
     ['another pointer', s => { s.move(at(400, 230, { pointerId: 2 })); s.up(at(400, 230, { pointerId: 2 })) }],
     ['synthetic', s => { s.move(at(400, 230, { isTrusted: false })); s.up(at(400)) }],

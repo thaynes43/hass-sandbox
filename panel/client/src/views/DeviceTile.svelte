@@ -104,7 +104,7 @@
   {#if !activation}
     <button type="button" class="tile-detail" class:whole={!action} data-testid="entry-{entry.key}" data-tone={reading.tone}
       onpointerdown={pressCaption} onpointermove={event => { hold.move(event); slide.move(event) }}
-      onpointerup={event => { hold.stop(); slide.up(event) }} onpointercancel={release} onlostpointercapture={slide.cancel}
+      onpointerup={event => { hold.stop(); slide.up(event) }} onpointercancel={release} onlostpointercapture={slide.lost}
       onblur={release} oncontextmenu={event => hold.menu(event, open)}
       onclick={event => { if (!event.detail || !slide.slid()) open() }}>
       {#if !action}{@render symbol()}{/if}{@render caption()}

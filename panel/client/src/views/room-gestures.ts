@@ -127,12 +127,22 @@ export function levelSlide(show: (percent: number | null) => void) {
       if (dy > TAP_SLOP) return cancel()
       if (dx < SLIDE_START || dx < dy * 2) return
       slid = true
-      ;(event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId)
+      const button = event.currentTarget as HTMLElement | null
+      try {
+        button?.setPointerCapture?.(event.pointerId)
+      } catch {
+        return cancel()
+      }
     } else if (event.clientY < drag.box.top - SLIDE_EXIT || event.clientY > drag.box.bottom + SLIDE_EXIT) {
       return cancel()
     }
     drag.percent = levelAt(event.clientX, drag.box, drag.steps, !!drag.off)
     show(drag.percent)
+  }
+  function lost(event: PointerEvent) {
+    // Touch implicitly captures the text span. Its loss bubbles when the
+    // button takes over the slide. Only losing the button cancels it.
+    if (event.target === event.currentTarget && event.pointerId === drag?.pointer) cancel()
   }
   function up(event: PointerEvent) {
     if (!drag || drag.pointer !== event.pointerId || !event.isTrusted) return
@@ -149,5 +159,5 @@ export function levelSlide(show: (percent: number | null) => void) {
     const level = controls?.level(entry)
     if (drag.entry !== entry || !level?.enabled || level.pending || level.value !== drag.source) cancel()
   }
-  return { down, move, up, cancel, check, slid: () => slid }
+  return { down, move, up, lost, cancel, check, slid: () => slid }
 }
