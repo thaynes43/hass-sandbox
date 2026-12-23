@@ -14,7 +14,7 @@
   import { GLANCE_MS, movieGlance, turnShelf, type ShelfHold, type ShelfTurn } from '../core/movie-view.ts'
   import { noticeCard } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { accessState, boardNote, describe, healthReadings, isCheck } from '../core/view-model.ts'
+  import { accessState, boardNote, describe, healthFact, healthReadings, isCheck } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { civilToday } from '../core/civil.ts'
   import CalendarGlance from './CalendarGlance.svelte'
@@ -74,6 +74,7 @@
   const label = $derived(
     face === 'garage' ? 'Garage Doors' : face === 'countdown' ? 'Countdown' : [...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].find((slot) => slot.id === face)?.label ?? face,
   )
+  const half = $derived(EVERYDAY_LAYOUT.places[place]?.fit === 'half')
   const room = $derived(place >= 0 ? (PLACE_ROWS[place] ?? 3) : (FIXED_LINES[group] ?? 3))
   // Keep each garage door in the same place when its state changes.
   const doors = $derived(group === 'garage' ? entries.filter(accessState) : [])
@@ -85,13 +86,15 @@
   const floors = $derived(thermostats.slice(0, 2))
   /** One line has no room for the longer word. */
   const reached = (text: string) => text.replace('Unavailable', 'Offline').replace('unavailable', 'offline')
-  // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do.
+  // The reading under the name: what the doors or locks add up to, how the cameras are, what the thermostats do,
+  // and whether all checks are well in a place too narrow to list them.
   // One lock that is not as expected gives the card its own name and state.
   const one = $derived(counts[0]?.entry)
   const doing = $derived([...new Set(thermostats.map((entry) => climateGlance(entry).doing))])
   const fact = $derived(one ? reached(describe(one, $now).value)
     : counts.length ? (counts[0].status === 'closed' ? 'Closed' : reached(counts[0].text) + (more ? ` +${more}` : ''))
     : group === 'cameras' && entries.length ? (lost ? `${lost} offline` : 'All online')
+    : checks && half ? healthFact(entries)
     : reached(doing.length > 1 ? 'Mixed' : doing[0] ?? ''))
   // A short place holds the facts beside the icon. While arranging it holds only the heading.
   const facts = $derived(!!fact && (room > 2 || !$arrange.on))
@@ -99,7 +102,9 @@
   /** The surface behind a lock or a door: blue while it moves, red for a fault, amber for anything else to look at. */
   const surface = (flag?: string, status?: string | null) =>
     status === 'moving' ? 'tint busy' : flag === 'fail' ? flag : flag && 'warn'
-  const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
+  // The rows left under the reading and the cells, on the lower display too. What a cell says needs no row.
+  const left = $derived(room - (fact ? 2 : 0) - (doors.length || floors.length ? 2 : 0))
+  const plan = $derived(planCard(entries.filter((entry) => ![...doors, ...floors].includes(entry)), left, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
@@ -112,7 +117,7 @@
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
   // Lunch and Schedule: the gateway's ready card. Its day words hold only while its today is still today.
   const school = $derived(entries.length === 1 ? entries[0].schoolCard : undefined)
-  const fresh = $derived(!!school && school.today === civilToday($now))
+  const fresh = $derived(school?.today === civilToday($now))
   const lunch = $derived(group === 'lunch' && (school?.when || school?.rows.length) ? school : null)
   const schedule = $derived(group === 'schedule' && school?.rows.length ? school : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
@@ -214,9 +219,9 @@
       <span class="cal-open" data-testid="calendar-open">
         <span>{previewCue(agenda, visible)}</span>
       </span>
-    {:else if checks}
+    {:else if checks && !half}
       {@const beat = plan.rows[0]?.entry}
-      <span class="beat">AppDaemon<span> · {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
+      <span class="beat">AppDaemon <span>· {beat?.healthHeartbeat ? describe(beat, healthTime).value : 'Unknown'}</span></span>
     {:else if lunch}
       {#if lunch.flag}<span class="tag" data-testid="lunch-stale">{lunch.flag}</span>{/if}
       <span class="meal-date" data-testid="lunch-date">{fresh ? lunch.when : ''}{lunch.title}</span>
@@ -277,7 +282,7 @@
       <span class="note l{row.lines}" class:dense={row.dense} data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         {reading.value}
       </span>
-    {:else if plan.tall && EVERYDAY_LAYOUT.places[place]?.fit !== 'half'}
+    {:else if plan.tall && !half}
       <span class="reading tall" data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         <span class="ell">{reading.title}</span>
         <span class="sub">
@@ -296,7 +301,7 @@
   {/each}
   {#if entries.length === 0}
     <span class="reading muted">Nothing reported</span>
-  {:else if plan.hidden > 0 && plan.rows.length < room}
+  {:else if plan.hidden > 0 && plan.rows.length < left}
     <span class="reading more">
       {plan.hidden} more{plan.hiddenAttention ? ` · ${plan.hiddenAttention} need${plan.hiddenAttention === 1 ? 's' : ''} attention` : ''}<Icon name="next" />
     </span>

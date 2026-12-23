@@ -126,7 +126,7 @@ span.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; li
 .brief > .cells > span { padding-block: 0; }
 /* Half a column has room for the cells alone. */
 .home .place[data-fit='half'] > .brief:has(> .cells) { grid-template: 100% / 1fr; padding-left: 6px; }
-[data-fit='half'] > .brief:has(> .cells) > :not(.cells) { position: absolute; clip-path: inset(50%); }
+[data-fit='half'] > .brief:has(> .cells) > :not(.cells) { display: block; position: absolute; clip-path: inset(50%); }
 [data-fit='half'] > .brief > .cells { grid-area: 1 / 1; }
 
 /* The shade catches taps to the screen edges, including the frame padding.
@@ -143,7 +143,7 @@ main { position: relative; }
   --press: .19s;
   transition-property: opacity;
 }
-.scrim:active:enabled { transform: none; }
+.scrim:active:enabled { transform: none; box-shadow: none; }
 .room, .home > .detail, .room > .detail {
   background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
   border: 1px solid var(--line);

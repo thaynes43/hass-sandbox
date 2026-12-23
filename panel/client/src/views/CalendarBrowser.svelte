@@ -157,7 +157,7 @@
               <span>{event.title || 'Untitled event'}</span><Icon name="next" />
             </button>
           {:else}
-            <p class="agenda-title">{event.title || 'Untitled event'}</p>
+            <h2 class="agenda-title">{event.title || 'Untitled event'}</h2>
           {/if}
           <p>{when(event, picked)}</p>
           {#if event.location}<p class="muted">{event.location}</p>{/if}
@@ -293,7 +293,7 @@
   .compact .entry { line-height: 16px; margin-top: 2px; }
   .listed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--gap); }
   .listed .card { display: grid; gap: 8px; border-top: 5px solid var(--calendar-color); overflow-wrap: anywhere; }
-  .agenda-title { display: flex; align-items: center; justify-content: space-between; font-size: 1.2em; font-weight: 600; text-align: left; }
+  .agenda-title { display: flex; align-items: center; justify-content: space-between; font-size: 1.2em; font-weight: 600; line-height: 28px; letter-spacing: normal; text-align: left; }
   /* The touch target reaches past the line, so titles stay level across cards. */
   button.agenda-title { margin-block: -10px; }
   .listed .muted { white-space: pre-line; }

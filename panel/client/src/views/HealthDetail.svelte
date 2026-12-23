@@ -467,8 +467,15 @@
     min-height: clamp(44px, 6vh, 64px);
   }
 
+  /* The whole line opens, so the whole line lights up. */
   .drill:active:enabled {
     transform: none;
+    box-shadow: none;
+  }
+
+  .drill:active::after {
+    border-radius: var(--card);
+    background: color-mix(in srgb, currentColor 18%, transparent);
   }
 
   .drill::after {
