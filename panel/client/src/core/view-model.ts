@@ -663,7 +663,7 @@ export function numeric(value: AttributeValue | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-function trim(value: number): string {
+export function trim(value: number): string {
   return String(Number.isFinite(value * 10) ? Math.round(value * 10) / 10 : value)
 }
 
