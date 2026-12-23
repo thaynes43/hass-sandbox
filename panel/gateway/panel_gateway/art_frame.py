@@ -30,7 +30,7 @@ but the rendered bytes stay: reading every picture again is what left cards with
 after each visit to a room. Reads of one revision share a fetch, and one image is
 transformed at a time. A read that times out or breaks is tried once more at once. A picture
 that still fails is ``not_found``, so a display goes on with the others, and can be tried again
-after five seconds. Fetches and refusals draw on separate token buckets, so refusals cannot
+after two seconds. Fetches and refusals draw on separate token buckets, so refusals cannot
 delay a valid read. Errors carry a fixed reason only, and nothing here logs a path, URL or
 upstream error text.
 """
@@ -91,7 +91,7 @@ _MAX_CURRENT: Final = 256
 _EMPTY_ART: Final[Mapping[str, str]] = MappingProxyType({})
 _MAX_PENDING: Final = 96  # one full burst of posters; a waiting load holds no image
 _MAX_FAILED: Final = 64
-_FAILURE_COOLDOWN: Final = 5.0
+_FAILURE_COOLDOWN: Final = 2.0  # as long as a display's carousel waits before it asks again
 ART_LIMITS: Final = StillLimits(
     max_input_bytes=MAX_CAMERA_BYTES,
     max_width=480,

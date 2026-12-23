@@ -634,9 +634,9 @@ def test_failed_source_can_recover_after_a_short_cooldown(published: _Published,
     # Only this picture is missing: "unavailable" would hold up every other one on the display.
     assert _reason(art, _rev(A)) == "not_found"
     reader.data = _image("PNG")
-    clock.t = 4.9
+    clock.t = 1.9
     assert _reason(art, _rev(A)) == "not_found" and reader.calls == [A]
-    clock.t = 5.0
+    clock.t = 2.0
     assert _reason(art, _rev(A)) == "ok" and reader.calls == [A, A]
     art.close()
 
