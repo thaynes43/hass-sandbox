@@ -223,7 +223,10 @@ async function readOnlyPhotos(display, status) {
   const frame = detail.getByTestId('detail-frame')
   await frame.getByText('Playing', { exact: true }).waitFor()
   await frame.getByText('Sea & Sky', { exact: true }).waitFor()
-  await detail.getByAltText('Current Immich selection').waitFor()
+  await display.page.waitForFunction(() => {
+    const image = document.querySelector('[data-testid="detail"] .portrait img.photo')
+    return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0
+  })
   const fetcher = detail.getByTestId('detail-fetcher')
   for (const text of ['Idle', 'Last fetch', 'Next fetch', 'Photos fetched', '12']) {
     await fetcher.getByText(text, { exact: true }).waitFor()

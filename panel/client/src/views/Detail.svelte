@@ -105,6 +105,7 @@
   let AccessDetail = $state.raw<typeof import('./AccessDetail.svelte').default>()
   let CameraDetail = $state.raw<typeof import('./CameraDetail.svelte').default>()
   let SchoolDetail = $state.raw<typeof import('./SchoolDetail.svelte').default>()
+  let photoEditorVisible = $state(false)
   let PhotoSettings = $state.raw<typeof import('./PhotoSettings.svelte').default>()
   let MovieDetail = $state.raw<typeof import('./MovieDetail.svelte').default>()
   // Home's calendar group with real calendar readings gets the week agenda. Anything else keeps the sheets.
@@ -130,8 +131,9 @@
     </div>
   {/if}
   {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
-    <PhotoSettings {entries} {epoch} readOnly={() => PhotoSettings = undefined} />
-  {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
+    <PhotoSettings {entries} {epoch} visible={photoEditorVisible} show={value => photoEditorVisible = value} />
+  {/if}
+  {#if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
   {:else if device && instrument}
     <div class="device-sheet" data-testid="detail-{entries[0].key}">
@@ -166,7 +168,7 @@
     <HealthDetail {entries} now={$now} />
   {:else if (homeGroup === 'lunch' || homeGroup === 'schedule') && SchoolDetail}
     <SchoolDetail {entries} now={$now} />
-  {:else}
+  {:else if !photoEditorVisible}
     <div class="sheets" class:single={entries.length < 2}>
       {#each entries as entry (entry.key)}
         <FactCard {entry} now={$now} />
