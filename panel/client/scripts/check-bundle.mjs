@@ -244,17 +244,36 @@ function sizesOf(files, assets) {
   return sizes
 }
 
-function enforce({ initial, packaged, onDemand }, packagedLimit) {
-  function check(sizes, label, budget, target = '') {
+/**
+ * A dated exception the owner gave for a release. It names the size accepted for
+ * Home's JavaScript and for the package, and never for anything else. It ends by
+ * itself after its last day. `limits` and the packaged limit stay as they are.
+ */
+export function acceptedSizes(exception, today = new Date().toISOString().slice(0, 10)) {
+  const { issue, from, until, accepted } = exception ?? {}
+  const day = /^\d{4}-\d{2}-\d{2}$/
+  if (!/^https:\/\/github\.com\/\S+\/issues\/\d+$/.test(issue ?? '') || !day.test(from ?? '') || !day.test(until ?? '') || until < from ||
+      !accepted || !Object.entries(accepted).every(([name, size]) => ['homeJs', 'package'].includes(name) && Number.isSafeInteger(size) && size > 0)) {
+    throw new BundleBudgetError('Invalid size exception')
+  }
+  return today <= until ? accepted : {}
+}
+
+/** Throws for a size over its limit. Gives back what is over a limit and within an accepted size. */
+function enforce({ initial, packaged, onDemand }, packagedLimit, accepted = {}) {
+  const excused = []
+  function check(sizes, label, budget, target = '', excuse = {}) {
     for (const [asset, limit] of Object.entries(budget)) {
-      if (sizes[asset] > limit) {
-        throw new BundleBudgetError(`${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`)
-      }
+      if (sizes[asset] <= limit) continue
+      const over = `${label} ${asset} is ${sizes[asset]} bytes gzip (limit ${limit})${target}`
+      if (!(sizes[asset] <= excuse[asset])) throw new BundleBudgetError(over)
+      excused.push(`${over}, accepted up to ${excuse[asset]}`)
     }
   }
-  check(initial, 'Bundle', limits)
+  check(initial, 'Bundle', limits, '', { js: accepted.homeJs })
   for (const [target, sizes] of onDemand) check(sizes, 'On-demand bundle', limits, ` for ${target}`)
-  check(packaged, 'Packaged bundle', { total: packagedLimit })
+  check(packaged, 'Packaged bundle', { total: packagedLimit }, '', { total: accepted.package })
+  return excused
 }
 
 export function measureBundle(directory) {
@@ -369,24 +388,24 @@ function validateLimit(limit) {
   if (!Number.isSafeInteger(limit) || limit <= 0) throw new BundleBudgetError('Expected a positive packaged byte limit')
 }
 
-export function checkBundle(directory, { packagedLimit = defaultPackagedLimit } = {}) {
+export function checkBundle(directory, { packagedLimit = defaultPackagedLimit, accepted } = {}) {
   validateLimit(packagedLimit)
   const proof = measureBundle(directory)
-  enforce(proof, packagedLimit)
-  return proof
+  return { ...proof, excused: enforce(proof, packagedLimit, accepted) }
 }
 
 async function main() {
   const { checkLeakage } = await import('./check-leakage.mjs')
-  let output, packagedLimit, controls
+  let output, packagedLimit, controls, exception
   try {
-    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' } } })
+    const { values } = parseArgs({ options: { controls: { type: 'boolean' }, 'packaged-limit': { type: 'string' }, exception: { type: 'string' } } })
     controls = values.controls ?? false
     output = controls ? 'dist-controls' : 'dist'
     packagedLimit = Number(values['packaged-limit'] ?? defaultPackagedLimit)
     validateLimit(packagedLimit)
+    if (values.exception) exception = JSON.parse(readFileSync(values.exception, 'utf8'))
   } catch {
-    console.error('Expected [--controls] [--packaged-limit=BYTES] with a positive integer limit')
+    console.error('Expected [--controls] [--packaged-limit=BYTES] [--exception=FILE] with a positive integer limit and a JSON file')
     return 1
   }
   const { source, bundle, error } = checkLeakage(process.cwd(), output)
@@ -417,7 +436,11 @@ async function main() {
     console.log(`Packaged gzip bytes — JS ${packaged.js}, CSS ${packaged.css}, total ${packaged.total} (limit ${packagedLimit})`)
     let failed = 0
     for (const check of [
-      () => enforce(proof, packagedLimit),
+      () => {
+        const excused = enforce(proof, packagedLimit, exception && acceptedSizes(exception))
+        const mark = process.env.GITHUB_ACTIONS ? '::warning title=Over a size limit::' : 'WARNING: '
+        for (const line of excused) console.warn(`${mark}${line} until ${exception.until} (${exception.issue}, ${exception.work})`)
+      },
       () => console.log(`Independent of the sheets — ${checkIndependent(output, { controls }).join(', ')}`),
     ]) {
       try {
