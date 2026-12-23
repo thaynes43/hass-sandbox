@@ -1,4 +1,4 @@
-"""Explicitly mounted Home card handlers for currently admitted LAN controls."""
+"""Home card actions for LAN controls and a separate calendar read for Home displays."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from panel_gateway.calendar_feed import calendar_sources
 from panel_gateway.camera_http import (
     CameraRefused,
     _deny,
@@ -27,12 +28,13 @@ from panel_gateway.camera_http import (
     _session_for,
 )
 from panel_gateway.card_context import CardContext
-from panel_gateway.connected import ConnectedFeature
+from panel_gateway.connected import PROFILE_ID, ConnectedFeature
 from panel_gateway.gateway import Gateway, TokenBucket
 from panel_gateway.lan_controls import CONTROL_PROFILE_ID
 from panel_gateway.room_power import item_key
 
 PATH = "/assets/card-actions"
+CALENDAR_VIEW_PATH = "/assets/calendar-view"
 _NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
@@ -146,8 +148,16 @@ def mount_card_actions(
     home = gateway.config.policy.view_entities("home")
     busy: set[str] = set()
     requests = TokenBucket(gateway.clock, 16, 4)
+    view_requests = TokenBucket(gateway.clock, 16, 4)
+    viewer: _Handler | None = None
+    view_sources: frozenset[str] = frozenset()
+    if "calendar" in modules:
+        reader = getattr(handlers["calendar"], "read_view", None)
+        if callable(reader):
+            viewer = _Handler(reader, {}, frozenset(), frozenset())
+            view_sources = modules["calendar"].targets & frozenset(calendar_sources(gateway.config.policy))
 
-    async def action(request: Request) -> Response:
+    async def dispatch(request: Request, *, calendar_view: bool) -> Response:
         if request.method != "POST":
             return _deny(405, "POST")
         try:
@@ -158,9 +168,11 @@ def mount_card_actions(
             active = True
 
             def valid() -> bool:
+                profile = session.profile.profile_id
                 return (
                     active and gateway.config.lan_controls is not None
-                    and session.identity.profile_id == session.profile.profile_id == CONTROL_PROFILE_ID
+                    and session.identity.profile_id == profile
+                    and (profile == CONTROL_PROFILE_ID or (calendar_view and profile == PROFILE_ID))
                     and session in gateway._sessions and not session._closed and session.ready
                     and session.view_id == "home" and session.epoch == epoch
                     and session.generation == generation == upstream.generation and upstream.scope_ready(home)
@@ -168,7 +180,7 @@ def mount_card_actions(
 
             if not valid():
                 return _deny(403)
-            if not requests.take():
+            if not (view_requests if calendar_view else requests).take():
                 return _deny(429)
             name, body = await _body(request)
         except CameraRefused as exc:
@@ -177,17 +189,21 @@ def mount_card_actions(
             return _deny(400)
         if not valid():
             return _deny(403)
-        handler = modules.get(name)
+        if calendar_view and (name != "calendar" or body["op"] != "read"):
+            return _deny(422)
+        handler = viewer if calendar_view else modules.get(name)
         if handler is None:
             return _deny(422)
         if name in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
-        if name == "climate":
+        if calendar_view:
+            sources = view_sources
+        elif name == "climate":
             sources = climate_sources
         ctx = CardContext(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
-            _restricted=name in {"music", "climate"},
+            _restricted=calendar_view or name in {"music", "climate"},
         )
         busy.add(name)
         try:
@@ -211,4 +227,13 @@ def mount_card_actions(
             active = False
             busy.remove(name)
 
+    # The route chooses the admission policy before the body is consumed.
+    async def action(request: Request) -> Response:
+        return await dispatch(request, calendar_view=False)
+
+    async def view(request: Request) -> Response:
+        return await dispatch(request, calendar_view=True)
+
     app.router.routes.append(Route(PATH, _Endpoint(action), include_in_schema=False))
+    if viewer is not None:
+        app.router.routes.append(Route(CALENDAR_VIEW_PATH, _Endpoint(view), include_in_schema=False))
