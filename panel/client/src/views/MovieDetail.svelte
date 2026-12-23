@@ -402,6 +402,8 @@
     margin: 5px 6px;
     overflow: hidden;
   }
+  .illustrated .caption .clamp2 { -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .illustrated .caption .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .illustrated .films > p { grid-column: span var(--columns); }
   .arrow {
     position: absolute;

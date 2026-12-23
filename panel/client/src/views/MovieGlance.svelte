@@ -43,7 +43,7 @@
               {#if row.art}<Photo art revision={row.art} />{/if}
             </span>
           {/if}
-          <span class="caption"><span>{row.title}</span><small>{row.details?.subtitle}</small></span>
+          <span class="caption"><span>{row.title}</span><span>{row.details?.subtitle}</span></span>
         </button>
       {/each}
     </div>
@@ -116,23 +116,27 @@
   }
   .cover:empty::before { content: attr(data-letter); }
   .cover :global(img) { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
-  .caption { line-height: 1.1; padding-inline: .38em; }
-  .caption > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .caption small { font: 400 .86em/1.1 var(--font); color: #ccd2df; }
-  @container (height >= 150px) {
-    .titles:has(small:not(:empty)) small { min-height: 1.1em; }
-    .titles:not(:has(small:not(:empty))) .caption span {
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      line-clamp: 2;
-      -webkit-box-orient: vertical;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
+  /* The title gets the second caption line whenever it needs one. */
+  .caption { line-height: 1.1; padding-inline: .35em; overflow: hidden; max-height: 2.2em; }
+  .caption span:first-child {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: hidden;
+  }
+  .caption span + span {
+    display: block;
+    font: 400 .88em/1.2 var(--font);
+    color: #ccd2df;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   @container (height < 150px) {
-    .cinema .titles .reading { --caption: 20px; }
-    .caption small { display: none; }
+    .cinema .titles .reading { --caption: 27px; font-size: 11px; }
   }
 
   .tabs {

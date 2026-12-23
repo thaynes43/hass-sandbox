@@ -12,7 +12,8 @@ export function sheetSpace(target: Element, root: HTMLElement): boolean {
   if (target.closest(interactive)) return false
   for (let at: Element | null = target; at && at !== root; at = at.parentElement) {
     const style = getComputedStyle(at)
-    if (/(auto|scroll)/.test(style.overflowX + style.overflowY)) return false
+    if (/(auto|scroll)/.test(style.overflowX + style.overflowY) &&
+      (at.scrollHeight > at.clientHeight || at.scrollWidth > at.clientWidth)) return false
   }
   return true
 }
@@ -29,9 +30,7 @@ function slideOut(node: HTMLElement, { close, state }: Options) {
   shield.setAttribute('aria-hidden', 'true')
   // Keep a second press from reaching the exposed controls or stealing focus.
   const swallow = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() }
-  shield.addEventListener('pointerdown', swallow)
-  shield.addEventListener('touchstart', swallow, { passive: false })
-  shield.addEventListener('click', swallow)
+  for (const type of ['pointerdown', 'touchstart', 'click']) shield.addEventListener(type, swallow, { passive: false })
   document.body.append(shield)
   node.style.viewTransitionName = 'sheet'
   function unmount() {
