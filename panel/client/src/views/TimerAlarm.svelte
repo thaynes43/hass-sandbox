@@ -17,7 +17,11 @@
   const epoch = $derived($live && $foreground ? timerEpoch() : undefined)
   // Behind a room, and until Home answers after it, the buttons keep their places and take no press.
   let mine = false
-  const acts = $derived(epoch === undefined ? mine && $homeHeld : mine = !!$live.cards?.includes('timer'))
+  const acts = $derived.by(() => {
+    if (epoch === undefined) return mine && $homeHeld
+    mine = !!$live.cards?.includes('timer')
+    return mine
+  })
   const lone = $derived(board.rows.length === 1)
   const firstRing = $derived(board.rows.find(({ status }) => status === 'ringing')?.slot)
   // A build for looking only has no buttons, so it takes none of what they need.

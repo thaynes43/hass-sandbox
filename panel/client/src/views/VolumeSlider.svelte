@@ -30,13 +30,13 @@
     touched ||= begins
     if (touched) void touch.press(step, () => homeEpoch() === at)
   }
-  function down(event: PointerEvent & { currentTarget: HTMLElement }) {
+  function down(event: globalThis.PointerEvent & { currentTarget: globalThis.HTMLElement }) {
     const track = event.currentTarget
     track.setPointerCapture(event.pointerId)
     pass(drag => drag.down(event, player, volume, track), true)
   }
-  const move = (event: PointerEvent) => pass(drag => drag.move(event))
-  const up = (event: PointerEvent) => pass(drag => drag.up(event))
+  const move = (event: globalThis.PointerEvent) => pass(drag => drag.move(event))
+  const up = (event: globalThis.PointerEvent) => pass(drag => drag.up(event))
   const cancel = () => pass(drag => drag.cancel())
   $effect(() => {
     const [now, level] = [player, volume]

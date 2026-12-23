@@ -2,9 +2,9 @@ import { fetchPicture } from './carousel.ts'
 import { writable } from './store.ts'
 
 /**
- * The movie posters this display holds. Each is fetched once, decoded, and kept while it is
- * wanted, so a new category or page shows pictures that are already here and asks the gateway
- * for nothing. Home and the sheet share them: a poster seen in one is ready in the other.
+ * The pictures this display holds. Each is fetched once, decoded, and kept while it is wanted,
+ * so a new category or page shows pictures that are already here and asks the gateway for
+ * nothing. Home and the sheets share them: a poster or cover seen in one is ready in the other.
  */
 export interface Print {
   /** An object URL, or empty while the gateway has no picture for this revision. */
@@ -113,7 +113,7 @@ export const pictures = (bytes: number, base = './assets/art/', keep?: number) =
   }
 }, src => URL.revokeObjectURL(src), keep)
 
-/** Sixty of at most 64 KB: under 4 MB. */
+/** Movie posters, covers and the countdowns' small pictures. Sixty of at most 64 KB: under 4 MB. */
 export const posters = pictures(64_000)
 
 /** The posters of `count` titles from `at`, in order. Titles without one are skipped. */

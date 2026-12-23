@@ -1,7 +1,7 @@
 <script lang="ts">
   import DeviceDetail from '../../src/views/DeviceDetail.svelte'
   import Icon from '../../src/shell/Icon.svelte'
-  import type { PanelSession } from '../../src/core/session.ts'
+  import type { PanelSession } from '../../src/core/commands.ts'
   import type { AttributeValue, Entry } from '../../src/core/view-model.ts'
   import type { Readable } from '../../src/core/store.ts'
   import { readShade, type Unit, UNIT_LABELS } from '../shades/shades.ts'

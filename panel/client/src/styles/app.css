@@ -616,22 +616,10 @@ main.theming > :not(.theme) {
   letter-spacing: -0.015em;
 }
 
-.glance > [data-tone='on'] {
-  color: var(--primary);
-}
-
-.glance > [data-tone='na'] {
-  font-style: italic;
-}
-
 .unit {
   width: 100%;
   min-height: var(--tap);
   padding: 6px 0;
-}
-
-.unit + .unit {
-  border-top: 1px solid var(--line);
 }
 
 .two {
@@ -676,57 +664,8 @@ main.theming > :not(.theme) {
   font: var(--title);
 }
 
-/*
- * Theme picker. An option is a card-sized button. The one in use has a border
- * in the primary color and says so in words, so it does not rely on color.
- */
-.theme h2 {
-  flex: none;
-}
-
-.palettes,
-.modes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--gap);
-  flex: 1 0 470px;
-  min-height: 0;
-}
-
-.modes {
-  flex: none;
-}
-
-.pick {
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  border: 4px solid var(--surface);
-}
-
-.pick.across {
-  flex-direction: row;
-  align-items: center;
-  min-height: 96px;
-}
-
-.pick[aria-pressed='true'] {
-  border-color: var(--primary);
-}
-
-/* Inside the border, so the focus ring and the selected border never cover each other. */
-.pick:focus-visible {
-  outline-offset: -12px;
-}
-
-.pick .tag {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-}
-
-/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents. */
+/* A palette drawn from its own tokens: canvas, a card, a raised card and the accents.
+   The message board's color buttons take their edge from it too. */
 .swatch {
   display: grid;
   flex: 1;
@@ -737,64 +676,6 @@ main.theming > :not(.theme) {
   border: 1px solid var(--line);
   border-radius: var(--card);
   background: var(--canvas);
-}
-
-.mini {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 14px;
-  border-radius: var(--control);
-  background: var(--surface);
-}
-
-.mini.raised {
-  background: var(--high);
-}
-
-.bar {
-  flex: none;
-  width: 72%;
-  height: 12px;
-  border-radius: var(--pill);
-  background: var(--ink);
-}
-
-.bar.short {
-  width: 44%;
-  background: var(--muted);
-}
-
-.dots {
-  display: flex;
-  gap: 10px;
-  margin-top: auto;
-}
-
-.dot {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--control);
-  background: var(--primary);
-}
-
-.dot.chosen {
-  background: var(--selected);
-}
-
-.dot.notice {
-  background: var(--attention);
-}
-
-/* A mode drawn in that mode: the canvas and ink of the palette in use. */
-.shade {
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--line);
-  background: var(--canvas);
-  color: var(--ink);
 }
 
 /* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */

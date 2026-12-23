@@ -119,6 +119,7 @@ const CSS = 'src/styles/app.css'
 const KITCHEN_CSS = 'src/styles/kitchen.css'
 const RUNTIME = 'src/shell/runtime.ts'
 const SESSION = 'src/core/session.ts'
+const COMMANDS = 'src/core/commands.ts'
 const VERSION = 'src/core/version.ts'
 const TELEMETRY = 'src/core/telemetry.ts'
 
@@ -616,9 +617,6 @@ function inspectHome(files, components, scripts, report) {
   }
 
   visit(ENTRY)
-  // Home's buttons go by the grants of this display's own session, set in one place.
-  const acting = compact(scripts.get(RUNTIME)?.getFullText() ?? '').match(/homeActs\.(?:set|update)\(.*?\)(?=\}|homeHeld)/g)
-  if (acting?.join() !== 'homeActs.set(!!grants(state)?.length)') complain(RUNTIME, 'Home buttons must follow the grants of the session')
   const mains = scripts.get(MAIN)
   const boot = mains?.statements.find((statement) => ts.isExpressionStatement(statement) &&
     ts.isCallExpression(statement.expression) && statement.expression.expression.getText() === 'mount')
@@ -831,6 +829,9 @@ function inspectTimers(scripts, components, report) {
           if (knownTimeout && file === SESSION && delayText.startsWith('this.timings.')) {
             ms = numeric(property(defaults, delayText.slice('this.timings.'.length)))
           }
+          if (knownTimeout && file === COMMANDS && delayText.startsWith('this.#host.timings.')) {
+            ms = numeric(property(defaults, delayText.slice('this.#host.timings.'.length)))
+          }
           if ((callee !== 'setTimeout' && callee !== 'setInterval') || !(ms >= 1000)) {
             complain(file, `${callee} has sub-second or unclassified delay (${delayText || 'none'})`)
           }
@@ -878,6 +879,9 @@ export function inspectPanel(files) {
   const scripts = new Map([...files].filter(([file]) => /\.[cm]?[jt]sx?$/.test(file))
     .map(([file, source]) => [file, script(source, file)]))
   const home = inspectHome(files, components, scripts, report)
+  // Controls that stay on a held Home follow one flag. Only the grants of Home's own answer set it.
+  const acts = [...files].flatMap(([file, source]) => [...source.matchAll(/\bhomeActs\.(?:set|update)\(.*/g)].map(([call]) => `${file} ${call}`))
+  if (files.has(RUNTIME) && acts.join() !== RUNTIME + ' homeActs.set(!!grants(state)?.length)') report('R11', RUNTIME, 'homeActs must follow the grants alone')
 
   const styles = [...files].filter(([file]) => file.endsWith('.css'))
   for (const [file, { ast, source }] of components) {

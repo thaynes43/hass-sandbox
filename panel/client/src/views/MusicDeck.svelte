@@ -17,7 +17,7 @@
   const can = (op: Operation) => player.actions.includes(op)
   // The operation is the one under the finger as it lands, whatever the key says when it lifts.
   const run = (op: Operation) => () => act(player, op)
-  function down(event: PointerEvent, op: Operation) {
+  function down(event: globalThis.PointerEvent, op: Operation) {
     wake?.()
     press(event, run(op))
   }

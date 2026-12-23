@@ -27,7 +27,7 @@
     countdownFace, countdownPin, countdownSheets, countdownStep, countdownTurns, sceneOf,
   } from '../core/countdown-sheet.ts'
   import { countdownScenes } from '../core/countdown-view.ts'
-  import { keyStep, type KeyPress } from '../core/notice-view.ts'
+  import { keyStep, type KeyPress } from '../core/notice-detail.ts'
   import { type Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
 
@@ -128,7 +128,7 @@
               onclick={() => place(entry.key, countdownPin(row))}
             >
               <span class="thumb">
-                {#if row.art}<Photo art revision={row.art} />{:else}<Icon name="countdown" />{/if}
+                {#if row.art}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}
               </span>
               <span class="grow">
                 <span class="title">{row.title}</span>

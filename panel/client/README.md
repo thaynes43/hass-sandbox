@@ -256,7 +256,8 @@ board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
 gateway draws one of another shape over a blurred copy of itself, at the exact
-size of the picture, so the display scales and filters nothing. A control
+size of the picture, so the display scales and filters nothing. Only a picture
+of more than 800,000 pixels is drawn smaller and enlarged. A control
 display can swipe the picture or use previous, pause and next. All of them move
 the shared frame, and a step pauses it, as on the original dashboard. The
 neighbors load a moment after the photo itself, so a swipe already has its
@@ -520,8 +521,9 @@ time and frames from an earlier socket are ignored. While stale the last model
 stays on screen with controls disabled.
 
 **Builds and permissions.** The default shell uses `ReadOnlyPanelSession`.
-The controls build uses `ConnectedPanelSession` and checks the current view's
-grants before submitting a device command. Diagnostics offers no commands.
+The controls build uses `HomePanelSession`, which keeps the current view's
+grants. `CommandDesk` in `core/commands.ts` checks them before it submits a device
+command. It loads with the first controls that need it. Diagnostics offers no commands.
 
 **Telemetry.** The collector keeps ten integer aggregates on the device for
 Diagnostics (`tapCount`, `tapP95Ms`, `tapMaxMs`, `longTaskCount`,
@@ -624,9 +626,10 @@ Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
 shared sheet file, that sheet's group and the one file that holds the styles of
-all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
-of their own. The editors use the current wall session and fall back to readings
-on other browsers.
+all sheets. What a press on a card does is in the file `acts`, which the first
+touch loads. Rooms, Diagnostics, Theme, the running timers, the ring and the
+countdown editor keep files of their own. The editors use the current wall session
+and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
