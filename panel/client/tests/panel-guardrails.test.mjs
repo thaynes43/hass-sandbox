@@ -75,7 +75,11 @@ const regressions = [
   ['Music Assistant that opens by itself', 'src/views/MusicTile.svelte', "let preview = $state.raw('')", "let preview = $state.raw('')\n  assistant.set({ View: MusicAssistant, url: 'https://other.test/' })", /R11.*MusicLaunch.*only a tap/],
   ['Music Assistant that opens when its button appears', 'src/views/MusicLaunch.svelte', "onDestroy(() => { here = false })", "onDestroy(() => { here = false })\n  void open()", /R11.*MusicLaunch.*only a tap/],
   ['another page behind the launch', 'src/views/MusicLaunch.svelte', "await import('./MusicAssistant.svelte')", "await import('./Other.svelte')", /R11.*MusicLaunch.*only a tap/],
-  ['Music Assistant at another address', 'src/views/MusicTile.svelte', 'url={$sheet.launcher}', 'url={entry.label}', /R11.*MusicTile.*live launcher/],
+  ['Music Assistant at another address', 'src/views/MusicTile.svelte', 'address={launcher}', 'address={() => entry.label}', /R11.*MusicTile.*live launcher/],
+  ['a launcher that is not asked for', 'src/views/MusicTile.svelte', 'code => code.launcher()', "() => 'https://other.test/'", /R11.*MusicTile.*live launcher/],
+  ['a launcher from another session', 'src/core/music-sheet.ts', '!at || live() !== at ? undefined', '!at ? undefined', /R11.*MusicTile.*live launcher/],
+  ['a launcher that Home makes up', 'src/core/music-home.ts', 'ready().address()', 'home', /R11.*MusicTile.*live launcher/],
+  ['Music Assistant at another address from the sheet', 'src/views/MusicControls.svelte', 'address={() => $sheet.launcher}', 'address={() => entry.label}', /R11.*MusicControls.*live launcher/],
   ['an unchecked launcher', 'src/core/music-sheet.ts', 'launcher: launcherFor(raw, origin)', 'launcher: raw as string', /R11.*music-sheet.*address check/],
   ['another view in the Music Assistant layer', 'src/App.svelte', '<View {url} />', '<View url="https://other.test/" />', /R11.*untraced component View/],
   ...[

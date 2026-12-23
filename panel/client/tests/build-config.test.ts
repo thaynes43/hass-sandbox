@@ -31,6 +31,18 @@ test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme
   for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'core/timer-facts.ts', 'views/device-press.ts', 'views/Facts.svelte']) {
     assert.equal(groupOf(file), 'common', file)
   }
+  // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
+  for (const file of ['core/music-rest.ts', 'views/MusicTile.svelte', 'views/MusicDeck.svelte', 'views/VolumeSlider.svelte', 'views/MusicLaunch.svelte']) {
+    assert.equal(groupOf(file), 'music', file)
+  }
+  for (const file of ['core/music-home.ts', 'core/music-sheet.ts', 'core/music-volume.ts']) assert.equal(groupOf(file), 'music-acts', file)
+  assert.equal(groupOf('views/MusicAssistant.svelte'), undefined)
+  for (const name of ['MusicTile', 'MusicDeck', 'VolumeSlider', 'MusicLaunch']) {
+    const text = readFileSync(join(import.meta.dirname, '..', 'src', 'views', name + '.svelte'), 'utf8')
+    for (const [, type, file] of text.matchAll(/import (type )?[^\n]*from '\.\.\/core\/([\w-]+)\.ts'/g)) {
+      assert.ok(type || ['card-epoch', 'music-rest'].includes(file), `${name} loads ${file} with Home`)
+    }
+  }
   // Home keeps all it imports, but for the two Svelte modules that only a form field uses.
   const binding = (name: string) => `/panel/client/node_modules/svelte/src/internal/client/dom/elements/bindings/${name}.js`
   const takes = inHome as (id: string) => boolean
