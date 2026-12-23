@@ -71,9 +71,7 @@ main { --inset: clamp(16px, 4vw, 80px); --sheet-edge: clamp(20px, 3vh, 36px); }
 }
 .sheet-exit > * { pointer-events: none; }
 @media (max-width: 900px) {
-  .frame .scrim { top: 0; right: 0; bottom: 0; left: 0; z-index: 3; }
-.frame .scrim.under-sheet { background: transparent; }
-main { --inset: 16px; }
+  main { --inset: 16px; }
   .roomhead, .detail > .line { flex-wrap: wrap; }
   .roomhead h1, .detail h1 { min-width: 0; }
 }

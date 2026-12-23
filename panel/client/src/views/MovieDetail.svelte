@@ -317,7 +317,11 @@
 
   .chosen, .hidden { margin-bottom: var(--gap); }
   .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .movies > .tools { margin-bottom: var(--gap); }
+  .movies > .tools { margin-bottom: var(--gap); font: 400 16px/1.3 var(--font); }
+  .movies .chip { min-height: 48px; padding-inline: 16px; font: 500 16px/1.2 var(--font); }
+  .movies .shelfhead h2 { font-size: clamp(18px, 2.1vh, 23px); }
+  .words p, .shows { font: 400 clamp(16px, 1.7vh, 18px)/1.35 var(--font); }
+  .words .ratings { font-size: 15px; }
   .card .chip:not(.fail) { background: var(--high); }
   .card .chip[aria-pressed='true'], .card .chip[aria-expanded='true'] { background: var(--selected); color: var(--on-selected); }
   .chip:disabled { opacity: 0.6; }
@@ -358,7 +362,11 @@
   .illustrated p.film { grid-column: 1 / span 7; min-height: 0; text-align: left; }
   @media (max-height: 800px) {
     .illustrated .catalog section { padding: 4px 8px 8px; gap: 0; }
-    .illustrated .film { padding: 4px; }
+    /* Two complete shelves fit the 720p display, including title and year. */
+    .illustrated .catalog { --poster-height: clamp(100px, 15.2vh, 122px); gap: 6px; }
+    .illustrated .film { padding: 2px; font-size: 14px; line-height: 1.12; }
+    .illustrated [data-testid="movie-row"] { -webkit-line-clamp: 3; line-clamp: 3; }
+    .movies > .tools { margin-bottom: 6px; }
     .movies .chosen { padding: 14px; }
     .words { gap: 6px; }
   }
