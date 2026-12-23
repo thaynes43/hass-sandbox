@@ -1,5 +1,6 @@
 import { brightnessPercent, type Entry } from './view-model.ts'
 import type { SessionState } from './session.ts'
+import { isModel } from './protocol.ts'
 import { bindGrants, playerReady, type Handle, type Playback, type Send } from './device-grants.ts'
 
 interface Action {
@@ -11,7 +12,7 @@ interface Button extends Action {
   invoke(): void
 }
 type Access = 'lock' | 'unlock' | 'open_door' | 'close_door' | 'stop_door'
-type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate'
+type Operation = Access | 'shade_open' | 'shade_close' | 'shade_stop' | 'play' | 'pause' | 'activate' | 'louder' | 'quieter'
 export interface Adjustment extends Button {
   id: string
   label: string
@@ -83,9 +84,17 @@ function levelOf(entry: Entry): number | null {
     ? (lamp ? brightnessPercent(value) : value) : null
 }
 
+/**
+ * What has a volume to show. A TV on an HDMI input says `on`. A speaker buffers between two
+ * tracks and takes no level then, as the gateway has it: its keys wait and stay where they are.
+ */
+const SOUNDS = /^(playing|paused|idle|on|buffering)$/
+/** It takes one step at a time and no level: a TV that plays through a sound bar. */
+const stepped = ({ raw }: Entry) => isModel(raw?.details) && raw.details.steps === true
+
 function volumeOf({ state, attributes }: Entry): number | null {
   const value = attributes.volume_level
-  return ['playing', 'paused', 'idle'].includes(state ?? '') && typeof value === 'number' && value >= 0 && value <= 1
+  return SOUNDS.test(state ?? '') && typeof value === 'number' && value >= 0 && value <= 1
     ? Math.round(value * 100) : null
 }
 
@@ -106,6 +115,7 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
     case 'close_door': return type === 'garage' && state === 'open'
     case 'stop_door': return type === 'garage' && (state === 'opening' || state === 'closing')
     case 'play': case 'pause': return playerReady(state, op)
+    case 'louder': case 'quieter': return SOUNDS.test(state ?? '') && attributes.volume_level !== (op === 'louder' ? 1 : 0)
     // A known, granted shade scene has no timestamp until its first activation.
     case 'activate': return !!state && state !== 'unavailable'
     case 'shade_open': {
@@ -149,11 +159,16 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         if (volume) {
           button('play', 'media-play', 'Play')
           button('pause', 'media-pause', 'Pause')
+          if (stepped(entry)) {
+            button('quieter', 'volume-down', 'down')
+            button('louder', 'volume-up', 'up')
+            return buttons
+          }
         }
         const op = volume ? 'volume' : 'temperature'
         const value = volume ? attributes.volume_level : attributes.temperature
         const max = volume ? 100 : 40
-        if (typeof value !== 'number' || !(volume ? ['playing', 'paused', 'idle'] : ['heat', 'cool']).includes(state ?? '')) return buttons
+        if (typeof value !== 'number' || !(volume ? SOUNDS : /^(heat|cool)$/).test(state ?? '')) return buttons
         // Climate wire steps are half-degrees above 60. Never guess a target
         // from a range, a reported current temperature or an unsupported mode.
         const source = volume ? Math.round(value * 100) : (value - 60) * 2
@@ -163,7 +178,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
           // the chosen direction; every submitted climate step stays integral.
           const next = Math.max(0, Math.min(max, volume ? source + delta * 5 :
             delta > 0 ? Math.floor(source) + 1 : Math.ceil(source) - 1))
-          const a = handle(entry, op, next !== source)
+          const a = handle(entry, op, next !== source && state !== 'buffering')
           if (!a) continue
           buttons.push({
             id: op + (delta > 0 ? '-up' : '-down'),
@@ -199,8 +214,8 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         } }
       },
       volume(entry) {
-        const value = volumeOf(entry)
-        const a = handle(entry, 'volume', value !== null)
+        const value = stepped(entry) ? null : volumeOf(entry)
+        const a = handle(entry, 'volume', value !== null && entry.state !== 'buffering')
         if (!a || value === null) return
         const { enabled, pending, note } = a
         return { enabled, pending, note, value, invoke(percent) {

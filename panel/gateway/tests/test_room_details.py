@@ -36,7 +36,7 @@ from tests.test_lan_controls import READER, SECOND, LanHarness, identities, stat
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
 
 NEW = {
-    LAMP: ("warmth", "color"), SHADE: ("position", "tilt"), PLAYER: ("next", "previous", "mute"),
+    LAMP: ("warmth", "color"), SHADE: ("position", "tilt"), PLAYER: ("next", "previous", "mute", "off", "louder", "quieter", "toggle"),
 }
 LIGHT = {
     "supported_color_modes": ["color_temp", "xy"], "color_mode": "color_temp", "brightness": 128,
@@ -112,13 +112,13 @@ def test_without_the_matching_grant_the_switch_adds_nothing(entity: str, grants:
     key = item_key(ROOM, entity)
     on = compiled(**grants)
     assert not {name for name in ids(on) if name.startswith(key)} & {f"{key}.{name}" for name in NEW[entity]}
-    assert not any(name.startswith(item_key("home", PLAYER)) and name.endswith(("next", "previous", "mute")) for name in ids(on))
+    assert not any(name.startswith(item_key("home", PLAYER)) and name.endswith(NEW[PLAYER]) for name in ids(on))
 
 
 def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
     policy = compiled().policy
     data: dict[str, set[Any]] = {}
-    for name in ("warmth", "color", "position", "tilt", "next", "previous", "mute"):
+    for name in ("warmth", "color", "position", "tilt", *NEW[PLAYER]):
         for spec in (a for a in policy.actions.values() if a.action_id.endswith("." + name)):
             for call in spec.allowed_calls:
                 assert isinstance(call, DetailCall) and call.well_formed
@@ -126,11 +126,14 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
     assert set(data) == {
         "light.turn_on", "cover.set_cover_position", "cover.set_cover_tilt_position",
         "media_player.media_next_track", "media_player.media_previous_track", "media_player.volume_mute",
+        "media_player.turn_off", "media_player.volume_up", "media_player.volume_down",
+        "media_player.media_play_pause",
     }
     assert len(data["light.turn_on"]) == 101 + 72 * 5
     assert len(data["cover.set_cover_position"]) == 101
     assert data["media_player.volume_mute"] == {"{'is_volume_muted': True}", "{'is_volume_muted': False}"}
-    assert data["media_player.media_next_track"] == {"None"}
+    for service in ("media_next_track", "media_previous_track", "media_play_pause", "turn_off", "volume_up", "volume_down"):
+        assert data["media_player." + service] == {"None"}
     for bad in (
         DetailCall("cover", "set_cover_position", GARAGE, name="position", amount=50),
         DetailCall("cover", "set_cover_position", SHADE, name="position", amount=101),
@@ -144,6 +147,8 @@ def test_every_call_is_bounded_and_no_garage_call_is_well_formed() -> None:
         DetailCall("light", "turn_on", SHADE, name="hs_color", amount=(0, 100)),
         DetailCall("media_player", "volume_mute", PLAYER, name="is_volume_muted", amount=1),
         DetailCall("media_player", "media_next_track", PLAYER, volume_level=0.5),
+        DetailCall("media_player", "turn_on", PLAYER),
+        DetailCall("media_player", "turn_off", LAMP),
     ):
         assert not bad.well_formed
     assert not any(entity.startswith("cover.ratgdo") for _, entity in KNOWN_SHADES)
@@ -426,11 +431,13 @@ async def test_a_move_still_queued_when_another_display_stops_the_shade_never_st
         assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover"]
 
 
-def test_only_a_shade_stop_is_answered_before_an_observation() -> None:
-    """That answer means that HA accepted the Stop, so no other command may use it."""
+def test_only_a_shade_stop_and_three_tv_keys_are_answered_before_an_observation() -> None:
+    """That answer means that HA accepted the call. It is for those whose effect HA may never report."""
     package = Path(__file__).resolve().parents[1] / "panel_gateway"
-    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py"]
+    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py", "room_players.py"]
     controls = compiled(), compile_lan_controls(entries(), identities(), entry_approval(), garage_stop=True)
     actions = [action for control in controls for action in control.policy.actions.values()]
     assert any(action.action_id.endswith(".stop_door") for action in actions)
-    assert {action.action_id for action in actions if action.settled is not None} == {f"{item_key(ROOM, SHADE)}.shade_stop"}
+    assert {action.action_id for action in actions if action.settled is not None} == {
+        f"{item_key(ROOM, SHADE)}.shade_stop", *(f"{item_key(ROOM, PLAYER)}.{name}" for name in ("louder", "quieter", "toggle")),
+    }

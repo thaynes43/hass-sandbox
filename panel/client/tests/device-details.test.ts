@@ -10,8 +10,8 @@ const key = 'item_' + 'a'.repeat(24)
 const room = 'rooms/kitchen-dining'
 const GROUP = { light: 'lights', cover: 'covers', media_player: 'media' } as const
 
-function open(kind: keyof typeof GROUP, state: string | null, details: unknown, ops: string[], viewId = room) {
-  const model: Model = { [key]: { label: 'Fixture', group: viewId === 'home' ? 'music' : GROUP[kind], kind, state, attributes: {}, details } }
+function open(kind: keyof typeof GROUP, state: string | null, details: unknown, ops: string[], viewId = room, attributes: Model = {}) {
+  const model: Model = { [key]: { label: 'Fixture', group: viewId === 'home' ? 'music' : GROUP[kind], kind, state, attributes, details } }
   const entry = readView(viewId, model).entries[0]
   const calls: [string, Model][] = []
   const binding = bindRoom(viewId, (id, args) => { calls.push([id.slice(key.length + 1), args]); return 'sent' }, true)
@@ -19,8 +19,8 @@ function open(kind: keyof typeof GROUP, state: string | null, details: unknown, 
     phase: 'live', requestedViewId: viewId, viewId, epoch: 3, seq: 0, model, display: model, available: true, stale: false, denied: false,
     controlsEnabled: true, pendingActions: [], feedback: null,
   } as unknown as SessionState
-  const more = deviceDetails(binding.update(session, [entry], ops.map(op => `${key}.${op}`)), entry)
-  return { more, calls }
+  const controls = binding.update(session, [entry], ops.map(op => `${key}.${op}`))
+  return { more: deviceDetails(controls, entry), calls, controls, entry }
 }
 
 const controls = ({ more }: ReturnType<typeof open>) =>
@@ -103,4 +103,33 @@ test('shades and speakers send whole bounded values, and nothing while unavailab
     gone.more.position?.invoke(75)
     assert.deepEqual([gone.more.position?.enabled, gone.calls], [false, []])
   }
+})
+
+test('a TV offers Off, steps and one key for play or pause only as it reports them', () => {
+  const ops = ['play', 'pause', 'volume', 'mute', 'off', 'louder', 'quieter', 'toggle']
+  const tv = (state: string | null, details: Model, volume_level?: number) =>
+    open('media_player', state, details, ops, room, volume_level === undefined ? {} : { volume_level })
+  const bar = { off: true, steps: true, toggle: true }
+  for (const state of ['on', 'playing', 'paused', 'idle', 'buffering']) {
+    const { more, calls, controls, entry } = tv(state, bar, .28)
+    assert.equal(controls.volume(entry), undefined, 'HA refuses a level, so there is none to slide')
+    const steps = controls.adjustments(entry).filter(button => button.id.startsWith('volume'))
+    assert.deepEqual(steps.map(({ id, enabled }) => [id, enabled]), [['volume-down', true], ['volume-up', true]], state)
+    for (const press of [...steps, more.off, more.toggle]) press?.invoke()
+    assert.deepEqual(calls, ['quieter', 'louder', 'off', ...state === 'on' ? ['toggle'] : []].map(op => [op, {}]), state)
+  }
+  const ends = (level?: number) => { const { controls, entry } = tv('on', bar, level); return ['quieter', 'louder'].map(op => controls.action(entry, op as 'louder')?.enabled) }
+  assert.deepEqual([ends(0), ends(1), ends()], [[false, true], [true, false], [true, true]])
+  // Its own speakers take a level, also from an HDMI input. While it buffers the keys wait where they are.
+  const own = tv('on', { off: true }, .3)
+  own.controls.volume(own.entry)?.invoke(40)
+  own.controls.adjustments(own.entry).find(button => button.id === 'volume-up')?.invoke()
+  assert.deepEqual(own.calls, [['volume', { percent: 40 }], ['volume', { percent: 35 }]])
+  const waits = tv('buffering', { off: true }, .3)
+  assert.deepEqual([waits.controls.volume(waits.entry)?.value, waits.controls.volume(waits.entry)?.enabled], [30, false])
+  assert.deepEqual(waits.controls.adjustments(waits.entry).filter(button => button.id.startsWith('volume')).map(button => button.enabled), [false, false])
+  // A speaker reports none of it, and a TV that is off is not switched off again.
+  const speaker = tv('playing', { next: true, muted: false }, .3)
+  assert.deepEqual([speaker.more.off, speaker.more.toggle], [undefined, undefined])
+  for (const state of ['off', 'standby', null]) assert.ok(!tv(state, bar).more.off?.enabled)
 })

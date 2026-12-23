@@ -28,13 +28,14 @@ export type Send = (id: string, args: Model) => string | null
 const free = ({ busy }: Target, operation: string) => !busy.length || (busy.length === 1 && stops(operation, busy[0]))
 // A shade on its way reports while a finger is on Stop. These commands name where it is to go or that it is to
 // stay, whatever it reads, so a newer reading does not take the press back. A garage door's have other names.
-const SHADE = /^(shade_(open|stop|close)|position)$/
+// A TV reports as often, and the step before this one is news as well: off and one step louder stay what they are.
+const STEADY = /^(shade_(open|stop|close)|position|off|louder|quieter)$/
 type Target = { entry: Entry; epoch: number; operations: string[]; busy: string[] }
 
 /**
  * One binding per visible surface. Process every authoritative update, including
  * transitions within a single render. A held handle survives unrelated updates
- * only, but for a shade's own commands. The gateway owns authorization and confirmation.
+ * only, but for the STEADY commands. The gateway owns authorization and confirmation.
  */
 export function bindGrants(viewId: string, send: Send) {
   const home = viewId === 'home'
@@ -84,7 +85,7 @@ export function bindGrants(viewId: string, send: Send) {
         enabled, pending, note,
         submit(args: Model) {
           const now = targets.get(entry.key)
-          if (enabled && now && (now === target || (SHADE.test(operation) && now.epoch === target.epoch &&
+          if (enabled && now && (now === target || (STEADY.test(operation) && now.epoch === target.epoch &&
             now.operations.includes(operation) && free(now, operation)))) send(id, args)
         },
       }

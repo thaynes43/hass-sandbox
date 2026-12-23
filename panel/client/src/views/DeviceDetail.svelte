@@ -15,7 +15,7 @@
   const glyphs = {
     power: 'M12 3v9M7 6a8 8 0 1 0 10 0', minus: 'M5 12h14', plus: 'M5 12h14M12 5v14',
     up: 'M12 20V4m-7 7 7-7 7 7', stop: 'M6 6h12v12H6Z', down: 'M12 4v16m-7-7 7 7 7-7',
-    play: 'M7 4l13 8-13 8Z', pause: 'M8 5v14M16 5v14', previous: 'M19 5 9 12l10 7ZM5 5v14', next: 'M5 5l10 7-10 7ZM19 5v14',
+    play: 'M7 4l13 8-13 8Z', pause: 'M8 5v14M16 5v14', toggle: 'M3 5l9 7-9 7ZM16 6v12M20.5 6v12', previous: 'M19 5 9 12l10 7ZM5 5v14', next: 'M5 5l10 7-10 7ZM19 5v14',
     sound: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9a4.5 4.5 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11', silent: 'M4 9h4l5-4v14l-5-4H4ZM16.5 9.5l5 5m0-5-5 5',
   } as const
   type Act = { enabled: boolean; pending: boolean; invoke(): void }
@@ -31,6 +31,14 @@
   const level = $derived(controls?.level(entry))
   const volume = $derived(controls?.volume(entry))
   const player = $derived(controls?.playback(entry))
+  // Its row stays when a player has nothing to play or pause for a moment, as a TV between two apps.
+  const transport = $derived.by(() => {
+    if (import.meta.env.VITE_PANEL_CONTROLS !== '1') return
+    if (player) return { ...player, name: player.operation === 'play' ? 'Play' : 'Pause', icon: player.operation }
+    if (more.toggle) return { ...more.toggle, name: 'Play or pause', icon: 'toggle' as const }
+    const rest = controls?.action(entry, 'play') ?? controls?.action(entry, 'pause')
+    return rest && { ...rest, name: entry.state === 'buffering' ? 'Pause' : 'Play', icon: entry.state === 'buffering' ? 'pause' as const : 'play' as const }
+  })
   const more: Partial<ReturnType<typeof deviceDetails>> = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? deviceDetails(controls, entry) : deviceReadings(entry))
   const buttons = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' && !adjustments ? controls?.adjustments(entry) ?? [] : [])
   const of = $derived(entry.key)
@@ -86,7 +94,7 @@
   const high = $derived(number('target_temp_high'))
   const range = $derived(target === null && low !== null && high !== null && low <= high && /^(auto|heat_cool)$/.test(entry.state ?? ''))
 
-  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, more.next, more.previous, more.mute, ...buttons])
+  const actions = $derived([power, level, volume, player, more.warmth, more.hue, more.position, more.tilt, more.next, more.previous, more.mute, more.off, more.toggle, ...buttons])
   const note = $derived(lost || actions.find(action => action?.note)?.note)
   const pending = $derived(actions.some(action => action?.pending))
 
@@ -152,6 +160,8 @@
         {#each buttons as button (button.id)}
           {@render key(button, `Target ${button.label} ${label}`, '', button.id.endsWith('up') ? 'plus' : 'minus', button.id)}
         {/each}
+      {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.off}
+        {@render key(more.off, `Turn off ${label}`, 'Off', 'power', 'media-off', 'off')}
       {/if}
     </div>
 
@@ -209,15 +219,15 @@
     {/if}
 
     {#if kind === 'media_player'}
-      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && player}
+      {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && transport}
         <div class="transport">
           {#if more.previous}{@render key(more.previous, `Previous track ${label}`, '', 'previous', 'media-previous')}{/if}
-          {@render key(player, `${player.operation === 'play' ? 'Play' : 'Pause'} ${label}`, '', player.operation, `media-${player.operation}`, 'main')}
+          {@render key(transport, `${transport.name} ${label}`, '', transport.icon, `media-${transport.icon}`, 'main')}
           {#if more.next}{@render key(more.next, `Next track ${label}`, '', 'next', 'media-next')}{/if}
         </div>
       {/if}
-      {#if sounding !== null}
-        <div class="tune"><p class="volume">Volume <span>{more.muted ? 'Muted' : `${sounding}%`}</span></p>
+      {#if sounding !== null || buttons.some(button => button.id === 'volume-up')}
+        <div class="tune"><p class="volume">Volume <span>{more.muted ? 'Muted' : sounding === null ? '' : `${sounding}%`}</span></p>
           <div class="row">
             {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && more.mute}{@render key(more.mute, `${more.muted ? 'Unmute' : 'Mute'} ${label}`, '', more.muted ? 'silent' : 'sound', 'media-mute', more.muted ? 'here' : '')}{/if}
             {#each buttons.filter(button => button.id === 'volume-down') as button (button.id)}{@render key(button, `Volume ${button.label} ${label}`, '', 'minus', button.id)}{/each}
@@ -229,7 +239,10 @@
       <p class="told">Humidity {percent(number('current_humidity', 0, 100))}</p>
     {/if}
 
-    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (pending || note)}<p class="told" class:fault={!pending && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>{/if}
+    {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && kind !== 'lock' && !entrance && (note || actions.some(Boolean))}
+      <!-- Its line is always there, so nothing above it moves with a press. -->
+      <p class="told" class:fault={!pending && note && note !== 'Scene activated'} role="status">{pending ? 'Updating…' : note}</p>
+    {/if}
   </section>
 </article>
 
@@ -244,6 +257,7 @@
   .reading span, .thermostat > span { display: block; min-height: 24px; color: var(--muted); font: 400 18px/24px var(--font); }
   .key { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 64px; min-height: 64px; padding: 0 12px; border-radius: 18px; background: var(--high); color: var(--ink); font: 500 19px/1.2 var(--font); touch-action: pan-y; }
   .reading .key, .tune .key { flex: none; width: 64px; padding: 0; }
+  .reading .off { width: auto; padding: 0 22px; }
   .key svg { width: 24px; height: 24px; }
   .key:disabled { opacity: .55; }
   .key:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
@@ -269,8 +283,8 @@
   .thermostat { display: grid; flex: none; align-self: center; place-content: center; justify-items: center; gap: 4px; width: 210px; height: 210px; border: 3px solid var(--line); border-radius: 50%; }
   .thermostat strong { font: 500 54px/1.1 var(--font); }
   .thermostat strong.missing { font-size: 22px; }
-  .told { color: var(--muted); font: 400 17px/22px var(--font); }
-  .told.fault { padding: 10px 14px; border-radius: 14px; background: var(--error); color: var(--on-error); }
+  .told { min-height: 22px; color: var(--muted); font: 400 17px/22px var(--font); }
+  .told.fault { margin-block: -10px; padding: 10px 14px; border-radius: 14px; background: var(--error); color: var(--on-error); }
   @media (max-height: 780px) {
     .device-focus { gap: 28px; padding: 0 6px 6px; }
     section { gap: 11px; }

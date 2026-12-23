@@ -92,7 +92,8 @@ already grants. It needs no new grant, and only the control displays get them:
 | --- | --- |
 | Light `level` | `warmth` (color temperature in 50 K steps) and `color` |
 | Known shade open and close, both | `position` and `tilt`, whole percents |
-| Speaker `volume` | `next`, `previous` and `mute` |
+| Speaker or TV `volume` | `next`, `previous` and `mute`; for a TV also `off`, and `louder` and `quieter` where it takes no level |
+| TV `volume`, `play` and `pause`, all three | `toggle`, Play or Pause in one key while it only says that it is on |
 
 Most shades tilt only with the cloth down, and a tilt sent to an open one could
 run it all the way down. So `tilt` is refused unless the shade reports position

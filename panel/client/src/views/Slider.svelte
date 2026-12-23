@@ -112,8 +112,8 @@
   .upright { flex: none; width: 128px; height: auto; min-height: 320px; border-radius: 30px; }
   i { position: absolute; inset: 0 auto 0 0; width: calc(var(--at) * 100%); background: var(--fill, var(--primary)); }
   .upright > i { inset: auto 0 0; width: auto; height: calc(var(--at) * 100%); }
-  /* The bright edge is where the finger goes. */
-  .fill > i::after, .shade > i::after {
+  /* The bright edge is where the finger goes. A reading without a control has none. */
+  .slide:not(.mark):has(input) > i::after {
     content: ''; position: absolute; background: #ffffffd9; border-radius: 3px;
     inset: 25% 7px 25% auto; width: 5px;
   }

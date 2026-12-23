@@ -14,8 +14,9 @@ from tests.harness import Harness
 
 ROOM, WALL = "rooms/kitchen-dining", "192.168.77.11"
 LAMP, SHADE, SPEAKER = "light.synthetic_lamp", "cover.kitchen_shade", "media_player.synthetic_speaker"
-NAMES = {"lamp": LAMP, "shade": SHADE, "speaker": SPEAKER}
-STATES = {"sensor.synthetic_weather": "16", LAMP: "on", SHADE: "open", SPEAKER: "playing"}
+TV = "media_player.synthetic_tv"
+NAMES = {"lamp": LAMP, "shade": SHADE, "speaker": SPEAKER, "tv": TV}
+STATES = {"sensor.synthetic_weather": "16", LAMP: "on", SHADE: "open", SPEAKER: "playing", TV: "on"}
 ATTRIBUTES = {
     LAMP: {
         "supported_color_modes": ["color_temp"], "color_mode": "color_temp", "brightness": 128,
@@ -23,6 +24,8 @@ ATTRIBUTES = {
     },
     SHADE: {"device_class": "shade", "supported_features": 255, "current_position": 40, "current_tilt_position": 0},
     SPEAKER: {"supported_features": 4, "volume_level": 0.3},
+    # Through a sound bar: it can be switched off, muted and stepped, and takes no level.
+    TV: {"supported_features": 24377, "volume_level": 0.28, "is_volume_muted": False, "device_class": "tv"},
 }
 
 
@@ -30,14 +33,15 @@ def policy() -> Policy:
     """The admitted display's own policy, given to the harness's one display."""
     source = {view: {"sensor.synthetic_weather": "sensors"} for view in VIEWS}
     source["home"] = {"sensor.synthetic_weather": "weather"}
-    source[ROOM] = {LAMP: "lights", SHADE: "covers", SPEAKER: "media"}
-    lamp, shade, speaker = ({"view": ROOM, "key": item_key(ROOM, entity), "entity": entity} for entity in NAMES.values())
+    source[ROOM] = {LAMP: "lights", SHADE: "covers", SPEAKER: "media", TV: "media"}
+    lamp, shade, speaker, tv = ({"view": ROOM, "key": item_key(ROOM, entity), "entity": entity} for entity in NAMES.values())
     controls = compile_lan_controls(
         compile_views({"source": source, "labels": {}}), {WALL: DisplayIdentity("synthetic", PROFILE_ID)},
         {
             "enabled": True, "display_addresses": [WALL], "power_grants": [lamp], "level_grants": [lamp],
             "device_grants": [
                 shade | {"actions": ["shade_open", "shade_close", "shade_stop"]}, speaker | {"actions": ["play", "pause", "volume"]},
+                tv | {"actions": ["play", "pause", "volume"]},
             ],
         }, room_details=True,
     ).policy

@@ -22,7 +22,7 @@ export function supportsAction(view: string, kind: unknown, group: unknown, acti
     case 'scene': return !home && group === 'scenes' && action === 'activate'
     case 'climate': return group === 'climate' && action === 'temperature'
     case 'media_player': return group === (home ? 'music' : 'media') &&
-      (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|next|previous|mute)$/).test(action)
+      (home ? /^(play|pause|volume)$/ : /^(play|pause|volume|next|previous|mute|off|louder|quieter|toggle)$/).test(action)
     case 'lock': return (home || garage || view === 'rooms/entrance') &&
       group === (home ? 'locks' : 'doors') && (action === 'lock' || action === 'unlock')
     case 'cover': return group === (home ? 'garage' : 'covers') && (

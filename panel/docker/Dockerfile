@@ -95,6 +95,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/room_facts.py \
      panel/gateway/panel_gateway/room_glance.py \
      panel/gateway/panel_gateway/room_details.py \
+     panel/gateway/panel_gateway/room_players.py \
      panel/gateway/panel_gateway/room_history.py \
      panel/gateway/panel_gateway/room_names.py \
      panel/gateway/panel_gateway/room_shades.py \

@@ -85,6 +85,8 @@ export function deviceDetails(controls: DeviceControls | undefined, entry: Entry
     next: press(handle('next', found.next, track)),
     previous: press(handle('previous', found.previous, track)),
     mute: press(handle('mute', muted), { on: !muted }),
+    toggle: entry.state === 'on' ? press(handle('toggle', found.toggle)) : undefined,
+    off: press(handle('off', found.off, entry.state !== 'off' && entry.state !== 'standby')),
     muted,
   }
 }

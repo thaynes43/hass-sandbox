@@ -6,7 +6,8 @@ schema and the admitted displays do not change:
 
 - a light's ``level`` grant adds ``warmth`` (color temperature) and ``color``
 - a known shade's open and close grants together add ``position`` and ``tilt``
-- a speaker's ``volume`` grant adds ``next``, ``previous`` and ``mute``
+- a speaker's ``volume`` grant adds ``next``, ``previous`` and ``mute``, and what
+  ``room_players`` has for TVs
 
 Locks, garage doors, thermostats, scenes, switches, scripts and Home gain nothing. A cover
 that reports itself as a garage, door or gate is refused when the command is sent.
@@ -31,7 +32,7 @@ from panel_gateway.connected import (
     PROFILE_ID,
     ConnectedFeature,
 )
-from panel_gateway.device_controls import KNOWN_SHADES
+from panel_gateway.device_controls import _SETTLED_PLAYER, KNOWN_SHADES
 from panel_gateway.policy import (
     ActionSpec,
     ArgKind,
@@ -72,6 +73,10 @@ _DATA: Mapping[tuple[str, str, str | None], Callable[[Any], bool]] = MappingProx
     ("media_player", "volume_mute", "is_volume_muted"): lambda v: type(v) is bool,
     ("media_player", "media_next_track", None): lambda v: v is None,
     ("media_player", "media_previous_track", None): lambda v: v is None,
+    ("media_player", "media_play_pause", None): lambda v: v is None,
+    ("media_player", "turn_off", None): lambda v: v is None,
+    ("media_player", "volume_up", None): lambda v: v is None,
+    ("media_player", "volume_down", None): lambda v: v is None,
 })
 
 
@@ -297,7 +302,7 @@ def _speaker_actions(feature: ConnectedFeature) -> list[ActionSpec]:
         _action(
             feature, "mute", {"on": "bool"},
             {(on,): DetailCall("media_player", "volume_mute", feature.entity, name="is_volume_muted", amount=on) for on in (False, True)},
-            frozenset({"playing", "paused", "idle"}), frozenset({"is_volume_muted"}), mute,
+            _SETTLED_PLAYER, frozenset({"is_volume_muted"}), mute,
             lambda args, _before, _state, reported: reported.get("is_volume_muted") is args["on"],
         ),
     ]
@@ -305,6 +310,8 @@ def _speaker_actions(feature: ConnectedFeature) -> list[ActionSpec]:
 
 def add_room_details(policy: Policy) -> Policy:
     """``policy`` with the extra commands of each room item that already has the matching grant."""
+    from panel_gateway.room_players import player_details, with_player
+
     features = dict(policy.features)
     added: set[str] = set()
     for view_id, view in policy.views.items():
@@ -321,7 +328,8 @@ def add_room_details(policy: Policy) -> Policy:
             elif kind == ("cover", "covers") and {"shade_open", "shade_close"} <= granted and (view_id, feature.entity) in KNOWN_SHADES:
                 actions, details = _shade_actions(feature), shade_details
             elif kind == ("media_player", "media") and "volume" in granted:
-                actions, details = _speaker_actions(feature), speaker_details
+                feature, extra = with_player(feature, granted)
+                actions, details = [*_speaker_actions(feature), *extra], player_details
             else:
                 continue
             reads = _READS[feature.kind]
