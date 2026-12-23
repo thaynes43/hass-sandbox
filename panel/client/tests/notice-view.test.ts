@@ -491,6 +491,9 @@ test('Home shows notices only through the carousel, never through the generic ro
   assert.match(glance, /\{#if acts && slide\?\.notice\}[\s\S]*data-testid="notice-clear"/)
   // The notice is bound when the finger lands, and one that has only just come up asks for a second tap.
   assert.match(glance, /onpointerdown=\{\(\) => \{ sender\?\.wake\(\); aim = !card\.held && Date\.now\(\) - turned < SETTLE_MS \? undefined : slide \}\} onclick=\{dismiss\}/)
+  const waits = readFileSync(new URL('../src/views/Carousel.svelte', import.meta.url), 'utf8')
+  // A picture that hangs holds a new notice's words back for three seconds, and then no longer.
+  assert.match(waits, /const due = \$derived\(goal\?\.key !== shown\?\.key \? goal\?\.key : undefined\)\n\s+\$effect\(\(\) => \{\n\s+const key = due\n\s+const timer = setTimeout\(\(\) => \(late = key\), 3000\)/)
   // Words and buttons go by the slide the carousel reports on screen, not by the publisher's, whose picture can be late.
   assert.match(glance, /let slide: NoticeSlide \| undefined = \$state\.raw\(\)/)
   assert.match(glance, /if \(next\.key !== last\) turned = Date\.now\(\)\n\s+slide = next\n/)

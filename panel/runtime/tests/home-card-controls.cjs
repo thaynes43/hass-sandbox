@@ -307,13 +307,16 @@ async function lateNotice(wall, send) {
     await send('week notice_new')
     await asked
     // Long enough for a card that goes by the publisher to take the new one for settled.
-    await page.waitForTimeout(1500)
+    await page.waitForTimeout(1000)
     assert.equal((await shown.innerText()).trim(), 'Recycling day')
     const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
     await id('notice-clear').tap()
     // The request event can come before the route above has noted the call. Its answer cannot.
     await (await sent).response()
     assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
+    // News does not wait for its picture for long. This one never comes, and the words do.
+    await shown.filter({ hasText: 'Side gate open' }).waitFor({ timeout: 4000 })
+    assert.equal(await id('group-notifications').locator('[aria-hidden=false] img').count(), 0)
   } finally {
     await page.unroute(endpoint, intercept)
     await page.unroute(art, never)
