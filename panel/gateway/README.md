@@ -353,7 +353,7 @@ are published only on the publisher's detail sensor after a `get_detail` command
 can query TMDb. The gateway neither reads that sensor nor sends the command.
 
 On Home, visible movie, notice and countdown rows may include an opaque `art`
-revision. It identifies an already published file on the same HA instance.
+revision, and an empty notifications list an `idleArt` one. It identifies an already published file on the same HA instance.
 The [runtime](../runtime/README.md) serves the reduced image only while the
 gateway has an active Home view and that revision is still in its projection.
 
@@ -496,6 +496,13 @@ supplies an entity ID, upstream URL or service name.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
+  A notice whose text contains its own ID or source name is withheld, unless that
+  source name is one short lowercase word, such as `garage`. With no notice to
+  show, `idleArt` is an opaque name for the publisher's idle picture.
+- On a control display the `notice` card action also takes `show` and `clear` with
+  the `text` and `createdAt` of one notice. `show` pauses the shared rotation on
+  it. `clear` dismisses it and resumes a rotation it paused. Each is refused
+  when the publisher's current list no longer has exactly that notice.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
   With Home controls enabled, authorized walls in rooms can receive

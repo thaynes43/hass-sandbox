@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from panel_gateway.art_reference import IDLE_URL_KEY, idle_art
 from panel_gateway.board_frame import board_frame
 from panel_gateway.board_status import BOARD_FIELDS, board_field
 from panel_gateway.checker_rows import ATTRIBUTE as _CHECKER_KEY
@@ -89,6 +90,9 @@ def upstream_value(key: str, raw: object, updated: object = None) -> object:
     if key == PHOTO_URL_KEY:
         # The photo frame's path is kept only in its exact format; it never reaches a browser.
         return photo_reference(raw)
+    if key == IDLE_URL_KEY:
+        # Only the exact placeholder path of the notices publisher, and server-only as well.
+        return idle_art(raw)
     if key == PHOTO_OPTIONS_KEY:
         # The names beside it on the photo frame's picker, kept whole or not at all.
         return photo_names(raw)

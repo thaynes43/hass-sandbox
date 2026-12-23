@@ -1,0 +1,37 @@
+import { faultText } from './notice-control.ts'
+import type { Notice } from './notice-view.ts'
+
+/**
+ * The shared controls of Home's Notifications card, loaded with the first press on a control
+ * display. Requests go one at a time, in order. The server checks each against the
+ * publisher's current list and permissions, and nothing here repeats one.
+ */
+export function noticeTile(request: (body: Record<string, unknown>) => Promise<unknown>) {
+  let queue: Promise<unknown> = Promise.resolve()
+  let wanted: Notice | undefined
+
+  function send(body: Record<string, unknown>, still = () => true): Promise<unknown> {
+    const sent = queue.then(() => still() && request(body))
+    queue = sent.catch(() => {})
+    return sent
+  }
+  const name = ({ text, createdAt }: Notice) => ({ text, createdAt: createdAt ?? null })
+
+  return {
+    /** Pauses every display on this notice. Of several quick turns only the last is sent. */
+    async show(notice: Notice): Promise<void> {
+      wanted = notice
+      // This display keeps its own place, so a turn that is not shared needs no message.
+      await send({ op: 'show', ...name(notice) }, () => wanted === notice).catch(() => {})
+    },
+    async play(): Promise<void> {
+      wanted = undefined
+      await send({ op: 'pause', paused: false }).catch(() => {})
+    },
+    /** Dismisses this notice, and no other, on every display. Answers what went wrong, or nothing. */
+    clear(notice: Notice): Promise<string> {
+      wanted = undefined
+      return send({ op: 'clear', ...name(notice) }).then(() => '', faultText)
+    },
+  }
+}
