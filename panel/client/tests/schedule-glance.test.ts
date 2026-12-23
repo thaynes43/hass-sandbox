@@ -176,7 +176,7 @@ test('the card gives two rotation rows the full card and keeps notes in detail',
   for (const source of [rowsView, icon]) {
     assert.doesNotMatch(source, /\bon[a-z]+=|href|src=|tabindex|role=|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:/)
   }
-  assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><\/svg>/)
+  assert.match(icon, /<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon=\{name\} data-set=\{set\} \/><path class="sun" d=\{name === 'weather-partlycloudy' \? '[^']+' : null\} \/><\/svg>/)
   // Notes do not enter the icon grid or change its equal column allocation.
   assert.match(rowsView, /grid-auto-rows: minmax\(0, 1fr\)/)
   assert.match(rowsView, /grid-auto-columns: minmax\(0, 1fr\)/)
