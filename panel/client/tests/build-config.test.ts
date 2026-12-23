@@ -46,7 +46,7 @@ test('Home, the timers and the sheets group apart, leaving rooms, the ring, Them
   // Every component imports all of Svelte's index, so the first group that holds one takes the form fields.
   const views = readdirSync(join(import.meta.dirname, '..', 'src', 'views')).filter(file => file.endsWith('.svelte'))
   assert.equal(groups.find(({ test }) => views.some(file => test?.test('/panel/client/src/views/' + file)))?.name, 'common')
-  for (const file of ['core/theme-choices.ts', 'views/Facts.svelte']) assert.equal(groupOf(file), 'common', file)
+  for (const file of ['core/theme-choices.ts', 'views/Facts.svelte', 'shell/arrange.ts', 'core/layout-change.ts']) assert.equal(groupOf(file), 'common', file)
   // Home draws the speaker's controls by itself. What they do waits for a touch, and brings no sheet.
   // Every display with grants draws them, so they are packed with Home and not in a file of their own.
   assert.match(readFileSync(join(import.meta.dirname, '..', 'src', 'views', 'MusicGlance.svelte'), 'utf8'), /^ {2}import MusicTile from '\.\/MusicTile\.svelte'$/m)

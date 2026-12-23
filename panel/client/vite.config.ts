@@ -87,10 +87,11 @@ const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte
 const fields = /\/svelte\/src\/internal\/client\/dom\/elements\/bindings\/(input|select)\.js$/
 export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
-  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
-  // when a sheet cannot load. This stands before every other group with a component: Svelte's
-  // index names the form fields too, so the first component would take them along.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
+  // Small parts that Theme and Diagnostics share with the sheets, and how cards change places, for
+  // the Arrange button and the reset in Diagnostics. Those must keep working when a sheet cannot
+  // load. This stands before every other group with a component: Svelte's index names the form
+  // fields too, so the first component would take them along.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(theme-choices|layout-change)\\.ts|shell/arrange\\.ts|views/Facts\\.svelte)$`) },
   // What Home loads by itself once a timer runs, with the sound of a ring. It counts as Home.
   // The Timers sheet draws some of the same parts, so it takes this file along.
   { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },
