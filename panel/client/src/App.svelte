@@ -231,7 +231,7 @@
       {#if Theme}
         <Theme onclose={shutTheme} />
       {:else}
-        <section class="detail theme" role="status">
+        <section id="theme" class="detail theme" role="status">
           <button type="button" class="chip" onclick={shutTheme}>Back</button>
           {themeFailed ? 'Theme unavailable. Close and try again.' : 'Loading themes…'}
         </section>
