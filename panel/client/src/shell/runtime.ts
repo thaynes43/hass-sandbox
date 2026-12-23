@@ -6,7 +6,7 @@ import { ConnectedPanelSession, ReadOnlyPanelSession, type ReadOnlySessionState,
 import { writable } from '../core/store.ts'
 import { TelemetryCollector, MIN_REPORT_INTERVAL_MS, type Metrics } from '../core/telemetry.ts'
 import { applyTheme, loadTheme, type ThemeChoice } from '../core/theme.ts'
-import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl } from '../core/version.ts'
+import { VersionWatcher, parseVersion, reloadAttemptsFrom, reloadTargetFrom, reloadUrl, scriptMissing } from '../core/version.ts'
 import { EMPTY_VIEW, isCountingDown, readView, type EntryCache, type ViewData } from '../core/view-model.ts'
 import { createWsConnect } from '../core/ws-transport.ts'
 
@@ -69,17 +69,29 @@ export const session = new Session({
 export const view = writable<ViewData>(EMPTY_VIEW)
 /** The real Home readings behind a room, held only within a healthy admitted connection. */
 export const homeView = writable<ViewData>(EMPTY_VIEW)
+/**
+ * True while Home's last readings stand in for the ones a healthy link is about to send: behind a room,
+ * and until the answer after it. They keep their place on screen, but nothing on them acts and no lock
+ * or door reads as current.
+ */
+export const homeHeld = writable(false)
+/** Whether Home's own last answer granted this display its controls. They stay in place while Home is held. */
+export const homeActs = writable(false)
 let retainedHome = EMPTY_VIEW
 let latestSession: ReadOnlySessionState | SessionState
+// Grants retain their identity across ordinary diffs and heartbeats.
+const grants = (state: ReadOnlySessionState | SessionState) => (state as SessionState).grants
 function updateHomeView(): void {
   if (!latestSession) return
   const state = latestSession
   const next = view.get()
-  if (route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null) {
-    retainedHome = EMPTY_VIEW
-  } else if (state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home') {
-    retainedHome = next
+  const lost = route.get().kind === 'diagnostics' || state.denied || state.stale || !state.available || state.epoch === null
+  const held = !lost && !(state.phase === 'live' && state.requestedViewId === 'home' && next.viewId === 'home')
+  if (!held) {
+    retainedHome = lost ? EMPTY_VIEW : next
+    homeActs.set(!!grants(state)?.length)
   }
+  homeHeld.set(held)
   // Home keeps its existing, warned outage behavior. A covered Home loses
   // retained readings on any loss of freshness and cannot revive on a room recovery.
   const shown = route.get().kind === 'home' && next.viewId === 'home' && !state.denied ? next : retainedHome
@@ -109,9 +121,6 @@ function tick(): void {
   clockTimer = setTimeout(tick, step - (time % step) + 20)
 }
 
-// Grants retain their identity across ordinary diffs and heartbeats.
-const grants = (state: ReadOnlySessionState | SessionState) => 'grants' in state && state.grants
-
 session.state.subscribe((state) => {
   // Calendar details, private movie actions and the garage camera belong to the opening session.
   // Drop the whole garage sheet before fresh door controls could appear
@@ -140,6 +149,7 @@ session.state.subscribe((state) => {
   // A refusal empties the model. A sheet left open then has nothing of the last identity to show.
   if (state.denied) editingRoom.set(false)
   if (state.denied && detail.get() !== null) detail.set(null)
+  if (state.denied) assistant.set(null)
 })
 
 route.subscribe(updateHomeView)
@@ -153,8 +163,9 @@ export const version = new VersionWatcher({
     return response.ok ? parseVersion(await response.json()) : null
   },
   reload: (target, attempt) => window.location.replace(reloadUrl(window.location.href, target, attempt)),
-  isBusy: () => 'pendingActions' in latestSession && latestSession.pendingActions.length > 0,
-  // A card or room that failed to load has no sheet of its own to lose.
+  // Touches inside Music Assistant never reach this page, so an open one is not idle.
+  isBusy: () => !!assistant.get() || ('pendingActions' in latestSession && latestSession.pendingActions.length > 0),
+  // A reload would close these. A sheet that opened without its own content counts too, and waits out the idle minute.
   isOpen: () => themeOpen.get() || arrange.get().on || !!document.querySelector('[data-sheet]'),
 })
 
@@ -172,6 +183,12 @@ export interface DetailTarget {
   keys?: readonly string[]
 }
 export const detail = writable<DetailTarget | null>(null)
+
+/**
+ * Music Assistant over the whole page, with the view that frames it. It is kept apart
+ * from Home and its sheets: a session that drops for a moment must not end it mid-use.
+ */
+export const assistant = writable<{ View: typeof import('../views/MusicAssistant.svelte').default; url: string } | null>(null)
 
 // Diagnostics can retain the Home model. Follow the visible route and sheets too.
 function updateClock(): void {
@@ -302,7 +319,10 @@ export function startRuntime(): void {
     }
   })
 
-  window.addEventListener('pointerdown', () => version.noteActivity(), { capture: true, passive: true })
+  // Typing counts as much as a touch: a reload must not take a draft away.
+  for (const type of ['pointerdown', 'keydown', 'input']) {
+    window.addEventListener(type, () => version.noteActivity(), { capture: true, passive: true })
+  }
 
   // Let the browser finish the gesture, then settle each lunch menu
   // or the room grid on a whole line. Other scrollports keep native behavior.
@@ -325,8 +345,7 @@ export function startRuntime(): void {
   observe('longtask', (entry) => telemetry.recordLongTask(entry.duration))
   // One place for every view that loads on demand, whatever it shows on a failure.
   observe('resource', (entry) => {
-    const { name, responseStatus, decodedBodySize } = entry as PerformanceResourceTiming & { responseStatus?: number }
-    if (name.endsWith('.js') && !decodedBodySize && (responseStatus === 0 || Number(responseStatus) >= 400)) version.scriptFailed()
+    if (scriptMissing(entry as PerformanceResourceTiming)) version.scriptFailed()
   })
 
   tick()

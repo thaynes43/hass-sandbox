@@ -300,3 +300,50 @@ test('a refused Stop never confirms motion, replays or revives a held Stop', t =
   assert.equal(tile().controls.action(tile().entry, 'stop_door')?.enabled, false)
   assert.equal(commands().length, 2)
 })
+
+test('a lock request nobody has answered says so until the house gives up, and a refusal keeps its own words', t => {
+  const { net, tile } = panel(t, lock, ['unlock', 'lock'])
+  let seq = 0
+  const report = (pending?: string) => net.last.push({ type: 'diff', epoch: 1, seq: ++seq, removed: [],
+    changes: { [key]: { ...lock, ...(pending ? { pending } : {}) } } })
+  const result = (status: string) => net.last.push({ type: 'result', requestId: net.last.sent.at(-1)?.requestId, status })
+  const ask = () => { const { entry, controls } = tile(); controls.action(entry, 'unlock')?.invoke() }
+  ask()
+  report('unlocking')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: true, note: '' })
+  // Ten seconds: the command ends. Every display still reads Unlocking.
+  result('error')
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: false, note: 'Not confirmed yet' })
+  assert.equal(tile().row?.busy?.op, 'unlock')
+  // After that, and on a display that pressed nothing, only the time since the request can tell. The sheet keeps it.
+  mock.timers.tick(DEFAULT_TIMINGS.feedbackMs)
+  assert.deepEqual(tile().feedback, { verb: 'Unlock', pending: true, note: '' })
+  // The house gives up, or the lock answers late.
+  report('error')
+  assert.equal(tile().feedback, undefined)
+  assert.equal(tile().row?.busy, undefined)
+  report()
+  ask()
+  report('unlocking')
+  result('rejected')
+  assert.equal(tile().feedback?.note, 'Change refused')
+})
+
+test('the cards that may act on Home come and go with the grants of its snapshot', t => {
+  const { net, session } = panel(t, lock, ['lock'])
+  const cards = () => read(session.state).cards
+  const home = (epoch: number, extra: object) => {
+    session.setView('home')
+    net.last.push({ ...snapshot(net.last.sent.at(-1)!.requestId as string, 'home', epoch), model: { [key]: lock }, grants: [key + '.lock'], ...extra })
+  }
+  assert.equal(cards(), undefined)
+  home(2, { cards: ['music', 'timer'] })
+  assert.deepEqual(cards(), ['music', 'timer'])
+  home(3, { cards: ['timer'], grants: undefined })
+  assert.equal(cards(), undefined, 'a display without grants acts on nothing')
+  for (const [at, cards_] of ['timer', [5], ['Timer'], ['timer.add'], Array(33).fill('timer')].entries()) {
+    home(4 + at, { cards: cards_ })
+    assert.equal(cards(), undefined, JSON.stringify(cards_))
+    assert.ok(read(session.state).grants, 'the rest of the snapshot stands')
+  }
+})

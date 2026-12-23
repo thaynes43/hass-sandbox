@@ -60,7 +60,14 @@ export function accessView(entries: readonly Entry[], now: number): AccessView {
   }
   const priority = (tile: AccessTile) => accessRank(tile.status, tile.entry === matched)
   tiles.sort((a, b) => priority(a) - priority(b))
-  return { tiles, counts: accessCounts(entries) }
+  const counts = accessCounts(entries)
+  const [first] = counts
+  const one = tiles.find(tile => tile.entry === first?.entry)
+  if (one) {
+    const { status, flag, value, entry: { label } } = one
+    first.text = status === 'moving' ? `${label} ${value.toLowerCase()}` : flag === 'fail' ? `${label}: ${value}` : `Check ${label}`
+  }
+  return { tiles, counts }
 }
 
 /** The sheet keeps controls ahead of sensors, in their original order, through every state change.
@@ -75,6 +82,9 @@ export function accessSheet(entries: readonly Entry[], now: number): AccessView 
   return view
 }
 
+/** The surface behind a status, as on Home: blue while it moves, red for a fault, amber for anything else to look at. */
+export const surface = ({ status, flag }: { status: AccessStatus | null; flag: AccessFlag }) => status === 'moving' ? 'moving' : flag
+
 /** A cover's own validated timestamp is the only source of elapsed time. */
 export function doorTime({ entry, rows }: AccessTile, now: number): string {
   const changed = entry.attributes.last_changed
@@ -87,5 +97,5 @@ export function doorTime({ entry, rows }: AccessTile, now: number): string {
     return 'for ' + (minutes < 60 ? '' : Math.floor(minutes / 60) + 'h ') + minutes % 60 + 'm'
   }
   const at = rows.find(([name]) => name === 'Last changed')?.[1]
-  return at && entry.state === 'closed' ? 'at ' + at : ''
+  return at && entry.state === 'closed' ? 'since ' + at : ''
 }

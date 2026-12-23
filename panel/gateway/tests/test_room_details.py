@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -28,7 +30,9 @@ from tests.test_device_controls import (
     device_grant,
     intent,
 )
-from tests.test_lan_controls import READER, LanHarness, identities, statuses
+from tests.test_entry_commands import entries
+from tests.test_garage_stop import private as entry_approval
+from tests.test_lan_controls import READER, SECOND, LanHarness, identities, statuses
 from tests.test_room_device_policy import LAMP, ROOM, grant, results
 
 NEW = {
@@ -99,6 +103,9 @@ def test_the_switch_adds_only_these_commands_to_the_granted_room_items() -> None
 @pytest.mark.parametrize(("entity", "grants"), [
     (LAMP, {"level_grants": [], "power_grants": [grant(LAMP)]}),
     (SHADE, {"device_grants": [device_grant(PLAYER, ["volume"])]}),
+    *((SHADE, {"device_grants": [device_grant(SHADE, names)]}) for names in (
+        ["shade_stop"], ["shade_open"], ["shade_close"], ["shade_open", "shade_stop"], ["shade_close", "shade_stop"],
+    )),
     (PLAYER, {"device_grants": [device_grant(PLAYER, ["play", "pause"]), device_grant(PLAYER, ["volume"], "home")]}),
 ])
 def test_without_the_matching_grant_the_switch_adds_nothing(entity: str, grants: dict[str, Any]) -> None:
@@ -276,3 +283,59 @@ async def test_a_garage_door_gets_no_position_command() -> None:
         await wall.send(intent(snap["epoch"], SHADE, "position", {"percent": 75}))
         assert statuses(wall) == ["rejected"]
         assert not h.ha.service_calls
+
+
+@pytest.mark.parametrize("other_display", [False, True])
+@pytest.mark.parametrize(("name", "args", "service"), [
+    ("shade_open", {}, "open_cover"), ("shade_close", {}, "close_cover"),
+    ("position", {"percent": 75}, "set_cover_position"), ("tilt", {"percent": 100}, "set_cover_tilt_position"),
+])
+@async_test
+async def test_stop_reaches_a_shade_that_does_not_report_the_move_the_panel_started(
+    name: str, args: dict[str, Any], service: str, other_display: bool,
+) -> None:
+    async with harness() as h:
+        first, second = await h.display(view=ROOM), await h.display(SECOND, view=ROOM)
+        epochs = [of_type(display.drain(), "snapshot")[-1]["epoch"] for display in (first, second)]
+        h.ha.apply_service_calls = False  # HA says "open" all the way
+        await first.send(intent(epochs[0], SHADE, name, args, request="move"))
+        assert results(first.drain()) == [("move", "accepted")]
+        await second.send(intent(epochs[1], SHADE, "position", {"percent": 10}, request="another"))
+        assert results(second.drain()) == [("another", "rejected")]
+        stopper, epoch = (second, epochs[1]) if other_display else (first, epochs[0])
+        await stopper.send(intent(epoch, SHADE, "shade_stop", {}, request="stop"))
+        await h.clock.advance(0)
+        answers = results(first.drain()) + results(second.drain())
+        assert sorted(answers) == [("move", "interrupted"), ("stop", "accepted"), ("stop", "confirmed")]
+        assert [call["service"] for call in h.ha.service_calls] == [service, "stop_cover"]
+        # The shade is free again at once, and the old move never answers a second time.
+        await first.send(intent(epochs[0], SHADE, "shade_close", {}, request="next"))
+        assert results(first.drain()) == [("next", "accepted")]
+        assert results(await h.tick(first, 31)) == [("next", "error")]
+
+
+@async_test
+async def test_a_move_still_queued_when_another_display_stops_the_shade_never_starts() -> None:
+    async with harness() as h:
+        first, second = await h.display(view=ROOM), await h.display(SECOND, view=ROOM)
+        epochs = [of_type(display.drain(), "snapshot")[-1]["epoch"] for display in (first, second)]
+        h.ha.apply_service_calls, h.ha.hold_acks = False, True
+        await first.send(intent(epochs[0], LAMP, "level", {"percent": 20}, request="held"))
+        await first.send(intent(epochs[0], SHADE, "shade_close", {}, request="queued"))
+        h.ha.hold_acks = False
+        await second.send(intent(epochs[1], SHADE, "shade_stop", {}, request="stop"))
+        assert results(second.drain()) == [("stop", "accepted"), ("stop", "confirmed")]
+        h.ha.release_acks()
+        await h.clock.advance(0)
+        assert results(first.drain()) == [("held", "accepted"), ("queued", "interrupted")]
+        assert [call["service"] for call in h.ha.service_calls] == ["turn_on", "stop_cover"]
+
+
+def test_only_a_shade_stop_is_answered_before_an_observation() -> None:
+    """That answer means that HA accepted the Stop, so no other command may use it."""
+    package = Path(__file__).resolve().parents[1] / "panel_gateway"
+    assert [source.name for source in sorted(package.glob("*.py")) if re.search(r"\bsettled=", source.read_text())] == ["device_controls.py"]
+    controls = compiled(), compile_lan_controls(entries(), identities(), entry_approval(), garage_stop=True)
+    actions = [action for control in controls for action in control.policy.actions.values()]
+    assert any(action.action_id.endswith(".stop_door") for action in actions)
+    assert {action.action_id for action in actions if action.settled is not None} == {f"{item_key(ROOM, SHADE)}.shade_stop"}

@@ -316,6 +316,34 @@ async def test_show_pauses_and_selects_one_near_photo_and_repeats_nothing(
     assert gateway.upstream.calls == expected
 
 
+@pytest.mark.parametrize(("place", "to", "command", "lands"), [
+    (4, 5, "next", 6), (6, 5, "previous", 4), (4, 6, "select", 6), (4, 4, None, 4),
+])
+@async_test
+async def test_without_the_picker_a_step_is_the_frames_own_and_skips_a_missing_photo(
+    service: tuple[PhotoSettings, SyntheticGateway], place: int, to: int, command: str | None, lands: int,
+) -> None:
+    photos, gateway = service
+    upstream = gateway.upstream
+    paths = _album(gateway, place)
+    del upstream.attributes[PHOTO_PICKER]
+    upstream.attributes[FETCHER]["last_fetch_count"] = 20
+    upstream.states[VIEWER] = "paused"
+    _obey(gateway)
+    frame = upstream.respond
+    assert frame is not None
+
+    def respond(command: str, payload: dict[str, Any]) -> None:
+        frame(command, payload)
+        if upstream.attributes[VIEWER]["image_url"] == paths[5]:
+            frame(command, payload)  # photo 5 failed to download, so the frame has no such option
+
+    upstream.respond = respond
+    assert await photos.command({"op": "show", "photo": photo_revision(paths[to])}, lambda: True) == {}
+    assert [call[0] for call in upstream.calls] == ([command] if command else [])
+    assert upstream.attributes[VIEWER]["image_url"] == paths[lands]
+
+
 @async_test
 async def test_show_refuses_photos_the_display_cannot_have(
     service: tuple[PhotoSettings, SyntheticGateway],

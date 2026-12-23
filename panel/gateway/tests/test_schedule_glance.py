@@ -482,7 +482,7 @@ def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_p
     assert rotation["state"] == summary("schedule", _published(), now=NOW, source_state="ok")
     assert rotation["schoolDays"] == schedule_week(_published(), now=NOW, source_state="ok", season=True)
     assert rotation["attributes"] == {}
-    assert set(rotation) == {"label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance"}
+    assert set(rotation) == {"label", "group", "kind", "state", "attributes", "schoolDays", "scheduleGlance", "schoolCard"}
     for private in ("Private", "closure", "powerschool", "calendar-clock", "mdi:"):
         assert private not in repr(model)
     partial = project_view(glance_policy, "home", {**STATES, SCHEDULE: "partial"}, {SCHEDULE: _published()})
@@ -493,19 +493,25 @@ def test_home_schedule_sensor_carries_the_glance_beside_existing_fields(glance_p
     assert glance_policy.actions == {} and glance_policy.allowed_calls == frozenset()
 
 
-def test_a_day_out_of_season_is_marked_and_keeps_only_the_listings(glance_policy: Policy) -> None:
-    states = {SEASON: "off", SCHEDULE: "ok"}
-    model = project_view(glance_policy, "home", states, {SCHEDULE: _published()})["rotation"]
-    assert (model["schoolOut"], model["state"], model["attributes"]) == (True, None, {})
-    assert model["scheduleGlance"] == EXPECTED
-    # The mark never depends on the publisher, and a source that failed adds no listing.
-    for state in ("unavailable", "error"):
-        model = project_view(glance_policy, "home", {SEASON: "off", SCHEDULE: state}, {SCHEDULE: _published()})["rotation"]
-        assert model["schoolOut"] is True and model["state"] is None and "scheduleGlance" not in model
-    # In season, or with a season nobody reported, there is no such mark.
-    for season in ({SEASON: "on"}, {SEASON: "unknown"}, {SEASON: "unavailable"}, {}):
-        model = project_view(glance_policy, "home", {**season, SCHEDULE: "ok"}, {SCHEDULE: _published()})["rotation"]
+def test_a_day_out_of_season_says_so_and_keeps_only_the_listings(glance_policy: Policy) -> None:
+    def first(states: dict[str, str]) -> tuple[dict[str, Any], list[str]]:
+        model = project_view(glance_policy, "home", states, {SCHEDULE: _published()})["rotation"]
         assert "schoolOut" not in model
+        return model, [row["text"] for row in model["schoolCard"]["rows"]]
+
+    model, texts = first({SEASON: "off", SCHEDULE: "ok"})
+    assert (model["state"], model["attributes"], model["scheduleGlance"]) == (None, {}, EXPECTED)
+    assert texts[0] == "No school" and len(texts) == 2
+    # The reason never depends on the publisher, and a source that failed adds no listing.
+    for state in ("unavailable", "error"):
+        model, texts = first({SEASON: "off", SCHEDULE: state})
+        assert model["state"] is None and "scheduleGlance" not in model
+        assert texts == ["No school", f"{model['label']} is not updating"]
+    # In season nothing says so. A season nobody reported is a fault.
+    assert "No school" not in first({SEASON: "on", SCHEDULE: "ok"})[1]
+    for season in ({SEASON: "unknown"}, {SEASON: "unavailable"}, {}):
+        model, texts = first({**season, SCHEDULE: "ok"})
+        assert texts == [] and model["schoolCard"]["note"] == f"{model['label']} is not updating"
 
 
 @pytest.mark.parametrize("states", [

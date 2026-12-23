@@ -87,9 +87,12 @@ additional events. All test events are made up.
 - Weather uses the current reading and up to seven daily forecasts. The card
   adapts to its position. Each day's bar shows its low to its high on one scale.
   A color always means the same temperature (the scale is in °F), and a ring
-  marks the reading now. Open the card for the wind, the next 24 hours and every
-  forecast day. A source that reports no chance of rain shows the amount instead.
+  marks the reading now. Open the card for the wind, the air pressure, the next
+  24 hours and every forecast day. A source that reports no chance of rain shows
+  the amount instead.
   Without a daily feed the current reading stands alone in the same large layout.
+  Weather that has not been updated for three hours says since when, and loses
+  the ring, because its reading is no longer the one now.
 - Calendar matches each forecast to its date in the week view. A day without a
   forecast keeps its usual date heading. Multiple sources retain their labels.
 - Movies shows up to 20 distinct releases per category from theaters, the movie and show libraries
@@ -119,14 +122,17 @@ additional events. All test events are made up.
   control display these move every display, as the deployed card does, and the bin
   dismisses the notice shown everywhere. A viewer turns only its own card. Either
   way the choice ends after ten minutes, or with Play. With no notices the card
-  shows the publisher's idle picture. It never shows a bare count. In the pop-up,
-  Back to live follows rotation again, and so does a removed selection.
+  shows the publisher's idle picture. It never shows a bare count. Dismiss always
+  means the notice on screen, also while a newer one still waits for its picture.
+  The pop-up turns the same way, for that reader alone. Back to live follows
+  rotation again, and so does a removed selection.
   A missing image leaves the full caption available.
 - `views/Carousel.svelte` is the one way to turn pictures on Home. The picture
   follows the finger, and the next one is fetched and decoded before it can
   appear. A picture that cannot be had leaves its caption over a placeholder and
-  is asked for again after 2, 6, 18, then every 54 seconds. Its props are
-  described at the top of the file.
+  is asked for again. The pictures come from a store in `core/posters.ts`, so the
+  pop-up shows what Home already has. Notices have their own, with a lower limit.
+  The props are described at the top of the file.
 - A matching kitchen timer and ringing indicator form one row. Ringing comes
   first, followed by running, paused and unknown timers. The fixed card can
   show the family countdown and its artwork when all matched timers report idle and silent.
@@ -250,7 +256,8 @@ board preview leads back to Now. Artwork supports single taps and strokes.
 
 Photos follows the published Immich frame. Every photo is shown whole. The
 gateway draws one of another shape over a blurred copy of itself, at the exact
-size of the picture, so the display scales and filters nothing. A control
+size of the picture, so the display scales and filters nothing. Only a picture
+of more than 800,000 pixels is drawn smaller and enlarged. A control
 display can swipe the picture or use previous, pause and next. All of them move
 the shared frame, and a step pauses it, as on the original dashboard. The
 neighbors load a moment after the photo itself, so a swipe already has its
@@ -292,9 +299,10 @@ the current default. Other saved orders keep the relative positions of
 eligible cards and drop the former separate Countdown slot. A new arrangement
 that recreates an earlier default stays as chosen.
 
-**Rooms** show their groups as banks in four columns that scroll when a room is
-dense. A tap on a line opens that entry's detail, a tap on a bank heading the
-group's. Device tiles show reported levels as a percentage and a background
+**Rooms** place their areas side by side as the original does. `core/room-plan.ts`
+measures the sheet and picks the tallest row, from 56 to 132 px, with which the
+whole room shows at once. A room that cannot fit scrolls by whole rows and says
+"More" at its foot. A tap on a heading opens the group's detail. Device tiles show reported levels as a percentage and a background
 fill. As on the original dashboard, tap a light, fan or switch by its name to
 switch it, and tap its icon to open details. The original wires one tile the
 other way round, and the gateway marks it with `iconSwitch`. Slide across a
@@ -303,17 +311,36 @@ shows the press at once and what was asked for until the device answers. A
 second tap within 0.7 s does nothing, so a double tap cannot undo itself. With
 nothing to switch, such as on a viewer display or an unavailable device, the
 whole tile opens details. Garage doors and locks open details first and ask for
-confirmation there. A tap activates a granted scene. On the Front Yard map a tap
-toggles a granted light. The header shows up to twelve facts with fixed labels and order when
+confirmation there. A grouped shade carries its scenes as buttons: Tilt Open,
+Open, Privacy, Close. The gateway links a scene to its shade with `shade`,
+`shadeOrder` and `shadeAction`. A single shade has open, stop and close. A
+speaker has play or pause and a volume button, which turns the tile into a volume
+slider until it is tapped again or left alone for 8 s. A display sees only the
+buttons it was granted. A tap activates any other granted scene.
+The Front Yard map fills its sheet. A tap toggles a granted light and a hold
+opens its details. An unlit light is a pale symbol on a dark disc, a lit one a
+colored disc with a ring for its level, and a missing one a dashed ring with a
+slash. List shows the named tiles beside the map. While the picture loads the
+markers keep their places. After 2.5 seconds without one the list replaces them.
+The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
 Rooms and details slide up from the bottom and leave a shaded margin at
 the top and sides. Drag down from the handle or empty, non-scrolling space,
 tap the margin or × Close, or press Escape to dismiss one layer. Closing a nested
-detail preserves room scroll and focus. The header and room dock stay inactive
+detail preserves room scroll and focus. The shade behind a sheet follows it. The header and room dock stay inactive
 behind a sheet. Reduced motion skips the slide. CCTV keeps its full-screen wall.
 The gateway serves one view at a time.
+
+**Back to Home.** Home stays drawn behind a room with its last readings, and
+the way back shows them at once: no notice, no other layout, every control in
+its place. The gateway keeps Home's readings live meanwhile, so its whole
+answer follows within a frame or two. Until then the controls do nothing and
+the lock and garage cards are dimmed, because their old state may be wrong.
+An answer that takes more than a second (`GRACE_MS`) is announced with the
+usual notice. Reconnecting, a silent Home Assistant and a sign-out are told at
+once, and each of them drops the Home readings held behind a room.
 
 **Link states.** A view with no data shows one pane: "Connecting" until the
 first failure, "The panel cannot reach the house" after it, and "This display
@@ -337,7 +364,9 @@ shows the pane and none of the earlier readings.
 | `group-<group>` | A Home card or a room bank, with `data-count`. On Home its wrapper has `data-place` (`0` to `11`, or `fixed`). |
 | `entry-<key>` | One line, with `data-tone` (`on`, `idle`, `na`). On a device that can be switched this is the part that opens details, normally the icon. |
 | `entry-<key>-power` | The part of a device tile that switches it, normally the name. |
+| `entry-<key>-<control>` | A button on a tile: `shade_open`, `shade_stop`, `shade_close`, `tilt_open`, `open`, `privacy`, `close`, `playback` or `volume`. |
 | `detail`, `detail-<key>`, `back`, `group-<group>-detail` | The detail sheet, its entries, Back, and a room bank's heading. |
+| `device-detail` (with `data-kind`), `device-power`, `device-level`, `device-warmth`, `device-hue`, `device-position`, `device-tilt`, `device-volume` | One room device's sheet and its controls. A slider shows only where the device reports it and this display may set it. |
 | `arrange`, `arrange-bar`, `arrange-undo`, `arrange-reset` | Arrange mode. Cards carry `data-arr` (`movable`, `picked`, `fixed`). |
 | `panel-state` (with `data-state`), `stale-banner` | `connecting`, `offline` or `unauthorized`, and the header notice. |
 | `clock`, `date`, `room-count`, `room-scroll` | Header clock and room details. |
@@ -553,9 +582,11 @@ cannot load it, so `runtime.ts` watches for a failed script of any view and
 hands it to the same watcher. The watcher reads `version.json` at once, and
 every 5 seconds while the server does not answer. When it answers, the page
 reloads by the rules above, with one difference: it waits for 2 seconds without
-a touch instead of 60 when no sheet, picker or arrangement is open. The next tap
-then opens the card. The same limit of four spaced reloads applies, and a page
-that ran for half an hour starts again at one. A file that is cut off halfway
+a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
+next tap then opens the card. If the file fails again after each reload, the
+reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
+half an hour and starts the same series again, for as long as the file is
+missing and someone opens a card that needs it. A file that is cut off halfway
 is not seen, because the browser reports it as delivered.
 
 ## Checks
@@ -593,9 +624,10 @@ allows 246,000 bytes for the whole package, including the editors for Photos,
 Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
 in `vite.config.ts` puts related sheets in one file, because a file per sheet
 compresses worse and takes more requests. The first tap on a sheet loads the
-shared sheet file and that sheet's group. Rooms, Diagnostics, Theme, the ring,
-cameras, Photos, the Board and the editors keep files of their own. The editors
-use the current wall session and fall back to readings on other browsers.
+shared sheet file, that sheet's group and the one file that holds the styles of
+all sheets. Rooms, Diagnostics, Theme, the running timers and the ring keep files
+of their own. The editors use the current wall session and fall back to readings
+on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies

@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { readBoard, serial, type Ask, type BoardRead } from '../core/board-actions.ts'
   import { boardDetail, boardTime } from '../core/board-detail.ts'
   import { cardEpoch, cardRequest } from '../core/card-actions.ts'
@@ -40,6 +41,12 @@
     load()
     return () => { open = false }
   })
+  // A reading that failed is asked for again as soon as the board reports something new.
+  $effect(() => {
+    void report.source
+    void frame
+    if (untrack(() => failed)) load()
+  })
   function choose(next: string) {
     tab = next
     if (import.meta.env.VITE_PANEL_CONTROLS === '1' && next && !Studio) void import('./BoardStudio.svelte').then(module => Studio = module.default, () => tab = '')
@@ -62,7 +69,7 @@
     {/if}
   </div>
 {:else if import.meta.env.VITE_PANEL_CONTROLS === '1' && failed}
-  <div class="choices" role="status"><p>Board controls did not load.</p><button type="button" class="chip" onclick={load}>Try again</button></div>
+  <div class="choices" role="status"><p>{report.source || frame ? 'Board controls did not load.' : 'The board is not reporting. Its controls come back when it does.'}</p><button type="button" class="chip" onclick={load}>Try again</button></div>
 {/if}
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && ask && first && Studio}
   <Studio {ask} {first} {tab} {offline} {now} source={report.source} go={choose} />

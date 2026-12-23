@@ -56,11 +56,6 @@
 /* The day a menu is for matters as much as the menu. */
 .home .group .meal-date { font-size: clamp(12px, 0.89em, 16px); white-space: nowrap; }
 
-.home .place > .group .event .remaining {
-  font-size: clamp(23px, min(2vw, 3.6vh), 38px);
-  font-weight: 450;
-}
-
 /* Image edges and captions share the same restrained rhythm as the text cards. */
 .home .place > .group > .art + .note {
   margin-top: 0.55em;
@@ -84,5 +79,3 @@
   .home .place[data-keep="lunch"] > .group > .head { margin-bottom: 0; }
 }
 
-.home .music .level { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 8px; background: var(--line); }
-.home .music .volume-fill { display: block; height: 100%; background: var(--primary); }

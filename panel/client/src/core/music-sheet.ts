@@ -6,6 +6,11 @@ export const labels = {
   mute: 'Mute', unmute: 'Unmute', on: 'Turn on', off: 'Turn off', volume: 'Volume',
 }
 export type Operation = keyof typeof labels
+/** What the card says between a press and the speaker's own report. */
+export const doing: Record<Operation, string> = {
+  previous: 'Going back…', play: 'Starting…', pause: 'Pausing…', next: 'Skipping…', mute: 'Muting…',
+  unmute: 'Unmuting…', on: 'Turning on…', off: 'Turning off…', volume: 'Setting volume…',
+}
 export interface Player {
   id: string
   home: string
@@ -18,29 +23,31 @@ export interface Player {
   artist: string | null
   actions: Operation[]
 }
-export interface Launcher {
-  readonly url: string
-}
 export interface Sheet {
-  launcher?: Launcher
-  launched: boolean
+  /** Where Music Assistant opens. Present only while the gateway offers it to this display. */
+  launcher?: string
   players: Player[]
   current?: Player
-  pending: boolean
+  /** The operation asked for and not yet seen on the player. */
+  pending?: Operation
+  /** True until the gateway has answered it. The next press can follow from then on. */
+  sending: boolean
+  /** The volume asked for, until the player reports it or the wait ends. */
+  wanted?: number
   confirming: boolean
   note: string
 }
 
-const empty: Sheet = { launched: false, players: [], pending: false, confirming: false, note: '' }
+const empty: Sheet = { players: [], sending: false, confirming: false, note: '' }
 const key = /^item_[a-f0-9]{24}$/
+/** How long a player has to show a change before the panel says it saw none. */
+const WAIT_MS = 6000
 
 // The gateway and its frame-src policy pin the destination. Accept only a
 // canonical cross-origin HTTPS DNS root, never player metadata or a deep link.
-function launcherFor(raw: unknown, origin: string, previous?: Launcher): Launcher | undefined {
-  if (typeof raw !== 'string' || raw.length > 262 || raw === origin + '/' ||
-      !/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/$/.test(raw)) return
-  // Revocation or a replacement invalidates any press on the previous target.
-  return previous?.url === raw ? previous : { url: raw }
+function launcherFor(raw: unknown, origin: string): string | undefined {
+  if (typeof raw === 'string' && raw.length <= 262 && raw !== origin + '/' &&
+      /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/$/.test(raw)) return raw
 }
 
 function valid(player: Player) {
@@ -69,96 +76,142 @@ export function playerEntry(player: Player): Entry {
 
 type Request = (name: string, epoch: number, body: Record<string, unknown>) => Promise<unknown>
 
-/** One detail lifetime. Neither reconnects nor later reads can revive a closed sheet. */
+/** Whether the reading now shows what was asked. An acknowledgement alone never does. */
+function seen(op: Operation, before: Player, now: Player, wanted?: number) {
+  if (op === 'volume') return now.percent === wanted
+  if (op === 'next' || op === 'previous') return now.revision !== before.revision
+  return now.state !== 'unavailable' && !now.actions.includes(op)
+}
+
+/**
+ * The controls of one speaker, for the Home card and the Music sheet.
+ *
+ * `admission` is the epoch in which this surface may act now, or undefined while
+ * it is covered, hidden or offline. Call `sync` on every change that can affect it.
+ * Each admission is a new visit: no press, confirmation or late reply crosses over.
+ */
 export function musicSheet(
-  openingKey: string, epoch: number | undefined, active: (captured: number) => boolean,
-  request: Request, origin: string, now = Date.now,
+  openingKey: string, admission: () => number | undefined, request: Request, origin: string, now = Date.now,
 ) {
   const model = writable<Sheet>(empty)
-  let closed = epoch === undefined
-  let inFlight = false
+  let epoch: number | undefined
+  let visit = 0
+  let closed = false
+  let reading: Promise<void> | undefined
+  let more = false
+  let sending = false
   let confirmUntil = 0
-  let waitingUntil = 0
+  let deadline = 0
+  let asked: Player | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let fade: ReturnType<typeof setTimeout> | undefined
+
+  function settle(patch: Partial<Sheet>) {
+    asked = undefined
+    clearTimeout(fade)
+    model.set({ ...model.get(), pending: undefined, sending: false, wanted: undefined, note: '', ...patch })
+    // The result makes way for the artist again.
+    if (patch.note) fade = setTimeout(() => model.set({ ...model.get(), note: '' }), 8000)
+  }
+
+  function sync() {
+    const next = closed ? undefined : admission()
+    if (next === epoch) return
+    epoch = next
+    visit++
+    confirmUntil = 0
+    sending = false
+    reading = undefined
+    clearTimeout(timer)
+    const { current } = model.get()
+    settle({ confirming: false, ...(current && { current: { ...current } }) })
+    void read()
+  }
 
   function close(note = '') {
     closed = true
+    sync()
     model.set({ ...empty, note })
   }
+
+  /** The current visit, or 0 while nothing may be sent. */
   function live() {
-    if (!closed && epoch !== undefined && !active(epoch)) close()
-    return !closed
+    sync()
+    return epoch === undefined ? 0 : visit
   }
 
-  async function read() {
-    if (!live() || epoch === undefined || inFlight) return
-    inFlight = true
-    try {
-      const { players, launcher: raw } = await request('music', epoch, { op: 'read' }) as {
-        players: Player[]; launcher?: unknown
-      }
-      if (!live()) return
-      if (!Array.isArray(players) || players.length > 10 || !players.every(valid) ||
-          new Set(players.flatMap(p => [p.id, p.home])).size !== 2 * players.length) {
-        return close('Controls unavailable')
-      }
-      const before = model.get()
-      const opening = players.find(p => p.id === openingKey || p.home === openingKey)
-      const selected = before.current ? players.find(p => p.id === before.current?.id) : opening
-      // Never fall through to a different room if a binding disappears.
-      if (!opening || !selected) return close()
-      const unchanged = before.current?.id === selected.id && before.current.revision === selected.revision &&
-        before.current.actions.join() === selected.actions.join()
-      const current = unchanged ? before.current : selected
-      const pending = unchanged && waitingUntil > now()
-      const confirming = unchanged && confirmUntil > now()
-      if (!pending) waitingUntil = 0
-      if (!confirming) confirmUntil = 0
-      // A changed reading can come from another controller. Show the reading
-      // itself without attributing it to our request.
-      const note = before.pending && !pending ? (unchanged ? 'No confirmation' : '') : before.note
-      const launcher = launcherFor(raw, origin, before.launcher)
-      const launched = !!launcher && launcher === before.launcher && before.launched
-      model.set({ players, current, pending, confirming, note, launcher, launched })
-    } catch (error) {
-      if (!live()) return
-      // A concurrent wall can briefly own the music endpoint. A busy
-      // background read must not unload an already open player.
-      if (model.get().launched && error instanceof Error && error.message === 'busy') return
-      close('Controls unavailable')
-    } finally {
-      inFlight = false
+  const poll = () => void read()
+
+  function accept(reply: unknown) {
+    const { players, launcher: raw } = reply as { players: Player[]; launcher?: unknown }
+    if (!Array.isArray(players) || players.length > 10 || !players.every(valid) ||
+        new Set(players.flatMap(p => [p.id, p.home])).size !== 2 * players.length) {
+      return close('Controls unavailable')
     }
+    const before = model.get()
+    const opening = players.find(p => p.id === openingKey || p.home === openingKey)
+    const found = before.current ? players.find(p => p.id === before.current?.id) : opening
+    // Never fall through to a different room if a binding disappears.
+    if (!opening || !found) return close()
+    const same = before.current?.revision === found.revision && before.current.actions.join() === found.actions.join()
+    const confirming = same && confirmUntil > now()
+    if (!confirming) confirmUntil = 0
+    model.set({
+      ...before, players, current: same ? before.current : found, confirming, launcher: launcherFor(raw, origin),
+      note: before.players.length ? before.note : '',
+    })
+    if (!before.pending || !asked) return
+    if (seen(before.pending, asked, found, before.wanted)) settle({})
+    else if (now() < deadline) timer = setTimeout(poll, 1000)
+    // Previous can restart the same track, which changes nothing the panel can see.
+    else settle({ note: before.pending === 'previous' || before.pending === 'next' ? 'Sent · no change yet' : 'No confirmation' })
   }
 
-  function launch(target: Launcher) {
-    const view = model.get()
-    if (!live() || !view.launcher || target !== view.launcher || view.pending || view.confirming) return
-    model.set({ ...view, launched: true })
-  }
-
-  function back() {
-    const view = model.get()
-    if (view.launched) model.set({ ...view, launched: false })
+  function read(): Promise<void> {
+    const before = reading
+    const at = live()
+    if (!at || epoch === undefined || sending) return Promise.resolve()
+    if (reading) {
+      // A new admission has just started this one.
+      if (reading !== before) return reading
+      // The speaker may have changed after the gateway answered this one.
+      more = true
+      return reading
+    }
+    clearTimeout(timer)
+    const task = request('music', epoch, { op: 'read' }).then(reply => {
+      if (live() === at) accept(reply)
+    }, () => {
+      if (live() !== at) return
+      // Another display can briefly hold the endpoint, and a reply can be lost.
+      // Keep the last reading and ask again. The gateway refuses a stale press.
+      const view = model.get()
+      if (view.pending && now() >= deadline) settle({ note: 'No confirmation' })
+      else if (!view.players.length) model.set({ ...view, note: 'Controls unavailable' })
+      timer = view.pending ? setTimeout(poll, 1000) : setTimeout(poll, 5000)
+    }).finally(() => {
+      if (reading !== task) return
+      reading = undefined
+      if (more) void read()
+    })
+    more = false
+    return reading = task
   }
 
   function select(id: string) {
-    const view = model.get()
-    const player = view.players.find(p => p.id === id)
-    if (!live() || view.launched || view.pending || !player) return
+    const player = model.get().players.find(p => p.id === id)
+    if (!live() || model.get().sending || !player) return
     confirmUntil = 0
     // Even selecting the same player releases any older gesture.
-    model.set({ ...view, current: { ...player }, confirming: false, note: '' })
+    settle({ current: { ...player }, confirming: false })
   }
 
   async function act(player: Player, op: Operation, percent?: number) {
+    const at = live()
     const view = model.get()
-    if (!live() || epoch === undefined || view.launched || view.current !== player || view.pending || !player.actions.includes(op)) return
+    if (!at || epoch === undefined || view.current !== player || view.sending || !player.actions.includes(op)) return
     if (view.confirming && op !== 'off') return
-    if (inFlight) {
-      model.set({ ...view, note: 'Refreshing · try again' })
-      return
-    }
-    const body: Record<string, unknown> = { op, player: player.id, revision: player.revision }
+    const body: Record<string, unknown> = { op, player: player.id }
     if (op === 'volume') {
       if (player.percent === null || percent === undefined || !Number.isInteger(percent) ||
           percent < 0 || percent > 100 || percent === player.percent) return
@@ -173,25 +226,74 @@ export function musicSheet(
       body.confirm = true
     }
     confirmUntil = 0
-    inFlight = true
-    model.set({ ...view, pending: true, confirming: false, note: 'Sending…' })
-    try {
-      const result = await request('music', epoch, body) as { sent: boolean }
-      if (!live()) return
-      if (result.sent !== true) throw new Error('unconfirmed')
-      // An ACK alone cannot move the slider or flip a toggle.
-      waitingUntil = now() + 3000
-      model.set({ ...model.get(), note: 'Waiting for player…' })
-    } catch (error) {
-      if (!live()) return
-      const reason = error instanceof Error ? error.message : ''
-      const note = reason === 'conflict' ? 'Player changed' : reason === 'rejected' ? 'Change refused' : 'No confirmation'
-      model.set({ ...model.get(), pending: false, note })
-    } finally {
-      inFlight = false
+    // Show the request at once, marked as unconfirmed.
+    settle({ pending: op, sending: true, wanted: percent, confirming: false })
+    // Neither a busy endpoint nor a changed reading lets a request through. Try
+    // once more, except for a skip, which is relative to the track then playing.
+    const absolute = !['next', 'previous', 'off'].includes(op)
+    for (let retry = false; ; retry = true) {
+      await reading
+      if (live() !== at) return
+      // A reading that arrived since the press is newer. It is still this speaker.
+      const latest = model.get().current ?? player
+      const target = absolute && latest.id === player.id ? latest : player
+      if (seen(op, player, target, percent)) return settle({})
+      let reason = ''
+      sending = true
+      try {
+        const { sent } = await request('music', epoch, { ...body, revision: target.revision }) as { sent: boolean }
+        if (sent !== true) reason = 'unconfirmed'
+      } catch (error) {
+        reason = error instanceof Error ? error.message : 'unconfirmed'
+      }
+      if (live() !== at) return
+      sending = false
+      if (!reason) {
+        asked = target
+        deadline = now() + WAIT_MS
+        model.set({ ...model.get(), sending: false })
+        return read()
+      }
+      if (!retry && (reason === 'busy' || (reason === 'conflict' && absolute))) {
+        if (reason === 'busy') await new Promise(resolve => setTimeout(resolve, 1000))
+        await read()
+        continue
+      }
+      settle({
+        note: reason === 'conflict' ? 'Player changed · try again' : reason === 'busy' ? 'Busy · try again'
+          : reason === 'rejected' ? 'Change refused' : 'No confirmation',
+      })
+      return read()
     }
-    await read()
   }
 
-  return { subscribe: model.subscribe, read, select, act, launch, back, live, close }
+  /** The reading under way, or a new one. */
+  const latest = () => reading ?? read()
+
+  /**
+   * A press on a control that was drawn before there was a reading. The reading comes first,
+   * and must agree: the speaker can do this, and a skip still means the track that was shown.
+   */
+  async function first(op: Operation, percent: number | undefined, same: () => boolean) {
+    const at = live()
+    if (!at || model.get().sending) return
+    settle({ pending: op, sending: true, wanted: percent, confirming: false })
+    await latest()
+    if (closed) return settle({ note: 'Controls unavailable' })
+    if (live() !== at) return
+    const { current } = model.get()
+    const note = !current ? 'Controls unavailable' : !current.actions.includes(op) ? 'Not possible now'
+      : (op === 'next' || op === 'previous') && !same() ? 'Player changed · try again' : ''
+    settle({ note })
+    if (current && !note) await act(current, op, percent)
+  }
+
+  /** Where Music Assistant opens for this display now. */
+  async function address() {
+    const at = live()
+    await latest()
+    return !at || live() !== at ? undefined : model.get().launcher
+  }
+
+  return { subscribe: model.subscribe, sync, read, select, act, first, address, close, ended: () => closed }
 }

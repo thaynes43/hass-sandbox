@@ -18,6 +18,7 @@
   path[data-icon="close"] { d: path("M6 6l12 12M18 6 6 18"); }
   path[data-icon="swap"] { d: path("M7 4 3 8l4 4M3 8h14m0 4 4 4-4 4m4-4H7"); }
   path[data-icon="undo"] { d: path("M8 5 3 10l5 5M3 10h11a5 5 0 0 1 0 10h-3"); }
+  path[data-icon="heart"] { d: path("M12 21l-1.5-1.3C5.4 15.1 2 12 2 8.3 2 5.3 4.4 3 7.4 3c1.8 0 3.5.8 4.6 2.1C13.1 3.8 14.8 3 16.6 3 19.6 3 22 5.3 22 8.3c0 3.7-3.4 6.8-8.5 11.4Z"); }
   path[data-icon="check"] { d: path("M4 12l5 5L20 6"); }
   path[data-icon="alert"] { d: path("M12 3 1 21h22Zm0 7v4m0 3v.1"); }
 
@@ -30,6 +31,10 @@
   path[data-icon="weather"] { d: path("M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"); }
   path[data-icon="speaker"] { d: path("M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2ZM12 6h.01M16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0"); }
   path[data-icon="music"] { d: path("M9 17V6l12-3v12M9 10l12-3M3 17a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0M15 15a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0"); }
+  path[data-icon="track-back"] { d: path("M19 6v12l-9-6ZM6 6v12"); }
+  path[data-icon="track-next"] { d: path("M5 6v12l9-6ZM18 6v12"); }
+  path[data-icon="volume"] { d: path("M4 9v6h4l5 4V5L8 9ZM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"); }
+  path[data-icon="muted"] { d: path("M4 9v6h4l5 4V5L8 9ZM17 9.5l5 5m0-5-5 5"); }
   path[data-icon="notifications"] { d: path("M3 18c5-4 0-13 9-14 9 1 4 10 9 14ZM10 21h4M12 2v2"); }
   path[data-icon="garage"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 14h12M6 18h12"); }
   path[data-icon="locks"] { d: path("M7 10h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2"); }
@@ -92,7 +97,7 @@
   path[data-icon="front-yard"] { d: path("M12 2v2M5 8l7-4 7 4ZM7 8l2 7h6l2-7M12 15v7M9 22h6"); }
   path[data-icon="back-yard"] { d: path("M2 20h20M7 20q0-5-5-9 7 1 9 9M10 15Q9 9 6 5q6 2 7 9M12 20Q13 9 21 5q-4 5-4 10M16 20q1-6 6-7-3 3-3 7"); }
   path[data-icon="driveway-garage"] { d: path("M7 3 2 21M17 3l5 18M12 3v2m0 4v3m0 4v5"); }
-  path[data-icon="entrance"] { d: path("M12 2v15M6 4q0 5 6 5t6-5M4 10q0 4 8 4t8-4M6 22l6-5 6 5M12 17v5"); }
+  path[data-icon="entrance"] { d: path("M12 2a2 2 0 1 0 0 4 2 2 0 1 0 0-4ZM12 6v15M7 21h10M4 9a4 4 0 0 0 8 1 4 4 0 0 0 8-1"); }
   path[data-icon="kitchen-dining"] { d: path("M2 10h20M4 10v11h16V10M12 10v11M8 14h1m6 0h1M6 10V6a3 3 0 0 1 6 0v1"); }
   path[data-icon="living-room"] { d: path("M4 10V8q0-3 3-3h10q3 0 3 3v2M12 5v9M2 16v-4a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v4q0 2-2 2H4q-2 0-2-2ZM5 18v2m14-2v2"); }
   path[data-icon="study-foyer"] { d: path("M12 3a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13ZM9 15l6-11M6.5 6.5l11 6M5 2.5a9.9 9.9 0 0 0 14 14M12 19.5V22m-4 0h8"); }

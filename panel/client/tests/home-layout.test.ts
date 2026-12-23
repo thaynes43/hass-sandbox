@@ -70,6 +70,15 @@ test('each movable place has a column and a fit, in reading order, and the fixed
   assert.equal(leadingPlaces(EVERYDAY_LAYOUT), 7)
 })
 
+test("Home's one-line reading does not cut the text of a sheet's cards, which are also called .fact", () => {
+  const css = read('../src/styles/kitchen.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  const loose = [...css.matchAll(/([^{}]+)\{[^{}]*(?:nowrap|font-)[^{}]*\}/g)].flatMap(([, list]) => list.split(/,(?![^(]*\))/))
+    .map((selector) => selector.trim()).filter((selector) => /^\.fact\b/.test(selector))
+  assert.deepEqual(loose, [])
+  assert.match(read('../src/views/GroupCard.svelte'), /<span class="fact"/)
+  assert.match(read('../src/views/FactCard.svelte'), /<article class="card fact"/)
+})
+
 test('Home marks every place with a stable index and its fit, and the stylesheet sizes each one on four columns', () => {
   const home = read('../src/views/Home.svelte')
   assert.match(home, /class="place" data-place=\{place\} data-fit=\{fitOf\(place\)\}/)

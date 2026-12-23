@@ -96,10 +96,15 @@ jobs:
       - run: npm run lint
       - run: npm run check
       - run: npm test
+      # A fault above, or a viewer build over its limits, fails the job. It must not hide the sizes.
       - run: npm run build
+        if: ${{ !cancelled() }}
       - run: npm run check:bundle
+        if: ${{ !cancelled() }}
       - run: nice -n 19 npm run build:controls
+        if: ${{ !cancelled() }}
       - run: nice -n 19 npm run check:controls
+        if: ${{ !cancelled() }}
 
   gateway:
     needs: changes
@@ -146,6 +151,12 @@ jobs:
     if: needs.changes.outputs.should_run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    # Two independent halves on their own runners. "measured" holds the timed
+    # checks, so nothing else competes with them. "views" holds all the others.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [measured, views]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -154,22 +165,28 @@ jobs:
         with:
           node-version-file: panel/client/.node-version
           package-manager-cache: false
-      - name: Test synthetic protocol, burst receipt and seeded budget violations
+      - name: Install the browser test tools
         timeout-minutes: 3
         run: |
           set -euo pipefail
           nice -n 19 npm --prefix panel/tools ci --ignore-scripts --no-audit --no-fund
+          nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
+      - name: Test synthetic protocol, burst receipt and seeded budget violations
+        if: matrix.part == 'views'
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
           report="$RUNNER_TEMP/panel-fixture-unit.tap"
           nice -n 19 node --test --test-concurrency=1 --test-reporter=tap \
             panel/tools/{mock-ha,budget,first-tap}.test.mjs | tee "$report"
           grep -Fxq '# skipped 0' "$report"
           grep -Fxq '# todo 0' "$report"
       - name: Exercise the display trial and diagnostic page in Chromium 134
+        if: matrix.part == 'views'
         timeout-minutes: 6
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
-          nice -n 19 panel/tools/node_modules/.bin/playwright install --only-shell chromium
           nice -n 19 node panel/trial/tests/op1106-offline.cjs | tee "$RUNNER_TEMP/trial.log"
           grep -Eq '^browser Chromium 134[.]' "$RUNNER_TEMP/trial.log"
           nice -n 19 node panel/probe/check.cjs
@@ -190,12 +207,14 @@ jobs:
           nice -n 19 npm --prefix panel/client run build
           nice -n 19 npm --prefix panel/client run build:controls
       - name: Exercise authorized and spectator sessions with a loopback HA peer
+        if: matrix.part == 'views'
         timeout-minutes: 3
         run: |
           export NODE_PATH="$PWD/panel/tools/node_modules"
           export TEST_PYTHON="$PWD/panel/gateway/.venv/bin/python"
           timeout 140 nice -n 19 node panel/runtime/tests/connected-controls.cjs
       - name: Generate a feature and render both sources offline
+        if: matrix.part == 'views'
         timeout-minutes: 1
         env:
           PYTHONPATH: panel/gateway
@@ -205,18 +224,21 @@ jobs:
           nice -n 19 panel/gateway/.venv/bin/python -m unittest discover -s panel/features -p test_generate.py
           nice -n 19 panel/gateway/.venv/bin/python panel/features/check_feature.py
       - name: Check isolated countdown edits against the existing publisher
+        if: matrix.part == 'views'
         timeout-minutes: 1
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 45 nice -n 19 node panel/runtime/tests/countdown/check.cjs
       - name: Verify scoped power controls on all twelve room routes offline
+        if: matrix.part == 'views'
         timeout-minutes: 2
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 75 nice -n 19 node panel/runtime/tests/room_power/check.cjs
       - name: Check room device gestures and level changes with the isolated gateway
+        if: matrix.part == 'views'
         timeout-minutes: 3
         run: |
           set -euo pipefail
@@ -224,21 +246,29 @@ jobs:
           timeout 75 nice -n 19 node panel/runtime/tests/room_levels/check.cjs
           timeout 75 nice -n 19 node panel/runtime/tests/devices/check.cjs
       - name: Exercise offline controls with the in-memory gateway and timer peer
+        if: matrix.part == 'views'
         timeout-minutes: 1
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           timeout 45 nice -n 19 node panel/runtime/tests/controls/check.cjs
-      - name: Test the connected production build against a loopback HA protocol server
+      - name: Test every view of the connected production build against a loopback HA protocol server
+        if: matrix.part == 'views'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/panel/tools/node_modules"
+          timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs views
+      - name: Measure the connected production build against a loopback HA protocol server
         # Home idle and R10 include two independent 60 s observation windows.
-        # Leave room for the serial display, room editor and camera sessions.
         # Each performance assertion retains its own limit.
-        timeout-minutes: 6
+        if: matrix.part == 'measured'
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           export NODE_PATH="$PWD/panel/tools/node_modules"
           log="$RUNNER_TEMP/connected.log"
-          timeout 330 nice -n 19 node panel/runtime/tests/connected.cjs | tee "$log"
+          timeout 270 nice -n 19 node panel/runtime/tests/connected.cjs measured | tee "$log"
           {
             echo 'Connected LAN browser checks cover R1, R2, R3, R4 and synthetic R10 in desktop Chromium 134 at 6x CPU throttling.'
             echo 'R10 faults are simulated on loopback: a Home Assistant restart, a 60 s severed display link and a CDP JavaScript pause with simulated pageshow.'
@@ -250,6 +280,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Measure the first usable tap on LAN Home in Chromium 134
+        if: matrix.part == 'measured'
         timeout-minutes: 1
         run: |
           set -euo pipefail
@@ -264,6 +295,7 @@ jobs:
           grep '^LAN R8 {' <<< "$report" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the disconnected camera grid using resized test images
+        if: matrix.part == 'views'
         timeout-minutes: 2
         env:
           PYTHONPATH: panel/gateway
@@ -274,6 +306,7 @@ jobs:
           timeout 60 nice -n 19 node panel/runtime/tests/media/check.cjs
 
       - name: Exercise the camera grid through a loopback display session
+        if: matrix.part == 'views'
         timeout-minutes: 2
         run: |
           set -euo pipefail

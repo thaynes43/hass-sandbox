@@ -23,6 +23,12 @@ function fixture(t) {
   execFileSync('git', ['add', '--', 'index.html', 'src'], { cwd })
   return {
     write,
+    // The rows a real build has for the views that must open without a sheet's file.
+    views: (sheet = {}) => {
+      mkdirSync(join(cwd, 'dist', '.vite'))
+      write('dist/.vite/manifest.json', JSON.stringify({ ...sheet, ...Object.fromEntries(['Theme', 'Diagnostics'].map((name) =>
+        [`src/views/${name}.svelte`, { file: 'assets/main.js', name }])) }))
+    },
     remove: (name) => rmSync(join(cwd, name), { recursive: true, force: true }),
     link: (name, target) => symlinkSync(target, join(cwd, name)),
     run: (...args) => spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' }),
@@ -31,17 +37,19 @@ function fixture(t) {
 
 test('checks tracked source and built files, while ignoring untracked source', (t) => {
   const input = fixture(t)
+  input.views()
   input.write('dist/assets/main.js', 'const labels = ["Basic controls", "basic settings", "Bearer information", "Requires Bearer authentication.", "bearer well-known"]')
   input.write('src/untracked.ts', 'const apiKey = "SYNTHETIC_UNTRACKED"')
   input.write('src/main.ts', 'console.error("Panel module faulted", error); const path = "/?theme=night"')
   const { status, stdout, stderr } = input.run()
   assert.equal(status, 0)
-  assert.match(stdout, /source files 2, bundle files 2/)
+  assert.match(stdout, /source files 2, bundle files 3/) // The third is the build's manifest.
   assert.equal(stderr, '')
 })
 
 test('the CLI reports each load and the packaged total even when the package exceeds its limit', (t) => {
   const input = fixture(t)
+  input.views({ sheet: { file: 'assets/sheet.js', name: 'sheet' } })
   input.write('dist/assets/main.js', 'export const open = () => import("./sheet.js")')
   input.write('dist/assets/sheet.js', 'export {}')
   const { status, stdout, stderr } = input.run('--packaged-limit=1')

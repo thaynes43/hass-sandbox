@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { accessSheet, accessView, doorTime } from '../src/core/access-sheet.ts'
+import { accessSheet, accessView, surface, doorTime } from '../src/core/access-sheet.ts'
 import { ACCESS_ORDER, garageName, type AccessStatus } from '../src/core/access-view.ts'
 import { planCard } from '../src/core/card.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
@@ -427,7 +427,8 @@ test('the complete entry group compares each lock to its own expected state and 
     const issue = summary({ door4: { ...model.door4, state } })
     assert.equal(issue.counts[0].count, 1)
     assert.equal(issue.counts[0].entry?.label, 'Studio', 'one exception names itself on Home')
-    assert.equal(issue.counts[0].text, state === 'jammed' ? 'Jammed' : 'Check Studio')
+    // Only something a person must look at says "Check". A move and a fault say what they are.
+    assert.equal(issue.counts[0].text, state === 'jammed' ? 'Studio: Jammed' : state === 'locking' ? 'Studio locking' : 'Check Studio')
     assert.equal(issue.tiles[0].entry.key, 'door4')
     assert.ok(issue.counts[0].flag)
   }
@@ -455,7 +456,7 @@ test('garage buttons keep their display order as the second door starts and stop
     const { tiles } = accessSheet(entries, NOW)
     assert.deepEqual(tiles.map(t => garageName(t.entry)), ['East', 'West'])
     assert.equal(tiles[1].entry.state, state)
-    assert.equal(doorTime(tiles[0], NOW), 'at ' + tiles[0].rows.find(([key]) => key === 'Last changed')?.[1])
+    assert.equal(doorTime(tiles[0], NOW), 'since ' + tiles[0].rows.find(([key]) => key === 'Last changed')?.[1])
     if (state === 'open') {
       assert.equal(doorTime(tiles[1], NOW), 'for 1h 1m')
       assert.equal(doorTime(tiles[1], Date.parse(at) + 1000), 'for <1m')
@@ -523,6 +524,18 @@ test('a lock that was asked to move, or gave up, is never All OK', () => {
     const shown = house(change)
     assert.deepEqual([shown.home, shown.status, shown.flag], [home, status, flag])
   }
+  // The sheet says the same in its summary, and gives the lock the same surface as Home.
+  for (const [change, text, face] of [
+    [{ front: { pending: 'unlocking' } }, 'Front unlocking', 'moving'],
+    [{ mud: { pending: 'locking' } }, 'Mud locking', 'moving'],
+    [{ front: { pending: 'error' } }, 'Front: Error', 'fail'],
+    [{ side: { state: 'unlocked' } }, 'Check Side', 'warn'],
+    [{ side: { state: null } }, 'Check Side', ''],
+  ] as const) {
+    const shown = house(change)
+    assert.equal(shown.text, text)
+    assert.deepEqual(shown.tiles.map(surface).filter(Boolean), face ? [face] : [])
+  }
 })
 
 test('a missing lock leaves the others their own request and error, and the card never says All OK', () => {
@@ -564,4 +577,12 @@ test('only the three known requests on a readable Home lock are believed', () =>
   assert.equal(house({ front: { pending: 'error', state: null } }).home, 'Front: Unavailable')
   const [cover] = entriesOf({ door: { ...raw('cover', 'closed', { device_class: 'garage' }, 'garage'), pending: 'error' } }, 'garage')
   assert.equal(cover.pending, undefined)
+})
+
+test('a room page reads the same request beside its own lock', () => {
+  const [row] = readView('rooms/entrance', { z01: { ...raw('lock', 'locked', {}, 'doors', 'Sample door'), pending: 'unlocking', expectUnlocked: true } }).entries
+  assert.equal(row.pending, 'unlocking')
+  assert.equal(describe(row, NOW).value, 'Unlocking')
+  assert.equal(row.state, 'locked')
+  assert.equal(row.expectUnlocked, undefined, 'only Home knows what the whole house expects')
 })

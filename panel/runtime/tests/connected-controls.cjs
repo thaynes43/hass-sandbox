@@ -147,7 +147,7 @@ async function display(browser, origin, agent, musicFixture = false) {
   }
 }
 
-async function roomTileAlignment(display, room, keys) {
+async function roomTileAlignment(display, room, keys, extra = {}) {
   const popup = display.page.locator(`[data-testid="panel-room"][data-room="${room.split('/')[1]}"]`)
   const tiles = []
   for (const key of keys) {
@@ -163,6 +163,7 @@ async function roomTileAlignment(display, room, keys) {
       const text = caption.getBoundingClientRect()
       return {
         split: !!tile.querySelector('.power'),
+        controls: [...tile.querySelectorAll('.control')].map(control => control.dataset.testid),
         iconX: glyph.x + glyph.width / 2 - frame.x,
         iconY: glyph.y + glyph.height / 2 - (frame.y + frame.height / 2),
         captionX: text.x - frame.x,
@@ -190,14 +191,18 @@ async function roomTileAlignment(display, room, keys) {
     assert.ok(Math.abs(tile.iconY) <= tolerance, label + ' vertically centers its icon')
     assert.ok(Math.abs(tile.captionX - reference.captionX) <= tolerance, label + ' shares the caption inset')
     assert.ok(Math.abs(tile.captionY) <= tolerance, label + ' vertically centers the label and status')
-    assert.equal(tile.targets.length, tile.split ? 2 : 1, label + ' keeps separate power and detail targets')
+    const controls = (extra[keys[index]] ?? []).map(id => 'entry-' + keys[index] + '-' + id)
+    assert.deepEqual(tile.controls, controls, label + ' offers exactly the controls the display may use, in order')
+    assert.equal(tile.targets.length, (tile.split ? 2 : 1) + controls.length, label + ' keeps separate power and detail targets')
     for (const target of tile.targets) {
       assert.ok(target.width >= 48 && target.height >= 48, label + ' preserves a 48px touch target')
       assert.ok(target.left >= -tolerance && target.right <= tile.width + tolerance &&
         target.top >= -tolerance && target.bottom <= tile.height + tolerance, label + ' contains its touch targets')
       assert.ok(target.hit, label + ' leaves its touch target unobscured')
     }
-    if (tile.split) assert.ok(tile.targets[0].right <= tile.targets[1].left + tolerance, label + ' keeps power and detail targets from overlapping')
+    for (const [at, target] of tile.targets.slice(1).entries()) {
+      assert.ok(tile.targets[at].right <= target.left + tolerance, label + ' keeps its targets from overlapping')
+    }
   }
 }
 
@@ -241,6 +246,8 @@ async function assertPhotoReadings(display) {
   const frame = detail.getByTestId('detail-frame')
   await frame.getByText('Playing', { exact: true }).waitFor()
   await frame.getByText('Sea & Sky', { exact: true }).waitFor()
+  // Home's one-line reading is also called .fact. A sheet's card must still wrap its text.
+  assert.deepEqual(await frame.evaluate(card => [card.className.includes('card fact'), window.getComputedStyle(card).whiteSpace]), [true, 'normal'])
   await display.page.waitForFunction(() => {
     const image = document.querySelector('[data-testid="detail"] .portrait .deck-slide[aria-hidden="false"] img')
     return image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0 && image.checkVisibility()
@@ -287,6 +294,7 @@ async function photoEditor(wall) {
     const request = route.request()
     requests.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'] })
     if (request.method() === 'GET') {
+      if (posts.length) await new Promise(resolve => setTimeout(resolve, 300))
       await route.fulfill(requests.length === 1
         ? { status: 503, headers: { 'Cache-Control': 'no-store' }, body: '' }
         : { status: 200, contentType: 'application/json', headers: { 'Cache-Control': 'no-store' }, body: JSON.stringify(synthetic) })
@@ -328,6 +336,20 @@ async function photoEditor(wall) {
     await editor.waitFor({ state: 'detached' })
     await wall.id('detail').waitFor({ state: 'detached' })
     await wall.page.locator('.sheet-exit').waitFor({ state: 'detached' })
+    // The sheet waits for a slow answer. The read-only layout never shows, nor loads a photo to throw away.
+    const photos = []
+    const count = request => { if (request.url().includes('/assets/frame/')) photos.push(request.url().split('/').at(-1)) }
+    wall.page.on('request', count)
+    try {
+      await wall.id('group-photos').getByTitle('Photo settings').tap()
+      await editor.locator('.deck-slide[aria-hidden="false"] img').waitFor()
+      // On a slow machine a neighbor may already follow. The same photo in two sizes is the fault.
+      const names = photos.map(photo => photo.split('-')[0])
+      assert.ok(names.length && new Set(names).size === names.length, 'opening the editor loads its photo once: ' + photos.join(' '))
+    } finally {
+      wall.page.off('request', count)
+    }
+    await closeDetail(wall)
   } finally {
     await wall.page.unroute(pattern, intercept)
   }
@@ -339,11 +361,13 @@ async function photoPlayback(wall, spectator, send) {
   const pattern = '**/assets/photo-settings'
   const card = wall.id('group-photos'), posts = []
   const button = name => card.getByRole('button', { name, exact: true })
+  let slow
   const intercept = async route => {
     const request = route.request()
     assert.equal(request.method(), 'POST')
     assert.equal(request.headers()['x-panel-epoch'], String(wall.observed.current().epoch))
     posts.push(request.postDataJSON())
+    await slow
     await route.fulfill({ status: posts.length === 1 ? 503 : 200, contentType: 'application/json', body: '{}' })
   }
   for (const name of ['Previous', 'Next', 'Pause', 'Play']) {
@@ -367,6 +391,16 @@ async function photoPlayback(wall, spectator, send) {
     assert.deepEqual(posts, [{ op: 'pause', paused: true }, { op: 'pause', paused: true }])
     assert.deepEqual(steps.map(({ op }) => op), ['show', 'show'])
     assert.ok(steps.every(({ photo }) => /^[0-9a-f]{24}$/.test(photo)) && steps[0].photo !== steps[1].photo)
+    // Play, then Pause, while Next is still on its way. The frame must end as the card says.
+    let answer
+    slow = new Promise(resolve => { answer = resolve })
+    await button('Next').tap()
+    await button('Play').tap()
+    await button('Pause').tap()
+    await button('Play').waitFor()
+    answer()
+    await button('Pause').waitFor()
+    assert.deepEqual(posts.slice(2).map(({ op, paused }) => [op, paused]), [['show', undefined], ['pause', true]])
     await wall.id('detail').waitFor({ state: 'detached' })
   } finally {
     await wall.page.unroute(pattern, intercept)
@@ -376,6 +410,7 @@ async function photoPlayback(wall, spectator, send) {
 async function check(browser, fixture, send) {
   const { origin, controls: { room, otherRoom, entity, key, otherKey, ungrantedKey, wallAgent, spectatorAgent, shade, thermostat, fan, media, entries } } = fixture
   const wall = await display(browser, origin, wallAgent, true)
+  const onTile = { [shade.key]: ['shade_open', 'shade_stop', 'shade_close'] }
   let spectator
   try {
     spectator = await display(browser, origin, spectatorAgent)
@@ -403,7 +438,7 @@ async function check(browser, fixture, send) {
     await homeCards(wall, spectator, send)
     await wall.visit(room) // Spectator still in Home: exercise the real shared scope union.
     await wall.id('entry-' + key + '-power').waitFor()
-    await roomTileAlignment(wall, room, [key, shade.key])
+    await roomTileAlignment(wall, room, [key, shade.key], onTile)
     await roomTileLevel(wall, key, null)
     await roomTileLevel(wall, shade.key, null)
     assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Closed · 0%$/, 'closed shade keeps its numeric position')
@@ -457,10 +492,10 @@ async function check(browser, fixture, send) {
     await spectator.id('entry-' + key).getByText(/On/).waitFor()
     // Background brightness must preserve the same icon and caption tracks.
     await roomTileLevel(wall, key, 50)
-    await roomTileAlignment(wall, room, [key, shade.key])
+    await roomTileAlignment(wall, room, [key, shade.key], onTile)
     await wall.page.setViewportSize({ width: 1280, height: 720 })
     await roomTileLevel(wall, key, 50)
-    await roomTileAlignment(wall, room, [key, shade.key])
+    await roomTileAlignment(wall, room, [key, shade.key], onTile)
     await wall.page.setViewportSize({ width: 1920, height: 1080 })
 
     await wall.id('entry-' + key).tap()
@@ -578,6 +613,15 @@ async function check(browser, fixture, send) {
     await closeDetail(wall)
     await roomTileLevel(wall, shade.key, 100)
     assert.match(await wall.id('entry-' + shade.key).locator('.value').innerText(), /^Open · 100%$/, 'open shade keeps its numeric position beside the fill')
+    await perform(shade.key + '.shade_close', {}, {
+      domain: 'cover', service: 'close_cover', target: { entity_id: shade.entity },
+    }, () => wall.id('entry-' + shade.key + '-shade_close').tap(), async state => {
+      assert.equal(state.controlReadings[shade.entity].s, 'open')
+      await wall.page.locator(`[data-testid="entry-${shade.key}-shade_close"][aria-busy="true"]`).waitFor()
+    }, () => wall.id('entry-' + shade.key).getByText('Closed · 0%').waitFor())
+    assert.equal(await wall.id('device-detail').count(), 0, 'a button on the tile must not open details')
+    await roomTileLevel(wall, shade.key, null)
+    assert.equal(await spectator.page.locator('.device-tile .control').count(), 0, 'a display without grants gets no buttons')
     // Synthetic non-curated readings are intentionally hidden by the production
     // room layout. Make that reading visible through the actual local editor.
     if (!await wall.id('entry-' + thermostat.key).count()) {
@@ -621,6 +665,36 @@ async function check(browser, fixture, send) {
       await player.locator('[data-testid="media-pause"]:disabled').waitFor()
     }, () => player.locator('[data-testid="media-play"]:enabled').waitFor())
     await closeDetail(wall)
+
+    // The same player from its tile: play, then its volume by a real slide.
+    const speaker = 'entry-' + media.key
+    await perform(media.key + '.play', {}, {
+      domain: 'media_player', service: 'media_play', target: { entity_id: media.entity },
+    }, () => wall.id(speaker + '-playback').tap(), async () => {
+      await wall.page.locator(`[data-testid="${speaker}-playback"][aria-busy="true"]`).waitFor()
+    }, () => wall.page.locator(`[data-testid="${speaker}-playback"][aria-label^="Pause"]:enabled`).waitFor())
+    await wall.id(speaker + '-volume').tap()
+    await wall.id(speaker).getByText('Volume 30%').waitFor()
+    const strip = await wall.page.locator('.device-tile', { has: wall.id(speaker) }).boundingBox()
+    const hand = await wall.context.newCDPSession(wall.page)
+    const swipe = (type, at) => hand.send('Input.dispatchTouchEvent', {
+      type, touchPoints: at === undefined ? [] : [{ id: 1, x: strip.x + strip.width * at, y: strip.y + strip.height / 2 }],
+    })
+    await perform(media.key + '.volume', { percent: 60 }, {
+      domain: 'media_player', service: 'volume_set', target: { entity_id: media.entity }, service_data: { volume_level: 0.6 },
+    }, async () => {
+      await swipe('touchStart', 0.3)
+      await swipe('touchMove', 0.4)
+      await swipe('touchMove', 0.6)
+      await wall.id(speaker).getByText('Release for 60%').waitFor()
+      await delay(140)
+      assert.equal((await send('controls stats')).controlCalls.length, calls, 'a volume slide waits for release')
+      await swipe('touchEnd')
+    }, async () => {}, () => wall.id(speaker).getByText('Volume 60%').waitFor())
+    await hand.detach()
+    await wall.id(speaker + '-volume').tap()
+    await wall.id(speaker).getByText('Volume 60%').waitFor({ state: 'detached' })
+    assert.equal(await wall.id('device-detail').count(), 0)
 
     await wall.visit(fan.view)
     await wall.id('entry-' + fan.key).tap()

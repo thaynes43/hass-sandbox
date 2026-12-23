@@ -2,25 +2,31 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
-import { holdPin, noticeScale, noticeSheet, priorityText, stepPin } from '../src/core/notice-detail.ts'
-import { noticeTile } from '../src/core/notice-tile.ts'
 import {
   MAX_NOTICES,
   MAX_NOTICE_CHARS,
-  SWIPE_MIN_PX,
-  keyStep,
-  lifetimeText,
+  holdPin,
   locate,
-  noticeCard,
+  noticeScale,
+  noticeSheet,
+  keyStep,
   noticesOf,
   pinAt,
-  swipeStep,
-  type Notice,
+  priorityText,
+  stepPin,
   type NoticeEntry,
-  type NoticeHold,
   type Pin,
+} from '../src/core/notice-detail.ts'
+import { noticeTile } from '../src/core/notice-tile.ts'
+import {
+  arrowStep,
+  lifetimeText,
+  noticeCard,
+  type Notice,
+  type NoticeHold,
 } from '../src/core/notice-view.ts'
-import { formatClock, type Entry } from '../src/core/view-model.ts'
+import { SWIPE_MIN_PX, swipeStep } from '../src/core/swipe.ts'
+import { formatClock, parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 
@@ -225,6 +231,8 @@ test('only the plain arrow keys step, and never from a field being edited', () =
   assert.equal(keyStep({ key: 'ArrowRight', target: { tagName: 'INPUT' } }), 0)
   assert.equal(keyStep({ key: 'ArrowRight', target: { tagName: 'DIV', isContentEditable: true } }), 0)
   assert.equal(keyStep({ key: 'ArrowRight', target: { tagName: 'BUTTON' } }), 1)
+  // Home has no field to edit, so its cards read the arrows alone.
+  assert.deepEqual([arrowStep({ key: 'ArrowRight' }), arrowStep({ key: 'ArrowLeft' }), arrowStep({ key: 'ArrowLeft', altKey: true })], [1, -1, 0])
 })
 
 const file = new URL('../src/views/NoticeDetail.svelte', import.meta.url)
@@ -243,11 +251,10 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   for (const hook of [
     'data-testid="notice-detail"',
     'data-testid="detail-{entry.key}"',
-    '<h2 class="grow ell">{entry.label}</h2>',
+    '{#if sheets.length > 1}<h2 class="ell">{entry.label}</h2>{/if}',
     '<h2>{entry.label}</h2>',
-    'data-testid="notice-previous"',
-    'data-testid="notice-next"',
     'data-testid="notice-live"',
+    'data-testid="notice-lost"',
     'data-testid="notice-position"',
     'data-testid="notice-active"',
     'data-testid="notice-text"',
@@ -261,12 +268,15 @@ test('the component keeps the agreed hooks and adds no timer, request, storage, 
   assert.doesNotMatch(source, /setTimeout|setInterval|requestAnimationFrame|fetch\(|WebSocket|localStorage|sessionStorage|onMount/)
   assert.doesNotMatch(source, /https?:|\/\/[a-z]|<a\b|<img|\{@html|href=|\bsend\(|session\b|runtime\.ts/i)
   assert.equal(source.match(/\$effect\(/g)?.length, 1, 'one reactive cleanup for removed selections')
-  // Steps and Back to live are chips, and a chip is at least the 64px touch target.
-  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 6)
-  assert.match(source, /\.top,\s*nav \{[^}]*min-height: var\(--tap\)/)
-  // The stage leaves a vertical move to the page, so a swipe never blocks scrolling the text.
-  assert.match(source, /\.stage \{[^}]*touch-action: pan-y/)
-  assert.match(source, /class="words scroll"/)
+  // Hold, Back to live and OK are chips, and a chip is at least the 64px touch target. So are the steps here.
+  assert.equal((source.match(/class="chip[ "]/g) ?? []).length, 3)
+  assert.match(source, /\.notice :global\(\.deck-step\) \{\s*width: var\(--tap\);\s*height: var\(--tap\)/)
+  // Turning is the carousel's, as on Home: a picture stays until the next one is ready. It never reaches the publisher.
+  assert.match(source, /<Carousel \{slides\} at=\{sheet\.index\}[^]*?turn=\{\(_, to\) => \{ if \(to\) place\(entry\.key, pinAt\(sheet\.notices, slides\.indexOf\(to\)\)\) \}\}>/)
+  assert.doesNotMatch(source, /Photo|swipeStep/)
+  // The words leave a vertical move to the page, so a long notice scrolls.
+  assert.match(source, /\.words \{[^}]*touch-action: pan-y/)
+  assert.match(source, /class="words scroll" class:alone=\{!notice\?\.art\}/)
 })
 
 // The Home card: slides of the carousel, and a reader's place among them.
@@ -278,9 +288,9 @@ const text = (entries: readonly Entry[], hold?: NoticeHold | null, last?: string
 
 /** The hold a reader's turn to one position leaves, as the card makes it. */
 function chosen(entry: Entry, index: number, until = NOW + 600_000): NoticeHold {
-  const pin = pinAt(noticesOf(entry) ?? [], index)
-  assert.ok(pin)
-  return { key: entry.key, pin, until }
+  const slide = noticeCard([entry], NOW)?.slides[index]
+  assert.ok(slide)
+  return { key: entry.key, id: slide.id, until }
 }
 
 test('the Home card follows the text on the display, from the first list that has one', () => {
@@ -304,12 +314,23 @@ test('a count, a status word or an unlisted place is never a slide', () => {
   assert.equal(text([withheld], null, card?.slides[2].key), 'Sample three')
   assert.equal(text([withheld]), 'Sample one')
   for (const state of ['4 notifications', '0 notifications', 'on', 'error', 'unavailable', null]) {
-    for (const list of [undefined, [], [{ text: '' }], [{ text: 7, active: true }]]) {
+    for (const list of [undefined, []]) {
       const [slide, ...rest] = noticeCard([sensor(list, { state })], NOW)?.slides ?? []
       assert.deepEqual(rest, [])
       assert.equal(slide.notice, undefined)
       assert.ok(['No new notifications', 'Notifications unavailable', 'Nothing to show right now'].includes(slide.text), slide.text)
     }
+  }
+})
+
+test('a list with one unreadable notice never reaches the card', () => {
+  const parsed = (notices: unknown) => parseEntry('notice_001', { ...sensor(notices), attributes: {} }, new Set(['notifications']))
+  assert.equal(parsed(THREE)?.notices?.length, 3)
+  for (const wrong of [notice(''), notice('   '), { text: 7, active: true }, { text: 'Sample' }, notice('Sample four', true), null]) {
+    const entry = parsed([...THREE, wrong])
+    assert.ok(entry)
+    assert.equal(entry.notices, undefined, JSON.stringify(wrong))
+    assert.equal(noticeCard([entry], NOW)?.slides[0].notice, undefined)
   }
 })
 
@@ -348,6 +369,17 @@ test('the notice chosen on Home stays through rotation, growth and reordering, f
   assert.equal(text(grown, hold, undefined, hold.until), 'Sample four')
 })
 
+test('a choice survives its picture arriving, and tells two notices with the same words apart', () => {
+  const twins = [dated('Same', true, MADE), dated('Same', false, MADE + 60), dated('Same', false, MADE + 60)]
+  for (const index of [1, 2]) {
+    const hold = chosen(sensor(twins), index)
+    const drawn = twins.map((item) => ({ ...item, art: 'a'.repeat(24) }))
+    const card = noticeCard([sensor(drawn)], NOW, hold)
+    assert.deepEqual([card?.at, card?.held], [index, true])
+    assert.notEqual(card?.slides[index].key, noticeCard([sensor(twins)], NOW)?.slides[index].key, 'the picture is a new slide')
+  }
+})
+
 test('a choice survives a filtered active row or an earlier sensor becoming active', () => {
   const selected = sensor(THREE, { key: 'notice_002' })
   const hold = chosen(selected, 2)
@@ -378,6 +410,26 @@ test('the publisher pause is reported apart from a hold, and the entries are onl
   assert.equal(JSON.stringify(entries), before)
 })
 
+test('a press keeps the session it was made in, however long it waits', async () => {
+  const sent: (number | undefined)[] = []
+  let answer = () => {}
+  const share = noticeTile((_, epoch) => {
+    sent.push(epoch)
+    return new Promise<void>((resolve) => { answer = resolve })
+  })
+  const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await Promise.resolve() }
+  void share(4).play()
+  const waiting = share(4).clear(notice('Sample one'))
+  void share(5).play()
+  await settle()
+  answer()
+  await settle()
+  answer()
+  assert.equal(await waiting, '')
+  await settle()
+  assert.deepEqual(sent, [4, 4, 5], 'one queue for all, each with its own session')
+})
+
 test('shared actions go one at a time, only the last of several quick turns is sent, and none is repeated', async () => {
   const sent: Record<string, unknown>[] = []
   let answer: (() => void) | undefined
@@ -385,7 +437,7 @@ test('shared actions go one at a time, only the last of several quick turns is s
   const tile = noticeTile((body) => {
     sent.push(body)
     return new Promise((resolve, reject) => { answer = () => faults.length ? reject(new Error(faults[0])) : resolve({}) })
-  })
+  })()
   const settle = async () => {
     for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
     answer?.()
@@ -422,20 +474,34 @@ test('shared actions go one at a time, only the last of several quick turns is s
 
 const card = readFileSync(new URL('../src/views/GroupCard.svelte', import.meta.url), 'utf8')
 const glance = readFileSync(new URL('../src/views/NoticeGlance.svelte', import.meta.url), 'utf8')
-const controls = readFileSync(new URL('../src/views/NoticeControls.svelte', import.meta.url), 'utf8')
 
 test('Home shows notices only through the carousel, never through the generic rows', () => {
-  for (const [filename, code] of [['GroupCard.svelte', card], ['NoticeGlance.svelte', glance], ['NoticeControls.svelte', controls]]) {
+  for (const [filename, code] of [['GroupCard.svelte', card], ['NoticeGlance.svelte', glance]]) {
     assert.deepEqual(compile(code, { filename, generate: 'client' }).warnings.map((warning) => warning.code), [])
   }
   assert.match(card, /\{:else if group === 'notifications' && entries\.length && !\$arrange\.on\}\s*<NoticeGlance data-testid="group-notifications"/)
   assert.doesNotMatch(card + glance, /browsing/i)
-  // A viewer never loads the shared half: the button and every request are in it, behind one grant.
-  assert.match(glance, /const acts = \$derived\(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && 'grants' in \$live/)
-  assert.doesNotMatch(glance, /card-actions|tileRequest|notice-clear/)
-  assert.match(controls, /\{#if slide\.notice\}[\s\S]*data-testid="notice-clear"/)
-  assert.match(controls, /onpointerdown=\{\(event\) => press\(event, dismissing\(slide\)\)\}/)
-  assert.doesNotMatch(glance + controls, /setTimeout|setInterval|\bfetch\b|localStorage|sessionStorage|href|url\(|\{@html/)
+  // The request code loads with a tap, never at start, and never on a viewer.
+  assert.match(glance, /const acts = \$derived\(import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && \$homeActs\)/)
+  assert.equal(glance.split("'../core/notice-share.ts'").length - 1, 2, 'its type and one import')
+  assert.match(glance, /const sender = import\.meta\.env\.VITE_PANEL_CONTROLS === '1' \? firstTouch\(\(\) => import\('\.\.\/core\/notice-share\.ts'\), \(\) => \{\}\) : undefined\n/)
+  assert.match(glance, /if \(!acts\) return\n\s+const epoch = tileEpoch\(\)\n\s+return sender\?\.press\(\(\{ share \}\) => act\(share\(epoch\)\), \(\) => tileEpoch\(\) === epoch\)\n/)
+  assert.doesNotMatch(/\$effect\(\(\) => \{[^]*?\n {2}\}\)/.exec(glance)?.[0] ?? 'share', /share|import/)
+  assert.doesNotMatch(glance, /card-actions|tileRequest/)
+  assert.match(glance, /\{#if acts && slide\?\.notice\}[\s\S]*data-testid="notice-clear"/)
+  // The notice is bound when the finger lands, and one that has only just come up asks for a second tap.
+  assert.match(glance, /onpointerdown=\{\(\) => \{ sender\?\.wake\(\); aim = !card\.held && Date\.now\(\) - turned < SETTLE_MS \? undefined : slide \}\} onclick=\{dismiss\}/)
+  // Words and buttons go by the slide the carousel reports on screen, not by the publisher's, whose picture can be late.
+  assert.match(glance, /let slide: NoticeSlide \| undefined = \$state\.raw\(\)/)
+  assert.match(glance, /if \(next\.key !== last\) turned = Date\.now\(\)\n\s+slide = next\n/)
+  assert.match(glance, /<Carousel [^]*?\{seen\}/)
+  assert.doesNotMatch(glance, /slides\[card\.at\]/)
+  const deck = readFileSync(new URL('../src/views/Carousel.svelte', import.meta.url), 'utf8')
+  assert.equal(deck.split('seen?.(').length - 1, 2)
+  assert.match(deck, /\} else if \(ready\(goal\)\) \{\n\s+const next = coming = goal\n\s+seen\?\.\(next\)/, 'only once its picture is ready')
+  // A key press names the notice on screen, never one a finger left behind.
+  assert.match(glance, /const to = event\.detail \? aim : slide\n/)
+  assert.doesNotMatch(glance, /setTimeout|setInterval|\bfetch\b|localStorage|sessionStorage|href|url\(|\{@html/)
 })
 
 // Priority, lifetime and holding: what the deployed card shows or does, without its write path.
@@ -501,6 +567,6 @@ test('the detail sends nothing itself, leaves shared actions to a live epoch, an
   assert.doesNotMatch(source.replaceAll("import.meta.env.VITE_PANEL_CONTROLS === '1'", ''), /cardRequest|toggle_pause|sendGranted|controls\b/i)
   assert.match(source, /\{#if import\.meta\.env\.VITE_PANEL_CONTROLS === '1' && controlled && epoch !== undefined\}[\s\S]{0,120}<NoticeActions/)
   assert.equal(source.match(/<NoticeActions/g)?.length, 1)
-  assert.match(source, /\{#if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
+  assert.match(source, /\{:else if sheet\.paused\}[\s\S]{0,120}Rotation paused/)
   assert.match(source, /data-testid="notice-hold" onclick=\{\(\) => place\(entry\.key, holdPin\(sheet\)\)\}/)
 })

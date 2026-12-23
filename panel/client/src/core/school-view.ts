@@ -1,9 +1,17 @@
 import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
-import { fullFormat, shiftDate, SUMMARY_DATE, WEEK_DAYS } from './school-glance.ts'
 import type { Entry, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
 
-export { shiftDate, WEEK_DAYS }
-export { lunchGlance, scheduleGlance, type LunchGlance, type ScheduleGlance, type ScheduleRow } from './school-glance.ts'
+export const WEEK_DAYS = 7
+export const fullFormat = utcFormat({ weekday: 'long', month: 'long', day: 'numeric' })
+
+/** The civil date a number of whole days away, or null when the date is not valid. */
+export function shiftDate(date: string, days: number): string | null {
+  const at = civilTime(date)
+  return at === null ? null : isoDate(at + days * DAY_MS)
+}
+
+/** The civil date a published lunch summary opens with, after an optional stale mark. */
+export const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
 
 /**
  * The weekly board of the Lunch and Schedule detail. The gateway sends the
@@ -64,6 +72,20 @@ function dayStatus(rows: readonly SchoolDay[]): BoardDay['status'] {
 }
 
 /** The week for one entry, or null when it has no rows. */
+/** Home's heading for the lunch menus. Its day words hold only while the card's day is today. */
+export function lunchHeading({ schoolCard: card }: Entry, now: number): string {
+  return card ? (card.today === civilToday(now) ? card.when : '') + card.title : ''
+}
+
+/** "No school" and its reason for a day off, in Home's words. Empty for a school day and where nobody knows. */
+export function dayOff({ schoolCard: card, scheduleGlance: glance }: Entry, date: string): string {
+  if (!card || !glance) return ''
+  const next = glance.find((day) => day.date > card.today)
+  if (date > card.today && next && date < next.date) return 'No school'
+  const row = date === card.today && glance[0].date === date ? card.rows[0] : undefined
+  return row && row.day === null && !row.icons.length && row.text.includes('No school') ? row.text : ''
+}
+
 export function schoolBoard(rows: readonly SchoolDay[] | undefined, now: number, includeEmptyDays = true): Board | null {
   if (!rows || rows.length === 0) return null
   const today = civilToday(now)
@@ -194,17 +216,24 @@ function monday(date: string): number {
   return at - ((new Date(at).getUTCDay() + 6) % 7) * DAY_MS
 }
 
-/** Monday to Friday of the target's week for every selected school, with blanks kept. */
+/**
+ * Monday to Friday for every selected school, with blanks kept: the week of the date
+ * Home shows, which is the next one with a menu, or the target while none is listed.
+ */
 export function lunchWeek(menus: LunchMenus, now: number) {
   const today = civilToday(now)
-  const first = monday(menus.target)
+  const listed = menus.schools.flatMap((school) => school.days.map((day) => day.date)).filter((date) => date >= menus.target).sort()
+  const target = listed[0] ?? menus.target
+  const first = monday(target)
   const dates = [0, 1, 2, 3, 4].map((offset) => isoDate(first + offset * DAY_MS))
   return {
-    days: dates.map((date) => lunchCell(date, undefined, menus.target, today)),
+    target,
+    label: today && monday(today) !== first ? `Week of ${monthDay.format(first)}` : 'This Week',
+    days: dates.map((date) => lunchCell(date, undefined, target, today)),
     schools: menus.schools.map((school) => ({
       title: school.title,
       status: school.status,
-      cells: dates.map((date) => lunchCell(date, school, menus.target, today)),
+      cells: dates.map((date) => lunchCell(date, school, target, today)),
     })),
   }
 }

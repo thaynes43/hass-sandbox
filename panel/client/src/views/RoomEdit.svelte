@@ -24,7 +24,7 @@
   // The parent keys the editor to its room and owns saving, Escape and focus return.
   let draft = $state.raw<RoomPreference>(untrack(() => resolveRoomPreference(room, sections, preference)))
   let reset = $state(false)
-  let announcement = $state('')
+  let announcement = $state.raw('')
   let title: globalThis.HTMLHeadingElement
   const current = $derived(resolveRoomPreference(room, sections, reset ? null : draft))
   const ordered = $derived(roomSections(sections, current, true))
@@ -45,42 +45,35 @@
     target?.focus()
   }
 
-  function move(key: string, name: string, delta: -1 | 1, button: globalThis.HTMLButtonElement) {
-    draft = moveRoomEntry(room, sections, current, key, delta)
+  function change(next: RoomPreference, words: string) {
+    draft = next
     reset = false
-    announcement = `${name} moved ${delta === -1 ? 'up' : 'down'}.`
-    void restoreMoveFocus(button)
-  }
-
-  function moveHeading(id: string, name: string, delta: -1 | 1, button: globalThis.HTMLButtonElement) {
-    draft = moveRoomSection(room, sections, current, id, delta)
-    reset = false
-    announcement = `${name} heading moved ${delta === -1 ? 'up' : 'down'}.`
-    void restoreMoveFocus(button)
-  }
-
-  function toggle(key: string, name: string) {
-    const wasHidden = hidden.has(key)
-    draft = toggleRoomEntry(room, sections, current, key)
-    reset = false
-    announcement = `${name} ${wasHidden ? 'shown' : 'hidden'}.`
+    announcement = words
   }
 
   function reference() {
     reset = true
-    announcement = 'Reference order and visibility restored. Save to keep these changes.'
-  }
-
-  function toggleSummary(key: string, name: string) {
-    const wasMuted = muted.has(key)
-    draft = toggleRoomSummary(room, sections, current, key)
-    reset = false
-    announcement = `${name} ${wasMuted ? 'shown in' : 'hidden from'} summary.`
+    announcement = 'Original order and visibility restored. Save to keep these changes.'
   }
 </script>
 
-{#snippet arrow(down = false)}
-  <svg viewBox="0 0 24 24" class:down aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+{#snippet arrows(name: string, index: number, count: number, moved: (delta: -1 | 1) => RoomPreference)}
+  <div class="arrows" role="group" aria-label="{name} order">
+    {#each [-1, 1] as const as delta (delta)}
+      {@const way = delta < 0 ? 'up' : 'down'}
+      <button type="button" aria-label="Move {name} {way}" disabled={index + delta < 0 || index + delta === count}
+        onclick={({ currentTarget }) => { change(moved(delta), `${name} moved ${way}.`); void restoreMoveFocus(currentTarget) }}>
+        <svg viewBox="0 0 24 24" class={way} aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet choice(what: string, key: string, name: string, on: boolean, words: string, next: () => RoomPreference, said: string)}
+  <button type="button" class="visibility" class:visible={on} aria-label="{on ? 'Hide' : 'Show'} {name}" aria-pressed={on}
+    data-testid="room-edit-{what}-{key}" onclick={() => change(next(), said)}>
+    <span class="visibility-dot" aria-hidden="true"></span>{words}
+  </button>
 {/snippet}
 
 <section class="room-edit" aria-labelledby="room-edit-title" data-testid="room-edit">
@@ -101,14 +94,7 @@
             <h3>{section.label}</h3>
             <span>{section.entries.filter(entry => !hidden.has(entry.key)).length} of {section.entries.length} tiles</span>
           </div>
-          <div class="arrows" role="group" aria-label={`${section.label} heading order`}>
-            <button type="button" aria-label={`Move ${section.label} heading up`} disabled={sectionIndex === 0} onclick={(event) => moveHeading(section.id, section.label, -1, event.currentTarget)}>
-              {@render arrow()}
-            </button>
-            <button type="button" aria-label={`Move ${section.label} heading down`} disabled={sectionIndex === ordered.length - 1} onclick={(event) => moveHeading(section.id, section.label, 1, event.currentTarget)}>
-              {@render arrow(true)}
-            </button>
-          </div>
+          {@render arrows(section.label + ' heading', sectionIndex, ordered.length, delta => moveRoomSection(room, sections, current, section.id, delta))}
         </header>
         <ol>
           {#each section.entries as entry, index (entry.key)}
@@ -116,39 +102,14 @@
             <li class:hidden={isHidden} data-edit-entry={entry.key}>
               <span class="entry-label">{entry.label}</span>
               {#if section.summaryKeys?.includes(entry.key)}
-                <button
-                  type="button"
-                  class="visibility"
-                  class:visible={!muted.has(entry.key)}
-                  aria-label={`${muted.has(entry.key) ? 'Show' : 'Hide'} ${entry.label} in summary`}
-                  aria-pressed={!muted.has(entry.key)}
-                  data-testid={`room-edit-summary-${entry.key}`}
-                  onclick={() => toggleSummary(entry.key, entry.label)}
-                >
-                  <span class="visibility-dot" aria-hidden="true"></span>
-                  Summary
-                </button>
+                {@const on = !muted.has(entry.key)}
+                {@render choice('summary', entry.key, entry.label + ' in summary', on, 'Summary',
+                  () => toggleRoomSummary(room, sections, current, entry.key), `${entry.label} ${on ? 'hidden from' : 'shown in'} summary.`)}
               {/if}
-              <button
-                type="button"
-                class="visibility"
-                class:visible={!isHidden}
-                aria-label={`${isHidden ? 'Show' : 'Hide'} ${entry.label}${section.id === 'readings' ? ' tile' : ''}`}
-                aria-pressed={!isHidden}
-                data-testid={`room-edit-visibility-${entry.key}`}
-                onclick={() => toggle(entry.key, entry.label)}
-              >
-                <span class="visibility-dot" aria-hidden="true"></span>
-                {section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown'}
-              </button>
-              <div class="arrows" role="group" aria-label={`${entry.label} order`}>
-                <button type="button" aria-label={`Move ${entry.label} up`} disabled={index === 0} onclick={(event) => move(entry.key, entry.label, -1, event.currentTarget)}>
-                  {@render arrow()}
-                </button>
-                <button type="button" aria-label={`Move ${entry.label} down`} disabled={index === section.entries.length - 1} onclick={(event) => move(entry.key, entry.label, 1, event.currentTarget)}>
-                  {@render arrow(true)}
-                </button>
-              </div>
+              {@render choice('visibility', entry.key, entry.label + (section.id === 'readings' ? ' tile' : ''), !isHidden,
+                section.id === 'readings' ? 'Tile' : isHidden ? 'Hidden' : 'Shown',
+                () => toggleRoomEntry(room, sections, current, entry.key), `${entry.label} ${isHidden ? 'shown' : 'hidden'}.`)}
+              {@render arrows(entry.label, index, section.entries.length, delta => moveRoomEntry(room, sections, current, entry.key, delta))}
             </li>
           {/each}
         </ol>
@@ -159,7 +120,7 @@
   </div>
 
   <footer class="edit-footer">
-    <button type="button" class="reset" data-testid="room-edit-reset" onclick={reference}>Reset to UniFi layout</button>
+    <button type="button" class="reset" data-testid="room-edit-reset" onclick={reference}>Reset to original layout</button>
     <div class="commit-actions">
       <button type="button" class="cancel" data-testid="room-edit-cancel" onclick={oncancel}>Cancel</button>
       <button type="button" class="save" data-testid="room-edit-save" onclick={() => onsave(current, reset)}>Save</button>
@@ -180,15 +141,16 @@
     color: var(--ink);
     --tap: 48px;
   }
-  .edit-head { display: flex; gap: 24px; align-items: center; padding: 10px 70px 20px 2px; }
+  .edit-head { display: flex; gap: 24px; align-items: center; padding: 10px 2px 20px; }
   .edit-intro { flex: 1; min-width: 0; }
   .eyebrow { color: var(--primary); font-size: 12px; font-weight: 500; letter-spacing: 1.6px; text-transform: uppercase; }
   h2 { margin: 5px 0 7px; font-size: clamp(23px, 2vw, 32px); line-height: 1.15; }
   h2:focus { outline: none; }
   .edit-intro p { max-width: 650px; color: var(--muted); font-size: 15px; line-height: 1.45; }
   .shown-count { flex: none; padding: 10px 14px; border: 1px solid var(--line); border-radius: 30px; color: var(--muted); font-size: 14px; white-space: nowrap; }
-  .edit-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 6px 12px 2px; scrollbar-color: var(--line) transparent; }
-  .edit-section { margin-bottom: 16px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+  /* Two columns on the wall, so a name and its buttons stay close. */
+  .edit-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 2px 2px 12px; columns: 2 500px; column-gap: 16px; scrollbar-color: var(--line) transparent; }
+  .edit-section { margin-bottom: 16px; break-inside: avoid; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 10px 8px 18px; background: var(--high); }
   .section-title { display: flex; flex: 1; align-items: baseline; gap: 12px; min-width: 0; }
   h3 { margin: 0; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; }
@@ -198,7 +160,7 @@
   li + li { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
   .entry-label { flex: 1; min-width: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
   .hidden .entry-label { color: var(--muted); }
-  button { display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; min-width: 48px; min-height: 48px; }
+  button { display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; }
   button:active:enabled { transform: none; background: var(--selected); color: var(--on-selected); }
   button:disabled { opacity: 0.28; }
   .visibility { flex: none; gap: 8px; min-width: 98px; padding: 0 12px; border: 1px solid var(--line); color: var(--muted); font-size: 14px; }
@@ -208,7 +170,7 @@
   .arrows { display: flex; flex: none; gap: 4px; }
   .arrows button { background: color-mix(in srgb, var(--high) 55%, transparent); }
   svg { width: 22px; height: 22px; }
-  svg.down { transform: rotate(180deg); }
+  .down { transform: rotate(180deg); }
   .edit-footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px 2px 2px; border-top: 1px solid var(--line); }
   .edit-footer button { padding: 0 22px; font-size: 15px; font-weight: 550; }
   .edit-footer .reset { padding: 0 14px; color: var(--muted); }

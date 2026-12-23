@@ -42,6 +42,9 @@ const doorButtons = [
   ['open_door', 'Open', 'entry-up', 'open', 'opening'],
 ] as const
 
+/** What a command says when nobody answered it. A refusal has its own words. */
+const SILENCE = new Set(['Not confirmed', 'No confirmation'])
+
 // An observed direction can outlive the command or come from another panel.
 // A local Stop takes precedence while both it and the original move are pending.
 export function entryButtons(controls: DeviceControls | undefined, entry: Entry) {
@@ -58,7 +61,10 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
   const pending = stop ?? buttons.find(b => b.action?.pending)
   const result = buttons.find(b => b.action?.note) ?? pending
-  const feedback = result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
+  // The command gave up waiting, but the house has not: every display still reads Unlocking.
+  const waits = entry.pending && moving && !pending && (!result || SILENCE.has(result.action!.note))
+  const feedback = waits ? { verb: moving.verb, pending: !result, note: result ? 'Not confirmed yet' : '' } :
+    result?.action && { verb: result.verb, pending: result.action.pending, note: result.action.note }
   // Never animate over a fault or a missing reading, or suggest reverse motion.
   const busy = moving ? stop ?? moving : buttons.some(b => b.current) ? pending : undefined
   return { buttons, next: buttons.find(b => b.action?.enabled), feedback, busy }

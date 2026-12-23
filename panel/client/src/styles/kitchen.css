@@ -26,6 +26,11 @@
 .home > .detail {
   grid-row: 1 / -1;
 }
+/* A sheet is usually there at once. Say that it is opening only when it is not. Until then the box
+ * already takes the taps meant for Home, and its button, which nobody can see yet, has no size. */
+.wait { transition: opacity 0s 0.3s; }
+.wait button { transition: transform 0s 0.3s; }
+@starting-style { .wait { opacity: 0; } .wait button { transform: scale(0); } }
 
 /* The compact speaker leaves more height for the forecast and illustrated notice.
  * In column two the countdown has about the shape of its picture, above the school menus. */
@@ -64,33 +69,6 @@
   padding: 0.65vh 1.05vw 1.3vh;
   --gap: clamp(8px, 1.1vh, 12px);
 }
-/* All twelve rooms use the same icon and caption tracks. */
-.rail { gap: clamp(5px, .55vw, 10px); }
-.rail a {
-  --tint: #77c7a7;
-  background: linear-gradient(165deg, color-mix(in srgb, var(--tint) 18%, var(--surface)), color-mix(in srgb, var(--tint) 8%, var(--surface)));
-  border: 1px solid color-mix(in srgb, var(--tint) 22%, var(--surface));
-  border-radius: clamp(12px, 1.55vh, 18px);
-  overflow-wrap: normal;
-  gap: clamp(4px, .55vh, 6px);
-}
-.rail a:nth-child(2) { --tint: #e69b86; }
-.rail a:nth-child(3) { --tint: #a6d288; }
-.rail a:nth-child(4) { --tint: #99aff3; }
-.rail a:nth-child(5) { --tint: #dda4b6; }
-.rail a:nth-child(6) { --tint: #f0c481; }
-.rail a:nth-child(7) { --tint: #aca2ef; }
-.rail a:nth-child(8) { --tint: #7bc9de; }
-.rail a:nth-child(9) { --tint: #d09ccc; }
-.rail a:nth-child(10) { --tint: #a9adde; }
-.rail a:nth-child(11) { --tint: #81b3eb; }
-.rail a:nth-child(12) { --tint: #8bccc1; }
-.rail a:not([aria-current]) span:first-child { color: color-mix(in srgb, var(--tint) 60%, var(--ink)); }
-.rail span:first-child { height: clamp(32px, 3.7vh, 42px); }
-.rail svg { width: clamp(30px, 3.4vh, 38px); height: auto; }
-@media (hover: hover) and (pointer: fine) {
-  .rail a:not([aria-current]):hover { border-color: var(--tint); }
-}
 .frame header .chip { min-height: clamp(48px, 5vh, 58px); font-size: clamp(14px, 1.4vh, 15px); gap: 7px; }
 .frame header .chip svg { width: clamp(21px, 2.2vh, 25px); height: auto; }
 .frame .clock { font-size: clamp(34px, 4.3vh, 48px); letter-spacing: -.02em; }
@@ -119,8 +97,6 @@
 .home .group[data-slot='home.timers'] {
   background: linear-gradient(120deg, var(--surface), color-mix(in srgb, var(--surface), #a464ab 21%));
 }
-.home .group .timer .time { line-height: 1.1; }
-.home .group .timer .name, .home .group .timer .hint { line-height: 1.14; }
 .home .group[data-slot='home.weather'].hero {
   background: linear-gradient(145deg, color-mix(in srgb, var(--selected), var(--surface) 34%), var(--surface));
   color: var(--ink);
@@ -133,7 +109,7 @@
  * for each door or floor. In a short place the icon tile stands beside both lines, at one inset. */
 .fact[data-active='Heating'] { color: var(--warm); }
 .fact[data-active='Cooling'] { color: var(--cool); }
-.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
+span.fact, .cells > span > :last-child { font-size: 1.08em; font-weight: 500; line-height: 1.2; }
 .cells > span > :first-child { color: var(--muted); font-size: 0.89em; font-weight: 500; line-height: 1.2; }
 .cells > :is(.tint, .warn, .fail) > span { color: inherit; }
 .cells { display: grid; gap: 6px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; }
@@ -146,7 +122,7 @@
   border-radius: var(--inner);
 }
 .cells > span:not(.tint, .warn, .fail) { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.cells > span > span, .fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cells > span > span, span.fact, .home .brief:not(:has(> .cells)) .title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .home .place > .brief {
   --badge: clamp(26px, 3.4vh, 36px);
   display: grid;
@@ -181,8 +157,11 @@ main {
 .scrim {
   position: fixed;
   inset: 0;
-  z-index: 1;
+  z-index: 3;
   background: #0009;
+  /* Fades with its sheet. A button has no transition with reduced motion. */
+  --press: .19s;
+  transition-property: opacity;
 }
 .scrim:active:enabled { transform: none; }
 .room, .home > .detail, .room > .detail {
@@ -194,7 +173,6 @@ main {
   padding: var(--gap) 1.2vw;
   border: 1px solid var(--line);
 }
-.room:has(> .detail) { z-index: auto; }
 .room > .detail { inset: 48px 6vw; }
 .roomhead, .detail:not(.theme) > .line, .close { --tap: 54px; }
 .roomhead, .detail:not(.theme) > .line { gap: var(--gap); }
@@ -208,18 +186,7 @@ main {
 .chip.close svg { width: 22px; height: 22px; }
 .room .roomhead h1, .detail h1 { font-size: clamp(24px, 1.5vw, 28px); line-height: 1.2; letter-spacing: -0.015em; }
 .home > .detail, .room > .detail { min-height: 0; }
-@media (max-height: 850px) {
-  .home .group[data-slot='home.timers']:not([data-arr]) .head { display: none; }
-}
-
-/* The single running timer stays readable from across the kitchen. */
-.home .group .timers[data-rows='1'] .timer .time {
-  font-size: min(3.2vw, 6vh);
-  line-height: 1.08;
-}
-.home .group .timers[data-rows='3'] .time { font-size: min(1.68vw, 2.84vh); }
 .home .group .reading.more,
-.home .group .timer .hint,
 .home .group .sub, .home .group .reading .muted {
   font-size: max(12px, 0.88em);
 }
@@ -245,28 +212,6 @@ main {
 .art { width: 100%; object-fit: cover; border-radius: var(--inner); min-height: 0; }
 .group > .art { flex: 1 0 7vh; }
 .home .group:has(.art):not([data-arr]) > .head { display: none; }
-.home .group:has(.event .art) { padding: 0; }
-.home .group .event:has(.art) {
-  position: relative;
-  isolation: isolate;
-  padding: 0.6em 0.8em;
-  color: white;
-  text-shadow: 0 1px 4px #000;
-}
-.event .art, .event:has(.art)::before {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  z-index: -2;
-}
-.event:has(.art)::before {
-  content: '';
-  background: linear-gradient(#000b, transparent 43%, #0003 53%, #000c 85%);
-  z-index: -1;
-}
-.event .art + span { margin-bottom: auto; font-weight: 500; letter-spacing: 0.04em; }
-.home .event:has(.art) :is(.remaining, .muted) { color: white; }
-.home .event:has(.art) .remaining { letter-spacing: 0.02em; }
 /* Shorter displays still need space for each status row and tap target. */
 @media (max-height: 980px) {
   .home .place[data-place='3'] { grid-row: 1 / span 5; }

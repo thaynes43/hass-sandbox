@@ -6,7 +6,7 @@ import type { Component } from 'svelte'
 import { compile } from 'svelte/compiler'
 import { render } from 'svelte/server'
 import { EVERYDAY_LAYOUT } from '../src/core/layout.ts'
-import { boardDetail, boardTime } from '../src/core/board-detail.ts'
+import { boardDetail, boardFact, boardTime } from '../src/core/board-detail.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
 import { HOME_GROUP_IDS, ROOM_GROUPS, boardNote, describe, parseEntry, readView, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
@@ -232,6 +232,19 @@ test('a board with nothing to show says why, and never shows a raw reading', asy
   assert.match(html, /aria-label="Vestaboard is not reporting">(?:<span> <\/span>){132}<span class="say">Vestaboard is not reporting<\/span><\/span>$/)
 })
 
+test('More info names the board\'s connection in words, and never the publisher\'s own state', () => {
+  const board = parseEntry('board_001', raw(), HOME)
+  assert.ok(board)
+  const shown = describe(boardFact(board), NOW)
+  assert.deepEqual([shown.title, shown.value], ['Board connection', 'Working'])
+  assert.equal(boardFact(board).boardFrame, board.boardFrame)
+  const lost = describe(boardFact({ ...board, state: null }), NOW)
+  assert.deepEqual([lost.title, lost.value, lost.tone], ['Board connection', 'Unavailable', 'na'])
+  const image = parseEntry('board_002', raw({ kind: 'image', boardFrame: undefined }), HOME)
+  assert.ok(image)
+  assert.deepEqual(boardFact(image), { ...image, label: 'Last changed' })
+})
+
 test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {
   const { html, cells: shown } = await drawn(FRAME)
   assert.match(html, /^<span class="vb" data-testid="board-frame" role="img" aria-label="[^"]+">(?:<span(?: data-color="[a-h]")?>[^<]*<\/span>){132}<\/span>$/)
@@ -273,8 +286,11 @@ test('Home and the detail it opens draw the same view with the same words', () =
   assert.match(card, /\{:else if group === 'board'\}\s*<BoardFrame frame=\{board\?\.boardFrame\} note=\{blank\} \/>\s*\{:else if weather\}/)
   assert.ok(card.includes("const blank = $derived(group === 'board' ? boardNote(board) : '')"))
   assert.ok(sheet.includes('<BoardDetail frame={board.boardFrame} note={boardNote(board)} '))
+  // Until its file is here the sheet says so. The plain cards would flash up and be replaced.
+  assert.match(sheet, /<BoardDetail [^>]*?more=[^\n]+\/>\s*\{:else if board && !boardFailed && !\$detail\?\.boardInfo\}\s*<p class="muted wait" role="status">Opening the board…<\/p>/)
+  assert.ok(sheet.includes("import('./BoardDetail.svelte').then(module => BoardDetail = module.default, () => boardFailed = true)"))
   assert.equal(card.match(/<button\b/g)?.length, 1)
-  assert.match(card, /<span class="title grow ell">\{title\}<\/span>/)
+  assert.match(card, /<span class="title grow ell" class:old>\{old \?\? title\}<\/span>/)
   // The same tap opens the group's detail. There the entry keeps its usual reading, and the grid has the card after it.
   assert.ok(card.includes('detail.set({ title: label, group })'))
   assert.match(sheet, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} now=\{\$now\} \/>\s*\{#if entry\.boardFrame\}\s*<article class="card"><BoardFrame frame=\{entry\.boardFrame\} \/><\/article>\s*\{\/if\}\s*\{#if entry\.photoRevision\}/)

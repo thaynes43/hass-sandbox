@@ -1,14 +1,19 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, newDraft, PROMPT_LIMIT, sliders, validDraft,
+    changed, cleanDraft, failure, newDraft, previewText, PROMPT_LIMIT, sliders, validDraft,
     type Change, type CountdownStyle, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
+  import Icon from '../shell/Icon.svelte'
+  import CountdownWords from './CountdownWords.svelte'
   import Photo from './Photo.svelte'
+  import { now } from '../shell/runtime.ts'
 
-  let { initial, channel, close }: {
+  let { initial, channel, when, close }: {
     initial: Settings
     channel: EditorChannel
+    /** A target in the words of the sheet. */
+    when: (target: string) => string | null
     close: () => void
   } = $props()
 
@@ -172,14 +177,19 @@
           onclick={() => submit({ op: 'interval', seconds })}>Save interval</button>
       </div>
       {#each model.rows as row (row.key)}
-        <button type="button" class="card row item" data-testid="countdown-edit" disabled={busy || blocked || row.promptTooLong} onclick={() => edit(row)}>
-          <span class="grow">
-            <span class="title">{row.draft.title}</span>
-            <span class="muted">{row.draft.target.replace('T', ' ')}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
-          </span>
-          <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
-          <span class="action">{row.promptTooLong ? 'Prompt too long to edit here' : 'Edit'}</span>
-        </button>
+        <div class="card row item">
+          <button type="button" class="row grow" data-testid="countdown-edit" disabled={busy || blocked || row.promptTooLong} onclick={() => edit(row)}>
+            <span class="thumb">{#if row.art && !row.expired}<Photo revision={row.art} />{:else}<Icon name="countdown" />{/if}</span>
+            <span class="grow">
+              <span class="title">{row.draft.title}</span>
+              <span class="muted">{when(row.draft.target)}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
+            </span>
+            <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
+            <span class="action">{row.promptTooLong ? 'Prompt too long to edit here' : 'Edit'}</span>
+          </button>
+          <button type="button" class="chip" aria-label="Delete {row.draft.title}" data-testid="countdown-remove"
+            disabled={busy || blocked || row.promptTooLong || row.generating} onclick={() => { edit(row); confirming = true }}><Icon name="trash" /></button>
+        </div>
       {:else}
         <p class="card muted">No countdowns configured.</p>
       {/each}
@@ -187,7 +197,7 @@
   {:else if confirming && selected && current}
     <div class="card stack confirm">
       <h2>Delete “{current.draft.title}” and its image?</h2>
-      <p>{current.draft.target.replace('T', ' ')} · This cannot be undone.</p>
+      <p>{when(current.draft.target)} · This cannot be undone.</p>
       <div class="row">
         <button class="chip" type="button" onclick={() => confirming = false}>Keep countdown</button>
         <button class="chip danger" type="button" data-testid="countdown-confirm-delete" disabled={disabled}
@@ -219,15 +229,9 @@
       </div>
       <div class="card stack">
         <div class="preview" aria-label="Image preview" role="group">
-          {#if current?.art && !current.expired}<Photo art revision={current.art} />{/if}
-          <div class="caption" style:top={draft.style.titlePosition + '%'} style:font-size={draft.style.titleSize + 'px'}>
-            {draft.title}
-            {#if draft.subtitle}<span>{draft.subtitle}</span>{/if}
-          </div>
-          <div class="caption" class:shadow={draft.style.shadow} style:top={draft.style.position + '%'}
-            style:font-size={draft.style.size + 'px'} style:color={draft.style.color}>
-            {current && current.draft.target === draft.target && current.remaining ? current.remaining : draft.target.replace('T', ' ')}
-          </div>
+          {#if current?.art && !current.expired}<Photo revision={current.art} />{/if}
+          <CountdownWords row={{ title: draft.title, subtitle: draft.subtitle, style: draft.style,
+            text: current && current.draft.target === draft.target && current.remaining ? current.remaining : previewText(draft.target, $now) }} />
         </div>
         <div class="controls">
           {#each sliders as [key, title, min, max, unit] (key)}
@@ -249,8 +253,9 @@
   .toolbar, .banner { flex: none; flex-wrap: wrap; }
   .row { flex-wrap: wrap; }
   .items, .fields { min-height: 0; }
-  .item { flex: none; min-height: var(--tap); padding: 14px 20px; overflow-wrap: anywhere; }
-  .item .grow span { display: block; }
+  .item { flex: none; min-height: var(--tap); padding: 10px 20px 10px 10px; overflow-wrap: anywhere; }
+  .item > .row { flex-wrap: nowrap; min-width: 0; min-height: var(--tap); }
+  .item .grow .grow > span { display: block; }
   .action { color: var(--primary); }
   .interval { flex: none; padding-block: 12px; }
   .card .chip { background: var(--high); }
@@ -276,18 +281,20 @@
   }
   input[type='range'] { margin: 0; padding: 0; touch-action: pan-y; }
   textarea { resize: vertical; }
+  /* The Home card, in its own shape. */
   .preview {
-    position: relative;
-    aspect-ratio: 16 / 9;
-    background: var(--canvas);
-    border-radius: var(--control);
+    display: grid;
+    grid-template: 100% / 100%;
+    container-type: size;
+    aspect-ratio: 460 / 269;
+    background: var(--high);
+    border-radius: var(--inner);
     overflow: hidden;
   }
-  .preview :global(.art) { width: 100%; height: 100%; object-fit: cover; }
-  .caption { position: absolute; width: 100%; transform: translateY(-50%); text-align: center; overflow-wrap: anywhere; font-weight: 600; line-height: 1.1; }
-  .caption:first-of-type, .shadow { text-shadow: 0 2px 6px #000, 1px 1px 3px #000; }
-  .caption:first-of-type { color: white; }
-  .caption span { display: block; font-size: 0.75em; }
+  .preview > :global(*) { grid-area: 1 / 1; height: 100%; }
+  .thumb { display: grid; flex: none; place-items: center; width: 96px; height: 56px; overflow: hidden; border-radius: var(--inner); background: var(--high); color: var(--muted); }
+  .thumb :global(.art) { height: 100%; }
+  .thumb > :global(svg) { width: 26px; height: 26px; }
   @media (max-width: 900px) {
     .fields { grid-template-columns: minmax(0, 1fr); }
   }

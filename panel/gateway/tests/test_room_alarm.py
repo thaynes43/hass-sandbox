@@ -42,8 +42,8 @@ def timer_binding() -> dict[str, Any]:
 
 
 class Alarms(LanHarness):
-    def __init__(self, *, enabled: bool = True) -> None:
-        super().__init__(compile_lan_controls(timer_binding(), identities(), approval()))
+    def __init__(self, *, enabled: bool = True, data: dict[str, Any] | None = None) -> None:
+        super().__init__(compile_lan_controls(data or timer_binding(), identities(), approval()))
         self.config = replace(self.config, card_actions=enabled)
         self.gateway = Gateway(self.config, transport=self.ha, clock=self.clock)
         self.app = create_app(self.gateway)
@@ -143,3 +143,22 @@ async def test_alarm_waits_for_fresh_scope_and_does_not_grant_room_actions() -> 
                 response = await client.post(PATH, json={"name": "timer", "body": body}, headers=headers)
                 assert response.status_code == 403
         assert not h.ha.service_calls
+
+
+@async_test
+async def test_only_a_control_home_is_told_which_cards_may_act() -> None:
+    async with Alarms() as h:
+        for address, view, cards in ((FIRST, "home", ["timer"]), (SECOND, "home", ["timer"]), (FIRST, ROOM, None), (READER, "home", None)):
+            snap = of_type((await h.display(address, view)).drain(), "snapshot")[-1]
+            assert snap["available"] and snap.get("cards") == cards, (address, view)
+    async with Alarms(enabled=False) as h:
+        assert "cards" not in of_type((await h.display(FIRST, "home")).drain(), "snapshot")[-1]
+
+
+@async_test
+async def test_a_home_without_all_three_timers_names_no_timer_card() -> None:
+    data = timer_binding()
+    home = data["views"]["home"]
+    home.remove(next(item for item in home if item["entity"] == RINGS[3]))
+    async with Alarms(data=data) as h:
+        assert "cards" not in of_type((await h.display(FIRST, "home")).drain(), "snapshot")[-1]

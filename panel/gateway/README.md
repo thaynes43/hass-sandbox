@@ -206,10 +206,18 @@ automatic repairs. No additional entity or command is needed.
 - **Subscription scope.** The upstream subscribes only the entities of the
   views that connected displays have open and are authorised for. The scope
   moves with `hello`/`view` before the snapshot is sent, and is released when a
-  display disconnects. It moves make before break: `subscribe_entities` with the
+  display disconnects. **Home stays in the scope for as long as a display that
+  opened it is connected**, with its forecast and calendars, also while that
+  display shows a room. The way back then needs nothing from HA: the snapshot is
+  whole, current and immediate. These are live readings, not a copy, so nothing
+  about them can be old, and the load is that of a display left on Home. A room
+  is never sent a Home reading, and pictures, camera demand and card actions
+  still need Home open. The scope moves make before break: `subscribe_entities` with the
   explicit new list first, while the current subscription keeps serving; the
   first `a` event of the new one replaces the cache in one step, and only then is
-  the old one dropped with `unsubscribe_events`. A view whose entities are in
+  the old one dropped with `unsubscribe_events`. A display gets its snapshot as
+  soon as its own view is initialised, without waiting for that last step or for
+  another display's view. A view whose entities are in
   both scopes, such as another display's open view, stays initialised and
   controllable throughout. One scope worker per HA connection owns every
   `subscribe_entities` and `unsubscribe_events` on it; a display only records the
@@ -318,16 +326,21 @@ failure is sent.
 - It is sent only beside a `locked` or `unlocked` reading.
 - A request ends when the lock arrives. After 90 s it is an `error`: the house's
   automation waits 60 s, and a failed call or a restart can end it before it
-  writes one. A panel's command is an `error` as soon as its result is.
+  writes one. A panel's command is an `error` at once when HA answers that it
+  failed. When nobody answers, it waits 60 s like the house does. The command's own
+  limit and result do not change.
 - A failure ends when the lock really changes, somebody asks again, the helper is
   reset, or after 30 minutes. A return from an outage or a restart is not a change.
 - A restarted gateway does not know a panel's command. It then sends only what
   the lock reports.
 
 The gateway writes no helper, makes no new call and never retries. A helper that
-is not bound is never read. A room page that shows an entry lock also reads that
-lock's helper. If HA stops reporting a helper for a minute, the gateway logs one
-WARNING with counts only. Only `expectUnlocked` needs the complete set of four.
+is not bound is never read. A bound helper belongs to its lock: it is no item of
+Home and no view waits for it. While any open view shows a lock, the helpers are
+read in one optional subscription of their own. If HA refuses it, does not know a
+helper or never answers, Home and the rooms open as usual without the wall's
+requests. If a helper is not reported for a minute, the gateway logs one WARNING
+with counts only. Only `expectUnlocked` needs the complete set of four.
 HA's change time of a lock is never sent: it also moves when the lock returns
 from an outage, so it would be wrong for every lock after each one.
 
@@ -411,11 +424,13 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   host and port. One `GET` per source, `Connection: close`, no proxy, no redirect
   (any 3xx fails), no compression or chunking; `200` JSON only, at most 256 KiB and
   10 s. No service call is made.
-- **Scope and sharing.** A source is read only while some display has Home open and
+- **Scope and sharing.** A source is read only while Home is in the scope (above) and
   HA has sent a usable state for it on the current connection. One reader serves
   every display: a successful read is repeated every 5 minutes, a failed one after
-  1 minute, and at the New York day rollover. The first snapshot and readiness never
-  wait for it; entries arrive as a diff.
+  1 minute, and at the New York day rollover. A cold Home (the first display, a
+  gateway restart, a lost HA connection) waits up to one second (`home_settle`) for
+  the first answer about each calendar and the daily forecast, so it appears once and
+  whole. A refusal or a failed read is an answer. Later answers arrive as a diff.
 - **Projection.** A valid reading replaces the source's item with one entry per
   active (`on`) or future (`off`) event, keyed `cal_<24 hex>` (stable, collision
   checked), each `{label, group:"calendar", kind:"calendar", state, attributes}`
@@ -426,7 +441,7 @@ gateway = Gateway(config, transport=..., calendar_fetcher=fetcher)
   values themselves are never sent. Other event fields are never read. An empty source keeps its own key, `off`, with
   no attributes. Repeated bindings expand once. Over 64 events per source show 63 plus one `off` entry `"N more this week"`.
 - **Failure.** A failed or malformed read, a reconnect, a rollover, an
-  `unavailable`/`unknown` entity, leaving Home, or a reading older than 15 minutes
+  `unavailable`/`unknown` entity, the last Home display leaving, or a reading older than 15 minutes
   drops the dated entries, and the item shows its entity state again. Nothing old
   is replayed after recovery. The client keeps the last view under a stale
   warning during a disconnect. Logs carry a fixed reason only. `stop()` cancels a read in flight;
@@ -493,17 +508,21 @@ supplies an entity ID, upstream URL or service name.
   `0.6 in`. Snow gets none: sources report melted water, not depth.
   Recovery requests a fresh forecast. Unsupported sources keep current state.
   Today's high and low also cover the temperatures measured since midnight at
-  the house while a display had Home open. A gateway restart forgets them.
+  the house while Home was in the scope. A gateway restart forgets them.
 - The same weather item may carry `night` and `more`. `night` is set while
-  `sun.sun` is below the horizon. The gateway reads that entity only while a
-  display has Home open; it needs no binding, and without it nothing is said
-  about night. `more` holds up to 24 hours ahead, the wind and the forecast's
-  credit, all in words, from a second forecast subscription and the entity's
+  `sun.sun` is below the horizon. The gateway reads that entity only while
+  Home is in the scope; it needs no binding, and without it nothing is said
+  about night. `more` holds up to 24 hours ahead, the wind, the air pressure and
+  the forecast's credit, all in words, from a second forecast subscription and the entity's
   own attributes. Those attributes never enter the shared projection.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the
-  gateway neither reconnects nor asks again. An extra never joins the entity
+  gateway neither reconnects, asks again nor logs it. An extra never joins the entity
   subscription of a view, which names exactly that view's entities.
+- `old`, such as `Updated 6 AM`, says that the source has not answered for three
+  hours. met.no is read about every 57 minutes, so one missing answer stays
+  silent. Its hours start with the one after the last answer, which dates it. A
+  source without hours is dated by HA's last update of the entity.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
@@ -523,10 +542,14 @@ supplies an entity ID, upstream URL or service name.
   A day off keeps the calendar's own note with no rotation day. For the few
   seconds after midnight before the publisher moves on, the day that is over
   is left out. A publisher that missed a whole day gets no glance.
-- `schoolOut` is true on both school sensors only while the season input reads
-  exactly `off`. The state is then null and the listings stay, so the panel can
-  say when school is back. A missing or unknown season input is a fault: it sends
-  neither the mark nor the listings.
+- `schoolCard` is the Home card of each school sensor as ready text: `today`,
+  `when`, `title`, `flag`, `note` and `rows`. `school_card.py` writes both
+  together, so they give the same reason for a day off. A day off is the class
+  calendar's own reading, or a season input that reads exactly `off`; the
+  season wins over a day that is still listed. A missing or unknown season
+  input, or a publisher that is lost, is a fault: `note` then says the source
+  is not updating. The panel leaves out the day words once `today` is over.
+  A source that cannot be worded gets no card, and Home shows its summary.
 - `schoolDays` contains date, title, text and status for up to 28
   selected menu rows or seven schedule dates. Optional `menuLines` preserve
   numbered choices. Optional `classLines` preserve the day's note and up to

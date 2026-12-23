@@ -545,3 +545,24 @@ test('Home playback retains the submitted action across player updates and repor
     }
   }
 })
+
+test('a shade offers its Stop, and only its Stop, while a move is pending', () => {
+  const key = 'item_' + 'c'.repeat(24)
+  const model = { [key]: { label: 'Shade', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 40 } } }
+  const ops = ['shade_open', 'shade_close', 'shade_stop', 'position', 'tilt'].map(op => `${key}.${op}`)
+  for (const move of ['shade_open', 'shade_close', 'position', 'tilt']) {
+    const { update, calls } = setup(model)
+    const enabled = (pending: string[]) => {
+      const { controls, entries } = update(live(model, { pendingActions: pending.map(op => `${key}.${op}`) }), ops)
+      const entry = get(entries, key)
+      controls.handle(entry, 'position', true)?.submit({ percent: 10 })
+      controls.action(entry, 'shade_stop')?.invoke()
+      return ['shade_open', 'shade_close'].map(op => controls.action(entry, op as 'shade_open')?.enabled)
+        .concat(controls.handle(entry, 'position', true)?.enabled, controls.action(entry, 'shade_stop')?.enabled)
+    }
+    assert.deepEqual(enabled([move]), [false, false, false, true], move)
+    assert.deepEqual(calls, [{ id: `${key}.shade_stop`, args: {} }])
+    assert.deepEqual(enabled([move, 'shade_stop']), [false, false, false, false], move)
+    assert.equal(calls.length, 1)
+  }
+})

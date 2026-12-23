@@ -1,50 +1,34 @@
 /* The room sheet and its device banks. Room.svelte loads it. */
 
-.roomhead {
-  flex: none;
-}
-
-.roomhead > .glance {
-  flex: 0 1 auto;
-  text-align: right;
-  overflow-wrap: anywhere;
-  font: var(--body);
-}
-
 .bank {
   padding: 8px 16px;
   background: var(--surface);
   border-radius: var(--card);
 }
 
-/* A pressed row must not paint over the sheet as the finger lifts. */
-.room .unit:active:enabled { transform: none; }
+/* A pressed row keeps its place, and must not paint over the sheet as the finger lifts. */
+.room :is(.unit, .section-name):active:enabled { transform: none; }
 
-.room .roomhead { min-height: 54px; }
+.room .roomhead { flex: none; min-height: 54px; font: 450 clamp(15px, 1vw, 18px)/1.25 var(--font); }
 
-.room .glance { max-width: min(62%, 100% - 480px); font-size: clamp(16px, 1.1vw, 21px); }
-
+/* The readings, grouped as on the original: a bold place, then what it reports.
+   They share the title's line and wrap beside it, never inside a reading. */
 .room .room-facts {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  max-width: none;
-  max-height: min(22vh, 160px);
-  overflow-y: auto;
-  font-size: clamp(16px, 1vw, 19px);
-  line-height: 1.3;
-  text-align: left;
-  touch-action: pan-y;
+  align-content: center;
+  gap: 2px 0;
+  min-width: 0;
+  max-height: 84px;
+  overflow: hidden;
+  font: 400 clamp(14px, 1.02vw, 20px)/1.35 var(--font);
 }
 
-.room-facts > span {
-  flex: none;
-  max-width: 100%;
-  padding-left: 0.65em;
-  border-left: 2px solid var(--line);
-  overflow-wrap: anywhere;
-}
+.room-facts > div { display: flex; flex-wrap: wrap; margin-right: 1.4em; }
+.room-facts span { white-space: nowrap; }
+.room-facts span + span::before { content: '\00b7'; padding: 0 .45em; color: var(--muted); }
+.room-facts b { color: var(--ink); font-weight: 600; }
+.room-facts [data-tone='warm'] { color: light-dark(#875005, #ffd08a); }
 
 .room .unit { gap: 0.5em; font-size: clamp(15px, 1.1vw, 20px); }
 
@@ -63,7 +47,8 @@
   .room .banks {
     --snap-step: 32px;
     flex: none;
-    height: round(down, 100cqh, var(--snap-step));
+    /* A list that scrolls holds whole rows. One that fits takes what it needs. */
+    height: max(round(down, 100cqh, var(--snap-step)), var(--room, 0px));
   }
   .room .banks > .stack {
     margin-block: 8px;
@@ -81,10 +66,11 @@
   }
 }
 
+/* A detail stands inside the room's edges, so the room stays visible behind it. */
+.frame main .room > .detail:not(.cctv) { left: calc(var(--inset) + 12px); right: calc(var(--inset) + 12px); }
+
 /* Explicit class also works before :has support on older Android WebViews. */
 .frame main .room.sheet-covered { z-index: 4; }
 
-.frame main .room > .room-scrim { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; height: 100%; width: 100%; padding: 0; border: 0; border-radius: 0; }
-
-/* Device rows keep their place as a finger lifts, including section headings. */
-.room .section-name:active:enabled { transform: none; }
+/* As the scrim over Home, but under the detail. */
+.room > .room-scrim { z-index: 2; }

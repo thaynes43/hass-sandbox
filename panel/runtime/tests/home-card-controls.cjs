@@ -19,9 +19,15 @@ async function checkCard(wall, name, group, reply, exercise) {
   const { id, page, observed } = wall
   const epoch = String(observed.current().epoch)
   const calls = []
+  const beside = []
   const intercept = async route => {
     const request = route.request()
     const payload = request.postDataJSON()
+    // The speaker card on Home reads its controls again each time it is uncovered.
+    if (payload.name !== name) {
+      beside.push(payload)
+      return route.fulfill({ json: { players: [] } })
+    }
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
     const result = reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
@@ -29,11 +35,14 @@ async function checkCard(wall, name, group, reply, exercise) {
   await page.route(endpoint, intercept)
   try {
     if (group === 'movies') await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
+    // The middle of the speaker card is its launch. Its words open the sheet.
+    else if (group === 'music') await id('music-glance').locator('.words').tap()
     else await id('group-' + group).tap()
     const bodies = () => calls.map(call => call.payload.body)
     await exercise(bodies)
     await back(wall)
     assert.deepEqual(bodies()[0], read, name + ' starts with a read')
+    assert.deepEqual(beside, beside.map(() => ({ name: 'music', body: read })), 'no other card acts')
     assert.deepEqual(calls, bodies().map(body => ({ method: 'POST', epoch, payload: { name, body } })))
   } catch (error) {
     console.error('Home card check failed:', name, calls.map(call => call.payload.body.op).slice(-12))
@@ -104,7 +113,12 @@ async function countdown(wall) {
 
 async function timer(wall, spectator, send) {
   const { id } = wall
-  await send('week pause')
+  const episode = 'c'.repeat(32)
+  const slots = [
+    { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] },
+    ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] })),
+  ]
+  await homeTimer(wall, slots, () => send('week pause'))
   for (const display of [wall, spectator]) {
     await display.id('group-timers').locator('[data-status="paused"]').waitFor()
   }
@@ -124,24 +138,54 @@ async function timer(wall, spectator, send) {
     await spectator.page.unroute(endpoint, deny)
   }
 
-  const episode = 'c'.repeat(32)
-  const slots = [
-    { slot: 1, state: 'paused', episode, actions: ['add', 'cancel'] },
-    ...[2, 3].map(slot => ({ slot, state: 'idle', episode: null, actions: [] })),
-  ]
   await checkCard(wall, 'timer', 'timers', body => body.op === 'read' ? { slots } : 409, async calls => {
     await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Tap again to cancel' }).waitFor()
-    assert.deepEqual(calls(), [read])
-    await Promise.all([
-      wall.page.waitForResponse(response =>
-        response.url().endsWith('/assets/card-actions') && response.request().postDataJSON().body.op === 'read'),
-      id('timer1-cancel').tap(),
-    ])
+    assert.deepEqual(calls(), [], 'nothing is asked before a press is to be sent')
+    await id('timer1-cancel').tap()
     await id('timer1-note').filter({ hasText: 'Timer changed. Check it and try again.' }).waitFor()
     await wall.page.locator('[data-testid="timer1-cancel"]:enabled').waitFor()
-    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }, read])
+    assert.deepEqual(calls(), [read, { op: 'cancel', slot: 1, episode }])
   })
+}
+
+/** The row on Home: every tap is sent once and in order, however fast, and Cancel takes two taps. */
+async function homeTimer({ id, page }, slots, start) {
+  const sent = []
+  let asked = 0
+  let held
+  let episode = slots[0].episode
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'timer') asked += 1
+    if (body.op !== 'read') sent.push(body)
+    // The first answer waits until the taps after it are made.
+    if (sent.length === 1 && !held) await new Promise(resolve => { held = resolve })
+    if (body.op === 'add') episode = String(sent.length).repeat(32)
+    await route.fulfill({ json: { confirmed: body.op !== 'read', slots: [{ ...slots[0], episode }, ...slots.slice(1)] } })
+  }
+  await page.route(endpoint, intercept)
+  try {
+    await start()
+    const add = id('timer1-tile-add')
+    await page.locator('[data-testid="timer1-tile-add"]:enabled').waitFor()
+    assert.equal(asked, 0, 'the buttons are there without a question')
+    // The code that sends loads with the first of these.
+    for (let taps = 0; taps < 3; taps += 1) await add.tap()
+    await add.filter({ hasText: '+3 min' }).waitFor()
+    await id('timer1-tile-cancel').tap()
+    assert.match(await id('timer1-tile-cancel').innerText(), /Tap again/)
+    assert.equal(sent.length, 1, 'one request at a time')
+    held()
+    await add.filter({ hasText: '+1 min' }).waitFor()
+    assert.equal(await id('detail').count(), 0, 'a button on Home does not open the sheet')
+    // Three seconds without the second tap, and nothing is ended.
+    await id('timer1-tile-cancel').filter({ hasNotText: 'Tap again' }).waitFor()
+    assert.deepEqual(sent, [slots[0].episode, '1'.repeat(32), '2'.repeat(32)].map(episode => ({ op: 'add', slot: 1, episode })))
+  } finally {
+    held?.()
+    await page.unroute(endpoint, intercept)
+  }
 }
 
 async function alarm(wall, spectator, send) {
@@ -200,17 +244,17 @@ async function alarm(wall, spectator, send) {
     await page.locator('[data-testid="timer3-stop"]:enabled').waitFor()
     await back(wall)
     await stop.waitFor()
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read], 'opening and closing details never writes')
+    assert.deepEqual(calls, [], 'opening and closing details asks and writes nothing')
     await stop.tap()
     await stop.filter({ hasText: 'Timer changed' }).waitFor()
     assert.equal(await id('detail').count(), 0, 'a single Stop tap stays on Home')
     const write = { op: 'stop', slot: 3, episode }
-    assert.deepEqual(calls.map(call => call.payload.body), [read, read, read, write, read])
+    assert.deepEqual(calls.map(call => call.payload.body), [read, write])
     // A fresh tap on a valid ring sends one more stop. The report remains
     // visible and disabled until the authoritative indicator turns off.
     await stop.tap()
     await page.locator('[data-testid="timer3-tile-stop"]:disabled[aria-busy="false"]').waitFor()
-    const bodies = [read, read, read, write, read, write]
+    const bodies = [read, write, read, write]
     assert.deepEqual(calls, bodies.map(body => ({ method: 'POST', epoch, payload: { name: 'timer', body } })))
     assert.deepEqual(viewerRequests, [], 'ringing gives a viewer no controls or permission reads')
     await send('week silence')
@@ -241,6 +285,40 @@ async function notices(wall) {
     await id('notice-action-note').filter({ hasText: 'The display changed first, so nothing was sent.' }).waitFor()
     assert.deepEqual(calls(), [read, read, hold, release, read, hold, { op: 'dismiss', notice: notice.token }, release])
   })
+}
+
+// Home's button means the notice on screen. The publisher's newest can still be waiting for its picture.
+async function lateNotice(wall, send) {
+  const { id, page } = wall
+  const art = '**/assets/art/*'
+  const shown = id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]')
+  const calls = []
+  const intercept = route => {
+    const { name, body } = route.request().postDataJSON()
+    if (name === 'notice') calls.push(body)
+    return route.fulfill({ json: {} })
+  }
+  const never = () => {}
+  await shown.filter({ hasText: 'Recycling day' }).waitFor()
+  await page.route(art, never)
+  await page.route(endpoint, intercept)
+  try {
+    const asked = page.waitForRequest(request => request.url().includes('/assets/art/'))
+    await send('week notice_new')
+    await asked
+    // Long enough for a card that goes by the publisher to take the new one for settled.
+    await page.waitForTimeout(1500)
+    assert.equal((await shown.innerText()).trim(), 'Recycling day')
+    const sent = page.waitForRequest(request => request.url().endsWith('/assets/card-actions') && request.postDataJSON().name === 'notice')
+    await id('notice-clear').tap()
+    // The request event can come before the route above has noted the call. Its answer cannot.
+    await (await sent).response()
+    assert.deepEqual(calls, [{ op: 'clear', text: 'Recycling day', createdAt: null }])
+  } finally {
+    await page.unroute(endpoint, intercept)
+    await page.unroute(art, never)
+    await send('week notice_restore')
+  }
 }
 
 async function movies(wall) {
@@ -316,8 +394,17 @@ async function calendar(wall) {
     const editor = id('calendar-editor')
     await browser.waitFor()
     assert.deepEqual(calls(), [read], 'opening the Home calendar loads the month directly')
+    // Close shares a row with the month and the day. It must take a tap in every view.
+    const closeReachable = () => id('detail').getByTestId('back').tap({ trial: true })
+    await closeReachable()
+    await button(browser, '+ Add event').tap()
+    assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-01', 'an event can start from the month')
+    await closeReachable()
+    await button(editor, 'Cancel').tap()
     await id('calendar-day-2028-02-29').tap()
-    await button(browser, '+ Add to Family').tap()
+    await closeReachable()
+    await button(browser, '+ Add event').tap()
+    assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
     await editor.getByLabel('Title', { exact: true }).fill('Family picnic')
     await id('calendar-submit').tap()
@@ -344,10 +431,11 @@ async function volumeFill(scope, percent) {
   assert.ok(Math.abs(width - track * percent / 100) < 0.5, `volume fill ${width}px should be ${percent}% of ${track}px`)
 }
 
-async function musicLauncher({ id, page }) {
+async function musicLauncher({ id, page }, scope, name) {
   const start = page.url()
+  const launch = scope.getByTestId('music-launch')
   const frame = page.locator('iframe[title="Music Assistant"]')
-  await id('music-launch').waitFor()
+  await launch.waitFor()
   assert.equal(await page.locator('iframe').count(), 0, 'reading music must leave the app closed')
   const intercepted = []
   await page.route(musicRoot, route => {
@@ -355,25 +443,113 @@ async function musicLauncher({ id, page }) {
     intercepted.push([request.method(), request.resourceType(), request.headers().referer])
     return route.fulfill({ contentType: 'text/html', body: '<p>Mock music library</p>' })
   }, { times: 1 })
-  await id('music-launch').tap()
+  await launch.tap()
   await page.frameLocator('iframe[title="Music Assistant"]').getByText('Mock music library').waitFor()
   assert.deepEqual(intercepted, [['GET', 'document', undefined]])
-  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-same-origin')
-  assert.equal(await id('volume-slider').count(), 0)
+  assert.equal(await frame.getAttribute('sandbox'), 'allow-scripts allow-same-origin allow-forms')
+  const layer = await page.locator('.assistant').boundingBox()
+  assert.deepEqual([layer.x, layer.y, layer.width, layer.height], [0, 0, 1920, 1080], 'Music Assistant has the whole display')
+  assert.equal(await scope.isVisible(), false, 'nothing behind it can be seen or focused')
+  // The advice about signing in stays out of the way until someone asks for it.
+  assert.equal(await id('music-why').count(), 0)
+  await id('music-help').tap()
+  await id('music-why').getByText('Music Assistant name and password').waitFor()
   const back = id('music-return')
+  assert.equal((await back.innerText()).trim(), name)
   assert.ok((await back.boundingBox()).height >= 48, 'return remains a large touch target')
   const app = page.frame({ url: musicRoot })
   assert.ok(app && app.parentFrame() === page.mainFrame())
   await Promise.all([page.waitForEvent('framedetached', detached => detached === app), back.tap()])
   await frame.waitFor({ state: 'detached' })
-  await id('music-launch').waitFor()
+  await launch.waitFor()
   assert.equal(page.url(), start, 'the kiosk stays on the panel')
   assert.equal(page.frames().length, 1)
 }
 
+// Every control on the front card, with a speaker that answers when the test lets it.
+async function speaker(wall) {
+  const { id, page, observed } = wall
+  const card = id('group-music')
+  const model = observed.current().model
+  const home = Object.keys(model).find(key => model[key].group === 'music')
+  const player = {
+    home, id: 'item_' + 'a'.repeat(24), revision: '1'.repeat(32), label: 'Kitchen', state: 'playing',
+    title: 'Paper Sails', artist: 'Test Artist', percent: 40, muted: false, actions: ['previous', 'pause', 'next', 'volume', 'mute'],
+  }
+  const change = patch => Object.assign(player, patch, { revision: String(Number(player.revision[0]) + 1).repeat(32) })
+  const writes = []
+  let reads = 0
+  const intercept = async route => {
+    const { name, body } = route.request().postDataJSON()
+    // The timer rows ask the same address on their own.
+    if (name !== 'music') return route.fallback()
+    if (body.op === 'read') {
+      reads++
+      return route.fulfill({ json: { launcher: musicRoot, players: [player] } })
+    }
+    writes.push(body)
+    await route.fulfill({ json: { sent: true } })
+  }
+  await page.route(endpoint, intercept)
+  try {
+    const slider = card.getByTestId('volume-slider')
+    // Until a finger lands, the card draws Home's own reading and asks nothing.
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="25"][aria-disabled="false"]').waitFor()
+    assert.equal(reads, 0, 'an untouched speaker card sends no request')
+    // The first touch brings the code and the gateway's reading. A tap is over before either is
+    // here, and is still sent, exactly once.
+    const box = await slider.boundingBox()
+    await slider.tap({ position: { x: Math.round(box.width * 0.7), y: Math.round(box.height / 2) } })
+    await card.locator('[data-testid="volume-slider"][aria-busy="true"]').waitFor()
+    const { percent } = writes[0] ?? await new Promise(resolve => setTimeout(() => resolve(writes[0]), 1000))
+    assert.ok(Math.abs(percent - 70) <= 3, 'the level under the finger: ' + percent)
+    assert.deepEqual(writes, [{ op: 'volume', player: player.id, revision: '1'.repeat(32), percent }])
+    assert.equal(await slider.getAttribute('aria-valuenow'), String(percent))
+    change({ percent })
+    await card.locator('[data-testid="volume-slider"][aria-busy="false"]').waitFor()
+    for (const key of ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'music-launch', 'volume-slider']) {
+      const box = await card.getByTestId(key).boundingBox()
+      assert.ok(box.width >= 48 && box.height >= 48, key + ' is a full touch target')
+    }
+    await volumeFill(slider, percent)
+    // The level asked for shows at once, marked, and becomes plain only when the speaker reports it.
+    await slider.focus()
+    await page.keyboard.press('End')
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="true"]').waitFor()
+    await card.getByText('Setting volume…').waitFor()
+    await volumeFill(slider, 100)
+    change({ percent: 100 })
+    await card.locator('[data-testid="volume-slider"][aria-valuenow="100"][aria-busy="false"]').waitFor()
+    await card.getByTestId('music-mute').tap()
+    await card.getByText('Muting…').waitFor()
+    change({ muted: true, actions: ['previous', 'pause', 'next', 'volume', 'unmute'] })
+    await card.locator('[data-testid="music-mute"][data-operation="unmute"][aria-busy="false"]').waitFor()
+    await card.getByTestId('music-next').tap()
+    change({ title: 'Silver Clouds' })
+    await card.locator('[data-testid="music-next"][aria-busy="false"]').waitFor()
+    // A speaker that never reports the change is not claimed to have made it.
+    await card.getByTestId('music-toggle').tap()
+    await card.getByText('Pausing…').waitFor()
+    await card.getByText('No confirmation').waitFor({ timeout: 9000 })
+    assert.equal(await card.getByTestId('music-toggle').getAttribute('data-operation'), 'pause')
+    assert.deepEqual(writes.slice(1).map(body => [body.op, body.percent]), [['volume', 100], ['mute', undefined], ['next', undefined], ['pause', undefined]])
+    assert.equal(await id('detail').count(), 0, 'no key opens the sheet')
+    await musicLauncher(wall, card, 'Back to Home')
+    assert.equal(await id('detail').count(), 0, 'Music Assistant returns to where it was opened')
+    // Nothing playing is when it is needed most.
+    change({ state: 'idle', title: null, artist: null, actions: ['play', 'volume', 'unmute'] })
+    await id('music-glance').locator('.words').tap()
+    await id('detail').waitFor()
+    await back(wall)
+    await card.locator('[data-testid="music-previous"]:disabled').waitFor()
+    assert.ok(await card.getByTestId('music-launch').isEnabled())
+  } finally {
+    await page.unroute(endpoint, intercept)
+  }
+}
+
 async function music(wall) {
   const { id, page } = wall
-  await volumeFill(id('music-volume'), 25)
   const model = wall.observed.current().model
   const home = Object.keys(model).find(key => model[key].group === 'music')
   const first = {
@@ -393,7 +569,8 @@ async function music(wall) {
     return { launcher: musicRoot, players: [first, updated ? { ...other, revision: '3'.repeat(32), percent: 41 } : other] }
   }, async calls => {
     const writes = () => calls().filter(body => body.op !== 'read')
-    const slider = id('volume-slider')
+    const slider = id('detail').getByTestId('volume-slider')
+    await id('detail').locator('[data-testid="volume-slider"][aria-valuenow="1"]').waitFor()
     await volumeFill(slider, 1)
     await slider.focus()
     await page.keyboard.down('Home')
@@ -401,11 +578,10 @@ async function music(wall) {
     await page.keyboard.press('Escape')
     await page.keyboard.up('Home')
     await volumeFill(slider, 1)
-    await musicLauncher(wall)
+    await musicLauncher(wall, id('detail'), 'Back to Music')
     await volumeFill(slider, 1)
     assert.deepEqual(writes(), [], 'preview, launch and return must stay local')
-    await id('music-choose').tap()
-    await button(id('detail'), other.label).tap()
+    await id('music-player').filter({ hasText: other.label }).tap()
     await id('media-off').tap()
     await button(id('detail'), 'Turn off Dining room?').waitFor()
     await id('music-cancel').tap()
@@ -416,8 +592,8 @@ async function music(wall) {
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [], 'choosing, cancelling and previewing must all stay local')
     await page.keyboard.up('ArrowRight')
-    await page.locator('[data-testid="volume-slider"][aria-busy="false"][aria-valuenow="41"]').waitFor()
-    assert.equal(await id('volume-preview').innerText(), '', 'a refreshed reading does not attribute a change to our command')
+    await id('detail').locator('[data-testid="volume-slider"][aria-busy="false"][aria-valuenow="41"]').waitFor()
+    assert.equal(await id('music-note').innerText(), '', 'a refreshed reading does not attribute a change to our command')
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [{ op: 'volume', player: other.id, revision: other.revision, percent: 41 }])
     assert.deepEqual(calls().at(-1), read)
@@ -430,8 +606,10 @@ async function homeCards(wall, spectator, send) {
   await timer(wall, spectator, send)
   await alarm(wall, spectator, send)
   await notices(wall)
+  await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
+  await speaker(wall)
   await music(wall)
 }
 
