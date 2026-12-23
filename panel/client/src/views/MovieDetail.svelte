@@ -261,9 +261,11 @@
                 <div class="tile" class:selected={isPicked(row, chosen)}>
                   <button type="button" class="film" aria-pressed={isPicked(row, chosen)} onclick={() => open(row)}>
                     {#if illustrated}<Poster {queue} revision={row.art} title={row.title} />{/if}
-                    <span data-testid="movie-row">{row.title}</span>
+                    <span class="caption">
+                      <span data-testid="movie-row" class:clamp2={illustrated}>{row.title}</span>
+                      <span class="muted" class:ell={illustrated}>{row.art && row.details?.subtitle || movieMeta(row)}</span>
+                    </span>
                     {#if item?.liked}<span class="liked" role="img" aria-label="Liked">♥</span>{/if}
-                    <span class="muted">{illustrated && row.details?.subtitle || movieMeta(row)}</span>
                   </button>
                   {#if interactive && item}
                     <div class="quick">{@render actions(item, row)}</div>
@@ -354,7 +356,7 @@
     padding: 6px;
   }
   .film > span { display: block; }
-  .film .muted { font-size: .92em; font-weight: 400; }
+  .film .muted { display: block; font-size: .92em; font-weight: 400; }
   .dismiss { display: flex; border: 1px solid; border-radius: 50%; font-size: 11px; }
   .film .liked {
     position: absolute;
@@ -394,13 +396,12 @@
     background: var(--surface);
   }
   .illustrated .film { padding: 0; }
-  .illustrated .film > span:not(.liked) {
-    padding: 4px 6px 0;
-    white-space: nowrap;
+  /* Two lines per poster. A longer title takes the subtitle's line. */
+  .illustrated .caption {
+    height: 2.5em;
+    margin: 5px 6px;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
-  .illustrated .film > span.muted { padding-block: 2px 4px; min-height: 1.75em; }
   .illustrated .films > p { grid-column: span var(--columns); }
   .arrow {
     position: absolute;
