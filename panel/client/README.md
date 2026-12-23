@@ -790,44 +790,21 @@ the build fits.
 The controls build receives permissions only in an admitted, current snapshot. Entry actions
 require confirmation and a new snapshot invalidates existing gestures.
 
-The bundled Roboto retains the original character map, variable weight,
-kerning, standard ligatures and tabular figures. It was repacked with
-FontTools 4.69.1 from the original font at revision 7502090 using
-`--unicodes='*' --layout-features=kern,tnum,liga --no-hinting --flavor=woff2`.
-The face retains weights 400 through 800 for all
-characters. The weather value also uses 350 for digits, the minus sign,
-decimal punctuation and degree symbol. To rebuild from the previous subset,
-use the following FontTools step on the file from revision 2104af1.
-Its license is included in the image.
+The bundled Roboto is made by `scripts/make-font.py` from the Latin variable font
+of `@fontsource-variable/roboto` 5.3.1. The script holds the checksum of that file
+and the commands to run it. It makes the same bytes each time.
 
-```python
-from fontTools.ttLib import TTFont
-from fontTools.varLib.instancer import instantiateVariableFont
+- It keeps kerning, the standard ligatures and the weights 400 through 800. The
+  weather value also uses 350, for digits, the minus sign, decimal punctuation and
+  the degree symbol. The units and signs beside it keep a width of their own there.
+- It leaves out what a browser does not read: hinting, the table of widths `HVAR`
+  (`gvar` gives the same widths), the style list `STAT` and most names.
+- It leaves out 19 signs, such as `¤` and `¶`. Neither the panel nor the Board
+  has them, and no text of the house did when this was made. When one does arrive,
+  the display's own font draws it.
+- It draws on a grid of 1,024 steps in place of 2,048. No outline moves by more than
+  a thousandth of the text size, which is 0.06 px in the clock. All digits have one
+  width at every weight, as before.
 
-font = TTFont("original.woff2")
-instantiateVariableFont(font, {"wght": (350, 800)}, inplace=True)
-weather = {font.getBestCmap()[ord(c)] for c in "0123456789.-°,"}
-for glyph, deltas in font["gvar"].variations.items():
-    if glyph not in weather:
-        font["gvar"].variations[glyph] = [d for d in deltas if d.axes["wght"][1] >= 0]
-font["fvar"].instances = []
-font["name"].removeUnusedNames(font)
-font.save("Roboto.woff2")
-```
-
-A later step left out what a browser does not need: the table of widths `HVAR`,
-because `gvar` gives the same widths, the style list `STAT`, and every name but
-the family and the style. The units and signs beside the weather value take
-their own width at 350 along, so all text looks and measures the same.
-
-```python
-from fontTools.ttLib.tables.TupleVariation import TupleVariation
-
-light = {"wght": (-1.0, -1.0, 0.0)}
-for sign, width in {"F": 10, "C": -1, "K": 4, " ": -4, "\u2212": -1}.items():
-    deltas = font["gvar"].variations.setdefault(font.getBestCmap()[ord(sign)], [])
-    points = len(deltas[0].coordinates) - 4 if deltas else 0
-    deltas.append(TupleVariation(light, [None] * points + [(0, 0), (width, 0), (0, 0), (0, 0)]))
-del font["HVAR"], font["STAT"]
-font["name"].names = [name for name in font["name"].names if name.nameID in (1, 2)]
-```
+`tests/font.test.ts` checks that the font has every sign the panel itself writes.
+The license of the font is included in the image.
