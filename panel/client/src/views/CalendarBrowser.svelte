@@ -247,8 +247,9 @@
     touch-action: pan-y;
     font: 450 clamp(15px, 1vw, 19px)/1.3 var(--font);
   }
-  /* Close shares the row of the month or day, which leaves each week another line. */
-  :global(.detail:has(> .browser > .tools) > .line) { width: max-content; height: 48px; margin-bottom: calc(-48px - var(--gap)); }
+  /* Close shares the row of the month or day, which leaves each week another line. It lies above
+   * that row, whose empty start would otherwise take its taps. */
+  :global(.detail:has(> .browser > .tools) > .line) { position: relative; z-index: 1; width: max-content; height: 48px; margin-bottom: calc(-48px - var(--gap)); }
   :global(.detail:has(> .browser > .tools) > .line > h1) { display: none; }
   :global(.detail:has(> .browser > .tools) > .line > .close) { min-height: 48px; }
   .browser > .tools:first-of-type { order: -1; padding-left: 116px; }
