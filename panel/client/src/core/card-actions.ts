@@ -2,9 +2,8 @@
 // old sheet the epoch of a replacement session, even on the same display.
 import { session, route, detail, themeOpen, arrange } from '../shell/runtime.ts'
 
-function homeEpoch(tile: boolean, viewer = false): number | undefined {
-  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home'
-    || (!!detail.get() === tile) || themeOpen.get() || arrange.get().on || document.hidden) return
+function homeEpoch(viewer = false): number | undefined {
+  if ((!viewer && import.meta.env.VITE_PANEL_CONTROLS !== '1') || route.get().kind !== 'home' || document.hidden) return
   let epoch: number | undefined
   const unsubscribe = session.state.subscribe(state => {
     if ((viewer || ('grants' in state && Array.isArray(state.grants) && state.grants.length))
@@ -15,11 +14,16 @@ function homeEpoch(tile: boolean, viewer = false): number | undefined {
   return epoch
 }
 
-export const cardEpoch = () => homeEpoch(false)
-export const tileEpoch = () => homeEpoch(true)
+/** A sheet's epoch, or that of Home with nothing over it. */
+const openEpoch = (sheet: boolean, viewer = false) =>
+  !!detail.get() === sheet && !themeOpen.get() && !arrange.get().on ? homeEpoch(viewer) : undefined
+export const cardEpoch = () => openEpoch(true)
+export const tileEpoch = () => openEpoch(false)
+/** The timers act from Home as well as from their sheet, and a press made there is sent whatever covers Home next. */
+export const timerEpoch = () => homeEpoch()
 
 /** Viewers can browse dates, without access to the card action route. */
-export const calendarEpoch = () => detail.get()?.group === 'calendar' ? homeEpoch(false, true) : undefined
+export const calendarEpoch = () => detail.get()?.group === 'calendar' ? openEpoch(true, true) : undefined
 
 export async function calendarRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
   if (name !== 'calendar' || calendarEpoch() !== epoch) throw new Error('unavailable')
@@ -41,7 +45,6 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
 
 /** The only card actions a Home tile may use outside an open sheet. */
 const tileOps = {
-  timer: ['read', 'stop'],
   notice: ['show', 'clear', 'pause'],
   // Power stays in the Music sheet, which asks first.
   music: ['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'],
@@ -50,6 +53,12 @@ const tileOps = {
 export async function tileRequest(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<unknown> {
   if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
   return post(name, epoch, body, tileEpoch)
+}
+
+/** Timer rows keep their own epoch: a queued minute or a cancel outlives an opening sheet. */
+export async function timerRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (!['read', 'add', 'cancel', 'stop'].includes(String(body.op))) throw new Error('rejected')
+  return post('timer', epoch, body, timerEpoch)
 }
 
 async function post<T>(
@@ -64,6 +73,6 @@ async function post<T>(
   }).catch(() => { throw new Error('unconfirmed') })
   if (!response.ok) throw new Error(errors[response.status] || 'unconfirmed')
   const result: T = await response.json()
-  if (detail.get() !== sheet || current() !== epoch) throw new Error('unconfirmed')
+  if ((current !== timerEpoch && detail.get() !== sheet) || current() !== epoch) throw new Error('unconfirmed')
   return result
 }

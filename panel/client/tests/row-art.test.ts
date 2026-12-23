@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { countdownSheets } from '../src/core/countdown-view.ts'
+import { countdownSheets } from '../src/core/countdown-sheet.ts'
 import { movieGlance, movieTurn } from '../src/core/movie-view.ts'
 import { noticeCard } from '../src/core/notice-view.ts'
 import { parseEntry } from '../src/core/view-model.ts'
