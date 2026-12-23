@@ -17,8 +17,11 @@ export interface Adjustment extends Button {
   label: string
 }
 /** One absolute reading a slider can move. Send its final value once, on release. */
-export type Level = Action & { value: number; steps?: number[]; invoke(value: number): void }
+/** `passing`: the device is on its way through `value`, so even that is a change. */
+export type Level = Action & { value: number; steps?: number[]; passing?: boolean; invoke(value: number): void }
 export interface DeviceControls {
+  /** The display is connected and this room's readings are current. */
+  live: boolean
   has(entry: Entry): boolean
   power(entry: Entry): Button | undefined
   level(entry: Entry): Level | undefined
@@ -120,7 +123,7 @@ function ready({ state, attributes }: Entry, op: Operation): boolean {
 export function bindRoom(viewId: string, send: Send, steppedFans = false) {
   const binding = bindGrants(viewId, send)
   function update(state: SessionState, entries: readonly Entry[], grants: readonly string[]): DeviceControls {
-    const { has, handle, playback } = binding.update(state, entries, grants)
+    const { live, has, handle, playback } = binding.update(state, entries, grants)
 
     function action(entry: Entry, operation: Operation): Button | undefined {
       if (operation.startsWith('shade_') && ['garage', 'door', 'gate'].includes(String(entry.attributes.device_class))) return
@@ -175,7 +178,7 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
     }
 
     return {
-      has, handle, action, adjustments, playback,
+      live, has, handle, action, adjustments, playback,
       power(entry) {
         const a = handle(entry, 'set', entry.state === 'on' || entry.state === 'off')
         if (!a) return

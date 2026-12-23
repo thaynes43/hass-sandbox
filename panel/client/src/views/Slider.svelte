@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Level } from '../core/device-controls.ts'
+  import type { Lost } from './room-gestures.ts'
 
-  // One reading a finger can move, or the same picture without a control. A draft belongs to
-  // one reading of one device: a new state, a lost grant or another command drops it. Only the
-  // release sends, and only once.
+  // One reading a finger can move, or the same picture without a control. While a finger is on
+  // it, new readings of the device wait: a shade moves and a light fades under the finger, and
+  // the person still gets the value they let go of. Only the release sends, and only once.
+  // A slide that can no longer be sent ends at once, and whoever shows this slider says so.
   interface Props {
     level?: Level
-    /** The device and its state. A change drops the draft. */
+    /** The device. Another one ends the slide. */
     of: string
     /** The reading to show, or null when there is none. */
     shown: number | null
@@ -18,8 +20,9 @@
     max?: number
     upright?: boolean
     testid?: string
-    /** The value under the finger, then null once it is sent or dropped. */
-    ondraft?: (value: number | null) => void
+    /** The value under the finger, then null at the end. `lost` is set when nothing was sent:
+        `blocked` when the device can no longer be set, `broken` when only the slide was cut off. */
+    ondraft?: (value: number | null, lost?: Lost) => void
   }
   // Named one by one, with no default values and no bindable: each of those would bring Svelte's
   // proxy code into Home.
@@ -29,25 +32,27 @@
   const max = $derived(most ?? 100)
 
   let draft = $state.raw<number | null>(null)
-  function preview(value: number | null) {
+  function preview(value: number | null, lost?: Lost) {
     draft = value
-    ondraft?.(value)
+    ondraft?.(value, lost)
   }
-  let edit = $state.raw<{ of: string; source: number; pointer: number | null; invoke(value: number): void } | null>(null)
+  let edit = $state.raw<{ of: string; pointer: number | null } | null>(null)
   const steps = $derived(level?.steps)
   const ready = $derived(!!level?.enabled && !level.pending)
   const value = $derived(draft ?? shown)
   const low = $derived(look === 'mark' ? min : 0)
   const at = $derived(value === null ? 0 : steps ? (steps.indexOf(value) + 1) / steps.length : (value - low) / (max - low))
 
-  function drop() {
+  function drop(lost?: Lost) {
     edit = null
-    if (draft !== null) preview(null)
+    if (draft !== null) preview(null, lost)
   }
+  const cut = () => drop(ready ? 'broken' : 'blocked')
   // The viewer build has no controls, so nothing there can start a draft.
   if (import.meta.env.VITE_PANEL_CONTROLS === '1') {
-    $effect(() => { if (edit && (!ready || edit.of !== of || edit.source !== level?.value)) drop() })
-    $effect(() => drop) // a closed sheet leaves nothing behind
+    $effect(() => { if (edit && (!ready || edit.of !== of)) cut() })
+    // A closed sheet leaves nothing behind. Its device may have gone first, so this asks nothing about it.
+    $effect(() => () => drop('blocked'))
   }
 
   function read(input: globalThis.HTMLInputElement) {
@@ -56,21 +61,22 @@
   }
   function start(input: globalThis.HTMLInputElement, pointer: number | null) {
     if (!ready || !level) return
-    edit = { of, source: level.value, pointer, invoke: level.invoke }
+    edit = { of, pointer }
     read(input)
   }
   function commit(pointer: number | null) {
-    const done = edit
     const next = draft
+    if (edit?.pointer !== pointer || edit.of !== of || !ready || next === null) return cut()
     drop()
-    if (done?.pointer === pointer && next !== null && ready && done.of === of && done.source === level?.value && next !== done.source) done.invoke(next)
+    // By the device's own rule at this moment: a value it already has is no change.
+    level?.invoke(next)
   }
 
   const KEYS = /^(Arrow(Up|Down|Left|Right)|Home|End|Page(Up|Down))$/
   type On<E> = E & { currentTarget: globalThis.HTMLInputElement }
   function down(event: On<globalThis.PointerEvent>) {
     if (!event.isTrusted || event.button !== 0 || !event.isPrimary) return
-    if (edit) return drop() // a press without a release before it: never send what was half done
+    if (edit) return cut() // a press without a release before it: never send what was half done
     start(event.currentTarget, event.pointerId)
     if (edit) event.currentTarget.setPointerCapture(event.pointerId)
   }
@@ -96,8 +102,8 @@
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && level}
     <input type="range" data-testid={testid} aria-label={name} aria-valuetext={text} disabled={!ready} step="1"
       min={steps ? 1 : min} max={steps ? steps.length : max} value={steps ? steps.indexOf(value ?? 0) + 1 : Math.max(min, value ?? (min + max) / 2)}
-      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up} onpointercancel={drop} onlostpointercapture={drop}
-      onkeydown={key} onkeyup={keyUp} onblur={drop} />
+      onpointerdown={down} oninput={event => { if (edit) read(event.currentTarget) }} onpointerup={up} onpointercancel={cut} onlostpointercapture={cut}
+      onkeydown={key} onkeyup={keyUp} onblur={cut} />
   {/if}
 </div>
 

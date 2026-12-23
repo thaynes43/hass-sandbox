@@ -14,13 +14,13 @@
   } = $props()
 
   let access = $state.raw<LunchAccess>()
-  let pending = $state.raw('')
+  let pending = $state.raw<LunchIntent['op'] | ''>('')
   let feedback = $state.raw('')
   let indices = $state.raw<number[]>([])
   // Only a display with controls is given a request. The viewer build leaves the settings out.
   const controls = $derived(import.meta.env.VITE_PANEL_CONTROLS === '1' ? request && access : undefined)
   const choices = $derived(controls?.choices)
-  const busy = $derived(!!pending && pending !== 'read')
+  const busy = $derived(pending === 'save' || pending === 'settings')
   const changed = $derived(choices?.some((choice, index) => choice.selected !== indices.includes(index)))
   const current = $derived(choices?.filter(choice => choice.selected).length === menus.schools.length &&
     menus.schools.every(item => choices?.some(choice => choice.selected && choice.title === item.title)))
@@ -29,59 +29,78 @@
   let tab = $state.raw('')
   let pickedMonth = $state.raw<string>()
   let pickedDate = $state.raw<string>()
+  // The school a menu was sent for, and its month then. The menu opens when it comes, also late,
+  // unless the person has gone to another month by hand.
+  let sent = $state.raw<{ school: string; month?: string }>()
+  const loading = $derived(pending === 'month' && !feedback && tab === sent?.school)
 
   const school = $derived(menus.schools.find((item) => item.title === tab))
   const week = $derived(lunchWeek(menus, now))
-  const publication = $derived(school?.status === 'normal' ? controls?.months.find(item => item.title === school.title) : undefined)
+  const publication = $derived(school?.status === 'normal' ? published(controls, school.title) : undefined)
   const month = $derived(school && lunchMonth(menus, school, now, pickedMonth, pickedDate, publication?.month))
   const stale = $derived(menus.schools.filter((item) => item.status === 'stale').map((item) => item.title))
   const missing = $derived(menus.schools.filter((item) => item.status === 'unavailable').map((item) => item.title))
 
-  // A live replacement can carry another display's new month links. Refresh
-  // them without reopening an editor, overwriting a draft or retrying a write.
+  // A live replacement can carry another display's new month links, or end a
+  // gap in the source. Read them without reopening an editor, overwriting a
+  // draft or retrying a write.
   let previousMenus: LunchMenus | undefined
   $effect(() => {
     if (menus === previousMenus) return
-    const opening = !previousMenus
     previousMenus = menus
     untrack(() => {
-      if (request && (opening || (access && !choices))) void run({ op: 'read' })
+      if (!choices) void run({ op: 'read' })
     })
   })
 
-  async function run(intent: LunchIntent) {
+  function published(from: LunchAccess | undefined, title?: string) {
+    return from?.months.find(item => item.title === title)
+  }
+
+  async function run(intent: LunchIntent, text = '') {
     if (import.meta.env.VITE_PANEL_CONTROLS !== '1' || !request || pending) return
     pending = intent.op
-    feedback = ''
+    feedback = text
+    if (intent.op === 'month') sent = { school: intent.school, month: published(access, intent.school)?.month }
     try {
-      const result = await request(intent)
-      if (!request) return
-      const editor = intent.op === 'settings' || intent.op === 'save'
-      if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
-        result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
-          !/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(item.month)) || (!editor && result.choices)) throw new Error()
-      if (editor) {
-        if (!Array.isArray(result.choices) || !result.choices.length || result.choices.length > 32 ||
-          result.choices.some(item => typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 ||
-            typeof item.selected !== 'boolean') ||
-          new Set(result.choices.map(item => item.title)).size !== result.choices.length) throw new Error()
-        indices = result.choices.flatMap((choice, index) => choice.selected ? [index] : [])
-        if (!indices.length) throw new Error()
-        tab = ''
-        if (intent.op === 'save') feedback = 'Schools saved.'
-      } else if (intent.op === 'month') {
-        const updated = result.months.find(item => item.title === intent.school)
-        if (!updated) throw new Error()
-        browse(updated.month)
+      for (let ask: LunchIntent | undefined = intent; ask;) {
+        const result: LunchAccess = await request(ask)
+        const editor = busy
+        if (typeof result?.revision !== 'string' || !result.revision || !Array.isArray(result.months) ||
+          result.months.some(item => typeof item.previous !== 'boolean' || typeof item.next !== 'boolean' ||
+            !/^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/.test(item.month)) || (!editor && result.choices)) throw new Error()
+        if (editor) {
+          if (!Array.isArray(result.choices) || !result.choices.length || result.choices.length > 32 ||
+            result.choices.some(item => typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 ||
+              typeof item.selected !== 'boolean') ||
+            new Set(result.choices.map(item => item.title)).size !== result.choices.length) throw new Error()
+          indices = result.choices.flatMap((choice, index) => choice.selected ? [index] : [])
+          if (!indices.length) throw new Error()
+          tab = ''
+          if (intent.op === 'save') feedback = 'Schools saved.'
+        } else {
+          const month = published(result, sent?.school)?.month
+          if (sent && !result.waiting && month !== sent.month) {
+            if (tab === sent.school) browse(month)
+            sent = undefined
+            text = ''
+          }
+          feedback = result.note ?? text
+        }
+        access = result
+        // The gateway answers once the menu is there. It never sends for it again.
+        ask = result.waiting ? { op: 'read', wait: true } : undefined
       }
-      access = result
-    } catch {
-      access = undefined
-      if (intent.op === 'settings') feedback = 'School settings are unavailable. Reopen Lunch to check.'
-      if (intent.op === 'save') feedback = 'Could not confirm your school selection. Reopen Lunch to check.'
-      if (intent.op === 'month') feedback = 'Could not confirm the new menu. Reopen Lunch to check.'
-    } finally {
       pending = ''
+    } catch {
+      pending = ''
+      // Only a refused read takes the controls away. A slow or lost answer does not.
+      if (intent.op !== 'read') {
+        return run({ op: 'read' }, intent.op === 'settings' ? 'School settings are unavailable.' :
+          `Could not confirm ${intent.op === 'save' ? 'your school selection' : 'the new menu'}.`)
+      }
+      access = undefined
+      if (text) feedback = text + ' Reopen Lunch to check.'
     }
   }
 
@@ -92,13 +111,14 @@
 
   function open(title: string) {
     if (access?.choices) access = { revision: access.revision, months: access.months }
-    feedback = ''
+    if (!pending) feedback = ''
     tab = title
     pickedMonth = pickedDate = undefined
   }
 
   function browse(to: string | undefined) {
     if (!to) return
+    if (tab === sent?.school) sent = undefined
     pickedMonth = to
     pickedDate = undefined
   }
@@ -146,8 +166,8 @@
   {/if}
 </div>
 
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy)}
-  <p role="status">{feedback || (pending === 'save' ? 'Saving schools…' : pending === 'month' ? 'Loading menu…' : 'Loading schools…')}</p>
+{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (feedback || busy || pending === 'month')}
+  <p role="status">{feedback || (pending === 'month' ? 'Loading menu…' : pending === 'save' ? 'Saving schools…' : 'Loading schools…')}</p>
 {/if}
 
 {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && controls && choices}
@@ -205,12 +225,12 @@
 {#if !choices && school && month}
   <div class="lunch-months">
     <button type="button" class="chip" data-testid="lunch-previous-{key}" aria-label="Previous month"
-      disabled={!month.previous || pending === 'month'} onclick={() => browse(month.previous)}>‹</button>
+      disabled={!month.previous || loading} onclick={() => browse(month.previous)}>‹</button>
     <p class="school-heading" aria-live="polite" data-testid="lunch-month-{key}" data-month={month.month}>{month.label}</p>
     <button type="button" class="chip" data-testid="lunch-next-{key}" aria-label="Next month"
-      disabled={!month.next || pending === 'month'} onclick={() => browse(month.next)}>›</button>
+      disabled={!month.next || loading} onclick={() => browse(month.next)}>›</button>
   </div>
-  <div class="lunch-month" class:weekend={month.weekdays.length === 7} role="group" aria-label="{month.label} for {school.title}">
+  <div class="lunch-month" class:weekend={month.weekdays.length === 7} aria-busy={loading} role="group" aria-label="{month.label} for {school.title}">
     {#each month.weekdays as name (name)}
       <span class="lunch-weekday" aria-hidden="true">{name}</span>
     {/each}
@@ -271,6 +291,7 @@
   .lunch-number, .lunch-note { font-weight: 700; }
   .lunch-blank { font-style: italic; }
   .lunch-month { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .lunch-month[aria-busy='true'] { opacity: 0.4; }
   .lunch-month.weekend { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   .lunch-weekday { font: var(--label); }
   .lunch-date {
