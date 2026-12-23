@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { doing, type Player, type Sheet } from '../core/music-sheet.ts'
-  import { volumeDrag } from '../core/music-volume.ts'
+  import { homeEpoch } from '../core/card-epoch.ts'
+  import type { Player, Sheet } from '../core/music-sheet.ts'
+  import type { volumeDrag } from '../core/music-volume.ts'
+  import { firstTouch } from './device-press.ts'
 
   // The level follows the finger, then stays at the level asked for, marked as unconfirmed,
   // until the speaker reports one. It never claims a change by itself.
@@ -11,22 +13,43 @@
     preview: (text: string) => void
   } = $props()
   let draft = $state.raw<number | null>(null)
-  const drag = volumeDrag(value => {
+  const touch = firstTouch(async () => (await import('../core/music-volume.ts')).volumeDrag(value => {
     draft = value
     preview(value === null ? '' : `Volume ${value}%`)
+  }), state => {
+    if (state === 'failed') preview('Not sent · try again')
   })
   const pending = $derived(view.pending === 'volume')
   const volume = $derived({ value: player.percent ?? 0, enabled: player.actions.includes('volume'), pending: view.sending, invoke: send })
   const shown = $derived(draft ?? (pending ? view.wanted : undefined) ?? volume.value)
-  $effect(() => drag.sync(player, volume))
+
+  // The gesture begins before its code is there. Each step of it waits, and is then done in order.
+  let touched = false
+  function pass(step: (drag: ReturnType<typeof volumeDrag>) => void, begins = false) {
+    const at = homeEpoch()
+    touched ||= begins
+    if (touched) void touch.press(step, () => homeEpoch() === at)
+  }
+  function down(event: PointerEvent & { currentTarget: HTMLElement }) {
+    const track = event.currentTarget
+    track.setPointerCapture(event.pointerId)
+    pass(drag => drag.down(event, player, volume, track), true)
+  }
+  const move = (event: PointerEvent) => pass(drag => drag.move(event))
+  const up = (event: PointerEvent) => pass(drag => drag.up(event))
+  const cancel = () => pass(drag => drag.cancel())
+  $effect(() => {
+    const [now, level] = [player, volume]
+    pass(drag => drag.sync(now, level))
+  })
 </script>
 
 <span class="slider" class:muted={player.muted} role="slider" tabindex="0" data-testid="volume-slider"
   aria-label="Volume {player.label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow={shown}
-  aria-valuetext={pending ? `${doing.volume} ${shown}%` : `${shown}%`} aria-disabled={!volume.enabled} aria-busy={pending}
-  onpointerdown={event => drag.down(event, player, volume)} onpointermove={drag.move} onpointerup={drag.up}
-  onpointercancel={drag.cancel} onlostpointercapture={drag.cancel} onblur={drag.cancel}
-  onkeydown={event => drag.keydown(event, player, volume)} onkeyup={drag.keyup}>
+  aria-valuetext="{shown}%" aria-disabled={!volume.enabled} aria-busy={pending}
+  onpointerdown={down} onpointermove={move} onpointerup={up}
+  onpointercancel={cancel} onlostpointercapture={cancel} onblur={cancel}
+  onkeydown={event => pass(drag => drag.keydown(event, player, volume), true)} onkeyup={event => pass(drag => drag.keyup(event))}>
   <span class="track">{#if player.percent !== null}<span class="volume-fill" style:width="{shown}%"></span>{/if}</span>
 </span>
 

@@ -906,6 +906,18 @@ def overlay_checker_rows(
         model.setdefault(key, row)
 
 
+def overlay_home(
+    model: dict[str, Any],
+    prefix: str | None,
+    states: Mapping[str, str],
+    attributes: Mapping[str, Mapping[str, object]],
+    *, now: datetime,
+) -> None:
+    """What Home gets on top of the policy, for the live gateway and for ``project_view`` alike."""
+    overlay_checker_rows(model, prefix, states, attributes)
+    add_school_cards(model, now=now)
+
+
 def project_view(
     policy: Policy,
     view_id: str,
@@ -927,6 +939,5 @@ def project_view(
         clean[entity] = {k: v for k in allowed if k in data and (v := upstream_value(k, data[k])) is not None}
     model = policy.project(view_id, states, clean)
     if view_id == "home":
-        overlay_checker_rows(model, checker_prefix(policy), states, clean)
-        add_school_cards(model, now=datetime.now(UTC))
+        overlay_home(model, checker_prefix(policy), states, clean, now=datetime.now(UTC))
     return model

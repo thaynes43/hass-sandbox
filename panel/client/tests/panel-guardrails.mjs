@@ -397,16 +397,25 @@ function inspectMusicLaunch(components, scripts, complain) {
   const opened = all.flatMap(([file, source]) =>
     [...compact(source).matchAll(/assistant\.set\((?!null\))/g)].map(() => file))
   if (opened.join() !== MUSIC_LAUNCH ||
-      !text(MUSIC_LAUNCH).includes('disabled={!url}aria-busy={opening}onclick={open}>') ||
+      !text(MUSIC_LAUNCH).includes('aria-busy={opening}onpointerdown={wake}onclick={open}>') ||
       // Named twice: where it is written and on the button. Nothing else can call it.
       components.get(MUSIC_LAUNCH).source.match(/\bopen\b/g)?.length !== 2 ||
-      !text(MUSIC_LAUNCH).includes("asyncfunctionopen(){if(!url||opening)return") ||
-      !text(MUSIC_LAUNCH).includes("const{default:View}=awaitimport('./MusicAssistant.svelte')if(here&&url)assistant.set({View,url})")) {
+      !text(MUSIC_LAUNCH).includes("asyncfunctionopen(){if(opening)return") ||
+      !text(MUSIC_LAUNCH).includes("const{default:View}=awaitimport('./MusicAssistant.svelte')consturl=awaitaddress()if(here&&url)assistant.set({View,url})")) {
     complain(MUSIC_LAUNCH, 'only a tap on the launch button may open Music Assistant')
   }
-  for (const file of [MUSIC_TILE, MUSIC_CONTROLS]) {
-    const mounts = [...text(file).matchAll(/<MusicLaunch([^>]*)\/>/g)].map(match => match[1])
-    if (mounts.join() !== 'url={$sheet.launcher}') complain(file, 'the launch must take the live launcher of this display')
+  // The Music sheet has the launcher of its last read. The Home card asks for it with the tap.
+  const code = file => compact(scripts.get(file)?.getFullText() ?? '')
+  for (const [file, mount, live] of [
+    [MUSIC_CONTROLS, 'address={()=>$sheet.launcher}', true],
+    [MUSIC_TILE, 'address={launcher}wake={touch.wake}', components.get(MUSIC_TILE)?.source.match(/\blauncher\b/g)?.length === 3 &&
+      text(MUSIC_TILE).includes('constlauncher=()=>touch.press(code=>code.launcher(),here())') &&
+      text(MUSIC_TILE).includes("const{homeMusic}=awaitimport('../core/music-home.ts')") &&
+      code('src/core/music-home.ts').includes('launcher:()=>ready().address(),') &&
+      code('src/core/music-sheet.ts').includes('return!at||live()!==at?undefined:model.get().launcher}')],
+  ]) {
+    const mounts = [...text(file).matchAll(/<MusicLaunch((?:=>|[^>])*)\/>/g)].map(match => match[1])
+    if (mounts.join() !== mount || !live) complain(file, 'the launch must take the live launcher of this display')
   }
   const model = compact(scripts.get('src/core/music-sheet.ts')?.getFullText() ?? '')
   if (model.split('launcher:').length !== 3 || !model.includes('const{players,launcher:raw}=reply') ||
@@ -607,6 +616,9 @@ function inspectHome(files, components, scripts, report) {
   }
 
   visit(ENTRY)
+  // Home's buttons go by the grants of this display's own session, set in one place.
+  const acting = compact(scripts.get(RUNTIME)?.getFullText() ?? '').match(/homeActs\.(?:set|update)\(.*?\)(?=\}|homeHeld)/g)
+  if (acting?.join() !== 'homeActs.set(!!grants(state)?.length)') complain(RUNTIME, 'Home buttons must follow the grants of the session')
   const mains = scripts.get(MAIN)
   const boot = mains?.statements.find((statement) => ts.isExpressionStatement(statement) &&
     ts.isCallExpression(statement.expression) && statement.expression.expression.getText() === 'mount')
@@ -866,9 +878,6 @@ export function inspectPanel(files) {
   const scripts = new Map([...files].filter(([file]) => /\.[cm]?[jt]sx?$/.test(file))
     .map(([file, source]) => [file, script(source, file)]))
   const home = inspectHome(files, components, scripts, report)
-  // Controls that stay on a held Home follow one flag. Only the grants of Home's own answer set it.
-  const acts = [...files].flatMap(([file, source]) => [...source.matchAll(/\bhomeActs\.(?:set|update)\(.*/g)].map(([call]) => `${file} ${call}`))
-  if (files.has(RUNTIME) && acts.join() !== RUNTIME + ' homeActs.set(!!grants(state)?.length)') report('R11', RUNTIME, 'homeActs must follow the grants alone')
 
   const styles = [...files].filter(([file]) => file.endsWith('.css'))
   for (const [file, { ast, source }] of components) {
