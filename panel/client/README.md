@@ -228,7 +228,15 @@ additional events. All test events are made up.
   shortening its delay can start the repair at the next check. That takes a
   second tap, after a line that says so and names the device. A pending repair
   shows its countdown and a one-tap **Cancel** on every page of the sheet. A
-  Cancel that arrives after the start says that it is too late.
+  Cancel that arrives after the start says that it is too late. A Cancel only
+  puts the repair off: the next failed check starts a new countdown, and the
+  sheet says so. The delay can
+  be stepped or chosen from a list, and the **Auto-repair** switch takes the
+  one on the screen with it. A repair in progress and one that failed say so
+  in the controller's words, with the time of the next try and a line for each
+  fan, and a failed one has a sign of its own in the list. After a new
+  connection the sheet asks the gateway again what it may do. The buttons come
+  back by themselves, and no tap from before is sent.
 
 A sheet with a layout of its own loads that layout when it opens. Until
 then it shows only its header, or for Board, Movies, Cameras and Photos a

@@ -107,10 +107,11 @@ Each result has a fixed or numbered `name`, a `state`, a recognized
 null. The publisher can omit individual passing results for large groups.
 A failing report also carries `since`, the epoch second its oldest failing
 result began, so the panel can count the time on any clock.
-The gateway never forwards arbitrary device names, links, error messages,
-or repair details. The report can include the mute state and its end time.
-A shared limit of 20 transitions covers recent checks, alert muting and
-automatic repairs.
+The gateway never forwards arbitrary device names, links or error messages. Of
+what a checker says about its repair, only its own known sentences pass
+(`_REPAIR_SAYS`), without the entity or the exception in them. The report can
+include the mute state and its end time. A shared limit of 20 transitions
+covers recent checks, alert muting and automatic repairs.
 
 ### Health actions
 
@@ -126,18 +127,24 @@ which a sheet opens takes no turn, so one display can open Health while
 another one's tap still waits for the house.
 
 `PANEL_HEALTH_REPAIR=1` adds the repairs of the deployed card. `healthReport`
-of a checker the controller can repair carries `repair`: `status`, `due`
-(epoch seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max`
-and `step`. The controller's own free text stays behind. The reply to `read`
-names what each repair would do, for the second tap. A repair request names
-the last attempt on the screen. It is refused while one is pending or
-running, once a newer attempt is published, and for five minutes after an
-unanswered one, so no copy of a tap can cut the power twice. Cancel needs a
-pending repair, and the reply is `started`, not `confirmed`, when the repair
-began first. An auto-repair delay has to fit the published limits. A change
-that can start a repair at the next check (auto-repair turned on, or its delay
-shortened, while the check is not `ok`) is refused unless the request says that
-the display `asked` first.
+of a checker the controller can repair carries `repair`: `status`, `due` (epoch
+seconds, for a pending repair), `last`, `auto`, `delay`, `min`, `max` and
+`step`, and where there is something to tell `says` (how a repair goes, why it
+failed, when it tries again) and `devices`, the same for each fan. A test reads
+the checkers' source, so a new sentence there fails it until it is listed. The
+reply to `read` names what each repair would do, for the second tap. A repair
+request names the last attempt on the screen. It is refused while one is
+pending or running, once a newer attempt is published, and for five minutes
+after an unanswered one, so no copy of a tap can cut the power twice. When the
+controller refuses, as Z-Wave does between two restarts, the reply is
+`confirmed`, `says` has the reason, and the next tap counts. A gateway that
+restarts in the middle forgets the tap. The published repair and the checker,
+which ignores a start while one runs, still keep it to one repair. Cancel needs
+a pending repair, and the reply is `started`, not `confirmed`, when the repair
+began first. An auto-repair delay has to fit the published limits, or be the
+one that is set. A change that can start a repair at the next check
+(auto-repair turned on, or its delay shortened, while the check is not `ok`) is
+refused unless the request says that the display `asked` first.
 
 ### Behaviour
 

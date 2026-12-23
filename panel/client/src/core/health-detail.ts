@@ -211,6 +211,10 @@ export interface Repair {
   min: number
   max: number
   step: number
+  /** The controller's own words: how it goes, why it failed and when it tries again. */
+  says: string
+  /** What it repairs one by one, as with the fans. Only where something happened. */
+  devices: Pick<Repair, 'status' | 'says'>[] & { name: string }[]
 }
 
 const REPAIR_WORDS = { idle: '', pending: 'Auto-repair is pending', in_progress: 'Repair in progress', success: 'Repair succeeded', failed: 'Repair failed' }
@@ -219,16 +223,16 @@ const REPAIR_WORDS = { idle: '', pending: 'Auto-repair is pending', in_progress:
 export function repairOf(entry: Entry): Repair | null {
   const raw = publishedReport(entry)?.repair
   if (!isModel(raw)) return null
-  const { status, due, last, auto, delay, min, max, step } = raw
+  const { status, due, last, auto, delay, min, max, step, says = '', devices = [] } = raw
   const minutes = [delay, min, max, step].every((value) => Number.isInteger(value) && (value as number) > 0)
   if (typeof status !== 'string' || !Object.hasOwn(REPAIR_WORDS, status) || typeof auto !== 'boolean' || !minutes) return null
   if ((due !== null && !Number.isInteger(due)) || (last !== null && wallTime(last) === null)) return null
-  return { status, due, last, tried: wallTime(last), auto, delay, min, max, step } as Repair
+  return { status, due, last, tried: wallTime(last), auto, delay, min, max, step, says, devices } as Repair
 }
 
 /** "Auto-repair in 4m 10s", or how the last repair went. Empty when there is nothing to tell. */
-export function repairText({ status, due }: Repair, now: number): string {
-  if (status !== 'pending' || due === null) return REPAIR_WORDS[status]
+export function repairText({ status, due, says }: Repair, now: number): string {
+  if (status !== 'pending' || due === null) return REPAIR_WORDS[status] + (says && ` · ${says}`)
   const left = Math.ceil(due - now / 1000)
   if (left <= 0) return 'Starting repair…'
   return `Auto-repair in ${left < 60 ? '' : `${Math.floor(left / 60)}m `}${left % 60}s`

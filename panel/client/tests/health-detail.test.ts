@@ -429,6 +429,11 @@ test('a pending repair counts down and its outcome stays in words', () => {
   assert.equal(repairText(read({ status: 'in_progress', due: null })!, at), 'Repair in progress')
   assert.equal(repairText(read({ status: 'failed', due: null })!, at), 'Repair failed')
   assert.equal(repairText(read({ status: 'idle', due: null })!, at), '')
+  // The controller's own words say why, and when it cuts the power again by itself.
+  assert.equal(repairText(read({ status: 'failed', due: null, says: 'Did not recover after 420s (attempt 2; retry at 9:40 PM)' })!, at),
+    'Repair failed · Did not recover after 420s (attempt 2; retry at 9:40 PM)')
+  const devices = [{ name: 'Made-up fan', status: 'in_progress', says: 'Power cycling…' }]
+  assert.deepEqual([read()!.devices, read({ devices })!.devices], [[], devices])
   for (const change of [
     { status: 'repairing' }, { status: 'toString' }, { auto: 'true' }, { delay: 0 }, { delay: 2.5 }, { max: null }, { due: 'soon' }, { last: 'yesterday' },
   ]) assert.equal(read(change), null, JSON.stringify(change))

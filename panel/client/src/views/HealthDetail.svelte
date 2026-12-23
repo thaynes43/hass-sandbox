@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
-  import { cardEpoch, cardRequest } from '../core/card-actions.ts'
+  import { cardEpoch, cardRequest, link } from '../core/card-actions.ts'
   import { createHealthActions } from '../core/health-actions.ts'
   import {
-    alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel, type HealthCheck, type HealthLane,
+    alertHistory, checkerReport, faultText, healthBoard, muteStatus, repairOf, repairText, roundProgress, wallLabel,
+    type HealthCheck, type HealthLane, type Repair,
   } from '../core/health-detail.ts'
   import { failingFor, type Entry } from '../core/view-model.ts'
   import Facts from './Facts.svelte'
@@ -39,15 +40,18 @@
   // A new delay is only a draft until Save, and only for the check and the delay it was set on.
   let draft = $state.raw<{ label: string; was: number; delay: number } | null>(null)
   const delay = $derived(!repair ? 0 : draft?.label === selected && draft.was === repair.delay ? draft.delay : repair.delay)
-  function nudge(by: number) {
-    if (selected && repair) draft = { label: selected, was: repair.delay, delay: Math.min(repair.max, Math.max(repair.min, delay + by * repair.step)) }
+  /** Every delay on offer, and the one that is set even if it lies between two of them. */
+  const delays = $derived(!repair ? [] : Array.from({ length: Math.floor((repair.max - repair.min) / repair.step) + 1 }, (_, at) => repair.min + at * repair.step)
+    .concat(repair.delay).sort((a, b) => a - b).filter((minutes, at, list) => minutes !== list[at - 1]))
+  const near = $derived([delays[delays.indexOf(delay) - 1], delays[delays.indexOf(delay) + 1]])
+  function put(next: number | undefined) {
+    if (selected && repair && next) draft = { label: selected, was: repair.delay, delay: next }
   }
   let back = $state.raw<globalThis.HTMLButtonElement>()
   let ledger = $state.raw<globalThis.HTMLDivElement>()
 
-  // The epoch is taken once, as the sheet opens. A later connection needs a new sheet.
   const actions = import.meta.env.VITE_PANEL_CONTROLS === '1' ? createHealthActions({
-    epoch: cardEpoch(), current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('health', epoch, { ...body }),
+    link, current: cardEpoch, request: (epoch, body) => cardRequest<unknown>('health', epoch, { ...body }),
   }) : null
   const panel = actions?.view
   const busy = $derived(!!$panel?.sending)
@@ -83,8 +87,12 @@
   }
 </script>
 
+{#snippet sign(status: Repair['status'])}
+  <span class="sign" data-repair={status}><Icon name="repair-{status}" /></span>
+{/snippet}
+
 {#snippet note()}
-  {#if $panel?.note}<p class="note" role="status" data-testid="health-note">{$panel.note}</p>{/if}
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.note}<p class="note" role="status" data-testid="health-note">{$panel.note}</p>{/if}
 {/snippet}
 
 <div class="board" data-testid="health-detail" data-state={board.worst ?? 'empty'}>
@@ -125,7 +133,7 @@
         </div>
       {/if}
       <div class="buttons">
-        {#if $panel?.ready}
+        {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready}
           <button type="button" class="chip tint" data-testid="health-recheck" disabled={busy} aria-busy={$panel.sending?.op === 'recheck'}
             onclick={() => void actions?.press({ op: 'recheck' })}>{$panel.sending?.op === 'recheck' ? 'Checking…' : 'Force Re-check'}</button>
         {/if}
@@ -142,8 +150,9 @@
         {#each pending as entry (entry.label)}
           {@const state = repairOf(entry)}
           <div class="row">
+            {@render sign('pending')}
             <p class="grow">{entry.label} · {state && repairText(state, now)}</p>
-            {#if $panel?.repairs[entry.label]}
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.repairs[entry.label]}
               <button type="button" class="chip fail" data-testid="health-cancel" disabled={busy} aria-busy={$panel.sending?.op === 'cancel' && $panel.sending.checker === entry.label}
                 onclick={() => void actions?.press({ op: 'cancel', checker: entry.label })}>Cancel</button>
             {/if}
@@ -156,7 +165,7 @@
       <section class="stack scroll" data-testid="health-history" aria-label="Alert history" tabindex="0">
         <div class="row">
           <h2 class="grow">Recent alert history</h2>
-          {#if $panel?.ready && alerts.length}
+          {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready && alerts.length}
             <button type="button" class="chip" class:fail={$panel.armed?.op === 'clear'} data-testid="health-clear" disabled={busy} aria-busy={$panel.sending?.op === 'clear'}
               onclick={() => void actions?.press({ op: 'clear' })}>{$panel.sending?.op === 'clear' ? 'Clearing…' : $panel.armed?.op === 'clear' ? 'Tap again to clear' : 'Clear Alert History'}</button>
           {/if}
@@ -198,7 +207,7 @@
         {#if mute || (paging === false && $panel?.ready)}
           <div class="card row" role="group" aria-label="Paging">
             <p class="grow">{mute ?? 'Paging is on. A failure alerts your phones.'}</p>
-            {#if $panel?.ready && current}
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && $panel?.ready && current}
               {@const checker = current.label}
               {#if mute}
                 <button type="button" class="chip tint" data-testid="health-unmute" disabled={busy} aria-busy={busy}
@@ -220,24 +229,33 @@
           {@const warned = asked?.op === 'auto' && asked.checker === checker && current.state !== 'ok' ? asked : null}
           <div class="card row" role="group" aria-label="Repair" data-testid="health-repair-row">
             <div class="grow">
-              {#if warned}
+              {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && warned}
                 <!-- In place of the other lines: below them it ends under the fold at 720p. -->
                 <p class="warned" role="alert" data-testid="health-warned">This check is not OK now, so the next one can {cure} at once: no countdown, no Cancel.</p>
               {:else}
-                <p>{repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}</p>
+                <p class="told">
+                  {#if repair.status !== 'idle'}{@render sign(repair.status)}{/if}
+                  {repairText(repair, now) || `Auto-repair ${repair.auto ? `starts ${repair.delay} min after a failure` : 'is off'}`}
+                </p>
+                {#each repair.devices as device (device.name)}
+                  <p class="told">{@render sign(device.status)}{device.name}<span class="stamp">{device.says || device.status.replace('_', ' ')}</span></p>
+                {/each}
                 {#if repair.tried}<p class="stamp">Last repair {wallLabel(repair.tried, now)}</p>{/if}
               {/if}
             </div>
-            {#if cure}
-              {@const turning = warned && !repair.auto && warned.delay === repair.delay}
+            {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && cure}
+              {@const turning = warned && !repair.auto && warned.delay === delay}
               <button type="button" class="chip" class:tint={repair.auto} class:fail={turning} data-testid="health-auto" aria-pressed={repair.auto} disabled={busy}
-                onclick={() => auto(!repair.auto, repair.delay)}>{turning ? 'Tap again to turn on' : `Auto-repair ${repair.auto ? 'on' : 'off'}`}</button>
+                onclick={() => auto(!repair.auto, delay)}>{turning ? 'Tap again to turn on' : `Auto-repair ${repair.auto ? 'on' : 'off'}`}</button>
               <div class="buttons" role="group" aria-label="Auto-repair delay">
-                <button type="button" class="chip icon" aria-label="Shorter delay" disabled={busy || delay <= repair.min} onclick={() => nudge(-1)}>−</button>
-                <span class="minutes" data-testid="health-delay">{delay} min</span>
-                <button type="button" class="chip icon" aria-label="Longer delay" disabled={busy || delay >= repair.max} onclick={() => nudge(1)}>+</button>
+                <button type="button" class="chip icon" aria-label="Shorter delay" disabled={busy || !near[0]} onclick={() => put(near[0])}>−</button>
+                <select class="chip minutes" data-testid="health-delay" aria-label="Minutes" value={delay} disabled={busy}
+                  onchange={(event) => put(Number(event.currentTarget.value))}>
+                  {#each delays as minutes (minutes)}<option value={minutes}>{minutes} min</option>{/each}
+                </select>
+                <button type="button" class="chip icon" aria-label="Longer delay" disabled={busy || !near[1]} onclick={() => put(near[1])}>+</button>
                 {#if delay !== repair.delay}
-                  {@const saving = warned?.delay === delay}
+                  {@const saving = repair.auto && warned?.delay === delay}
                   <button type="button" class="chip" class:tint={!saving} class:fail={saving} data-testid="health-delay-save" disabled={busy}
                     onclick={() => auto(repair.auto, delay)}>{saving ? 'Tap again to save' : 'Save'}</button>
                 {/if}
@@ -291,12 +309,14 @@
                 <article class="check" class:tile class:closed={!tile && check.long && !open} data-testid="detail-{entry.key}"
                   data-tone={reading.tone} data-rank={rank} data-status={entry.state}>
                   {#if tile}
-                    <span class="tick" role="img" aria-label={check.word}><Icon name={rank === 'ok' ? 'check' : rank === 'fault' ? 'alert' : 'access-unknown'} /></span>
+                    {@const repair = repairOf(entry)}
+                    {@const failed = repair?.status === 'failed'}
+                    <span class="tick" role="img" aria-label={failed ? 'Repair failed' : check.word}><Icon name={failed ? 'repair-failed'
+                      : entry.kind === 'dependency' ? `on ${entry.label}` : rank === 'ok' ? 'check' : rank === 'fault' ? 'alert' : 'access-unknown'} /></span>
                     <button class="drill" type="button" value={entry.label} onclick={() => show(entry.label)}>{entry.label}</button>
                     <span class="stamp">{failingFor(entry, now) || (rank !== 'ok' ? '' : muted ? 'Muted' : report?.total ? `${report.passing}/${report.total}` : '')}</span>
                     <Icon name="next" />
-                    {@const repair = repairOf(entry)}
-                    {#if repair && (repair.status === 'in_progress' || repair.status === 'failed')}<p class="why">{repairText(repair, now)}</p>{/if}
+                    {#if repair && (repair.status === 'in_progress' || failed)}<p class="why">{repairText(repair, now)}</p>{/if}
                     {#if rank !== 'ok'}
                       <p class="why"><span class="word">{reading.value}</span> {faultText(report)}</p>
                       {#if muted}<p class="why">{muted}</p>{/if}
@@ -377,15 +397,64 @@
   }
 
   .minutes {
-    align-self: center;
-    min-width: 4.2em;
-    text-align: center;
+    appearance: none;
+    border: 0;
+    min-width: 5.4em;
+    color: inherit;
+    text-align-last: center;
     font-variant-numeric: tabular-nums;
   }
 
   .pending {
     gap: 8px;
   }
+
+  .told + .told {
+    margin-top: 6px;
+  }
+
+  .told {
+    display: flex;
+    align-items: start;
+    gap: 0.5em;
+  }
+
+  .sign {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.35em;
+    height: 1.35em;
+    color: var(--caution, var(--on-attention));
+  }
+
+  .sign[data-repair='in_progress'] {
+    color: var(--primary);
+  }
+
+  .sign[data-repair='success'] {
+    color: var(--ok, var(--good));
+  }
+
+  .sign[data-repair='failed'] {
+    color: var(--critical, var(--on-error));
+  }
+
+  .sign :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* These shapes come with this sheet, not with Home. */
+  .board :global([data-icon='repair-pending']) { d: path('M6 2h12M6 22h12M7 2v4l5 6 5-6V2M7 22v-4l5-6 5 6v4'); }
+  .board :global([data-icon='repair-in_progress']) { d: path('M20 7a5 5 0 0 1-7 5l-7 8a2 2 0 0 1-3-3l8-7a5 5 0 0 1 6-7l-3 3 1 3 3 1Z'); }
+  .board :global([data-icon='repair-success']) { d: path('M4 12l5 5L20 6'); }
+  .board :global([data-icon='repair-failed']) { d: path('M6 9h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM12 9V4M12 3h.1M7.5 12.5l3 3m0-3-3 3M13.5 12.5l3 3m0-3-3 3M9 18.5h6'); }
+  .board :global([data-icon^='on ']) { d: path('M10 7H7a5 5 0 0 0 0 10h3m4-10h3a5 5 0 0 1 0 10h-3M8 12h8'); }
+  .board :global([data-icon='on Zigbee']) { d: path('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM8 8.5h8l-8 7h8'); }
+  .board :global([data-icon='on Z-Wave']) { d: path('M9 11h7l-7 9h7M10 7a6 6 0 0 1 9-1M10 3a10 10 0 0 1 12 1'); }
+  .board :global([data-icon='on MQTT Broker']) { d: path('M12 12h.1M8.5 8.5a5 5 0 0 0 0 7m7 0a5 5 0 0 0 0-7M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14'); }
+  .board :global([data-icon='on Cloud']) { d: path('M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z'); }
 
   .board:has(> .pending) {
     grid-template-rows: auto auto minmax(0, 1fr);
@@ -559,6 +628,7 @@
   .tile {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-content: start;
     align-items: center;
     gap: 0 0.5em;
     padding: 0.35em 0.75em;
@@ -677,6 +747,12 @@
 
   .row {
     flex-wrap: wrap;
+  }
+
+  /* With a countdown over it the page still shows the first results at 720p. */
+  .pending,
+  .card.row {
+    padding-block: 8px;
   }
 
   /* A page scrolls. None of its rows gives up height, or its buttons are cut. */

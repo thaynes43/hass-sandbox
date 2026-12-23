@@ -204,7 +204,15 @@ def install_week(views, records):
                 "checks": [{"name": "Broker Connectivity", "status": "critical", "detail": "timeout"}],
             },
             "ups": {"status": "ok", "checks": [], "checks_summary": {"total": 24, "ok": 24, "non_ok": 0}},
-            "printer": {"status": "warning"},
+            "printer": {
+                "status": "warning", "supports_repair": True,
+                "repair_state": {
+                    "status": "failed", "detail": "Did not recover after 300s (attempt 2; retry at 14:55)",
+                    "last_repair_attempt": "2001-12-21T14:20:00", "auto_repair_enabled": True, "auto_repair_delay_min": 5,
+                    "auto_repair_delay_bounds": {"min": 1, "max": 60, "step": 1}, "auto_repair_deadline": None,
+                    "device_repairs": {"NeverShow": {"status": "failed", "detail": "NeverShow"}},
+                },
+            },
             "voice": {"status": "not_reported"},
         },
     })

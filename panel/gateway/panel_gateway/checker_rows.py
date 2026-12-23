@@ -2,7 +2,8 @@
 
 Only the existing HealthCheckController publisher under Home health authorizes
 these rows. Replace the checkers attribute upstream with a bounded CheckerReport.
-No issued IDs, arbitrary names, links, exception text or repair details survive.
+No issued IDs, arbitrary names, links or exception text survive. Of the words about a
+repair only the publisher's own known sentences do.
 """
 
 from __future__ import annotations
@@ -71,6 +72,7 @@ _MAX_KEY_LEN = 40
 # checks. Larger or dynamic groups can still report their counts. Never echo
 # an arbitrary device name, even if it looks like plain text.
 _RESULT_LIMIT = 20
+_FANS = ("Pink Room", "Blue Room", "White Room", "Primary Bedroom", "Living Room", "Study")
 _NAMES = frozenset({
     "Registration", "Integration Status", "Coordinator Ping", "Radio Ping", "Web UI",
     "Ping", "Controller Status", "Configuration Status", "Status", "Google", "Cloudflare",
@@ -84,7 +86,7 @@ _NAMES = frozenset({
         (("Upstairs", "Downstairs"), ("Ping", "API")),
         (("Movie Room", "Rumpus Room"), ("Ping", "Status")),
         (("APC 2700W", "APC 900W"), ("Battery", "Load")),
-        (("Pink Room", "Blue Room", "White Room", "Primary Bedroom", "Living Room", "Study"), ("Ping", "State")),
+        (_FANS, ("Ping", "State")),
     )
     for device in devices for probe in probes
 })
@@ -152,9 +154,63 @@ class _Result:
     changed: str | None
 
 
+# Everything a repairable checker of apps-prod.yaml says about its repair. An exception,
+# an entity and any sentence that is not here stay out.
+_REPAIR_SAYS = re.compile(
+    r"(?:Starting repair|Calling repair script|Power cycling|Power-cycling gateway \(PoE port\)"
+    r"|Restarting ESP32 \(ESPHome software restart\)|Reloading Protect config entry"
+    r"|Reloaded; waiting for events to resume|Waiting [0-9]{1,5}s for gateway reboot)\.\.\."
+    r"|Waiting for (?:recovery|the integration to recover|events|repair script to be free)\.\.\."
+    r"(?: [0-9]{1,5}s/[0-9]{1,5}s)?"
+    rf"|Repairing (?:{'|'.join(_FANS)})"
+    r"|Recovered after [0-9]{1,5}s — restoring state|Gateway recovered after [0-9]{1,5}s"
+    r"|Events resumed [0-9]{1,5}s after reload|No events within [0-9]{1,5}s of reload"
+    r"|Gateway power-cycle did not restore shades after [0-9]{1,5}s — manual intervention needed"
+    r"|Relapsed after a successful repair — recovery did not stick"
+    r"|No repair (?:switch|button) configured|No HA admin access configured|No loaded Protect config entry found"
+    r"|Restarts disabled \(repair_max_per_24h = 0\)|Cap reached: no restarts permitted"
+    r"|Cap reached: [0-9]{1,3}/[0-9]{1,3} restarts in 24h \(next allowed @\)"
+    r"|Rate limited: next restart allowed @|Auto-heal failed; retry at @"
+    r"|(?:(?:Recovered|Did not recover) after [0-9]{1,5}s|Relapsed after repair — recovery did not stick"
+    r"|Repair script busy — no power-cycle attempted|Repair error|Backoff ladder restored after restart"
+    r"|The outlet did not turn back on — (?:check the outlet|the switch could not be read — see the AppDaemon log"
+    r"|the entity is (?:missing from|unavailable in) Home Assistant — reload the integration that owns it))"
+    r"(?: \(the outlet never reported off — it may not have been power cycled\))?"
+    r"(?: \(attempt [0-9]{1,4}; (?:retry at @|awaiting sustained recovery)\))?"
+)
+_REPAIR_TIME = re.compile(r"\b(?:(20[0-9]{2}-[0-9]{2}-[0-9]{2})T)?([0-9]{2}:[0-9]{2})(?::[0-9]{2})?\b")
+
+
+def _clock(date: str | None, clock: str) -> str:
+    """As the rest of the panel writes a time. The day only where the publisher names one."""
+    at = datetime.fromisoformat(f"{date or '2000-01-01'}T{clock}")
+    return f"{f'{at:%b} {at.day}, ' if date else ''}{at.hour % 12 or 12}:{at:%M %p}"
+
+
+def _repair_says(raw: object) -> str | None:
+    """What the checker says about its repair, if every word of it is known."""
+    if type(raw) is not str or len(raw) > 240:
+        return None
+    if raw.startswith("Repair error"):
+        # What follows is the exception. A fan's place on its ladder comes after it.
+        ladder = re.search(r" \(attempt [0-9]{1,4}; retry at [0-9:]{5}\)$", raw)
+        raw = "Repair error" + (ladder[0] if ladder else "")
+    raw = re.sub(r"^[a-z_]{1,20}\.[a-z0-9_]{1,80} did not", "The outlet did not", raw)
+    raw = re.sub(r"(?<= after reload) \([a-z_]{1,20}\.[a-z0-9_]{1,80}\)$", "", raw)
+    raw = re.sub(r"^No loaded '[a-z_]{1,40}' config", "No loaded Protect config", raw)
+    times = _REPAIR_TIME.findall(raw)
+    if not _REPAIR_SAYS.fullmatch(_REPAIR_TIME.sub("@", raw)) or "@" in raw:
+        return None
+    try:
+        clocks = [_clock(date or None, clock) for date, clock in times]
+    except ValueError:
+        return None
+    return _REPAIR_TIME.sub(lambda _: clocks.pop(0), raw).replace("...", "…")
+
+
 @dataclass(frozen=True)
 class Repair:
-    """What the controller publishes about the repair of a checker it can repair. Never its free text."""
+    """What the controller publishes about the repair of a checker it can repair."""
 
     status: str
     due: int | None  # When a pending repair starts, in epoch seconds.
@@ -162,6 +218,9 @@ class Repair:
     auto: bool
     delay: int
     bounds: tuple[int, int, int]
+    says: str | None  # How it goes, or why it failed.
+    # What it repairs one by one: the name, the status and the words. Only where something happened.
+    devices: tuple[tuple[str, str, str | None], ...]
 
 
 # The deployed card's own fallback for a publisher without bounds.
@@ -171,6 +230,20 @@ _DELAY_BOUNDS = (1, 60, 1)
 def _whole(raw: object) -> int | None:
     """AppDaemon can turn a published whole number into a float."""
     return int(raw) if (type(raw) is int or type(raw) is float) and 1 <= raw <= 1440 and raw == int(raw) else None
+
+
+def _repaired_devices(raw: object) -> tuple[tuple[str, str, str | None], ...]:
+    if not isinstance(raw, Mapping):
+        return ()
+    found = []
+    for name in _FANS:
+        row = raw.get(name)
+        if not isinstance(row, Mapping):
+            continue
+        status = row.get("status")
+        if type(status) is str and status in _REPAIR_STATES and status != "idle":
+            found.append((name, status, _repair_says(row.get("detail"))))
+    return tuple(found)
 
 
 def repair_state(entry: object) -> Repair | None:
@@ -196,6 +269,9 @@ def repair_state(entry: object) -> Repair | None:
         status, None if due is None else wall_seconds(due), _stamp(raw.get("last_repair_attempt")),
         # Falsy published values can be dropped on the way.
         raw.get("auto_repair_enabled") in (True, "true"), delay, bounds,
+        # As on the deployed card, which has no line for a repair that rests or waits.
+        _repair_says(raw.get("detail")) if status not in ("idle", "pending") else None,
+        _repaired_devices(raw.get("device_repairs")),
     )
 
 
@@ -405,6 +481,10 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
                 result["repair"] = {
                     "status": repair.status, "due": repair.due, "last": repair.last, "auto": repair.auto,
                     "delay": repair.delay, "min": low, "max": high, "step": step,
+                    **({"says": repair.says} if repair.says else {}),
+                    **({"devices": [
+                        {"name": name, "status": outcome, "says": says} for name, outcome, says in repair.devices
+                    ]} if repair.devices else {}),
                 }
             if status not in (None, "ok") and (since := _since(data.results)) is not None:
                 result["since"] = since

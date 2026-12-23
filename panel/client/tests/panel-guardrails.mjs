@@ -69,6 +69,7 @@ const editorFields = new Map([
   ['src/views/CalendarBrowser.svelte', ['label', 'input:date']],
   ['src/views/CalendarEditor.svelte', ['label', 'input:text', 'input:date', 'input:time']],
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
+  ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
   ['src/views/BoardLibrary.svelte', ['input:text']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],

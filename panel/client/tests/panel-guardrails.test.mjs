@@ -49,6 +49,7 @@ const regressions = [
   ['a file input in the calendar editor', 'src/views/CalendarEditor.svelte', 'type="date"', 'type="file"', /R11.*CalendarEditor.*<input>/],
   ['a dynamic calendar input type', 'src/views/CalendarBrowser.svelte', 'type="date"', 'type={kind}', /R11.*CalendarBrowser.*<input>/],
   ['a text field in the Lunch selector', 'src/views/LunchDetail.svelte', '</script>', '</script><input type="text" />', /R11.*LunchDetail.*<input>/],
+  ['a number field beside the Health delay', 'src/views/HealthDetail.svelte', '</script>', '</script><input type="number" />', /R11.*HealthDetail.*<input>/],
   ['a viewer Board studio import', 'src/views/BoardDetail.svelte', "import.meta.env.VITE_PANEL_CONTROLS === '1' && next", 'next', /R11.*untraced component Studio/],
   ['a viewer countdown editor import', 'src/views/CountdownSettings.svelte', "import.meta.env.VITE_PANEL_CONTROLS !== '1' || !active", '!active', /R11.*untraced component CountdownEditor/],
   ['a changed Board studio import', 'src/views/BoardDetail.svelte', "void import('./BoardStudio.svelte')", "void import('./Other.svelte')", /R11.*untraced component Studio/],

@@ -266,7 +266,8 @@ async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple
     if op == "auto":
         on, delay = body["on"], body["delay"]
         low, high, step = now.bounds
-        if not low <= delay <= high or (delay - low) % step:
+        # Home Assistant can hold a delay between two steps. The switch must not need another one.
+        if delay != now.delay and (not low <= delay <= high or (delay - low) % step):
             raise ValueError("rejected")
         if (now.auto, now.delay) == (on, delay):
             raise ValueError("conflict")
@@ -288,14 +289,25 @@ async def _repair(ctx: CardContext, body: dict[str, Any], spent: dict[str, tuple
             or held is not None and held[0] == last and 0 <= ctx.now - held[1] < SPENT_SECONDS):
         raise ValueError("conflict")
     spent[checker_id] = last, ctx.now
+    started = False
+
+    def answered(report: Report) -> bool:
+        nonlocal started
+        then = published(report)
+        if then is None:
+            return False
+        started = then.status == "in_progress" or then.last != last
+        # The controller can also refuse, as Z-Wave does between two restarts. It publishes why, and no attempt.
+        return started or then.status == "failed" and (then.status, then.says) != (now.status, now.says)
+
     try:
-        await _send(ctx, "start_repair", {"checker_id": checker_id}, lambda report: (
-            (then := published(report)) is not None and (then.status == "in_progress" or then.last != last)
-        ))
+        await _send(ctx, "start_repair", {"checker_id": checker_id}, answered)
     except ValueError as error:
         if str(error) == "rejected":  # Certainly not sent.
             spent.pop(checker_id, None)
         raise
+    if not started:
+        spent.pop(checker_id, None)
     return {"confirmed": True}
 
 
