@@ -548,6 +548,7 @@ def create_app() -> FastAPI:
             calendar_actions,
             climate_actions,
             countdown_actions,
+            health_actions,
             lunch_actions,
             movie_actions,
             music_actions,
@@ -562,8 +563,8 @@ def create_app() -> FastAPI:
             "calendar": calendar_actions.for_home(
                 calendar_sources(gateway.config.policy), gateway.calendar._fetcher if gateway.calendar else None,
             ),
-            "climate": climate_actions, "countdown": countdown_actions, "lunch": lunch_actions,
-            "music": music_actions,
+            "climate": climate_actions, "countdown": countdown_actions,
+            "health": health_actions, "lunch": lunch_actions, "music": music_actions,
             "movie": movie_actions, "notice": notice_actions, "timer": timer_actions,
         }, music_origin=music_origin)
     if config.photo_settings:

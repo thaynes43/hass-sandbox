@@ -188,7 +188,13 @@ additional events. All test events are made up.
   heartbeat or lost connection clears the results, including passing counts.
   Alert history shows up to 20 recent transitions across the published
   checks. The list identifies muted alerts and a check can report when
-  its mute ends. Rechecks, paging changes and repairs stay in Home Assistant.
+  its mute ends. A control display has the buttons of the Home Assistant
+  sheet: **Force Re-check** for every check, **Mute 1d**, **Mute 7d**,
+  **Mute** and **Unmute** in a check, and **Clear Alert History**, which
+  takes a second tap. Each is sent once. What the sheet shows afterwards is
+  the controller's own report, so a change that never happened never looks
+  done. A viewer sees the same readings without buttons. Repairs stay in
+  Home Assistant.
 
 Board, Calendar, Cameras, Movies, Lunch, Schedule and Health load their
 specialized views when opened. The ordinary live text readings remain

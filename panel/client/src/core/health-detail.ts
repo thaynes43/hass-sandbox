@@ -1,3 +1,4 @@
+import { civilTime, civilToday, monthDay } from './civil.ts'
 import { isModel } from './protocol.ts'
 import { attributeRows } from './attribute-rows.ts'
 import { calendarInstant, describe, type Entry, type Reading } from './view-model.ts'
@@ -157,18 +158,43 @@ function wallTime(raw: unknown): string | null {
     ? raw.replace('T', ' ') : null
 }
 
+/** "9:25 AM" today and "Dec 20, 9:25 AM" on another day. A published wall time is read as written, so no zone can move it. */
+export function wallLabel(raw: string | null, now: number): string {
+  const [date, time] = raw?.split(' ') ?? []
+  const at = civilTime(date)
+  if (at === null || !time) return ''
+  const hour = Number(time.slice(0, 2))
+  const clock = `${hour % 12 || 12}:${time.slice(3, 5)} ${hour < 12 ? 'AM' : 'PM'}`
+  return date === civilToday(now) ? clock : `${monthDay.format(at)}, ${clock}`
+}
+
 function publishedReport(entry: Entry) {
   const raw = entry.healthReport
   return entry.group === 'health' && (entry.kind === 'checker' || entry.kind === 'dependency') && isModel(raw)
     ? raw : null
 }
 
+/** The checks made since a round was asked for, of all that report a time. The stamps are the controller's own. */
+export function roundProgress(entries: readonly Entry[], asked: string): [done: number, all: number] {
+  const from = wallTime(asked) ?? asked
+  const times = entries.map((entry) => wallTime(publishedReport(entry)?.checked)).filter((time) => time !== null)
+  return [times.filter((time) => time >= from).length, times.length]
+}
+
+/** What is wrong, from the failing results by name: "Ping: Timeout after 5s", with the number left out. */
+export function faultText(report: Report | null): string {
+  const [first, ...rest] = report?.results.filter((row) => row.state && row.state !== 'ok') ?? []
+  if (!first) return ''
+  const reading = first.value && first.value !== first.state ? `${first.name}: ${first.value}` : first.name
+  return rest.length ? `${reading} and ${rest.length} more` : reading
+}
+
 /** Let the controller lift a timed mute. The display's clock cannot confirm it. */
-export function muteStatus(entry: Entry): string | null {
+export function muteStatus(entry: Entry, now: number): string | null {
   const raw = publishedReport(entry)
   if (raw?.muted !== true) return null
   const until = wallTime(raw.until)
-  return until ? `Alerts muted until ${until}` : 'Alerts muted'
+  return until ? `Alerts muted until ${wallLabel(until, now)}` : 'Alerts muted'
 }
 
 const validName = (name: unknown): name is string => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9 -]{0,39}$/.test(name)

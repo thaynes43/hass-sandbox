@@ -52,6 +52,7 @@ because the gateway checks message size only after receiving a frame.
 | `transport.py` | Production `websockets` client, used only when configured. |
 | `clock.py` | Injectable clock, so tests drive every timer deterministically. |
 | `calendar_feed.py` | Optional seven-day Home calendar feed (OP1156) over HA's read-only `GET /api/calendars/{entity_id}`. Inert unless a fetcher is passed. |
+| `health_actions.py` | Check again, mute, unmute and clear the alert history through the health controller's own relay script. |
 | `calendar_actions.py`, `card_http.py` | Serve on-demand calendar ranges and enforce separate access for viewers and controllers. |
 
 ## Wire contract v1 (JSON, camelCase, one WebSocket at `/ws`)
@@ -109,7 +110,18 @@ result began, so the panel can count the time on any clock.
 The gateway never forwards arbitrary device names, links, error messages,
 or repair details. The report can include the mute state and its end time.
 A shared limit of 20 transitions covers recent checks, alert muting and
-automatic repairs. No additional entity or command is needed.
+automatic repairs.
+
+### Health actions
+
+With card actions on, a control display on Home can ask the controller to
+check again, to mute or unmute a check and to clear the alert history.
+`health_actions.py` calls only `script.health_check_relay`, with a fixed set
+of commands. A check is named by its published label and the gateway turns it
+into the controller's ID, only while that check is published. Mutes last one
+day, seven days or until lifted. Nothing is sent while AppDaemon's heartbeat
+is late. A reply is `confirmed` only once `sensor.health_check_status` shows
+the result, and no command is ever repeated. Viewers get 403.
 
 ### Behaviour
 

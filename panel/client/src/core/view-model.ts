@@ -755,6 +755,12 @@ export function elapsed(ms: number): string {
   return `${seconds}s`
 }
 
+/** How long the oldest failing result has failed. The gateway sends its epoch second with a failing check only. */
+export function failingFor({ healthReport }: Entry, now: number): string {
+  const since = Number((healthReport as { since?: unknown } | undefined)?.since)
+  return since ? elapsed(now - since * 1000) : ''
+}
+
 function describeHeartbeat(label: string, state: string, now: number): Reading {
   const age = heartbeatAge(state, now)
   if (age === null) return { title: label, value: 'Unknown', detail: '', tone: 'na' }
