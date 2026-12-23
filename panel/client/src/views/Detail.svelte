@@ -130,7 +130,7 @@
     </div>
   {/if}
   {#if PhotoSettings && homeGroup === 'photos' && epoch && epoch === $live.epoch && $live.available && !$live.stale && !$live.denied && $live.phase === 'live'}
-    <PhotoSettings {entries} {epoch} />
+    <PhotoSettings {entries} {epoch} readOnly={() => PhotoSettings = undefined} />
   {:else if NowPlaying && entries.length === 1 && entries[0].kind === 'media_player' && ($detail?.key || $detail?.group === 'music')}
     <NowPlaying entry={entries[0]} />
   {:else if device && instrument}
