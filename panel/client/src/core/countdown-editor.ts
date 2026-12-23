@@ -24,6 +24,7 @@ export interface EditorRow {
   remaining: string
   expired: boolean
   generating: boolean
+  promptTooLong?: boolean
   art: string | null
 }
 
@@ -40,6 +41,8 @@ export type Change =
   | { op: 'edit'; key: string; draft: Draft }
   | { op: 'generate'; key: string; prompt: string }
   | { op: 'delete'; key: string; confirm: true }
+
+export const PROMPT_LIMIT = 4096
 
 export const sliders = [
   ['size', 'Countdown size', 20, 80, 'px'],
@@ -58,7 +61,7 @@ export function newDraft(): Draft {
 export function cleanDraft(draft: Draft): Draft {
   return {
     title: draft.title.trim(), subtitle: draft.subtitle.trim(), target: draft.target,
-    prompt: draft.prompt.trim(), style: { ...draft.style, color: draft.style.color.toLowerCase() },
+    prompt: draft.prompt, style: { ...draft.style, color: draft.style.color.toLowerCase() },
   }
 }
 
@@ -76,15 +79,15 @@ function opaque(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{24}$/.test(value)
 }
 
-function text(value: unknown, limit: number): value is string {
+function text(value: unknown, limit: number, multiline = false): value is string {
   return typeof value === 'string' && value.length <= limit &&
-    !/[<>\p{Cc}\p{Cs}]|\/\/|\b[a-z_]\w*\.\w+\b/iu.test(limit === 1024 ? value.replaceAll('\n', ' ') : value)
+    !/[<>\p{Cc}\p{Cs}]|\/\/|\b[a-z_]\w*\.\w+\b/iu.test(multiline ? value.replaceAll('\n', ' ') : value)
 }
 
 export function validDraft(value: unknown): value is Draft {
   if (!isModel(value)) return false
   const { title, subtitle, target, prompt, style } = value
-  return text(title, 80) && !!title.trim() && text(subtitle, 120) && text(prompt, 1024) &&
+  return text(title, 80) && !!title.trim() && text(subtitle, 120) && text(prompt, PROMPT_LIMIT, true) &&
     typeof target === 'string' && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d$/.test(target) &&
     civilTime(target.slice(0, 10)) !== null &&
     isModel(style) && typeof style.shadow === 'boolean' &&
@@ -99,11 +102,13 @@ function settings(raw: unknown): Settings {
   const keys = new Set<string>()
   for (const row of raw.rows) {
     if (!isModel(row) || !opaque(row.key) || keys.has(row.key) || !validDraft(row.draft) ||
+        (row.promptTooLong !== undefined && (row.promptTooLong !== true || row.draft.prompt !== '')) ||
         typeof row.remaining !== 'string' || !/^(?:NOW|[0-9]{1,7}D [0-9]{1,2}H [0-9]{1,2}M)?$/.test(row.remaining) ||
         row.expired !== (row.remaining === '') || typeof row.generating !== 'boolean' || typeof row.expired !== 'boolean' ||
         !(row.art === null || opaque(row.art))) throw new Error('unavailable')
     keys.add(row.key)
     rows.push({
+      promptTooLong: row.promptTooLong === true,
       key: row.key, remaining: row.remaining, draft: cleanDraft(row.draft), generating: row.generating, expired: row.expired, art: row.art,
     })
   }
@@ -127,19 +132,19 @@ export function observed(before: Settings, after: Settings, change: Change): Obs
   if (change.op === 'add') {
     const added = after.rows.filter(row => !before.rows.some(old => row.key === old.key))
     if (added.length !== 1 || after.rows.length !== before.rows.length + 1 ||
-        !sameDraft(added[0].draft, change.draft)) return
+        added[0].promptTooLong || !sameDraft(added[0].draft, change.draft)) return
     if (!change.generate) return 'saved'
     return added[0].generating ? 'started' : added[0].art ? 'image' : 'savedOnly'
   }
   const old = before.rows.find(row => row.key === change.key)
-  if (!old || old.generating) return
+  if (!old || old.generating || old.promptTooLong) return
   const row = after.rows.find(row => row.key === change.key)
   if (change.op === 'delete') {
     if (!row && after.rows.length === before.rows.length - 1 &&
         after.rows.every(item => before.rows.some(prior => item.key === prior.key))) return 'saved'
     return
   }
-  if (!row) return
+  if (!row || row.promptTooLong) return
   if (change.op === 'edit') {
     if (!sameDraft(old.draft, change.draft) && sameDraft(row.draft, change.draft)) return 'saved'
     return

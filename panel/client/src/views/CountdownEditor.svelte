@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import {
-    changed, cleanDraft, failure, newDraft, sliders, validDraft,
+    changed, cleanDraft, failure, newDraft, PROMPT_LIMIT, sliders, validDraft,
     type Change, type Draft, type EditorChannel, type EditorRow, type Settings,
   } from '../core/countdown-editor.ts'
   import Photo from './Photo.svelte'
@@ -32,6 +32,7 @@
   const canGenerate = $derived(!!draft.prompt.trim() && validDraft(draft))
 
   function edit(row?: EditorRow) {
+    if (row?.promptTooLong) return
     selected = row?.key
     draft = row ? cleanDraft(row.draft) : newDraft()
     editing = true
@@ -83,7 +84,7 @@
       if (current) {
         const row = next.rows.find(item => item.key === key)
         // Never silently rebase the user's retained draft onto someone else's edit.
-        if (!row || changed(current, row.draft)) {
+        if (!row || row.promptTooLong || changed(current, row.draft)) {
           blocked = true
           notice = failure(new Error('conflict'))
           return
@@ -168,13 +169,13 @@
           onclick={() => submit({ op: 'interval', seconds })}>Save interval</button>
       </div>
       {#each model.rows as row (row.key)}
-        <button type="button" class="card row item" data-testid="countdown-edit" disabled={busy || blocked} onclick={() => edit(row)}>
+        <button type="button" class="card row item" data-testid="countdown-edit" disabled={busy || blocked || row.promptTooLong} onclick={() => edit(row)}>
           <span class="grow">
             <span class="title">{row.draft.title}</span>
             <span class="muted">{row.draft.target.replace('T', ' ')}{row.draft.subtitle ? ' · ' + row.draft.subtitle : ''}</span>
           </span>
           <span>{row.generating ? 'Generating…' : row.expired ? 'Expired' : row.remaining}</span>
-          <span class="action">Edit</span>
+          <span class="action">{row.promptTooLong ? 'Prompt too long to edit here' : 'Edit'}</span>
         </button>
       {:else}
         <p class="card muted">No countdowns configured.</p>
@@ -196,10 +197,10 @@
         <label>Title<input type="text" maxlength="80" autocomplete="off" bind:value={draft.title} disabled={disabled} /></label>
         <label>Subtitle<input type="text" maxlength="120" autocomplete="off" bind:value={draft.subtitle} disabled={disabled} /></label>
         <label>Date and time · New York<input type="datetime-local" step="60" bind:value={draft.target} disabled={disabled} /></label>
-        <label>Image prompt<textarea rows="3" maxlength="1024" autocomplete="off" bind:value={draft.prompt} disabled={disabled}></textarea></label>
+        <label>Image prompt<textarea rows="3" maxlength={PROMPT_LIMIT} autocomplete="off" bind:value={draft.prompt} disabled={disabled}></textarea></label>
         <div class="row">
           <button type="button" class="chip" data-testid="countdown-generate" disabled={disabled || !canGenerate}
-            onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt.trim() }) : save(true)}>
+            onclick={() => selected ? submit({ op: 'generate', key: selected, prompt: draft.prompt }) : save(true)}>
             {current?.generating ? 'Generating…' : current ? 'Generate image' : 'Save and generate'}
           </button>
           {#if current}
