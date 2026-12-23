@@ -24,7 +24,7 @@
   // The parent keys the editor to its room and owns saving, Escape and focus return.
   let draft = $state.raw<RoomPreference>(untrack(() => resolveRoomPreference(room, sections, preference)))
   let reset = $state(false)
-  let announcement = $state('')
+  let announcement = $state.raw('')
   let title: globalThis.HTMLHeadingElement
   const current = $derived(resolveRoomPreference(room, sections, reset ? null : draft))
   const ordered = $derived(roomSections(sections, current, true))
