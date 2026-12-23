@@ -190,17 +190,20 @@ gateway checks the admitted LAN address, active Home WebSocket epoch and
 policy. Each read also requires current demand for the key.
 The gateway rechecks demand on view or upstream changes. The browser
 releases it when it hides or closes the detail. The gateway also expires
-inactive demand after 150 seconds if the release did not arrive.
+inactive demand after 150 seconds if the release did not arrive. A still read
+renews it, and so does a live stream with each part the display takes. A picture can
+therefore stay on screen for hours, and a display that is gone lets its demand lapse.
 
 Stills are JPEG responses of at most 300,000 bytes with
 `Cache-Control: no-store`. The gateway serializes upstream still reads and
-shares concurrent requests for the same camera. The focused feed and the wall
-share one live output per gateway process for at most five minutes. Playback
+shares concurrent requests for the same camera. A gateway process serves up to
+four live outputs at a time with no limit on their length, and answers 503 beyond that.
+Every wall on screen shares one composite and one encoder. Playback
 requires Media Source Extensions and the reported codec. A focused view
-receives the original H.264 fragmented MP4 with optional AAC. The player is
-muted. Garage requests just its marked camera and starts video automatically
+receives the original H.264 fragmented MP4 with optional AAC. The player starts
+muted, and only a tap turns the sound on. Garage requests just its marked camera and starts video automatically
 when granted, including with the wall disabled. It falls back to snapshots
-when the live slot is occupied. Video can trail the door sensors because
+while no live output is available and keeps trying. Video can trail the door sensors because
 Home Assistant publishes complete segments. Camera URLs, entity IDs and credentials stay on the server.
 
 When the wall is enabled, the demand response advertises
@@ -208,14 +211,15 @@ When the wall is enabled, the demand response advertises
 `GET /media/cameras/wall/mosaic`. It supplies all nine opaque keys in ASCII
 order in one comma-separated `X-Panel-Keys` header. The gateway derives that
 order independently and keeps all nine grants under review. Revoking any
-grant ends delivery. The selected feed uses the same slot.
+grant ends delivery.
 
 The gateway opens one HLS reader per authorized tile on demand. It decodes
 complete HA segments in memory on one worker and emits a silent 1152×648
 H.264 stream at five frames per second on another. Expect the delay of a
 complete source segment plus output buffering. Each tile keeps one sampled
-segment of up to twelve seconds. A lost input gets an offline mark. When the
-stream fails, the display labels the fallback snapshots. Hiding or closing
+segment of up to twelve seconds. A lost input gets an offline mark and is opened
+again after 5, 10, 20, 40 and then every 60 seconds. A display that falls behind loses
+its own stream only. When the stream fails, the display labels the fallback snapshots. Hiding or closing
 the view releases media. Set the wall flag to zero to retain the still grid
 and manual single-camera playback.
 
