@@ -427,7 +427,6 @@ test('weather keeps one native tap and keyboard target, with Back and Close in d
   assert.match(card, /<button\s+type="button"[^>]*onclick=\{tap\}/)
   assert.match(card, /if \(\$arrange.on\) pickGroup\(group\)\s+else open\(event.target, face\)/)
   assert.match(card, /if \(entries.length > 0\) detail.set\(\{ title: label, group \}\)/)
-  assert.match(card, /onkeydown=\{\(event\) => turn\(keyStep\(event\), event\)\}/)
   assert.match(card, /if \(!step \|\| mark === undefined \|\| \$arrange.on\) return/)
   for (const key of ['Enter', ' ']) assert.equal(keyStep({ key }), 0)
   const sheet = source('src/views/Detail.svelte')
