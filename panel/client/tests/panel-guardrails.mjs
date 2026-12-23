@@ -162,6 +162,26 @@ function inspectHomeImports(node, complain) {
   ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
 }
 
+// Home loads the shared detail shell only for a visible, selected card.
+// Trace both the guarded import and the component rendered on resolution.
+function loadsHomeDetail(tree, parents) {
+  const opening = variable(tree, 'opening')
+  if (!opening || compact(opening.getText()) !== "$derived(shown&&!!$detail&&$route.kind==='home'&&ready)") return false
+  const branches = parents.filter(parent => parent.type === 'IfBlock' && parents.includes(parent.consequent))
+  if (branches.at(-2)?.test.name !== 'opening' || branches.at(-1)?.test.name !== 'Detail') return false
+  return tree.statements.some(statement => {
+    if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression) ||
+        statement.expression.expression.getText() !== '$effect.pre') return false
+    const effect = statement.expression.arguments[0]
+    if (!effect || !ts.isArrowFunction(effect) || !ts.isBlock(effect.body)) return false
+    const [guard, ...steps] = effect.body.statements
+    return guard && compact(guard.getText()) === 'if(!opening)return' && steps.some(step =>
+      ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
+        "voidimport('./Detail.svelte').then(module=>{if(!active)return") &&
+      compact(step.getText()).includes('elseDetail=module.default}'))
+  })
+}
+
 // Timers and Countdown share a branch. Trace each import directly inside
 // the required onMount condition, including the second statement.
 function loadsDetail(tree, name, condition) {
@@ -344,7 +364,11 @@ function inspectHome(files, components, scripts, report) {
       if (node.type === 'Component') {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
-        if (lazyDetail && imported) {
+        if (file === HOME && node.name === 'Detail') {
+          if (imported) complain(file, 'Detail must load on demand')
+          else if (loadsHomeDetail(component.scripts[0], parents)) visit(DETAIL)
+          else complain(file, 'untraced component Detail')
+        } else if (lazyDetail && imported) {
           complain(file, `${node.name} must load on demand`)
         } else if (imported?.endsWith('.svelte')) {
           visit(imported)

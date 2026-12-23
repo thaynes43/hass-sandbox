@@ -15,7 +15,7 @@
   // Only Room supplies the device instrument.
   let { device, controls }: { device?: Snippet<[Entry]>; controls?: DeviceControls } = $props()
   // The opener remains mounted behind the sheet, even in a scrolled room.
-  const opener = document.activeElement as globalThis.HTMLElement
+  const opener = $route.kind === 'room' ? document.activeElement as globalThis.HTMLElement : null
   onMount(() => {
     if (homeGroup === 'calendar') {
       void import('./CalendarAgenda.svelte').then(module => CalendarAgenda = module.default, () => {})
@@ -58,7 +58,8 @@
     if (homeGroup === 'movies') {
       void import('./MovieDetail.svelte').then(module => MovieDetail = module.default, () => {})
     }
-    document.getElementById('detail-back')?.focus()
+    if (!$themeOpen) document.getElementById('detail-back')?.focus()
+    if (!opener) return
     return () => void tick().then(() => {
       if (opener?.isConnected && !opener.closest('[inert]')) opener.focus({ preventScroll: true })
     })

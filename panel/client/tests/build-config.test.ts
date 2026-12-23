@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
-import config, { componentScope, sheetEntry, usesDeepState } from '../vite.config.ts'
+import config, { chunkGroups, componentScope, usesDeepState } from '../vite.config.ts'
 
 test('the build targets chrome134 and leaves out the modulepreload polyfill it does not need', () => {
   assert.equal(typeof config, 'function')
@@ -11,16 +12,11 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
   assert.deepEqual(resolved.build?.modulePreload, { polyfill: false })
 })
 
-test('on-demand sheets share a chunk and keep Diagnostics independent', () => {
-  for (const controls of [false, true]) {
-    const grouped = (name: string) => sheetEntry(`/panel/client/src/views/${name}.svelte`, controls)
-    for (const name of ['CalendarAgenda', 'NoticeDetail', 'CountdownDetail', 'TimerDetail', 'BoardDetail', 'AccessDetail']) {
-      assert.ok(grouped(name), name)
-    }
-    assert.equal(grouped('ConnectedRoom'), controls)
-    assert.equal(grouped('Photo'), false)
-    for (const name of ['Diagnostics', 'Home', 'GroupCard', 'Detail']) assert.equal(grouped(name), false, name)
-  }
+test('only the initial graph is grouped, leaving sheets, rooms, chime and Diagnostics independent', () => {
+  assert.deepEqual(chunkGroups, [{ name: 'panel-initial', tags: ['$initial'] }])
+  const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
+  assert.match(glance, /if \(ringing\) void import\('..\/core\/timer-chime.ts'\)/)
+  assert.doesNotMatch(glance, /from '..\/core\/timer-chime.ts'|import\('..\/shell\/runtime.ts'\)/)
 })
 
 test('only replacement state can use the smaller Svelte setter', () => {
