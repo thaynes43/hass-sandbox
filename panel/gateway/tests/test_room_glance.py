@@ -23,10 +23,12 @@ def _row(kind: str, state: str | None, device: str | None = None, unit: str | No
 
 
 def _said(row: dict[str, Any]) -> tuple[str, str]:
-    model = {"row": row}
+    model = {"row": dict(row)}
     add_room_glance(model)
     said = model["row"][GLANCE_KEY]
-    assert set(said) == {"group", "text", "tone"} and "glanceText" not in model["row"]
+    assert set(said) == {"group", "text", "tone"}
+    # A page opened before the last release reads the phrase, so it is still sent as it was.
+    assert model["row"] == row | {GLANCE_KEY: said} and "glanceText" in row
     return said["text"], said["tone"]
 
 

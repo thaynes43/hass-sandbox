@@ -130,7 +130,10 @@ def _glance(row: Mapping[str, Any], phrase: str) -> dict[str, str]:
 
 
 def add_room_glance(model: dict[str, Any]) -> None:
-    """Put the finished words in place of each phrase. Last, when a lock's request is known."""
+    """Put the finished words beside each phrase. Last, when a lock's request is known.
+
+    The phrase itself stays for one release: a page opened before this one still reads it.
+    """
     for row in model.values():
-        if isinstance(row, dict) and (phrase := row.pop(TEXT_KEY, None)) is not None:
+        if isinstance(row, dict) and (phrase := row.get(TEXT_KEY)) is not None:
             row[GLANCE_KEY] = _glance(row, phrase)
