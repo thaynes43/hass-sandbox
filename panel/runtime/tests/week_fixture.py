@@ -54,7 +54,11 @@ def lunch_schools(today: date, *, long: bool = False):
         return days
 
     west = menus("Soup", "Fruit bowl" if long else None)
-    schools = [{"name": "West", "days": west}, {"name": "NeverShow", "days": west}]
+    schools = [
+        {"name": "West", "days": west}, {"name": "NeverShow", "days": west, "hidden": True},
+        # Nobody selected this one: it has a tab in the sheet and no part on Home.
+        {"name": "Unselected", "days": menus("Dumplings")},
+    ]
     if long:
         schools.append({"name": "East", "days": menus("Salad", "Yogurt cup")})
     return schools
@@ -67,7 +71,7 @@ def schedule_attributes(today: date):
     } for i, stamp in enumerate(dates)}
     days[dates[0]]["classes"] = [
         {"short": "Science", "icon": "mdi:flask", "period": "6B1", "start": "08:15", "end": "09:05"},
-        {"short": "NeverShowHiddenClass", "icon": "mdi:food", "hidden": "true"},
+        {"short": "Lunch", "icon": "mdi:food", "hidden": "true", "teacher": "Lunch, SB"},
     ]
     days[dates[0]]["note"] = "Early release"
     for n, token in enumerate(("earth", "run", "music", "laptop", "cog", "trumpet", "library", "violin")):
@@ -81,17 +85,20 @@ def schedule_attributes(today: date):
     ]
     return {
         "today": {"date": dates[0], "day": 1}, "next": {"date": dates[1], "day": 2},
-        "days": days,
+        "days": days, "school": "Sample West", "cycle_length": 6, "last_updated": f"{dates[0]}T05:00:03",
+        "sources": {"day_cycle": {"status": "ok"}, "powerschool": {"status": "error", "error": "NeverShow"}},
         "cycle": {
             "1": [
-                {"short": "Science", "period": "6B1", "icon": "mdi:flask", "teacher": "NeverShowTeacher"},
-                {"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant", "period": "6B2", "hidden": True},
+                {"short": "Science", "period": "6B1", "icon": "mdi:flask", "teacher": "Alder, Mx", "room": "7",
+                 "course": "Science of made-up things"},
+                {"short": "Advisory", "icon": "mdi:account-group", "period": "ADV", "hidden": True},
+                {"short": "NeverShowCycleMath", "icon": "mdi:calculator-variant", "period": "6B2", "private": True},
                 {"short": "History", "period": "6B3", "icon": "mdi:earth"},
             ],
             "2": [
                 {"short": "Art", "period": "6B1", "icon": "mdi:palette"},
                 {"short": "Music", "period": "6B2", "icon": "mdi:music"},
-                {"short": "NeverShowHiddenClass", "period": "6B3", "icon": "mdi:food"},
+                {"short": "Lunch", "period": "6B3", "icon": "mdi:food", "hidden": True},
             ],
             "6": [{"short": "Science", "period": "6B1", "icon": "mdi:flask"}],
         },

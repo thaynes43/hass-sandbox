@@ -555,6 +555,11 @@ async function lunch(wall, send) {
     await settings.tap()
     await answer({ choices: titles.map((title, index) => ({ title, selected: index < 2 })) })
     await sheet.getByLabel('North').tap()
+    // A tick that is not saved is not lost to a swipe beside the form.
+    assert.equal(await sheet.locator('[data-unsaved]').count(), 1)
+    await flick(wall)
+    await page.waitForTimeout(500)
+    assert.ok(await sheet.getByLabel('North').isChecked(), 'a school that is not saved yet is kept')
     await part('save').tap()
     await line.filter({ hasText: 'Saving schools…' }).waitFor()
     assert.ok(await part('save').isDisabled())

@@ -3106,6 +3106,11 @@ async function checkWeek(display) {
   assert.ok(later, 'the later menu remains available in detail')
   // The week opens first. The later date is in that school's month view, which may be the next month.
   await id('lunch-week-menu').waitFor()
+  // A school nobody selected has its own tab. The week, Home and a hidden one say nothing of it.
+  assert.doesNotMatch(await id('lunch-week-menu').innerText() + JSON.stringify(lunchReport.schoolCard), /Dumplings|Unselected/)
+  assert.doesNotMatch(JSON.stringify(lunchReport), /NeverShow/)
+  await id('lunch-tabs-menu').getByRole('button', { name: 'Unselected', exact: true }).tap()
+  await id('school-rows-menu').getByText(/\bDumplings \d\b/).waitFor()
   await id('lunch-tabs-menu').getByRole('button', { name: later.title, exact: true }).tap()
   const shownMonth = await id('lunch-month-menu').getAttribute('data-month')
   if (shownMonth !== later.date.slice(0, 7)) await id('lunch-next-menu').tap()
@@ -3178,12 +3183,22 @@ async function checkWeek(display) {
   const matrix = id('school-matrix-rotation')
   await matrix.waitFor()
   assert.doesNotMatch(JSON.stringify(rotationReport), /NeverShow/)
-  assert.deepEqual(await matrix.getByRole('rowheader').allTextContents(), ['6B1', '6B2', '6B3'])
+  // Numbers, not the codes of the school's system. A period that Home leaves out has its row.
+  assert.deepEqual(await matrix.getByRole('rowheader').allTextContents(), ['1', '2', '3', '4'])
+  assert.doesNotMatch(JSON.stringify(rotationReport), /6B\d|ADV/)
+  assert.doesNotMatch(JSON.stringify(rotationReport.schoolCard), /Lunch|Advisory|Alder/)
   assert.equal(await matrix.getByRole('columnheader').count(), 7)
   assert.match(await matrix.getByRole('columnheader').nth(1).innerText(), /Today/)
   assert.match(await matrix.getByRole('columnheader').nth(2).innerText(), /Tomorrow/)
-  assert.deepEqual(await id('school-legend-rotation').locator('.subject').allTextContents(),
-    ['Science', 'History', 'Art', 'Music'])
+  const said = scope => scope.locator('.subject').evaluateAll(items => items.map(el => [el.textContent.trim(), el.dataset.quiet ?? '']))
+  // The teacher and the room in the cell, the full name once in the legend, and what is no lesson muted.
+  assert.deepEqual(await said(matrix), [
+    ['Advisory', 'true'], ['Science Alder, Mx · 7', ''], ['Art', ''], ['Science', ''], ['Music', ''], ['History', ''], ['Lunch', 'true'],
+  ])
+  assert.deepEqual(await said(id('school-legend-rotation')), [
+    ['Science Science of made-up things', ''], ['Advisory', 'true'], ['History', ''], ['Art', ''], ['Music', ''], ['Lunch', 'true'],
+  ])
+  assert.match(await id('school-updated-rotation').innerText(), /^Sample West · 6-day rotation · Updated \w{3} \d{1,2}, 5:00 AM · Calendar ✓ · PowerSchool ✗$/)
   for (const [width, height] of [[1280, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await within(matrix), 'rotation fits the sheet at ' + width)
@@ -3191,11 +3206,10 @@ async function checkWeek(display) {
   }
   await id(`school-day-rotation-${today}`).tap()
   await schoolRows.waitFor()
-  const lines = await schoolRows.getByRole('listitem').allTextContents()
+  await schoolRows.getByText('Early release', { exact: true }).waitFor()
+  const lines = (await schoolRows.getByRole('listitem').allInnerTexts()).map(line => line.split(/\s+/).join(' ').trim())
   assert.equal(lines.length, 10)
-  assert.equal(lines[0], 'Early release')
-  assert.equal(lines[1], 'Period 6B1 · 8:15–9:05 AM · Science')
-  assert.equal(lines.at(-1), 'Period 6B9 · Science')
+  assert.deepEqual([lines[0], lines[1], lines.at(-1)], ['2 Science 8:15–9:05 AM', 'Lunch', 'Science'])
   assert.doesNotMatch(await schoolRows.innerText(), /History|NeverShow/)
   await id(`school-day-rotation-${next}`).tap()
   await schoolRows.getByText('Art', { exact: true }).waitFor()
