@@ -124,11 +124,6 @@ function browserRuntime(): Plugin {
       return { build: { rolldownOptions: { output: { codeSplitting: { groups: chunkGroups } } } } }
     },
     transform(code, id) {
-      if (id === '\0vite/preload-helper.js') {
-        // Every import() calls this helper. The Panel has a smaller one for the browser it targets.
-        if (!code.includes('export const __vitePreload = ')) this.error('Revalidate the Panel view loader after upgrading Vite')
-        return `import { loadView } from ${JSON.stringify(join(root, 'src/shell/load-view.ts'))}\nexport const __vitePreload = loadView`
-      }
       // They only declare functions. Rolldown would have Home load their file for the
       // sake of what they import in turn, and Home has all of that already.
       if (fields.test(id)) return { moduleSideEffects: false }
@@ -208,13 +203,12 @@ export default defineConfig(({ mode, command }) => {
           // Imports and the preload table repeat these URLs across the lazy
           // views. Keep the content hash and use the manifest for source names.
           // The browser fault test intercepts Diagnostics by its public name.
-          // Six characters tell one build's file from the next.
-          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash:6].js',
-          assetFileNames: ({ names: [name = ''] }) => name.endsWith('.css') && name !== 'index.css' ? 'assets/c-[hash:6].css' : 'assets/[name]-[hash][extname]',
+          chunkFileNames: chunk => chunk.name === 'Diagnostics' ? 'assets/[name]-[hash].js' : 'assets/c-[hash].js',
         },
       },
       // Every chrome134 browser supports modulepreload natively, so the polyfill
-      // is dead code there. src/shell/load-view.ts asks for the files of lazy views.
+      // is dead code there. The preload helper, and its `vite:preloadError`
+      // event for lazy views, stay.
       modulePreload: { polyfill: false },
     },
   }

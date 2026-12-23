@@ -140,7 +140,7 @@
           <LunchDetail menus={entry.lunchMenus} key={entry.key} label={entry.label} {now}
             request={import.meta.env.VITE_PANEL_CONTROLS === '1' && granted ? request : undefined} />
         {:else if !board || reading.tone !== 'na'}
-          <p class="{reading.note ? 'full' : 'big'}">{reading.value}</p>
+          <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
         {:else if lunch}
           <p class="muted">Current menu unavailable.</p>
         {/if}

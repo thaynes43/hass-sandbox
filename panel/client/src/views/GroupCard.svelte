@@ -220,7 +220,7 @@
     <span class="cells">
       {#each doors as door (door.key)}
         {@const status = accessState(door)?.status}
-        <span data-testid="entry-{door.key}" class="{surface(accessFlag(status ?? null, false), status)}">
+        <span data-testid="entry-{door.key}" class={surface(accessFlag(status ?? null, false), status)}>
           <span>{garageName(door)}</span> <span>{reached(describe(door, $now).value)}</span>
         </span>
       {/each}

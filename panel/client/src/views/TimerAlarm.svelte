@@ -86,7 +86,7 @@
 
 {#snippet button(row: TimerSlotView, op: TimerOp, own: SlotControls | undefined, text: string, busy: boolean, name?: string)}
   {@const { slot } = row}
-  <button type="button" class="{op === 'stop' ? 'kt-ring' : 'kt-button'}" class:kt-busy={busy || waits(slot, op) || (op === 'cancel' && own?.armed)}
+  <button type="button" class={op === 'stop' ? 'kt-ring' : 'kt-button'} class:kt-busy={busy || waits(slot, op) || (op === 'cancel' && own?.armed)}
     data-op={op} data-testid="timer{slot}-tile-{op}" aria-label={name} aria-busy={busy} disabled={epoch === undefined || (own && !own.act[op])}
     onpointerdown={event => press(event, hold(slot, op))} onpointermove={move} onpointercancel={cancel} onblur={cancel}
     onkeydown={event => keyPress(event, hold(slot, op))} onclick={event => invoke(event, () => hold(slot, op)())}>

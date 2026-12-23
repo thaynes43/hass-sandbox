@@ -34,5 +34,5 @@
 </script>
 
 {#if url}
-  <img class="{yard ? 'yard-bg' : 'art'}" src={url} alt="" decoding="sync" />
+  <img class={yard ? 'yard-bg' : 'art'} src={url} alt="" decoding="sync" />
 {/if}

@@ -15,7 +15,7 @@
 
 <span class="checkers" data-testid="health-glance">
   {#each ['dependency', 'checker'] as kind (kind)}
-    <span class="{kind}">
+    <span class={kind}>
       {#each entries.filter((entry) => entry.kind === kind) as entry (entry.key)}
         {@const state = entry.state ?? 'unknown'}
         {@const time = failing(entry)}

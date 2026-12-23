@@ -76,17 +76,6 @@ test('only replacement state can use the smaller Svelte setter', () => {
   assert.equal(usesDeepState("import { set } from 'svelte/internal/client'; export { set };"), true)
 })
 
-// Svelte resolves class={value} with clsx, which any one view would put into Home for all. In quotes
-// the same string is set as it is.
-test('a computed class is written in quotes, so Home carries no clsx', () => {
-  const root = join(import.meta.dirname, '..', 'src')
-  const resolves = (source: string) => compile(source, { filename: 'One.svelte', generate: 'client' }).js.code.includes('$.clsx(')
-  assert.ok(resolves('<script lang="ts">let { a }: { a: string } = $props()</script><p class={a}></p>'))
-  assert.ok(!resolves('<script lang="ts">let { a }: { a: string } = $props()</script><p class="{a}"></p>'))
-  assert.deepEqual(readdirSync(root, { recursive: true, encoding: 'utf8' })
-    .filter(file => file.endsWith('.svelte') && resolves(readFileSync(join(root, file), 'utf8'))), [])
-})
-
 // One such component anywhere puts Svelte's proxy, bindable property and snapshot code in the Home
 // chunk, 900 or more gzip bytes. Use $state.raw with a replacement value, a callback in place of
 // $bindable, no default for an optional property, and name each property taken from $props().

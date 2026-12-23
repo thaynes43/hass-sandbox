@@ -85,7 +85,7 @@
           <h2>{tile.entry.label}</h2>
         {/if}
         {#if tile.note}<p class="muted">Reported note</p>{/if}
-        <p class="{tile.note ? 'full' : 'big'}">{tile.value}</p>
+        <p class={tile.note ? 'full' : 'big'}>{tile.value}</p>
         {#if doors}
           <p>{[doorTime(tile, now), position && tile.status !== 'closed' && position + ' open'].filter(Boolean).join(' · ')}</p>
         {:else}
@@ -110,7 +110,7 @@
   {#if !doors && access.counts.length > 0}
     <p class="row empty" data-testid="access-summary">
       {#each access.counts as count (count.status)}
-        <span class="{count.flag ? `tag ${count.status === 'moving' ? 'busy' : count.flag}` : 'title'}" data-status={count.status}>{count.text}</span>
+        <span class={count.flag ? `tag ${count.status === 'moving' ? 'busy' : count.flag}` : 'title'} data-status={count.status}>{count.text}</span>
       {/each}
     </p>
   {/if}

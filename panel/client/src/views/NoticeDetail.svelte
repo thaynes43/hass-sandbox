@@ -135,7 +135,7 @@
               <span class="text {noticeScale(text)}" data-testid="notice-text">{text}</span>
               {#if lifetime}<span class="mark" data-testid="notice-lifetime">{lifetime}</span>{/if}
               {#if priority}
-                <span class="{notice?.priority === 100 ? 'tag' : 'mark'}" data-testid="notice-priority">{priority}</span>
+                <span class={notice?.priority === 100 ? 'tag' : 'mark'} data-testid="notice-priority">{priority}</span>
               {/if}
             </span>
           {/snippet}
@@ -144,7 +144,7 @@
     {:else}
       <article class="card fact plain" data-testid="detail-{entry.key}" data-tone={reading.tone} data-view={sheet.mode}>
         <h2>{entry.label}</h2>
-        <p class="{reading.note ? 'full' : 'big'}">{reading.value}</p>
+        <p class={reading.note ? 'full' : 'big'}>{reading.value}</p>
         {#if reading.title !== entry.label}
           <p>{reading.title}</p>
         {/if}

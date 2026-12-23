@@ -136,7 +136,7 @@ test('the sheet uses only approved poster revisions, and its only requests are t
     assert.ok(source.includes(hook), `the view keeps ${hook}`)
   }
   assertFactCard(source, /\{#each entries as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="title" \/>/)
-  assert.match(factCard, /<p class="\{look \?\? \(shown\.note \? 'full' : 'big'\)\}">\{shown\.value\}<\/p>/)
+  assert.match(factCard, /<p class=\{look \?\? \(shown\.note \? 'full' : 'big'\)\}>\{shown\.value\}<\/p>/)
   assert.match(factCard, /\{#if shown\.title !== entry\.label\}\s*<p>\{shown\.title\}<\/p>/)
   assert.match(factCard, /\{#if shown\.detail\}\s*<p class="muted">\{shown\.detail\}<\/p>/)
   assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
