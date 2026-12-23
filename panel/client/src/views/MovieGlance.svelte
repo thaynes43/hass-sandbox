@@ -3,7 +3,7 @@
   import { keyStep } from '../core/notice-view.ts'
   import { artOf, posters } from '../core/posters.ts'
   import Icon from '../shell/Icon.svelte'
-  import { detail, foreground, session } from '../shell/runtime.ts'
+  import { detail, foreground, session, themeOpen } from '../shell/runtime.ts'
   import Poster from './Poster.svelte'
 
   let { movies, room, count, hold, 'data-testid': hook }: {
@@ -54,7 +54,7 @@
 
   // This page and the next one first, then the first page of every other shelf, ready for its turn.
   const me = {}
-  $effect(() => posters.want(me, $foreground && $live.phase === 'live' && $live.available && !$live.stale && room > 2
+  $effect(() => posters.want(me, $foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale && room > 2
     ? [...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)] : []))
   $effect(() => () => posters.want(me, []))
   $effect(() => { if ($live.denied) posters.clear() })

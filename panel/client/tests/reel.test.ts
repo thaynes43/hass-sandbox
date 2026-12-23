@@ -210,8 +210,8 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
 test('the next posters are here before a turn, and a turn waits for them', () => {
   assert.ok(carousel.includes('first(next).every(art => $held.has(art))'))
   assert.ok(carousel.includes('[...artOf(rows, at, show * 2), ...movies.shelves.flatMap(first)]'))
-  // Nothing is asked for behind a locked screen or without a live session, and a refused display keeps nothing.
-  assert.ok(carousel.includes("$foreground && $live.phase === 'live' && $live.available && !$live.stale"))
+  // Nothing is asked for behind a locked screen or the theme picker, or without a live session, and a refused display keeps nothing.
+  assert.ok(carousel.includes("$foreground && !$themeOpen && $live.phase === 'live' && $live.available && !$live.stale"))
   assert.ok(carousel.includes('if ($live.denied) posters.clear()'))
   const poster = readFileSync(new URL('../src/views/Poster.svelte', import.meta.url), 'utf8')
   assert.match(poster, /decoding="sync"/)

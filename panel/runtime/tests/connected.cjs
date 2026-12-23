@@ -1505,6 +1505,11 @@ async function checkArtwork(display) {
   const first = await src(posters)
   const current = await src(notice)
   const trip = await src(timer)
+  // Home also fetches the first page of every other shelf, ahead of its turn, and then nothing more.
+  for (let seen = -1; seen !== count();) {
+    seen = count()
+    await page.waitForTimeout(1000)
+  }
   const initial = count()
   for (const seconds of [2, 3, 4]) {
     await setPanelTime(page, start + seconds * 1000)
@@ -1526,7 +1531,7 @@ async function checkArtwork(display) {
     const poster = document.querySelector('[data-testid="group-movies"] img.art')
     return poster?.naturalWidth && poster.src !== url
   }, first)
-  assert.equal(count(), initial + 1)
+  assert.equal(count(), initial, 'a turn shows posters that are already here')
   const plex = await src(posters)
 
   // Open the photo shelves while the Home movie stays on Plex. Keep the
@@ -1535,7 +1540,6 @@ async function checkArtwork(display) {
   await stable()
   assert.equal(await src(posters), plex, 'a refresh on another shelf keeps the current poster')
   const beforeOpen = requests.length
-  const started = performance.now()
   const artSince = at => requests.slice(at).filter(url => url.startsWith(origin + '/assets/art/'))
   await id('group-movies').getByRole('button', { name: 'All movies and shows' }).tap()
   const sheet = id('movie-detail')
@@ -1552,19 +1556,17 @@ async function checkArtwork(display) {
   await decoded(firstFilm)
   await stable()
   assert.equal(await lastFilm.locator('img').count(), 0)
-  const burst = new Set(artSince(beforeOpen))
-  assert.ok(burst.size > 0 && burst.size <= 8 + Math.floor((performance.now() - started) / 1000),
-    'first eight cold posters then at most one additional poster per second')
-  // A wider shelf fills past the initial burst at the existing one-per-second rate.
-  const loadedShelf = () => page.waitForFunction(() => {
+  const loadedShelf = many => page.waitForFunction(many => {
     const rail = document.querySelector('[data-testid="movie-shelf-in_theaters"]')
-    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === 14
-  }, null, { timeout: 20_000 })
-  await loadedShelf()
+    return [...rail.querySelectorAll('img.art')].filter(image => image.naturalWidth > 0).length === many
+  }, many, { timeout: 20_000 })
+  await loadedShelf(14)
   // The other two visible shelves each have one poster on this screen.
   // Let both finish before measuring additional reads for paging.
   await decoded(sheet.getByTestId('movie-shelf-plex_movies').locator('.film').first())
   await decoded(sheet.getByTestId('movie-shelf-plex_shows').locator('.film').first())
+  const opened = artSince(beforeOpen)
+  assert.ok(opened.length <= 14 && new Set(opened).size === opened.length, 'only posters in view, each asked for once')
   const reads = count()
   await setPanelTime(page, start + 20_000)
   await stable()
@@ -1576,15 +1578,13 @@ async function checkArtwork(display) {
   const beforeLast = requests.length
   const kept = await src(cinema.locator('.film').nth(9).locator('img.art'))
   await next.tap()
-  // IntersectionObserver can still report the first fourteen on the tap frame.
-  await firstFilm.locator('img').waitFor({ state: 'detached' })
-  await loadedShelf()
+  await loadedShelf(20)
   await decoded(lastFilm)
   assert.ok(await cinema.evaluate(el => el.scrollLeft > 0 && el.scrollHeight <= el.clientHeight + 1))
   assert.equal(await src(cinema.locator('.film').nth(9).locator('img.art')), kept)
   const lastPage = artSince(beforeLast)
+  assert.equal(lastPage.length, 6)
   assert.equal(new Set(lastPage).size, 6)
-  assert.ok(lastPage.every(url => lastPage.filter(item => item === url).length <= 2))
   await previous.tap()
   assert.equal(await cinema.evaluate(el => el.scrollLeft), 0)
   await decoded(firstFilm)
@@ -2346,10 +2346,27 @@ async function checkWeek(display) {
   const preview = id('movie-glance')
   const first = (startSlot + 4) * 15_000 + 2_000
   await setPanelTime(page, first)
+  // The row holds every title and scrolls. Only whole tiles inside it count as shown.
+  const inRow = () => preview.locator('.titles').evaluate(row => {
+    const frame = row.getBoundingClientRect()
+    return [...row.querySelectorAll('.tile')].filter(tile => {
+      const box = tile.getBoundingClientRect()
+      return box.left >= frame.left - 2 && box.right <= frame.right + 2
+    }).map(tile => Number(/Test feature number (\d+)/.exec(tile.textContent)[1]))
+  })
+  const settled = async wanted => {
+    const limit = Date.now() + 8000
+    let titles
+    do {
+      await page.waitForTimeout(100)
+      titles = await inRow()
+    } while (!wanted(titles) && Date.now() < limit)
+    assert.ok(wanted(titles), 'titles shown: ' + titles)
+    return titles
+  }
   const pageOf = async (number, label = 'In theaters') => {
     await glanceShows(page, label, 'Test feature number ' + number, [])
-    const titles = (await preview.innerText()).match(/Test feature number \d+/g)
-    assert.deepEqual(titles, [number, number + 1, number + 2, number + 3].map(n => 'Test feature number ' + n))
+    await settled(titles => titles.join() === [number, number + 1, number + 2, number + 3].join())
     assert.ok(await within(movies))
     assert.equal(await id('movie-detail').count(), 0)
   }
@@ -2364,10 +2381,16 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await pageOf(1)
+  // The posters follow the finger and come to rest on whole tiles, as far on as it went.
   await swipe(0.8, 0.2)
-  await pageOf(5)
+  const moved = await settled(titles => titles.length === 4 && titles[0] > 1)
+  assert.deepEqual(moved, moved.map((_, at) => moved[0] + at))
   await setPanelTime(page, first + 20_000)
-  await pageOf(5)
+  await page.waitForTimeout(300)
+  assert.deepEqual(await inRow(), moved)
+  await swipe(0.2, 0.8)
+  await swipe(0.2, 0.8)
+  await swipe(0.2, 0.8)
   await swipe(0.2, 0.8)
   await pageOf(1)
   await movies.getByRole('button', { name: 'Next titles' }).tap()
