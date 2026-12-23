@@ -1,4 +1,4 @@
-"""Home thermostat ranges and the matching tiles from the Connect climate popup.
+"""Home thermostat modes, ranges and the matching tiles from the Connect climate popup.
 
 The shared dispatcher owns display authorization and the HA connection. Only
 opaque Home binding keys leave this module. A key or revision grants no access.
@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from panel_gateway.room_power import item_key
 
 
-# Structural subset for isolated development until the shared CardContext lands.
+# Structural subset of the shared CardContext for offline tests.
 class CardContext(Protocol):
     @property
     def entities(self) -> frozenset[str]: ...
@@ -50,13 +50,14 @@ _FLOORS = {
     ),
 }
 _BY_KEY = {item_key("home", entity): entity for entity in _FLOORS}
-SERVICES = frozenset({("climate", "set_temperature")})
+SERVICES = frozenset({("climate", "set_temperature"), ("climate", "set_hvac_mode")})
 TARGETS = frozenset(_FLOORS)
 FIELDS: dict[str, frozenset[str]] = {
-    entity: frozenset({"supported_features", "min_temp", "max_temp", "target_temp_step"})
+    entity: frozenset({"supported_features", "min_temp", "max_temp", "target_temp_step", "hvac_modes"})
     for entity in TARGETS
 }
 
+_MODES = ("off", "heat", "cool", "auto", "heat_cool")
 _RANGE_FEATURE = 2  # HA ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
 _GAP = 2  # Same minimum separation as the two-zone relay contract.
 _STEPS = {"lowDown": -1, "lowUp": 1, "highDown": -1, "highUp": 1}
@@ -67,6 +68,30 @@ def _number(value: object) -> float | None:
     if not isinstance(value, (float, int)) or isinstance(value, bool) or not -1000 <= value <= 1000:
         return None
     return float(value)
+
+
+def _modes(ctx: CardContext, entity: str) -> dict[str, Any] | None:
+    mode = ctx.states.get(entity)
+    attrs = ctx.attributes.get(entity, {})
+    offered = attrs.get("hvac_modes")
+    if (
+        type(offered) is not list or not 2 <= len(offered) <= 16
+        or any(type(value) is not str or not re.fullmatch("[a-z_]{1,32}", value) for value in offered)
+        or len(set(offered)) != len(offered)
+    ):
+        return None
+    # Keep HA's distinct automatic modes distinct, including when both exist.
+    choices = [name for name in _MODES if name in offered]
+    if mode not in choices or len(choices) < 2:
+        return None
+    # A target change since the read invalidates a held mode press too. Off
+    # need not have any setpoints. Mode changes never send temperatures.
+    targets = [attrs.get(field) for field in ("temperature", "target_temp_low", "target_temp_high")]
+    if any(value is not None and _number(value) is None for value in targets):
+        return None
+    basis = json.dumps([entity, mode, choices, targets])
+    revision = hashlib.sha256(basis.encode()).hexdigest()[:32]
+    return {"mode": mode, "choices": choices, "targets": targets, "revision": revision}
 
 
 def _range(ctx: CardContext, entity: str) -> dict[str, Any] | None:
@@ -117,29 +142,35 @@ async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
                 "key": key,
                 "members": [item_key("home", sensor) for sensor in _FLOORS[entity] if sensor in ctx.entities],
                 "range": _range(ctx, entity),
+                "modes": _modes(ctx, entity),
             }
             for key, entity in _BY_KEY.items() if entity in ctx.entities
         ]}
-    if body["op"] != "range" or set(body) != {"op", "key", "revision", "action"}:
+    if body["op"] not in ("range", "mode") or set(body) != {"op", "key", "revision", "action"}:
         raise ValueError("rejected")
     key, revision, action = body["key"], body["revision"], body["action"]
+    mode = body["op"] == "mode"
     if (
-        type(key) is not str or key not in _BY_KEY or type(action) is not str or action not in _STEPS
+        type(key) is not str or key not in _BY_KEY or type(action) is not str
+        or action not in (_MODES if mode else _STEPS)
         or type(revision) is not str or not re.fullmatch("[0-9a-f]{32}", revision)
     ):
         raise ValueError("rejected")
     entity = _BY_KEY[key]
     if entity not in ctx.entities:
         raise ValueError("rejected")
-    current = _range(ctx, entity)
+    current = _modes(ctx, entity) if mode else _range(ctx, entity)
     if current is None:
         raise ValueError("unavailable")
     if current["revision"] != revision:
         raise ValueError("conflict")
-    if action not in current["choices"]:
+    if action not in current["choices"] or action == current["mode"]:
         raise ValueError("rejected")
-    data = {"target_temp_low": current["low"], "target_temp_high": current["high"]}
-    data["target_temp_low" if action.startswith("low") else "target_temp_high"] = current["choices"][action]
-    await ctx.call("climate", "set_temperature", entity, data)
+    if mode:
+        await ctx.call("climate", "set_hvac_mode", entity, {"hvac_mode": action})
+    else:
+        data = {"target_temp_low": current["low"], "target_temp_high": current["high"]}
+        data["target_temp_low" if action.startswith("low") else "target_temp_high"] = current["choices"][action]
+        await ctx.call("climate", "set_temperature", entity, data)
     # The service ACK alone says nothing about a subsequent thermostat report.
     return {"status": "sent"}
