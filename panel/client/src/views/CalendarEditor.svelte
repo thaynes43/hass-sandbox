@@ -91,7 +91,7 @@
           {/if}
           {@render chips('Ends', page.ends, [form.ends], ends => change({ ends, limit: ends === 'until' ? shift(form.start, 28) : ends && '10' }))}
           {#if form.ends === 'until'}
-            <label>Last date <input type="date" bind:value={() => form.limit, limit => change({ limit })} disabled={pending} /></label>
+            <label class="row wide">Last date <input type="date" bind:value={() => form.limit, limit => change({ limit })} disabled={pending} /></label>
           {:else if form.ends}
             <label class="row wide">After <input inputmode="numeric" maxlength="4" bind:value={() => form.limit, limit => change({ limit })} disabled={pending} /> times</label>
           {/if}
@@ -150,6 +150,7 @@
   label { display: grid; gap: 4px; font: var(--detail); }
   .row { display: flex; align-items: center; gap: 12px; }
   .row > input { width: 5em; text-align: center; }
+  .row > [type=date] { width: 10em; }
   input, textarea {
     box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; padding: 8px;
     color: inherit; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--control);

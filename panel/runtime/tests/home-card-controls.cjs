@@ -621,7 +621,11 @@ async function calendar(wall) {
   ]
   let saved = false
   let lost = false
-  await checkCard(wall, 'calendar', 'calendar', body => {
+  // Held back until the row beside the month was measured while it loads.
+  let first
+  const measured = new Promise(resolve => first = resolve)
+  await checkCard(wall, 'calendar', 'calendar', async body => {
+    await measured
     if (body.op !== 'read') {
       const reply = answers.shift()
       if (reply.confirmed) saved = body.op === 'create'
@@ -647,7 +651,12 @@ async function calendar(wall) {
   }, async calls => {
     const browser = id('calendar-browser')
     const editor = id('calendar-editor')
-    await browser.waitFor()
+    await browser.getByText('Loading calendar…', { exact: true }).waitFor()
+    const row = async () => Promise.all(['Week', 'Refresh', '+ Add event'].map(name => button(browser, name).boundingBox()))
+    const loading = await row()
+    first()
+    await button(browser, 'Hot tub').waitFor()
+    assert.deepEqual(await row(), loading, 'the answer moves no button')
     assert.deepEqual(calls(), [read], 'opening the Home calendar loads the month directly')
     // Close shares a row with the month and the day. It must take a tap in every view.
     const closeReachable = () => id('detail').getByTestId('back').tap({ trial: true })

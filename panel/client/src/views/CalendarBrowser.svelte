@@ -65,6 +65,11 @@
     } catch { /* This display only forgets it. */ }
   }
 
+  function open(choice: { calendar?: CalendarSource; event?: CalendarEvent }): void {
+    opened = choice
+    notice = ''
+  }
+
   function select(date: string): void {
     const id = date ? 'calendar-return' : 'date-' + picked
     picked = date
@@ -145,9 +150,9 @@
 </script>
 
 {#snippet add()}
-  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && page.into?.length}
-    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!live}
-      onclick={() => opened = {}} onkeydown={picked ? back : undefined}>+ Add event</button>
+  {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && (page.into?.length || empty)}
+    <button type="button" class="chip primary add" data-testid="calendar-add" disabled={!ready}
+      onclick={() => open({})} onkeydown={picked ? back : undefined}>+ Add event</button>
   {/if}
 {/snippet}
 
@@ -179,7 +184,7 @@
         <article class="card" data-calendar-color={calendarColor(calendar.label)}>
           <p class="source">{calendar.label}{event.recurring ? ' · ' + (event.repeat || 'Repeats') : ''}</p>
           {#if editable}
-            <button type="button" class="agenda-title" onclick={() => opened = choice} onkeydown={back}>
+            <button type="button" class="agenda-title" onclick={() => open(choice)} onkeydown={back}>
               <span>{event.title || 'Untitled event'}</span><Icon name="next" />
             </button>
           {:else}
