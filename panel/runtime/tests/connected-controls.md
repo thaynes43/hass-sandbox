@@ -44,8 +44,11 @@ and fulfills one frame request locally after a tap. The check verifies the
 sandbox, absence of a referrer, return to the player, and frame removal.
 The request audit expects exactly this one exception on the wall and none
 on the spectator. All other HTTP and blob URLs must carry the test origin.
-The test leaves live Home card actions disabled. Separate runtime tests
-cover the gateway policy.
+The test leaves live Home card actions disabled, except in its last part. Separate
+runtime tests cover the gateway policy. The last part has a server of its own with
+the actions on: the display whose tracker reports the wall's address sounds a ring by
+itself, and stops doing so when the tracker names another address. Run it alone with
+`connected-controls.cjs chime`.
 All command gestures, including deliberate denied probes, wait at least 550 ms
 after that display's last observed outbound command. The real gateway limits
 remain active. The fan reports six speed steps: Home selects 16%, End selects 100%.

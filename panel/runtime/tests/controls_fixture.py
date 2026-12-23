@@ -25,6 +25,7 @@ FAN_ROOM = "rooms/shed"
 FAN = "fan.fixture_room_fan"
 MEDIA = "media_player.kitchen"
 WALL = "10.254.123.10"
+CHIME_TRACKER = "device_tracker.test_display"
 SPECTATOR = "10.254.123.12"
 AGENTS = {b"panel-controls-wall": WALL.encode(), b"panel-controls-spectator": SPECTATOR.encode()}
 
