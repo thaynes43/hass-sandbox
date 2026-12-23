@@ -864,7 +864,7 @@ async function run() {
       if (completed) throw error
     }
   }
-  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar and music.')
+  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }
 

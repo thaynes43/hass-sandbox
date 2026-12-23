@@ -200,10 +200,18 @@ def test_a_command_needs_reported_support_a_real_change_and_the_reported_range()
     position, tilt = action(SHADE, "position"), action(SHADE, "tilt")
     shade = reading(SHADE, "open", COVER)
     assert position.admits({"percent": 75}, shade) and not position.admits({"percent": 40}, shade)
-    assert tilt.admits({"percent": 100}, shade) and not tilt.admits({"percent": 0}, shade)
+    down = reading(SHADE, "closed", COVER | {"current_position": 0})
+    assert tilt.admits({"percent": 100}, down) and not tilt.admits({"percent": 0}, down)
     for device in ("garage", "door", "gate"):
         entry = reading(SHADE, "open", COVER | {"device_class": device})
-        assert not position.admits({"percent": 75}, entry) and not tilt.admits({"percent": 100}, entry)
+        assert not position.admits({"percent": 75}, entry)
+        assert not tilt.admits({"percent": 100}, reading(SHADE, "closed", COVER | {"device_class": device, "current_position": 0}))
+        assert not position.admits({"percent": 40}, reading(SHADE, "closing", COVER | {"device_class": device}))
+    # A shade on its way only passes the place it reports: a display may let go right there.
+    for way in ("opening", "closing"):
+        passing = reading(SHADE, way, COVER)
+        assert all(position.admits({"percent": percent}, passing) for percent in (39, 40, 41, 75))
+        assert not tilt.admits({"percent": 0}, passing)
     fixed = reading(SHADE, "open", COVER | {"supported_features": 11})
     assert not position.admits({"percent": 75}, fixed)
 
@@ -227,6 +235,12 @@ def harness() -> LanHarness:
     return h
 
 
+async def lower(h: Any, tilt: int = 0) -> None:
+    """The shade is all the way down, where it can tilt."""
+    h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "closed", "a": {"current_position": 0, "current_tilt_position": tilt}, "c": "ctx-lower"}}}})
+    await h.clock.advance(0)
+
+
 @pytest.mark.parametrize(("entity", "name", "args", "service", "data", "noise", "proof"), [
     (LAMP, "warmth", {"step": 40}, "turn_on", {"color_temp_kelvin": 4000}, {"a": {"brightness": 200}}, {"a": {"color_temp_kelvin": 4000}}),
     (LAMP, "color", {"hue": 44, "saturation": 60}, "turn_on", {"hs_color": [220, 60]}, {"a": {"hs_color": [28.0, 65]}},
@@ -245,6 +259,9 @@ async def test_each_command_sends_one_exact_call_and_waits_for_its_own_reading(
     async with harness() as h:
         wall = await h.display(view=ROOM)
         epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
+        if name == "tilt":
+            await lower(h)
+            wall.drain()
         viewer = await h.display(READER, view=ROOM)
         seen = of_type(viewer.drain(), "snapshot")[-1]
         assert not seen.get("grants")
@@ -267,6 +284,82 @@ async def test_each_command_sends_one_exact_call_and_waits_for_its_own_reading(
         h.ha.push_raw_event({"c": {entity: {"+": {**proof, "c": "ctx-detail"}}}})
         await h.clock.advance(0)
         assert statuses(wall) == ["confirmed"]
+
+
+@pytest.mark.parametrize(("state", "position", "tilt", "allowed"), [
+    ("closed", 0, 0, True), ("closed", 0, 98, True), ("closing", 0, 0, True), ("open", 50, 100, True), ("open", None, 30, True),
+    ("open", 40, 0, False), ("open", 100, 0, False), ("open", None, 0, False), ("opening", 100, 98, False), ("closing", 20, 98, False),
+])
+def test_a_shade_tilts_only_with_the_cloth_down_or_where_it_shows_that_it_can(
+    state: str, position: int | None, tilt: int, allowed: bool,
+) -> None:
+    value = reading(SHADE, state, COVER | {"current_position": position, "current_tilt_position": tilt})
+    assert action(SHADE, "tilt").admits({"percent": 60}, value) is allowed
+    if position is not None:
+        assert action(SHADE, "position").admits({"percent": 70}, value), "the rule is for tilt alone"
+
+
+@async_test
+async def test_a_shade_that_was_tilted_and_then_opened_refuses_a_tilt() -> None:
+    async with harness() as h:
+        wall = await h.display(view=ROOM)
+        epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
+        await lower(h)
+        h.ha.ack_context = "ctx-tilt"
+        await wall.send(intent(epoch, SHADE, "tilt", {"percent": 98}))
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"a": {"current_tilt_position": 98}, "c": "ctx-tilt"}}}})
+        await h.clock.advance(0)
+        assert statuses(wall) == ["accepted", "confirmed"]
+        # The library keeps the old tilt until it reads the shade again.
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "opening", "a": {"current_position": 100}, "c": "ctx-other"}}}})
+        await h.clock.advance(0)
+        await wall.send(intent(epoch, SHADE, "tilt", {"percent": 60}, request="late"))
+        assert statuses(wall) == ["rejected"]
+        assert [call["service"] for call in h.ha.service_calls] == ["set_cover_tilt_position"]
+
+
+@async_test
+async def test_a_moving_shade_can_be_kept_where_it_is() -> None:
+    async with harness() as h:
+        wall = await h.display(view=ROOM)
+        epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
+        await wall.send(intent(epoch, SHADE, "position", {"percent": 40}, request="rest"))
+        assert statuses(wall) == ["rejected"]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "closing", "a": {"current_position": 41}, "c": "ctx-other"}}}})
+        await h.clock.advance(0)
+        h.ha.ack_context = "ctx-keep"
+        await wall.send(intent(epoch, SHADE, "position", {"percent": 40}, request="keep"))
+        assert statuses(wall) == ["accepted"]
+        assert [(call["service"], call["service_data"]) for call in h.ha.service_calls] == [("set_cover_position", {"position": 40})]
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "open", "a": {"current_position": 40}, "c": "ctx-keep"}}}})
+        await h.clock.advance(0)
+        assert statuses(wall) == ["confirmed"]
+
+
+@async_test
+async def test_a_shade_told_twice_to_go_to_the_same_place_is_free_again_at_once() -> None:
+    async with harness() as h:
+        wall = await h.display(view=ROOM)
+        epoch = of_type(wall.drain(), "snapshot")[-1]["epoch"]
+
+        async def go(request: str, change: dict[str, Any]) -> None:
+            h.ha.ack_context = f"ctx-{request}"
+            await wall.send(intent(epoch, SHADE, "position", {"percent": 50}, request=request))
+            assert statuses(wall) == ["accepted"]
+            h.ha.push_raw_event({"c": {SHADE: {"+": {**change, "c": f"ctx-{request}"}}}})
+            await h.clock.advance(0)
+
+        await go("first", {"s": "opening", "a": {"current_position": 50}})
+        assert statuses(wall) == ["confirmed"]
+        # HA sends only what changed, and the position did not.
+        await go("again", {"s": "open"})
+        assert statuses(wall) == ["confirmed"]
+        await wall.send(intent(epoch, SHADE, "position", {"percent": 75}, request="next"))
+        assert statuses(wall) == ["accepted"]
+        # Somewhere else, a bare state proves nothing.
+        h.ha.push_raw_event({"c": {SHADE: {"+": {"s": "closed", "c": "ctx-again"}}}})
+        await h.clock.advance(0)
+        assert statuses(wall) == []
 
 
 @async_test
@@ -297,7 +390,9 @@ async def test_stop_reaches_a_shade_that_does_not_report_the_move_the_panel_star
     async with harness() as h:
         first, second = await h.display(view=ROOM), await h.display(SECOND, view=ROOM)
         epochs = [of_type(display.drain(), "snapshot")[-1]["epoch"] for display in (first, second)]
-        h.ha.apply_service_calls = False  # HA says "open" all the way
+        if name == "tilt":
+            await lower(h)
+        h.ha.apply_service_calls = False  # HA says the same state all the way
         await first.send(intent(epochs[0], SHADE, name, args, request="move"))
         assert results(first.drain()) == [("move", "accepted")]
         await second.send(intent(epochs[1], SHADE, "position", {"percent": 10}, request="another"))
@@ -309,7 +404,7 @@ async def test_stop_reaches_a_shade_that_does_not_report_the_move_the_panel_star
         assert sorted(answers) == [("move", "interrupted"), ("stop", "accepted"), ("stop", "confirmed")]
         assert [call["service"] for call in h.ha.service_calls] == [service, "stop_cover"]
         # The shade is free again at once, and the old move never answers a second time.
-        await first.send(intent(epochs[0], SHADE, "shade_close", {}, request="next"))
+        await first.send(intent(epochs[0], SHADE, "shade_open" if name == "tilt" else "shade_close", {}, request="next"))
         assert results(first.drain()) == [("next", "accepted")]
         assert results(await h.tick(first, 31)) == [("next", "error")]
 

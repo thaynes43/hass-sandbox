@@ -29,7 +29,7 @@ async function checkCard(wall, name, group, reply, exercise) {
       return route.fulfill({ json: { players: [] } })
     }
     calls.push({ method: request.method(), epoch: request.headers()['x-panel-epoch'], payload })
-    const result = reply(payload.body)
+    const result = await reply(payload.body)
     await route.fulfill(typeof result === 'number' ? { status: result, body: '' } : { json: result })
   }
   await page.route(endpoint, intercept)
@@ -92,14 +92,27 @@ async function countdown(wall) {
   const { id } = wall
   const revision = 'a'.repeat(24)
   let saved = false
-  await checkCard(wall, 'countdown', 'timers', body => {
+  let answer
+  const held = new Promise(resolve => { answer = resolve })
+  await checkCard(wall, 'countdown', 'timers', async body => {
+    await held
     if (body.op === 'interval') {
       saved = true
       return { requested: true }
     }
     return { revision: saved ? 'b'.repeat(24) : revision, seconds: saved ? 31 : 30, rows: [], canAdd: true }
   }, async calls => {
-    await id('countdown-manage').tap()
+    // The button is there before the answer, and the answer moves nothing below it.
+    const manage = id('countdown-manage')
+    await manage.waitFor()
+    assert.ok(await manage.isDisabled(), 'no countdown can be managed before the answer')
+    await id('detail').evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
+    const place = () => id('countdown-detail').evaluate(page => page.getBoundingClientRect().y)
+    const before = await place()
+    answer()
+    await wall.page.waitForFunction(() => !document.querySelector('[data-testid=countdown-manage]')?.disabled)
+    assert.equal(await place(), before, 'the countdown stays where it opened')
+    await manage.tap()
     const editor = id('countdown-editor')
     const save = button(editor, 'Save interval')
     assert.ok(await save.isDisabled())
@@ -108,6 +121,10 @@ async function countdown(wall) {
     await editor.getByText(/Interval saved/).waitFor()
     assert.ok(await save.isDisabled())
     assert.deepEqual(calls(), [read, read, { op: 'interval', revision, seconds: 31 }, read])
+  })
+  await checkCard(wall, 'countdown', 'timers', () => 503, async () => {
+    await id('countdown-detail').waitFor()
+    await id('countdown-manage').waitFor({ state: 'detached' })
   })
 }
 
@@ -372,23 +389,183 @@ async function movies(wall) {
   })
 }
 
+/** A menu can be slow, late or never come. The buttons stay in place, and a tap is sent once. */
+async function lunch(wall, send) {
+  const { id, page } = wall
+  const sheet = id('detail')
+  const part = name => sheet.locator(`[data-testid^="lunch-${name}-"]`)
+  const [older, newer, settings, heading] = ['load-previous', 'load-next', 'settings', 'month'].map(part)
+  const [back, on] = ['previous', 'next'].map(part)
+  const line = sheet.getByRole('status')
+  const [year, month] = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()).split('-').map(Number)
+  let steps = 0
+  let refused = false
+  const at = () => new Date(Date.UTC(year, month - 1 + steps)).toISOString().slice(0, 7)
+  const report = extra => ({ revision: at(), months: [{ title: 'West', month: at(), previous: true, next: true }], ...extra })
+  // Every answer that takes time is held until the check gives it.
+  const asked = []
+  let heard
+  const answer = async (value, moved = 0) => {
+    if (!asked.length) await new Promise(resolve => { heard = resolve })
+    steps += moved
+    asked.shift()(typeof value === 'number' ? value : report(value))
+  }
+  const greyed = async (keys = [older, newer]) => {
+    for (const key of keys) assert.ok(await key.isDisabled(), 'a button is grey in place')
+    assert.ok(await settings.isDisabled(), 'Settings stay in place')
+    // A second tap lands on a grey button and sends nothing.
+    await newer.tap({ force: true })
+  }
+  const shows = async () => {
+    await page.locator('[data-testid^="lunch-load-next-"]:enabled').waitFor()
+    assert.equal(await heading.getAttribute('data-month'), at())
+    assert.ok(await settings.isEnabled())
+  }
+  const waiting = { waiting: true, note: 'The menu is still on its way.' }
+  const more = (direction = 'next') => ({ op: 'month', revision: at(), school: 'West', direction })
+  const wait = { op: 'read', wait: true }
+  const sent = [read]
+  await send('week ok')
+  await checkCard(wall, 'lunch', 'lunch', body => {
+    if (body.op === 'read' && !body.wait) return refused ? 403 : report()
+    return new Promise(resolve => {
+      asked.push(resolve)
+      heard?.()
+    })
+  }, async calls => {
+    await button(sheet, 'West').tap()
+    // There at once.
+    sent.push(more())
+    await newer.tap()
+    await answer({}, 1)
+    await shows()
+    assert.equal(await line.count(), 0)
+    // Slow: the month says so and the arrows are grey until it is there.
+    sent.push(more('previous'))
+    await older.tap()
+    await line.filter({ hasText: 'Loading menu…' }).waitFor()
+    await sheet.locator('.lunch-month[aria-busy="true"]').waitFor()
+    await greyed([older, newer, back, on])
+    await answer({}, -1)
+    await shows()
+    // Late: the line changes, another view can be opened, and the menu appears by itself.
+    sent.push(more(), wait, wait)
+    await newer.tap()
+    await answer(waiting)
+    await line.filter({ hasText: waiting.note }).waitFor()
+    await sheet.locator('.lunch-month[aria-busy="false"]').waitFor()
+    await greyed()
+    await part('tabs').getByRole('button').first().tap()
+    await part('week').waitFor()
+    await answer(waiting)
+    await line.filter({ hasText: waiting.note }).waitFor()
+    await button(sheet, 'West').tap()
+    await greyed()
+    await answer({}, 1)
+    await shows()
+    assert.equal(await line.count(), 0)
+    // Late, and the person browses on meanwhile: the menu is there, and nobody is taken away from a page.
+    sent.push(more(), wait)
+    const reading = new Date(Date.UTC(year, month - 1)).toISOString().slice(0, 7)
+    await newer.tap()
+    await answer(waiting)
+    await line.filter({ hasText: waiting.note }).waitFor()
+    await back.tap()
+    await answer({}, 1)
+    await page.locator('[data-testid^="lunch-load-next-"]:enabled').waitFor()
+    assert.equal(await heading.getAttribute('data-month'), reading)
+    assert.equal(await line.count(), 0)
+    await on.tap()
+    await shows()
+    // Never: the month that was there stays, and the buttons come back.
+    sent.push(more(), wait)
+    await newer.tap()
+    await answer(waiting)
+    await answer({ note: 'The menu did not arrive. Try again.' })
+    await line.filter({ hasText: 'The menu did not arrive. Try again.' }).waitFor()
+    await shows()
+    // It comes after all: it opens by itself and the line goes.
+    sent.push(read)
+    steps += 1
+    await send('week lunch_long')
+    await page.locator(`[data-testid^="lunch-month-"][data-month="${at()}"]`).waitFor()
+    await shows()
+    assert.equal(await line.count(), 0)
+    // Only the school a menu was sent for is dimmed.
+    sent.push(more())
+    await newer.tap()
+    await sheet.locator('.lunch-month[aria-busy="true"]').waitFor()
+    await button(sheet, 'East').tap()
+    await sheet.locator('.lunch-month[aria-busy="false"]').waitFor()
+    await line.filter({ hasText: 'Loading menu…' }).waitFor()
+    await button(sheet, 'West').tap()
+    await sheet.locator('.lunch-month[aria-busy="true"]').waitFor()
+    await answer({}, 1)
+    await shows()
+    // A lost answer: the panel looks once, and never sends the command again.
+    sent.push(more(), read)
+    await newer.tap()
+    await answer(504)
+    await line.filter({ hasText: 'Could not confirm the new menu.' }).waitFor()
+    await shows()
+    // A save that is not confirmed keeps Settings, and shows the schools as they are.
+    const titles = ['West', 'East', 'North']
+    sent.push({ op: 'settings' }, { op: 'save', revision: at(), indices: [0, 1, 2] }, read)
+    await settings.tap()
+    await answer({ choices: titles.map((title, index) => ({ title, selected: index < 2 })) })
+    await sheet.getByLabel('North').tap()
+    await part('save').tap()
+    await line.filter({ hasText: 'Saving schools…' }).waitFor()
+    assert.ok(await part('save').isDisabled())
+    await answer(504)
+    await line.filter({ hasText: 'Could not confirm your school selection.' }).waitFor()
+    await part('week').waitFor()
+    assert.ok(await settings.isEnabled())
+    await button(sheet, 'West').tap()
+    // Only a refused look takes the controls away.
+    sent.push(more(), read)
+    refused = true
+    await newer.tap()
+    await answer(504)
+    await line.filter({ hasText: 'Reopen Lunch to check.' }).waitFor()
+    assert.equal(await newer.count() + await settings.count(), 0)
+    assert.deepEqual(calls(), sent)
+  })
+}
+
 async function calendar(wall) {
-  const { id } = wall
+  const { id, page } = wall
   const bounds = { start: '2028-02-01', end: '2028-03-01' }
   const revision = 'a'.repeat(32)
   const selected = 'b'.repeat(32)
-  const event = { title: 'Family picnic', location: '', notes: '', start: '2028-02-29', end: bounds.end }
+  const moved = 'd'.repeat(32)
+  const event = { title: 'Family picnic', location: 'Park', notes: '', start: '2028-02-29', end: bounds.end }
+  // Sent but not seen in time, refused because the calendar moved on, and saved.
+  const adds = [{ confirmed: false }, 409, { confirmed: true }]
+  const deletions = [504, 409]
   let saved = false
+  let current = revision
+  let refused = false
   await checkCard(wall, 'calendar', 'calendar', body => {
     if (body.op === 'create') {
-      saved = true
-      return { confirmed: true }
+      const reply = adds.shift()
+      if (reply === 409) current = moved
+      saved = reply.confirmed === true
+      return reply
     }
-    if (body.op === 'delete') return 409
+    if (body.op === 'delete') {
+      const reply = deletions.shift()
+      refused = reply === 409
+      return reply
+    }
+    if (refused) {
+      refused = false
+      return 503
+    }
     return {
       ...bounds, today: '2028-02-01',
       calendars: [{
-        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : revision,
+        source: 'family', label: 'Family', available: true, create: true, revision: saved ? 'c'.repeat(32) : current,
         events: saved ? [{ ...event, revision: selected, recurring: false, edit: true, remove: true }] : [],
       }],
     }
@@ -409,24 +586,47 @@ async function calendar(wall) {
     await button(browser, '+ Add event').tap()
     assert.equal(await editor.getByLabel('Start date', { exact: true }).inputValue(), '2028-02-29', 'an event starts on the open day')
     assert.ok(await id('calendar-submit').isDisabled(), 'an untitled event is incomplete')
-    await editor.getByLabel('Title', { exact: true }).fill('Family picnic')
+    await editor.getByLabel('Title', { exact: true }).fill(event.title)
+    await editor.getByLabel('Location', { exact: true }).fill(event.location)
+    const add = { ...bounds, op: 'create', source: 'family', revision, event }
+    for (const [notice, sent, offline] of [
+      ['Not confirmed. It was sent and may still appear. Trying again only checks.', [add]],
+      ['Not confirmed. Check the calendar, then try again.', [add], true],
+      ['Not saved. Calendar changed or event already exists.', [add, add, { ...read, ...bounds }]],
+    ]) {
+      if (offline) await page.route(endpoint, route => route.abort(), { times: 1 })
+      await id('calendar-submit').tap()
+      await browser.getByText(notice, { exact: true }).waitFor()
+      assert.equal(await editor.getByLabel('Title', { exact: true }).inputValue(), event.title, 'what was typed stays')
+      assert.equal(await editor.getByLabel('Location', { exact: true }).inputValue(), event.location, 'what was typed stays')
+      assert.deepEqual(calls(), [read, ...sent])
+    }
     await id('calendar-submit').tap()
     await browser.getByText('Event saved.', { exact: true }).waitFor()
     await id('calendar-list').getByText('Family picnic', { exact: true }).tap()
     await button(editor, 'Delete…').tap()
     await editor.getByRole('alert').waitFor()
     await button(editor, 'Cancel').tap()
-    assert.deepEqual(calls(), [read, { ...bounds, op: 'create', source: 'family', revision, event }, { ...read, ...bounds }])
+    assert.deepEqual(calls().slice(4), [{ ...add, revision: moved }, { ...read, ...bounds }])
     await button(editor, 'Delete…').tap()
     await button(editor, 'Confirm delete').tap()
-    await browser.getByText(/Calendar changed or event already exists/).waitFor()
-    assert.deepEqual(calls().slice(3), [{ ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }])
-    assert.equal(await id('calendar-submit').count(), 0)
-    // The refusal hides the open day, so the arrows must load dates again instead of moving that day.
+    // Nothing here may say that a deletion will still appear, or that it was not sent.
+    await browser.getByText('Not confirmed. Check the calendar, then try again.', { exact: true }).waitFor()
+    await button(editor, 'Confirm delete').tap()
+    await browser.getByText('Not saved. Calendar changed or event already exists.', { exact: true }).waitFor()
+    const deletion = { ...bounds, op: 'delete', source: 'family', revision: selected, confirm: true }
+    assert.deepEqual(calls().slice(6), [deletion, deletion])
+    assert.equal(await id('calendar-submit').count(), 1, 'a refusal keeps the event open')
+    // Leaving it reads the dates again. When that fails too, the open day is hidden,
+    // so the arrows must load dates instead of moving that day.
+    await button(editor, 'Cancel').tap()
+    await button(editor, 'Back to dates').tap()
+    await browser.getByText(/Could not load these dates/).waitFor()
+    assert.deepEqual(calls().slice(8), [{ ...read, ...bounds }])
     await button(browser, 'Next').tap()
     await id('calendar-day-2028-02-29').waitFor()
-    assert.deepEqual(calls().slice(4), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
-    assert.equal(await browser.getByText(/Calendar changed or event already exists/).count(), 0)
+    assert.deepEqual(calls().slice(9), [{ ...read, start: '2028-02-27', end: '2028-04-02' }])
+    assert.equal(await browser.getByText(/Not saved/).count(), 0)
   })
 }
 
@@ -600,7 +800,21 @@ async function music(wall) {
     revision: '2'.repeat(32), percent: 40, actions: ['volume', 'off'],
   }
   let updated = false
-  await checkCard(wall, 'music', 'music', body => {
+  let answer
+  let held = new Promise(resolve => { answer = resolve })
+  const detail = id('detail')
+  // Where the keys, the slider, the launch and the list stand, once the sheet itself has come to rest.
+  const places = async () => {
+    await detail.evaluate(async sheet => { await Promise.allSettled(sheet.getAnimations().map(each => each.finished)) })
+    return detail.evaluate(sheet => Object.fromEntries(
+      ['music-previous', 'music-toggle', 'music-next', 'music-mute', 'volume-slider', 'music-launch', 'Speakers'].map(name => {
+        const { x, y, width, height } = sheet.querySelector(`[data-testid="${name}"], [aria-label="${name}"]`).getBoundingClientRect()
+        return [name, [x, y, width, height].map(Math.round)]
+      })))
+  }
+  const launch = detail.getByTestId('music-launch')
+  await checkCard(wall, 'music', 'music', async body => {
+    await held
     if (body.op === 'volume') {
       updated = true
       return { sent: true }
@@ -609,7 +823,14 @@ async function music(wall) {
   }, async calls => {
     const writes = () => calls().filter(body => body.op !== 'read')
     const slider = id('detail').getByTestId('volume-slider')
-    await id('detail').locator('[data-testid="volume-slider"][aria-valuenow="1"]').waitFor()
+    await launch.waitFor()
+    assert.equal(await launch.locator('xpath=ancestor::*[@inert]').count(), 1, 'the launch waits for its address')
+    const before = await places()
+    answer()
+    await detail.locator('[data-testid="volume-slider"][aria-valuenow="1"]').waitFor()
+    await id('music-player').nth(1).waitFor()
+    assert.equal(await launch.locator('xpath=ancestor::*[@inert]').count(), 0)
+    assert.deepEqual(await places(), before, 'the answer moves nothing')
     await volumeFill(slider, 1)
     await slider.focus()
     await page.keyboard.down('Home')
@@ -628,6 +849,8 @@ async function music(wall) {
     await slider.focus()
     await page.keyboard.down('ArrowRight')
     await volumeFill(slider, 41)
+    assert.notEqual(await id('music-note').innerText(), '')
+    assert.deepEqual(await places(), before, 'nor does the note beside the launch')
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [], 'choosing, cancelling and previewing must all stay local')
     await page.keyboard.up('ArrowRight')
@@ -636,6 +859,29 @@ async function music(wall) {
     assert.equal(await slider.getAttribute('aria-valuetext'), '41%')
     assert.deepEqual(writes(), [{ op: 'volume', player: other.id, revision: other.revision, percent: 41 }])
     assert.deepEqual(calls().at(-1), read)
+  })
+  // The next sheet starts with the list it had, grey.
+  held = new Promise(resolve => { answer = resolve })
+  await checkCard(wall, 'music', 'music', async () => {
+    await held
+    return { launcher: musicRoot, players: [first, other] }
+  }, async calls => {
+    const rows = id('music-player')
+    await rows.nth(1).waitFor()
+    assert.deepEqual(await rows.evaluateAll(all => all.map(row => [!!row.closest('[inert]'), row.getAttribute('aria-pressed')])), [[true, 'true'], [true, 'false']])
+    const before = await places()
+    answer()
+    await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()
+    assert.ok(await rows.nth(1).isEnabled())
+    assert.deepEqual(await places(), before, 'the answer moves nothing the second time')
+    assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
+  })
+  // An answer nobody can read ends the sheet. What waited for it goes, instead of staying grey for good.
+  await checkCard(wall, 'music', 'music', () => ({ players: 'none' }), async calls => {
+    await detail.locator('[aria-label="Speakers"]:not([inert])').waitFor()
+    assert.deepEqual([await launch.count(), await id('music-player').count()], [0, 0])
+    assert.ok(await detail.getByTestId('music-toggle').isDisabled())
+    assert.deepEqual(calls().filter(body => body.op !== 'read'), [])
   })
 }
 
@@ -646,6 +892,7 @@ async function musicViewer(display) {
   // The sheet's own line. The plain row, there until the sheet has loaded, says it in other words.
   await sheet.locator('p.volume').filter({ hasText: 'Volume 25%' }).waitFor()
   assert.equal(await sheet.locator('button, [role=slider]').count(), 0)
+  assert.equal(await display.id('detail').getByLabel('Speakers', { exact: true }).count(), 0, 'and no place is kept for a list')
   await back(display)
 }
 
@@ -658,6 +905,7 @@ async function homeCards(wall, spectator, send) {
   await lateNotice(wall, send)
   await movies(wall)
   await calendar(wall)
+  await lunch(wall, send)
   await music(wall)
   await musicViewer(spectator)
 }

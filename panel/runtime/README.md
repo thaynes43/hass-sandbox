@@ -93,6 +93,10 @@ already grants. It needs no new grant, and only the control displays get them:
 | Known shade open and close, both | `position` and `tilt`, whole percents |
 | Speaker `volume` | `next`, `previous` and `mute` |
 
+Most shades tilt only with the cloth down, and a tilt sent to an open one could
+run it all the way down. So `tilt` is refused unless the shade reports position
+0, or a tilt above 0 while it is neither opening nor closing.
+
 A command exists only while the device reports that it supports it, and only
 inside the range it reports. Locks, garage doors, thermostats, scenes, switches
 and Home get nothing. A cover that reports itself as a garage, door or gate is
