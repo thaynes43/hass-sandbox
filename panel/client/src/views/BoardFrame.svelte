@@ -10,7 +10,7 @@
 <span class="vb" data-testid="board-frame" role="img" aria-label={description}>
   {#each frame as cell, at (at)}
     <span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>
-  {/each}{#if note}<strong>{note}</strong>{/if}
+  {/each}{#if note}<span class="say">{note}</span>{/if}
 </span>
 
 <style>
@@ -43,11 +43,14 @@
     color: #fff;
     font: 620 calc(var(--flap) * 1.46) / 1 var(--font);
   }
-  :global(.vb > strong) {
+  :global(.vb > .say) {
     position: absolute;
     top: 50%;
     left: 50%;
+    width: auto;
+    height: auto;
     max-width: 90%;
+    margin: 0;
     padding: 0.5em 1em;
     transform: translate(-50%, -50%);
     border-radius: 2em;

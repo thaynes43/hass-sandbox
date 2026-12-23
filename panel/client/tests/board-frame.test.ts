@@ -229,7 +229,7 @@ test('a board with nothing to show says why, and never shows a raw reading', asy
   assert.equal(boardNote(board({ boardFrame: BLANK, boardStatus: { sleeping: false } })), '')
   // The line sits on blank flaps, which are all still there, and names the picture.
   const { html } = await drawn(undefined, 'Vestaboard is not reporting')
-  assert.match(html, /aria-label="Vestaboard is not reporting">(?:<span> <\/span>){132}<strong[^>]*>Vestaboard is not reporting<\/strong><\/span>$/)
+  assert.match(html, /aria-label="Vestaboard is not reporting">(?:<span> <\/span>){132}<span class="say">Vestaboard is not reporting<\/span><\/span>$/)
 })
 
 test('the grid has 132 cells in order: one character each, and a colour in place of its letter', async () => {
@@ -254,7 +254,7 @@ test('the grid has 132 cells in order: one character each, and a colour in place
 test('the view is text in spans only: nothing to press, load or inject', () => {
   assert.deepEqual(compile(view, { filename: 'BoardFrame.svelte', generate: 'client' }).warnings, [])
   const markup = view.replace(/<(script|style)[\s\S]*?<\/\1>/g, '')
-  assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span', 'strong'])
+  assert.deepEqual([...new Set([...markup.matchAll(/<([A-Za-z][\w-]*)/g)].map((tag) => tag[1]))], ['span'])
   assert.doesNotMatch(view, /\bon[a-z]+=|href|src=|tabindex|style=|url\(|\{@html|innerHTML|\bfetch\b|import\(|https?:|console/)
   assert.ok(markup.includes('{#each frame as cell, at (at)}'))
   assert.ok(markup.includes("<span data-color={cell > 'Z' ? cell : undefined}>{cell > 'Z' ? '' : cell}</span>"))
