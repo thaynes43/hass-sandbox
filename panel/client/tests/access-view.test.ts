@@ -10,7 +10,7 @@ import { describe, readView, type AttributeValue, type Entry, type EntryCache } 
 // Read-only garage and locks detail (OP1167). Every key, label, kind and state below is made up.
 const NOW = new Date(2031, 4, 6, 9, 30).getTime()
 
-type Raw = { label: string; group: string; kind: string; state: string | null; attributes: Record<string, AttributeValue> }
+type Raw = { label: string; group: string; kind: string; state: string | null; attributes: Record<string, AttributeValue>; pending?: unknown }
 
 function raw(kind: string, state: string | null, attributes: Record<string, AttributeValue> = {}, group = 'locks', label = 'Sample'): Raw {
   return { label, group, kind, state, attributes }
@@ -522,6 +522,21 @@ test('a lock that was asked to move, or gave up, is never All OK', () => {
   for (const [change, home, status, flag] of cases) {
     const shown = house(change)
     assert.deepEqual([shown.home, shown.status, shown.flag], [home, status, flag])
+  }
+})
+
+test('a missing lock leaves the others their own request and error, and the card never says All OK', () => {
+  for (const missing of Object.keys(HOUSE).filter((key) => HOUSE[key as keyof typeof HOUSE].kind === 'lock')) {
+    for (const [pending, value, flag] of [['unlocking', 'Unlocking', 'warn'], ['error', 'Error', 'fail']]) {
+      const left = Object.entries(HOUSE).filter(([key]) => key !== missing)
+      const model = Object.fromEntries(left.map(([key, row]) =>
+        [key, row.kind === 'lock' ? { ...row, state: 'locked', expectUnlocked: undefined, pending } : row]))
+      const { tiles, counts } = accessSheet(entriesOf(model, 'locks'), NOW)
+      const locks = tiles.filter((tile) => tile.entry.kind === 'lock')
+      assert.deepEqual(locks.map((tile) => [tile.value, tile.flag]), Array(3).fill([value, flag]), `without ${missing}`)
+      assert.equal(counts[0].flag, flag)
+      assert.ok(counts.every((count) => count.text !== 'All OK'))
+    }
   }
 })
 

@@ -23,7 +23,7 @@
   .degrees { font-weight: 400; }
   .set { overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: max(12px, 0.75em); font-weight: 400; }
   .floor[data-active='heating'] .set { color: var(--warm); }
-  .floor[data-active='cooling'] .set { color: var(--primary); }
+  .floor[data-active='cooling'] .set { color: var(--cool); }
   [data-tone='na'] .current { color: var(--muted); }
   .told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .word { margin-right: 0.25em; }

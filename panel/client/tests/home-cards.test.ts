@@ -68,3 +68,15 @@ test('Garage, Locks, Cameras and Climate share one short card, and a state has o
     assert.match(selector, /:not\([^]*\.tint, \.warn, \.fail\)/, selector)
   }
 })
+
+test('heating, cooling and moving keep one color each in every palette', () => {
+  for (const token of ['--warm', '--cool', '--moving']) {
+    const [[selector, value], ...others] = declarations(stylesheet, token, () => true)
+    assert.equal(selector, ':root', token)
+    assert.match(value, /^light-dark\(#[\da-f]{6}, #[\da-f]{6}\)$/, token)
+    assert.deepEqual(others, [], `no palette changes ${token}`)
+  }
+  assert.deepEqual(declarations(stylesheet, 'background', (selector) => selector === '.busy'), [['.busy', 'var(--moving)']])
+  assert.match(view('EntryControls'), /button\[aria-busy='true'\] \{ background: var\(--moving\)/)
+  assert.match(view('ClimateGlance'), /data-active='heating'\] \.set \{ color: var\(--warm\)[^]*data-active='cooling'\] \.set \{ color: var\(--cool\)/)
+})
