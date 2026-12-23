@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tileRequest, timerEpoch } from '../core/card-actions.ts'
   import { createTimerControls, type SlotControls, type TimerOp } from '../core/timer-actions.ts'
-  import { timerFacts } from '../core/timer-facts.ts'
+  import { timerFacts, timerName } from '../core/timer-facts.ts'
   import { pageChime } from '../core/timer-chime.ts'
   import type { TimerBoard, TimerSlot, TimerSlotView } from '../core/timer-view.ts'
   import Icon from '../shell/Icon.svelte'
@@ -39,9 +39,7 @@
   function open() {
     if (!$detail) detail.set({ title: 'Timers', group: 'timers' })
   }
-  // A timer nobody named is "Timer 3" here, as in what people say to it.
-  const called = (name: string) => name.replace(/^Kitchen timer (?=\d)/, 'Timer ')
-  const done = (name: string) => /\btimer( \d+)?$/i.test(name) ? `${called(name)} done` : `${name} timer done`
+  const done = (name: string) => /\btimer( \d+)?$/i.test(name) ? `${timerName(name)} done` : `${name} timer done`
 </script>
 
 {#snippet button(slot: TimerSlot, op: TimerOp, name: string, text: string, act?: () => void, busy = false, armed = false)}
@@ -83,7 +81,7 @@
           {@const facts = timerFacts(row, $now)}
           <span class="kt-head">
             {#if lone}<span class="badge tint"><Icon name="timers" /></span>{/if}
-            <span class="kt-name">{called(row.name)}</span>
+            <span class="kt-name">{timerName(row.name)}</span>
             <span class="kt-meta" role="status">
               {#if note}<span>{armed && !lone ? 'Tap once more' : note}</span>{:else}{#if facts.total}<span>{facts.total}{#if facts.note}&nbsp;·&nbsp;{/if}</span>{/if}<span>{facts.note}</span>{/if}
             </span>

@@ -495,7 +495,7 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   assert.match(detail.source, /data-testid="detail-\{slot\.timer\.key\}"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.ring\.key\}"/)
   assert.equal(detail.source.match(/data-testid="detail-\{/g)?.length, 2)
-  assertFactCard(detail.source, /\{#each board\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
+  assertFactCard(detail.source, /\{#each others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
   assert.ok(detail.names.filter((name) => name === 'h2').length >= 2)
   for (const { names } of [detail, factCard, facts]) {
     assert.deepEqual(names.filter((name) => !allowed.has(name)), [])
