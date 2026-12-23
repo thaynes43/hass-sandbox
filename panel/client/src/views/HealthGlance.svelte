@@ -9,7 +9,7 @@
 
 <span class="checkers" data-testid="health-glance">
   {#each ['dependency', 'checker'] as kind (kind)}
-    <span class={kind}>
+    <span class="{kind}">
       {#each entries.filter((entry) => entry.kind === kind) as entry (entry.key)}
         {@const state = entry.state ?? 'unknown'}
         <!-- When its oldest failing result began, in epoch seconds. The gateway sends it with a failing check only. -->
