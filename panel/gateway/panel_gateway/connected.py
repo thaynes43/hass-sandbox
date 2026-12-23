@@ -29,9 +29,10 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 The Home locks group may mark the lock expected to be unlocked with
 ``expectUnlocked: true`` when it binds the complete wall-display entry lock set.
-Each of those locks, alone or not, may also carry attributes.last_changed, as the garage covers do,
-and ``pending`` (locking, unlocking or error) from its own request helper, only when
-Home binds that helper too (see lock_pending).
+Any lock may also carry ``pending`` (locking, unlocking or error), which the gateway adds
+for the wall's request helper that Home binds beside it, or for a panel's own command
+(see entry_locks). A lock's change time is never sent: HA counts a return from an outage
+as a change, so the time would be wrong for every lock after each one.
 Room scenes carry a last activation in household time or a null reading.
 The unknown flag distinguishes an unreported activation from a missing scene.
 The Home health binding of the health check publisher keeps its own reading; beside it
@@ -272,7 +273,6 @@ _ENTRY_LOCK_PENDING = {
     "lock.bulkhead_lock": "input_select.bulkhead_lock_pending",
     "lock.mudroom_door_lock": "input_select.mudroom_lock_pending",
 }
-_LOCK_ARRIVAL = {"locking": "locked", "unlocking": "unlocked"}
 # ImmichFetcherApp publishes this sensor with state "idle", "fetching" or "error" and
 # timezone-aware ISO last_fetch / next_fetch beside an int last_fetch_count, people,
 # album, filter and path details. Only these three keys are retained (OP1311).
@@ -354,6 +354,9 @@ class ConnectedFeature(FeatureSpec):
         notices: list[dict[str, str | bool | int]] = []
         paused: bool | None = None
         attrs: dict[str, AttributeValue] = {}
+        # The deployed dashboard hides both school cards while this input is off. An input
+        # that is missing or unknown is a fault, and is never read as a day off.
+        season = states.get(self.season) if self.season and self.group in ("lunch", "schedule") else None
         if not isinstance(state, str) or state in _NO_STATE:
             state = None  # unavailable or loading is never rendered as a reading
         elif self.group == "timers" and self.entity in _KITCHEN_TIMER_NAME_ENTITIES and _ENTITY_ID_IN_TEXT.search(state):
@@ -373,7 +376,7 @@ class ConnectedFeature(FeatureSpec):
                         value = attribute_value(reported[key])
                     if value is not None:
                         attrs[key] = value
-            if self.last_changed and self.kind in ("cover", "lock"):
+            if self.last_changed and self.kind == "cover":
                 changed = last_changed_text(reported.get(LAST_CHANGED_MARKER))
                 if changed is not None:
                     attrs["last_changed"] = changed
@@ -395,12 +398,13 @@ class ConnectedFeature(FeatureSpec):
                 rejected = self.group == "schedule" and any(
                     value is REJECTED_SCHEDULE_FIELD for value in reported.values()
                 )
-                if rejected or (school_summary and (not self.season or states.get(self.season) != "on")):
+                if rejected or (school_summary and season not in ("on", "off")):
                     state = None
                     attrs.clear()
                 elif lunch_error or state not in ("error", "failed", "stale"):
                     now = datetime.now(UTC)
-                    # Apply the same positive season and selection gates to detail.
+                    # Apply the same season and selection gates to detail. A day out of
+                    # season keeps the next listed menu and rotation, marked schoolOut.
                     # A valid later menu can exist without a summary for today.
                     if self.group == "lunch":
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
@@ -425,6 +429,9 @@ class ConnectedFeature(FeatureSpec):
                         if school_summary and not lunch_error:
                             state = None
                             attrs.clear()
+        if season == "off":
+            state = None  # The listings stay; a day off has no summary or fault of its own.
+            attrs.clear()
         # The declared contact type is needed even with no reading. Never keep
         # a previous measurement or message alongside unknown/unavailable.
         if (state is None and self.group in ("garage", "locks") and self.kind == "binary_sensor"
@@ -446,13 +453,6 @@ class ConnectedFeature(FeatureSpec):
             result["garageCamera"] = True
         if self.expect_unlocked:
             result["expectUnlocked"] = True
-        if self.pending_helper is not None:
-            asked = lock_pending(
-                state, (attributes or {}).get(self.entity, {}).get(LAST_CHANGED_MARKER),
-                states.get(self.pending_helper), (attributes or {}).get(self.pending_helper, {}).get(LAST_CHANGED_MARKER),
-            )
-            if asked is not None:
-                result["pending"] = asked
         if self.glance is not None:
             result[_GLANCE_LABEL_KEY], result[_GLANCE_ORDER_KEY] = self.glance
         if self.glance_words is not None:
@@ -478,6 +478,8 @@ class ConnectedFeature(FeatureSpec):
                 # OP1327: a row with an approved poster gains an opaque ``art``; the path stays here.
                 result["movieRows"] = art_rows(movies)
                 result["movieCategories"] = list(movies.reported)
+        if season == "off":
+            result["schoolOut"] = True
         if days:
             result["schoolDays"] = days
         if menus:
@@ -534,23 +536,6 @@ def last_changed_text(value: object) -> str | None:
     if seconds is None:
         return None
     return datetime.fromtimestamp(seconds, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def lock_pending(state: str | None, moved: object, request: str | None, asked: object) -> str | None:
-    """What a lock's request helper adds to its reading: locking, unlocking, error or ``None``.
-
-    A jammed, moving or missing lock already says more. A request ends when the lock
-    arrives, even before the helper is reset. An error ends when the lock reports a
-    change after it, because only the wall dashboard resets the helper.
-    """
-    if state not in _LOCK_ARRIVAL.values():
-        return None
-    if request in _LOCK_ARRIVAL:
-        return None if _LOCK_ARRIVAL[request] == state else request
-    if request != "error":
-        return None
-    changed, failed = last_changed_seconds(moved), last_changed_seconds(asked)
-    return None if changed is not None and failed is not None and changed > failed else request
 
 
 def fetch_time(value: object) -> str | None:
@@ -815,7 +800,7 @@ def load_policy(data: object) -> Policy:
                         pending_helper=helper if helper in lock_helpers and bound[helper] == 1 else None,
                     )
                 elif entity in _ENTRY_LOCK_PENDING.values():
-                    feature = replace(feature, last_changed=True)  # Compared with the lock's own time, never sent.
+                    feature = replace(feature, last_changed=True)  # Dates the request, never sent.
             if view_id == "home" and feature.group == "movies" and feature.entity == _MOVIE_PUBLISHER:
                 feature = replace(feature, attributes=feature.attributes | {"categories"})
             if view_id == "home" and feature.group == "photos" and feature.entity == _PHOTO_PUBLISHER:

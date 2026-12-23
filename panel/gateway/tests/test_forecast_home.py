@@ -313,6 +313,7 @@ def test_only_a_usable_sun_is_read() -> None:
     assert sun_row(first, {"c": {"sun.sun": {"+": {"a": {"azimuth": 10, "next_setting": "t"}}}}}) == {**first, "next_setting": "t"}
     assert sun_row(first, {"c": {"sun.sun": {"+": {"s": "below_horizon"}}}}) == {**first, "state": "below_horizon"}
     assert first["state"] == "above_horizon"  # the row handed in is not changed
-    for event in ({"a": {}}, {"a": {"sun.sun": {"s": "unavailable"}}}, {"a": {"sun.sun": "x"}}, {"a": None}, None):
+    unusable: tuple[object, ...] = ({"a": {}}, {"a": {"sun.sun": {"s": "unavailable"}}}, {"a": {"sun.sun": "x"}}, {"a": None}, None)
+    for event in unusable:
         assert sun_row(None, event) is None
     assert sun_row(first, {"c": {"sun.sun": {"+": {"s": "unknown"}}}}) is None and sun_row(first, {"r": ["sun.sun"]}) is None

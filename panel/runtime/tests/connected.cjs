@@ -2584,9 +2584,10 @@ async function checkWeek(display) {
   assert.equal(current.length, 2)
   assert.ok(current.every(row => row.status === 'stale'))
   assert.equal(await menu.getAttribute('data-date'), date)
-  assert.equal(await menu.getByTestId('lunch-date').innerText(), new Intl.DateTimeFormat('en-US', {
+  // The card's heading names the day the menu is for.
+  assert.match(await lunch.getByTestId('lunch-date').innerText(), new RegExp('^(?:Today|Tomorrow|Next) · ' + new Intl.DateTimeFormat('en-US', {
     timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
-  }).format(new Date(date + 'T12:00:00Z')))
+  }).format(new Date(date + 'T12:00:00Z')) + '$'))
   assert.deepEqual(await menu.locator('.lunch-school').allTextContents(), current.map(row => row.title))
   const sections = menu.getByTestId('lunch-school-section')
   const ports = menu.getByTestId('lunch-menu-scroll')
@@ -2758,23 +2759,24 @@ async function checkWeek(display) {
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short' })
   assert.match(await scheduleRow(today).innerText(), /\bToday\b/i)
   assert.match(await scheduleRow(next).innerText(), new RegExp(`\\b${weekday.format(new Date(next))}`, 'i'))
-  for (const { date, day, icons } of expectedSchedule) {
+  for (const { date, day, icons, note } of expectedSchedule) {
     const row = scheduleRow(date)
     assert.deepEqual(await row.locator('.rotation-day > span').allTextContents(), ['Day', String(day)])
     await row.locator(`[data-icon="${icons[0]}"]`).waitFor()
-    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)), icons)
+    assert.deepEqual(await row.locator('[data-icon]').evaluateAll(elements => elements.map(el => el.dataset.icon)),
+      note ? [...icons, 'clock-alert'] : icons)
   }
   const dense = scheduleRow(today)
-  assert.doesNotMatch(await scheduleGlance.innerText(), /Early release/,
-    'descriptive notes stay in the detail instead of taking space from Home icons')
+  assert.equal(await dense.getByTestId('schedule-note').textContent(), 'Early release',
+    'an early release is marked beside the classes, with its words for assistive technology')
   assert.ok(await dense.locator('.rotation-icons').evaluate(el => {
     const clip = el.getBoundingClientRect()
     const icons = [...el.querySelectorAll('svg')].map(icon => icon.getBoundingClientRect())
-    return icons.length === 9 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
+    return icons.length === 10 && el.scrollWidth <= el.clientWidth + 1 && icons.every(icon =>
       icon.width >= 16 && icon.height >= 16 && icon.left >= clip.left - 1 && icon.right <= clip.right + 1 &&
       icon.top >= clip.top - 1 && icon.bottom <= clip.bottom + 1) &&
       Math.max(...icons.map(icon => icon.width)) - Math.min(...icons.map(icon => icon.width)) <= 1
-  }), 'all nine icons remain fully visible with equal sizes')
+  }), 'all nine classes and the note remain fully visible with equal sizes')
   await schedule.getByText(/^Partial$/i).waitFor()
   assert.ok(await within(schedule), 'the two schedule rows fit the fixed slot')
   assert.doesNotMatch(await schedule.innerText(), /NeverShow/)
@@ -2811,16 +2813,16 @@ async function checkWeek(display) {
   assert.doesNotMatch(await detail.innerText(), /NeverShow/)
   await id('school-rotation-rotation').tap()
   await matrix.waitFor()
+  // Out of season the summary goes, and what the calendar lists stays, so Home can say when school is back.
   await send('week summer')
-  await matrix.waitFor({ state: 'detached' })
-  await text('Lab', false)
-  assert.equal(Object.hasOwn(rotationReport, 'scheduleCycle'), false)
+  await page.waitForFunction(() => !/Partial/.test(document.querySelector('[data-testid="school-detail"]')?.innerText ?? 'Partial'))
   assert.equal(rotationReport?.state, null)
-  assert.equal(Object.hasOwn(rotationReport, 'scheduleGlance'), false)
-  assert.equal(Object.hasOwn(rotationReport, 'schoolDays'), false)
+  assert.equal(rotationReport?.schoolOut, true)
+  assert.deepEqual(rotationReport?.scheduleGlance, expectedSchedule)
   await id('back').tap()
   await home()
-  await scheduleGlance.waitFor({ state: 'detached' })
+  assert.deepEqual(await rows.evaluateAll(elements => elements.map(el => el.dataset.date)), [today, next])
+  assert.doesNotMatch(await schedule.innerText(), /Unavailable|not updating/)
   await setPanelTime(page, null)
 
   // The shared clock checks the heartbeat on Home and inside the open sheet.

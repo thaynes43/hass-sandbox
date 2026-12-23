@@ -1,4 +1,4 @@
-import { DAY_MS, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
+import { DAY_MS, civilTime, civilToday, isoDate, longWeekday, monthDay, shortWeekday, utcFormat } from './civil.ts'
 import type { Entry as SchoolEntry, GlanceDay, LunchDay, SchoolDay } from './view-model.ts'
 
 export const WEEK_DAYS = 7
@@ -18,8 +18,10 @@ type LunchRow = Omit<SchoolDay, 'status'> & { status: SchoolDay['status'] | 'una
 export interface LunchGlance {
   /** The date of the menus shown, including when the next listing follows a break. */
   date: string
-  /** "Tuesday, December 15" or "Next · Monday, January 5". */
+  /** "Today · Tuesday, December 15", "Next · Monday, January 5" or, on a day off, "No school today · Next Mon, Jan 5". */
   heading: string
+  /** A day off with no later menu listed. The rows would only repeat that they are empty. */
+  out: boolean
   stale: boolean
   /** Every selected school, including those with no listing on that date. */
   rows: readonly LunchRow[]
@@ -27,19 +29,24 @@ export interface LunchGlance {
   mark: string
 }
 
+const NO_MENU = 'No menu listed'
+
 function lunchText(day: LunchDay | undefined): string {
   if (day?.unreadable) return 'Menu could not be read'
   return [
     day?.notice,
-    ...(day?.options ?? []).map((option, index) => `${index + 1}. ${option}`),
+    // A lone dish needs no number.
+    ...(day?.options ?? []).map((option, index, all) => (all[1] ? `${index + 1}. ` : '') + option),
     day?.includes?.length && `Includes: ${day.includes.join(' & ')}`,
-  ].filter(Boolean).join('\n') || 'No menu listed'
+  ].filter(Boolean).join('\n') || NO_MENU
 }
 
 /** Use the gateway's cutoff. Only a gap across all schools permits a later
  * date. Notices and unreadable days count as listings and stay in place.
- * Older gateways supply just the dated summary and seven-day rows. */
-export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null {
+ * Older gateways supply just the dated summary and seven-day rows. The clock
+ * and a day off only word the heading; neither chooses a date. The class
+ * calendar knows its own day, so it goes before the wider season input. */
+export function lunchGlance(entries: readonly SchoolEntry[], now = NaN, off = entries.some((entry) => entry.schoolOut)): LunchGlance | null {
   let date = ''
   let stale = false
   let next = false
@@ -69,13 +76,19 @@ export function lunchGlance(entries: readonly SchoolEntry[]): LunchGlance | null
   }
   const at = civilTime(date)
   if (at === null) return null
-  const heading = (next ? 'Next · ' : '') + fullFormat.format(at)
+  const today = civilToday(now) ?? ''
+  const empty = rows.every((row) => row.text === NO_MENU)
+  off &&= empty || date > today
+  const out = off && empty
+  const heading = off
+    ? 'No school today' + (out ? '' : ` · Next ${shortWeekday.format(at)}, ${monthDay.format(at)}`)
+    : (date === today ? 'Today · ' : today && date === shiftDate(today, 1) ? 'Tomorrow · ' : next || (today && date > today) ? 'Next · ' : '') + fullFormat.format(at)
   stale ||= rows.some(row => row.status === 'stale')
-  return { date, heading, stale, rows, mark: JSON.stringify([date, ...rows.map(row => row.title)]) }
+  return { date, heading, out, stale, rows, mark: JSON.stringify([date, ...rows.map(row => row.title)]) }
 }
 
 export interface ScheduleRow extends GlanceDay {
-  /** "Today", the weekday of a date in the next six days, or the month and day of a later one. */
+  /** "Today", "Tomorrow" or the weekday. The date stands beside it. */
   when: string
   dateLabel: string
 }
@@ -84,25 +97,37 @@ export interface ScheduleGlance {
   rows: readonly ScheduleRow[]
   /** The summary or one of the week's rows is marked partial. */
   partial: boolean
+  /** Today is reported as a day off. */
+  off: boolean
 }
+
+/** The calendar joins an occasion and its label with hyphens: "Winter Break --No School". A word such as make-up keeps its own. */
+const noteText = (note: string) => note.trim().replace(/\s*-+\s*(?=no school)|\s*--+\s*|\s+-+\s*|\s*-+\s+/gi, ' · ')
 
 /**
  * Today and the next rotation for the Schedule card. The rows are the
- * publisher's. The clock only names them, and only refuses them: null when the
- * group is not one entry, the clock is not usable or a row is before today in
- * the school's zone. The card then shows the summary text as before.
+ * publisher's and each is true for its own date, so after midnight the day that
+ * is over leaves and the next one is named again. Null when the group is not one
+ * entry, the clock is not usable or no row is left. The card then shows the
+ * summary text as before.
  */
 export function scheduleGlance(entries: readonly SchoolEntry[], now: number): ScheduleGlance | null {
   const today = civilToday(now)
-  const days = entries[0]?.scheduleGlance
-  if (entries.length !== 1 || !days || today === null || days[0].date < today) return null
-  const week = shiftDate(today, WEEK_DAYS) ?? ''
-  return {
-    rows: days.map((day) => ({
+  if (entries.length !== 1 || today === null) return null
+  const [{ scheduleGlance: days = [], schoolDays, state }] = entries
+  const tomorrow = shiftDate(today, 1)
+  const rows = days.filter((day) => day.date >= today).map((day) => {
+    const at = civilTime(day.date) ?? 0
+    return {
       ...day,
-      when: day.date === today ? 'Today' : (day.date < week ? shortWeekday : monthDay).format(civilTime(day.date) ?? 0),
-      dateLabel: monthDay.format(civilTime(day.date) ?? 0),
-    })),
-    partial: !!entries[0].state?.startsWith('Partial · ') || !!entries[0].schoolDays?.some((row) => row.status === 'partial'),
-  }
+      note: noteText(day.note),
+      when: day.date === today ? 'Today' : day.date === tomorrow ? 'Tomorrow' : longWeekday.format(at),
+      dateLabel: monthDay.format(at),
+    }
+  })
+  return rows.length ? {
+    rows,
+    partial: !!state?.startsWith('Partial · ') || !!schoolDays?.some((row) => row.status === 'partial'),
+    off: rows[0].date === today && rows[0].day === null && !rows[0].icons.length,
+  } : null
 }

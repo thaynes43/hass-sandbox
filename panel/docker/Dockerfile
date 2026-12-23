@@ -48,6 +48,7 @@ COPY --from=gateway /opt/panel/venv /opt/panel/venv
 COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/art_frame.py \
      panel/gateway/panel_gateway/countdown_style.py \
+     panel/gateway/panel_gateway/entry_locks.py \
      panel/gateway/panel_gateway/art_reference.py \
      panel/gateway/panel_gateway/board_frame.py \
      panel/gateway/panel_gateway/climate_actions.py \
@@ -93,6 +94,7 @@ COPY panel/gateway/panel_gateway/__init__.py \
      panel/gateway/panel_gateway/room_details.py \
      panel/gateway/panel_gateway/room_history.py \
      panel/gateway/panel_gateway/room_names.py \
+     panel/gateway/panel_gateway/room_shades.py \
      panel/gateway/panel_gateway/room_icons.py \
      panel/gateway/panel_gateway/room_levels.py \
      panel/gateway/panel_gateway/room_power.py \
