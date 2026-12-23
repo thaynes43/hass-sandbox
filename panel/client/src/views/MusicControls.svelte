@@ -21,8 +21,8 @@
 
   // A display that only looks gets the board as the read-only build shows it. A control display
   // keeps its keys, grey, while the connection is away, also when the sheet is opened then.
-  let known = layer?.acts
-  const acts = $derived(known = mayAct($live, known))
+  const last = { acts: layer?.acts }
+  const acts = $derived(last.acts = mayAct($live, last.acts))
 
   onMount(() => {
     const stops = [live, detail, themeOpen, foreground, assistant].map(each => each.subscribe(sheet.sync))

@@ -643,7 +643,8 @@ async function music(wall) {
 async function musicViewer(display) {
   await display.id('music-glance').locator('.words').tap()
   const sheet = display.id('detail').locator('article')
-  await sheet.getByText('Volume 25%').waitFor()
+  // The sheet's own line. The plain row, there until the sheet has loaded, says it in other words.
+  await sheet.locator('p.volume').filter({ hasText: 'Volume 25%' }).waitFor()
   assert.equal(await sheet.locator('button, [role=slider]').count(), 0)
   await back(display)
 }
