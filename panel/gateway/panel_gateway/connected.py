@@ -29,7 +29,7 @@ time HA last changed the state (``YYYY-MM-DDTHH:MM:SSZ``, OP1043 H4p), only from
 compact top-level ``lc`` the upstream kept for them (see last_changed_text).
 The Home locks group may mark the lock expected to be unlocked with
 ``expectUnlocked: true`` when it binds the complete wall-display entry lock set.
-Each lock of that set may also carry attributes.last_changed, as the garage covers do,
+Each of those locks, alone or not, may also carry attributes.last_changed, as the garage covers do,
 and ``pending`` (locking, unlocking or error) from its own request helper, only when
 Home binds that helper too (see lock_pending).
 Room scenes carry a last activation in household time or a null reading.
@@ -694,15 +694,15 @@ def kitchen_alarm_pairs(policy: Policy) -> tuple[tuple[int, str, str], ...]:
     )
 
 
-def home_lock_counts(policy: Policy) -> tuple[int, int]:
-    """How many locks Home's locks group binds, and how many of them have their request helper."""
+def home_lock_counts(policy: Policy) -> tuple[int, int, int]:
+    """How many entry locks Home binds, how many of them have their request helper, and how many exist."""
     home = policy.views.get("home")
-    locks = [
-        feature for key in (home.features if home else ())
+    helped = {
+        feature.entity: feature.pending_helper is not None for key in (home.features if home else ())
         if isinstance(feature := policy.features[key], ConnectedFeature)
-        and feature.group == "locks" and feature.kind == "lock"
-    ]
-    return len(locks), sum(feature.pending_helper is not None for feature in locks)
+        and feature.group == "locks" and feature.entity in _ENTRY_LOCK_PENDING
+    }
+    return len(helped), sum(helped.values()), len(_ENTRY_LOCK_PENDING)
 
 
 def _feature(view_id: str, item: object) -> ConnectedFeature:
@@ -800,11 +800,13 @@ def load_policy(data: object) -> Policy:
                 )
             if view_id == "home" and feature.group == "garage" and feature.kind == "cover":
                 feature = replace(feature, last_changed=True)  # OP1043 H4p: Home garage covers only
-            if entry_locks_match and feature.group == "locks":
-                if feature.kind == "lock":
-                    helper = _ENTRY_LOCK_PENDING.get(entity)
+            if view_id == "home" and feature.group == "locks":
+                # A missing lock takes only the "normally unlocked" mark from the others, so that the
+                # card cannot say all is well for three doors. Each keeps its own request and error.
+                if (helper := _ENTRY_LOCK_PENDING.get(entity)) is not None:
                     feature = replace(
-                        feature, last_changed=True, expect_unlocked=_ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
+                        feature, last_changed=True,
+                        expect_unlocked=entry_locks_match and _ENTRY_LOCK_EXPECTATIONS[entity] == "unlocked",
                         pending_helper=helper if helper in lock_helpers and bound[helper] == 1 else None,
                     )
                 elif entity in _ENTRY_LOCK_PENDING.values():
