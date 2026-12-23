@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import test from 'node:test'
-import { hasCalendarReadings, homeAgenda, previewCue, readEvent, weekAgenda } from '../src/core/agenda.ts'
+import { homeAgenda, previewCue, readEvent } from '../src/core/agenda.ts'
+import { hasCalendarReadings, weekAgenda } from '../src/core/agenda-week.ts'
 import { readView, type Entry } from '../src/core/view-model.ts'
 
 // Every event here is made up. The household's time zone is America/New_York.

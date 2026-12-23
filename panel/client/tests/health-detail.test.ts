@@ -5,7 +5,8 @@ import test from 'node:test'
 import {
   HEALTH_RANKS, alertHistory, checkerReport, healthBoard, muteStatus, type HealthBoard, type HealthRank,
 } from '../src/core/health-detail.ts'
-import { attributeRows, describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { describe, healthReadings, readView, type Entry } from '../src/core/view-model.ts'
 
 // Every value below is made up for the test. Nothing here is household data.
 

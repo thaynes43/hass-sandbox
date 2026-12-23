@@ -15,15 +15,15 @@
   } = $props()
 
   let page = $state.raw(untrack(() => initial))
-  let picked = $state('')
-  let monthly = $state(true)
+  let picked = $state.raw('')
+  let monthly = $state.raw(true)
   let hidden = $state.raw<string[]>([])
-  let pending = $state(false)
-  let failed = $state(false)
-  let notice = $state('')
-  let choosing = $state(false)
-  let first = $state('')
-  let last = $state('')
+  let pending = $state.raw(false)
+  let failed = $state.raw(false)
+  let notice = $state.raw('')
+  let choosing = $state.raw(false)
+  let first = $state.raw('')
+  let last = $state.raw('')
   let opened = $state.raw<{ calendar: CalendarSource; event?: CalendarEvent }>()
   const today = $derived(civilToday(now) ?? page.today)
   const live = $derived(Number.isFinite(now) && session.live())
@@ -33,7 +33,7 @@
   const shown = $derived(page.calendars.filter(source => source.available && !hidden.includes(source.source)))
   const blank = $derived(new Date(page.start).getUTCDay())
 
-  let height = $state(0)
+  let height = $state.raw(0)
   const fit = $derived(cellFit(height, Math.ceil((blank + days.length) / 7)))
 
   function select(date: string): void {

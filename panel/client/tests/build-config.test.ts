@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { compile } from 'svelte/compiler'
 import type { UserConfig } from 'vite'
@@ -12,8 +13,25 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
   assert.deepEqual(resolved.build?.modulePreload, { polyfill: false })
 })
 
-test('only the initial graph is grouped, leaving sheets, rooms, chime and Diagnostics independent', () => {
-  assert.deepEqual(chunkGroups, [{ name: 'panel-initial', tags: ['$initial'] }])
+// This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
+test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
+  const [home, ...groups] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
+  assert.deepEqual(home, { name: 'panel-initial', priority: 4, tags: ['$initial'] })
+  assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
+  const groupOf = (file: string) => groups.find(({ test }) => test?.test('/panel/client/src/' + file))?.name
+  assert.equal(groupOf('core/timer-chime.ts'), 'chime')
+  // These load without the sheets, so a sheet that fails to load cannot stop them.
+  for (const view of ['TimerAlarm', 'Theme', 'Diagnostics', 'ConnectedRoom', 'Room', 'CameraDetail', 'PhotoSettings', 'BoardDetail', 'BoardStudio', 'CountdownEditor']) {
+    assert.equal(groupOf(`views/${view}.svelte`), undefined, view)
+  }
+  // Nor do they share a file with a sheet through the parts they have in common.
+  for (const file of ['core/card-actions.ts', 'core/theme-choices.ts', 'core/timer-actions.ts', 'views/Facts.svelte']) {
+    assert.equal(groupOf(file), 'common', file)
+  }
+  const root = join(import.meta.dirname, '..', 'src')
+  const sheets = readdirSync(join(root, 'views')).filter(file => ['day', 'status', 'media'].includes(groupOf('views/' + file) ?? ''))
+  assert.ok(sheets.length > 10 && sheets.every(file => file.endsWith('.svelte')))
+  assert.deepEqual(groups.filter(group => !group.test), [{ name: 'sheet', priority: 2, minShareCount: 2 }])
   const glance = readFileSync(new URL('../src/views/TimerGlance.svelte', import.meta.url), 'utf8')
   assert.ok(glance.replace(/\s+/g, '').includes(
     "if(import.meta.env.VITE_PANEL_CONTROLS==='1'&&ringing){voidimport('../core/timer-chime.ts')",
@@ -31,6 +49,17 @@ test('only replacement state can use the smaller Svelte setter', () => {
   assert.equal(usesDeepState(component('$state(null)')), true)
   assert.equal(usesDeepState(component('$state({ label: "Initial" })')), true)
   assert.equal(usesDeepState("import { set } from 'svelte/internal/client'; export { set };"), true)
+})
+
+// One such component anywhere puts Svelte's proxy, bindable property and snapshot code in the Home
+// chunk, 900 or more gzip bytes. Use $state.raw with a replacement value, a callback in place of
+// $bindable, and no default for an optional property.
+test('no component needs deep state, so Home carries no proxy code', () => {
+  const root = join(import.meta.dirname, '..', 'src')
+  const components = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.svelte'))
+  assert.ok(components.length > 50)
+  assert.deepEqual(components.filter(file =>
+    usesDeepState(compile(readFileSync(join(root, file), 'utf8'), { filename: file, generate: 'client' }).js.code)), [])
 })
 
 test('scoped styles match the compiled component and cannot collide across lazy views', () => {

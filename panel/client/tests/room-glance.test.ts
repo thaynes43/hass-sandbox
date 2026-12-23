@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { staleNotice } from '../src/core/status.ts'
-import { readView, roomGlance, type EntryCache } from '../src/core/view-model.ts'
+import { roomGlance } from '../src/core/room-glance.ts'
+import { readView, type EntryCache } from '../src/core/view-model.ts'
 
 // Synthetic gateway entries. The display label deliberately says nothing useful.
 function fact(glanceOrder: number, glanceLabel: string, kind: string, state: string | null, attributes = {}, group = 'sensors') {

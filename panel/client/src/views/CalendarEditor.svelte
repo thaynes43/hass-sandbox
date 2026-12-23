@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import {
-    draft, formFor, when, writeBody, type CalendarEvent, type CalendarSource, type Page,
+    draft, formFor, when, writeBody, type CalendarEvent, type CalendarSource, type Form, type Page,
   } from '../core/calendar-range.ts'
   import { devicePress } from './device-press.ts'
 
@@ -10,9 +10,10 @@
     pending: boolean; live: boolean; save: (body: Record<string, unknown>) => Promise<void>; back: () => void
   } = $props()
 
-  let editing = $state(untrack(() => !event))
-  let confirming = $state(false)
-  let form = $state(untrack(() => formFor(date, event)))
+  let editing = $state.raw(untrack(() => !event))
+  let confirming = $state.raw(false)
+  let form = $state.raw(untrack(() => formFor(date, event)))
+  const change = (part: Partial<Form>) => { form = { ...form, ...part } }
   const fields = $derived(editing ? draft(form) : undefined)
   const body = $derived(writeBody(page, calendar, event, fields, confirming))
   const { press, move, cancel, keyPress, invoke } = devicePress()
@@ -44,16 +45,16 @@
     <div class="card fields">
       <h2>{event ? (event.recurring ? 'Edit this occurrence' : 'Edit event') : 'Add event'}</h2>
       <button type="button" class="chip" class:tint={form.allDay} aria-pressed={form.allDay} disabled={pending}
-        onclick={() => form.allDay = !form.allDay}>All day {form.allDay ? 'on' : 'off'}</button>
-      <label class="wide">Title <input maxlength="120" autocomplete="off" bind:value={form.title} disabled={pending} /></label>
-      <label>Start date <input type="date" bind:value={form.start} disabled={pending} /></label>
-      <label>{form.allDay ? 'Last day included' : 'End date'} <input type="date" bind:value={form.end} disabled={pending} /></label>
+        onclick={() => change({ allDay: !form.allDay })}>All day {form.allDay ? 'on' : 'off'}</button>
+      <label class="wide">Title <input maxlength="120" autocomplete="off" bind:value={() => form.title, title => change({ title })} disabled={pending} /></label>
+      <label>Start date <input type="date" bind:value={() => form.start, start => change({ start })} disabled={pending} /></label>
+      <label>{form.allDay ? 'Last day included' : 'End date'} <input type="date" bind:value={() => form.end, end => change({ end })} disabled={pending} /></label>
       {#if !form.allDay}
-        <label>Start time · New York <input type="time" bind:value={form.from} disabled={pending} /></label>
-        <label>End time · New York <input type="time" bind:value={form.to} disabled={pending} /></label>
+        <label>Start time · New York <input type="time" bind:value={() => form.from, from => change({ from })} disabled={pending} /></label>
+        <label>End time · New York <input type="time" bind:value={() => form.to, to => change({ to })} disabled={pending} /></label>
       {/if}
-      <label>Location <input maxlength="120" autocomplete="off" bind:value={form.location} disabled={pending} /></label>
-      <label>Notes <input maxlength="120" autocomplete="off" bind:value={form.notes} disabled={pending} /></label>
+      <label>Location <input maxlength="120" autocomplete="off" bind:value={() => form.location, location => change({ location })} disabled={pending} /></label>
+      <label>Notes <input maxlength="120" autocomplete="off" bind:value={() => form.notes, notes => change({ notes })} disabled={pending} /></label>
       {#if !fields}
         <p class="wide muted">Enter a title and 1 to 42 days. End after the start and avoid skipped or repeated clock times.</p>
       {:else if !body && !event}

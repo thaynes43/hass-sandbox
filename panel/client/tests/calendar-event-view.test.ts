@@ -27,7 +27,7 @@ registerHooks({
     let source = readFileSync(fileURLToPath(url.replace(/\?.*$/, '')), 'utf8')
     source = source.replaceAll('import.meta.env.VITE_PANEL_CONTROLS', "'0'")
     if (searchParams.has('week')) source = source.replace('let week = $state(false)', 'let week = $state(true)')
-    if (searchParams.has('day')) source = source.replace("let picked = $state('')", "let picked = $state('2026-12-14')")
+    if (searchParams.has('day')) source = source.replace("let picked = $state.raw('')", "let picked = $state.raw('2026-12-14')")
     for (const [name, line] of [['picked', PICKED], ['opened', OPENED]]) {
       const seed = searchParams.get(name)
       if (seed === null) continue

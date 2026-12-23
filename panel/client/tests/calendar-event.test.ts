@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { compile } from 'svelte/compiler'
-import { eventDetail, weekAgenda } from '../src/core/agenda.ts'
+import { eventDetail, weekAgenda } from '../src/core/agenda-week.ts'
 import { parseEntry, type Entry } from '../src/core/view-model.ts'
 
 // Every event here is made up. Monday 14 December 2026, 10:00 in New York.

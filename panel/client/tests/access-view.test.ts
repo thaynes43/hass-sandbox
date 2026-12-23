@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { ACCESS_ORDER, accessSheet, accessView, doorTime, garageName, type AccessStatus } from '../src/core/access-view.ts'
+import { accessSheet, accessView, doorTime } from '../src/core/access-sheet.ts'
+import { ACCESS_ORDER, garageName, type AccessStatus } from '../src/core/access-view.ts'
 import { planCard } from '../src/core/card.ts'
-import { attributeRows, describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { describe, readView, type AttributeValue, type Entry, type EntryCache } from '../src/core/view-model.ts'
 
 // Read-only garage and locks detail (OP1167). Every key, label, kind and state below is made up.
 const NOW = new Date(2031, 4, 6, 9, 30).getTime()
@@ -359,7 +361,8 @@ test('the reading is a pure function of the entries: no clock, stable priority t
 
 test('the component delegates entry commands only under the control gate and marks every reading', () => {
   const source = readFileSync(new URL('../src/views/AccessDetail.svelte', import.meta.url), 'utf8')
-  const view = readFileSync(new URL('../src/core/access-view.ts', import.meta.url), 'utf8')
+  const view = ['access-view.ts', 'access-sheet.ts']
+    .map((file) => readFileSync(new URL(`../src/core/${file}`, import.meta.url), 'utf8')).join('\n')
   assert.match(source, /data-testid="access-detail"/)
   assert.match(source, /data-testid="detail-\{tile\.entry\.key\}"/)
   assert.match(source, /<h2>\{tile\.entry\.label\}<\/h2>/)
@@ -381,7 +384,7 @@ test('the component delegates entry commands only under the control gate and mar
   assert.ok(source.includes("import { session, themeOpen, view } from '../shell/runtime.ts'"))
   // No direct control, link, picture, handler or inline style in the presentation component.
   assert.doesNotMatch(source, /<(?:button|a|input|select|textarea|form|img|video|iframe|canvas)\b|\son[a-z]+=|\bstyle[=:]|callService|cardRequest|\.command\(/i)
-  // No timer, countdown, network or stored state in either file.
+  // No timer, countdown, network or stored state in any of these files.
   for (const text of [source, view]) {
     assert.doesNotMatch(text, /setInterval|setTimeout|requestAnimationFrame|fetch\(|WebSocket|XMLHttpRequest|localStorage|Date\.now|new Date/)
   }

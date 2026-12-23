@@ -3,7 +3,7 @@
 
   // One write button. It acts on what was shown when it was pressed. With `confirm`, the first
   // tap only changes the label, and the change lapses after a few seconds or on leaving it.
-  let { act, confirm, disabled = false, main = false, label, text }: {
+  let { act, confirm, disabled, main, label, text }: {
     act: () => void; confirm?: string; disabled?: boolean; main?: boolean; label?: string; text: string
   } = $props()
   let armed = $state.raw(false)

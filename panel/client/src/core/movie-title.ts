@@ -40,6 +40,11 @@ export function isPicked(row: MovieRow, chosen: ChosenTitle | null): boolean {
   return !!chosen?.row && chosen.row.category === row.category && chosen.row.title === row.title && chosen.row.year === row.year
 }
 
+/** The year and the runtime on one line, leaving out whichever is not known. */
+export function movieMeta(row: MovieRow): string {
+  return [row.year, row.runtime && `${row.runtime} min`].filter(Boolean).join(' · ')
+}
+
 function whole(text: string | undefined, max: number): number {
   const value = /^[1-9]\d*$/.test(text ?? '') ? Number(text) : 0
   return value <= max ? value : 0

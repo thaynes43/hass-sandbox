@@ -1,4 +1,5 @@
-import { attributeRows, describe, type Entry, type Reading, type Tone } from './view-model.ts'
+import { attributeRows } from './attribute-rows.ts'
+import { describe, type Entry, type Reading, type Tone } from './view-model.ts'
 
 /**
  * The climate detail, read only. A thermostat is an entry whose kind is

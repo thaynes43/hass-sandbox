@@ -1,5 +1,6 @@
 import { isModel } from './protocol.ts'
-import { attributeRows, calendarInstant, describe, type Entry, type Reading } from './view-model.ts'
+import { attributeRows } from './attribute-rows.ts'
+import { calendarInstant, describe, type Entry, type Reading } from './view-model.ts'
 
 /**
  * The Health board: Home's Health entries put in the order someone checking

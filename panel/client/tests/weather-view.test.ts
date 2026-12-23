@@ -6,7 +6,8 @@ import { iconBuild } from '../icon-sprite.ts'
 import { keyStep } from '../src/core/notice-view.ts'
 import { ReadOnlyPanelSession } from '../src/core/session.ts'
 import { staleNotice } from '../src/core/status.ts'
-import { attributeRows, describe, readView, type Entry } from '../src/core/view-model.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
+import { describe, readView, type Entry } from '../src/core/view-model.ts'
 import {
   PLACE_ROWS,
   civilToday,

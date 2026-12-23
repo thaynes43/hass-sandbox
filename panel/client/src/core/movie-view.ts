@@ -58,11 +58,6 @@ export function movieShelves(entries: readonly MovieEntry[]): Shelf[] {
   }))
 }
 
-/** The year and the runtime on one line, leaving out whichever is not known. */
-export function movieMeta(row: MovieRow): string {
-  return [row.year, row.runtime && `${row.runtime} min`].filter(Boolean).join(' · ')
-}
-
 /** How long the Home card stays on one shelf before it shows the next. */
 export const GLANCE_MS = 15_000
 

@@ -10,17 +10,6 @@ export function shiftDate(date: string, days: number): string | null {
   return at === null ? null : isoDate(at + days * DAY_MS)
 }
 
-export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later' | 'undated'
-
-/** The word that places a day next to today. Days later in the week need none. */
-export const RELATION_TAG: Readonly<Record<DayRelation, string>> = {
-  earlier: 'Earlier',
-  today: 'Today',
-  tomorrow: 'Tomorrow',
-  later: '',
-  undated: '',
-}
-
 /** The civil date a published lunch summary opens with, after an optional stale mark. */
 export const SUMMARY_DATE = /^(Stale · )?(\d{4}-\d{2}-\d{2}) · /
 
@@ -111,7 +100,7 @@ export function scheduleGlance(entries: readonly SchoolEntry[], now: number): Sc
   return {
     rows: days.map((day) => ({
       ...day,
-      when: day.date === today ? RELATION_TAG.today : (day.date < week ? shortWeekday : monthDay).format(civilTime(day.date) ?? 0),
+      when: day.date === today ? 'Today' : (day.date < week ? shortWeekday : monthDay).format(civilTime(day.date) ?? 0),
       dateLabel: monthDay.format(civilTime(day.date) ?? 0),
     })),
     partial: !!entries[0].state?.startsWith('Partial · ') || !!entries[0].schoolDays?.some((row) => row.status === 'partial'),

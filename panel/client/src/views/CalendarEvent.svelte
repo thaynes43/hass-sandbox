@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import Icon from '../shell/Icon.svelte'
-  import { eventDetail } from '../core/agenda.ts'
+  import { eventDetail } from '../core/agenda-week.ts'
   import type { Entry } from '../core/view-model.ts'
 
   // One event in place of the agenda. It reads the live entry, so a change or a removal shows here too.

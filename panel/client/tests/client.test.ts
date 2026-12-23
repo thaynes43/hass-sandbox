@@ -7,10 +7,11 @@ import { ROOMS, ROUTES } from '../src/core/router.ts'
 import { DENIED_CLOSE_CODES, PanelSession } from '../src/core/session.ts'
 import { planCard } from '../src/core/card.ts'
 import { bannerText, paneKind, paneText, showsReadings, staleNotice } from '../src/core/status.ts'
+import { roomGlance } from '../src/core/room-glance.ts'
+import { attributeRows } from '../src/core/attribute-rows.ts'
 import {
   HOME_GROUP_IDS,
   ROOM_GROUPS,
-  attributeRows,
   clockFace,
   clockText,
   describe,
@@ -18,7 +19,6 @@ import {
   isNote,
   parseEntry,
   readView,
-  roomGlance,
   type Entry,
   type EntryCache,
 } from '../src/core/view-model.ts'

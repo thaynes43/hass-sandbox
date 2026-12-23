@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import postcss from 'postcss'
-import { PALETTES } from '../src/core/theme.ts'
+import { PALETTES } from '../src/core/theme-choices.ts'
 
 // Read the global stylesheets in application order so a missing import also fails the role checks.
 const src = join(import.meta.dirname, '..', 'src')

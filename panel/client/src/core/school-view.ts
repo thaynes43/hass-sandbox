@@ -1,8 +1,8 @@
 import { DAY_MS, HOME_ZONE, civilTime, civilToday, isoDate, monthDay, shortWeekday, utcFormat } from './civil.ts'
-import { fullFormat, RELATION_TAG, shiftDate, SUMMARY_DATE, WEEK_DAYS, type DayRelation } from './school-glance.ts'
+import { fullFormat, shiftDate, SUMMARY_DATE, WEEK_DAYS } from './school-glance.ts'
 import type { Entry, LunchDay, LunchMenus, LunchSchool, SchoolDay } from './view-model.ts'
 
-export { RELATION_TAG, shiftDate, WEEK_DAYS, type DayRelation }
+export { shiftDate, WEEK_DAYS }
 export { lunchGlance, scheduleGlance, type LunchGlance, type ScheduleGlance, type ScheduleRow } from './school-glance.ts'
 
 /**
@@ -22,6 +22,17 @@ export const SCHOOL_ZONE = HOME_ZONE
 
 /** The civil date in the school's zone at this instant, or null without a usable clock. */
 export { civilToday }
+
+export type DayRelation = 'earlier' | 'today' | 'tomorrow' | 'later' | 'undated'
+
+/** The word that places a day next to today. Days later in the week need none. */
+export const RELATION_TAG: Readonly<Record<DayRelation, string>> = {
+  earlier: 'Earlier',
+  today: 'Today',
+  tomorrow: 'Tomorrow',
+  later: '',
+  undated: '',
+}
 
 export interface BoardDay {
   /** The civil date, or an empty string for rows that carry no valid date. */

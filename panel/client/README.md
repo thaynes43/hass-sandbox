@@ -13,7 +13,7 @@ whether the display is connecting, offline or signed out.
 | `src/core/` | Framework-free logic, tested under Node: `protocol`, `session`, `ws-transport`, `view-model`, `status`, `layout`, `theme`, `modules`, `router`, `telemetry`, `version`, `store`. |
 | `src/shell/` | Browser wiring (`runtime.ts`), the module registry, the icon set and `ModuleSlot.svelte`, which gives each slot its own loader and error boundary. |
 | `src/views/` | Home and its group cards, the room view and its group banks, the detail sheet, the state pane, the theme picker and diagnostics. |
-| `src/styles/app.css`, `src/styles/kitchen.css` | The palette and component styles, followed by the four-column Home grid and room layouts. |
+| `src/styles/app.css`, `src/styles/kitchen.css` | The palette and shared component styles, followed by the four-column Home grid and the sheet positions. Rules that only one lazy view needs are in that view's `<style>`, or in `room.css` and `yard.css` for rooms. |
 | `tests/` | Unit tests. `tests/fixture-gateway.ts` is the in-memory fixture of the wire protocol. It exists only for tests and is not part of any build. |
 
 Routes are hash routes, so any static host can serve the build: `#/` Home,
@@ -43,7 +43,8 @@ their local day.
 
 ### Calendar agenda
 
-`src/core/agenda.ts` reads the Home `calendar` group as local days. One
+`src/core/agenda.ts` reads the Home `calendar` group as local days, and
+`src/core/agenda-week.ts` builds the calendar detail's week from them. One
 reading of kind `calendar` with state `on` or `off` and a readable
 `start_time` is one event. Several readings may share a calendar's label. A
 reading that is `off` with no start or message is an empty calendar. A
@@ -331,8 +332,9 @@ How it works:
   colors) a light and a dark color with `light-dark()`, plus the two corner
   radii. Fonts, sizes and the layout are the same in every palette. To change
   or add a color, edit that block. A new palette also needs an entry in
-  `PALETTES` in `src/core/theme.ts`.
-- `src/core/theme.ts` names the choices, validates them and stores them. The
+  `PALETTES` in `src/core/theme-choices.ts` and its ID in `src/core/theme.ts`.
+- `src/core/theme.ts` validates the saved choice at startup and applies it.
+  `src/core/theme-choices.ts` names the choices and stores a new one. The
   runtime puts `data-palette` and `data-mode` on the document root. With
   neither attribute the stylesheet paints Noctis Dark, so the page has the
   default before any script runs.
@@ -504,6 +506,19 @@ its life, so there is no loop. Nothing is stored for this, so it behaves the
 same with browser storage disabled. An address with a target and no count
 counts as one reload, and a count that cannot be read counts as used up.
 
+**A script that did not load.** Chromium keeps a failed script failed for as long
+as the page lives, also when only a file that it imports failed. A later tap
+cannot load it, so `runtime.ts` watches for a failed script of any view and
+hands it to the same watcher. The watcher reads `version.json` at once, and
+every 5 seconds while the server does not answer. When it answers, the page
+reloads by the rules above, with one difference: it waits for 2 seconds without
+a touch or a key instead of 60 when no sheet, picker or arrangement is open. The
+next tap then opens the card. If the file fails again after each reload, the
+reloads come after about 2, 120, 240 and 480 seconds. The page then stays for
+half an hour and starts the same series again, for as long as the file is
+missing and someone opens a card that needs it. A file that is cut off halfway
+is not seen, because the browser reports it as delivered.
+
 ## Checks
 
 Run serially from `panel/client`, as CI does:
@@ -536,12 +551,40 @@ The [runtime checks](../runtime/README.md) verify Chromium's cold Home requests.
 The checker also reports the whole packaged output, including every file
 once. The viewer package ceiling is 190,000 gzip bytes. The controls build
 allows 246,000 bytes for the whole package, including the editors for Photos,
-Board, calendars and other cards. Each detail loads on demand. The editors
+Board, calendars and other cards. Each detail loads on demand. `chunkGroups`
+in `vite.config.ts` puts related sheets in one file, because a file per sheet
+compresses worse and takes more requests. The first tap on a sheet loads the
+shared sheet file and that sheet's group. Rooms, Diagnostics, Theme, the ring,
+cameras, Photos, the Board and the editors keep files of their own. The editors
 use the current wall session and fall back to readings on other browsers.
 The default package ceiling for other callers stays at 150,000 gzip bytes. The CLI accepts
 `--packaged-limit=BYTES` and the Node API accepts
 `checkBundle(directory, { packagedLimit: bytes })`. This setting applies
 only to the package. The Home and navigation limits stay fixed.
+
+### Keeping details out of Home
+
+Home loads every module it can reach through a static import, whole: all the
+exports that any view uses, not just its own. To add to a detail or room
+without adding to Home:
+
+- Put new functions in a `src/core/` file that only lazy views import, such as
+  `notice-detail.ts` beside `notice-view.ts`. Never import or re-export that
+  file from a module Home uses.
+- Put new styles in the view's own `<style>`. Classes shared with its child
+  components go in a `:global { … }` block there. First check that no view
+  outside it uses the class.
+- Keep component state raw: `$state.raw` with a replacement value, a callback
+  instead of `$bindable`, and no default for an optional property. One
+  exception puts 900 or more gzip bytes of Svelte's proxy code in Home, so
+  `tests/build-config.test.ts` checks every component.
+- Load a nested view with raw state and an effect, as `AccessDetail.svelte`
+  does. An `{#await}` block adds its own runtime to Home.
+- Check fields that only a detail reads in that detail, as for health reports
+  and the class rotation. Home passes the object on.
+
+Code in a separate file compresses less well, so moving it out of Home adds
+to the package. Check both limits.
 
 Tests use a mock transport and Node's fake timers. No test opens a socket,
 starts a browser or reads the clock.

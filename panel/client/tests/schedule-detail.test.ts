@@ -43,13 +43,13 @@ test('bad rotation fields leave dated rows and legacy summaries usable', () => {
     ...[{ name: 'A'.repeat(65) }, { icon: 'mdi:flask' }, { name: 'A\nB' }, { period: 'B 3' }, { period: false }]
       .map(change => [[{ ...art, ...change }], [], [], [], [], []])]) {
     const model = entry({ days, status: 'normal' })
-    assert.equal(model.scheduleCycle, undefined)
+    assert.equal(rotationMatrix(model, now), null)
     assert.deepEqual(model.schoolDays, schoolDays)
     assert.equal(model.state, 'Today')
   }
-  assert.equal(entry(cycle, { group: 'lunch' }).scheduleCycle, undefined)
-  assert.equal(entry(cycle, { state: 'unavailable' }).scheduleCycle, undefined)
-  assert.equal(entry(cycle, { kind: 'calendar' }).scheduleCycle, undefined)
+  assert.equal(rotationMatrix(entry(cycle, { group: 'lunch' }), now), null)
+  assert.equal(rotationMatrix(entry(cycle, { state: 'unavailable' }), now), null)
+  assert.equal(rotationMatrix(entry(cycle, { kind: 'calendar' }), now), null)
 })
 
 test('class lines preserve notes, unstructured labels and optional clock ranges', () => {

@@ -8,7 +8,7 @@
     cameraKey: string
     wallKeys: string
     wallEnabled: boolean
-    inline: boolean
+    inline: boolean | undefined
     epoch: number
     onphase: (phase: CameraPhase) => void
   } = $props()

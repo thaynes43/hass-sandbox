@@ -3,8 +3,10 @@
   import NoticeActions from './NoticeActions.svelte'
   import Photo from './Photo.svelte'
   import { cardEpoch } from '../core/card-actions.ts'
-  import { holdPin, keyStep, lifetimeText, noticeSheet, priorityText, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
-  import { attributeRows, type Entry } from '../core/view-model.ts'
+  import { holdPin, lifetimeText, priorityText } from '../core/notice-detail.ts'
+  import { keyStep, noticeSheet, stepPin, swipeStep, type KeyPress, type NoticeSheet, type Pin } from '../core/notice-view.ts'
+  import { attributeRows } from '../core/attribute-rows.ts'
+  import type { Entry } from '../core/view-model.ts'
   import Icon from '../shell/Icon.svelte'
 
   let { entries, now }: { entries: readonly Entry[]; now: number } = $props()
