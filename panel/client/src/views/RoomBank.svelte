@@ -79,6 +79,8 @@
     min-width: 0;
   }
   .headed { grid-template-rows: var(--head); }
+  /* A plain list has no planned rows: two of its 32px lines, and words that follow the screen. */
+  .bank :global(.device-tile) { --snap-step: 64px; --name: clamp(15px, 1vw, 19px); --value: clamp(14px, .9vw, 17px); }
   .section-name {
     display: flex;
     align-items: center;

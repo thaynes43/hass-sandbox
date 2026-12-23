@@ -15,7 +15,9 @@ test('the build targets chrome134 and leaves out the modulepreload polyfill it d
 
 // This reads the rules. `check:bundle` and `check:controls` prove the result on the built files.
 test('Home, the chime and the sheets group apart, leaving rooms, the ring, Theme and Diagnostics independent', () => {
-  const [home, ...groups] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
+  const [home, ...others] = [...chunkGroups].sort((a, b) => b.priority - a.priority)
+  // Only Home's rule is a function.
+  const groups = others as { name: string; priority: number; minShareCount?: number; test?: RegExp }[]
   const { test: inHome, ...rule } = home
   assert.deepEqual(rule, { name: 'panel-initial', priority: 4, tags: ['$initial'], includeDependenciesRecursively: false })
   assert.ok(groups.every(group => group.priority < home.priority), 'no group takes a module from Home')
