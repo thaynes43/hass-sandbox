@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { EVERYDAY_LAYOUT, leadingPlaces } from '../core/layout.ts'
+  import { EVERYDAY_LAYOUT, LABELS, leadingPlaces } from '../core/layout.ts'
   import { showsReadings } from '../core/status.ts'
   import ModuleSlot from '../shell/ModuleSlot.svelte'
   import { featureLoader } from '../shell/registry.ts'
@@ -11,7 +11,6 @@
 
   const live = session.state
   const load = featureLoader('home.group')
-  const labels = new Map([...EVERYDAY_LAYOUT.slots, ...EVERYDAY_LAYOUT.fixed].map((slot) => [slot.id, slot.label]))
   // Places before the fixed groups: the first two columns. The rest follow them.
   const LEAD = leadingPlaces(EVERYDAY_LAYOUT)
   const fitOf = (place: number) => EVERYDAY_LAYOUT.places[place]?.fit ?? 'regular'
@@ -76,7 +75,7 @@
     <div class="wide" inert={!!$detail || !ready}>
       {#each $slotOrder.slice(0, LEAD) as id, place (id)}
         <div class="place" data-place={place} data-fit={fitOf(place)}>
-          <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />
+          <ModuleSlot slotId="home.{id}" label={LABELS.get(id) ?? id} {load} />
         </div>
       {/each}
     </div>
@@ -90,7 +89,7 @@
     <div class="lane free" inert={!!$detail || !ready}>
       {#each $slotOrder.slice(LEAD) as id, index (id)}
         <div class="place" data-place={LEAD + index} data-fit={fitOf(LEAD + index)}>
-          <ModuleSlot slotId="home.{id}" label={labels.get(id) ?? id} {load} />
+          <ModuleSlot slotId="home.{id}" label={LABELS.get(id) ?? id} {load} />
         </div>
       {/each}
     </div>

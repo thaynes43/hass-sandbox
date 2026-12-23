@@ -427,7 +427,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
   if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
   if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
-    const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
+    const contact = kind === 'binary_sensor' && CONTACTS.has(device)
     return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }
   }
   if (kind === 'sensor' && (group === 'lunch' || group === 'schedule')) {
@@ -786,32 +786,31 @@ function describeHeartbeat(label: string, state: string, now: number): Reading {
 
 export type AccessStatus = 'jammed' | 'failed' | 'unlocked' | 'open' | 'moving' | 'unavailable' | 'unknown' | 'locked' | 'closed'
 
-type AccessStates = ReadonlyMap<string, AccessStatus>
-const stateTable = (states: Record<string, AccessStatus>): AccessStates => new Map(Object.entries(states))
-const LOCK_STATES = stateTable({ locked: 'locked', unlocked: 'unlocked', jammed: 'jammed', open: 'open', locking: 'moving', unlocking: 'moving', opening: 'moving' })
-const COVER_STATES = stateTable({ open: 'open', closed: 'closed', opening: 'moving', closing: 'moving' })
-const OPENING_STATES = stateTable({ on: 'open', off: 'closed' })
-const LATCH_STATES = stateTable({ on: 'unlocked', off: 'locked' })
-const ACCESS_ENTITIES: ReadonlyMap<unknown, readonly [string, AccessStates]> = new Map([
-  ['lock', ['Lock', LOCK_STATES]],
-  ['cover', ['Cover', COVER_STATES]],
+// What each kind is called, and the states it can report. Any other state is not known.
+const ENTITIES: ReadonlyMap<unknown, readonly [label: string, states: readonly string[]]> = new Map([
+  ['lock', ['Lock', ['locked', 'unlocked', 'jammed', 'open', 'locking', 'unlocking', 'opening']]],
+  ['cover', ['Cover', ['open', 'closed', 'opening', 'closing']]],
 ])
-const ACCESS_SENSORS: ReadonlyMap<unknown, readonly [string, AccessStates]> = new Map([
-  ['door', ['Door sensor', OPENING_STATES]],
-  ['garage_door', ['Garage door sensor', OPENING_STATES]],
-  ['window', ['Window sensor', OPENING_STATES]],
-  ['opening', ['Opening sensor', OPENING_STATES]],
-  ['lock', ['Lock sensor', LATCH_STATES]],
+// The same for a sensor by its device class, with what its on and its off say.
+const CONTACTS: ReadonlyMap<unknown, readonly [label: string, on: AccessStatus, off: AccessStatus]> = new Map([
+  ['door', ['Door sensor', 'open', 'closed']],
+  ['garage_door', ['Garage door sensor', 'open', 'closed']],
+  ['window', ['Window sensor', 'open', 'closed']],
+  ['opening', ['Opening sensor', 'open', 'closed']],
+  ['lock', ['Lock sensor', 'unlocked', 'locked']],
 ])
 
 /** The state comes from exact values for this kind and device class. */
 export function accessState({ kind, state, attributes, pending }: Entry): { label: string; status: AccessStatus } | null {
-  const type = kind === 'binary_sensor' ? ACCESS_SENSORS.get(attributes.device_class) : ACCESS_ENTITIES.get(kind)
-  if (!type) return null
+  const contact = kind === 'binary_sensor' ? CONTACTS.get(attributes.device_class) : undefined
+  const entity = ENTITIES.get(kind)
+  if (!contact && !entity) return null
   return {
-    label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : type[0],
+    label: kind === 'cover' && attributes.device_class === 'garage' ? 'Garage door' : (contact ?? entity)![0],
     status: state === null || state === 'unavailable' ? 'unavailable'
-      : pending ? (pending === 'error' ? 'failed' : 'moving') : (type[1].get(state) ?? 'unknown'),
+      : pending ? (pending === 'error' ? 'failed' : 'moving')
+      : contact ? (state === 'on' ? contact[1] : state === 'off' ? contact[2] : 'unknown')
+      : !entity![1].includes(state) ? 'unknown' : /ing$/.test(state) ? 'moving' : state as AccessStatus,
   }
 }
 
