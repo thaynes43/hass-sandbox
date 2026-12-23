@@ -199,7 +199,7 @@ test('the row scrolls natively under the finger, and a touch holds the shelf bef
   assert.ok(markup.includes('hold={label => held = { label, until: movieDeadline() }}'))
   // The arrow keys and the arrows share one path. The other cards keep theirs, without this one.
   assert.ok(carousel.includes('const step = keyStep(event)') && carousel.includes('go(step)'))
-  assert.ok(script.includes('const mark = $derived(countdownMark(reel) ?? noticeMark(notice))'))
+  assert.ok(script.includes('const mark = $derived(countdownMark(reel))'))
   assert.ok(script.includes('if (!step || mark === undefined || $arrange.on) return'))
   assert.ok(script.includes('if ($arrange.on) pickGroup(group)'))
   // The hold lives in the card alone: no store, storage or address is written.

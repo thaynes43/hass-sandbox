@@ -7,14 +7,13 @@
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
   import { movieGlance, type ShelfHold } from '../core/movie-view.ts'
-  import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
+  import { keyStep, noticeCard, swipeStep } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
   import { accessState, boardNote, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
   import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
-  import Photo from './Photo.svelte'
   import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
@@ -23,8 +22,8 @@
   import TimerGlance from './TimerGlance.svelte'
   import WeatherGlance from './WeatherGlance.svelte'
   import MovieGlance from './MovieGlance.svelte'
+  import NoticeGlance from './NoticeGlance.svelte'
   import MusicGlance from './MusicGlance.svelte'
-  import MusicPlayback from './MusicPlayback.svelte'
   import Icon from '../shell/Icon.svelte'
   import { arrange, detail, foreground, themeOpen, now, movieDeadline, pickGroup, route, session, slotOrder, homeView as view } from '../shell/runtime.ts'
 
@@ -91,6 +90,8 @@
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
   const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
+  // A small weather card has no other line for its age. The large one says it beside the temperature.
+  const old = $derived(place && !mode ? weather?.primary?.old : undefined)
   const badge = $derived(group === 'weather'
     ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
@@ -102,8 +103,6 @@
   const schedule = $derived(group === 'schedule' ? scheduleGlance(entries, $now) : null)
   const music = $derived(group === 'music' ? entries.find((entry) => entry.kind === 'media_player' && entry.state === 'playing')
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
-  // An empty note reserves room for a granted button. Undefined means the button is absent.
-  let playbackNote = $state.raw<string>()
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
   // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
   const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
@@ -117,24 +116,15 @@
     if (group === 'movies' && !$detail && !$themeOpen) movieTime = $now
   })
   const movies = $derived(group === 'movies' ? movieGlance(entries, movieTime, held) : null)
-  // Notifications: the text on the display now. A swipe or an arrow key reads the others in the list, and
-  // the text chosen stays through the publisher's rotation until the reader steps back onto the one on
-  // the display, or it is no longer listed. Nothing is sent: the place is kept here only.
-  let pinned: NoticeHold | null = $state.raw(null)
-  const notice = $derived(group === 'notifications' ? noticeGlance(entries, $now, pinned) : null)
-  const paused = $derived(notice?.entry.notificationPaused === true)
-  const fit = $derived(notice?.shown ? glanceFit(notice.shown.text, room, perLine, paused || !notice.live) : null)
   // Countdown: a swipe or an arrow key shows another countdown for a while, then the card follows the
   // publisher again. A timer that takes the card ends the choice. Nothing is sent.
   let chosen: CountdownHold | null = $state.raw(null)
   const countdowns = $derived(timers?.stand ? countdownGlance(timers.stand.rows.map((row) => row.entry), $now, chosen) : null)
   const reel = $derived(countdowns?.find(countdownTurns))
   // What a swipe set out to turn. A gesture that ends on something else turns nothing.
-  const mark = $derived(countdownMark(reel) ?? noticeMark(notice))
+  const mark = $derived(countdownMark(reel))
 
   $effect(() => {
-    // A chosen text that is no longer listed is forgotten, even if it is listed again later.
-    if (pinned && notice?.live !== false) pinned = null
     if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
 
@@ -155,7 +145,6 @@
     if (!step || mark === undefined || $arrange.on) return
     if (event.cancelable) event.preventDefault()
     if (reel) chosen = countdownTurn(reel, step, movieDeadline())
-    else if (notice) pinned = noticeTurn(notice, pinned, step)
   }
 
   function press(event: Gesture): void {
@@ -215,6 +204,10 @@
 {:else if movies && !$arrange.on}
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     hold={label => held = { label, until: movieDeadline() }} />
+{:else if music && !$arrange.on}
+  <MusicGlance entry={music} count={entries.length} />
+{:else if group === 'notifications' && entries.length && !$arrange.on}
+  <NoticeGlance data-testid="group-notifications" {entries} now={$now} open={() => tap({ target: null })} />
 {:else if frame && !$arrange.on}
   <PhotoGlance entry={frame} count={entries.length} open={() => tap({ target: null })} />
 {:else}
@@ -223,7 +216,6 @@
   class="card group {group === 'locks' ? surface(counts[0]?.flag, counts[0]?.status) : ''}"
   class:hero={place === 0 && group === 'weather'}
   class:schedule-ready={!!schedule}
-  class:shared={playbackNote !== undefined}
   class:brief={facts && room < 3}
   data-slot={slotId}
   data-testid="group-{group}"
@@ -247,10 +239,9 @@
   ontouchcancel={() => (from = undefined)}
   ontouchend={release}
 >
-  {#if !music || $arrange.on}
   <span class="head">
     {#if badge}<span class="badge tint" class:warn={lost || badge === 'garage-open'}><Icon name={badge} /></span>{/if}
-    <span class="title grow ell">{title}</span>
+    <span class="title grow ell" class:old>{old ?? title}</span>
     {#if mode === 'fixed'}
       <span class="tag quiet">Stays here</span>
     {:else if mode === 'picked'}
@@ -269,7 +260,6 @@
       <span class="muted">{weather.hidden} more</span>
     {/if}
   </span>
-  {/if}
   {#if facts}<span class="fact" data-active={doing.length > 1 ? undefined : fact}>{fact}</span>{/if}
   {#if facts && (doors.length || floors.length)}
     <span class="cells">
@@ -285,7 +275,8 @@
   {#if timers}
     <TimerGlance card={timers} {countdowns} />
   {:else if music}
-    <MusicGlance entry={music} others={entries.length - 1} note={playbackNote} />
+    <!-- In Arrange the whole card remains a single move target. -->
+    <span class="reading muted">{music.label}</span>
   {:else if checks}
     <HealthGlance {entries} now={$now} />
   {:else if group === 'board'}
@@ -298,21 +289,9 @@
     <LunchGlance card={lunch} />
   {:else if schedule}
     <ScheduleGlance rows={schedule.rows} partial={schedule.partial} off={schedule.off} />
-  {:else if notice?.shown && fit}
-    {#if notice.shown.art && room > 2}
-      <Photo art revision={notice.shown.art} />
-    {/if}
-    <span class="note l{fit.lines}" class:dense={fit.dense} data-testid="notice-glance">{notice.shown.text}</span>
-    {#if paused || !notice.live}
-      <span class="reading muted">
-        {#if paused}
-          <span class="grow ell" data-testid="notice-paused">Paused</span>
-        {/if}
-        {#if !notice.live}
-          <span data-testid="notice-browsing">{paused ? '' : 'Browsing '}{notice.index + 1}/{notice.notices.length}</span>
-        {/if}
-      </span>
-    {/if}
+  {:else if group === 'notifications'}
+    {@const card = noticeCard(entries, $now)}
+    <span class="note" data-testid="notice-glance">{card?.slides[card.at].text}</span>
   {:else if movies}
     <!-- In Arrange the whole card remains a single move target. -->
     <span class="reading muted">{movies.shelf.label}</span>
@@ -349,16 +328,10 @@
   {/if}
   {/if}
 </button>
-{#if import.meta.env.VITE_PANEL_CONTROLS === '1' && music && $route.kind === 'home' && !$arrange.on}
-  <MusicPlayback entry={music} report={(note) => (playbackNote = note)} />
-{/if}
 
 {/if}
 
 <style>
-  /* The card shares the one cell of its place with Play or Pause. */
-  .shared { grid-area: 1 / 1; }
-  .shared :global(.music) { padding-right: calc(82px - var(--pad)); }
   /* Keep the schedule name and the two dates together for assistive technology. */
   .schedule-ready:not([data-arr]) > .head { position: absolute; clip-path: inset(50%); }
 </style>

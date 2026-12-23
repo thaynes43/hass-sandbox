@@ -310,23 +310,29 @@ A lock in any view may carry `pending`: `locking`, `unlocking` or `error`
 (`entry_locks.py`, OP1449). It says what was asked of the lock and is not done.
 There are two sources. One is the request helper that Home binds beside an entry
 lock (`input_select.*_lock_pending`, set by the wall dashboard). The other is a
-lock command made on a panel, from the moment the gateway accepts it. Every
+lock command made on a panel, from the moment it is sent to Home Assistant. A
+command that is still queued, or is refused first, is never shown to others. Every
 admitted display and viewer gets the same value. If the two sources differ, the
 failure is sent.
 
 - It is sent only beside a `locked` or `unlocked` reading.
 - A request ends when the lock arrives. After 90 s it is an `error`: the house's
   automation waits 60 s, and a failed call or a restart can end it before it
-  writes one. A panel's command is an `error` as soon as its result is.
+  writes one. A panel's command is an `error` at once when HA answers that it
+  failed. When nobody answers, it waits 60 s like the house does. The command's own
+  limit and result do not change.
 - A failure ends when the lock really changes, somebody asks again, the helper is
   reset, or after 30 minutes. A return from an outage or a restart is not a change.
 - A restarted gateway does not know a panel's command. It then sends only what
   the lock reports.
 
 The gateway writes no helper, makes no new call and never retries. A helper that
-is not bound is never read. A room page that shows an entry lock also reads that
-lock's helper. If HA stops reporting a helper for a minute, the gateway logs one
-WARNING with counts only. Only `expectUnlocked` needs the complete set of four.
+is not bound is never read. A bound helper belongs to its lock: it is no item of
+Home and no view waits for it. While any open view shows a lock, the helpers are
+read in one optional subscription of their own. If HA refuses it, does not know a
+helper or never answers, Home and the rooms open as usual without the wall's
+requests. If a helper is not reported for a minute, the gateway logs one WARNING
+with counts only. Only `expectUnlocked` needs the complete set of four.
 HA's change time of a lock is never sent: it also moves when the lock returns
 from an outage, so it would be wrong for every lock after each one.
 
@@ -347,7 +353,7 @@ are published only on the publisher's detail sensor after a `get_detail` command
 can query TMDb. The gateway neither reads that sensor nor sends the command.
 
 On Home, visible movie, notice and countdown rows may include an opaque `art`
-revision. It identifies an already published file on the same HA instance.
+revision, and an empty notifications list an `idleArt` one. It identifies an already published file on the same HA instance.
 The [runtime](../runtime/README.md) serves the reduced image only while the
 gateway has an active Home view and that revision is still in its projection.
 
@@ -485,11 +491,22 @@ supplies an entity ID, upstream URL or service name.
   own attributes. Those attributes never enter the shared projection.
 - The sun and the hours are extras with a subscription each. HA may refuse,
   omit or never answer either one: Home still goes live at once, and the
-  gateway neither reconnects nor asks again. An extra never joins the entity
+  gateway neither reconnects, asks again nor logs it. An extra never joins the entity
   subscription of a view, which names exactly that view's entities.
+- `old`, such as `Updated 6 AM`, says that the source has not answered for three
+  hours. met.no is read about every 57 minutes, so one missing answer stays
+  silent. Its hours start with the one after the last answer, which dates it. A
+  source without hours is dated by HA's last update of the entity.
 - A notification sensor can carry up to 32 visible `notices` with text
   and an active flag. The active item keeps a place even past the cutoff.
   Text is bounded to 512 UTF-16 units. Links and image metadata are excluded.
+  A notice whose text contains its own ID or source name is withheld, unless that
+  source name is one short lowercase word, such as `garage`. With no notice to
+  show, `idleArt` is an opaque name for the publisher's idle picture.
+- On a control display the `notice` card action also takes `show` and `clear` with
+  the `text` and `createdAt` of one notice. `show` pauses the shared rotation on
+  it. `clear` dismisses it and resumes a rotation it paused. Each is refused
+  when the publisher's current list no longer has exactly that notice.
 - Verified kitchen timer and alarm pairs carry a numeric `timerSlot` from
   one to three. A complete, unique timer, name and alarm set is required.
   With Home controls enabled, authorized walls in rooms can receive

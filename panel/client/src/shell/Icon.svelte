@@ -31,6 +31,10 @@
   path[data-icon="weather"] { d: path("M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"); }
   path[data-icon="speaker"] { d: path("M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2ZM12 6h.01M16 14a4 4 0 1 1-8 0 4 4 0 1 1 8 0"); }
   path[data-icon="music"] { d: path("M9 17V6l12-3v12M9 10l12-3M3 17a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0M15 15a3 2.5 0 1 0 6 0 3 2.5 0 1 0-6 0"); }
+  path[data-icon="track-back"] { d: path("M19 6v12l-9-6ZM6 6v12"); }
+  path[data-icon="track-next"] { d: path("M5 6v12l9-6ZM18 6v12"); }
+  path[data-icon="volume"] { d: path("M4 9v6h4l5 4V5L8 9ZM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"); }
+  path[data-icon="muted"] { d: path("M4 9v6h4l5 4V5L8 9ZM17 9.5l5 5m0-5-5 5"); }
   path[data-icon="notifications"] { d: path("M3 18c5-4 0-13 9-14 9 1 4 10 9 14ZM10 21h4M12 2v2"); }
   path[data-icon="garage"] { d: path("M2 21V7l10-5 10 5v14M6 21V10h12v11M6 14h12M6 18h12"); }
   path[data-icon="locks"] { d: path("M7 10h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3ZM7 10V7a5 5 0 0 1 10 0v3m-5 5v2"); }

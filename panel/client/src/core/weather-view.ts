@@ -41,7 +41,7 @@ export interface DayRow {
   /** The day's low and high, when both are known and in order. */
   range?: [number, number]
   precipitation: string | null
-  /** The reading now, on today's row only. */
+  /** The reading now, on today's row only. An old reading is not now. */
   at?: number | null
   /** The whole day as one line of words. */
   summary: string
@@ -163,7 +163,7 @@ export function forecastDays(entry: Entry, now: number): DayRow[] {
       range: lower !== null && upper !== null && lower <= upper ? [lower, upper] : undefined,
       // A dry day keeps its place empty. Its words still say 0%.
       precipitation: rain === '0%' ? null : rain,
-      at: date === today ? current : null,
+      at: date === today && !entry.old ? current : null,
       summary: `${name}, ${dated}: ${said.length > 0 ? said.join(', ') : 'no forecast values reported'}`,
     })
   }

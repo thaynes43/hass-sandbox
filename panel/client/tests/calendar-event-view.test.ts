@@ -102,12 +102,20 @@ test('viewer month shows the event, its time and overflow, with the full day ava
   const day = await browse('day')
   assert.match(day, /Also listed/)
   assert.match(day, /5:30.PM – 6:00.PM/)
-  assert.doesNotMatch(day, /Add to|calendar-editor|calendar-submit|<Practice>/)
+  assert.doesNotMatch(day, /Add event|calendar-editor|calendar-submit|<Practice>/)
+  assert.doesNotMatch(month, /Add event/)
 })
 
 test('a week row is as tall as its longest day, so days never cover each other', () => {
   const view = readFileSync(new URL('../src/views/CalendarAgenda.svelte', import.meta.url), 'utf8')
   assert.match(view, /\n {2}\.agenda-days \{[^}]*grid-auto-rows: max-content/)
+})
+
+test('Close lies above the month row it shares, so a tap reaches it', () => {
+  const view = readFileSync(new URL('../src/views/CalendarBrowser.svelte', import.meta.url), 'utf8')
+  const rule = /> \.tools\) > \.line\) \{([^}]*)\}/.exec(view)?.[1] ?? ''
+  assert.match(rule, /margin-bottom: calc\(-/)
+  assert.match(rule, /position: relative; z-index: 1/)
 })
 
 test('the week lists seven days, and each event is a button while other readings are not', async () => {

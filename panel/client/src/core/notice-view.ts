@@ -1,5 +1,6 @@
+import type { Slide } from './carousel.ts'
 import { isModel } from './protocol.ts'
-import { describe, MAX_ROTATION, noticeMeta, rowArt, type Entry, type Notice as ReportedNotice, type Reading } from './view-model.ts'
+import { describe, MAX_ROTATION, noticeMeta, formatClock, rowArt, type Entry, type Notice as ReportedNotice } from './view-model.ts'
 
 /**
  * The notification center's reading of one sensor: the current list of display
@@ -73,137 +74,80 @@ function nearest(notices: readonly Notice[], pin: Pin, match: (notice: Notice) =
   return found
 }
 
-export type NoticeScale = 'xl' | 'lg' | 'md'
-
-/** A short text is set large. A long or many-lined one drops a size so it stays in view. */
-export function noticeScale(text: string): NoticeScale {
-  const lines = text.split('\n').length
-  if (text.length <= 90 && lines <= 2) return 'xl'
-  if (text.length <= 220 && lines <= 5) return 'lg'
-  return 'md'
-}
-
-export interface NoticeSheet {
-  entry: Entry
-  /** The entry's existing summary, as every other view words it. */
-  reading: Reading
-  /**
-   * `list` has texts to browse. `empty` carries a list with nothing in it.
-   * `generic` carries no list, or is unavailable: only the summary is shown.
-   */
-  mode: 'list' | 'empty' | 'generic'
-  notices: readonly Notice[]
-  /** The position shown, or -1 outside `list`. */
-  index: number
-  shown: Notice | null
-  /** The position on the display now, or -1 when none is. */
-  activeIndex: number
-  /** True while the view follows the display. False while the reader browses. */
-  live: boolean
-  /** True when the reader's text is no longer reported and the view went back to the display. */
-  lost: boolean
-  /** True only while the publisher itself reports the shared rotation as paused. */
-  paused: boolean
-  /** Summary words that are not already on screen as one of the listed texts, or an empty string. */
-  summary: string
-  scale: NoticeScale
-}
-
-/**
- * One sensor's sheet. With no place it follows the active text, or the first
- * one when none is active. With a place it stays on that text through rotation
- * and returns to the display only when the text is no longer listed.
- */
-export function noticeSheet(entry: Entry, now: number, pin: Pin | null = null): NoticeSheet {
-  const reading = describe(entry, now)
-  const listed = reading.tone === 'na' ? null : noticesOf(entry)
-  if (!listed?.length) {
-    // The publisher omits the list when it reports zero notices.
-    const empty = listed || (entry.kind === 'sensor' && entry.state === '0 notifications')
-    return {
-      entry, reading, mode: empty ? 'empty' : 'generic', notices: [], index: -1, shown: null,
-      activeIndex: -1, live: true, lost: false, paused: false, summary: '', scale: 'md',
-    }
-  }
-
-  const activeIndex = listed.findIndex((notice) => notice.active)
-  const held = pin ? locate(listed, pin) : -1
-  const index = held >= 0 ? held : Math.max(activeIndex, 0)
-  const shown = listed[index]
-  const texts = new Set(listed.map((notice) => notice.text))
-  const summary = [reading.value, reading.detail]
-    .map((part) => part.trim())
-    .filter((part, at, parts) => part !== '' && !texts.has(part) && parts.indexOf(part) === at)
-    .join(' · ')
-  return {
-    entry, reading, notices: listed,
-    mode: 'list',
-    index,
-    shown,
-    activeIndex,
-    live: held < 0,
-    lost: pin !== null && held < 0,
-    paused: entry.notificationPaused === true,
-    summary,
-    scale: noticeScale(shown.text),
-  }
-}
-
-/** The place one step before or after the one shown, around the ends as the deployed card turns, or null with nowhere to go. */
-export function stepPin(sheet: NoticeSheet, delta: number): Pin | null {
-  const count = sheet.notices.length
-  return sheet.mode === 'list' && count > 1 ? pinAt(sheet.notices, (((sheet.index + delta) % count) + count) % count) : null
-}
-
-/** The reader's place on the Home card: the sensor it is in and the text chosen there. */
+/** A reader's choice on the Home card: the notice, and when the card follows the display again. */
 export interface NoticeHold {
   readonly key: string
   readonly pin: Pin
+  readonly until: number
 }
 
+/** One slide of the Home card: a reported notice, or the publisher's idle picture. */
+export interface NoticeSlide extends Slide {
+  readonly text: string
+  /** Absent on the idle slide. */
+  readonly notice?: Notice
+}
+
+export interface NoticeCard {
+  readonly entry: Entry
+  readonly slides: readonly NoticeSlide[]
+  /** The slide to show. */
+  readonly at: number
+  /** The slide on every display, or -1 when the publisher shows one that is not listed here. */
+  readonly activeAt: number
+  /** True while a reader's choice is held. */
+  readonly held: boolean
+  /** True only while the publisher itself reports the shared rotation as paused. */
+  readonly paused: boolean
+}
+
+const artSource = (art?: string) => art && { src: './assets/art/' + art }
+
 /**
- * Prefer a still-listed choice even when the publisher turns to a hidden row.
- * Otherwise follow the first sensor with a visible active text, or fall back
- * to the card's usual readings when there is none.
+ * What the Home card turns through. Only a reported notice is ever a slide: a count, a status
+ * word or an unlisted place is not, so a publisher on an unlisted notice leaves the card on
+ * `last`. With no notice at all the one slide is the idle picture and says so in words.
  */
-export function noticeGlance(entries: readonly Entry[], now: number, hold: NoticeHold | null = null): NoticeSheet | null {
-  let first: NoticeSheet | null = null
-  for (const entry of entries) {
-    const sheet = noticeSheet(entry, now, hold?.key === entry.key ? hold.pin : null)
-    if (!sheet.live) return sheet
-    if (sheet.activeIndex >= 0) {
-      if (!hold) return sheet
-      first ??= sheet
-    }
+export function noticeCard(entries: readonly Entry[], now: number, hold?: NoticeHold | null, last?: string): NoticeCard | null {
+  const listed = (item: Entry) => describe(item, now).tone === 'na' ? null : noticesOf(item)
+  const entry = entries.find((item) => hold?.key === item.key && listed(item)?.length) ??
+    entries.find((item) => listed(item)?.length) ?? entries[0]
+  if (!entry) return null
+  const notices = listed(entry) ?? []
+  const slides: NoticeSlide[] = []
+  for (const notice of notices) {
+    const { text, createdAt, art } = notice
+    let key = JSON.stringify([text, createdAt, art])
+    while (slides.some((slide) => slide.key === key)) key += '+'
+    slides.push({ key, text, notice, ...artSource(art) })
   }
-  return first
-}
-
-/** Reject a swipe spanning a publisher change even if the new row has the same words. */
-export function noticeMark(sheet: NoticeSheet | null): string | undefined {
-  return sheet?.shown ? JSON.stringify([sheet.entry.key, sheet.index, sheet.shown.text, sheet.shown.createdAt]) : undefined
-}
-
-/**
- * The place after one step on the Home card. A step onto the text on the
- * display, or from a place that is no longer listed, goes back to following
- * it: null. A list of one has nowhere to step and changes nothing.
- */
-export function noticeTurn(sheet: NoticeSheet, hold: NoticeHold | null, delta: number): NoticeHold | null {
-  const pin = stepPin(sheet, delta)
-  if (!pin) return sheet.live ? null : hold
-  return pin.index === sheet.activeIndex ? null : { key: sheet.entry.key, pin }
+  const activeAt = notices.findIndex((notice) => notice.active)
+  const chosen = hold?.key === entry.key && now < hold.until ? locate(notices, hold.pin) : -1
+  if (!slides.length) {
+    const away = describe(entry, now).tone === 'na'
+    slides.push({ key: `idle ${entry.idleArt}`, ...artSource(entry.idleArt),
+      text: away ? 'Notifications unavailable' : entry.state === '0 notifications' ? 'No new notifications' : 'Nothing to show right now' })
+  }
+  const at = chosen >= 0 ? chosen : activeAt >= 0 ? activeAt : slides.findIndex(({ key }) => key === last)
+  return { entry, slides, at: Math.max(at, 0), activeAt, held: chosen >= 0, paused: entry.notificationPaused === true }
 }
 
 /**
- * How the Home card sets one text in `room` 30 px rows, one of them given up
- * when a `marked` line sits under it. A notice too long for its lines at
- * `perLine` letters each drops to the 22 px type and gains the lines that buys.
+ * When the notice was made and how long it has left, as the deployed card words
+ * it. The clock here can trail by most of a minute, so seconds are not claimed.
  */
-export function glanceFit(text: string, room: number, perLine: number, marked: boolean): { lines: number; dense: boolean } {
-  const lines = Math.max(1, Math.floor(room) - (marked ? 1 : 0))
-  const dense = text.length > lines * perLine
-  return { lines: dense ? Math.floor((lines * 30) / 22) : lines, dense }
+export function lifetimeText(notice: Notice, now: number): string {
+  if (notice.createdAt === undefined || notice.expiresAt === undefined) return ''
+  const left = notice.expiresAt * 1000 - now
+  const minutes = Math.floor(left / 60_000)
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  const remaining =
+    left <= 0 ? 'Expired'
+    : minutes < 1 ? 'Under 1m remaining'
+    : hours < 1 ? `${minutes}m remaining`
+    : `${hours}h${rest ? ` ${rest}m` : ''} remaining`
+  return `Created ${formatClock(notice.createdAt * 1000, now)} · ${remaining}`
 }
 
 /** A finger must travel this far sideways, and at least twice as far as it moved up or down. */

@@ -8,11 +8,11 @@ type Track = EventTarget & {
 
 /**
  * One volume gesture, from press to release. It previews locally and submits at
- * most once, on release, through the handle seen at press time. A new reading,
- * grant, pending command or lost pointer ends it without sending.
+ * most once, on release. A level is absolute, so a new track does not end the
+ * gesture. Another speaker, a lost grant, a pending command or a lost pointer does.
  */
 export function volumeDrag(show: (percent: number | null) => void) {
-  let held: { player: Player; source: number; value: number; pointer: number | null; invoke(percent: number): void } | null = null
+  let held: { player: string; source: number; value: number; pointer: number | null; invoke(percent: number): void } | null = null
 
   function preview(value: number) {
     if (!held || !Number.isFinite(value)) return
@@ -21,7 +21,7 @@ export function volumeDrag(show: (percent: number | null) => void) {
   }
   function begin(player: Player, volume: Volume, pointer: number | null) {
     if (held || !volume?.enabled || volume.pending) return false
-    held = { player, source: volume.value, value: volume.value, pointer, invoke: volume.invoke }
+    held = { player: player.id, source: volume.value, value: volume.value, pointer, invoke: volume.invoke }
     return true
   }
   function cancel() {
@@ -42,9 +42,9 @@ export function volumeDrag(show: (percent: number | null) => void) {
 
   return {
     cancel,
-    /** Run for every update: only the reading and grant the gesture began with may finish it. */
+    /** Run for every update: only the speaker and grant the gesture began with may finish it. */
     sync(player: Player | undefined, volume: Volume) {
-      if (held && (held.player !== player || !volume?.enabled || volume.pending)) cancel()
+      if (held && (held.player !== player?.id || !volume?.enabled || volume.pending)) cancel()
     },
     down(event: PointerEvent, player: Player, volume: Volume) {
       if (!event.isTrusted || event.button !== 0 || !event.isPrimary || !begin(player, volume, event.pointerId)) return

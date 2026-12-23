@@ -534,42 +534,67 @@ async function checkDesktopDock({ origin, page, id, home, slugs, faults }) {
   assert.deepEqual(faults, [])
 }
 
-// Multiple browsers on one LAN computer share a display identity. The HTML
-// can return 200 even when the gateway refuses the third WebSocket.
 // Chromium keeps a script that failed to load failed for the life of the page. Lose the
 // network for one tap, then expect the display to recover by itself and the next tap to work.
-async function checkFailedLoad({ origin, page, id, home, requests }) {
-  await page.goto(origin + '/')
-  await home()
+async function checkFailedLoad({ origin, page, id, home }) {
   let loads = 0
   page.on('load', () => loads += 1)
-  const lost = route => route.abort('internetdisconnected')
-  await page.route('**/assets/*.js', lost)
-  await page.route('**/version.json', lost)
   const failed = page.getByText('Could not open this card. Return Home and try again.', { exact: true })
-  await id('group-weather').tap()
-  await failed.waitFor()
+  const version = origin + '/version.json'
+  async function fail(answer) {
+    await page.goto(origin + '/')
+    await home()
+    loads = 0
+    await page.route('**/assets/*.js', answer)
+    await id('group-weather').tap()
+    await failed.waitFor()
+  }
+  async function recover(loaded) {
+    await loaded
+    await home()
+    assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
+    await id('group-weather').tap()
+    await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
+    await delay(3000)
+    assert.equal(loads, 1, 'one failure reloads once')
+    assert.ok(await id('detail').isVisible())
+  }
+
+  const lost = route => route.abort('internetdisconnected')
+  await page.route('**/version.json', lost)
+  await fail(lost)
   await page.getByRole('button', { name: 'Back to Home', exact: true }).tap()
   await failed.waitFor({ state: 'detached' })
   // Without a server the page must stay: a reload would leave the display on an error page.
-  const before = requests.filter(url => url === origin + '/version.json').length
-  while (requests.filter(url => url === origin + '/version.json').length < before + 2) await delay(250)
+  for (let read = 0; read < 2; read += 1) await page.waitForRequest(version, { timeout: 12_000 })
   assert.equal(loads, 0)
   assert.ok(await id('group-weather').isVisible())
-
+  // Typing is activity like a touch. The reload is due 2 seconds after the last of it.
   await page.unroute('**/assets/*.js', lost)
-  const loaded = page.waitForEvent('load', { timeout: 12_000 })
+  const answered = page.waitForResponse(version, { timeout: 12_000 }).then(() => Date.now())
+  let known = Infinity
+  void answered.then(at => { known = at }, () => {})
   await page.unroute('**/version.json', lost)
-  await loaded
-  await home()
-  assert.equal(new URL(page.url()).searchParams.get('panelReload'), '1')
-  await id('group-weather').tap()
-  await id('detail').getByRole('heading', { level: 1, name: 'Weather', exact: true }).waitFor()
-  await delay(3000)
-  assert.equal(loads, 1, 'one failure reloads once')
-  assert.ok(await id('detail').isVisible())
+  for (const limit = Date.now() + 16_000; Date.now() < Math.min(known + 4000, limit);) {
+    await page.keyboard.press('Shift')
+    await delay(500)
+    await page.evaluate(() => document.body.dispatchEvent(new InputEvent('input', { bubbles: true })))
+    await delay(500)
+  }
+  await answered
+  assert.equal(loads, 0, 'no reload under someone who types')
+  await recover(page.waitForEvent('load', { timeout: 12_000 }))
+
+  // A restart of the same build: the proxy answers for one file with a page of its own.
+  const restarting = route => route.fulfill({ status: 503, contentType: 'text/html', body: '<!doctype html><p>Service unavailable</p>'.padEnd(2048) })
+  await fail(restarting)
+  const again = page.waitForEvent('load', { timeout: 12_000 })
+  await page.unroute('**/assets/*.js', restarting)
+  await recover(again)
 }
 
+// Multiple browsers on one LAN computer share a display identity. The HTML
+// can return 200 even when the gateway refuses the third WebSocket.
 async function checkSharedAddress({ ctx, origin, page, send }) {
   const tabs = []
   try {
@@ -1526,10 +1551,10 @@ async function checkArtwork(display) {
   const start = Math.floor(Date.now() / 60_000) * 60_000
   await setPanelTime(page, start + 1000)
   await glanceShows(page, 'In theaters', 'Paper Birds', ['Blue Friday'])
-  await page.waitForFunction(() => [...document.querySelectorAll('img.art')].filter(img => img.naturalWidth).length === 3)
+  await page.waitForFunction(() => [...document.querySelectorAll('img.art, .notices img')].filter(img => img.naturalWidth).length === 3)
   const posters = id('group-movies').locator('img.art')
-  const notice = id('group-notifications').locator('img.art')
-  assert.ok(await id('notice-glance').evaluate(text => {
+  const notice = id('group-notifications').locator('img')
+  assert.ok(await id('group-notifications').locator('[aria-hidden=false] [data-testid=notice-glance]').evaluate(text => {
     const card = text.closest('.group').getBoundingClientRect()
     const image = text.previousElementSibling.getBoundingClientRect()
     const note = text.getBoundingClientRect()
@@ -1708,16 +1733,37 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
     assert.ok(await map.evaluate(img => {
       const box = img.getBoundingClientRect()
       const room = document.querySelector('.bank-window').getBoundingClientRect()
-      return box.width > room.width / 2 && box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
+      // The picture fills its sheet in one direction, as the original map does.
+      return (box.width > room.width * 0.97 || box.height > room.height * 0.97) &&
+        box.y >= room.y - 1 && box.bottom <= room.bottom + 1 &&
         [...document.querySelectorAll('[data-yard]')].every(button => {
           const b = button.getBoundingClientRect()
           const x = b.left + b.width / 2
           const y = b.top + b.height / 2
-          return b.width >= 36 && b.height >= 36 && document.elementFromPoint(x, y) === button &&
+          return b.width >= 48 && b.height >= 48 && button.contains(document.elementFromPoint(x, y)) &&
             b.left >= box.x - 1 && b.right <= box.right + 1 && b.top >= box.y - 1 && b.bottom <= box.bottom + 1
         })
     }), 'visible map and reachable controls at ' + width)
   }
+  // Every state looks different, and an unlit flower keeps its own tint.
+  const look = n => page.locator(`[data-yard="${n}"] .mark`).evaluate(mark => {
+    const { color, borderStyle, backgroundImage } = getComputedStyle(mark)
+    return [color, borderStyle, backgroundImage === 'none'].join()
+  })
+  assert.equal(await look(6), 'rgb(255, 217, 241),solid,true', 'an unlit calla is pale pink')
+  assert.match(await look(1), /dashed,true$/, 'an unknown light is dashed')
+  assert.match(await look(5), /none,false$/, 'a lit lamp is filled')
+  // The map has the sheet to itself. One press brings the named list beside it.
+  const listed = id('entry-yard_5')
+  const toggle = page.locator('.yard-list')
+  assert.equal(await listed.isVisible(), false)
+  await toggle.tap()
+  await listed.waitFor()
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true')
+  const [beside, picture] = [await listed.boundingBox(), await map.boundingBox()]
+  assert.ok(beside.x >= picture.x + picture.width, 'the list sits beside the map')
+  await toggle.tap()
+  await listed.waitFor({ state: 'hidden' })
   await lamp.tap()
   await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -1749,7 +1795,10 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   const refused = page.waitForResponse(r => r.url().endsWith('/assets/yard/day') && r.status() === 404)
   await id('nav-front-yard').tap()
   await refused
-  const row = id('entry-yard_5')
+  // The markers hold their places for a moment, then the full-width list stands in.
+  await lamp.waitFor()
+  assert.equal(await listed.isVisible(), false)
+  const row = listed
   await row.waitFor()
   assert.equal(await map.count(), 0)
   assert.equal(await lamp.isVisible(), false)
@@ -2107,18 +2156,18 @@ async function checkWeek(display) {
   assert.equal((await send('audit')).commands, 0)
   assert.deepEqual(faults, [])
 
-  // H3: the Home card browses one notice at a time without changing the publisher.
+  // H3: a viewer turns and holds its own Home card without changing the publisher.
   const notices = id('group-notifications')
-  const glance = notices.getByTestId('notice-glance')
-  const paused = notices.getByTestId('notice-paused')
-  const allNotices = ['Recycling day', 'Pool reopening', 'Delivery expected']
-  const noticeShows = async (message, browsing) => {
-    await glance.filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
-    await notices.getByTestId('notice-browsing').waitFor({ state: browsing ? 'attached' : 'detached' })
-    const displayed = await notices.innerText()
-    assert.deepEqual(allNotices.filter(item => displayed.includes(item)), [message])
-    assert.doesNotMatch(displayed, /NeverShow/)
+  const noticeView = notices.getByTestId('carousel-view')
+  const noticePress = (name) => notices.getByRole('button', { name, exact: true }).tap()
+  const noticeShows = async (message, held) => {
+    await notices.locator('[aria-hidden=false] [data-testid=notice-glance]')
+      .filter({ hasText: new RegExp(`^\\s*${message}\\s*$`) }).waitFor()
+    await notices.getByRole('button', { name: held ? 'Play' : 'Pause', exact: true }).waitFor()
+    assert.equal(await notices.locator('[aria-hidden=false]').count(), 1)
+    assert.doesNotMatch(await notices.innerText(), /NeverShow/)
     assert.equal(await id('notice-detail').count(), 0)
+    assert.equal(await id('notice-clear').count(), 0, 'a viewer cannot dismiss')
   }
   const swipeNotice = async (from, to) => {
     await page.locator('.sheet-exit').waitFor({ state: 'detached' })
@@ -2132,33 +2181,31 @@ async function checkWeek(display) {
     await move('touchEnd')
   }
   await noticeShows('Recycling day', false)
-  assert.equal(await paused.count(), 0)
-  await notices.press('ArrowRight')
+  await noticeView.press('ArrowRight')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowLeft')
+  await noticeView.press('ArrowLeft')
+  await noticeShows('Recycling day', true)
+  await noticePress('Play')
   await noticeShows('Recycling day', false)
   await swipeNotice(0.8, 0.2)
   await noticeShows('Pool reopening', true)
+  // A held notice stays through the publisher's own turn. Play goes to the one on display.
   await send('week notice_rotate_paused')
-  // The pause marker confirms the same publisher update that changed the active notice arrived.
-  await paused.waitFor()
-  assert.equal((await paused.innerText()).trim(), 'Paused')
   await noticeShows('Pool reopening', true)
-  await notices.press('ArrowRight')
+  await noticePress('Play')
   await noticeShows('Delivery expected', false)
-  await notices.press('ArrowLeft')
+  await noticePress('Previous')
   await noticeShows('Pool reopening', true)
   await send('week notice_remove')
   await noticeShows('Delivery expected', false)
   await send('week notice_restore')
   await noticeShows('Recycling day', false)
-  await paused.waitFor({ state: 'detached' })
-  await notices.press('ArrowRight')
+  await noticePress('Next')
   await noticeShows('Pool reopening', true)
   await swipeNotice(0.2, 0.8)
-  await noticeShows('Recycling day', false)
+  await noticeShows('Recycling day', true)
 
-  await glance.tap()
+  await noticeView.tap()
   await id('notice-detail').waitFor()
   await id('notice-following').waitFor()
   await text('Recycling day')
@@ -2210,22 +2257,20 @@ async function checkWeek(display) {
   const homeMusic = id('music-glance')
   await homeMusic.getByText('Paper Sails').waitFor()
   await homeMusic.getByText('Test Artist').waitFor()
-  assert.equal(await homeMusic.getByTestId('music-volume').innerText(), 'Vol. 25%')
   const beforeMusic = page.viewportSize()
   await page.setViewportSize({ width: 1280, height: 720 })
   assert.ok(await homeMusic.locator('.words').evaluate(words => {
     const title = words.querySelector('.track')
     const original = title.textContent
+    const line = title.getBoundingClientRect().height
     title.textContent = original.repeat(20)
-    words.scrollTop = words.scrollHeight
-    const reached = words.scrollTop > 0 && words.scrollWidth <= words.clientWidth + 1 &&
-      words.lastElementChild.getBoundingClientRect().bottom <= words.getBoundingClientRect().bottom + 1
+    const whole = title.getBoundingClientRect().height >= 1.9 * line && words.scrollWidth <= words.clientWidth + 1 &&
+      words.lastElementChild.getBoundingClientRect().bottom <= words.closest('.card').getBoundingClientRect().bottom
     title.textContent = original
-    words.scrollTop = 0
-    return reached
-  }), 'long tracks still allow reaching the artist')
+    return whole
+  }), 'a long track takes a second line and keeps its artist on the card')
   await page.setViewportSize(beforeMusic)
-  await id('group-music').tap()
+  await homeMusic.locator('.words').tap()
   await id('now-playing').waitFor()
   await text('Paper Sails')
   await text('Test Artist')
@@ -2939,23 +2984,35 @@ async function checkWeek(display) {
 
 module.exports = { withDisplay, checkBoard, checkDoorTime }
 
-if (require.main === module) (async () => {
-  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
-  try {
-    assert.match(browser.version(), /^134[.]/)
+// CI runs the two parts on separate runners: `connected.cjs measured` holds the
+// timed LAN checks, `connected.cjs views` everything else. Without a name both run.
+const parts = {
+  views: async (browser) => {
     await withDisplay(browser, 'token', checkToken)
     console.log(
       'Connected Panel passed activation, 13 routes, updates, unavailable data, recovery, layout and sign-out in Chromium',
       browser.version(),
     )
-    await withDisplay(browser, 'lan', checkLan)
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)
     console.log('Home week, forecast, board preview, photo filter, notices, timers, schools and health passed')
+  },
+  measured: async (browser) => {
+    await withDisplay(browser, 'lan', checkLan)
     console.log('Connected Panel passed LAN admission, Home and room details, recovery and denial with simulated forwarding')
+  },
+}
+
+if (require.main === module) (async () => {
+  const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(parts)
+  assert.ok(names.every(name => Object.hasOwn(parts, name)), 'name a part: ' + Object.keys(parts).join(', '))
+  const browser = await chromium.launch({ args: ['--mute-audio', '--disable-background-networking'] })
+  try {
+    assert.match(browser.version(), /^134[.]/)
+    for (const name of names) await parts[name](browser)
   } finally {
     await browser.close()
   }

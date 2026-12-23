@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { movieTileRequest, timerTileEpoch } from '../core/card-actions.ts'
+  import { tileEpoch, tileRequest } from '../core/card-actions.ts'
   import { failure, movieRequests, titleOf } from '../core/movie-actions.ts'
   import type { MovieRow } from '../core/movie-view.ts'
   import Poster from './Poster.svelte'
@@ -10,9 +10,9 @@
   let { movie, close }: { movie: MovieRow; close: () => void } = $props()
   // svelte-ignore state_referenced_locally
   const title = movie
-  const epoch = timerTileEpoch()
+  const epoch = tileEpoch()
   const requests = epoch === undefined ? undefined
-    : movieRequests(movieTileRequest, epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
+    : movieRequests((_, epoch, body) => tileRequest('movie', epoch, body), epoch, () => new Promise(resolve => setTimeout(resolve, 1500)))
   let keep: globalThis.HTMLButtonElement
   let sending = $state.raw(false)
   let note = $state.raw('')

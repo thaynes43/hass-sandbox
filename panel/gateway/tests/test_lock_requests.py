@@ -5,18 +5,19 @@ from __future__ import annotations
 import random
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from panel_gateway import connected
-from panel_gateway.entry_locks import FAILURE_LIMIT, REQUEST_LIMIT
+from panel_gateway.entry_locks import FAILURE_LIMIT, HOUSE_WAIT, REQUEST_LIMIT
 from panel_gateway.gateway import Gateway
 from panel_gateway.lan_controls import compile_lan_controls
 from panel_gateway.server import create_app
 from tests.fakes import PanelClient
 from tests.harness import async_test
-from tests.test_entry_commands import LOCK, entries
+from tests.test_entry_commands import DOOR, LOCK, entries
 from tests.test_lan_controls import (
     FIRST,
     READER,
@@ -28,8 +29,8 @@ from tests.test_lan_controls import (
 from tests.test_room_device_policy import grant
 
 _HELPER = "input_select.fixture_front_pending"
+_BACK = "lock.fixture_back"
 _SIDE = "rooms/driveway-garage"
-_LOCK_TIMEOUT = 10
 
 
 class Display:
@@ -52,9 +53,10 @@ class Display:
             elif message["type"] == "result":
                 self.results.append(message["status"])
 
-    async def press(self, op: str, request: str = "first") -> None:
+    async def press(self, op: str, request: str = "first", entity: str | None = None) -> None:
+        key = self.key if entity is None else grant(entity, "home")["key"]
         await self.client.send({
-            "type": "command", "requestId": request, "epoch": self.epoch, "actionId": f"{self.key}.{op}", "args": {},
+            "type": "command", "requestId": request, "epoch": self.epoch, "actionId": f"{key}.{op}", "args": {},
         })
 
     @property
@@ -94,7 +96,7 @@ class Panels:
 
 
 @asynccontextmanager
-async def panels(state: str = "locked", *, helper: bool = True) -> AsyncIterator[Panels]:
+async def panels(state: str = "locked", *, helper: bool = True, queue: int = 8) -> AsyncIterator[Panels]:
     data = entries()
     if helper:
         data["views"]["home"].append({
@@ -103,12 +105,19 @@ async def panels(state: str = "locked", *, helper: bool = True) -> AsyncIterator
     data["views"][_SIDE].append({
         "id": grant(LOCK, _SIDE)["key"], "entity": LOCK, "group": "doors", "label": "Fixture entry", "attributes": [],
     })
-    private = approval() | {"power_grants": [], "level_grants": [], "entry_grants": [grant(LOCK, "home"), grant(LOCK, _SIDE)]}
+    data["views"]["home"].append({
+        "id": grant(_BACK, "home")["key"], "entity": _BACK, "group": "locks", "label": "Fixture back", "attributes": [],
+    })
+    private = approval() | {"power_grants": [], "level_grants": [], "entry_grants": [
+        grant(LOCK, "home"), grant(LOCK, _SIDE), grant(_BACK, "home"), grant(DOOR, "home"),
+    ]}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(connected, "_ENTRY_LOCK_EXPECTATIONS", {LOCK: "locked"})
         patch.setattr(connected, "_ENTRY_LOCK_PENDING", {LOCK: _HELPER})
         h = LanHarness(compile_lan_controls(data, identities(), private))
-    h.ha.states.update({LOCK: state, **({_HELPER: "idle"} if helper else {})})
+    h.gateway.config = replace(h.config, limits=replace(h.config.limits, command_queue=queue))
+    h.ha.states.update({LOCK: state, _BACK: "locked", DOOR: "closed", **({_HELPER: "idle"} if helper else {})})
+    h.ha.attributes[DOOR] = {"device_class": "garage"}
     async with h:
         shown = Panels(h)
         await shown.open()
@@ -143,13 +152,63 @@ async def test_a_request_shows_on_every_display_until_the_lock_arrives(
 
 
 @async_test
+async def test_silence_reads_as_waiting_for_as_long_as_the_house_waits() -> None:
+    async with panels() as shown:
+        await shown.shown[0].press("unlock")
+        passed = 0
+        for at, word in ((9, "unlocking"), (11, "unlocking"), (59, "unlocking"), (61, "error")):
+            await shown.wait(at - passed)
+            passed = at
+            assert shown.everywhere("locked", word), f"after {at} s"
+        # The command itself keeps its own limit and its own answer.
+        assert shown.shown[0].results == ["accepted", "error"]
+        assert len(shown.h.ha.service_calls) == 1
+
+
+@async_test
+async def test_a_late_success_never_shows_a_failure() -> None:
+    async with panels() as shown:
+        await shown.shown[0].press("unlock")
+        seen = set()
+        for second in range(120):
+            if second == 30:
+                shown.h.ha.set_state(LOCK, "unlocked")
+            await shown.wait(1)
+            seen |= {display.reads for display in shown.shown}
+        assert seen == {("locked", "unlocking"), ("unlocked", None)}
+
+
+@async_test
+async def test_an_answer_that_says_no_is_an_error_at_once() -> None:
+    async with panels() as shown:
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("unlock")
+        await shown.wait(1)
+        assert shown.everywhere("locked", "unlocking")
+        (conn, message), = shown.h.ha._held
+        conn.push({"id": message["id"], "type": "result", "success": False, "error": {"code": "home_assistant_error"}})
+        await shown.wait(0)
+        assert shown.shown[0].results == ["error"]
+        assert shown.everywhere("locked", "error")
+
+
+@async_test
+async def test_a_service_answer_that_never_comes_is_silence() -> None:
+    async with panels() as shown:
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("unlock")
+        await shown.wait(HOUSE_WAIT - 1)
+        assert shown.shown[0].results == ["error"]
+        assert shown.everywhere("locked", "unlocking")
+        await shown.wait(1)
+        assert shown.everywhere("locked", "error")
+
+
+@async_test
 async def test_a_request_that_fails_reads_error_everywhere_until_the_lock_changes() -> None:
     async with panels() as shown:
         await shown.shown[0].press("unlock")
-        await shown.wait(_LOCK_TIMEOUT - 1)
-        assert shown.everywhere("locked", "unlocking")
-        await shown.wait(2)
-        assert shown.shown[0].results == ["accepted", "error"]
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error")
         for state in ("unavailable", "locked"):  # An outage moves nothing.
             shown.h.ha.set_state(LOCK, state)
@@ -168,16 +227,16 @@ async def test_a_request_that_fails_reads_error_everywhere_until_the_lock_change
 async def test_a_failure_ends_with_a_new_request_or_by_its_limit() -> None:
     async with panels() as shown:
         await shown.shown[0].press("unlock")
-        await shown.wait(_LOCK_TIMEOUT + 1)
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error")
         await shown.shown[1].press("unlock", "second")
         await shown.wait(0)
         assert shown.everywhere("locked", "unlocking")
-        await shown.wait(_LOCK_TIMEOUT + 1)
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error")
-        await shown.wait(FAILURE_LIMIT - 60)
+        await shown.wait(FAILURE_LIMIT - 1)
         assert shown.everywhere("locked", "error")
-        await shown.wait(121)  # Each display is sent the time-driven change at its next minute.
+        await shown.wait(1)
         assert shown.everywhere("locked", None)
 
 
@@ -192,6 +251,86 @@ async def test_a_refused_press_or_a_viewer_shows_nothing() -> None:
         assert not shown.h.ha.service_calls
 
 
+async def _queued(shown: Panels) -> None:
+    """The first display asks for another lock, HA does not answer, and its next command waits."""
+    shown.h.ha.hold_acks = True
+    await shown.shown[0].press("unlock", "busy", _BACK)
+    await shown.wait(0)
+    await shown.shown[0].press("unlock", "waits")
+    await shown.wait(0)
+    assert shown.everywhere("locked", None), "nothing was asked of this lock yet"
+    assert [call["target"] for call in shown.h.ha.service_calls] == [{"entity_id": _BACK}]
+
+
+async def _never_shown(shown: Panels) -> None:
+    """No display ever reads a request for the lock, and HA never gets one."""
+    for _ in range(int(REQUEST_LIMIT) + 5):
+        await shown.wait(1)
+        assert shown.everywhere("locked", None)
+    assert [call["target"] for call in shown.h.ha.service_calls if call["target"] == {"entity_id": LOCK}] == []
+
+
+@async_test
+async def test_a_queued_command_shows_only_once_it_is_sent() -> None:
+    async with panels() as shown:
+        await _queued(shown)
+        shown.h.ha.release_acks()
+        await shown.wait(0)
+        assert shown.h.ha.service_calls[-1]["target"] == {"entity_id": LOCK}
+        assert shown.everywhere("locked", "unlocking")
+
+
+@async_test
+async def test_a_display_that_leaves_before_its_command_is_sent_leaves_no_request() -> None:
+    async with panels() as shown:
+        await _queued(shown)
+        gone = shown.shown.pop(0)
+        await gone.client.disconnect()
+        shown.h.ha.release_acks()
+        await _never_shown(shown)
+
+
+@async_test
+async def test_a_full_queue_leaves_no_request() -> None:
+    async with panels(queue=1) as shown:
+        shown.h.ha.hold_acks = True
+        await shown.shown[0].press("unlock", "busy", _BACK)
+        await shown.wait(0)
+        await shown.shown[0].press("open_door", "waits", DOOR)
+        await shown.shown[0].press("unlock", "full")
+        await shown.wait(0)
+        assert shown.shown[0].results == ["rejected"]
+        assert shown.h.gateway.denials["command_queue_full"] == 1
+        await _never_shown(shown)
+
+
+@pytest.mark.parametrize("why", ["moved", "gone", "unsent"])
+@async_test
+async def test_a_command_refused_before_it_is_sent_leaves_no_request(why: str) -> None:
+    async with panels() as shown:
+        await _queued(shown)
+        if why == "unsent":
+            # The last check, inside the call itself.
+            shown.h.gateway.upstream.entity_ids -= {LOCK}
+        else:
+            shown.h.ha.set_state(LOCK, "jammed" if why == "moved" else "unavailable")
+            await shown.wait(0)
+        shown.h.ha.release_acks()
+        await shown.wait(0)
+        assert shown.shown[0].results == ["accepted", "rejected"]
+        if why != "unsent":
+            shown.h.ha.set_state(LOCK, "locked")
+        await _never_shown(shown)
+
+
+@async_test
+async def test_a_gateway_that_stops_with_a_queued_command_leaves_no_request() -> None:
+    async with panels() as shown:
+        await _queued(shown)
+        await shown.h.gateway.stop()
+        await _never_shown(shown)
+
+
 @async_test
 async def test_a_request_outlives_the_display_that_made_it() -> None:
     async with panels() as shown:
@@ -199,22 +338,24 @@ async def test_a_request_outlives_the_display_that_made_it() -> None:
         await shown.wait(1)
         gone = shown.shown.pop(0)
         await gone.client.disconnect()
-        await shown.wait(REQUEST_LIMIT - 5)
+        await shown.wait(HOUSE_WAIT - 2)
         assert shown.everywhere("locked", "unlocking")
-        await shown.wait(65)
+        await shown.wait(1)
         assert shown.everywhere("locked", "error")
 
 
 @async_test
-async def test_a_connection_lost_during_a_request_is_a_failure_until_the_lock_changes() -> None:
+async def test_a_connection_lost_during_a_request_is_silence_not_success() -> None:
     async with panels() as shown:
         await shown.shown[0].press("unlock")
         await shown.wait(1)
         shown.h.ha.go_down()
         await shown.wait(5)
         shown.h.ha.up = True
-        await shown.wait(60)
+        await shown.wait(40)
         assert shown.shown[0].results == ["accepted", "error"]
+        assert shown.everywhere("locked", "unlocking")
+        await shown.wait(HOUSE_WAIT - 46)
         assert shown.everywhere("locked", "error")
         shown.h.ha.set_state(LOCK, "unlocked")
         await shown.wait(1)
@@ -256,7 +397,7 @@ async def test_the_worse_of_a_helper_and_a_panel_request_is_shown() -> None:
         await shown.wait(1)
         assert shown.everywhere("locked", "unlocking")
         await shown.helper("unlocking", now + 5)
-        await shown.wait(_LOCK_TIMEOUT)
+        await shown.wait(HOUSE_WAIT)
         assert shown.everywhere("locked", "error"), "the panel gave up while the wall still waits"
         await shown.helper("error", now + 65)
         assert shown.everywhere("locked", "error")

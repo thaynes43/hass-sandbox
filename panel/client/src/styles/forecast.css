@@ -41,6 +41,9 @@
 .forecast .rain, .forecast .rain + span, .forecast .range + span { text-align: right; }
 .forecast .range + span { font-weight: 500; }
 
+/* Old weather says when it was last updated, in place of the humidity or, on a small card, the heading. */
+.home .place > .group[data-slot] .old, .weather .old { color: var(--on-attention); }
+
 /* Some clouds reach the edge of their drawing. Large, a clipped one looks cut flat. */
 :is(.sky, .hero, .weather) svg { overflow: visible; }
 
@@ -57,7 +60,9 @@
   column-gap: 0.5em;
 }
 .home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast) > .head { margin: 0; }
-.home .place[data-fit='half'] .group:has(.forecast) > .reading { justify-content: end; }
+/* Half a column is short of room: the temperature keeps its own, and an age takes the icon's, which Today repeats. */
+.home .place[data-fit='half'] > .group:has(.forecast):not([data-arr]) { grid-template-columns: minmax(0, 1fr) auto; }
+[data-fit='half'] .badge:has(+ .old) { display: none; }
 .home .place[data-fit='half'] .forecast { column-gap: 0.12em; font-size: 1em; }
 .weather .sr,
 .home .place[data-fit='half'] .group:has(.forecast) > .reading .grow,

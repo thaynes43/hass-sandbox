@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 import { artOf, posterStore, type Print } from '../src/core/posters.ts'
 
@@ -69,15 +70,32 @@ test('a busy gateway is left alone for ten seconds and then asked again', async 
   assert.equal(has('p0'), 'blob:p0')
 })
 
-test('a title without a picture is asked for again after five minutes, not before', async () => {
+test('a picture that is late is asked for soon, and one that stays away only every five minutes', async () => {
   const { store, asked, waiting } = shelf()
   store.want({}, ['p0'])
-  waiting.get('p0')?.resolve({ src: '' })
-  await settle()
+  const none = async () => {
+    waiting.get('p0')?.resolve({ src: '' })
+    await settle()
+  }
+  for (let asks = 1; asks < 5; asks++) {
+    await none()
+    mock.timers.tick(9_999)
+    assert.equal(asked.length, asks)
+    mock.timers.tick(1)
+    assert.equal(asked.length, asks + 1)
+  }
+  await none()
   mock.timers.tick(299_999)
-  assert.equal(asked.length, 1)
+  assert.equal(asked.length, 5)
   mock.timers.tick(1)
-  assert.equal(asked.length, 2)
+  assert.equal(asked.length, 6)
+})
+
+test('a store takes the route and the size of its kind, and posters take what the art route sends', () => {
+  const source = readFileSync(new URL('../src/core/posters.ts', import.meta.url), 'utf8')
+  assert.match(source, /pictures = \(bytes: number, base = '\.\/assets\/art\/'\) => posterStore\(/)
+  assert.match(source, /fetchPicture\(base \+ revision, bytes, signal\)/)
+  assert.match(source, /export const posters = pictures\(64_000\)/)
 })
 
 test('the store stays small, and never drops a picture that is wanted', async () => {

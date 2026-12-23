@@ -16,7 +16,7 @@ function homeEpoch(tile: boolean, viewer = false): number | undefined {
 }
 
 export const cardEpoch = () => homeEpoch(false)
-export const timerTileEpoch = () => homeEpoch(true)
+export const tileEpoch = () => homeEpoch(true)
 
 /** Viewers can browse dates, without access to the card action route. */
 export const calendarEpoch = () => detail.get()?.group === 'calendar' ? homeEpoch(false, true) : undefined
@@ -39,16 +39,19 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-/** The timers tile may read and stop outside an open sheet. */
-export async function timerTileRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
-  if (body.op !== 'read' && body.op !== 'stop') throw new Error('rejected')
-  return post('timer', epoch, body, timerTileEpoch)
+/** The only card actions a Home tile may use outside an open sheet. */
+const tileOps = {
+  timer: ['read', 'stop'],
+  // Dismissing asks first, on the card.
+  movie: ['read', 'dismiss'],
+  notice: ['show', 'clear', 'pause'],
+  // Power stays in the Music sheet, which asks first.
+  music: ['read', 'previous', 'play', 'pause', 'next', 'volume', 'mute', 'unmute'],
 }
 
-/** Home's movie tile may look up the keys and dismiss one title, and nothing else. */
-export async function movieTileRequest<T>(name: string, epoch: number, body: Record<string, unknown>): Promise<T> {
-  if (name !== 'movie' || (body.op !== 'read' && body.op !== 'dismiss')) throw new Error('rejected')
-  return post<T>(name, epoch, body, timerTileEpoch)
+export async function tileRequest<T = unknown>(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<T> {
+  if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
+  return post<T>(name, epoch, body, tileEpoch)
 }
 
 async function post<T>(

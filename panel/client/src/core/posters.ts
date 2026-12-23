@@ -24,6 +24,7 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
   const held = writable<ReadonlyMap<string, Print>>(new Map())
   const wants = new Map<object, readonly string[]>()
   const loading = new Map<string, AbortController>()
+  const tries = new Map<string, number>()
   let paused = false
 
   // Whoever asked last is what the reader is looking at.
@@ -66,11 +67,15 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
       held.set(next)
       start()
     }
-    // Busy or away: everything waits, so a restart is not met with a flood. No picture: it may come later.
-    if (!print) {
-      paused = true
-      setTimeout(retry, 10_000)
-    } else if (!print.src) setTimeout(retry, 300_000)
+    // Busy or away: everything waits, so a restart is not met with a flood. No picture: it may only be
+    // late, so it is asked for soon at first and seldom after that.
+    if (!print) paused = true
+    else if (print.src) tries.delete(revision)
+    else tries.set(revision, (tries.get(revision) ?? 0) + 1)
+    if (!print?.src) {
+      if ((tries.get(revision) ?? 0) < 5) setTimeout(retry, 10_000)
+      else setTimeout(retry, 300_000)
+    }
     start()
   }
 
@@ -92,9 +97,9 @@ export function posterStore(load: LoadPoster, drop: (src: string) => void) {
   }
 }
 
-/** A store for one kind of picture on the art route, which refuses any larger than `bytes`. */
-export const pictures = (bytes: number) => posterStore(async (revision, signal) => {
-  const src = await fetchPicture('./assets/art/' + revision, bytes, signal)
+/** A store for one kind of picture, from one route of the gateway. Any larger than `bytes` counts as none. */
+export const pictures = (bytes: number, base = './assets/art/') => posterStore(async (revision, signal) => {
+  const src = await fetchPicture(base + revision, bytes, signal)
   if (!src) return { src }
   const image = new Image()
   image.src = src

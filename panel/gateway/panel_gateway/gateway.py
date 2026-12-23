@@ -24,6 +24,7 @@ from panel_gateway.connected import (
     ConnectedFeature,
     checker_prefix,
     kitchen_alarm_pairs,
+    lock_helpers,
     overlay_checker_rows,
 )
 from panel_gateway.entry_locks import Ask, EntryLocks
@@ -75,7 +76,8 @@ class _Queued:
     initial_value: Any = None
     interrupted: bool = False
     answer: str | None = None  # the last result sent to the display
-    asked: Ask | None = None  # what every display shows of a lock command
+    asked: Ask | None = None  # what every display shows of a lock command, once it was sent
+    silent: bool = False  # nobody answered it: neither HA with a failure nor the target
 
     @property
     def door_stop(self) -> bool:
@@ -181,6 +183,7 @@ class Gateway:
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
             last_changed_entities=changed,
+            optional_entities=frozenset(lock_helpers(policy).values()),
         )
         self.locks = EntryLocks(policy, self.upstream, self.clock, wall, self._model_changed)
         self.upstream.add_listener(self.locks)
@@ -213,6 +216,7 @@ class Gateway:
             await self.calendar.start()
 
     async def stop(self) -> None:
+        self.locks.stop()
         if self.calendar is not None:
             await self.calendar.stop()
         await self.upstream.stop()
@@ -234,6 +238,7 @@ class Gateway:
                         daily=self.upstream.forecasts.get(feature.entity),
                         hourly=self.upstream.hourly.get(feature.entity),
                         attributes=self.upstream.attributes.get(feature.entity, {}),
+                        updated=self.upstream.updated.get(feature.entity),
                         sun=self.upstream.sun.get(feature.entity, {}),
                         now=self._wall(),
                     )
@@ -279,7 +284,10 @@ class Gateway:
         home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
-        await self.upstream.set_scope(scope, forecast_demand=self._forecast_entities if home else frozenset())
+        await self.upstream.set_scope(
+            scope, forecast_demand=self._forecast_entities if home else frozenset(),
+            optional=self.locks.helpers(s.view_id for s in self._sessions),
+        )
 
     def next_epoch(self) -> int:
         return next(self._epochs)
@@ -546,7 +554,7 @@ class Session:
 
     def _view_scope(self) -> frozenset[str]:
         assert self.view_id is not None
-        scope = self.gw.config.policy.view_entities(self.view_id) | self.gw.locks.helpers(self.view_id)
+        scope = self.gw.config.policy.view_entities(self.view_id)
         return scope | self.gw._alarm_entities if self._room_alarms() else scope
 
     def _scope_ready(self) -> bool:
@@ -707,9 +715,8 @@ class Session:
                 self.deny("heartbeat_timeout")
                 return await self.close(p.CLOSE_TIMEOUT)
             await self._probe()
-            # A menu can roll over even if its source posts no event at the daily cutoff,
-            # and a lock's request fails or is dropped by time alone.
-            if (self.view_id == "home" or self.view_id in self.gw.locks.views) and self._clock_refresh_due():
+            # A menu can roll over even if its source posts no event at the daily cutoff.
+            if self.view_id == "home" and self._clock_refresh_due():
                 self._wake.set()
 
     def _clock_refresh_due(self) -> bool:
@@ -745,8 +752,6 @@ class Session:
             self._queue.put_nowait(item)
             if target is not None:
                 self._reserved_targets.setdefault(target, []).append(item)
-                if call.domain == "lock":
-                    item.asked = self.gw.locks.ask(target, call.service)
         except asyncio.QueueFull:
             self.deny("command_queue_full")
             await self._send(p.result(cmd.request_id, "rejected"))
@@ -820,7 +825,7 @@ class Session:
             if not held:
                 del self._reserved_targets[target]
             if item.asked is not None:
-                self.gw.locks.answer(target, item.asked, item.answer)
+                self.gw.locks.answer(target, item.asked, None if item.silent else item.answer)
 
     async def _answer(self, item: _Queued, status: str) -> None:
         item.answer = status
@@ -880,11 +885,19 @@ class Session:
             if item.action.confirm_observation is not None:
                 feature = self.gw.config.policy.features[item.action.feature]
                 item.initial_value = feature.value(self.gw.upstream.states, self.gw.upstream.attributes)
-            dispatch = await self.gw.upstream.call_service(call, item.generation)
+
+            def sending() -> None:
+                # Every display shows this as asked of the lock. A command that is still queued,
+                # or is refused before it leaves, is news only to the display that made it.
+                if call.domain == "lock":
+                    item.asked = self.gw.locks.ask(call.entity_id, call.service)
+
+            dispatch = await self.gw.upstream.call_service(call, item.generation, sending)
         except PolicyError as exc:
             self.deny(str(exc))
             return await self._answer(item, "rejected")
         except UpstreamError as exc:
+            item.silent = str(exc) in ("timeout", "disconnected")
             log.info("command error kind=%s display=%s", exc, self.identity.display_id)
             return await self._answer(item, "error")
         await self._answer(item, "accepted")
@@ -928,6 +941,7 @@ class Session:
             changed = self._state_changed
             with contextlib.suppress(TimeoutError):
                 await wait_for(clock, changed.wait(), remaining)
+        item.silent = True
         log.info(
             "command error kind=confirmation_timeout display=%s",
             self.identity.display_id,
