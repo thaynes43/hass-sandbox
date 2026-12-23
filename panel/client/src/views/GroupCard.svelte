@@ -12,6 +12,7 @@
   import { accessState, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
+  import ClimateGlance from './ClimateGlance.svelte'
   import Photo from './Photo.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
@@ -346,7 +347,9 @@
   {:else}
   {#each plan.rows as row (row.entry.key)}
     {@const reading = describe(row.entry, $now)}
-    {#if reading.note}
+    {#if group === 'climate' && row.entry.kind === 'climate'}
+      <ClimateGlance entry={row.entry} />
+    {:else if reading.note}
       <span class="note l{row.lines}" class:dense={row.dense} data-testid="entry-{row.entry.key}" data-tone={reading.tone}>
         {reading.value}
       </span>

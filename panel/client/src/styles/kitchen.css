@@ -364,8 +364,7 @@ main > .close {
 .home .place[data-fit='half'] .group[data-arr='picked'] .tag { padding: 0 6px; font-size: 12px; }
 .home .place[data-fit='half'] .group[data-arr='picked'] > :not(.head) { display: none; }
 .home .place[data-fit='half'] .group .reading { gap: 3px; font-size: max(12px, 0.89em); }
-.home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) > .reading ~ .reading,
-.home .place:is([data-fit='half'], [data-fit='compact']) .group[data-slot='home.movies'] .reading.muted { display: none; }
+.home .place:is([data-fit='half'], [data-fit='compact']) .group:not([data-slot='home.climate']) > .reading ~ .reading { display: none; }
 .home .place[data-fit='half'] .group:has(.photo) .reading { display: none; }
 .home .group .photo.muted { display: grid; place-items: center; }
 .home .place[data-fit='half'] .group .reading.tall .sub .muted,
@@ -435,29 +434,6 @@ main > .close {
 .event .art + span { margin-bottom: auto; font-weight: 500; letter-spacing: 0.04em; }
 .home .event:has(.art) :is(.remaining, .muted) { color: white; }
 .home .event:has(.art) .remaining { letter-spacing: 0.02em; }
-[data-testid='movie-glance']:has(.art) {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: auto 1fr;
-  gap: 0.4em;
-  height: 100%;
-  min-height: 0;
-}
-.home .group:has([data-testid='movie-glance'] .art) { padding: 0.6em; }
-.home .group [data-testid='movie-glance']:has(.art) > .reading:first-child {
-  grid-column: 1/-1;
-  font-weight: 500;
-}
-.home .group [data-testid='movie-glance']:has(.art) > .reading:not(:first-child) {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4em;
-  align-items: stretch;
-  min-height: 0;
-}
-.reading .art { flex: 1 0 6vh; height: 0; }
-.reading .art + .grow { flex: none; min-height: 2lh; }
-
 /* Shorter displays still need space for each status row and tap target. */
 @media (max-height: 980px) {
   .home .place[data-place='3'] { grid-row: 1 / span 5; }

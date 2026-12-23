@@ -1330,7 +1330,6 @@ main.theming > :not(.theme) {
   border-top: 1px solid var(--line);
 }
 .group .reading.more { margin-top: auto; }
-.group[data-slot='home.movies'] .reading.muted { font-size: 0.88em; }
 .group .reading.tall .sub { font-size: 0.85em; }
 .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: 1.8em; }
 
