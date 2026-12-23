@@ -17,6 +17,8 @@ const DETAIL = 'src/views/Detail.svelte'
 const CAMERA = 'src/views/CameraDetail.svelte'
 const CAMERA_VIDEO = 'src/views/CameraVideo.svelte'
 const CAMERA_DRIVER = 'src/views/camera-video.ts'
+const NOW_PLAYING = 'src/views/NowPlaying.svelte'
+const MUSIC_CONTROLS = 'src/views/MusicControls.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
@@ -37,7 +39,7 @@ const lazyDetails = new Map([
   ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
   ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
   ['ClimateDetail', { file: 'src/views/ClimateDetail.svelte', condition: "homeGroup==='climate'" }],
-  ['NowPlaying', { file: 'src/views/NowPlaying.svelte', condition: "homeGroup==='music'||entries[0]?.kind==='media_player'" }],
+  ['NowPlaying', { file: NOW_PLAYING, condition: "homeGroup==='music'||entries[0]?.kind==='media_player'" }],
   ['AccessDetail', { file: ACCESS, condition: "homeGroup==='garage'||homeGroup==='locks'" }],
   ['CameraDetail', { file: CAMERA, condition: "homeGroup==='cameras'" }],
   ['SchoolDetail', { file: SCHOOL, condition: "homeGroup==='lunch'||homeGroup==='schedule'" }],
@@ -322,6 +324,20 @@ function inspectCameraVideoSource(driver, component, complain) {
   inspectHomeImports(driver, (message) => complain(CAMERA_DRIVER, message))
 }
 
+// Exactly one cross-origin surface in the controls-only, lazy music detail.
+// The gateway pins frame-src. The frame must take only a live launcher handle
+// after a tap, with no forms, popups, top navigation or referrer.
+function musicFrame(component, node, parents) {
+  const gate = parents.findLast(parent => parent.type === 'IfBlock')
+  const section = parents.findLast(parent => parent.type === 'RegularElement')
+  const { source } = component
+  return gate && component.ast.fragment.nodes.includes(gate) && gate.consequent.nodes.includes(section) &&
+    compact(source.slice(gate.test.start, gate.test.end)) === 'home&&$sheet.launched&&$sheet.launcher' &&
+    section?.name === 'section' && section.fragment.nodes.includes(node) &&
+    source.slice(node.start, node.end) ===
+      '<iframe title="Music Assistant" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer" src={$sheet.launcher.url}></iframe>'
+}
+
 function inspectHome(files, components, scripts, report) {
   const complain = (file, message) => report('R11', file, message)
   const visited = new Set()
@@ -332,6 +348,8 @@ function inspectHome(files, components, scripts, report) {
   let appSlots = 0
   let homeSlots = 0
   let videoSlots = 0
+  let musicSlots = 0
+  let musicFrames = 0
 
   const registry = scripts.get(REGISTRY)
   const ready = variable(registry, 'ready')
@@ -412,7 +430,9 @@ function inspectHome(files, components, scripts, report) {
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
-        if (!frame && !video && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        const assistant = file === MUSIC_CONTROLS && name === 'iframe' && ++musicFrames === 1 &&
+          musicFrame(component, node, parents)
+        if (!frame && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -460,6 +480,13 @@ function inspectHome(files, components, scripts, report) {
         } else if (imported?.endsWith('.svelte')) {
           visit(imported)
           if (imported === SLOT) inspectSlot(file, node, parents, component)
+          if (imported === MUSIC_CONTROLS) {
+            const gate = parents.findLast(parent => parent.type === 'IfBlock')
+            if (file === NOW_PLAYING && gate?.consequent.nodes.includes(node) &&
+                compact(component.source.slice(gate.test.start, gate.test.end)) === "import.meta.env.VITE_PANEL_CONTROLS==='1'" &&
+                musicSlots === 0) musicSlots += 1
+            else complain(file, 'MusicControls must mount once in the controls-only music detail')
+          }
           if (imported === CAMERA_VIDEO) {
             const wall = parents.findLast((parent) => parent.type === 'RegularElement')
             const branch = parents.findLast((parent) => parent.type === 'IfBlock')
@@ -504,6 +531,7 @@ function inspectHome(files, components, scripts, report) {
   for (const template of homeTemplates) {
     if (!visited.has(template)) complain(template, 'missing reachable template coverage')
   }
+  if (musicSlots !== 1 || musicFrames !== 1) complain(MUSIC_CONTROLS, 'missing or duplicate music launcher coverage')
   if (videoSlots !== 1) complain(CAMERA, 'missing camera wall video coverage')
   inspectCameraVideoSource(scripts.get(CAMERA_DRIVER), components.get(CAMERA_VIDEO), complain)
   if (!files.has(CSS)) complain(CSS, 'missing global stylesheet')
