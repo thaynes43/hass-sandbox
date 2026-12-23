@@ -1858,7 +1858,7 @@ async function checkYard({ page, id, home, origin, send, requests, faults }) {
   await toggle.tap()
   await listed.waitFor({ state: 'hidden' })
   await lamp.tap()
-  await id('detail').getByText('Path 5', {exact:true}).first().waitFor()
+  await id('detail').getByText('Lamp Post', {exact:true}).first().waitFor()
   await page.locator('.sheet-exit').waitFor({ state: 'detached' })
   await page.touchscreen.tap(52, 520)
   await id('detail').waitFor({state:'hidden'})
