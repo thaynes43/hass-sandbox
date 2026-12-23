@@ -45,7 +45,7 @@ export function serial(ask: Ask, tick = second): Ask {
   }
 }
 
-/** The gateway's reading. It has checked every part: gateway/tests/test_board_actions.py. */
+/** The gateway's reading. It has checked every part. */
 export const readBoard = (raw: unknown): BoardRead => ({
   ...raw as BoardRead, can: grant => (raw as { grants: string[] }).grants.includes(grant),
 })
