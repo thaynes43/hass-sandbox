@@ -55,7 +55,7 @@
 {#if few ? picture !== null : picture}
   <section class="history {plain ? 'plain' : few ? 'card few' : 'card'}" data-testid="history-{entry.key}">
     <h2>{title ?? 'Last 24 hours'}</h2>
-    <p role="status">{reading ?? picture?.note}</p>
+    <p role="status">{reading ?? picture?.note ?? 'Loading…'}</p>
     {#if picture?.rows && picture.rows.length > count}<button type="button" class="chip" onclick={() => { more += 48 }}>Earlier changes</button>{/if}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="field" data-sheet-no-drag onpointerdown={touch} onpointermove={touch}>
@@ -77,10 +77,10 @@
 {/if}
 
 <style>
-  .history { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 24px; color: var(--muted); font: var(--detail); }
+  .history { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; color: var(--muted); font: var(--detail); }
   h2 { font: var(--label); }
   h2, [role='status'], .log span { color: var(--ink); }
-  [role='status'] { flex: 1; min-height: 48px; }
+  [role='status'] { flex: 1; min-height: 48px; align-content: center; }
   .field { position: relative; width: 100%; padding-bottom: 34px; touch-action: pan-y; }
   .field > * { pointer-events: none; }
   svg { display: block; width: 100%; height: clamp(130px, 26vh, 300px); overflow: visible; }

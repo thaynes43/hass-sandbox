@@ -96,8 +96,9 @@ async function board(wall) {
     return {
       board: { rev: sent ? 'b'.repeat(24) : rev, source: sent ? 'user' : 'clock',
         frame: sent ? frame : ' '.repeat(132), sleeping: false, manual: sent },
-      grants: ['send', 'schedule'],
-      autos: [{ auto: 'rotation', name: 'Synthetic rotation', rev, on: false, settings: { rotation_floor_minutes: 5 } }],
+      grants: ['send', 'schedule'], creators: [],
+      autos: [{ auto: 'rotation', name: 'Synthetic rotation', about: 'Shows events in turn.', frame: null, rev, on: false, settings: { rotation_floor_minutes: 5 },
+        fields: [{ key: 'rotation_floor_minutes', label: 'Least time per event', min: 1, max: 60, unit: 'min' }] }],
     }
   }, async calls => {
     await button(id('board-tabs'), 'Artwork').tap()
@@ -397,7 +398,7 @@ async function movies(wall) {
     if (body.op === 'restore') hidden = false
     if (body.op === 'refresh') return 429
     return {
-      titles: hidden ? [] : [title], hidden: hidden ? [title] : [], updated: null,
+      titles: hidden ? [] : [title], hidden: hidden ? [{ ...title, art: null, note: '2026' }] : [], updated: null,
       actions: ['detail', 'like', 'dismiss', 'restore', 'refresh'],
     }
   }, async calls => {

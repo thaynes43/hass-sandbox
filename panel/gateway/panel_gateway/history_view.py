@@ -119,19 +119,24 @@ def trace(values: Sequence[float | None], aims: Sequence[Series], *, from_zero: 
     def y(value: float) -> str:
         return _short(96 - (value - floor) / (top - floor) * 90)
 
+    def at(place: int) -> float:
+        # The first or the last interval is often not recorded yet. That is no gap, so the line takes its place.
+        early, late = place == 1 and values[0] is None, place == len(values) - 2 and values[-1] is None
+        return (place - early + late) * step
+
     runs: list[list[tuple[float, float]]] = [[]]
     for place, value in enumerate(values):
         if value is None:
             runs.append([])
         else:
-            runs[-1].append((place * step, 96 - (value - floor) / (top - floor) * 90))
+            runs[-1].append((at(place), 96 - (value - floor) / (top - floor) * 90))
     line = area = ""
     for run in filter(None, runs):
         first, last = run[0], run[-1]
         # Curves meet halfway between readings, so the line never passes a real high or low.
         path = f"M{_short(first[0])},{_short(first[1])}" + "".join(
-            f"Q{_short(at[0])},{_short(at[1])} {_short((at[0] + to[0]) / 2)},{_short((at[1] + to[1]) / 2)}"
-            for at, to in pairwise(run[1:])
+            f"Q{_short(x)},{_short(level)} {_short((x + to[0]) / 2)},{_short((level + to[1]) / 2)}"
+            for (x, level), to in pairwise(run[1:])
         ) + f"L{_short(last[0])},{_short(last[1])}"
         line += path
         if len(run) > 1:
@@ -174,7 +179,9 @@ def messages(day: Day, now: float, *, changed: int | None) -> dict[str, Any]:
         ("", word or "Not reported", _when(day, begin, end, now))
         for begin, end, word in reversed(_parts(day, now - day.start)) if begin > 0
     ]
-    return {"note": _note(_count(len(rows), "message"), changed, now), "rows": rows}
+    known = any(word for _, word in day.runs)
+    note = _count(len(rows), "message") if rows else "No new messages" if known else "No messages recorded"
+    return {"note": _note(note, changed, now), "rows": rows}
 
 
 def picture(day: Day, say: Say, unit: str, now: float, *, changed: int | None, from_zero: bool, plain: bool) -> dict[str, Any]:
