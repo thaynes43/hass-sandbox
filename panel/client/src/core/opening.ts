@@ -1,18 +1,14 @@
 /** For this long what has just opened takes no press: the second tap of a double tap belongs to the first. */
 export const OPENING_MS = 350
+let until = 0
+
+export function opening(): void { until = performance.now() + OPENING_MS }
 
 /**
- * Drops pointer clicks from now on until that time is over. While the code of a sheet still
- * loads there is only the scrim, which would close it again. The sheet brings a shield of its own.
+ * Stops a pointer click that comes too early. While the code of a sheet still loads there is only
+ * the scrim, and a click there would close it again. The sheet brings a shield of its own.
  * A click from the keyboard or a screen reader has no `detail` and always counts.
  */
-export function dropEarlyClicks(): () => void {
-  const until = performance.now() + OPENING_MS
-  const drop = (event: MouseEvent) => {
-    if (!event.detail || event.timeStamp >= until) return
-    event.preventDefault()
-    event.stopPropagation()
-  }
-  window.addEventListener('click', drop, true)
-  return () => window.removeEventListener('click', drop, true)
+export function dropEarly(event: MouseEvent): void {
+  if (event.detail && event.timeStamp < until) event.stopPropagation()
 }

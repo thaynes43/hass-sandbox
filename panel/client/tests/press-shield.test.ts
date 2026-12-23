@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
-import { dropEarlyClicks, OPENING_MS } from '../src/core/opening.ts'
+import { dropEarly, opening, OPENING_MS } from '../src/core/opening.ts'
 import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet } from '../src/views/sheet.ts'
 
@@ -131,21 +131,20 @@ test('the way out and the way in share one shield, which stays until both have l
   assert.equal(shields(), 0)
 })
 
-test('until the sheet is there, an early pointer click is dropped and the keyboard still works', () => {
+test('until the sheet is there, an early pointer click is stopped and the keyboard still works', () => {
   let time = 1000
   const clock = mock.method(performance, 'now', () => time)
-  const click = (timeStamp: number, detail: number) => {
-    const event = new Event('click', { cancelable: true })
-    Object.defineProperties(event, { timeStamp: { value: timeStamp }, detail: { value: detail } })
-    win.dispatchEvent(event)
-    return event.defaultPrevented
+  const stopped = (timeStamp: number, detail: number) => {
+    let stops = 0
+    dropEarly({ timeStamp, detail, stopPropagation: () => { stops++ } } as unknown as MouseEvent)
+    return stops === 1
   }
-  const stop = dropEarlyClicks()
-  assert.deepEqual([click(1120, 1), click(1250, 2), click(1349, 1)], [true, true, true])
-  assert.equal(click(1120, 0), false, 'Enter on a button is a click without detail')
-  assert.equal(click(1350, 1), false, 'the first tap after the time works')
+  opening()
+  assert.deepEqual([stopped(1120, 1), stopped(1250, 2), stopped(1349, 1)], [true, true, true])
+  assert.equal(stopped(1120, 0), false, 'Enter on a button is a click without detail')
+  assert.equal(stopped(1350, 1), false, 'the first tap after the time works')
   time = 5000
-  stop()
-  assert.equal(click(5010, 1), false, 'nothing is left when the sheet has closed')
+  opening()
+  assert.deepEqual([stopped(5349, 1), stopped(5350, 1)], [true, false], 'the next sheet has its own time')
   clock.mock.restore()
 })
