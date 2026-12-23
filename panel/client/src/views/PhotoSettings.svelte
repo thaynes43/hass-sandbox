@@ -8,7 +8,9 @@
   import PhotoFilter from './PhotoFilter.svelte'
   import PhotoPreferences from './PhotoPreferences.svelte'
 
-  let { entries, epoch, readOnly }: { entries: readonly Entry[]; epoch: number; readOnly: () => void } = $props()
+  let { entries, epoch, visible, show }: {
+    entries: readonly Entry[]; epoch: number; visible: boolean; show: (value: boolean) => void
+  } = $props()
   let model = $state.raw<Settings | null>(null)
   let draft = $state.raw<Config | null>(null)
   let page = $state.raw<'filters' | 'preferences' | 'edit'>('filters')
@@ -46,6 +48,7 @@
     document.addEventListener('click', guard, true)
     document.addEventListener('keydown', guard, true)
     return () => {
+      show(false)
       abort.abort()
       document.removeEventListener('click', guard, true)
       document.removeEventListener('keydown', guard, true)
@@ -72,17 +75,20 @@
     try {
       const result = await photoSettings(epoch, abort.signal, body)
       if (abort.signal.aborted) return
-      // A spectator or disabled editor gets the same live detail as the read-only build.
-      if (!result) return readOnly()
+      // Keep the live FactCards and their single frame mounted through admission.
+      show(!!result)
       unfinished = false
       model = result
-      draft = result.config
+      draft = result?.config ?? null
+      if (!result) return
       seconds = result.viewer.interval
       resume = result.viewer.resume
       if (body?.op === 'save') notice = 'Saved'
       else if (body?.op === 'refresh' || body?.op === 'fetch') notice = 'Fetch requested'
       if (!body) open('filters')
     } catch (error) {
+      if (abort.signal.aborted) return
+      show(true)
       failed = true
       notice = error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError)
         ? error.message : 'Could not reach photo settings. Reload to check the frame.'
@@ -135,6 +141,7 @@
   }
 </script>
 
+{#if visible}
 <div class="photo-settings" data-testid="photo-settings" class:viewer-only={!model}>
   <section class="viewer" aria-label="Photo frame">
     <header>
@@ -251,6 +258,7 @@
     <div class="row"><p role="status">{notice}</p><button type="button" onclick={() => request()}>Reload</button></div>
   {/if}
 </div>
+{/if}
 
 <style>
   .photo-settings {
