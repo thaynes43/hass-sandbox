@@ -17,4 +17,4 @@ export function homeEpoch(tile: boolean, viewer = false): number | undefined {
 }
 
 export const cardEpoch = () => homeEpoch(false)
-export const timerTileEpoch = () => homeEpoch(true)
+export const tileEpoch = () => homeEpoch(true)

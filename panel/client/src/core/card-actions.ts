@@ -1,7 +1,7 @@
 import { detail } from '../shell/runtime.ts'
-import { cardEpoch, homeEpoch, timerTileEpoch } from './card-epoch.ts'
+import { cardEpoch, homeEpoch, tileEpoch } from './card-epoch.ts'
 
-export { cardEpoch, timerTileEpoch }
+export { cardEpoch, tileEpoch }
 
 /** Viewers can browse dates, without access to the card action route. */
 export const calendarEpoch = () => detail.get()?.group === 'calendar' ? homeEpoch(false, true) : undefined
@@ -24,10 +24,12 @@ export async function cardRequest<T>(name: string, epoch: number, body: Record<s
   return post<T>(name, epoch, body, cardEpoch)
 }
 
-/** The one Home tile allowed to use card-actions outside an open sheet. */
-export async function timerTileRequest(epoch: number, body: Record<string, unknown>): Promise<unknown> {
-  if (body.op !== 'read' && body.op !== 'stop') throw new Error('rejected')
-  return post('timer', epoch, body, timerTileEpoch)
+/** The only card actions a Home tile may use outside an open sheet. */
+const tileOps = { timer: ['read', 'stop'], notice: ['show', 'clear', 'pause'] }
+
+export async function tileRequest(name: keyof typeof tileOps, epoch: number, body: Record<string, unknown>): Promise<unknown> {
+  if (!tileOps[name].includes(String(body.op))) throw new Error('rejected')
+  return post(name, epoch, body, tileEpoch)
 }
 
 async function post<T>(
