@@ -5,7 +5,10 @@ import { cover, coverOpening } from '../src/views/press-shield.ts'
 import { sheet } from '../src/views/sheet.ts'
 
 // Only what the shield and the sheet use of a page.
-interface Motion { frames: Record<string, string[]>; timing: KeyframeAnimationOptions; playing: boolean; done: () => void }
+interface Motion {
+  frames: Record<string, string[]>; timing: KeyframeAnimationOptions; playing: boolean; ended: boolean
+  done: () => void; cancel: () => void
+}
 let motions: Motion[] = []
 class Node extends EventTarget {
   className = ''
@@ -28,9 +31,11 @@ class Node extends EventTarget {
     let stop = () => {}
     const finished = new Promise<void>((resolve, reject) => { done = resolve; stop = () => reject(new Error('cancelled')) })
     finished.catch(() => {}) // As in a browser, a cancelled motion is no error of the page.
-    const motion: Motion = { frames, timing, playing: true, done }
+    const motion: Motion = {
+      frames, timing, playing: true, ended: false, done, cancel: () => { motion.playing = motion.ended = false; stop() },
+    }
     motions.push(motion)
-    return { ready: Promise.resolve(), finished, cancel: () => { motion.playing = false; stop() } }
+    return { ready: Promise.resolve(), finished, cancel: motion.cancel, finish: () => { motion.ended = true; done() } }
   }
   remove() { page = page.filter(node => node !== this) }
 }
@@ -191,6 +196,44 @@ test('a sheet that is taken away while it leaves closes nothing else', async () 
   sheet.destroy()
   await turn()
   assert.deepEqual([closed, shields(), motions.some(motion => motion.playing)], [0, 0, false])
+  show(true)
+  mock.timers.tick(5000)
+  assert.equal(closed, 0, 'nor later')
+})
+
+test('a sheet that leaves always closes, once, whatever becomes of its motion', async () => {
+  const ends: [string, () => void][] = [
+    ['it ends', () => motions[0].done()],
+    ['something cancels it', () => motions[0].cancel()],
+    ['the page is hidden in the middle', () => show(true)],
+    ['it never ends', () => mock.timers.tick(80)],
+  ]
+  for (const [name, happens] of ends) {
+    // A detail is taken away at once, a room only when its address has changed.
+    for (const room of [false, true]) {
+      motions = []
+      doc.hidden = false
+      let closed = 0
+      const { node, sheet: opened } = open(() => { closed++; if (!room) opened.destroy() })
+      mock.timers.tick(350)
+      node.dispatchEvent(new Event('sheet-dismiss', { cancelable: true }))
+      await turn()
+      mock.timers.tick(700)
+      assert.deepEqual([closed, shields()], [0, 1], name + ': not before, even on a display that starts late')
+      happens()
+      await turn()
+      assert.deepEqual([closed, shields()], [1, 0], name)
+      if (room) assert.ok(motions.every(motion => motion.ended), name + ': out of sight until it is taken away')
+      node.dispatchEvent(new Event('sheet-dismiss', { cancelable: true }))
+      motions[0].done()
+      show(true)
+      mock.timers.tick(5000)
+      await turn()
+      assert.equal(closed, 1, name + ': only once')
+      if (room) opened.destroy()
+      assert.deepEqual([shields(), motions.length], [0, 2], name + ': nothing is left behind')
+    }
+  }
 })
 
 test('a sheet is a layer of its own only while a finger on it may move it', () => {

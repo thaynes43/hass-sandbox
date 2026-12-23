@@ -916,6 +916,16 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
           await light.tap()
           await sheet.waitFor()
           await staticContext()
+          // So does one on the very border of the room around it, on either side.
+          for (const side of [0, 1]) {
+            await settled(sheet)
+            const edge = await room.boundingBox()
+            await page.touchscreen.tap(edge.x + (side ? edge.width - 0.5 : 0.5), edge.y + edge.height / 2)
+            await sheet.waitFor({ state: 'hidden' })
+            await focused(light)
+            await light.tap()
+            await sheet.waitFor()
+          }
           await tapOutside(sheet, true)
           assert.equal(new URL(page.url()).hash, '#/rooms/' + slug)
           assert.ok(await light.isVisible())
@@ -977,7 +987,7 @@ async function checkMargins({ page, cdp, id, home, slugs, requests }) {
     }
   } finally {
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    await page.evaluate(() => { window.homeNoticeWatch.disconnect(); delete window.retainedHomeCards })
+    await page.evaluate(() => { window.homeNoticeWatch?.disconnect(); delete window.retainedHomeCards })
     await page.setViewportSize(originalViewport)
   }
 }

@@ -79,3 +79,6 @@
 
 /* As the scrim over Home, but only inside the room and under the detail. Home keeps its own. */
 .room > .room-scrim { position: absolute; z-index: 2; }
+/* It ends at the room's border. A press on that goes through to Home's, which closes the detail too. */
+.room.sheet-covered { pointer-events: none; }
+.room.sheet-covered > :is(.scrim, [data-sheet]) { pointer-events: auto; }

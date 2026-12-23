@@ -22,6 +22,11 @@ const backdrop = (node: HTMLElement) => (node.parentElement?.closest('[data-shee
 
 /** A sheet leaves over its whole height in this time. A faster finger only shortens it. */
 const EXIT_MS = 280
+/**
+ * By then it is closed, whatever became of the motion. Half a second more than that takes, so a
+ * slow display that starts late still shows its last frames.
+ */
+const LEFT_MS = 780
 
 /**
  * Lets the sheet go on from where it is, at the speed it has, until it is off the screen. The
@@ -50,6 +55,7 @@ export function sheet(node: HTMLElement, initial: Options) {
   const opened = coverOpening()
   let options = initial
   let closing = false
+  let gone = false
   let spent = false
   let leave: (() => void) | undefined
   let origin: SheetPoint | undefined
@@ -142,12 +148,20 @@ export function sheet(node: HTMLElement, initial: Options) {
       motion.forEach(part => part?.cancel())
       uncover()
     }
-    void motion[0]!.ready.then(() => { node.inert = true }, () => {})
-    // A sheet that was taken away meanwhile has nothing left to close.
-    void motion[0]!.finished.then(() => {
-      options.close()
+    // It always closes, and once: at the end of the motion, when something cuts that short, when
+    // nobody can see it, or a moment after it was due if the browser never says that it ended.
+    const end = () => {
+      if (gone) return
+      gone = true
+      // A room is still there until its address has changed. It stays out of sight.
+      motion.forEach(part => part?.finish())
       uncover()
-    }, () => {})
+      options.close()
+    }
+    setTimeout(end, LEFT_MS)
+    document.addEventListener('visibilitychange', () => { if (document.hidden) end() }, { signal })
+    void motion[0]!.finished.then(end, end)
+    void motion[0]!.ready.then(() => { node.inert = true }, () => {})
   }
   function release(event: Event, last: SheetPoint) {
     if (spent) swallowRelease()
@@ -247,6 +261,8 @@ export function sheet(node: HTMLElement, initial: Options) {
     },
     destroy() {
       opened()
+      // What was taken away has nothing left to close.
+      gone = true
       leave?.()
       node.classList.remove('sheet-enter', 'sheet-settle')
       reset()
