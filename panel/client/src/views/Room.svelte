@@ -104,7 +104,7 @@
 
 {#snippet bank(section: RoomSection<Entry>)}
   <svelte:boundary onerror={noteFault}>
-    <RoomBank {section} {curated} {controls} />
+    <RoomBank {section} {curated} {controls} model={$live.model} />
     {#snippet failed(error, reset)}
       <button type="button" class="chip" onclick={retryOf(error, reset)}>Retry {section.label}</button>
     {/snippet}

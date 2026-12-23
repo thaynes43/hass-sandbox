@@ -26,6 +26,15 @@
   --tap: 64px;
   --press: 90ms;
   --gap: 14px;
+  /* The one corner of every Home card, room tile and sheet. The cap keeps the
+   * shortest card a rectangle: a larger corner would turn it into a pill. */
+  --radius: min(var(--card) + 4px, 24px);
+  /* Heating, cooling and moving mean the same in every palette, whose own accent may be red or green. */
+  --warm: light-dark(#a1401f, #ffb08f);
+  --cool: light-dark(#0b57a8, #9cc8ff);
+  --moving: light-dark(#c2dcff, #245892);
+  /* Pictures, rows and tiles inside a card. */
+  --inner: 10px;
 }
 
 [data-mode='auto'] {
@@ -461,11 +470,12 @@ main.theming > :not(.theme) {
 .group {
   --row: max(1.4em, 2.25vh);
   --text: clamp(13px, min(1.02vw, 1.7vh), 18px);
-  --badge: clamp(22px, 2.65vh, 29px);
-  --pad: clamp(11px, 1.65vh, 19px);
-  padding: var(--pad) clamp(13px, 1.1vw, 21px);
+  /* One inset on all four sides and one icon tile, so headings line up across the columns. */
+  --badge: clamp(22px, 2.6vh, 28px);
+  --pad: clamp(8px, 1.5vh, 16px);
+  padding: var(--pad);
   font: 400 var(--text)/1.24 var(--font);
-  border-radius: calc(var(--card) + 4px);
+  border-radius: var(--radius);
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -632,7 +642,7 @@ main.theming > :not(.theme) {
   gap: 16px;
   padding: 24px;
   background: var(--high);
-  border-radius: calc(var(--card) + 4px);
+  border-radius: var(--radius);
 }
 
 .room > .detail {
@@ -829,10 +839,15 @@ main.theming > :not(.theme) {
   color: var(--on-primary);
 }
 
+/* A door or a lock on its way. Opacity alone, so nothing is laid out or painted again. */
+.busy { background: var(--moving); color: var(--ink); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.78; } }
+
 @media (prefers-reduced-motion: reduce) {
   button {
     transition: none;
   }
+  .busy { animation: none; }
 }
 
 /* A calendar keeps its accent across Home and the month view. */
@@ -840,108 +855,10 @@ main.theming > :not(.theme) {
 [data-calendar-color='5'] { --calendar-color: light-dark(#785300, #ffd24a); }
 [data-calendar-color='6'] { --calendar-color: light-dark(#674196, #c9afff); }
 
-/* Keep the entire Home preview inside the card. The heading always opens the calendar. */
+/* The heading always opens the calendar. CalendarGlance has the rows. */
 .cal-open { color: var(--primary); font-weight: 500; }
 .cal-open::after { content: ' ›'; }
-.cal-open, .cal-time { font-size: max(12px, 0.86em); white-space: nowrap; }
-
-.cal-preview {
-  min-height: 0;
-  flex: 1;
-  overflow: clip;
-  gap: clamp(3px, 0.5vh, 6px);
-}
-
-.cal-row {
-  display: grid;
-  flex: 1 0 auto;
-  grid-template-columns: 4.8em minmax(0, 1fr);
-  align-items: center;
-  gap: 0.6em;
-  padding: 2px 0.55em;
-  border-left: 3px solid var(--calendar-color);
-  border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--calendar-color) 6%, transparent);
-  font-size: max(13px, 0.94em);
-  font-weight: 500;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.cal-row[aria-hidden='true'] { visibility: hidden; }
-
-.cal-time {
-  display: grid;
-  color: var(--muted);
-  font-weight: 400;
-}
-.cal-time > :last-child { color: var(--ink); }
-.cal-row[data-tone='on'] .cal-time > :last-child { color: var(--calendar-color); font-weight: 500; }
-
-/* Board: 22 by six portrait flaps (0.58:1), fitted to both available axes.
- * Keep the gaps inside that budget so every row and column stays visible. */
-.vb {
-  display: grid;
-  grid-template-columns: repeat(22, auto);
-  grid-template-rows: repeat(6, auto);
-  place-content: center;
-  gap: 1px;
-  min-width: 0;
-  container-type: inline-size;
-}
-
-.group > .vb {
-  flex: 1;
-  min-height: 0;
-  container-type: size;
-}
-
-.vb > span {
-  --cell-width: min((100cqw - 21px) / 22, (100cqh - 5px) / 6 * 0.58);
-  display: grid;
-  place-items: center;
-  width: var(--cell-width);
-  height: calc(var(--cell-width) / 0.58);
-  min-width: 0;
-  border-radius: 1px;
-  background-color: #111111;
-  background-image: linear-gradient(to bottom, #ffffff08, transparent 47%, #0007 49%, #0007 51%, transparent 53%);
-  color: #ffffff;
-  font: 600 calc(var(--cell-width) * 1.04) / 1 var(--font);
-  text-align: center;
-}
-
-.vb > [data-color='a'] {
-  background-color: #e74c3c;
-}
-
-.vb > [data-color='b'] {
-  background-color: #e67e22;
-}
-
-.vb > [data-color='c'] {
-  background-color: #f1c40f;
-}
-
-.vb > [data-color='d'] {
-  background-color: #2ecc71;
-}
-
-.vb > [data-color='e'] {
-  background-color: #3498db;
-}
-
-.vb > [data-color='f'] {
-  background-color: #9b59b6;
-}
-
-.vb > [data-color='g'] {
-  background-color: #ecf0f1;
-}
-
-.vb > [data-color='h'] {
-  background-color: #2d3436;
-}
+.cal-open { font-size: max(12px, 0.86em); white-space: nowrap; }
 
 /* A leading weather card shows the current temperature beside its description. */
 .group[data-slot='home.weather'].hero .lead {
@@ -976,14 +893,6 @@ main.theming > :not(.theme) {
 }
 .group .event .muted { font-size: 0.76em; font-weight: 400; }
 
-.free .place:first-child .group[data-slot='home.climate'] .reading:not(.more) {
-  min-height: 1.6em;
-  height: calc(var(--row) * 1.65);
-}
-.group[data-slot='home.climate'] .val { font-size: 1em; }
-.group[data-slot='home.climate'] .reading + .reading:not(.more) {
-  border-top: 1px solid var(--line);
-}
 .group .reading.more { margin-top: auto; }
 .group .reading.tall .sub { font-size: 0.85em; }
 .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: 1.8em; }
@@ -993,7 +902,6 @@ main.theming > :not(.theme) {
 }
 
 @media (max-height: 790px) {
-  .free .place:first-child .group[data-slot='home.climate'] .reading:not(.more),
   .free .place:nth-child(3) .group[data-slot='home.health'] .reading:not(.more) { height: var(--row); min-height: 0; }
 }
 
@@ -1006,7 +914,7 @@ main.theming > :not(.theme) {
 .group[data-slot='home.lunch'] .badge { color: light-dark(#8d4f0b, #ffca83); }
 .group[data-slot='home.health'] .badge,
 .group[data-slot='home.photos'] .badge,
-.group[data-slot='home.climate'] .badge { color: light-dark(#006959, #80dfc9); }
+.brief .badge { color: light-dark(#006959, #80dfc9); }
 .group[data-slot='home.movies'] .badge,
 .group[data-slot='home.board'] .badge { color: light-dark(#a52953, #ffabc1); }
 

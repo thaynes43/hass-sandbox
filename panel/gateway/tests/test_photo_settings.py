@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 
 from panel_gateway.gateway import Gateway
+from panel_gateway.photo_reference import PHOTO_PICKER, photo_revision
 from panel_gateway.photo_settings import FETCHER, PUBLISHERS, VIEWER, PhotoSettings
 from panel_gateway.upstream import UpstreamError
 from tests.fakes import FakeClock, settle
@@ -119,7 +120,7 @@ def test_stale_or_incomplete_read_fails_closed(
 
 @pytest.mark.parametrize("body", [
     None, [], {"op": "anything"}, {"op": "refresh", "entity": "script.arbitrary"},
-    {"op": "pause", "paused": 1}, {"op": "interval", "seconds": True},
+    {"op": "pause", "paused": 1}, {"op": "show"}, {"op": "next", "photo": "0" * 24}, {"op": "interval", "seconds": True},
     {"op": "interval", "seconds": 0}, {"op": "interval", "seconds": 121},
     {"op": "resume", "seconds": -1}, {"op": "resume", "seconds": 86401},
     {"op": "fetch", "revision": "invalid", "index": 0},
@@ -236,8 +237,6 @@ async def test_receipt_alone_times_out_and_serializes_pending_operations(
     ({"op": "pause", "paused": True}, "toggle_pause", {}),
     ({"op": "interval", "seconds": 45}, "set_interval", {"seconds": 45}),
     ({"op": "resume", "seconds": 0}, "set_pause_auto_resume", {"seconds": 0}),
-    ({"op": "next"}, "next", {}),
-    ({"op": "previous"}, "previous", {}),
 ])
 @async_test
 async def test_viewer_controls_require_observed_change(
@@ -255,12 +254,121 @@ async def test_viewer_controls_require_observed_change(
         gateway.upstream.states[VIEWER] = "paused"
     elif command == "set_interval":
         attrs["interval_seconds"] = 45
-    elif command == "set_pause_auto_resume":
-        attrs["pause_auto_resume_s"] = 0
     else:
-        attrs["image_url"] = "/local/photo-frame/live/1/photo_0002.jpg"
+        attrs["pause_auto_resume_s"] = 0
     await gateway.clock.advance(0.2)
-    assert (await task)["status"] == "idle"
+    result = await task
+    assert result == {} if command == "toggle_pause" else result["status"] == "idle"
+
+
+def _album(gateway: SyntheticGateway, place: int = 1, gen: int = 1, count: int = 20) -> list[str]:
+    names = tuple(f"photo_{n:04}.jpg" for n in range(count))
+    paths = [f"/local/photo-frame/live/{gen}/{name}" for name in names]
+    gateway.upstream.attributes[VIEWER]["image_url"] = paths[place]
+    gateway.upstream.attributes[PHOTO_PICKER] = {"options": names}
+    return paths
+
+
+def _obey(gateway: SyntheticGateway) -> None:
+    """A frame that does what the relay asks, at once."""
+    upstream = gateway.upstream
+
+    def respond(command: str, payload: dict[str, Any]) -> None:
+        folder, name = upstream.attributes[VIEWER]["image_url"].rsplit("/", 1)
+        if command == "toggle_pause":
+            upstream.states[VIEWER] = "playing" if upstream.states[VIEWER] == "paused" else "paused"
+        elif command == "select":
+            upstream.attributes[VIEWER]["image_url"] = f"{folder}/{payload['image']}"
+        else:
+            number = int(name[6:10]) + (1 if command == "next" else -1)
+            upstream.attributes[VIEWER]["image_url"] = f"{folder}/photo_{number:04}.jpg"
+
+    upstream.respond = respond
+
+
+@pytest.mark.parametrize("op", ["next", "previous"])
+@async_test
+async def test_manual_navigation_pauses_first_and_only_once(
+    service: tuple[PhotoSettings, SyntheticGateway], op: str,
+) -> None:
+    photos, gateway = service
+    _album(gateway, 5)
+    _obey(gateway)
+    assert await photos.command({"op": op}, lambda: True) == {}
+    assert [call[0] for call in gateway.upstream.calls] == ["toggle_pause", op]
+    await gateway.clock.advance(0.3)
+    assert await photos.command({"op": op}, lambda: True) == {}
+    assert [call[0] for call in gateway.upstream.calls] == ["toggle_pause", op, op]
+
+
+@async_test
+async def test_show_pauses_and_selects_one_near_photo_and_repeats_nothing(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    paths = _album(gateway, 1)
+    _obey(gateway)
+    body = {"op": "show", "photo": photo_revision(paths[3])}
+    assert await photos.command(body, lambda: True) == {}
+    expected = [("toggle_pause", {}, 1), ("select", {"image": "photo_0003.jpg"}, 1)]
+    assert gateway.upstream.calls == expected
+    assert await photos.command(body, lambda: True) == {}  # already there: nothing to send
+    assert gateway.upstream.calls == expected
+
+
+@async_test
+async def test_show_refuses_photos_the_display_cannot_have(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    paths = _album(gateway, 1)
+    for photo, error in (
+        (photo_revision(paths[8]), "conflict"), ("0" * 24, "conflict"), ("photo_0002.jpg", "conflict"),
+        (paths[2], "conflict"), (3, "invalid"), (None, "invalid"),
+    ):
+        with pytest.raises(ValueError, match=f"^{error}$"):
+            await photos.command({"op": "show", "photo": photo}, lambda: True)
+    with pytest.raises(ValueError, match="^rejected$"):
+        await photos.command({"op": "show", "photo": photo_revision(paths[2])}, lambda: False)
+    assert not gateway.upstream.calls
+
+
+@async_test
+async def test_show_waits_for_its_own_photo_or_a_new_album(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    paths = _album(gateway, 1)
+    gateway.upstream.states[VIEWER] = "paused"
+    body = {"op": "show", "photo": photo_revision(paths[2])}
+    task = asyncio.create_task(photos.command(body, lambda: True))
+    await settle()
+    _album(gateway, 0)  # another display chose something else
+    await gateway.clock.advance(0.2)
+    assert not task.done()
+    _album(gateway, 0, gen=2)  # the change brought a waiting album
+    await gateway.clock.advance(0.2)
+    assert await task == {}
+    await gateway.clock.advance(1)
+    task = asyncio.create_task(photos.command({"op": "show", "photo": photo_revision(_album(gateway)[2])}, lambda: True))
+    await gateway.clock.advance(6)
+    with pytest.raises(ValueError, match="^unconfirmed$"):
+        await task
+
+
+@async_test
+async def test_playback_works_while_the_fetcher_is_down_or_unreadable(
+    service: tuple[PhotoSettings, SyntheticGateway],
+) -> None:
+    photos, gateway = service
+    _album(gateway)
+    _obey(gateway)
+    gateway.upstream.states[FETCHER] = "unavailable"
+    gateway.upstream.attributes[FETCHER].clear()
+    assert await photos.command({"op": "pause", "paused": True}, lambda: True) == {}
+    gateway.upstream.states[VIEWER] = "unavailable"
+    with pytest.raises(ValueError, match="^unavailable$"):
+        await photos.command({"op": "pause", "paused": False}, lambda: True)
 
 
 @async_test
@@ -308,7 +416,7 @@ async def test_relay_failure_is_redacted_and_noop_does_not_toggle(
     service: tuple[PhotoSettings, SyntheticGateway],
 ) -> None:
     photos, gateway = service
-    assert (await photos.command({"op": "pause", "paused": False}, lambda: True))["viewer"]["paused"] is False
+    assert await photos.command({"op": "pause", "paused": False}, lambda: True) == {}
     assert not gateway.upstream.calls
     gateway.upstream.fail = True
     with pytest.raises(ValueError, match="^unavailable$"):

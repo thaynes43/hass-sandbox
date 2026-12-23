@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
 from panel_gateway import calendar_actions
-from panel_gateway.calendar_actions import SERVICES, _handle
+from panel_gateway.calendar_actions import SERVICES, _handle, _window
 from panel_gateway.calendar_feed import CalendarFetchError
 from panel_gateway.card_context import CardContext
 from panel_gateway.room_power import item_key
@@ -35,7 +35,7 @@ def test_only_bind_known_home_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [source["source"] for source in result["calendars"]] == ["family"]
 
 
-MONTH = {"start": "2026-03-01", "end": "2026-04-01"}
+MONTH = {"start": "2026-03-01", "end": "2026-04-05"}
 SLOT = {"start": "2026-03-08", "end": "2026-03-09"}
 ROW = {**SLOT, "uid": "opaque-123", "summary": "Picnic"}
 DRAFT = {**SLOT, "title": "Lunch", "location": "Park", "notes": "Bring drinks"}
@@ -126,7 +126,7 @@ def test_contract_and_local_month() -> None:
     result = ctx.run(op="read")
     assert result["today"] == "2026-03-31"
     assert result["start"] == MONTH["start"] and result["end"] == MONTH["end"]
-    assert ctx.calls == [("GET", {"start": "2026-03-01T00:00:00-05:00", "end": "2026-04-01T00:00:00-04:00"})]
+    assert ctx.calls == [("GET", {"start": "2026-03-01T00:00:00-05:00", "end": "2026-04-05T00:00:00-04:00"})]
     assert not ctx.card.dispatched
     assert len(result["calendars"]) == 1
     event = result["calendars"][0]["events"][0]
@@ -156,7 +156,8 @@ def test_partial_failure_and_unsafe_details() -> None:
     result = ctx.run(op="read", **SLOT)
     assert [source["available"] for source in result["calendars"]] == [True, False, False]
     good, hidden = result["calendars"][0]["events"]
-    assert not good["notes"] and not good["location"] and not good["edit"]
+    # A reader learns that something is there. Its text stays on the server.
+    assert good["notes"] == good["location"] == "[not shown]" and not good["edit"]
     assert not hidden["title"] and hidden["revision"] is None
     assert "private" not in json.dumps(result)
 
@@ -420,7 +421,7 @@ def test_context_limits_websocket_to_the_current_declared_target_and_fields() ->
 
 
 def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> None:
-    following = dict(ROW, start="2026-04-01", end="2026-04-02", uid=None)
+    following = dict(ROW, start=MONTH["end"], end="2026-04-06", uid=None)
     earlier = dict(ROW, start="2026-02-28", end="2026-03-01", uid=None)
     visible = dict(ROW, uid=None)
     result = Context(earlier, visible, following, flags=0).run(op="read", **MONTH)
@@ -428,6 +429,52 @@ def test_exclusive_range_filters_the_extra_midnight_returned_by_holidays() -> No
     assert source["available"] and not source["create"]
     assert len(source["events"]) == 1 and source["events"][0]["start"] == ROW["start"]
     assert source["events"][0]["revision"] is None
+
+
+@pytest.mark.parametrize(("today", "start", "end"), [
+    ("2026-12-23", "2026-11-29", "2027-01-03"), ("2026-02-10", "2026-02-01", "2026-03-01"),
+    ("2026-08-31", "2026-07-26", "2026-09-06"), ("2028-02-29", "2028-01-30", "2028-03-05"),
+])
+def test_first_read_is_the_month_in_whole_weeks(today: str, start: str, end: str) -> None:
+    window = _window({"op": "read"}, date.fromisoformat(today))
+    assert window == (date.fromisoformat(start), date.fromisoformat(end))
+    assert (window[1] - window[0]).days % 7 == 0 and (window[1] - window[0]).days <= 42
+
+
+def test_a_busy_calendar_loses_long_notes_before_its_events() -> None:
+    row = {**ROW, "description": "Made-up line\n" * 70}
+    view = Context(*({**row, "uid": f"event-{n}"} for n in range(30))).run(op="read")["calendars"][0]
+    assert view["available"] and len(view["events"]) == 30
+    assert {event["notes"] for event in view["events"]} == {"[not shown]"}
+    assert len(json.dumps(view)) <= 20000
+    few = Context(row).run(op="read")["calendars"][0]["events"][0]
+    assert few["notes"].startswith("Made-up line\nMade-up line")
+
+
+def test_place_and_notes_keep_their_lines_and_lose_only_unsafe_ones() -> None:
+    place = "Made-up Studio\n12 Example Street, Sampletown"
+    notes = "Step one\r\n\r\n\r\nTA > pH > Hardness\nSee https://example.test/private\n<b>bold</b>\nlight.private\n" + "Long line. " * 20
+    ctx = Context({**ROW, "location": place, "description": notes})
+    event = ctx.run(op="read")["calendars"][0]["events"][0]
+    assert event["location"] == place
+    assert event["notes"].split("\n") == [
+        "Step one", "", "TA › pH › Hardness", "[not shown]", "[not shown]", "[not shown]", ("Long line. " * 20).strip(),
+    ]
+    # Reading more never permits writing more: the event is not an exact copy of the editable fields.
+    assert not event["edit"] and event["remove"]
+    long = Context({**ROW, "description": "word " * 400}).run(op="read")["calendars"][0]["events"][0]["notes"]
+    assert len(long) <= 1000 and long.endswith("word…")
+
+
+@pytest.mark.parametrize(("rule", "words"), [
+    ("FREQ=WEEKLY", "Every week"), ("FREQ=WEEKLY;INTERVAL=3;BYDAY=TH", "Every 3 weeks on Thu"),
+    ("FREQ=WEEKLY;UNTIL=20270131T000000Z;BYDAY=MO,WE", "Every week on Mon, Wed"), ("FREQ=YEARLY;COUNT=4", "Every year"),
+    ("FREQ=MONTHLY;BYDAY=2TU", ""), ("FREQ=WEEKLY;BYSETPOS=1", ""), ("FREQ=HOURLY", ""), ("FREQ=DAILY;INTERVAL=0", ""),
+    ("<script>", ""), (None, ""), (7, ""), ("X=" * 200, ""),
+])
+def test_repeat_rule_in_words(rule: object, words: str) -> None:
+    row = {**ROW, "rrule": rule, "recurrence_id": "one"}
+    assert Context(row).run(op="read")["calendars"][0]["events"][0]["repeat"] == words
 
 
 @pytest.mark.parametrize("op", ["create", "edit"])

@@ -21,7 +21,7 @@
   import { detail } from '../shell/runtime.ts'
   import { tileLevel } from './device-level.ts'
   import { devicePress } from './device-press.ts'
-  import { tileHold } from './room-gestures.ts'
+  import { REPEAT_MS, tileHold } from './room-gestures.ts'
   import Photo from './Photo.svelte'
 
   let { entries, controls, revision }: { entries: readonly Entry[]; controls?: DeviceControls; revision: string } = $props()
@@ -56,10 +56,19 @@
     return ''
   })
   const open = (entry: Entry) => detail.set({ title: entry.label, key: entry.key })
+  let sent = ''
+  let at = 0
   /** Tap toggles as on the original map. Without that grant it opens details. */
   function tap(entry: Entry): (() => void) | undefined {
     const power = controls?.power(entry)
-    return power?.enabled ? power.invoke : power?.pending ? undefined : () => open(entry)
+    return power?.enabled ? () => {
+      // A double tap on one light cannot undo itself, as on the room tiles.
+      const now = performance.now()
+      if (sent === entry.key && now - at < REPEAT_MS) return
+      sent = entry.key
+      at = now
+      power.invoke()
+    } : power?.pending ? undefined : () => open(entry)
   }
 </script>
 

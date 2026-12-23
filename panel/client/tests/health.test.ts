@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import test from 'node:test'
 import { planCard } from '../src/core/card.ts'
-import { describe, readView, type EntryCache } from '../src/core/view-model.ts'
+import { clockText, describe, readView, type EntryCache } from '../src/core/view-model.ts'
 
 const timestamp = '2031-12-31 23:58:00'
 const at = new Date(2031, 11, 31, 23, 58).getTime()
+
+const reported = (now: number) => `Last reported ${clockText(timestamp, now)}`
 
 function dateReading(state: string | null, group = 'health') {
   return { label: 'Test reading', group, kind: 'input_datetime', state, attributes: {} }
@@ -20,11 +22,14 @@ test('the Health timestamp uses the supplied clock and is stale only beyond 180 
   assert.equal(describeHealth(timestamp, at).value, '0s ago')
   assert.equal(describeHealth(timestamp, at + 179_999).value, '2m ago')
   assert.deepEqual(describeHealth(timestamp, at + 180_000), {
-    title: 'Test reading', value: '3m ago', detail: `Last reported ${timestamp}`, tone: 'idle',
+    title: 'Test reading', value: '3m ago', detail: reported(at + 180_000), tone: 'idle',
   })
   assert.deepEqual(describeHealth(timestamp, at + 180_001), {
-    title: 'Test reading', value: 'Stale · 3m', detail: `Last reported ${timestamp}`, tone: 'on',
+    title: 'Test reading', value: 'Stale · 3m', detail: reported(at + 180_001), tone: 'on',
   })
+  // A time of day as everywhere else on the panel, with the weekday once it is not today's.
+  assert.match(describeHealth(timestamp, at + 60_000).detail, /^Last reported 11:58\sPM$/)
+  assert.match(describeHealth(timestamp, at + 180_001).detail, /^Last reported Wed,? 11:58\sPM$/)
   assert.equal(describeHealth(timestamp, at + 2 * 3600_000).value, 'Stale · 2h')
   assert.equal(describeHealth(timestamp, at + 3 * 86_400_000).value, 'Stale · 3d')
 })
@@ -59,7 +64,7 @@ test('bad or future timestamps fail unknown and unavailable states keep their wo
 test('small clock differences show a bounded age without claiming a past heartbeat', () => {
   for (const skew of [1, 1000, 5000]) {
     assert.deepEqual(describeHealth(timestamp, at - skew), {
-      title: 'Test reading', value: 'Within 5s', detail: `Last reported ${timestamp}`, tone: 'idle',
+      title: 'Test reading', value: 'Within 5s', detail: reported(at - skew), tone: 'idle',
     })
   }
 })
@@ -85,8 +90,8 @@ test('Home keeps the stale warning in the compact Health card and detail keeps t
   assert.deepEqual(roomy.rows.map(({ entry }) => entry.key), ['c_sample', 'a_sample', 'b_sample', 'd_sample'])
   assert.deepEqual(group.map(({ key }) => key), Object.keys(model))
   assert.deepEqual(group.map((entry) => describe(entry, now).value), ['27', 'Off', 'Stale · 4m', 'Refill'])
-  assert.equal(describe(group[2], now).detail, `Last reported ${timestamp}`)
-  assert.equal(describe(view.entries[2], now).detail, `Last reported ${timestamp}`)
+  assert.equal(describe(group[2], now).detail, reported(now))
+  assert.equal(describe(view.entries[2], now).detail, reported(now))
 })
 
 test('only a sole typed Health datetime is treated as a heartbeat, including after a diff', () => {

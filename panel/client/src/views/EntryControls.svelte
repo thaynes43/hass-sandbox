@@ -52,7 +52,7 @@
         <button type="button" class="chip" data-op={button.op}
           data-testid={button === (row.next ?? row.busy) ? 'entry-action' : undefined}
           disabled={!button.action?.enabled} aria-busy={button === row.busy}
-          class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
+          class:busy={button === row.busy} class:current={button.current && button !== row.busy} onclick={event => arm(event, button.op)}>
           <Icon name={button.icon} />{button.verb}
         </button>
       {/each}
@@ -76,9 +76,5 @@
   button.current { background: light-dark(#f2d7c0, #654636); color: var(--ink); }
   button.current[data-op='close_door'] { background: light-dark(#d0d8ed, #394666); }
   button.current[data-op='lock'] { background: light-dark(#bfe4cc, #275744); }
-  button[aria-busy='true'] { background: light-dark(#c2dcff, #245892); color: var(--ink); }
-  @media (prefers-reduced-motion: no-preference) {
-    button[aria-busy='true'] { animation: pulse 1s ease-in-out infinite; }
-  }
-  @keyframes pulse { 50% { opacity: .78; } }
+  button[aria-busy='true'] { background: var(--moving); color: var(--ink); }
 </style>

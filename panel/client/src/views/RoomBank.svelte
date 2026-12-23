@@ -7,8 +7,16 @@
   import type { DeviceControls } from '../core/device-controls.ts'
 
   import type { RoomSection } from '../core/room-order.ts'
+  import { isModel, type Model } from '../core/protocol.ts'
 
-  let { section, curated, controls }: { section: RoomSection<Entry>; curated: boolean; controls?: DeviceControls } = $props()
+  let { section, curated, controls, model }: {
+    section: RoomSection<Entry>; curated: boolean; controls?: DeviceControls; model?: Model | null
+  } = $props()
+  /** Read from the message itself: only a room has these fields, so Home's parser leaves them alone. */
+  const wire = (entry: Entry) => {
+    const raw = model?.[entry.key]
+    return isModel(raw) ? raw : {}
+  }
   const { id: group, label, entries } = $derived(section)
   const open = () => detail.set({ title: label, keys: entries.map(entry => entry.key) })
   const hold = tileHold()
@@ -22,7 +30,7 @@
       {label}<Icon name="next" />
     </button>
     {#each entries as entry (entry.key)}
-      <DeviceTile {entry} {controls} />
+      <DeviceTile {entry} {controls} iconSwitch={wire(entry).iconSwitch === true} />
     {/each}
   {:else}
     <button type="button" class="unit bankhead" data-testid="group-{group}-detail" onclick={open}>

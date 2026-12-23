@@ -7,6 +7,7 @@ import { keyStep } from '../src/core/notice-view.ts'
 import { ReadOnlyPanelSession } from '../src/core/session.ts'
 import { staleNotice } from '../src/core/status.ts'
 import { attributeRows } from '../src/core/attribute-rows.ts'
+import { weatherMore } from '../src/core/weather-more.ts'
 import { describe, readView, type Entry } from '../src/core/view-model.ts'
 import {
   PLACE_ROWS,
@@ -19,7 +20,7 @@ import {
   weatherReading,
   type ForecastDay,
 } from '../src/core/weather-view.ts'
-import { assertFactCard, factCard, facts } from './fact-card-source.ts'
+import { factCard, facts } from './fact-card-source.ts'
 import { MockNet, read, snapshot } from './helpers.ts'
 
 // Every value here is made up for the test: no real place, reading or forecast.
@@ -71,8 +72,8 @@ test('a week of days keeps its dates, names, values and order', () => {
   assert.deepEqual(days.slice(0, 3).map(({ name }) => name), ['Today', 'Tomorrow', 'Wednesday'])
   assert.equal(days[2].monthDay, 'Mar 12')
   assert.deepEqual(
-    { condition: days[0].condition, high: days[0].high, low: days[0].low, precipitation: days[0].precipitation, wet: days[0].wet },
-    { condition: 'Rainy', high: '64°', low: '47°', precipitation: '40%', wet: true },
+    { condition: days[0].condition, high: days[0].high, low: days[0].low, precipitation: days[0].precipitation },
+    { condition: 'Rainy', high: '64°', low: '47°', precipitation: '40%' },
   )
   assert.equal(days[0].summary, 'Today, Mar 10: Rainy, high 64°, low 47°, 40% chance of precipitation')
 })
@@ -89,11 +90,12 @@ test('missing values stay missing and are never filled in', () => {
     NOON,
   )
   assert.deepEqual(
-    [bare.condition, bare.high, bare.low, bare.precipitation, bare.wet],
-    [null, null, null, null, false],
+    [bare.condition, bare.high, bare.low, bare.precipitation, bare.range],
+    [null, null, null, null, undefined],
   )
   assert.equal(bare.summary, 'Today, Mar 10: no forecast values reported')
-  assert.deepEqual([dry.high, dry.low, dry.precipitation, dry.wet], ['0°', '-13°', '0%', false])
+  assert.deepEqual([dry.high, dry.low, dry.precipitation], ['0°', '-13°', null])
+  assert.match(dry.summary, /, 0% chance of precipitation$/)
   assert.deepEqual([odd.condition, odd.high, odd.low, odd.precipitation], [null, null, null, null])
 })
 
@@ -101,17 +103,17 @@ test('temperatures carry a degree sign and never a guessed scale', () => {
   const days = forecastDays(entry('w', { forecast: [day('2031-03-10')] }), NOON)
   assert.doesNotMatch(`${days[0].high}${days[0].low}${days[0].summary}`, /[CF]\b|Fahrenheit|Celsius/)
   const [none] = forecastSections([entry('w', { forecast: [day('2031-03-10')] })], NOON)
-  assert.equal(none.unit, null)
+  assert.equal(none.days[0].high, '64°')
   const [named] = forecastSections(
     [entry('w', { attributes: { temperature: 16, temperature_unit: '°C' }, forecast: [day('2031-03-10')] })],
     NOON,
   )
-  assert.equal(named.unit, '°C')
+  assert.equal(named.days[0].high, '64°C')
   const [strange] = forecastSections(
     [entry('w', { attributes: { temperature: 16, temperature_unit: 'warm' }, forecast: [day('2031-03-10')] })],
     NOON,
   )
-  assert.equal(strange.unit, null)
+  assert.equal(strange.days[0].high, '64°')
 })
 
 test('the Home weather projection keeps only its own reported scale, including without a forecast', () => {
@@ -216,8 +218,6 @@ test('the smallest Home place fits current conditions and one day', () => {
     assert.equal(plan.hero, false)
     assert.deepEqual(plan.cells.map(({ id }) => id), ['day:2031-03-10'])
   }
-  assert.equal(planGlance(entries, 4, NOON).roomy, false)
-  assert.equal(planGlance(entries, 9, NOON).roomy, true)
 })
 
 test('roomier places list more days, and the lead place five days', () => {
@@ -253,9 +253,58 @@ test('the bars compare only complete, increasing ranges on visible days', () => 
     day(WEEK[4], { low: 35, high: 30 }),
     day(WEEK[5], { low: -40, high: 60 }),
   ] })]
-  const bars = (place: number) => planGlance(entries, place, NOON).cells.map((cell) => cell.day && cell.percentages)
-  assert.deepEqual(bars(0), [[0, 75], [25, 100], undefined, undefined, undefined])
-  assert.deepEqual(bars(4), [undefined])
+  const plan = planGlance(entries, 0, NOON)
+  // The bar keeps its degrees, so one colour always means one temperature. A single degree is still a range.
+  assert.deepEqual(plan.cells.map((cell) => cell.day?.range), [[-5, 10], [0, 15], undefined, [-25, -25], undefined])
+  assert.deepEqual([plan.min, plan.max], [-25, 15])
+  const small = planGlance(entries, 4, NOON)
+  assert.deepEqual([small.cells[0].day?.range, small.min, small.max], [[-5, 10], -5, 10])
+})
+
+test('only today carries the reading now, for the ring on its bar', () => {
+  const days = forecastDays(entry('w', { attributes: { temperature: 58 }, forecast: WEEK.map((date) => day(date)) }), NOON)
+  assert.deepEqual(days.map(({ at }) => at ?? null), [58, null, null, null, null, null, null])
+  const [unread] = forecastDays(entry('w', { attributes: {}, forecast: [day(WEEK[0])] }), NOON)
+  assert.equal(unread.at ?? null, null)
+})
+
+test('after dark a clear or partly cloudy sky has the moon, now and in today, and no other day', () => {
+  const at = (state: string, night: boolean, condition = state) => {
+    const [w] = readView('home', { w: { ...entry('w', { state, forecast: WEEK.map((date) => day(date, { condition })) }), night } }).entries
+    const days = forecastDays(w, NOON)
+    return [weatherIcon(w.state, w.night), weatherReading(w, NOON).condition, days[0].icon, days[0].condition, days[1].icon]
+  }
+  assert.deepEqual(at('partlycloudy', true), ['weather-partlycloudy-night', 'Partly cloudy', 'weather-partlycloudy-night', 'Partly cloudy', 'weather-partlycloudy'])
+  assert.deepEqual(at('clear-night', true, 'sunny'), ['moon', 'Clear night', 'moon', 'Clear night', 'weather'])
+  assert.deepEqual(at('rainy', true), ['weather-rainy', 'Rainy', 'weather-rainy', 'Rainy', 'weather-rainy'])
+  assert.deepEqual(at('partlycloudy', false)[0], 'weather-partlycloudy')
+  const { sprite } = iconBuild(source('src/shell/Icon.svelte'))
+  assert.match(sprite, /id="icon-weather-partlycloudy-night"/)
+})
+
+test('an amount in words stands in for a chance the source never sends', () => {
+  const rows = [day(WEEK[0], { precipitation: null, amount: '0.6 in' }), day(WEEK[1], { precipitation: 30, amount: '0.6 in' }),
+    day(WEEK[2], { precipitation: null, amount: 0.6 as unknown as string }), day(WEEK[3], { precipitation: null, amount: 'x'.repeat(13) })]
+  const [w] = readView('home', { w: entry('w', { forecast: rows }) }).entries
+  const days = forecastDays(w, NOON)
+  assert.deepEqual(days.map(({ precipitation }) => precipitation), ['0.6 in', '30%', null, null])
+  assert.match(days[0].summary, /, 0\.6 in precipitation$/)
+  assert.match(days[1].summary, /, 30% chance of precipitation$/)
+})
+
+test('the sheet adds only well-formed hours that are not over', () => {
+  const hour = (n: number, more: object = {}) => ({ at: NOON + n * 3_600_000, hour: '1 PM', condition: 'rainy', temperature: 40.4, ...more })
+  const read = (more: unknown) => weatherMore(readView('home', { w: { ...entry('w'), more } }).entries[0], NOON)
+  const { hours, wind, source: credit } = read({
+    wind: 'Wind 8 mph NW', source: 'Forecast: MET Norway',
+    hours: [hour(-1), hour(-0.5), hour(0.5, { precipitation: '0.05 in' }), hour(2, { temperature: '40' }), hour(3, { hour: 7 }), null, 'x', hour(4, { precipitation: 5 }), hour(5, { at: 'soon' })],
+  })
+  assert.deepEqual([wind, credit], ['Wind 8 mph NW', 'Forecast: MET Norway'])
+  assert.deepEqual(hours.map((row) => [(row.at - NOON) / 3_600_000, row.precipitation]), [[-0.5, undefined], [0.5, '0.05 in']])
+  assert.equal(read({ hours: Array.from({ length: 40 }, (_, n) => hour(n)) }).hours.length, 24)
+  for (const more of [undefined, null, 5, 'text', [], { hours: {}, wind: 5, source: 'x'.repeat(41) }]) {
+    assert.deepEqual(read(more), { hours: [], wind: '', source: '' })
+  }
 })
 
 test('a group with no forecast still lists what it has', () => {
@@ -373,7 +422,7 @@ test('weather keeps one native tap and keyboard target, with Back and Close in d
   assert.match(card, /if \(!step \|\| mark === undefined \|\| \$arrange.on\) return/)
   for (const key of ['Enter', ' ']) assert.equal(keyStep({ key }), 0)
   const sheet = source('src/views/Detail.svelte')
-  assert.match(sheet, /homeGroup === 'weather' && WeatherDetail && entries.some\(\(entry\) => entry.forecast\?\.length\)\}\s*<WeatherDetail \{entries\} now=\{\$now\}/)
+  assert.match(sheet, /homeGroup === 'weather' && WeatherDetail && entries\.length\}\s*<WeatherDetail \{entries\} now=\{\$now\}/)
   assert.match(sheet, /data-testid="back" data-sheet-close/)
   assert.match(sheet, /<Icon name="close" \/>Close/)
   assert.doesNotMatch(sheet, /class="chip icon close"|Back to room/)
@@ -397,9 +446,11 @@ test('the glance keeps icons and words inside the card button and the detail kee
   const detail = source('src/views/WeatherDetail.svelte')
   assert.match(detail, /data-testid="weather-detail"/)
   assert.match(detail, /\{#each entries as entry \(entry\.key\)\}\s*\{@const reading = weatherReading\(entry, now\)\}/)
-  assert.match(detail, /\{#if day.icon\}<Icon name=\{day.icon\} \/>\{\/if\}\s*\{day.condition\}/)
-  assertFactCard(detail, /<FactCard \{entry\} \{now\} \{reading\} said=\{reading\.condition\} \/>/)
-  assert.match(factCard, /\{#if said !== undefined\}\s*\{#if said\}\s*<p class="said">\{said\}<\/p>/)
+  assert.match(detail, /\{#if day.icon\}<Icon name=\{day.icon\} \/>\{\/if\}\{day.condition\}/)
+  // A missing value is a dash or nothing. The sheet never fills a column with an apology.
+  assert.doesNotMatch(detail, /Not reported|FactCard/)
+  // The entity's own name is never the heading of the weather, only of another reading in the group.
+  assert.match(detail, /entry\.kind === 'weather' \? '' : entry\.label/)
   assert.match(factCard, /<Facts rows=\{attributeRows\(entry, now\)\} \/>/)
   for (const text of [glance, detail, factCard, facts]) {
     assert.doesNotMatch(text, /Date\.now|setTimeout|setInterval|fetch\(|import\(|<svg|<img|url\(|animation|transition|filter|\bstyle=/)

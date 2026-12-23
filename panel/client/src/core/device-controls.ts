@@ -16,10 +16,14 @@ export interface Adjustment extends Button {
   id: string
   label: string
 }
+/** One absolute reading a slider can move. Send its final value once, on release. */
+export type Level = Action & { value: number; steps?: number[]; invoke(value: number): void }
 export interface DeviceControls {
   has(entry: Entry): boolean
   power(entry: Entry): Button | undefined
-  level(entry: Entry): (Action & { value: number; steps?: number[]; invoke(value: number): void }) | undefined
+  level(entry: Entry): Level | undefined
+  /** A speaker's volume as a whole percent. Zero is a level, not off. */
+  volume(entry: Entry): Level | undefined
   action(entry: Entry, operation: Operation): Button | undefined
   adjustments(entry: Entry): Adjustment[]
   /** The pending action, then the next granted action or a disabled last result. */
@@ -46,7 +50,7 @@ export function entryButtons(controls: DeviceControls | undefined, entry: Entry)
   if (!controls?.has(entry) || (entry.kind !== 'lock' && !garage)) return
   const layout = entry.kind === 'lock' ? lockButtons : doorButtons
   const buttons = layout.map(([op, verb, icon, endpoint, motion]) => ({
-    op, verb, icon, current: entry.state === endpoint, moving: entry.state === motion, action: controls.action(entry, op),
+    op, verb, icon, current: entry.state === endpoint, moving: (entry.pending ?? entry.state) === motion, action: controls.action(entry, op),
   }))
   const moving = buttons.find(b => b.moving)
   const stop = buttons.find(b => b.op === 'stop_door' && b.action?.pending)
@@ -66,6 +70,12 @@ function levelOf(entry: Entry): number | null {
   const max = lamp ? 255 : 100
   return typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= max
     ? (lamp ? brightnessPercent(value) : value) : null
+}
+
+function volumeOf({ state, attributes }: Entry): number | null {
+  const value = attributes.volume_level
+  return ['playing', 'paused', 'idle'].includes(state ?? '') && typeof value === 'number' && value >= 0 && value <= 1
+    ? Math.round(value * 100) : null
 }
 
 /** Mirror the gateway's finite set of fan speeds, rounded down to whole percents. */
@@ -174,6 +184,15 @@ export function bindRoom(viewId: string, send: Send, steppedFans = false) {
         return { enabled, pending, note, value, steps, invoke(percent) {
           if (Number.isInteger(percent) && percent >= 1 && percent <= 100 && percent !== value &&
             (!steps || steps.includes(percent))) a.submit({ percent })
+        } }
+      },
+      volume(entry) {
+        const value = volumeOf(entry)
+        const a = handle(entry, 'volume', value !== null)
+        if (!a || value === null) return
+        const { enabled, pending, note } = a
+        return { enabled, pending, note, value, invoke(percent) {
+          if (Number.isInteger(percent) && percent >= 0 && percent <= 100 && percent !== value) a.submit({ percent })
         } }
       },
     }

@@ -41,7 +41,16 @@ function calendar(model: Record<string, ReturnType<typeof reading>>): readonly E
 }
 
 function homeKeys(entries: readonly Entry[], now: number): string[] {
-  return homeAgenda(entries, now)?.rows.map(({ entry }) => entry.key) ?? []
+  return homeRows(entries, now).map(({ entry }) => entry.key)
+}
+
+function homeRows(entries: readonly Entry[], now: number) {
+  return homeAgenda(entries, now)?.days.flatMap(({ rows }) => rows) ?? []
+}
+
+/** Each day on Home with its rows, as `Tue 8: 10 AM, All day`. */
+function homeDays(entries: readonly Entry[], now: number): string[] {
+  return homeAgenda(entries, now)?.days.map(({ name, number, rows }) => `${name} ${number}: ${rows.map(({ when }) => when).join(', ')}`) ?? []
 }
 
 function dayKeys(entries: readonly Entry[], now: number): Record<string, string[]> {
@@ -55,7 +64,7 @@ function dayKeys(entries: readonly Entry[], now: number): Record<string, string[
 // Monday 7 December 2026, 8:00 in New York.
 const MONDAY = Date.parse('2026-12-07T13:00:00Z')
 
-test('A: the fourth preview row can begin another day', () => {
+test('A: a further day is started while fewer than four events are listed', () => {
   inZone(ZONE, () => {
     const entries = calendar({
       e1: reading({ message: 'Made-up breakfast', start: '2026-12-07T14:00:00Z', end: '2026-12-07T15:00:00Z' }),
@@ -65,16 +74,18 @@ test('A: the fourth preview row can begin another day', () => {
     })
     const home = homeAgenda(entries, MONDAY)
     assert.ok(home)
-    assert.deepEqual(home.rows.map(({ entry }) => entry.key), ['e1', 'e2', 'e3', 'e4'])
-    assert.deepEqual(home.rows.map(({ date }) => date), ['Today', 'Today', 'Today', 'Tue'])
-    assert.deepEqual(home.rows.map(({ when }) => when), ['9:00 AM', '3:00 PM', '6:00 PM', '10:00 AM'])
-    assert.equal(previewCue(home, 4), 'View all')
-    assert.equal(previewCue(home, 2), '2 more')
+    assert.deepEqual(homeKeys(entries, MONDAY), ['e1', 'e2', 'e3', 'e4'])
+    assert.deepEqual(home.days.map(({ iso, today }) => [iso, today]), [['2026-12-07', true], ['2026-12-08', false]])
+    // Each day is named once, and an event says when it ends.
+    assert.deepEqual(homeDays(entries, MONDAY), ['Mon 7: 9 – 10 AM, 3 – 4 PM, 6 – 7 PM', 'Tue 8: 10 AM'])
+    assert.deepEqual(homeRows(entries, MONDAY).map(({ short, at }) => [short, at]), [['9 AM', 0], ['3 PM', 1], ['6 PM', 2], ['10 AM', 3]])
+    assert.equal(previewCue(home, 4), 'Open')
+    assert.equal(previewCue(home, 2), '2 more this week')
     assert.deepEqual(dayKeys(entries, MONDAY), { '2026-12-07': ['e1', 'e2', 'e3'], '2026-12-08': ['e4'] })
   })
 })
 
-test('B: the fourth event ends its local day and the next day stays in the detail', () => {
+test('B: a day that starts after four events stays in the detail', () => {
   inZone(ZONE, () => {
     const entries = calendar({
       a_mon: reading({ message: 'Made-up Monday', start: '2026-12-07T17:00:00Z', end: '2026-12-07T18:00:00Z' }),
@@ -85,12 +96,10 @@ test('B: the fourth event ends its local day and the next day stays in the detai
       e_wed: reading({ message: 'Made-up Wednesday', start: '2026-12-09T15:00:00Z', end: '2026-12-09T16:00:00Z' }),
     })
     const home = homeAgenda(entries, MONDAY)
-    assert.deepEqual(home?.rows.map(({ entry }) => entry.key), ['a_mon', 'b_tue', 'c_tue', 'd_tue_late'])
-    assert.deepEqual(home?.rows.map(({ day }) => day), ['2026-12-07', '2026-12-08', '2026-12-08', '2026-12-08'])
-    assert.equal(home?.rows[3].date, 'Tue')
-    assert.equal(home?.rows[3].when, '8:30 PM')
-    assert.equal(home?.continued, 0)
-    assert.equal(home?.later, 1)
+    assert.ok(home)
+    assert.deepEqual(homeKeys(entries, MONDAY), ['a_mon', 'b_tue', 'c_tue', 'd_tue_late'])
+    assert.deepEqual(homeDays(entries, MONDAY), ['Mon 7: 12 – 1 PM', 'Tue 8: 9 – 10 AM, 2 – 3 PM, 8:30 – 9:30 PM'])
+    assert.equal(previewCue(home, home.rows), '1 more this week')
     // The Wednesday event is listed only in the detail agenda.
     assert.deepEqual(dayKeys(entries, MONDAY), {
       '2026-12-07': ['a_mon'],
@@ -104,7 +113,7 @@ test('B: the fourth event ends its local day and the next day stays in the detai
   })
 })
 
-test('C: Home caps a busy day at four rows and the agenda keeps the entire day', () => {
+test('C: Home lists a started day to its end, however busy', () => {
   inZone(ZONE, () => {
     const model: Record<string, ReturnType<typeof reading>> = {
       a_mon: reading({ message: 'Made-up Monday', start: '2026-12-07T17:00:00Z' }),
@@ -119,14 +128,13 @@ test('C: Home caps a busy day at four rows and the agenda keeps the entire day',
     const home = homeAgenda(entries, MONDAY)
     const tuesday = ['b_all_day', ...Array.from({ length: 8 }, (_, hour) => `c_tue_${hour}`)]
     assert.ok(home)
-    assert.deepEqual(home.rows.map(({ entry }) => entry.key), ['a_mon', 'b_all_day', 'c_tue_0', 'c_tue_1'])
-    assert.equal(home.rows[1].when, 'All day')
-    assert.equal(home.rows[1].day, '2026-12-08')
-    assert.equal(home.continued, 6)
-    assert.equal(home.later, 1)
-    assert.equal(previewCue(home, 4), '6 more Tue · 1 later')
-    assert.equal(previewCue(home, 3), '8 more')
-    assert.equal(previewCue(home, 0), '11 more')
+    assert.deepEqual(homeKeys(entries, MONDAY), ['a_mon', ...tuesday])
+    assert.equal(homeRows(entries, MONDAY)[1].when, 'All day')
+    assert.deepEqual(home.days.map(({ iso }) => iso), ['2026-12-07', '2026-12-08'])
+    assert.deepEqual([home.rows, home.events], [10, 11])
+    // The count follows the rows that fit, so nothing hidden goes unsaid.
+    assert.equal(previewCue(home, 7), '4 more this week')
+    assert.equal(previewCue(home, 0), '11 more this week')
     const days = dayKeys(entries, MONDAY)
     assert.deepEqual(days['2026-12-08'], tuesday)
     assert.deepEqual(days['2026-12-09'], ['z_wed'])
@@ -140,17 +148,21 @@ test('C: Home caps a busy day at four rows and the agenda keeps the entire day',
   })
 })
 
-test('fewer than four events are all listed, and no event leaves the ordinary card', () => {
+test('fewer than four events are all listed, and an empty week or a lost calendar is said in words', () => {
   inZone(ZONE, () => {
     const two = calendar({
       a: reading({ message: 'Made-up one', start: '2026-12-08T15:00:00Z' }),
       b: reading({ message: 'Made-up two', start: '2026-12-11T15:00:00Z' }),
     })
     assert.deepEqual(homeKeys(two, MONDAY), ['a', 'b'])
-    assert.equal(homeAgenda(two, MONDAY)?.later, 0)
+    assert.equal(homeAgenda(two, MONDAY)?.events, 2)
+
+    const quiet = homeAgenda(calendar({ a: reading({ label: 'Family' }), b: reading({ label: 'Holidays' }) }), MONDAY)
+    assert.deepEqual([quiet?.days, quiet?.down, quiet?.events], [[], '', 0])
 
     const none = calendar({ a: reading({ label: 'Family' }), b: reading({ label: 'School', state: 'unavailable' }) })
-    assert.equal(homeAgenda(none, MONDAY), null)
+    assert.equal(homeAgenda(none, MONDAY)?.down, 'School')
+    assert.equal(previewCue(homeAgenda(none, MONDAY)!, 0), 'Open')
     assert.equal(hasCalendarReadings(none), true)
     const week = weekAgenda(none, MONDAY)
     assert.equal(week.days.length, 7)
@@ -169,7 +181,9 @@ test('an old feed without calendar readings keeps the generic detail', () => {
     c: reading({ kind: 'calendar', state: null }),
   })
   assert.equal(hasCalendarReadings(sensors), false)
-  assert.equal(homeAgenda(sensors, MONDAY), null)
+  // Home names the calendars it cannot read, instead of listing them as events.
+  assert.equal(homeAgenda(sensors, MONDAY)?.down, 'Family, Family')
+  assert.equal(homeAgenda(calendar({ a: reading({ kind: 'sensor', state: 'Made-up text' }) }), MONDAY), null)
   assert.equal(hasCalendarReadings([]), false)
 })
 
@@ -208,10 +222,10 @@ test('all-day, ongoing and multi-day events use an exclusive end', () => {
     assert.deepEqual([since.when, since.span, since.state], ['Now', 'Sun, Dec 6 9:00 PM', 'now'])
 
     // Home lists what is on now first and leaves out what is over.
-    const home = homeAgenda(entries, MONDAY)
-    assert.deepEqual(home?.rows.map(({ entry }) => entry.key), ['a_trip', 'c_now', 'd_untimed', 'b_night'])
-    assert.deepEqual(home?.rows.map(({ when }) => when), ['All day', 'Now', 'Now', '10:00 PM'])
-    assert.equal(home?.later, 0)
+    assert.deepEqual(homeKeys(entries, MONDAY), ['a_trip', 'c_now', 'd_untimed', 'b_night'])
+    // What is running says how long it still runs. The night ends at midnight, so it has no second day.
+    assert.deepEqual(homeDays(entries, MONDAY), ['Mon 7: until Tue, until 9 AM, Now', 'Tue 8: 10 PM – Wed 12 AM'])
+    assert.equal(homeAgenda(entries, MONDAY)?.events, 4)
   })
 })
 
@@ -316,10 +330,10 @@ test('malformed and partial readings are kept as readings and never invented as 
     // Home flags other readings without letting them displace events.
     const home = homeAgenda(entries, MONDAY)
     assert.ok(home)
-    assert.equal(previewCue(home, 2), 'Check feeds')
-    assert.equal(previewCue(home, 1), '1 more · Check feeds')
-    assert.deepEqual(home.rows.map(({ entry }) => entry.key), ['a_good', 'c_backwards'])
-    assert.deepEqual(new Set(home?.others.map(({ key }) => key)), new Set(['b_bad_start', 'd_down', 'e_unknown', 'g_odd_state', 'h_sensor']))
+    assert.deepEqual(homeKeys(entries, MONDAY), ['a_good', 'c_backwards'])
+    assert.equal(home.down.split(', ').length, 2)
+    assert.equal(previewCue(home, 2), 'Open')
+    assert.equal(previewCue(home, 1), '1+ more this week')
     assert.equal(readEvent(entries.find(({ key }) => key === 'd_down') as Entry, MONDAY), null)
   })
 })
@@ -334,9 +348,8 @@ test('dates after the seven days are in the detail only, under Later', () => {
       e_next_week: reading({ message: 'Made-up next week', start: '2026-12-14T17:00:00Z' }),
       f_holiday: reading({ message: 'Made-up holiday', start: '2026-12-24', end: '2026-12-27' }),
     })
-    const home = homeAgenda(entries, MONDAY)
-    assert.deepEqual(home?.rows.map(({ entry }) => entry.key), ['a', 'b', 'c', 'd_sunday'])
-    assert.equal(home?.later, 2)
+    assert.deepEqual(homeKeys(entries, MONDAY), ['a', 'b', 'c', 'd_sunday'])
+    assert.equal(homeAgenda(entries, MONDAY)?.events, 6)
     const week = weekAgenda(entries, MONDAY)
     assert.deepEqual(dayKeys(entries, MONDAY), { '2026-12-07': ['a', 'b', 'c'], '2026-12-13': ['d_sunday'] })
     assert.equal(week.days[6].name, 'Sunday')
@@ -351,9 +364,7 @@ test('dates after the seven days are in the detail only, under Later', () => {
       b: reading({ message: 'Made-up two', start: '2026-12-07T16:00:00Z' }),
       f_holiday: reading({ message: 'Made-up holiday', start: '2026-12-24', end: '2026-12-27' }),
     })
-    const { rows } = homeAgenda(few, MONDAY)!
-    assert.deepEqual(rows.map(({ when }) => when), ['10:00 AM', '11:00 AM', 'All day'])
-    assert.equal(rows[2].date, 'Dec 24')
+    assert.deepEqual(homeDays(few, MONDAY), ['Mon 7: 10 AM, 11 AM', 'Thu 24: until Dec 26'])
   })
 })
 
@@ -362,7 +373,9 @@ test('overflow notices are neither empty calendars nor dated events', () => {
     day: reading({ start: '2026-12-08', message: 'Gathering' }),
     extra: reading({ message: '4 more this week' }),
   })
-  assert.deepEqual(homeAgenda(entries, MONDAY)?.others.map(e => e.key), ['extra'])
+  const home = homeAgenda(entries, MONDAY)!
+  assert.deepEqual([home.events, home.partial, home.down], [1, true, ''])
+  assert.equal(previewCue(home, 0), '1+ more this week')
   assert.deepEqual(weekAgenda(entries, MONDAY).empty, [])
 })
 
@@ -386,4 +399,27 @@ test('the first listing of an overnight event includes the offscreen start time'
   const entries = calendar({ night: reading({ state: 'on', start: '2026-12-06T19:00:00-05:00', end: '2026-12-07T09:00:00-05:00' }) })
   const item = weekAgenda(entries, Date.parse('2026-12-07T08:00:00-05:00')).days[0].items[0]
   assert.equal(item.span, 'Sun, Dec 6 7:00 PM – Mon, Dec 7 9:00 AM')
+})
+
+test('household chores follow what people have to be at, and never lead the day', () => {
+  inZone(ZONE, () => {
+    const entries = calendar({
+      a_chore: reading({ label: 'Hot Tub Maintenance', message: 'Made-up water test', start: '2026-12-07', end: '2026-12-08', state: 'on' }),
+      b_class: reading({ message: 'Made-up class', start: '2026-12-07T21:45:00Z', end: '2026-12-07T22:30:00Z' }),
+      c_off: reading({ message: 'Made-up day off', start: '2026-12-07', end: '2026-12-08', state: 'on' }),
+      d_chore: reading({ label: 'Hot Tub Maintenance', message: 'Made-up filters', start: '2026-12-08', end: '2026-12-09' }),
+      e_party: reading({ message: 'Made-up party', start: '2026-12-08T23:30:00Z', end: '2026-12-09T01:00:00Z' }),
+    })
+    assert.deepEqual(homeKeys(entries, MONDAY), ['c_off', 'b_class', 'a_chore', 'e_party', 'd_chore'])
+    assert.deepEqual(homeDays(entries, MONDAY), ['Mon 7: All day, 4:45 – 5:30 PM, All day', 'Tue 8: 6:30 – 8 PM, All day'])
+  })
+})
+
+test('a range names each half day once and keeps both around noon and midnight', () => {
+  inZone(ZONE, () => {
+    const at = (start: string, end: string) => homeRows(calendar({ a: reading({ start, end }) }), MONDAY)[0].when
+    assert.equal(at('2026-12-08T11:00:00-05:00', '2026-12-08T13:15:00-05:00'), '11 AM – 1:15 PM')
+    assert.equal(at('2026-12-08T12:00:00-05:00', '2026-12-08T13:30:00-05:00'), '12 – 1:30 PM')
+    assert.equal(at('2026-12-08T22:00:00-05:00', '2026-12-09T06:00:00-05:00'), '10 PM – Wed 6 AM')
+  })
 })
