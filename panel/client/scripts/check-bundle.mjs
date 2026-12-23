@@ -24,7 +24,7 @@ const startedBy = {
     'src/views/MusicAssistant.svelte', 'acts', 'src/core/music-home.ts', 'src/core/music-volume.ts',
     'src/core/timer-send.ts',
   ].map((source) => [source, 'a tap on a card'])),
-  'src/views/Theme.svelte': 'a tap on the theme button',
+  'src/views/Theme.svelte': 'a tap on the theme button, or a saved palette with a dress',
   'src/views/Room.svelte': 'the address of a room',
   'src/views/ConnectedRoom.svelte': 'the address of a room',
   'src/views/Diagnostics.svelte': 'its address',

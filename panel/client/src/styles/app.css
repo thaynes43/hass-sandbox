@@ -11,6 +11,13 @@
  * browser, which follows the system setting and its changes by itself. With
  * neither attribute the root is Noctis Dark, the default. Both attributes also
  * work on an element inside the page: the theme picker's swatches use that.
+ *
+ * Every palette's colors are here, so a saved palette is right in the first frame
+ * and its swatch is right before it is chosen. What a palette adds beyond its
+ * colors is its dress (glass.css, christmas.css): it loads with the theme picker,
+ * and at startup when that palette is saved (core/theme.ts `dressed`). A dress only
+ * decorates: it moves nothing, and without it the page is the same palette in flat
+ * colors.
  */
 :root {
   color-scheme: dark;
@@ -117,6 +124,52 @@
   --on-selected: light-dark(#004d40, #aff5df);
   --card: 28px;
   --control: 16px;
+}
+
+/* Liquid Glass: midnight blue. Its refraction is its dress, in glass.css. */
+[data-palette='glass'] {
+  --canvas: light-dark(#e8f1f7, #080c11);
+  --surface: light-dark(#f9fcff, #1d242d);
+  --high: light-dark(#dce9f7, #303b47);
+  --ink: light-dark(#102236, #f4faff);
+  --muted: light-dark(#344660, #d1ddee);
+  --line: light-dark(#acbfd5, #647582);
+  --primary: light-dark(#005578, #8cdeff);
+  --on-primary: light-dark(#ffffff, #03243b);
+  --selected: light-dark(#b9e7fe, #164e66);
+  --on-selected: light-dark(#003b5b, #eefaff);
+  --card: 18px;
+  --control: 14px;
+}
+
+/* Christmas: pine and gold. Its lights and gradients are its dress, in christmas.css. */
+[data-palette='christmas'] {
+  --canvas: light-dark(#e5ebdd, #041c19);
+  --surface: light-dark(#fffcf3, #0e362e);
+  --high: light-dark(#dce9df, #21493e);
+  --ink: light-dark(#12382e, #fff9eb);
+  --muted: light-dark(#435949, #c4d9ca);
+  --line: light-dark(#c3c9b1, #527264);
+  --primary: light-dark(#952037, #ffdb8d);
+  --on-primary: light-dark(#ffffff, #39230a);
+  --selected: light-dark(#ffd8db, #881c37);
+  --on-selected: light-dark(#68162e, #fff4df);
+  /* Its own red: the shared one is too near to its selected color. */
+  --error: light-dark(#ffdad0, #812817);
+  --on-error: light-dark(#751709, #ffe6d9);
+  --card: 16px;
+  --control: 14px;
+}
+
+/* The part of Liquid Glass that takes room, here so that its dress moves nothing when it arrives. */
+[data-palette='glass'] .rail { gap: 0.45vw; }
+[data-palette='glass'] .clock { font-weight: 400; }
+
+[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
+[data-palette='glass'].swatch .mini:not(.raised),
+[data-palette='glass'] .rail a:not([aria-current], :active) {
+  border: 1px solid light-dark(#ffffffa6, #ffffff29);
+  border-top-color: light-dark(#fff, #ffffff52);
 }
 
 * {

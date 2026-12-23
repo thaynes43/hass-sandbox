@@ -1,20 +1,5 @@
-[data-palette='christmas'] {
-  --canvas: light-dark(#e5ebdd, #041c19);
-  --surface: light-dark(#fffcf3, #0e362e);
-  --high: light-dark(#dce9df, #21493e);
-  --ink: light-dark(#12382e, #fff9eb);
-  --muted: light-dark(#435949, #c4d9ca);
-  --line: light-dark(#c3c9b1, #527264);
-  --primary: light-dark(#952037, #ffdb8d);
-  --on-primary: light-dark(#ffffff, #39230a);
-  --selected: light-dark(#ffd8db, #881c37);
-  --on-selected: light-dark(#68162e, #fff4df);
-  /* Its own red: the shared one is too near to its selected color. */
-  --error: light-dark(#ffdad0, #812817);
-  --on-error: light-dark(#751709, #ffe6d9);
-  --card: 16px;
-  --control: 14px;
-}
+/* Christmas's dress: its lights and gradients. It loads with the theme picker (views/Theme.svelte), and
+ * at startup when Christmas is saved (App.svelte), so Home carries none of it. Its colors are in app.css. */
 
 [data-palette='christmas'] body,
 .swatch[data-palette='christmas'] {
@@ -22,9 +7,10 @@
     radial-gradient(ellipse at bottom left, var(--high), transparent 52%);
 }
 
+/* A warning badge keeps its amber ink (glance.css), which now loads before this file. */
 [data-palette='christmas'] .clock,
 [data-palette='christmas'] .rail a:not([aria-current]) span:first-child,
-[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) .badge {
+[data-palette='christmas'] .home .group:not(.tint, .warn, .fail) .badge:not(.warn) {
   color: var(--primary);
 }
 

@@ -336,6 +336,91 @@ async function checkAppearance({ page, id, home, sockets, snapshots }) {
   assert.equal(await canvas(), navy)
 }
 
+// A saved palette paints its own colors in the first frame. Its dress (Christmas's lights) travels with the
+// theme picker's file and only decorates: when it arrives nothing moves, and without it the page is the same
+// palette in flat colors, with no error and the picker still opening.
+async function checkDress({ origin, page, id, home, faults }) {
+  // Lazy stylesheets have hashed names alone, so the dress is known by what it holds.
+  const sheets = '**/assets/c-*.css'
+  const serve = (answer) => {
+    let seen
+    const asked = new Promise((resolve) => (seen = resolve))
+    const route = page.route(sheets, async (request) => {
+      const response = await request.fetch()
+      if (!(await response.text()).includes('[data-palette=christmas] header')) return request.fulfill({ response })
+      seen()
+      await answer(request, response)
+    })
+    return { route, asked }
+  }
+  const look = () => page.evaluate(() => ({
+    canvas: getComputedStyle(document.body).backgroundColor,
+    lights: getComputedStyle(document.querySelector('header > span.grow')).backgroundImage !== 'none',
+    boxes: [...document.querySelectorAll('header, .home .place > .group, .rail a')]
+      .map((node) => Object.values(node.getBoundingClientRect().toJSON()).map(Math.round).join()),
+  }))
+  await page.goto(origin + '/')
+  await home()
+  const flat = await look()
+  await page.evaluate(() => localStorage.setItem('panel.theme', JSON.stringify({ v: 1, palette: 'christmas', mode: 'light' })))
+
+  // Hold the dress back: Home is already Christmas, with no lights yet.
+  let release
+  const held = new Promise((resolve) => (release = resolve))
+  const slow = serve(async (request, response) => { await held; await request.fulfill({ response }) })
+  await slow.route
+  await page.reload({ waitUntil: 'domcontentloaded' }) // A held stylesheet holds the load event too.
+  await slow.asked
+  await home()
+  const first = await look()
+  assert.equal(first.canvas, 'rgb(229, 235, 221)', 'Christmas paints its colors before its dress')
+  assert.notEqual(first.canvas, flat.canvas)
+  assert.equal(first.lights, false)
+  release()
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('header > span.grow')).backgroundImage !== 'none')
+  const dressed = await look()
+  assert.equal(dressed.canvas, first.canvas)
+  assert.deepEqual(dressed.boxes, first.boxes, 'the dress moves nothing when it arrives')
+  await page.unroute(sheets)
+
+  // Without the dress: the same palette, flat, usable, and the picker still opens.
+  const lost = serve((request) => request.abort('internetdisconnected'))
+  await lost.route
+  await page.reload()
+  await lost.asked
+  await home()
+  await delay(1000)
+  const bare = await look()
+  assert.equal(bare.canvas, first.canvas)
+  assert.equal(bare.lights, false)
+  assert.deepEqual(bare.boxes, first.boxes)
+  await id('group-weather').tap()
+  await id('detail').waitFor()
+  await id('back').tap()
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await home()
+  // The picker says it is unavailable while its file is, and opens with the dress once it loads.
+  await id('theme-open').tap()
+  const notice = page.locator('#theme[role="status"]')
+  await notice.filter({ hasText: 'Theme unavailable. Close and try again.' }).waitFor()
+  await page.unroute(sheets)
+  await notice.getByRole('button', { name: 'Back', exact: true }).tap()
+  await notice.waitFor({ state: 'detached' })
+  await home()
+  await id('theme-open').tap()
+  await id('theme-noctis').tap()
+  assert.equal((await look()).lights, false)
+  await id('theme-christmas').tap()
+  assert.equal((await look()).lights, true)
+  await id('theme-noctis').tap()
+  await id('theme-close').tap()
+  await home()
+  const after = await look()
+  assert.notEqual(after.canvas, first.canvas)
+  assert.equal(after.lights, false)
+  assert.deepEqual(faults, [])
+}
+
 // A room sits above Home. Its items and Theme are separate layers.
 // Re-selecting a destination may leave the hash unchanged, so exercise real taps.
 async function checkDismissal({ page, id, home, slugs, snapshots, sockets, requests }) {
@@ -3284,6 +3369,7 @@ const parts = {
     await withDisplay(browser, 'lan', checkDesktopDock, false, null, false)
     await withDisplay(browser, 'lan', checkFailedLoad)
     await withDisplay(browser, 'lan', checkSheetFile)
+    await withDisplay(browser, 'lan', checkDress)
     await withDisplay(browser, 'lan', checkArtwork, 'art')
     await withDisplay(browser, 'lan', checkWeek, true)
     await checkConnectedCameras(browser, withDisplay)

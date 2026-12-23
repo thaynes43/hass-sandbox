@@ -8,6 +8,7 @@ import {
   DEFAULT_THEME,
   THEME_KEY,
   applyTheme,
+  dressed,
   loadTheme,
   resolveTheme,
 } from '../src/core/theme.ts'
@@ -307,4 +308,64 @@ test('the picker is one in-flow surface with the agreed hooks, and it adds no ro
   assert.doesNotMatch(router, /theme/i)
   const opening = /export function openTheme\(\): void \{([^}]*)\}/.exec(runtime)?.[1] ?? 'missing'
   assert.doesNotMatch(opening, /missing|session|detail|route|slotOrder/)
+})
+
+// The dresses: what a palette adds beyond its colors
+
+const DRESSED = ['glass', 'christmas']
+const dressOf = (id: string) => postcss.parse(readFileSync(join(src, 'styles', `${id}.css`), 'utf8'))
+
+test('every palette paints its colors from Home itself, and only a dress waits for the picker file', () => {
+  assert.deepEqual(PALETTES.map(({ id }) => id).filter(dressed), DRESSED)
+  const home = readFileSync(join(src, 'main.ts'), 'utf8')
+  const picker = readFileSync(join(src, 'views', 'Theme.svelte'), 'utf8')
+  for (const id of DRESSED) {
+    assert.doesNotMatch(home, new RegExp(`styles/${id}\\.css`), `Home loads the ${id} dress`)
+    assert.match(picker, new RegExp(`^  import '\\.\\./styles/${id}\\.css'$`, 'm'), `the picker brings the ${id} dress`)
+    // paletteRules reads only what Home loads, so the colors are there. A dress holds none of them.
+    dressOf(id).walkRules((rule) => {
+      for (const selector of rule.selectors) assert.match(selector, new RegExp(`data-palette='${id}'`), `${id}: ${selector}`)
+      rule.walkDecls(/^--/, (declaration) => assert.ok(!ROLES.includes(declaration.prop.slice(2)), `${id} sets ${declaration.prop}`))
+    })
+  }
+  // A saved palette with a dress loads the picker file at startup, with nothing else changed.
+  const app = readFileSync(join(src, 'App.svelte'), 'utf8')
+  assert.match(app, /if \(!\(\$themeOpen \|\| dressed\(theme\.get\(\)\.palette\)\) \|\| Theme\) return/)
+  assert.equal(app.match(/void import\('\.\/views\/Theme\.svelte'\)/g)?.length, 1)
+})
+
+test('a dress only decorates: when it arrives nothing takes room or moves, and nothing moves on its own', () => {
+  const layout = /^(display|position|inset|top|right|bottom|left|width|height|min-|max-|margin|padding|gap|row-gap|column-gap|grid|flex|order|font|line-height|letter-spacing|border(-(top|right|bottom|left))?(-width|-style)?$|transform|translate|scale|rotate|zoom|overflow|box-sizing|aspect-ratio|white-space|text-)/
+  for (const id of DRESSED) {
+    const dress = dressOf(id)
+    dress.walkRules((rule) => {
+      const set = new Map<string, string>()
+      rule.walkDecls((declaration) => void set.set(declaration.prop, declaration.value))
+      for (const [prop, value] of set) {
+        if (!layout.test(prop)) continue
+        // Christmas's lights hang in the empty header spacer, which holds nothing else.
+        if (prop === 'height' && rule.selector === "[data-palette='christmas'] header > span.grow") continue
+        // A margin given back as padding leaves the content where it was.
+        const back = (margin: string) => margin.split(/\s+/).map((part) => (part === '0' ? part : part.replace(/^-/, ''))).join(' ')
+        if (prop === 'margin' && set.get('padding') === back(value) && value.split(/\s+/).every((part) => part === '0' || part.startsWith('-'))) continue
+        if (prop === 'padding' && set.has('margin') && back(set.get('margin') ?? '') === value) continue
+        assert.fail(`${id}: ${rule.selector} sets ${prop}: ${value}`)
+      }
+    })
+    dress.walkDecls(/^(animation|transition|filter|backdrop-filter|-webkit-backdrop-filter)$/, (declaration) => assert.fail(`${id} sets ${declaration.prop}`))
+  }
+})
+
+test('a dress loads after Home, and the warnings of Home still win where a dress would tie with them', () => {
+  // Health's warning ring (checkers.css) and an amber badge (glance.css) beat a dress that loads later.
+  const glass = readFileSync(join(src, 'styles', 'glass.css'), 'utf8')
+  assert.match(glass, /^:where\(\[data-palette='glass'\]\) \.home \.place > \.group\[data-slot\]/m)
+  assert.doesNotMatch(glass, /^\[data-palette='glass'\] \.home \.place > \.group\[data-slot\]/m)
+  const christmas = readFileSync(join(src, 'styles', 'christmas.css'), 'utf8')
+  assert.match(christmas, /\.home \.group:not\(\.tint, \.warn, \.fail\) \.badge:not\(\.warn\) \{/)
+  // Glass's card edge and rail spacing take room, so they are in Home and the dress moves nothing.
+  const app = readFileSync(join(src, 'styles', 'app.css'), 'utf8')
+  assert.match(app, /\[data-palette='glass'\] \.rail \{ gap: 0\.45vw; \}/)
+  assert.match(app, /\[data-palette='glass'\] \.clock \{ font-weight: 400; \}/)
+  assert.match(app, /\[data-palette='glass'\] \.home \.place > \.group\[data-slot\]:not\(\[data-arr='fixed'\], :has\(\.vb\)\),[^{]*\{\n {2}border: 1px solid/)
 })

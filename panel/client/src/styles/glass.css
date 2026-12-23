@@ -1,17 +1,6 @@
-[data-palette='glass'] {
-  --canvas: light-dark(#e8f1f7, #080c11);
-  --surface: light-dark(#f9fcff, #1d242d);
-  --high: light-dark(#dce9f7, #303b47);
-  --ink: light-dark(#102236, #f4faff);
-  --muted: light-dark(#344660, #d1ddee);
-  --line: light-dark(#acbfd5, #647582);
-  --primary: light-dark(#005578, #8cdeff);
-  --on-primary: light-dark(#ffffff, #03243b);
-  --selected: light-dark(#b9e7fe, #164e66);
-  --on-selected: light-dark(#003b5b, #eefaff);
-  --card: 18px;
-  --control: 14px;
-}
+/* Liquid Glass's dress: static refraction. It loads with the theme picker (views/Theme.svelte), and at
+ * startup when Liquid Glass is saved (App.svelte), so Home carries none of it. The colors, the card edge
+ * and the room rail's spacing are in app.css, so nothing moves when this arrives. */
 
 /* Static refraction: color pools, a reflected facet and a fine lit edge. */
 [data-palette='glass'] .frame,
@@ -24,7 +13,9 @@
     var(--canvas);
 }
 
-[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb), .tint, .warn, .fail),
+/* :where() keeps the Home cards one step below Health's warning ring (checkers.css), which now loads
+ * before this file and would otherwise lose the tie. */
+:where([data-palette='glass']) .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb), .tint, .warn, .fail),
 [data-palette='glass'].swatch .mini:not(.raised),
 [data-palette='glass'] .rail a:not([aria-current], :active),
 [data-palette='glass'] :is(.room, .detail, .bank, .card:not(.group)):not(.fail, .warn, .pick, .tint) {
@@ -33,13 +24,6 @@
     linear-gradient(150deg, #fff2, transparent 32%, #8cdeff0d 72%, #fff1),
     var(--wash, light-dark(#f9fcffcc, #1d242de6));
   box-shadow: inset 0 1px light-dark(#fff, #fff4), inset 0 0 0 1px light-dark(#fff9, #b8dbff30);
-}
-
-[data-palette='glass'] .home .place > .group[data-slot]:not([data-arr='fixed'], :has(.vb)),
-[data-palette='glass'].swatch .mini:not(.raised),
-[data-palette='glass'] .rail a:not([aria-current], :active) {
-  border: 1px solid light-dark(#ffffffa6, #ffffff29);
-  border-top-color: light-dark(#fff, #ffffff52);
 }
 
 [data-palette='glass'] :is(.room, .detail) { --wash: light-dark(#f4f9fffa, #131a23fa); }
@@ -51,7 +35,6 @@
 }
 
 [data-palette='glass'] .rail {
-  gap: 0.45vw;
   margin: -0.6vh;
   padding: 0.6vh;
   background: light-dark(#fff5, #9ebdea12);
@@ -68,8 +51,4 @@
 
 [data-palette='glass'] :is(.rail a[aria-current], .chip[aria-expanded='true']) {
   box-shadow: inset 0 0 0 1px var(--primary);
-}
-
-[data-palette='glass'] .clock {
-  font-weight: 400;
 }

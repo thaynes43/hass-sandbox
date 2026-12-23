@@ -4,6 +4,7 @@
   import { dropEarly, opening } from './core/opening.ts'
   import { hrefFor } from './core/router.ts'
   import { bannerText, paneKind, paneText, showsReadings, staleNotice } from './core/status.ts'
+  import { dressed } from './core/theme.ts'
   import { clockFace } from './core/view-model.ts'
   import Icon from './shell/Icon.svelte'
   import ModuleSlot from './shell/ModuleSlot.svelte'
@@ -23,23 +24,26 @@
     resetLayout,
     route,
     session,
+    theme,
     themeOpen,
     toggleArrange,
     undoArrange,
     version,
     view,
   } from './shell/runtime.ts'
-  // Keep the editor off the cold Home path. A late import can never reopen it.
+  // Keep the editor off the cold Home path. A late import can never reopen it. A saved palette with a
+  // dress (core/theme.ts) loads it at once, for the dress that travels with it; its colors are already there.
+  // The failure is caught after the `.then`: the build moves that into its file loader, so a stylesheet
+  // that did not load would pass a handler given there and leave the picker loading.
   let Theme = $state.raw<typeof import('./views/Theme.svelte').default>()
   let themeFailed = $state(false)
   $effect(() => {
-    if (!$themeOpen || Theme) return
+    if (!($themeOpen || dressed(theme.get().palette)) || Theme) return
     let active = true
     themeFailed = false
     void import('./views/Theme.svelte').then(
       module => { if (active) Theme = module.default },
-      () => { if (active) themeFailed = true },
-    )
+    ).catch(() => { if (active) themeFailed = true })
     return () => { active = false }
   })
 

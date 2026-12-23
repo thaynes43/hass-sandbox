@@ -4,6 +4,10 @@
   import { MODES, PALETTES, themeLabel, saveTheme } from '../core/theme-choices.ts'
   import Icon from '../shell/Icon.svelte'
   import { storage, theme, themeKept } from '../shell/runtime.ts'
+  // The dresses of the palettes that have one (core/theme.ts `dressed`). Their colors are in app.css;
+  // the rest is here so that Home never loads it. App.svelte loads this file at startup when one is saved.
+  import '../styles/glass.css'
+  import '../styles/christmas.css'
 
   let { onclose }: { onclose: () => void } = $props()
 

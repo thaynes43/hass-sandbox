@@ -229,15 +229,21 @@ function usesRegistry(tree, file, name) {
   })
 }
 
-function inspectHomeImports(node, complain) {
+// The theme picker brings the dresses of the palettes that have one (core/theme.ts `dressed`): plain
+// stylesheets of this client, which the style rules below inspect like every other .css file.
+const DRESSES = new Set(['../styles/glass.css', '../styles/christmas.css'])
+const dress = (node, file) => file === 'src/views/Theme.svelte' && ts.isImportDeclaration(node) && !node.importClause &&
+  DRESSES.has(node.moduleSpecifier.text)
+
+function inspectHomeImports(node, complain, file) {
   const staticImport = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
   const dynamicImport = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
   const specifier = staticImport ? node.moduleSpecifier : dynamicImport ? node.arguments[0] : undefined
-  if (specifier && (!ts.isStringLiteralLike(specifier) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(specifier.text) ||
+  if (specifier && !dress(node, file) && (!ts.isStringLiteralLike(specifier) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(specifier.text) ||
       /\.(?:avif|css|gif|jpe?g|mp[34]|png|svg|web[mp]|woff2?)(?:[?#]|$)/i.test(specifier.text))) {
     complain('unsupported external, dynamic or asset import')
   }
-  ts.forEachChild(node, (child) => inspectHomeImports(child, complain))
+  ts.forEachChild(node, (child) => inspectHomeImports(child, complain, file))
 }
 
 // Home loads the shared detail shell only for a visible, selected card.
@@ -268,10 +274,12 @@ function nestedView(file, node, parents, component) {
     .map(branch => text(branch.test))
   const method = name => component.scripts[0].statements.find(statement =>
     ts.isFunctionDeclaration(statement) && statement.name?.text === name)?.body?.statements ?? []
+  // The picker mounts only while it is open. A saved palette with a dress (core/theme.ts) loads its file
+  // at startup too, for the dress alone.
   if (file === APP && branches.slice(-2).join() === '$themeOpen,Theme') {
     const source = component.scripts[0].statements
     if (source.some(step => ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
-      "$effect(()=>{if(!$themeOpen||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
+      "$effect(()=>{if(!($themeOpen||dressed(theme.get().palette))||Theme)returnletactive=truethemeFailed=falsevoidimport('./views/Theme.svelte').then(module=>{if(active)Theme=module.default}",
     ))) return 'src/views/Theme.svelte'
   }
   if (file === GROUP && branches.at(-1) === 'ticking&&timers&&TimerAlarm') {
@@ -510,7 +518,7 @@ function inspectHome(files, components, scripts, report) {
     let photos = 0
     let videos = 0
     const imports = defaultImports(component.scripts[0], file)
-    for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message))
+    for (const tree of component.scripts) inspectHomeImports(tree, (message) => complain(file, message), file)
     walkMarkup(component.ast.fragment, (node, parents) => {
       if (uncheckedMarkup.has(node.type)) complain(file, `unsupported ${node.type}`)
       if (node.type === 'RegularElement') {

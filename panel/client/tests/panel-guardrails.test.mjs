@@ -26,6 +26,9 @@ test('connected client source holds the Home and idle guardrails', (t) => {
 
 const regressions = [
   ['a changed theme import', 'src/App.svelte', "void import('./views/Theme.svelte')", "void import('./Other.svelte')", /R11.*untraced component Theme/],
+  ['a picker stylesheet that is not a dress', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import '../styles/other.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
+  ['a dress bound to a name', 'src/views/Theme.svelte', "import '../styles/glass.css'", "import dress from '../styles/glass.css'", /R11.*Theme\.svelte unsupported external, dynamic or asset import/],
+  ['a dress in another view', 'src/views/Dock.svelte', '<script lang="ts">', "<script lang=\"ts\">\n  import '../styles/glass.css'", /R11.*Dock\.svelte unsupported external, dynamic or asset import/],
   ['a changed alarm import', 'src/views/GroupCard.svelte', "void import('./TimerAlarm.svelte')", "void import('./Other.svelte')", /R11.*untraced component TimerAlarm/],
   ['a changed dismiss import', 'src/views/MovieGlance.svelte', "void import('./MovieDismiss.svelte')", "void import('./Other.svelte')", /R11.*untraced component Dismiss/],
   ['a dismiss cross on a display that only looks', 'src/views/MovieGlance.svelte', 'room > 2 && $homeActs', 'room > 2', /R11.*untraced component Dismiss/],
