@@ -456,7 +456,7 @@ function elements(file: string): { names: string[]; attributes: string[]; source
   return { names, attributes, source }
 }
 
-test('the card part is spans only, and neither part sets a style, schedules or sends anything', () => {
+test('the card part is spans only, and neither part sets a style, schedules or sends anything by itself', () => {
   const glance = elements('TimerGlance.svelte')
   assert.ok(glance.names.length > 0)
   assert.deepEqual([...new Set(glance.names)], ['span'])
@@ -464,14 +464,26 @@ test('the card part is spans only, and neither part sets a style, schedules or s
   const factCard = elements('FactCard.svelte')
   const facts = elements('Facts.svelte')
   const allowed = new Set(['div', 'section', 'article', 'h2', 'p', 'dl', 'dt', 'dd'])
+  // The detail alone has buttons: the four timer ones and the sound. Each handler is a tap, and nothing else.
+  assert.equal(detail.names.filter((name) => name === 'button').length, 4)
+  assert.deepEqual([...detail.source.matchAll(/\bon\w+=\{([^}]*)\}/g)].map((match) => match[1]), [
+    "() => void controls.press(slot.slot, 'stop')", "() => void controls.press(slot.slot, 'add')",
+    "() => void controls.press(slot.slot, 'cancel')", 'chime.tap',
+  ])
+  assert.deepEqual(detail.attributes.filter((name) => /^on\w+$/.test(name)), Array(4).fill('onclick'))
+  detail.names = detail.names.filter((name) => name !== 'button')
+  detail.attributes = detail.attributes.filter((name) => name !== 'onclick')
+  assert.match(detail.source, /epoch: cardEpoch\(\), current: cardEpoch/)
+  assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not available here\.</)
+  // Home fetches the chime only once something rings.
+  assert.match(glance.source, /if \(ringing\) void Promise\.all\(\[import\('\.\.\/core\/timer-chime\.ts'\), import\('\.\.\/shell\/runtime\.ts'\)\]\)/)
+  assert.doesNotMatch(glance.source, /from '\.\.\/(?:core\/timer-(?:chime|actions)|shell)/)
   assert.match(detail.source, /data-testid="timer-detail"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.timer\.key\}"/)
   assert.match(detail.source, /data-testid="detail-\{slot\.ring\.key\}"/)
   assert.equal(detail.source.match(/data-testid="detail-\{/g)?.length, 2)
   assertFactCard(detail.source, /\{#each board\.others as entry \(entry\.key\)\}\s*<FactCard \{entry\} \{now\} look="read" \/>/)
   assert.ok(detail.names.filter((name) => name === 'h2').length >= 2)
-  // With no timer action granted, the board says so and draws no control.
-  assert.match(detail.source, /data-testid="timer-view-only">View only\. Timer buttons are not set up on this screen\.</)
   for (const { names } of [detail, factCard, facts]) {
     assert.deepEqual(names.filter((name) => !allowed.has(name)), [])
   }

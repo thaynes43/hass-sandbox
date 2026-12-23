@@ -12,6 +12,12 @@
 
   const board = $derived(card.board)
   const plan = $derived(card.stand)
+
+  // The first ring loads the chime. It sounds only on a screen where someone turned it on.
+  const ringing = $derived(board.rows.some(({ status }) => status === 'ringing'))
+  $effect(() => {
+    if (ringing) void Promise.all([import('../core/timer-chime.ts'), import('../shell/runtime.ts')]).then(([chime, runtime]) => chime.pageChime(runtime), () => {})
+  })
 </script>
 
 {#if board.rows.length > 0}

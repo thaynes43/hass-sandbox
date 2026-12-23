@@ -1,0 +1,195 @@
+import type { StorageLike } from './layout.ts'
+import { bannerText } from './status.ts'
+import { writable, type Readable } from './store.ts'
+import { timerBoard } from './timer-view.ts'
+import type { ViewData } from './view-model.ts'
+
+/**
+ * The kitchen timer chime, for a screen where someone turned it on. The choice
+ * is kept per browser. The browser decides whether sound may play: until it
+ * does, the status says so and the next touch anywhere tries again.
+ */
+export const CHIME_KEY = 'panel.timer-chime.v1'
+/** One ring sounds for at most this long, as on the kitchen card. */
+export const MAX_RING_MS = 600_000
+const VOLUME = 0.6
+const NOTES = [1046.5, 1318.51, 1567.98]
+const PARTIALS = [[1, 0.6], [2, 0.18], [3.01, 0.07]]
+const TOUCHES = ['pointerup', 'touchend', 'keydown'] as const
+
+export type ChimeStatus = 'off' | 'on' | 'blocked' | 'unsupported'
+export interface Chime {
+  readonly status: Readable<ChimeStatus>
+  /** Turns the sound on or off, or tries again while it is blocked. Call it from a tap. */
+  tap(): void
+  /** The rings sounding now, or null while that is not known: then it is silent. */
+  rings(keys: readonly string[] | null): void
+}
+export interface ChimeOptions {
+  /** A new audio context, or null where there is none. */
+  audio: () => AudioContext | null
+  storage: StorageLike | null
+  /** Where the next touch is heard while sound is blocked. */
+  touches: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
+  now?: () => number
+}
+
+/** A soft C6-E6-G6 bell, about 1.8 s: the kitchen card's own. */
+function bell(context: AudioContext): void {
+  const master = context.createGain()
+  master.gain.value = VOLUME
+  master.connect(context.destination)
+  NOTES.forEach((note, index) => {
+    const at = context.currentTime + 0.03 + index * 0.22
+    for (const [times, level] of PARTIALS) {
+      const tone = context.createOscillator()
+      const gain = context.createGain()
+      tone.type = 'sine'
+      tone.frequency.value = note * times
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(level, at + 0.008)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 1.4)
+      tone.connect(gain)
+      gain.connect(master)
+      tone.start(at)
+      tone.stop(at + 1.45)
+    }
+  })
+}
+
+export function createChime({ audio, storage, touches, now = Date.now }: ChimeOptions): Chime {
+  let wanted = false
+  try {
+    wanted = storage?.getItem(CHIME_KEY) === 'on'
+  } catch { /* Without storage the choice lasts until the page is loaded again. */ }
+  let context: AudioContext | null = null
+  let missing = false
+  let known: readonly string[] | null = null
+  const since = new Map<string, number>()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let sample = false
+  let listening = false
+  let opened = -Infinity
+  const status = writable<ChimeStatus>('off')
+
+  const audible = () => wanted && context?.state === 'running'
+  const due = () => known?.some((key) => now() - (since.get(key) ?? now()) < MAX_RING_MS) ?? false
+  const hush = () => {
+    if (timer) clearTimeout(timer)
+    timer = null
+  }
+  function beat(): void {
+    timer = null
+    if (!audible() || !context || !due()) return
+    sample = false
+    bell(context)
+    timer = setTimeout(beat, 5000)
+  }
+  function listen(on: boolean): void {
+    if (on === listening) return
+    listening = on
+    for (const touch of TOUCHES) {
+      if (on) touches.addEventListener(touch, unlock, { capture: true, passive: true })
+      else touches.removeEventListener(touch, unlock, { capture: true })
+    }
+  }
+  function settle(): void {
+    const next: ChimeStatus = missing ? 'unsupported' : !wanted ? 'off' : audible() ? 'on' : 'blocked'
+    listen(next === 'blocked')
+    if (next === 'on' && status.get() === 'blocked') opened = now()
+    if (status.get() !== next) status.set(next)
+    if (next !== 'on') hush()
+    else if (!timer) beat()
+    // Someone just turned it on: one bell says it works.
+    if (next === 'on' && sample && context) {
+      sample = false
+      bell(context)
+    }
+  }
+  function unlock(): void {
+    if (!wanted) return
+    if (!context) {
+      context = audio()
+      missing = context === null
+      context?.addEventListener('statechange', settle)
+    }
+    if (context && context.state !== 'running') context.resume().then(settle, settle)
+    settle()
+  }
+
+  // A kitchen screen may play without a touch, so a kept choice is tried at once.
+  unlock()
+  return {
+    status,
+    tap() {
+      // The touch behind this tap may already have unblocked the sound: do not turn it off again.
+      if (status.get() === 'on' && now() - opened < 1000) return
+      if (status.get() === 'on') {
+        wanted = false
+        sample = false
+        void context?.suspend().catch(() => {})
+      } else {
+        wanted = true
+        sample = true
+      }
+      try {
+        storage?.setItem(CHIME_KEY, wanted ? 'on' : 'off')
+      } catch { /* As above. */ }
+      unlock()
+      settle()
+    },
+    rings(keys) {
+      known = keys
+      if (keys) {
+        for (const key of [...since.keys()]) if (!keys.includes(key)) since.delete(key)
+        for (const key of keys) if (!since.has(key)) since.set(key, now())
+      }
+      if (!due()) hush()
+      else if (!timer) beat()
+    },
+  }
+}
+
+export interface ChimePage {
+  view: Readable<ViewData>
+  session: { state: Readable<Parameters<typeof bannerText>[0]> }
+  storage: () => StorageLike | null
+}
+
+/** The slots ringing now, or null while Home is not the live view: old readings make no sound. */
+export function ringing(view: ViewData, link: Parameters<typeof bannerText>[0]): string[] | null {
+  if (view.viewId !== 'home' || bannerText(link)) return null
+  return timerBoard(view.byGroup.timers ?? [], 0).rows.filter(({ status }) => status === 'ringing').map(({ key }) => key)
+}
+
+let page: Chime | null = null
+
+/** The page's one chime. It follows Home for as long as the page lasts, whatever sheet is open. */
+export function pageChime({ view, session, storage }: ChimePage): Chime {
+  if (page) return page
+  const chime = createChime({
+    audio: () => {
+      try {
+        return new window.AudioContext()
+      } catch {
+        return null
+      }
+    },
+    storage: storage(),
+    touches: window,
+  })
+  let shown: ViewData | null = null
+  let link: Parameters<typeof bannerText>[0] | null = null
+  const follow = () => {
+    if (shown && link) chime.rings(ringing(shown, link))
+  }
+  view.subscribe((next) => {
+    shown = next
+    follow()
+  })
+  session.state.subscribe((next) => {
+    link = next
+    follow()
+  })
+  return (page = chime)
+}
