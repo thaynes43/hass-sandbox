@@ -19,6 +19,12 @@ const CAMERA_DRIVER = 'src/views/camera-video.ts'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const ACCESS = 'src/views/AccessDetail.svelte'
+const BOARD = 'src/views/BoardDetail.svelte'
+const DRAW = 'src/views/BoardDraw.svelte'
+const STUDIO = 'src/views/BoardStudio.svelte'
+const COUNTDOWN_SETTINGS = 'src/views/CountdownSettings.svelte'
+const COUNTDOWN_EDITOR = 'src/views/CountdownEditor.svelte'
+const ROOM_GESTURES = 'src/views/room-gestures.ts'
 const timeGroup = "homeGroup==='timers'||homeGroup==='countdown'"
 const photoEditors = new Set(['src/views/PhotoSettings.svelte', 'src/views/PhotoPreferences.svelte', 'src/views/PhotoFilter.svelte'])
 const lazyDetails = new Map([
@@ -26,7 +32,7 @@ const lazyDetails = new Map([
   ['NoticeDetail', { file: 'src/views/NoticeDetail.svelte', condition: "homeGroup==='notifications'" }],
   ['TimerDetail', { file: 'src/views/TimerDetail.svelte', condition: timeGroup }],
   ['CountdownDetail', { file: 'src/views/CountdownDetail.svelte', condition: timeGroup }],
-  ['BoardDetail', { file: 'src/views/BoardDetail.svelte', condition: "homeGroup==='board'" }],
+  ['BoardDetail', { file: BOARD, condition: "homeGroup==='board'" }],
   ['WeatherDetail', { file: 'src/views/WeatherDetail.svelte', condition: "homeGroup==='weather'" }],
   ['HealthDetail', { file: 'src/views/HealthDetail.svelte', condition: "homeGroup==='health'" }],
   ['ClimateDetail', { file: 'src/views/ClimateDetail.svelte', condition: "homeGroup==='climate'" }],
@@ -37,7 +43,46 @@ const lazyDetails = new Map([
   ['PhotoSettings', { file: 'src/views/PhotoSettings.svelte', condition: "homeGroup==='photos'&&import.meta.env.VITE_PANEL_CONTROLS==='1'" }],
   ['MovieDetail', { file: MOVIE, condition: "homeGroup==='movies'" }],
 ])
+// Forms use only the controls owned by that editor. An input needs a
+// literal type (or the default text type), never a resource or file picker.
+const editorFields = new Map([
+  ['src/views/CalendarBrowser.svelte', ['label', 'input:date']],
+  ['src/views/CalendarEditor.svelte', ['label', 'input:text', 'input:date', 'input:time']],
+  ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
+  [STUDIO, ['input:text', 'textarea']],
+  ['src/views/BoardLibrary.svelte', ['input:text']],
+  ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
+  [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
+])
+
+function editorField(file, node, name) {
+  const fields = editorFields.get(file)
+  if (!fields) return false
+  if (node.attributes.some(item => /^(?:src|formaction|form)$/i.test(item.name))) return false
+  if (name !== 'input') return fields.includes(name)
+  const type = attr(node, 'type')
+  if (!node.attributes.some(item => item.name === 'type')) return fields.includes('input:text')
+  return type.length === 1 && type[0].type === 'Text' && fields.includes(`input:${type[0].data}`)
+}
+
+// The board's keyboard cursor and the countdown caption preview are the
+// only dynamic styles in these editors. Match each expression at its owner.
+function previewStyle(file, owner, directive) {
+  if (owner?.type !== 'RegularElement') return false
+  if (file === DRAW && owner.name === 'span' && classes(owner).includes('cursor')) {
+    return directive === "style:left='{cursor%COLUMNS/COLUMNS*100}%'" ||
+      directive === "style:top='{Math.floor(cursor/COLUMNS)/6*100}%'"
+  }
+  if (file === COUNTDOWN_EDITOR && owner.name === 'div' && classes(owner).includes('caption')) {
+    return ["style:top={draft.style.titlePosition+'%'}", "style:top={draft.style.position+'%'}",
+      "style:font-size={draft.style.titleSize+'px'}", "style:font-size={draft.style.size+'px'}",
+      'style:color={draft.style.color}'].includes(directive)
+  }
+  return false
+}
+
 const homeTemplates = new Set([
+  ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW,
   ...photoEditors, HOME, PHOTO, CAMERA_VIDEO, GROUP, SLOT, ICON, DETAIL,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
@@ -178,8 +223,36 @@ function loadsHomeDetail(tree, parents) {
     return guard && compact(guard.getText()) === 'if(!opening)return' && steps.some(step =>
       ts.isExpressionStatement(step) && compact(step.getText()).startsWith(
         "voidimport('./Detail.svelte').then(module=>{if(!active)return") &&
-      compact(step.getText()).includes('elseDetail=module.default}'))
+      compact(step.getText()).includes('if(epoch!==$live.epoch)failed=trueelseDetail=module.default}'))
   })
+}
+
+// Trace the optional, nested imports in their owning component. The garage
+// preview reuses CameraDetail with the one selected camera and a live epoch.
+function nestedView(file, node, parents, component) {
+  const text = part => part ? compact(component.source.slice(part.start, part.end)) : ''
+  const branches = parents.filter(parent => parent.type === 'IfBlock' && parents.includes(parent.consequent))
+    .map(branch => text(branch.test))
+  const method = name => component.scripts[0].statements.find(statement =>
+    ts.isFunctionDeclaration(statement) && statement.name?.text === name)?.body?.statements ?? []
+  if (file === ACCESS) {
+    const block = parents.findLast(parent => parent.type === 'AwaitBlock')
+    if (branches.at(-1) === 'camera&&epoch' && block?.then?.nodes.includes(node) &&
+        text(block.expression) === "import('./CameraDetail.svelte')" && text(block.value) === '{default:CameraDetail}' &&
+        text(node) === '<CameraDetailinlineentries={[camera]}{epoch}demand={cameraDemand([camera],$live,epoch,!$themeOpen)}/>') return CAMERA
+  }
+  if (file === BOARD && branches.at(-1) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&ask&&first&&Studio") {
+    if (method('choose').some(step => ts.isIfStatement(step) &&
+        compact(step.expression.getText()) === "import.meta.env.VITE_PANEL_CONTROLS==='1'&&next&&!Studio" &&
+        compact(step.thenStatement.getText()).startsWith("voidimport('./BoardStudio.svelte').then(module=>Studio=module.default,"))) return STUDIO
+  }
+  if (file === COUNTDOWN_SETTINGS &&
+      branches.at(-2) === 'active&&allowed' && branches.at(-1) === 'managing&&CountdownEditor&&initial') {
+    const steps = method('open')
+    if (steps[0] && compact(steps[0].getText()) === "if(import.meta.env.VITE_PANEL_CONTROLS!=='1'||!active||!allowed||opening)return" &&
+        steps.some(step => ts.isTryStatement(step) && step.tryBlock.statements.some(item =>
+          ts.isExpressionStatement(item) && compact(item.getText()) === "CountdownEditor=(awaitimport('./CountdownEditor.svelte')).default"))) return COUNTDOWN_EDITOR
+  }
 }
 
 // Timers and Countdown share a branch. Trace each import directly inside
@@ -332,7 +405,7 @@ function inspectHome(files, components, scripts, report) {
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
-        if (!frame && !video && !allowed.has(name)) complain(file, `unsupported <${name}>`)
+        if (!frame && !video && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
         if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
@@ -358,13 +431,20 @@ function inspectHome(files, components, scripts, report) {
           compact(variable(component.scripts[0], 'cctv')?.getText() ?? '') === "$derived(homeGroup==='cameras'&&cameras.length>0)"
         if (!cameraDialog) complain(file, `unsupported ${node.name} attribute`)
       }
-      if (node.type === 'StyleDirective' || node.type === 'SvelteHead') {
+      if (node.type === 'SvelteHead' || (node.type === 'StyleDirective' &&
+          !previewStyle(file, parents.at(-1), compact(component.source.slice(node.start, node.end))))) {
         complain(file, `unsupported ${node.type}`)
       }
       if (node.type === 'Component') {
         const imported = imports.get(node.name)
         const lazyDetail = file === DETAIL ? lazyDetails.get(node.name) : undefined
-        if (file === HOME && node.name === 'Detail') {
+        if ((file === BOARD && node.name === 'Studio') || (file === COUNTDOWN_SETTINGS && node.name === 'CountdownEditor') ||
+            (file === ACCESS && node.name === 'CameraDetail')) {
+          const target = nestedView(file, node, parents, component)
+          if (imported) complain(file, `${node.name} must load on demand`)
+          else if (target) visit(target)
+          else complain(file, `untraced component ${node.name}`)
+        } else if (file === HOME && node.name === 'Detail') {
           if (imported) complain(file, 'Detail must load on demand')
           else if (loadsHomeDetail(component.scripts[0], parents)) visit(DETAIL)
           else complain(file, 'untraced component Detail')
@@ -506,6 +586,23 @@ function inspectTimers(scripts, components, report) {
     seen.add(key)
   }
 
+  // A trusted pointer press can set one hold timer. Check the exact arm,
+  // owning handler and cancellation before exempting it from idle cadence.
+  function roomHold(node, owner) {
+    const down = owner?.body
+    const hold = owner?.parent
+    const timer = node.parent
+    const delay = variable(scripts.get(ROOM_GESTURES), 'HOLD_MS')
+    if (owner?.name?.getText() !== 'down' || hold?.parent?.name?.getText() !== 'tileHold' ||
+        !down || timer.parent?.parent !== down || compact(timer.getText()) !== 'timer=setTimeout(start.fire,HOLD_MS)' ||
+        numeric(delay) !== 500 || !(delay.parent.parent.flags & ts.NodeFlags.Const)) return false
+    const [cancel, , trusted] = down.statements
+    const stop = hold.statements.find(step => ts.isFunctionDeclaration(step) && step.name?.text === 'stop')
+    return cancel && compact(cancel.getText()) === 'stop()' && trusted &&
+      compact(trusted.getText()) === 'if(!event.isTrusted||event.button!==0||!event.isPrimary)return' &&
+      compact(stop?.body?.getText() ?? '') === '{clearTimeout(timer)start=undefined}'
+  }
+
   // The player has two watchdog arms, one delayed restart and a one-shot
   // stop at the original deadline. Check their actual delays and callbacks.
   function cameraTimer(node, owner) {
@@ -579,6 +676,8 @@ function inspectTimers(scripts, components, report) {
         } else if (knownTimeout && file === VERSION && name === 'schedule' && delayText === 'delay' &&
             callback && compact(callback.getText()) === '()=>{this.timer=nullrun()}') {
           exception(file, 'version scheduling adapter')
+        } else if (knownTimeout && file === ROOM_GESTURES && roomHold(node, owner)) {
+          exception(file, 'room tile hold')
         } else if (!(knownTimeout && file === CAMERA_DRIVER && cameraTimer(node, owner))) {
           let ms = numeric(delay)
           if (knownTimeout && file === RUNTIME && delayText === 'MIN_REPORT_INTERVAL_MS') ms = reportInterval
@@ -617,7 +716,7 @@ function inspectTimers(scripts, components, report) {
     })
   }
   for (const key of ['aligned display clock', 'reconnect backoff', 'version scheduling adapter',
-    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline']) {
+    'camera startup watchdog', 'camera progress watchdog', 'camera retry', 'camera deadline', 'room tile hold']) {
     if (!seen.has(key)) complain('client', `missing coverage of ${key}`)
   }
   if (sites === 0) complain('client', 'no timer sites inspected')
