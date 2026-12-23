@@ -515,8 +515,15 @@ def create_app() -> FastAPI:
 
     if config.card_actions:
         from panel_gateway import (
-            board_actions, calendar_actions, climate_actions, countdown_actions,
-            lunch_actions, movie_actions, music_actions, notice_actions, timer_actions,
+            board_actions,
+            calendar_actions,
+            climate_actions,
+            countdown_actions,
+            lunch_actions,
+            movie_actions,
+            music_actions,
+            notice_actions,
+            timer_actions,
         )
         from panel_gateway.calendar_feed import calendar_sources
         from panel_gateway.card_http import mount_card_actions

@@ -239,8 +239,10 @@ that recreates an earlier default stays as chosen.
 **Rooms** show their groups as banks in four columns that scroll when a room is
 dense. A tap on a line opens that entry's detail, a tap on a bank heading the
 group's. Device tiles show reported levels as a percentage and a background
-fill. On a tile with a power or scene action, the icon runs the action and
-the caption opens details. The header shows up to twelve facts with fixed labels and order when
+fill. Tap a power icon to switch it, or its caption to open details.
+Slide across a dimmable light or fan and release to set the level. A tap
+activates a granted scene. Hold for details. On the Front Yard map a tap
+toggles a granted light. The header shows up to twelve facts with fixed labels and order when
 the gateway matches the room's bindings. Values come from the same entries
 as the banks. Missing readings keep their place as unknown or unavailable.
 Rooms without matching facts keep their summary of available readings.
