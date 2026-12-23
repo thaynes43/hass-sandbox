@@ -1,5 +1,4 @@
-import { isFrame } from './board-text.ts'
-import { isModel, type Model } from './protocol.ts'
+import type { Model } from './protocol.ts'
 
 // The Board's requests and what their answers mean. The relay answers before the controller acts, so
 // every write is followed by readings, and only a reading that shows the change is reported as done.
@@ -7,52 +6,19 @@ import { isModel, type Model } from './protocol.ts'
 export type Ask = (body: Model) => Promise<unknown>
 export type Setting = number | boolean | string[]
 
-export interface BoardAuto { auto: string; name: string; rev: string; on: boolean; next: number; settings: Record<string, Setting> }
-export interface BoardArt { token: string; subject: string; frame?: string }
+/** A setting as the gateway labels and bounds it. `longest` names the setting this one may not pass. */
+export interface BoardField { key: string; label: string; min?: number; max?: number; unit?: string; longest?: string }
+/** `next` is in seconds. */
+export interface BoardAuto { auto: string; name: string; rev: string; on: boolean; next: number | null; settings: Record<string, Setting>; fields: BoardField[] }
 export interface BoardRead {
-  board: { rev: string; source: string; frame?: string; sleeping: boolean; manual: boolean }
-  library?: { message: number; art: number }
-  art?: BoardArt
+  board: { rev: string; source: string; frame: string | null; sleeping: boolean; manual: boolean }
+  library: { message: number; art: number } | null
+  art: { token: string; subject: string; frame: string | null } | null
   autos: BoardAuto[]
   can: (grant: string) => boolean
 }
-export interface BoardItem { item: string; name: string; rating: number; frame?: string; live: boolean }
+export interface BoardItem { item: string; name: string; rating: number; frame: string | null; live: boolean }
 export interface BoardPage { category: string; page: number; pages: number; items: BoardItem[] }
-
-const isToken = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value)
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
-const frameOf = (value: unknown) => isFrame(value) ? value : undefined
-
-/** Labels and bounds in the order the settings are shown. A setting not listed here is not shown. */
-export const SETTINGS: Record<string, { label: string; min?: number; max?: number; unit?: string }> = {
-  time_list: { label: 'Show at' },
-  ttl_minutes: { label: 'Time on the board', min: 1, max: 1440, unit: 'min' },
-  frequency_min_minutes: { label: 'Shortest wait between', min: 1, max: 1440, unit: 'min' },
-  frequency_max_minutes: { label: 'Longest wait between', min: 1, max: 1440, unit: 'min' },
-  min_stars: { label: 'Lowest rating', min: 0, max: 5, unit: 'stars' },
-  update_interval_minutes: { label: 'Update every', min: 1, max: 60, unit: 'min' },
-  time_before_event_hours: { label: 'Start before event', min: 1, max: 720, unit: 'hours' },
-  reminder_threshold_minutes: { label: 'Remind before event', min: 1, max: 1440, unit: 'min' },
-  rotation_floor_minutes: { label: 'Least time per event', min: 1, max: 60, unit: 'min' },
-  cooldown_min_minutes: { label: 'Shortest break', min: 1, max: 1440, unit: 'min' },
-  cooldown_max_minutes: { label: 'Longest break', min: 1, max: 1440, unit: 'min' },
-  should_expire: { label: 'Leave the board when time ends' },
-  force_push: { label: 'Interrupt what is showing' },
-  force_push_at_reminder: { label: 'Interrupt for reminders' },
-}
-const PAIRS = [['frequency_min_minutes', 'frequency_max_minutes'], ['cooldown_min_minutes', 'cooldown_max_minutes']]
-
-function settingsOf(raw: unknown) {
-  const settings: Record<string, Setting> = {}
-  if (!isModel(raw)) return settings
-  for (const [key, { min }] of Object.entries(SETTINGS)) {
-    const value = raw[key]
-    if (key === 'time_list' ? Array.isArray(value) && value.every(isTime) : min === undefined ? typeof value === 'boolean' : isCount(value)) {
-      settings[key] = value as Setting
-    }
-  }
-  return settings
-}
 
 export const isTime = (value: unknown): value is string => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)
 
@@ -79,53 +45,25 @@ export function serial(ask: Ask, tick = second): Ask {
   }
 }
 
-/** The gateway's reading, or undefined when any part the controls rest on is missing. */
-export function readBoard(raw: unknown): BoardRead | undefined {
-  if (!isModel(raw) || !isModel(raw.board) || !Array.isArray(raw.autos) || !Array.isArray(raw.grants)) return
-  const { rev, source, frame, sleeping, manual } = raw.board
-  if (!isToken(rev) || typeof source !== 'string' || typeof sleeping !== 'boolean' || typeof manual !== 'boolean') return
-  const autos: BoardAuto[] = []
-  for (const row of raw.autos) {
-    if (!isModel(row) || typeof row.auto !== 'string' || typeof row.name !== 'string' || !isToken(row.rev) || typeof row.on !== 'boolean') return
-    autos.push({ auto: row.auto, name: row.name, rev: row.rev, on: row.on, next: isCount(row.next) ? row.next * 1000 : 0, settings: settingsOf(row.settings) })
-  }
-  const { library, art } = raw
-  const grants = new Set(raw.grants)
-  const preview = isModel(art) && isToken(art.token) && typeof art.subject === 'string' ? { token: art.token, subject: art.subject, frame: frameOf(art.frame) } : undefined
-  if (art !== null && !preview) grants.delete('art')
-  return {
-    board: { rev, source, frame: frameOf(frame), sleeping, manual },
-    library: isModel(library) && isCount(library.message) && isCount(library.art) ? { message: library.message, art: library.art } : undefined,
-    art: preview,
-    autos,
-    can: grant => grants.has(grant),
-  }
-}
-
-export function readPage(raw: unknown): BoardPage | undefined {
-  if (!isModel(raw) || typeof raw.category !== 'string' || !isCount(raw.page) || !isCount(raw.pages) || !Array.isArray(raw.items)) return
-  const items: BoardItem[] = []
-  for (const row of raw.items) {
-    if (!isModel(row) || !isToken(row.item) || typeof row.name !== 'string' || !isCount(row.rating)) return
-    items.push({ item: row.item, name: row.name, rating: row.rating, frame: frameOf(row.frame), live: row.live === true })
-  }
-  return { category: raw.category, page: raw.page, pages: raw.pages, items }
-}
+/** The gateway's reading. It has checked every part. */
+export const readBoard = (raw: unknown): BoardRead => ({
+  ...raw as BoardRead, can: grant => (raw as { grants: string[] }).grants.includes(grant),
+})
 
 /** Why these edits cannot be saved, or an empty string. */
-export function settingsProblem(settings: Record<string, Setting>) {
-  for (const [key, value] of Object.entries(settings)) {
-    const { label, min, max } = SETTINGS[key] ?? {}
+export function settingsProblem(fields: readonly BoardField[], settings: Record<string, Setting>) {
+  for (const { key, label, min, max } of fields) {
+    const value = settings[key]
     if (min !== undefined && max !== undefined && !(Number.isInteger(value) && (value as number) >= min && (value as number) <= max)) {
       return `${label} must be ${min} to ${max}`
     }
-    if (key === 'time_list' && Array.isArray(value)) {
+    if (Array.isArray(value)) {
       if (!value.length) return 'Keep at least one time'
       if (value.length > 12) return 'Keep to 12 times'
       if (!value.every(isTime) || new Set(value).size !== value.length) return 'Each time must be set and different'
     }
   }
-  for (const [low, high] of PAIRS) if (Number(settings[low]) > Number(settings[high])) return `${SETTINGS[low].label} is over the longest`
+  for (const { key, label, longest } of fields) if (longest && Number(settings[key]) > Number(settings[longest])) return `${label} is over the longest`
   return ''
 }
 
@@ -139,7 +77,7 @@ export function settingsChanges(auto: BoardAuto, draft: Record<string, Setting>)
 type Seen = (read: BoardRead) => boolean
 /** The feed has no frame IDs. An unchanged manual frame cannot prove a repeat send. */
 export const showsSent = (before: BoardRead, frame?: string): Seen =>
-  ({ board }) => board.manual && board.frame !== undefined && (frame === undefined || board.frame === frame)
+  ({ board }) => board.manual && !!board.frame && (frame === undefined || board.frame === frame)
     && (!before.board.manual || board.frame !== before.board.frame)
 export const showsAuto = (before: BoardRead, auto: string): Seen =>
   ({ board }) => board.source === auto && (before.board.source !== auto || board.frame !== before.board.frame)

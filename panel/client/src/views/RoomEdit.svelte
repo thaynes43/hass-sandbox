@@ -63,7 +63,7 @@
       {@const way = delta < 0 ? 'up' : 'down'}
       <button type="button" aria-label="Move {name} {way}" disabled={index + delta < 0 || index + delta === count}
         onclick={({ currentTarget }) => { change(moved(delta), `${name} moved ${way}.`); void restoreMoveFocus(currentTarget) }}>
-        <svg viewBox="0 0 24 24" class={way} aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+        <svg viewBox="0 0 24 24" class="{way}" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
       </button>
     {/each}
   </div>

@@ -41,6 +41,7 @@ Object.assign(window, {
     state: () => read(session.state),
     drain: () => net.last.sent.splice(0),
     receive: (frames: unknown[]) => frames.forEach(frame => net.last.push(frame)),
+    drop: () => net.last.drop(),
     visit(view: string) {
       detail.set(null)
       room.clear()

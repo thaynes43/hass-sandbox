@@ -92,6 +92,7 @@ def test_exact_cards_keep_keys_order_scope_and_empty_sections(view_id: str) -> N
             words = glance_words(view_id, entity)
             assert words is not None
             expected["glanceText"] = words.phrase
+            expected["glance"] = {"group": words.phrase.split(":")[0], "text": f"{fact[0]} Unavailable", "tone": "na"}
         if (icon := room_icon(view_id, entity)) is not None:
             expected["icon"] = icon
         if entity == "fan.primary_bedroom_fan_fan":

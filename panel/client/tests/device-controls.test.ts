@@ -564,6 +564,52 @@ test('Home playback retains the submitted action across player updates and repor
   }
 })
 
+test('a press on a shade survives the reports of its movement, and nothing else does', () => {
+  const garage = { label: 'Door', group: 'covers', kind: 'cover', state: 'opening', attributes: { device_class: 'garage', current_position: 40 } }
+  const shade = { ...garage, label: 'Shade', attributes: { current_position: 40 } }
+  const moved = (row: typeof shade | typeof garage, state = 'opening') => ({ [lightKey]: { ...row, state, attributes: { ...row.attributes, current_position: 52 } } })
+  const ops = ['shade_open', 'shade_stop', 'shade_close', 'position']
+  const press = (row: typeof shade | typeof garage, op: string, next: Model, patch: Partial<SessionState> = {}, allowed = [`${lightKey}.${op}`]) => {
+    const { update, calls } = setup({ [lightKey]: row })
+    const { controls, entries } = update(live({ [lightKey]: row }), [`${lightKey}.${op}`])
+    const held = controls.handle(get(entries), op, true)
+    assert.ok(held?.enabled, op)
+    update(live(next, patch), allowed)
+    held.submit({})
+    return calls.length
+  }
+  for (const op of ops) {
+    assert.equal(press(shade, op, moved(shade)), 1, op)
+    assert.equal(press(shade, op, moved(shade, 'open')), 1, op + ' as it comes to rest')
+    // Gone, no longer allowed, another session or another command under way: still never.
+    assert.equal(press(shade, op, {}), 0, op)
+    assert.equal(press(shade, op, moved(shade), {}, []), 0, op)
+    assert.equal(press(shade, op, moved(shade), { stale: true }), 0, op)
+    assert.equal(press(shade, op, moved(shade), { epoch: 8 }), 0, op)
+    assert.equal(press(shade, op, moved(shade), { pendingActions: [`${lightKey}.${op}`] }), 0, op)
+    // A motion that began meanwhile takes back every other press, but not the Stop that ends it.
+    assert.equal(press(shade, op, moved(shade), { pendingActions: [`${lightKey}.shade_open`] }), op === 'shade_stop' ? 1 : 0, op)
+  }
+  // A tilt depends on how the shade stands, so a new reading takes it back.
+  assert.equal(press(shade, 'tilt', moved(shade)), 0)
+  // `supportsAction` gives the door commands to Home only, so ask there.
+  const door = { ...garage, group: 'garage' }
+  const calls: string[] = []
+  const binding = bindRoom('home', id => { calls.push(id); return 'command' })
+  const cache: EntryCache = new WeakMap()
+  const at = (model: Model) => {
+    const state = live(model, { viewId: 'home', requestedViewId: 'home' })
+    const { entries } = readView('home', model, cache)
+    return { entry: get(entries), controls: binding.update(state, entries, [`${lightKey}.stop_door`]) }
+  }
+  const first = at({ [lightKey]: door })
+  const stop = first.controls.handle(first.entry, 'stop_door', true)
+  assert.ok(stop?.enabled)
+  at(moved(door))
+  stop.submit({})
+  assert.deepEqual(calls, [])
+})
+
 test('a shade offers its Stop, and only its Stop, while a move is pending', () => {
   const key = 'item_' + 'c'.repeat(24)
   const model = { [key]: { label: 'Shade', group: 'covers', kind: 'cover', state: 'open', attributes: { current_position: 40 } } }

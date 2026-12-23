@@ -6,17 +6,19 @@ Re-read the same source and window before dispatch.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from types import ModuleType
 from typing import Any, Protocol, TypeGuard
 
 from panel_gateway.calendar_feed import HOME_ZONE, CalendarFetcher, CalendarFetchError
+from panel_gateway.card_context import Refused
 from panel_gateway.connected import (
     calendar_display_text,
     calendar_display_title,
@@ -57,9 +59,10 @@ Sources = dict[str, tuple[str, str]]
 def for_home(entities: Iterable[str], fetcher: CalendarFetcher | None) -> ModuleType:
     mapped = {item_key("home", entity): entity for entity in entities if entity.startswith("calendar.")}
     sources = {alias: (label, mapped[key]) for alias, (label, key) in _KEYS.items() if key in mapped}
+    sent: dict[str, _Sent] = {}
 
     async def handle(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
-        return await _handle(ctx, body, sources, fetcher)
+        return await _handle(ctx, body, sources, fetcher, sent)
 
     async def read_view(ctx: CardContext, body: dict[str, Any]) -> dict[str, Any]:
         if fetcher is None:
@@ -340,9 +343,46 @@ def _draft(value: object, today: date, *, create: bool) -> tuple[dict[str, str],
     return data, fields, window
 
 
+# Seconds between the reads after a write, and when the last may start, counted from the
+# request. The answer must leave before the card request ends at 12 seconds.
+_PAUSES = (0, 1, 1, 2, 2, 2, 2)
+_LAST_READ = 10.0
+# HA polls Google every 15 minutes. Until then an event its first sync missed can still appear.
+_MAY_APPEAR = 16 * 60
+
+
+@dataclass(frozen=True)
+class _Sent:
+    """A change that went to HA once, and how to see that it arrived."""
+    at: float
+    target: str
+    window: Window
+    arrived: Callable[[list[_Event]], bool]
+
+
+async def _confirm(ctx: CardContext, fetcher: CalendarFetcher, target: str, change: _Sent, started: float) -> bool:
+    loop = asyncio.get_running_loop()
+    for pause in _PAUSES:
+        if loop.time() + pause > started + _LAST_READ:
+            break
+        await asyncio.sleep(pause)
+        try:
+            async with asyncio.timeout_at(started + _LAST_READ + 1):
+                events = await _fetch(ctx, fetcher, target, change.window)
+        except (ValueError, TimeoutError):
+            # A failed read says nothing about the change. A closed sheet ends the wait.
+            if not ctx.valid():
+                break
+            continue
+        if change.arrived(events):
+            return True
+    return False
+
+
 async def _handle(
-    ctx: CardContext, body: dict[str, Any], sources: Sources, fetcher: CalendarFetcher | None,
+    ctx: CardContext, body: dict[str, Any], sources: Sources, fetcher: CalendarFetcher | None, sent: dict[str, _Sent],
 ) -> dict[str, Any]:
+    started = asyncio.get_running_loop().time()
     if fetcher is None:
         raise ValueError("unavailable")
     if not isinstance(body, dict) or not isinstance(op := body.get("op"), str):
@@ -360,6 +400,7 @@ async def _handle(
     target = sources[source][1]
     bit = _ACTIONS[op]
     data: dict[str, str] = {}
+    expected: dict[str, str] = {}
     after_window = window
     if op == "delete":
         if body["confirm"] is not True:
@@ -371,48 +412,73 @@ async def _handle(
 
     if not _features(ctx, target) & bit:
         raise ValueError("rejected")
-    before = await _fetch(ctx, fetcher, target, window)
-    view = _project(source, window, before, _features(ctx, target))
-    identity = None
-    if op == "create":
-        if view["revision"] != body["revision"] or any(row.fields == expected for row in before):
-            raise ValueError("conflict")
-    else:
-        matches = [row for row, shown in zip(before, view["events"], strict=True)
-                   if shown["revision"] == body["revision"] and shown["edit" if op == "edit" else "remove"]]
-        if len(matches) != 1 or (identity := matches[0].identity()) is None:
-            raise ValueError("conflict")
-        if op == "edit" and matches[0].fields == expected:
-            raise ValueError("conflict")
+    for old in [old for old, event in sent.items() if event.at + _MAY_APPEAR < ctx.now]:
+        del sent[old]
+    # A new event is sent once from any display, whatever its page showed. Asking again only looks for
+    # it. An edit or a deletion can be sent twice without harm, so a failed one never has to wait.
+    key = _digest([source, expected]) if op == "create" else ""
+    change = sent.get(key)
+    if change is None:
+        before = await _fetch(ctx, fetcher, target, window)
+        # What has arrived is an ordinary event again. It may be deleted and then added once more.
+        for seen in [seen for seen, event in sent.items() if event.target == target and event.arrived(before)]:
+            del sent[seen]
+        view = _project(source, window, before, _features(ctx, target))
+        identity: Identity | None = None
+        if op == "create":
+            if view["revision"] != body["revision"] or any(row.fields == expected for row in before):
+                raise ValueError("conflict")
+        else:
+            matches = [row for row, shown in zip(before, view["events"], strict=True)
+                       if shown["revision"] == body["revision"] and shown["edit" if op == "edit" else "remove"]]
+            if len(matches) != 1 or (identity := matches[0].identity()) is None:
+                raise ValueError("conflict")
+            if op == "edit" and matches[0].fields == expected:
+                raise ValueError("conflict")
 
-    if not _features(ctx, target) & bit:
-        raise ValueError("rejected")
-    # Exactly one attempt. Even an ACK is not a confirmed result.
-    if op == "create":
-        await ctx.call("calendar", "create_event", target, data)
-    else:
-        assert identity is not None
-        await ctx.change_calendar_event(target, op, *identity, data if op == "edit" else None)
-    try:
-        after = await _fetch(ctx, fetcher, target, after_window)
-    except ValueError:
-        raise ValueError("unconfirmed") from None
-    if op == "delete":
-        # For a single occurrence, losing the entire visible series is not success.
-        assert identity is not None
-        uid = identity[0]
-        prior = Counter(row.identity() for row in before if row.raw.get("uid") == uid)
-        prior[identity] -= 1
-        remaining = Counter(row.identity() for row in after if row.raw.get("uid") == uid)
-        confirmed = remaining == prior and all(row.identity() is not None for row in after)
-    elif op == "edit":
-        current = [row for row in after if row.identity() == identity]
-        confirmed = (
-            identity in _unique_identities(after) and len(current) == 1
-            and current[0].editable and current[0].fields == expected
-        )
-    else:
-        confirmed = sum(row.fields == expected for row in after) == 1
-    if not confirmed:
+        if not _features(ctx, target) & bit:
+            raise ValueError("rejected")
+
+        def arrived(after: list[_Event]) -> bool:
+            if op == "create":
+                return sum(row.fields == expected for row in after) == 1
+            assert identity is not None
+            if op == "edit":
+                current = [row for row in after if row.identity() == identity]
+                return (
+                    identity in _unique_identities(after) and len(current) == 1
+                    and current[0].editable and current[0].fields == expected
+                )
+            # For a single occurrence, losing the entire visible series is not success.
+            prior = Counter(row.identity() for row in before if row.raw.get("uid") == identity[0])
+            prior[identity] -= 1
+            remaining = Counter(row.identity() for row in after if row.raw.get("uid") == identity[0])
+            return remaining == prior and all(row.identity() is not None for row in after)
+
+        # Exactly one attempt. Even an ACK is not a confirmed result.
+        change = _Sent(ctx.now, target, after_window, arrived)
+        if op == "create":
+            sent[key] = change
+        try:
+            if op == "create":
+                await ctx.call("calendar", "create_event", target, data)
+            else:
+                assert identity is not None
+                await ctx.change_calendar_event(target, op, *identity, data if op == "edit" else None)
+        except Refused as exc:
+            # An unexpected error can follow a finished write. It answers nothing, as silence does.
+            if exc.code not in (None, "unknown_error"):
+                sent.pop(key, None)
+                raise ValueError("unavailable") from None
+        except ValueError as exc:
+            # Any other error came before the write.
+            if str(exc) != "unconfirmed":
+                sent.pop(key, None)
+                raise
+    confirmed = await _confirm(ctx, fetcher, target, change, started)
+    if confirmed:
+        sent.pop(key, None)
+    elif op != "create":
         raise ValueError("unconfirmed")
-    return {"confirmed": True}
+    # False is a promise: this event was sent, and trying again only looks for it.
+    return {"confirmed": confirmed}

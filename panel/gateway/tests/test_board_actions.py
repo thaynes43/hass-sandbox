@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from panel_gateway import board_actions as board
-from panel_gateway.board_frame import board_frame
+from panel_gateway.board_frame import board_frame, valid_frame
 from panel_gateway.board_status import board_field
 
 NOW = 1_800_000_000.0
@@ -120,6 +120,61 @@ def test_read_reports_screen_values_and_no_source_identifiers() -> None:
     for private in ("sensor.", "calendar_clock", "id-one", "Someone", "keep out", "Raw", "someone_elses"):
         assert private not in text
     assert ctx.calls == []
+
+
+def test_each_reported_setting_has_its_label_bounds_and_place() -> None:
+    ctx = Context()
+    number = {"min": 1, "max": 1440, "unit": "min"}
+    assert auto(ctx, "art")["fields"] == [
+        {"key": "ttl_minutes", "label": "Time on the board", **number},
+        {"key": "frequency_min_minutes", "label": "Shortest wait between", **number, "longest": "frequency_max_minutes"},
+        {"key": "frequency_max_minutes", "label": "Longest wait between", **number},
+        {"key": "min_stars", "label": "Lowest rating", "min": 0, "max": 5, "unit": "stars"},
+        {"key": "should_expire", "label": "Leave the board when time ends"},
+    ]
+    assert [(field["key"], field["label"]) for field in auto(ctx, "weather")["fields"]] == [
+        ("time_list", "Show at"), ("ttl_minutes", "Time on the board"), ("should_expire", "Leave the board when time ends"),
+    ]
+    # A setting the app does not report has no control. Every setting an app may have has a label.
+    assert "ttl_minutes" not in {field["key"] for field in auto(ctx, "clock")["fields"]}
+    assert board._LABELS.keys() == {"time_list"}.union(*(kind.settings for kind in board._KINDS.values()))
+    for row in ask(ctx, op="read")["autos"]:
+        assert {field["key"] for field in row["fields"]} == row["settings"].keys()
+
+
+def test_every_part_of_a_reading_has_the_type_the_screen_relies_on() -> None:
+    ctx = Context()
+    ctx.library.append(saved("id-odd", "", characters="bad", rating=9, category=None))
+    broken = {"ai_art_preview": "broken", "current_frame": "broken", "current_source": "odd_app"}
+    for change in ({}, broken, {"current_frame": None, "current_source": None}, {"automations": [None, {"id": 3}, automation("weather_schedule", ttl_minutes="5")]}):
+        ctx.published.update(change)
+        result = ask(ctx, op="read")
+        assert result.keys() == {"board", "library", "art", "autos", "grants"}
+        shown = result["board"]
+        assert board._TOKEN.fullmatch(shown["rev"]) and type(shown["source"]) is str
+        assert type(shown["sleeping"]) is bool and type(shown["manual"]) is bool
+        assert shown["frame"] is None or valid_frame(shown["frame"])
+        assert result["library"] == {"message": 2, "art": 1}
+        assert all(type(grant) is str for grant in result["grants"])
+        assert ("art" in result["grants"]) is (ctx.published["ai_art_preview"] is None and any(row["auto"] == "ai-art" for row in result["autos"]))
+        for row in result["autos"]:
+            assert board._TOKEN.fullmatch(row["rev"]) and type(row["on"]) is bool and type(row["name"]) is str
+            assert row["next"] is None or type(row["next"]) is int
+            for field in row["fields"]:
+                setting = row["settings"][field["key"]]
+                if "min" in field:
+                    assert type(setting) is int and field["min"] <= setting <= field["max"]
+                elif field["key"] == "time_list":
+                    assert setting and all(board._TIME.fullmatch(time) and len(time) == 5 for time in setting)
+                else:
+                    assert type(setting) is bool
+    page = ask(ctx, op="library", category="message", page=0)
+    assert (page["category"], page["page"], page["pages"]) == ("message", 0, 1)
+    odd = next(row for row in page["items"] if row["name"] == "Untitled")
+    assert (odd["rating"], odd["frame"], odd["live"]) == (0, None, False)
+    for row in page["items"]:
+        assert board._TOKEN.fullmatch(row["item"]) and row["name"] and type(row["live"]) is bool
+        assert type(row["rating"]) is int and (row["frame"] is None or valid_frame(row["frame"]))
 
 
 @pytest.mark.parametrize("change", [

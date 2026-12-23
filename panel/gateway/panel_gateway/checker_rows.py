@@ -114,10 +114,14 @@ def _stamp(raw: object) -> str | None:
 _HOME_ZONE = ZoneInfo("America/New_York")
 
 
+def wall_seconds(stamp: str) -> int:
+    return int(datetime.fromisoformat(stamp).replace(tzinfo=_HOME_ZONE).timestamp())
+
+
 def _since(results: Collection[_Result]) -> int | None:
     """When the longest running fault began, in epoch seconds, as the deployed card counts it."""
     stamps = [r.changed for r in results if r.state not in (None, "ok") and r.changed is not None]
-    return int(datetime.fromisoformat(min(stamps)).replace(tzinfo=_HOME_ZONE).timestamp()) if stamps else None
+    return wall_seconds(min(stamps)) if stamps else None
 
 
 def _value(raw: object) -> str | None:
@@ -149,6 +153,53 @@ class _Result:
 
 
 @dataclass(frozen=True)
+class Repair:
+    """What the controller publishes about the repair of a checker it can repair. Never its free text."""
+
+    status: str
+    due: int | None  # When a pending repair starts, in epoch seconds.
+    last: str | None  # The last attempt, as the controller wrote it.
+    auto: bool
+    delay: int
+    bounds: tuple[int, int, int]
+
+
+# The deployed card's own fallback for a publisher without bounds.
+_DELAY_BOUNDS = (1, 60, 1)
+
+
+def _whole(raw: object) -> int | None:
+    """AppDaemon can turn a published whole number into a float."""
+    return int(raw) if (type(raw) is int or type(raw) is float) and 1 <= raw <= 1440 and raw == int(raw) else None
+
+
+def repair_state(entry: object) -> Repair | None:
+    """``None`` unless the controller itself says that this checker can be repaired now."""
+    if not isinstance(entry, Mapping) or entry.get("supports_repair") not in (True, "true"):
+        return None
+    raw = entry.get("repair_state")
+    if not isinstance(raw, Mapping):
+        return None
+    status = raw.get("status")
+    limits = raw.get("auto_repair_delay_bounds")
+    bounds = _DELAY_BOUNDS
+    if isinstance(limits, Mapping):
+        low, high, step = (_whole(limits.get(name)) for name in ("min", "max", "step"))
+        if low is None or high is None or step is None or low > high:
+            return None
+        bounds = low, high, step
+    delay = _whole(raw.get("auto_repair_delay_min"))
+    if type(status) is not str or status not in _REPAIR_STATES or delay is None:
+        return None
+    due = _stamp(raw.get("auto_repair_deadline")) if status == "pending" else None
+    return Repair(
+        status, None if due is None else wall_seconds(due), _stamp(raw.get("last_repair_attempt")),
+        # Falsy published values can be dropped on the way.
+        raw.get("auto_repair_enabled") in (True, "true"), delay, bounds,
+    )
+
+
+@dataclass(frozen=True)
 class _Details:
     checked: str | None
     passing: int | None
@@ -157,6 +208,7 @@ class _Details:
     clipped: bool
     muted: bool | None
     until: str | None
+    repair: Repair | None = None
 
 
 @dataclass(frozen=True)
@@ -242,14 +294,15 @@ def _details(entry: Mapping[str, Any]) -> _Details | None:
     if type(muted) is not bool:
         muted = None
     until = _stamp(entry.get("muted_until")) if muted else None
-    if not results and checked is None and total is None and muted is None:
+    repair = repair_state(entry)
+    if not results and checked is None and total is None and muted is None and repair is None:
         return None
     if total is not None and passing is not None:
         # Don't let inconsistent summary counts turn a reported fault into a pass.
         hits = sum(r.state == "ok" for r in results)
         if hits > passing or len(results) - hits > total - passing:
             total = passing = None
-    return _Details(checked, passing, total, tuple(results), clipped, muted, until)
+    return _Details(checked, passing, total, tuple(results), clipped, muted, until, repair)
 
 
 def compact_checkers(raw: object) -> CheckerReport | None:
@@ -347,6 +400,12 @@ def checker_rows(state: object, report: object, prefix: str | None) -> dict[str,
             }
             if data.muted is not None:
                 result.update(muted=data.muted, until=data.until)
+            if (repair := data.repair) is not None:
+                low, high, step = repair.bounds
+                result["repair"] = {
+                    "status": repair.status, "due": repair.due, "last": repair.last, "auto": repair.auto,
+                    "delay": repair.delay, "min": low, "max": high, "step": step,
+                }
             if status not in (None, "ok") and (since := _since(data.results)) is not None:
                 result["since"] = since
             if index in history:

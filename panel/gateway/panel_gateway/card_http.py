@@ -36,7 +36,7 @@ from panel_gateway.room_power import item_key
 
 PATH = "/assets/card-actions"
 CALENDAR_VIEW_PATH = "/assets/calendar-view"
-_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch"})
+_NAMES = frozenset({"board", "timer", "notice", "movie", "countdown", "calendar", "music", "climate", "lunch", "health"})
 _STATUS = {"rejected": 422, "unavailable": 503, "busy": 429, "conflict": 409, "unconfirmed": 504}
 _HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _MAX_BODY = 65_536
@@ -51,20 +51,24 @@ class _Handler:
     fields: dict[str, frozenset[str]]
     services: frozenset[tuple[str, str]]
     targets: frozenset[str]
+    # Operations that only read, and so need no turn.
+    shared: frozenset[str] = frozenset()
 
     @classmethod
     def compile(cls, module: ModuleType) -> _Handler:
         fields = dict(getattr(module, "FIELDS", {}))
         services = module.SERVICES
         targets = module.TARGETS
+        shared: frozenset[str] = getattr(module, "SHARED", frozenset())
         if (
             not callable(module.handle) or type(services) is not frozenset or type(targets) is not frozenset
+            or type(shared) is not frozenset
             or any(not _ID.fullmatch(d) or not _ID.fullmatch(s) for d, s in services)
             or any(not _ENTITY.fullmatch(e) for e in fields.keys() | targets)
             or any(type(keys) is not frozenset or not all(type(k) is str and k for k in keys) for keys in fields.values())
         ):
             raise ValueError("invalid card declaration")
-        return cls(module.handle, fields, services, targets)
+        return cls(module.handle, fields, services, targets, shared)
 
 
 def _home_climate(gateway: Gateway, handler: _Handler) -> tuple[_Handler, frozenset[str]]:
@@ -203,6 +207,7 @@ def mount_card_actions(
             return _deny(422)
         # Browsing on another device must never displace a wall's pending edit.
         slot = CALENDAR_VIEW_PATH if calendar_view else name
+        single = body["op"] not in handler.shared
         turn: AbstractAsyncContextManager[object] = nullcontext()
         if name == "climate":
             # Two walls may have it open. A read sends nothing and needs no turn. A change waits for the
@@ -210,7 +215,10 @@ def mount_card_actions(
             slot = f"climate {id(request)}"
             if body["op"] != "read":
                 turn = climate_turn
-        if slot in busy:
+        elif slot == "calendar" and body["op"] == "read":
+            # A change can wait 10 seconds to show. Meanwhile every wall can open its calendar.
+            slot = f"calendar {id(request)}"
+        if single and slot in busy:
             return _deny(429)
         sources = handler.targets if name == "music" else home | handler.targets | frozenset(handler.fields)
         if calendar_view:
@@ -221,7 +229,8 @@ def mount_card_actions(
             upstream, generation, valid, sources, handler.fields, handler.services, handler.targets,
             _restricted=calendar_view or name in {"music", "climate"},
         )
-        busy.add(slot)
+        if single:
+            busy.add(slot)
         try:
             async with asyncio.timeout(12), turn:
                 result = await handler.handle(ctx, body)
@@ -241,7 +250,8 @@ def mount_card_actions(
             return _deny(504)
         finally:
             active = False
-            busy.remove(slot)
+            if single:
+                busy.remove(slot)
 
     # The route chooses the admission policy before the body is consumed.
     async def action(request: Request) -> Response:

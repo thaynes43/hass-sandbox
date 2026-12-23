@@ -903,7 +903,7 @@ async function run() {
   const failed = parts.filter(part => part.status === 'rejected').map(part => part.reason)
   if (failed.length) throw failed.length > 1 ? new AggregateError(failed, 'both parts failed') : failed[0]
   if (!whole) return
-  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar and music.')
+  console.log('Intercepted Home sheets passed for Board, countdown, timer, notices, movies, calendar, lunch and music.')
   console.log('LAN controls: privileged + spectator, exact light/shade/thermostat/fan/media calls, 720p/1080p fan level confirmation, other-room denial, lock/garage confirmation and cancellation.')
 }
 

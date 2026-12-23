@@ -169,7 +169,7 @@ export interface Entry {
   schoolCard?: SchoolCard
   /** The rows of the Lunch and Schedule sheets as sent. `school-wire.ts` reads them when a sheet opens. */
   school?: Model
-  scheduleCycle?: unknown
+  scheduleCycle?: ScheduleCycle
   /** The Board's display: 132 cells in row order. A cell is a character as written, or a to h for a colour. */
   boardFrame?: string
   /** The controller can report its schedule even while there is no current frame. */
@@ -775,6 +775,12 @@ export function elapsed(ms: number): string {
     if (seconds >= size) return Math.floor(seconds / size) + unit
   }
   return `${seconds}s`
+}
+
+/** How long the oldest failing result has failed. The gateway sends its epoch second with a failing check only. */
+export function failingFor({ healthReport }: Entry, now: number): string {
+  const since = Number((healthReport as { since?: unknown } | undefined)?.since)
+  return since ? elapsed(now - since * 1000) : ''
 }
 
 function describeHeartbeat(label: string, state: string, now: number): Reading {

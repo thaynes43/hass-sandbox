@@ -109,7 +109,7 @@
     else text = ''
   }
   /** Open a copy for editing: words in Message, anything with colours inside it in Artwork. */
-  function reuse({ frame }: { frame?: string }, category: 'message' | 'art') {
+  function reuse({ frame }: { frame: string | null }, category: 'message' | 'art') {
     if (!frame) return
     const words = category === 'message' ? frameText(frame) : undefined
     const next = words ? 'message' : 'art'

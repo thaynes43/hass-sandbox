@@ -74,47 +74,45 @@
     choosing = true
   }
 
-  async function load(bounds: Range, month: boolean, focus = '', message = ''): Promise<void> {
+  async function load(bounds: Range, month: boolean, focus = '', message = '', kept?: CalendarSource): Promise<void> {
     if (pending || !session.live()) return
     pending = true
     notice = ''
     choosing = false
-    opened = undefined
+    opened = kept && opened
     try {
       page = await session.request<Page>({ op: 'read', start: bounds.start, end: bounds.end })
+      // A new event stays open when the calendar moved on, for the calendar as it is now.
+      opened = kept && { calendar: page.calendars.find(item => item.source === kept.source) ?? kept }
       monthly = month
       picked = focus
       failed = false
       notice = message
     } catch {
       failed = true
-      notice = message + ' Could not load these dates. Choose a shorter range or go back to the week.'
+      notice = message + ' Could not load these dates.'
     } finally {
       pending = false
     }
   }
 
   async function save(body: Record<string, unknown>): Promise<void> {
-    if (pending || !opened || failed || !session.live()) return
+    if (pending || !opened || !session.live()) return
     pending = true
     notice = ''
-    try {
-      const reply = await session.request<{ confirmed: boolean }>(body)
-      if (reply.confirmed !== true) throw new Error('unconfirmed')
-    } catch (error) {
-      failed = true
-      opened = undefined
-      notice = error instanceof Error && error.message === 'conflict'
-        ? 'Calendar changed or event already exists. Refresh before making changes.'
-        : error instanceof Error && error.message === 'rejected'
-          ? 'Change refused. Check the date and use plain text without links.'
-          : 'Change not confirmed. Check the calendar before trying again.'
-      return
-    } finally {
-      pending = false
-    }
+    const result = await session.request<{ confirmed: boolean }>(body)
+      .then(reply => reply.confirmed, (cause: Error) => cause.message)
+    pending = false
     // A successful write is followed by a view refresh, never another write.
-    await load(page, monthly, picked, body.op === 'delete' ? 'Event deleted.' : 'Event saved.')
+    if (result === true) return load(page, monthly, picked, body.op === 'delete' ? 'Event deleted.' : 'Event saved.')
+    // Otherwise the form stays open as it was typed, and leaving it reads the dates again.
+    // Only the gateway knows that it sent a new event, and then looks for it before another one.
+    failed = true
+    notice = result === false ? 'Not confirmed. It was sent and may still appear. Trying again only checks.'
+      : result === 'conflict' ? 'Not saved. Calendar changed or event already exists.'
+        : result === 'rejected' ? 'Not saved. Check the date and use plain text without links.'
+          : 'Not confirmed. Check the calendar, then try again.'
+    if (result === 'conflict' && !opened.event) await load(page, monthly, picked, notice, opened.calendar)
   }
 </script>
 
@@ -135,7 +133,8 @@
   {/if}
   {#if import.meta.env.VITE_PANEL_CONTROLS === '1' && opened}
     <CalendarEditor {page} calendar={opened.calendar} event={opened.event} date={newDate(page, picked, today, monthly)} {pending} {live}
-      calendars={writable} choose={calendar => opened = { calendar }} {save} back={() => opened = undefined} />
+      calendars={writable} choose={calendar => opened = { calendar }} {save}
+      back={() => failed && session.live() ? load(page, monthly, picked, notice) : opened = undefined} />
   {:else if day && !failed}
     <div class="tools">
       <button type="button" class="chip" id="calendar-return" onclick={() => select('')} onkeydown={back}>
