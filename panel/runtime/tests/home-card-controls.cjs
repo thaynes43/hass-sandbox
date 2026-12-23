@@ -1085,6 +1085,15 @@ async function health(wall, send) {
   })
 }
 
+/** The school's name, the teachers and the rooms are only for a display that may act. checkWeek looks at a viewer. */
+async function schedule({ id }) {
+  await id('group-schedule').tap()
+  await id('school-detail').getByText('Alder, Mx · 7', { exact: true }).first().waitFor()
+  await id('school-updated-rotation').filter({ hasText: /^Sample West · 6-day rotation · Updated / }).waitFor()
+  await id('back').tap()
+  await id('school-detail').waitFor({ state: 'detached' })
+}
+
 async function homeCards(wall, spectator, send) {
   await board(wall)
   await faultyBoard(wall)
@@ -1096,6 +1105,7 @@ async function homeCards(wall, spectator, send) {
   await movies(wall)
   await calendar(wall)
   await lunch(wall, send)
+  await schedule(wall)
   await music(wall)
   await musicViewer(spectator)
   await health(wall, send)

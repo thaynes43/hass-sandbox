@@ -3197,6 +3197,8 @@ async function checkWeek(display) {
   // Numbers, not the codes of the school's system. A period that Home leaves out has its row.
   assert.deepEqual(await matrix.getByRole('rowheader').allTextContents(), ['1', '2', '3', '4'])
   assert.doesNotMatch(JSON.stringify(rotationReport), /6B\d|ADV/)
+  // This display may only look. See `schedule` in home-card-controls.cjs for one that may act.
+  assert.doesNotMatch(JSON.stringify(rotationReport), /Alder|Sample West|"who"/)
   assert.doesNotMatch(JSON.stringify(rotationReport.schoolCard), /Lunch|Advisory|Alder/)
   assert.equal(await matrix.getByRole('columnheader').count(), 7)
   assert.match(await matrix.getByRole('columnheader').nth(1).innerText(), /Today/)
@@ -3204,12 +3206,12 @@ async function checkWeek(display) {
   const said = scope => scope.locator('.subject').evaluateAll(items => items.map(el => [el.textContent.trim(), el.dataset.quiet ?? '']))
   // The teacher and the room in the cell, the full name once in the legend, and what is no lesson muted.
   assert.deepEqual(await said(matrix), [
-    ['Advisory', 'true'], ['Science Alder, Mx · 7', ''], ['Art', ''], ['Science', ''], ['Music', ''], ['History', ''], ['Lunch', 'true'],
+    ['Advisory', 'true'], ['Science', ''], ['Art', ''], ['Science', ''], ['Music', ''], ['History', ''], ['Lunch', 'true'],
   ])
   assert.deepEqual(await said(id('school-legend-rotation')), [
     ['Science Science of made-up things', ''], ['Advisory', 'true'], ['History', ''], ['Art', ''], ['Music', ''], ['Lunch', 'true'],
   ])
-  assert.match(await id('school-updated-rotation').innerText(), /^Sample West · 6-day rotation · Updated \w{3} \d{1,2}, 5:00 AM · Calendar ✓ · PowerSchool ✗$/)
+  assert.match(await id('school-updated-rotation').innerText(), /^6-day rotation · Updated \w{3} \d{1,2}, 5:00 AM · Calendar ✓ · PowerSchool ✗$/)
   for (const [width, height] of [[1280, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height })
     assert.ok(await within(matrix), 'rotation fits the sheet at ' + width)

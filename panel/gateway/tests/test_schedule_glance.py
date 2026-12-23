@@ -449,6 +449,33 @@ def test_private_class_absent_from_all_surfaces(glance_policy: Policy, flag: obj
     assert actual == baseline
 
 
+@pytest.mark.parametrize("flags", [{"private": True}, {"hide_on_calendars": True}, {"private": "yes"}])
+@pytest.mark.parametrize("marked", ["days", "today", "cycle"])
+def test_a_class_that_is_private_once_shows_on_no_other_day(glance_policy: Policy, marked: str, flags: dict[str, object]) -> None:
+    """Its unmarked copies are on the next school day, on later dates, in the rotation and on a date that borrows it."""
+    copy = _cls("Counsel", "mdi:run", period="6B4", teacher="Doe, Jane")
+    math = _cls("Algebra", "mdi:calculator-variant", period="6B1")
+    attrs = _published()
+    attrs["cycle"] = {str(day): [math, copy] for day in range(1, 7)}
+    attrs["today"]["classes"] = [math]
+    attrs["next"]["classes"] = [copy, math]
+    attrs["dates"]["2025-03-12"] = 4
+    attrs["days"]["2025-03-14"] = {"date": "2025-03-14", "day": 5, "classes": [copy]}
+    lists: dict[str, list[dict[str, object]]] = {
+        "days": attrs["days"]["2025-03-10"]["classes"], "today": attrs["today"]["classes"], "cycle": attrs["cycle"]["6"],
+    }
+    lists[marked].append(copy | flags)
+    before = repr(attrs)
+    model = project_view(glance_policy, "home", STATES, {SCHEDULE: attrs})["rotation"]
+    assert not {"Counsel", "Doe", "'run'"} & {word for word in ("Counsel", "Doe", "'run'") if word in repr(model)}
+    # What stands beside it stays, and a date with nothing else does not borrow the rotation.
+    assert [block["name"] for block in model["scheduleCycle"]["days"][0]] == ["Algebra"]
+    borrowed, alone = [day for day in model["schoolDays"] if day["date"] in ("2025-03-12", "2025-03-14")]
+    assert [block["name"] for block in borrowed["classes"]] == ["Algebra"]
+    assert alone["title"] == "Day 5" and "classes" not in alone and "Algebra" not in alone["text"]
+    assert repr(attrs) == before
+
+
 @pytest.mark.parametrize("source", ["today", "days"])
 def test_private_date_does_not_fall_through_to_another_source(glance_policy: Policy, source: str) -> None:
     attrs = _published()

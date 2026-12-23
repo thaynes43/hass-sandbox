@@ -37,6 +37,7 @@ from panel_gateway.policy import (
     ServiceCall,
 )
 from panel_gateway.room_glance import add_room_glance
+from panel_gateway.school_card import hide_people
 from panel_gateway.transport import Transport
 from panel_gateway.upstream import Dispatch, Upstream, UpstreamError
 from panel_gateway.weather_home import FIELDS as WEATHER_FIELDS
@@ -608,6 +609,7 @@ class Session:
                 model["ringingSlots"] = ringing
         if self.view_id == "home" and not self._may_act():
             hide_notes(model)
+            hide_people(model)
         return model
 
     def _may_act(self) -> bool:

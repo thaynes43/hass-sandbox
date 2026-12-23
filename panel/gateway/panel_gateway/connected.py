@@ -124,7 +124,7 @@ from panel_gateway.room_shades import SHADE_PRESETS
 from panel_gateway.room_upstairs import ROOMS as _UPSTAIRS_ROOMS
 from panel_gateway.schedule_cycle import Rotation, schedule_cycle
 from panel_gateway.schedule_glance import GlanceRow, schedule_glance
-from panel_gateway.schedule_week import schedule_week
+from panel_gateway.schedule_week import schedule_week, withhold
 from panel_gateway.school_card import OUT as _SCHOOL_OUT
 from panel_gateway.school_card import add_school_cards, updated_line
 from panel_gateway.summaries import (
@@ -432,6 +432,7 @@ class ConnectedFeature(FeatureSpec):
                         days = lunch_week(reported, selection=selected, now=now, source_state=state, season=True)
                         menus = lunch_menus(reported, selection=selected, now=now, source_state=state, season=True)
                     elif self.group == "schedule":
+                        reported = withhold(reported)
                         days = schedule_week(reported, now=now, source_state=state, season=True, out=season == "off")
                         glance = schedule_glance(reported, now=now, source_state=state)
                         cycle = schedule_cycle(reported, source_state=state)

@@ -655,10 +655,15 @@ supplies an entity ID, upstream URL or service name.
   system stay in the gateway. The publisher marks Lunch and Advisory `hidden`
   so that the card can leave them out. The sheet shows them as `quiet`.
   `private` and `hide_on_calendars` withhold a class everywhere, also under
-  the same name on another day.
+  the same name on another day: `withhold` marks those copies before Home, its
+  icons and the sheet read the publication.
 - `schoolUpdated` is one line for both sheets: when the publisher last wrote,
   and for the schedule whose rotation it is and whether the calendar and
   PowerSchool answered. An error text never leaves the gateway.
+- `who` and the school's name in `schoolUpdated` go only to the two displays
+  with controls: together with the hours they say where a child is, and the
+  original asks for a sign-in before it tells that. `hide_people` takes them
+  out for every other display.
 - `lunchMenus` adds the target date and up to 256 school dates across the
   published schools, keeping the dates closest to the target. A school nobody
   selected is marked `other`: it has a tab and a month in the sheet, and no
