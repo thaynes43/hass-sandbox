@@ -203,8 +203,14 @@ Upcoming automations appear in time order. Hold Board or choose More info
 for the underlying readings. The preview shows what the controller selected.
 The physical display can differ while it sleeps or after a failed write.
 
-Photos follows the published Immich frame. Tap it to see the active filter,
-fetcher status, previous and next fetch times and count when reported.
+Photos follows the published Immich frame. With photo settings enabled, tapping
+the card opens the frame and Immich Fetcher together on a control display.
+The current filter stays at the top of the list with its saved position.
+Tap a filter to edit its source, people, dates, or place. Use Preferences for
+batch size, timing, favorite people, and location aliases. Playback changes
+and explicit fetches apply immediately. Filter and preference edits wait for
+Save changes. The editor loads on demand and stores no settings on the device.
+Other browsers can view the frame without access to the private settings.
 During a brief retry, the previous image can stay visible within the same
 album. A new album clears that image while its own frame loads.
 Timers and Countdown share a single card. Active timers take precedence.
