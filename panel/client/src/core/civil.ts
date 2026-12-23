@@ -8,7 +8,15 @@ export const DAY_MS = 86_400_000
 /** The household and its schools are in this zone, so "today" is its civil date wherever the display is. */
 export const HOME_ZONE = 'America/New_York'
 
-const zoneDate = new Intl.DateTimeFormat('en-US', { timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+const household = new Intl.DateTimeFormat('en-US', {
+  timeZone: HOME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
+/** The household's date and time of day at a moment, whatever zone the display is in: read it with the UTC methods. */
+export function wall(at: number): number {
+  return Date.parse(household.format(at) + ' UTC')
+}
 
 export function utcFormat(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' })
@@ -36,9 +44,6 @@ export function civilTime(date: unknown): number | null {
 
 /** Today's civil date in the home zone, or null when the clock is not a usable time. */
 export function civilToday(now: number): string | null {
-  if (!Number.isFinite(now) || Math.abs(now) > 8.64e15) return null
-  const parts: Record<string, string> = {}
-  for (const { type, value } of zoneDate.formatToParts(now)) parts[type] = value
-  const date = `${parts.year}-${parts.month}-${parts.day}`
-  return civilTime(date) === null ? null : date
+  const at = Math.abs(now) <= 8.64e15 ? wall(now) : NaN
+  return Number.isNaN(at) ? null : isoDate(at)
 }

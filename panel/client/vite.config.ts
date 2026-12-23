@@ -87,16 +87,14 @@ const views = (names: string) => new RegExp(`/src/views/(${names})[^/]*\\.svelte
 const fields = /\/svelte\/src\/internal\/client\/dom\/elements\/bindings\/(input|select)\.js$/
 export const chunkGroups = [
   { name: 'panel-initial', priority: 4, tags: ['$initial' as const], test: (id: string) => !fields.test(id), includeDependenciesRecursively: false },
-  // The sound of a ring, and nothing else that opens.
-  { name: 'chime', priority: 3, test: /\/src\/core\/timer-chime\.ts$/ },
-  // Small parts that Theme and Diagnostics share with the sheets. Those must keep working
-  // when a sheet cannot load. This stands before every other group with a component: Svelte's
-  // index names the form fields too, so the first component would take them along.
-  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/theme-choices\\.ts|views/Facts\\.svelte)$`) },
-  // What Home loads by itself once a timer runs. It counts as Home. The Timers sheet draws
-  // some of the same parts, which are apart so that it does not load the card.
-  { name: 'parts', priority: 3, test: /\/src\/(core\/timer-facts\.ts|views\/device-press\.ts)$/ },
-  { name: 'timers', priority: 3, test: views('TimerAlarm') },
+  // Small parts that Theme and Diagnostics share with the sheets, and how cards change places, for
+  // the Arrange button and the reset in Diagnostics. Those must keep working when a sheet cannot
+  // load. This stands before every other group with a component: Svelte's index names the form
+  // fields too, so the first component would take them along.
+  { name: 'common', priority: 3, test: new RegExp(`${fields.source}|/src/(core/(theme-choices|layout-change)\\.ts|shell/arrange\\.ts|views/Facts\\.svelte)$`) },
+  // What Home loads by itself once a timer runs, with the sound of a ring. It counts as Home.
+  // The Timers sheet draws some of the same parts, so it takes this file along.
+  { name: 'timers', priority: 3, test: /\/src\/(core\/timer-(facts|chime)\.ts|views\/(device-press\.ts|TimerAlarm.*\.svelte))$/ },
   // What a press on Home does: it sends and follows the finger. It waits for the first touch.
   { name: 'acts', priority: 3, test: /\/src\/core\/(card-actions|timer-(send|actions)|notice-(share|tile)|music-(home|sheet|volume))\.ts$/ },
   // The styles of all sheets, in one file: apart they are many small ones. A view that a

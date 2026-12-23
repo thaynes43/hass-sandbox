@@ -10,7 +10,8 @@
   import { weekAgenda, type AgendaItem } from '../core/agenda-week.ts'
   import { weekWeather } from '../core/agenda-weather.ts'
   import { attributeRows } from '../core/attribute-rows.ts'
-  import { describe, type Entry } from '../core/view-model.ts'
+  import { sheetReading } from '../core/sheet-words.ts'
+  import type { Entry } from '../core/view-model.ts'
 
   // The live week is also the fallback if the on-demand month cannot be read.
   let { entries, now, weather }: { entries: readonly Entry[]; now: number; weather?: readonly Entry[] } = $props()
@@ -173,7 +174,7 @@
           <span class="muted">Without an event to list</span>
         </header>
         {#each rest as entry (entry.key)}
-          {@const reading = describe(entry, now)}
+          {@const reading = sheetReading(entry, now)}
           <div class="agenda-event" data-testid="detail-{entry.key}" data-tone={reading.tone}>
             <span class="agenda-title">{entry.label}</span>
             <span class="agenda-sub" class:muted={reading.tone !== 'na'}>

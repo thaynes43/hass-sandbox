@@ -400,14 +400,15 @@ class ConnectedFeature(FeatureSpec):
                 changed = last_changed_text(reported.get(LAST_CHANGED_MARKER))
                 if changed is not None:
                     attrs["last_changed"] = changed
-            if self.kind == "media_player":
+            if self.kind == "media_player" and state not in ("playing", "paused", "buffering"):
                 # Some stopped players still report the last track. Keep the card and detail consistent.
-                if state not in ("playing", "paused", "buffering"):
-                    attrs.pop("media_title", None)
-                    attrs.pop("media_artist", None)
-                level = attrs.get("volume_level")
-                if isinstance(level, bool) or not isinstance(level, (int, float)) or not 0 <= level <= 1:
-                    attrs.pop("volume_level", None)
+                attrs.pop("media_title", None)
+                attrs.pop("media_artist", None)
+            # A display draws these two as they come, so only a real share of the whole may leave.
+            for kind, key, whole in (("media_player", "volume_level", 1), ("weather", "humidity", 100)):
+                share = attrs.get(key)
+                if self.kind == kind and (type(share) not in (int, float) or not 0 <= share <= whole):  # type: ignore[operator]
+                    attrs.pop(key, None)
             if self.summary_source:
                 # School visibility and selection are existing HA inputs, never inferred from a name.
                 selected = states.get(self.selection) if self.selection else None
@@ -492,7 +493,7 @@ class ConnectedFeature(FeatureSpec):
             if self.icon_switch:
                 result["iconSwitch"] = True
         if states.get(self.entity) == "unknown" and (
-            self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
+            self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind in {"lock", "media_player"}
         ):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):

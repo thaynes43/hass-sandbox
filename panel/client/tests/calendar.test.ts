@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import test from 'node:test'
 import { attributeRows } from '../src/core/attribute-rows.ts'
-import { describe, readView } from '../src/core/view-model.ts'
+import { sheetReading } from '../src/core/sheet-words.ts'
+import { readView } from '../src/core/view-model.ts'
 
 function calendar(state: string | null, start?: string | number) {
   return {
@@ -77,7 +78,7 @@ test('calendar displays unreadable starts as sent and preserves all-day dates an
     active: calendar('on'),
     unavailable: calendar('unavailable', '2031-03-01T08:00:00Z'),
   })
-  assert.deepEqual(entries.map((entry) => describe(entry, now).value), [
+  assert.deepEqual(entries.map((entry) => sheetReading(entry, now).value), [
     'Now', '2031-12-14', invalid, 'No start reported', 'Unavailable',
   ])
   assert.deepEqual(attributeRows(entries[2], now), [['Starts', invalid]])

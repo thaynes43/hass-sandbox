@@ -1,10 +1,11 @@
 <script lang="ts">
   import Facts from './Facts.svelte'
   import { attributeRows } from '../core/attribute-rows.ts'
-  import { describe, type Entry, type Reading } from '../core/view-model.ts'
+  import { sheetReading } from '../core/sheet-words.ts'
+  import type { Entry, Reading } from '../core/view-model.ts'
 
   // One entry's card in a detail sheet: its label, value and lines, then its attribute list.
-  // The reading defaults to describe(). `look` names the value's style; by default a
+  // The reading defaults to sheetReading(). `look` names the value's style; by default a
   // note wraps and any other value reads large.
   interface Props {
     entry: Entry
@@ -15,7 +16,7 @@
 
   let { entry, now, reading, look }: Props = $props()
 
-  const shown = $derived(reading ?? describe(entry, now))
+  const shown = $derived(reading ?? sheetReading(entry, now))
 </script>
 
 <article class="card fact" data-testid="detail-{entry.key}" data-tone={shown.tone}>

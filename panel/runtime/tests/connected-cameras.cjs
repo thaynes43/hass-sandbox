@@ -474,12 +474,52 @@ async function checkVideo(display) {
     !privateSource.test(url)), 'all page resources must stay on the Panel origin')
 }
 
+/** A garage sheet opened while the link is down gets its picture with the new link: one stream, and none left over. */
+async function checkGarageReturn({ page, ctx, id, send, origin, home, faults }) {
+  await page.addInitScript(installVideoDriver)
+  const trace = observe(page, origin)
+  const epoch = await land({ page, origin, home, send }, trace)
+  const garage = id('garage-camera'), live = garage.getByText('Live', { exact: true })
+  const streams = async (opened, closed) => {
+    let seen
+    await until(async () => {
+      const { videoOpened, videoClosed } = await send('video stats')
+      seen = [videoOpened.length, videoClosed.length]
+      return seen[0] === opened && seen[1] === closed
+    }, `${opened} streams opened and ${closed} closed`).catch(error => { throw new Error(`${error.message}, not ${seen}`) })
+  }
+  await id('group-garage').tap()
+  await live.waitFor()
+  await streams(1, 0)
+  await ctx.setOffline(true)
+  await send('disconnect')
+  await id('detail').waitFor({ state: 'detached' })
+  await page.locator('.sheet-exit').waitFor({ state: 'detached' })
+  await streams(1, 1)
+  const asked = trace.requests.length
+  await id('group-garage').tap()
+  await id('access-detail').waitFor()
+  assert.equal(await garage.count(), 0, 'no picture without a link')
+  assert.equal(trace.requests.length, asked, 'and nobody asks for one')
+  const [demand] = await Promise.all([page.waitForResponse(trace.demand), ctx.setOffline(false)])
+  const asks = demand.request().postDataJSON()
+  assert.deepEqual(asks.keys, [keys[8]])
+  assert.ok(asks.epoch > epoch, 'the picture belongs to the new link')
+  await live.waitFor()
+  await streams(2, 1)
+  await page.keyboard.press('Escape')
+  await id('detail').waitFor({ state: 'detached' })
+  await streams(2, 2)
+  assert.deepEqual(faults, [])
+}
+
 async function checkConnectedCameras(browser, withDisplay) {
   assert.match(browser.version(), /^134[.]/)
   await withDisplay(browser, 'lan', checkDefaultOff, false, 'off')
   await withDisplay(browser, 'lan', checkEnabled, false, 'on')
   console.log('Connected cameras passed default-off fallback, nine JPEGs, selected still, refresh limit and teardown')
   await withDisplay(browser, 'lan', checkVideo, false, 'video')
+  await withDisplay(browser, 'lan', checkGarageReturn, false, 'video')
   console.log('Connected camera video passed selected and automatic Garage playback, continuity, fallback and teardown')
 }
 
