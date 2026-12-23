@@ -604,7 +604,8 @@ def test_asking_again_for_an_unseen_event_only_reads() -> None:
 def test_an_unseen_edit_or_deletion_can_be_sent_again_at_once(name: str, reply: str | None) -> None:
     ctx, request = changing(name, float("inf"))
     # A deletion that Google refuses arrives as an unexpected error.
-    ctx.reply = reply and {"id": 1, "type": "result", "success": False, "error": {"code": reply, "message": "private"}}
+    if reply:
+        ctx.reply = {"id": 1, "type": "result", "success": False, "error": {"code": reply, "message": "private"}}
     ctx.unseen(**request)
     assert len(ctx.writes) == 1 and not ctx.sent
     ctx.reply, ctx.delay = None, 0
