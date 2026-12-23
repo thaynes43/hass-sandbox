@@ -40,7 +40,7 @@ test('every room shows all its tiles at once on both displays, with rows of at l
       assert.equal(result.height, height(result), name)
       assert.ok(result.height <= window, name)
       // One step more would not have fitted, unless a tile is as large as it should get.
-      assert.ok(result.step === Math.floor(window * .36) || height({ ...result, step: result.step + 1 }) > window, name + ' leaves room unused')
+      assert.ok(result.step === Math.floor(window * .27) || height({ ...result, step: result.step + 1 }) > window, name + ' leaves room unused')
     }
   }
 })

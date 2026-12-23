@@ -13,7 +13,7 @@ const RIGHT = new Set(['Dining', 'Mudroom', 'Driveway', 'Study', 'Primary Bathro
 /** A touch target for the heading, which also opens the whole area. */
 export const HEAD = 48
 /** The most a row may take, as a part of the sheet: a room with four devices gets four large targets. */
-const MOST = .36
+const MOST = .27
 /** The least a row may take: a 48 px tile and the space around it. */
 export const MIN_STEP = 56
 
