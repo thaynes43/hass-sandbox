@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import UTC, date, datetime
 from typing import Any
 
+from panel_gateway.board_shown import SHOWN
 from panel_gateway.connected import (
     _FRONT_YARD_POSITIONS,
     _ROOM_CARDS,
@@ -162,7 +163,7 @@ def _movies(row: dict[str, Any]) -> None:
 
 
 def _board(row: dict[str, Any]) -> None:
-    assert "boardFrame" not in row or re.fullmatch(r"[ A-Z0-9!@#$()+&=;:'\"%,./?a-h-]{132}", row["boardFrame"])
+    assert "boardFrame" not in row or re.fullmatch(r"[ A-Z0-9!@#$()+&=;:'\"%,./?a-h°-]{132}", row["boardFrame"])
     status = row.get("boardStatus", {})
     assert set(status) <= {"source", "expires", "sleeping", "wake", "sequence", "scheduled"}
     assert type(status.get("sleeping", False)) is bool and status.get("source", "Manual") in _BOARD_NAMES
@@ -413,6 +414,10 @@ class _House:
                 found[key] = self.pick(good, (*_ODD, *_NUMBERS), 0.15)
         return found
 
+    def flaps(self) -> str:
+        """The Board's own text: 6 lines of 22, a coloured flap as an emoji. Now and then one is none or too many."""
+        return "\n".join("".join(self.pick("A7 ?°🟥⬜■", "aé<🎨\n", 0.0005) for _ in range(22)) for _ in range(self.pick([6], [0, 5, 7])))
+
     def rows(self, make: Any, most: int = 5) -> Any:
         return self.pick([[make() for _ in range(self.rng.choice([0, 1, 3, most]))]], chance=0.04)
 
@@ -485,6 +490,8 @@ class _WireHarness(Harness):
         for entity in self.ha.states:
             self.ha.attributes[entity] = {**house.attributes(), **house.published(entity)}
             self.ha.last_changed[entity] = house.pick([1_765_800_000.25, 1_765_800_000], (*_NUMBERS, "soon"))
+        if house.rng.random() < 0.5:
+            self.ha.states[SHOWN] = house.flaps()
         self.ha.states["sun.sun"] = house.pick(["above_horizon", "below_horizon"], ("unavailable", "night"))
         self.ha.attributes["sun.sun"] = {key: house.pick(["2026-12-16T12:05:00+00:00"]) for key in ("next_rising", "next_setting")}
         self.ha.initial = house.forecast(day)
@@ -530,7 +537,8 @@ async def test_every_row_of_a_hostile_house_leaves_whole_and_bounded() -> None:
                 raise AssertionError(f"house {seed}, {view}: {error}") from error
             for row in model.values():
                 seen.update(list(row) if type(row) is dict else ())
+                seen["°"] += "°" in row.get("boardFrame", "")
     # A contract that nothing reaches proves nothing, so every field must have left at least once.
     # The school fields, the checkers' reports and a room's levels have publications and tests of their own.
     apart = {"schoolDays", "lunchMenus", "scheduleGlance", "scheduleCycle", "healthReport", "details"}
-    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, *_HOME_FIELDS.values()) - apart if not seen[field]}
+    assert not {field for field in set().union(_ANYWHERE, _ROOM_FIELDS, {"°"}, *_HOME_FIELDS.values()) - apart if not seen[field]}

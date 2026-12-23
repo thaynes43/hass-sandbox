@@ -17,6 +17,7 @@ from typing import Any
 from starlette.websockets import WebSocket
 
 from panel_gateway import protocol as p
+from panel_gateway.board_shown import SHOWN, board_item, overlay_board
 from panel_gateway.calendar_feed import CalendarFeed, CalendarFetcher, CalendarLimits
 from panel_gateway.checker_rows import hide_notes
 from panel_gateway.clock import Clock, MonotonicClock, wait_for
@@ -174,7 +175,7 @@ class Gateway:
             # Cache under fixed publishers only. Never add these private fields to
             # the shared policy projection, the public Home snapshot or telemetry.
             attribute_keys[FETCHER] = attribute_keys.get(FETCHER, frozenset()) | (
-                FETCH_FIELDS - {"config_save_error", "paused_filters", "last_fetch_filter", "status"}
+                FETCH_FIELDS - {"config_save_error", "paused_filters", "status"}
             )
             attribute_keys[VIEWER] = attribute_keys.get(VIEWER, frozenset()) | {
                 "paused", "interval_seconds", "pause_auto_resume_s",
@@ -184,6 +185,7 @@ class Gateway:
         self.card_names: tuple[str, ...] = ()
         self._alarm_pairs = kitchen_alarm_pairs(policy) if config.card_actions else ()
         self._alarm_entities = frozenset(entity for _, timer, indicator in self._alarm_pairs for entity in (timer, indicator))
+        self._board = board_item(policy)
         changed = config.policy.last_changed_entities
         if config.card_actions:
             from panel_gateway.music_actions import TARGETS
@@ -213,7 +215,7 @@ class Gateway:
             observed_states=config.policy.confirm_state_entities,
             unknown_calls=config.policy.unknown_calls,
             last_changed_entities=changed,
-            optional_entities=frozenset(lock_helpers(policy).values()),
+            optional_entities=frozenset(lock_helpers(policy).values()) | ({SHOWN} if self._board else frozenset()),
         )
         self.locks = EntryLocks(policy, self.upstream, self.clock, wall, self._model_changed)
         self.upstream.add_listener(self.locks)
@@ -260,6 +262,7 @@ class Gateway:
         model = self.config.policy.project(view_id, self.upstream.states, self.upstream.attributes)
         self.locks.overlay(view_id, model)
         if view_id == "home":
+            overlay_board(model, self._board, self.upstream.optional)
             for feature in self._forecast_features:
                 item = model.get(feature.key)
                 if item is not None and item["state"]:
@@ -315,9 +318,11 @@ class Gateway:
         home = self.home_active
         if self.calendar is not None:
             self.calendar.set_scope(scope if home else frozenset())
+        # They share one subscription. The board stays in it, so that a change of view does not drop a lock's request.
+        beside = self.locks.helpers(s.view_id for s in self._sessions)
         await self.upstream.set_scope(
             scope, forecast_demand=self._forecast_entities if home else frozenset(),
-            optional=self.locks.helpers(s.view_id for s in self._sessions),
+            optional=beside | {SHOWN} if home or beside else beside,
         )
 
     def next_epoch(self) -> int:

@@ -65,7 +65,7 @@
   let inView = $state.raw<readonly string[]>([])
   $effect(() => posters.want(me, [chosen?.row?.art ?? [], inView].flat()))
   $effect(() => {
-    void shelves
+    void [shelves, held, showHidden]
     const here: { tile: globalThis.Element; art: string }[] = []
     const watch = new globalThis.IntersectionObserver(seen => {
       for (const { target: tile, isIntersecting } of seen) {
@@ -213,7 +213,7 @@
               {#if facts.ratings.length}
                 <p class="ratings">
                   {#each facts.ratings as rating (rating.label)}
-                    <span>{rating.label} {rating.value}</span>
+                    <span><img src={rating.logo} alt={rating.label} />{rating.value}</span>
                   {/each}
                 </p>
               {/if}
@@ -311,14 +311,24 @@
               <button type="button" class="hidden" data-testid="movie-hidden" aria-expanded={showHidden === shelf.id}
                 onclick={() => showHidden = showHidden === shelf.id ? '' : shelf.id}>Hidden titles {hidden.length}</button>
               {#if showHidden === shelf.id}
-                {#each hidden as title, index (index)}
-                  <div class="row">
-                    <span class="grow">{title.title}{#if title.year}<span class="muted"> · {title.year}</span>{/if}</span>
-                    {#if can('restore')}
-                      <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
-                    {/if}
-                  </div>
-                {/each}
+                <div class="films">
+                  {#each hidden as title, index (index)}
+                    <div class="tile" data-art={title.art}>
+                      <div class="film away">
+                        {#if illustrated}<Poster revision={title.art ?? ''} />{/if}
+                        <span class="caption">
+                          <span class:clamp2={illustrated}>{title.title}</span>
+                          <span class="muted">{title.note}</span>
+                        </span>
+                      </div>
+                      {#if can('restore')}
+                        <div class="quick">
+                          <button type="button" aria-label="Restore {title.title}" disabled={!!pending} onclick={() => write('restore', title.key)}><Icon name="undo" />Restore</button>
+                        </div>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
               {/if}
             {/if}
           {/if}
@@ -386,6 +396,7 @@
     padding: 6px;
   }
   .film > span { display: block; }
+  .away :global(img) { opacity: .5; }
   .film .muted { display: block; font-size: .92em; font-weight: 400; }
   .dismiss { display: flex; border: 1px solid; border-radius: 50%; font-size: 11px; }
   .film .liked { position: absolute; left: 5px; top: 5px; color: #ff4d4f; }
@@ -477,7 +488,7 @@
     background: var(--surface);
     padding: 0 14px 12px;
   }
-  .back, .footer button, .catalog .row button { color: var(--primary); }
+  .back, .footer button, .away + .quick button { color: var(--primary); }
   .about { align-items: flex-start; gap: 14px; margin-bottom: 10px; }
   .print { flex: none; width: clamp(90px, 12vh, 130px); }
   .words { display: grid; gap: 6px; min-width: 0; }
@@ -487,6 +498,7 @@
   }
   .actions, .ratings { flex-wrap: wrap; }
   .actions button { padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; }
+  .ratings img { height: 20px; vertical-align: middle; margin-right: 6px; }
   .ratings span { border-radius: 6px; padding: 3px 8px; background: var(--high); font-weight: 600; }
   .tagline { font-style: italic; }
   .shows, .summary, .footer { border-top: 1px solid var(--line); margin-top: 8px; }

@@ -134,10 +134,13 @@ class HttpCalendarFetcher:
     async def fetch(self, entity_id: str, start: str, end: str) -> bytes:
         if not _ENTITY_ID.match(entity_id):
             raise CalendarFetchError("entity")
+        return await self.get(f"/api/calendars/{quote(entity_id, safe='.')}?{urlencode({'start': start, 'end': end})}")
+
+    async def get(self, path: str) -> bytes:
+        """The JSON at one path of HA's own API. Only server code builds the path."""
         token = self._token()
         if not _TOKEN.match(token):
             raise CalendarFetchError("credential")
-        path = f"/api/calendars/{quote(entity_id, safe='.')}?{urlencode({'start': start, 'end': end})}"
         request = (
             f"GET {path} HTTP/1.1\r\nHost: {self._authority}\r\nAuthorization: Bearer {token}\r\n"
             "Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n"

@@ -6,11 +6,26 @@ import { readBoard } from '../src/core/board-actions.ts'
 
 // The Board controls as first drawn (OP1417). Every reading here is made up.
 
+const TAPS = [
+  ['BoardStudio.svelte', 'text', "''"], ['BoardStudio.svelte', 'naming', "''"], ['BoardStudio.svelte', 'name', "''"],
+  ['BoardStudio.svelte', 'editing', ''], ['BoardStudio.svelte', 'picked', ''], ['BoardLibrary.svelte', 'list', ''],
+] as const
+const taps = globalThis as { boardTaps?: Record<string, unknown> }
 let vite: ViteDevServer
 let render: typeof import('svelte/server').render
 let Studio: Component<Record<string, unknown>>
 before(async () => {
-  vite = await createServer({ appType: 'custom', logLevel: 'error', server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
+  // A test sets what a person would have typed, tapped or been sent.
+  const plugin = { name: 'made-up-taps', enforce: 'pre' as const, transform(code: string, id: string) {
+    for (const [file, name, from] of TAPS) {
+      if (!id.endsWith(file)) continue
+      const start = new RegExp(`(let ${name} = \\$state\\.raw(?:<[^\\n]+>)?)\\(${from}\\)\\n`)
+      assert.match(code, start, name)
+      code = code.replace(start, (_, head: string) => `${head}(globalThis.boardTaps?.${name} ?? (${from || 'undefined'}))\n`)
+    }
+    return code
+  } }
+  vite = await createServer({ appType: 'custom', logLevel: 'error', plugins: [plugin], server: { middlewareMode: true, ws: false, watch: null }, optimizeDeps: { noDiscovery: true } })
   // The page and the renderer must share one copy of Svelte.
   render = (await vite.ssrLoadModule('svelte/server')).render
   Studio = (await vite.ssrLoadModule('/src/views/BoardStudio.svelte')).default
@@ -22,8 +37,8 @@ const FRAME = 'MADE UP'.padEnd(132)
 function draw(tab: string, board: Record<string, unknown> = {}, patch: Record<string, unknown> = {}, offline = false) {
   const first = readBoard({
     board: { rev: token('a'), source: 'clock', frame: FRAME, sleeping: false, manual: false, ...board },
-    library: { message: 2, art: 1 }, art: null, grants: ['send', 'library', 'art', 'message', 'schedule'],
-    autos: [{ auto: 'weather', name: 'Weather', rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }] }], ...patch,
+    library: { message: 2, art: 1 }, creators: ['Ada', 'Guest'], art: null, grants: ['send', 'library', 'art', 'message', 'schedule'],
+    autos: [{ auto: 'weather', name: 'Weather', about: '', frame: null, rev: token('c'), on: true, next: null, settings: { ttl_minutes: 60 }, fields: [{ key: 'ttl_minutes', label: 'Time on the board', min: 1, max: 1440, unit: 'min' }] }], ...patch,
   })
   // Drawing a tab never sends anything.
   return render(Studio, { props: { ask: () => assert.fail('asked'), first, tab, offline, now: 0 } }).body
@@ -96,4 +111,54 @@ test('the time on the board can be typed as well as picked', () => {
   assert.match(button(html, '30 min') ?? '', /aria-pressed="true"/)
   assert.match(button(html, '5 min') ?? '', /aria-pressed="false"/)
   assert.doesNotMatch(html, /Use 1 to 1440/)
+})
+
+function tapped(tab: string, given: Record<string, unknown>, patch: Record<string, unknown> = {}) {
+  taps.boardTaps = given
+  try { return draw(tab, {}, patch) } finally { taps.boardTaps = undefined }
+}
+const saved = { item: token('e'), name: 'Kite', by: 'Ada', rating: 4, note: 'Ada · 2 days ago · 4 ★', frame: FRAME, live: false }
+const words = (html: string) => html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+
+test('a new item is saved with its name, creator and rating', () => {
+  const html = tapped('message', { text: 'made up', naming: 'message' })
+  assert.match(button(html, 'Guest') ?? '', /aria-pressed="true"/)
+  assert.match(button(html, 'Ada') ?? '', /aria-pressed="false"/)
+  assert.match(button(html, '3 ★') ?? '', /aria-pressed="true"/)
+  assert.match(button(html, 'Save to library') ?? '', / disabled/)
+  assert.doesNotMatch(button(tapped('message', { text: 'made up', naming: 'message', name: 'Kite' }), 'Save to library') ?? 'disabled', /disabled/)
+  assert.doesNotMatch(html, /Change library item|Save as new/)
+})
+
+test('a saved item that is being changed is named, and can become a new one instead', () => {
+  const editing = { tab: 'message', item: saved, category: 'message', cells: true }
+  const html = tapped('message', { text: 'made up', naming: 'message', name: 'Kite', editing })
+  assert.match(words(html), /Changes “Kite” in the library Save as new/)
+  assert.doesNotMatch(button(html, 'Change library item') ?? 'disabled', /disabled/)
+  // Without anything to draw there is nothing to save, and another tab still makes something new.
+  assert.match(button(tapped('message', { naming: 'message', name: 'Kite', editing }), 'Change library item') ?? '', / disabled/)
+  assert.ok(button(tapped('art', { naming: 'art', name: 'Kite', editing }), 'Save to library'))
+  // An item with live values keeps its text: only its name, creator and rating change, where it was chosen.
+  const live = { ...saved, live: true, frame: null }
+  const kept = tapped('library', { naming: 'library', name: 'Kite', picked: live, editing: { tab: 'library', item: live, category: 'message', cells: false } })
+  assert.doesNotMatch(button(kept, 'Change library item') ?? 'disabled', /disabled/)
+  assert.doesNotMatch(kept, /Save as new/)
+})
+
+test('the library shows the choices and words the gateway sent, and what can be done with the chosen item', () => {
+  const list = {
+    page: 1, pages: 3, items: [saved, { ...saved, item: token('f'), name: 'Load', note: 'Guest · live values', live: true, frame: null }],
+    filters: [{ key: 'sort', label: 'Order', value: 'best', options: [['new', 'Newest'], ['best', 'Highest rated']] }, { key: 'creator', label: 'Creator', value: '', options: [['', 'All creators'], ['Ada', 'Ada']] }],
+  }
+  const html = tapped('library', { list })
+  assert.match(html, /<select aria-label="Order"[^>]*>[\s\S]*?<option value="best"[^>]* selected[^>]*>Highest rated<\/option>/)
+  assert.match(words(html), /Ada · 2 days ago · 4 ★/)
+  assert.match(words(html), /Page 2 of 3/)
+  assert.doesNotMatch(html, /Edit a copy/)
+  const chosen = tapped('library', { list, picked: saved })
+  for (const name of ['Edit', 'Edit a copy', 'Move to Artwork', 'Delete']) assert.ok(button(chosen, name), name)
+  const live = words(tapped('library', { list, picked: list.items[1] }))
+  assert.match(live, / Edit Move to Artwork /)
+  assert.match(words(tapped('library', { list: { ...list, items: [] } })), /Nothing saved here with this creator and rating/)
+  assert.match(words(tapped('library', { list: { ...list, items: [] } }, { library: { message: 0, art: 0 } })), /Nothing saved here yet/)
 })

@@ -30,6 +30,7 @@ const MUSIC_TILE = 'src/views/MusicTile.svelte'
 const MUSIC_LAUNCH = 'src/views/MusicLaunch.svelte'
 const MUSIC_ASSISTANT = 'src/views/MusicAssistant.svelte'
 const VOLUME = 'src/views/VolumeSlider.svelte'
+const HISTORY = 'src/views/History.svelte'
 const SCHOOL = 'src/views/SchoolDetail.svelte'
 const MOVIE = 'src/views/MovieDetail.svelte'
 const MOVIE_GLANCE = 'src/views/MovieGlance.svelte'
@@ -71,7 +72,7 @@ const editorFields = new Map([
   ['src/views/LunchDetail.svelte', ['fieldset', 'legend', 'label', 'input:checkbox']],
   ['src/views/HealthDetail.svelte', ['select', 'option']],
   [STUDIO, ['input:text', 'textarea']],
-  ['src/views/BoardLibrary.svelte', ['input:text']],
+  ['src/views/BoardLibrary.svelte', ['select', 'option']],
   ['src/views/BoardSchedule.svelte', ['label', 'input:time', 'input:number']],
   [COUNTDOWN_EDITOR, ['label', 'input:range', 'input:text', 'input:datetime-local', 'input:color', 'textarea']],
 ])
@@ -101,6 +102,11 @@ function previewStyle(file, owner, directive) {
     return (classes(owner).includes('deck-track') && directive === "style:transform='translateX({x*100}%)'") ||
       (classes(owner).includes('deck-slide') && directive === "style:translate='{place(slide)*100}%'")
   }
+  // Where a state began and ended in the day, an hour's name and the finger: fixed boxes placed once, not moved.
+  if (file === HISTORY && owner.name === 'span') {
+    return ["style:left='{left}%'", "style:width='{width}%'", "style:left='{place}%'",
+      ...classes(owner).includes('finger') ? ["style:left='{touched}%'"] : []].includes(directive)
+  }
   // How much of a timer is over: a bar drawn by transform alone.
   if ((file === ALARM || file === TIMER_DETAIL) && owner.name === 'span') {
     return directive === `style:transform='scaleX({${file === ALARM ? 'facts.' : ''}share})'`
@@ -115,7 +121,7 @@ function previewStyle(file, owner, directive) {
 
 const homeTemplates = new Set([
   ...editorFields.keys(), COUNTDOWN_SETTINGS, DRAW, DOCK, MOVIE_GLANCE, MOVIE_DISMISS, POSTER,
-  ...photoEditors, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
+  ...photoEditors, HISTORY, HOME, PHOTO, PHOTO_CARD, CAROUSEL, NOTICES, CAMERA_VIDEO, GROUP, ALARM, SLOT, ICON, DETAIL,
   MUSIC_GLANCE, MUSIC_TILE, MUSIC_CONTROLS, MUSIC_LAUNCH, MUSIC_ASSISTANT, VOLUME,
   ...Array.from(lazyDetails.values(), ({ file }) => file), 'src/views/CalendarEvent.svelte', 'src/views/StatePane.svelte',
 ])
@@ -537,14 +543,20 @@ function inspectHome(files, components, scripts, report) {
         const poster = file === POSTER && name === 'img' && ++photos === 1 &&
           compact(variable(component.scripts[0], 'src')?.getText() ?? '') === '$derived(revision&&$held.get(revision)?.src)' &&
           compact(component.source.slice(node.start, node.end)) === "<imgclass='art'{src}alt=''decoding='sync'draggable='false'/>"
+        // The logo of a rating, from the gateway's own build and by the score it already sent. Nothing else picks it.
+        const logo = file === MOVIE && name === 'img' && ++photos === 1 &&
+          compact(component.source.slice(node.start, node.end)) === '<imgsrc={rating.logo}alt={rating.label}/>'
         // Allow only the source-less video controlled by the camera driver.
         const video = file === CAMERA_VIDEO && name === 'video' && ++videos === 1 &&
           component.source.slice(node.start, node.end) ===
             "<video bind:this={video} muted playsinline class:playing={phase === 'playing'}></video>"
         const assistant = file === MUSIC_ASSISTANT && name === 'iframe' && ++musicFrames === 1 &&
           musicFrame(component, node, parents)
-        if (!frame && !slide && !poster && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
-        if ((name === 'svg' || name === 'path') && file !== ICON) complain(file, `unsupported <${name}> outside the icon component`)
+        if (!frame && !slide && !poster && !logo && !video && !assistant && !allowed.has(name) && !editorField(file, node, name)) complain(file, `unsupported <${name}>`)
+        // The gateway draws a graph from the readings. It is a path of a class, never an asset.
+        const drawn = file === HISTORY && node.attributes.every(({ type, name: of }) => type === 'Attribute' &&
+          (name === 'path' ? ['class', 'd'] : ['viewBox', 'preserveAspectRatio', 'aria-hidden']).includes(of))
+        if ((name === 'svg' || name === 'path') && file !== ICON && !drawn) complain(file, `unsupported <${name}> outside the icon component`)
         if (file === ENTRY && name === 'script') {
           const src = attr(node, 'src')
           if (src.length !== 1 || src[0].data !== '/src/main.ts' || attr(node, 'type')[0]?.data !== 'module' ||

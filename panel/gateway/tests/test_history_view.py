@@ -1,0 +1,210 @@
+"""The finished picture of one device's day: paths, places, words and times. Every reading is made up."""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+from datetime import datetime
+from typing import Any
+
+import pytest
+
+from panel_gateway.history_view import (
+    Day,
+    ago,
+    amount,
+    clock,
+    hours,
+    lasted,
+    messages,
+    picture,
+    said,
+    trace,
+)
+from panel_gateway.state_history import DAY, Run, Series
+
+NOW = datetime.fromisoformat("2031-01-06T12:00:00-05:00").timestamp()
+START = int(NOW) - DAY
+
+
+def row(kind: str, state: str = "on", **attributes: Any) -> dict[str, Any]:
+    return {"kind": kind, "state": state, "attributes": attributes}
+
+
+def drawn(day: Day, device: dict[str, Any], unit: str = "", *, now: float = NOW, changed: int | None = None, plain: bool = False) -> dict[str, Any]:
+    return picture(day, lambda state: said(device, state), unit, now, changed=changed, from_zero=unit == "W", plain=plain)
+
+
+def steps(*values: float | None, step: int = 300) -> Day:
+    return Day(START, step, [*values, *[None] * (36 - len(values))])
+
+
+def test_a_gap_breaks_the_line_a_lone_reading_is_a_dot_and_extremes_stay_real() -> None:
+    values: Series = [0, 40, 10, *[None] * 7, 20, *[None] * 25]
+    area, line = trace(values, [], from_zero=True)
+    assert line.startswith("M0,96Q8.6,6 ") and line.count("M") == 2 and line.endswith("M85.7,51L85.7,51")
+    assert area.count("Z") == 1
+    assert drawn(steps(0, 40, 10), row("sensor"), "W")["note"] == "Low 0 W · High 40 W"
+
+
+def test_an_interval_that_is_not_recorded_yet_leaves_no_gap_at_either_end() -> None:
+    edge: Series = [None, *[5.0] * 4, None]
+    area, line = trace(edge, [], from_zero=True)
+    assert line.startswith("M0,") and line.endswith("L300,6") and area.endswith("V100H0Z")
+    # Two of them are a gap.
+    assert trace([None, *edge, None], [], from_zero=True)[1].startswith("M85.7,")
+
+
+def test_a_steady_reading_is_a_level_line_power_on_the_floor_and_a_temperature_in_the_middle() -> None:
+    assert trace([0.0] * 36, [], from_zero=True)[1].startswith("M0,96")
+    assert trace([71.0] * 36, [], from_zero=False)[1].startswith("M0,51")
+    heights = [float(y) for y in re.findall(r",([\d.]+)", trace([71.0] * 4 + [71.1] + [71.0] * 31, [], from_zero=False)[1])]
+    assert max(heights) - min(heights) < 8
+
+
+def test_a_target_is_drawn_in_steps_on_the_scale_of_the_line_and_is_no_extreme() -> None:
+    assert trace([70.0] * 4, [[66, 66, None, 72]], from_zero=False)[2] == "M0,96H100V96H200M300,6H300"
+    day = Day(START, 1200, [70.0] * 72, [[60.0] * 72], [(0, "heating"), (43_200, "idle")])
+    found = drawn(day, row("climate"), "°")
+    assert len(found["line"]) == 3 and found["note"] == "Low 70° · High 70°"
+    assert [bar[2:] for bar in found["bars"]] == [("idle", "Idle"), ("warm", "Heating")]
+    # A touch reads the temperature and what the thermostat did.
+    assert found["points"][0] == (1.389, "Sun 12:00 PM · 70° · Heating") and found["points"][-1][1].endswith("70° · Idle")
+
+
+def test_numbers_carry_their_unit() -> None:
+    assert [amount(71.26, "°F"), amount(1234.5, "W"), amount(48, "%"), amount(-0.04, ""), amount(-3, "°")] == [
+        "71.3°F", "1,234 W", "48%", "0", "-3°",
+    ]
+
+
+@pytest.mark.parametrize(("device", "state", "expected"), [
+    (row("binary_sensor", device_class="motion"), "on", ("Motion", "on")),
+    (row("binary_sensor", device_class="door"), "off", ("Closed", "idle")),
+    (row("lock") | {"pending": "unlocking"}, "locked", ("Locked", "idle")),
+    (row("lock"), "unlocked", ("Unlocked", "on")),
+    (row("sensor"), "running", ("Running", "on")),
+    (row("sensor"), "power_off", ("Power off", "idle")),
+    (row("sensor"), "Ready", ("Ready", "idle")),
+    (row("sensor"), "Off", ("Off", "idle")),
+    (row("sensor"), "12", ("12", "idle")),
+    (row("sensor", device_class="timestamp"), "2031-01-06T15:05:00+00:00", ("Mon 10:05 AM", "idle")),
+    (row("climate"), "heating", ("Heating", "on")),
+    (row("climate"), "idle", ("Idle", "idle")),
+    (row("weather"), "partlycloudy", ("Partly cloudy", "on")),
+    (row("weather"), "clear-night", ("Clear night", "on")),
+    (row("media_player"), "paused", ("Paused", "idle")),
+    (row("light"), "on", ("On", "on")),
+])
+def test_the_words_are_those_of_the_tile_and_a_machine_at_rest_looks_like_it(
+    device: dict[str, Any], state: str, expected: tuple[str, str],
+) -> None:
+    assert said(device, state) == expected
+
+
+def test_a_device_has_a_bar_in_its_words_and_its_changes_the_newest_first() -> None:
+    runs: list[Run] = [(0, "off"), (36_000, "on"), (72_000, "off"), (79_200, None), (82_800, "off")]
+    found = drawn(Day(START, runs=runs), row("binary_sensor", device_class="door"), changed=int(NOW) - 3600)
+    assert "line" not in found
+    assert found["note"] == "Open 1 time, 10 h in all · Changed 1 hour ago"
+    # A rest without a word looks like the bar behind it. Another state is drawn over a rest.
+    assert found["bars"] == [(0, 41.667, "idle", "Closed"), (91.667, 4.167, "na", ""), (41.667, 41.667, "s0", "Open")]
+    assert found["rows"] == [
+        ("idle", "Closed", "11:00 AM · now"), ("na", "Unavailable", "10:00 AM · 1 h"),
+        ("idle", "Closed", "8:00 AM · 2 h"), ("s0", "Open", "Sun 10:00 PM · 10 h"),
+    ]
+    assert found["points"] == [
+        (41.667, "Closed · before – Sun 10:00 PM · over 10 h"), (83.333, "Open · Sun 10:00 PM – 8:00 AM · 10 h"),
+        (91.667, "Closed · 8:00 AM – 10:00 AM · 2 h"), (95.833, "Unavailable · 10:00 AM – 11:00 AM · 1 h"),
+        (100, "Closed · 11:00 AM – now · 1 h"),
+    ]
+
+
+def test_each_word_has_a_look_and_only_one_that_says_it_all_is_summed_up() -> None:
+    washer = drawn(Day(START, runs=[(0, "end"), (10, "running"), (20, "rinsing"), (30, "running")]), row("sensor"))
+    assert [look for look, *_ in washer["rows"]] == ["s0", "s1", "s0"] and washer["note"] == ""
+    heat = drawn(Day(START, runs=[(0, "off"), (5, "heating"), (10, "cooling"), (20, "fan")]), row("climate"))
+    assert [look for look, *_ in heat["rows"]] == ["s0", "cool", "warm"]
+    still = drawn(Day(START, runs=[(0, "on")]), row("light"), changed=int(NOW) - 3 * DAY)
+    assert (still["note"], still["rows"]) == ("Changed 3 days ago", [])
+    away = drawn(Day(START, runs=[(0, None)]), row("light"))
+    assert away["bars"] == [(0, 100, "na", "Unavailable")]
+
+
+def test_an_older_reading_still_ends_now() -> None:
+    found = drawn(Day(START, 1200, [70.0] * 72, runs=[(0, "idle"), (DAY - 60, "heating")]), row("climate"), "°", now=NOW + 240)
+    assert found["rows"] == [("warm", "Heating", "11:59 AM · now")]
+    assert found["points"][-1] == (100, "Heating · 11:59 AM – now · 5 min")
+    assert found["line"][1].endswith("L299.2,51"), "the line ends where its readings do"
+
+
+def test_a_tile_gets_the_line_alone_or_the_reason_there_is_none() -> None:
+    assert list(drawn(steps(40, 41), row("sensor"), "W", plain=True)) == ["note", "line"]
+    assert drawn(steps(), row("sensor"), "W", plain=True) == {"note": "No readings for the last 3 hours"}
+    assert drawn(Day(START, 1200, [None] * 72), row("sensor"), "W")["note"] == "No readings"
+
+
+def test_only_the_last_state_goes_on_even_right_after_a_change() -> None:
+    # The house's clock may also be a moment ahead of the gateway's.
+    for at, before in ((NOW, .3), (NOW + .123456, .3), (NOW, 0), (NOW, -.2)):
+        found = drawn(Day(START, runs=[(0, "on"), (50_430, "off"), (at - START - before, "on")]), row("light"), now=at)
+        assert [when.partition(" · ")[2] for _, _, when in found["rows"]] == ["now", "9 h 59 min"], at
+
+
+def test_every_answer_is_whole_and_bounded_because_the_display_draws_it_as_it_comes() -> None:
+    paths = re.compile(r"(?:[MLQVH,. \-0-9]|Z)*", re.ASCII)
+    kinds = {
+        "light": ["on", "off"], "lock": ["locked", "unlocking", "jammed"], "climate": ["heating", "idle", "off"], "weather": ["sunny", "snowy-rainy"],
+        "sensor": ["Ready", "a_b", "<b>", "x" * 255, " ", "2031-01-06T01:00:00+00:00"], "media_player": ["playing", "idle"],
+    }
+    seen: set[str] = set()
+    for seed in range(300):
+        rng = random.Random(seed)
+        kind = rng.choice(sorted(kinds))
+        size, plain = rng.choice([0, 36, 72]), rng.random() < .2
+        line: Series = [None if rng.random() < .2 else rng.choice([0, -3.25, 71, 1e6]) * rng.random() for _ in range(size)]
+        starts = sorted({0, *(rng.randrange(DAY + 30) for _ in range(rng.choice([0, 1, 40])))})
+        runs: list[Run] = [(at, rng.choice([*kinds[kind], None])) for at in starts] if rng.random() < .8 or not size else []
+        aims: list[Series] = [[rng.choice([None, 66.0, 72.0]) for _ in line]] if size and rng.random() < .5 else []
+        day = Day(START, DAY // size if size else 0, line, aims, runs)
+        found = json.loads(json.dumps(drawn(day, row(kind), rng.choice(["", "°F", "W"]), changed=rng.choice([None, int(NOW)]), plain=plain), allow_nan=False))
+        assert set(found) <= ({"note", "line"} if plain else {"note", "line", "bars", "marks", "points", "rows"}), seed
+        assert type(found["note"]) is str and len(found["note"]) < 200
+        assert all(paths.fullmatch(path) for path in found.get("line", [])) and len(found.get("line", [""] * 2)) in (2, 3)
+        for left, width, look, word in found.get("bars", []):
+            assert 0 <= left <= 100 and 0 <= width <= 100.001 - left and re.fullmatch(r"s[0-3]|idle|na|warm|cool", look) and type(word) is str
+        # The display takes a text of 132 characters for a frame of the Board.
+        assert all(len(word) < 132 and re.fullmatch(r"s[0-3]|idle|na|warm|cool", look) and when for look, word, when in found.get("rows", []))
+        for name in ("marks", "points"):  # each place is there once, from the left
+            places = [place for place, _ in found.get(name, [])]
+            assert places == sorted(set(places)) and all(0 < place <= 100.05 for place in places), (seed, name)
+        seen |= {name for name, value in found.items() if value}
+    assert seen == {"note", "line", "bars", "marks", "points", "rows"}
+
+
+def test_the_board_answers_with_its_frames() -> None:
+    frame = "HI".ljust(132)
+    found = messages(Day(START, runs=[(0, " " * 132), (3600, frame), (7200, None)]), NOW + 100, changed=int(NOW) - 60)
+    assert found["rows"] == [("none", "Not reported", "Sun 2:00 PM · now"), ("none", frame, "Sun 1:00 PM · 1 h")]
+    assert found["note"] == "2 messages · Changed 2 minutes ago" and list(found) == ["note", "rows"]
+    for word, note in ((frame, "No new messages"), (None, "No messages recorded")):
+        assert messages(Day(START, runs=[(0, word)]), NOW, changed=None) == {"note": note, "rows": []}
+
+
+def test_ages_and_lengths_read_as_words() -> None:
+    assert [ago(NOW - seconds, NOW) for seconds in (-5, 59, 60, 3540, 3600, 7300, DAY, 3 * DAY)] == [
+        "just now", "just now", "1 minute ago", "59 minutes ago", "1 hour ago", "2 hours ago", "1 day ago", "3 days ago",
+    ]
+    assert [lasted(seconds) for seconds in (0.2, 59.4, 60, 3599, 3600, 11_100)] == ["1 s", "59 s", "1 min", "59 min", "1 h", "3 h 5 min"]
+
+
+def test_the_clock_is_the_houses_and_names_12_and_6_also_on_the_days_it_changes() -> None:
+    def marks(since: str) -> list[str]:
+        start = datetime.fromisoformat(since).timestamp()
+        return [f"{text} {place:.1f}" for place, text in hours(start, start + DAY)]
+
+    assert marks("2031-01-06T12:20:00-05:00") == ["6 PM 23.6", "12 AM 48.6", "6 AM 73.6"]
+    assert marks("2031-03-08T12:00:00-05:00") == ["6 PM 25.0", "12 AM 50.0", "6 AM 70.8", "12 PM 95.8"]
+    assert marks("2031-11-01T12:00:00-04:00") == ["6 PM 25.0", "12 AM 50.0", "6 AM 79.2"]
+    assert (clock(NOW - 60, NOW), clock(NOW - DAY, NOW)) == ("11:59 AM", "Sun 12:00 PM")

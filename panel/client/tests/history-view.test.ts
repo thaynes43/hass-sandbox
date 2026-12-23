@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { compile } from 'svelte/compiler'
+import { render } from 'svelte/server'
+import type { Entry } from '../src/core/view-model.ts'
+
+// Every label and reading is made up. The answer is put in place of the one the component would read, so nothing is sent.
+const given = globalThis as unknown as { picture?: object | null; touched: number }
+registerHooks({
+  load(url, context, next) {
+    const { pathname } = new URL(url)
+    const module = (source: string) => ({ format: 'module' as const, shortCircuit: true, source })
+    if (pathname.endsWith('/shell/runtime.ts')) {
+      return module("import { writable } from 'svelte/store'; export const foreground = writable(true); export const session = { state: writable({}) }")
+    }
+    if (!pathname.endsWith('.svelte')) return next(url, context)
+    let source = readFileSync(fileURLToPath(url), 'utf8')
+    for (const [from, to] of pathname.endsWith('/History.svelte')
+      ? [['$state.raw<Picture | null>()', '$state.raw<Picture | null | undefined>(globalThis.picture)'], ['$state.raw(-1)', '$state.raw(globalThis.touched)']] : []) {
+      assert.ok(source.includes(from), from)
+      source = source.replace(from, to)
+    }
+    return module(compile(source, { filename: pathname, generate: 'server' }).js.code)
+  },
+})
+const { default: View } = await import('../src/views/History.svelte')
+
+const entry = { key: 'k', group: 'x', kind: 'sensor', state: 'on', label: 'Made-up device', attributes: {} } as unknown as Entry
+function shown(picture: object | null | undefined, props: { few?: boolean; plain?: boolean; title?: string } = {}, touched = -1, of = entry) {
+  Object.assign(given, { picture, touched })
+  const { body } = render(View, { props: { entry: of, ...props } })
+  return { body, text: body.replace(/<!--.*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() }
+}
+const DAY = {
+  note: 'Low 60° · High 70° · Changed 2 hours ago', line: ['M0,9L1,9V100H0Z', 'M0,9L1,9', 'M0,5H300'],
+  bars: [[0, 50, 'idle', 'Idle'], [50, 2, 'na', ''], [52, 48, 'warm', 'Heating']], marks: [[23.6, '6 PM'], [48.6, '12 AM']],
+  points: [[50, '3:00 AM · 60° · Idle'], [100, '9:00 AM · 70° · Heating']], rows: [['warm', 'Heating', '8:00 AM · now'], ['na', 'Unavailable', '7:00 AM · 1 h']],
+}
+
+test('the picture is shown as it came: the note, three paths, the bars, the hours and the changes', () => {
+  const { body, text } = shown(DAY)
+  assert.equal(text, 'Last 24 hours Low 60° · High 70° · Changed 2 hours ago Idle Heating 6 PM 12 AM Heating 8:00 AM · now Unavailable 7:00 AM · 1 h')
+  assert.deepEqual([...body.matchAll(/ d="([^"]+)"/g)].map(match => match[1]), DAY.line)
+  assert.match(body, /class="warm[^"]*" style="left: 52%; width: 48%;"/)
+  assert.match(shown(DAY, { title: 'Front door' }).text, /^Front door Low/)
+})
+
+test('a finger reads the point it is before', () => {
+  assert.deepEqual([0, 49.9, 50, 99].map(at => shown(DAY, {}, at).text.slice(14, 34)), ['3:00 AM · 60° · Idle', '3:00 AM · 60° · Idle', '9:00 AM · 70° · Heat', '9:00 AM · 70° · Heat'])
+  assert.match(shown(DAY, {}, 50).body, /class="finger[^"]*" style="left: 50%;"/)
+  assert.ok(!shown(DAY).body.includes('finger'))
+})
+
+test('a long day shows the latest changes and offers the rest', () => {
+  const rows = Array.from({ length: 60 }, (_, index) => ['s0', 'Motion ' + index, 'now'])
+  const { body, text } = shown({ note: '', rows })
+  assert.equal(body.match(/class="s0/g)?.length, 12)
+  assert.match(text, /^Last 24 hours Earlier changes Motion 0 .* Motion 11 now$/)
+  assert.ok(!shown({ note: '', rows: rows.slice(0, 12) }).text.includes('Earlier'))
+  // A sheet in the middle of the screen has room for three.
+  assert.match(shown({ note: '', rows }, { few: true }).text, /Earlier changes Motion 0 now Motion 1 now Motion 2 now$/)
+  assert.ok(!shown({ note: '', rows: rows.slice(0, 3) }, { few: true }).text.includes('Earlier'))
+})
+
+test('a sheet in the middle has every part it will need before the answer, and none when there is none', () => {
+  const of = (kind: string, unit?: string) => ({ ...entry, kind, attributes: { unit_of_measurement: unit } }) as unknown as Entry
+  const parts = (item: Entry, picture: object | null | undefined) => ['<svg', 'class="bar', 'class="log'].map(part => shown(picture, { few: true }, -1, item).body.includes(part))
+  const answers = [undefined, { note: 'No readings' }, { note: 'The history did not load.' }]
+  for (const [item, expected] of [[of('sensor', '°F'), [true, false, false]], [of('light'), [false, true, true]], [of('climate'), [true, true, true]]] as const) {
+    for (const picture of answers) assert.deepEqual(parts(item, picture), expected, item.kind)
+    assert.equal(shown(null, { few: true }, -1, item).text, '')
+  }
+  assert.deepEqual(parts(of('sensor', '°F'), { note: '', line: DAY.line }), [true, false, false])
+  assert.equal(shown(undefined, { few: true }).text, 'Last 24 hours Loading…')
+})
+
+test('a row of the Board is the frame its flaps showed', () => {
+  const { body } = shown({ note: '1 message', rows: [['', 'HI'.padEnd(132), '8:00 AM · 2 h'], ['', 'Not reported', '7:00 AM · 1 h']] })
+  assert.equal(body.match(/data-testid="board-frame"/g)?.length, 1)
+  assert.match(body, /aria-label="HI"/)
+})
+
+test('nothing shows before the answer and where the gateway has none for this display', () => {
+  for (const none of [undefined, null]) assert.equal(shown(none).text, '')
+})
+
+test('a tile has only its line, or the reason there is none', () => {
+  assert.match(shown({ note: '', line: DAY.line }, { plain: true }).body, /class="history plain/)
+  assert.match(shown({ note: 'No readings for the last 3 hours' }, { plain: true }).text, /No readings for the last 3 hours$/)
+})

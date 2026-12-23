@@ -7,6 +7,9 @@ Assistant card sends it, and AppDaemon stays the only caller of the movie servic
     dismiss       {"id": ...}         undo_dismiss        {"id": ...}
     refresh       {"source": "all"}
 
+A hidden title is on no card, so Home never sends it. Only the answers here name it, with
+its poster, to a display that may restore it (see :func:`hidden_art`).
+
 A browser never sees a media ID. Each listed title gets an opaque ``key``, random per
 process, and a request may name only a key that is in the publisher's lists at that
 moment. A write is reported as done only when the publisher's next list shows it; the
@@ -29,6 +32,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Protocol
 
+from panel_gateway.art_reference import ART_KEY, art_revision
 from panel_gateway.movie_rows import (
     _MAX_REVENUE,
     CATEGORIES,
@@ -104,10 +108,17 @@ class _Title:
     id: str
     row: dict[str, str]
     liked: bool
+    poster: str | None = None
+    subtitle: str = ""
 
     def sent(self) -> dict[str, Any]:
         row = {name: self.row[name] for name in ("category", "title", "year")}
         return {"key": photo_revision(self.id), **row, "liked": self.liked}
+
+    def hidden(self) -> dict[str, Any]:
+        """A hidden title is in no row of Home, so its picture and its line come with it."""
+        note = self.subtitle.replace("· Added", "·") or self.row["year"]
+        return {**self.sent(), ART_KEY: art_revision(self.poster), "note": note}
 
 
 @dataclass(frozen=True)
@@ -154,7 +165,7 @@ def _titles(raw: object, *, hidden: bool = False) -> tuple[_Title, ...]:
         for item in items:
             if not isinstance(item, Mapping) or (hidden and item.get("hidden") is not True):
                 continue
-            rows = _category_rows(slug, [{**item, "hidden": False} if hidden else item])[0]
+            rows, art, details = _category_rows(slug, [{**item, "hidden": False} if hidden else item])
             if not rows:
                 continue
             # Home shows the first of two rows that look the same, so only that one can be named.
@@ -164,8 +175,15 @@ def _titles(raw: object, *, hidden: bool = False) -> tuple[_Title, ...]:
             seen.add(name)
             identifier = item.get("id")
             if isinstance(identifier, str) and _ID.fullmatch(identifier):
-                found.append(_Title(identifier, rows[0], item.get("liked") is True))
+                subtitle = details[0].get("subtitle", "")
+                found.append(_Title(identifier, rows[0], item.get("liked") is True, art[0], subtitle))
     return tuple(found)
+
+
+def hidden_art(fields: Mapping[str, Mapping[str, object]]) -> dict[str, str]:
+    """The posters of the hidden titles, by the revision that only :func:`handle` tells a display."""
+    titles = _titles(fields.get(STATUS, {}).get("hidden_eligible"), hidden=True)
+    return {revision: title.poster for title in titles if title.poster and (revision := art_revision(title.poster))}
 
 
 def _updated(raw: object, now: float) -> int | None:
@@ -197,7 +215,7 @@ def _snapshot(ctx: CardContext, lists: _Lists) -> dict[str, Any]:
         actions.insert(0, "detail")
     return {
         "titles": [title.sent() for title in lists.listed],
-        "hidden": [title.sent() for title in lists.hidden],
+        "hidden": [title.hidden() for title in lists.hidden],
         "updated": lists.updated,
         "actions": actions,
     }
