@@ -34,6 +34,7 @@ class ControlsFixture:
         self.records = records
         self.calls: list[dict] = []
         self.pending: list[dict] = []
+        self.refuse = False
         self.observed = asyncio.Event()
         for room, entities in ((ROOM, (LAMP, UNGRANTED_LAMP)), (OTHER_ROOM, (OTHER_LAMP,))):
             views[room] = [
@@ -159,13 +160,23 @@ class ControlsFixture:
             raise AssertionError("service requires exact data")
         context = f"synthetic-controls-{len(self.calls) + 1}"
         self.calls.append(dict(msg))
-        self.pending.append({"call": dict(msg), "context": context})
-        await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": True,
-                                  "result": {"context": {"id": context}}}))
+        if self.refuse:
+            self.refuse = False
+            await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": False,
+                                      "error": {"code": "home_assistant_error", "message": "synthetic"}}))
+        else:
+            self.pending.append({"call": dict(msg), "context": context})
+            await ws.send(json.dumps({"type": "result", "id": msg["id"], "success": True,
+                                      "result": {"context": {"id": context}}}))
         self.observed.set()
 
     async def command(self, args: list[str], active: dict) -> dict:
-        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock")
+        assert args and args[0] in ("stats", "wait", "confirm", "door", "lock", "refuse", "settled")
+        if args[0] == "refuse":
+            self.refuse = True  # the next call fails
+        if args[0] == "settled":
+            # The lock was already there, so HA has nothing to report after its yes.
+            assert self.pending.pop()["call"]["service"] == self.records[LOCK]["s"].removesuffix("ed")
         if args[0] in ("door", "lock"):
             # They report on their own: `door opening 35`, `lock unlocked`. HA sends only what changed.
             entity = GARAGE if args[0] == "door" else LOCK

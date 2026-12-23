@@ -425,7 +425,7 @@ export function parseEntry(key: string, raw: unknown, groups: ReadonlySet<string
     if (pending && state !== null) entry.pending = pending
   }
   if (group === 'lights' && kind === 'light' && whole(raw.yard, 1, 19)) entry.yard = raw.yard
-  if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
+  if (state === null && raw.unknown === true && (entry.glanceLabel || kind === 'media_player' || kind === 'lock' || (kind === 'scene' && group === 'scenes') || ['climate', 'garage', 'locks'].includes(group))) {
     const device = clean.device_class
     const contact = kind === 'binary_sensor' && ACCESS_SENSORS.has(device)
     return { ...entry, state: 'unknown', attributes: contact ? { device_class: device } : {} }

@@ -491,7 +491,7 @@ class ConnectedFeature(FeatureSpec):
             if self.icon_switch:
                 result["iconSwitch"] = True
         if states.get(self.entity) == "unknown" and (
-            self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind == "media_player"
+            self.glance is not None or self.group in {"climate", "garage", "locks"} or self.kind in {"lock", "media_player"}
         ):
             result["unknown"] = True
         if self.entity == _MOVIE_PUBLISHER and self.group == "movies" and state in ("ok", "partial"):

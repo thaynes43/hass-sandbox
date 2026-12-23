@@ -167,6 +167,10 @@ additional events. All test events are made up.
   **Close**, **Lock** and **Unlock** take no tap until that door or lock has had
   none for 1.5 seconds. A late tap can therefore not start it again. **Stop**
   never waits.
+  A lock that is jammed or unknown, or whose last request failed, offers both
+  **Lock** and **Unlock**, as often as it takes. There **Confirm** stands where the
+  other key was, so it takes a tap only after a second without one, and looks quiet
+  until then. A lock that Home Assistant cannot reach offers neither and says so.
   Reduced motion keeps the progress indication without the pulse.
 - Climate groups readings by thermostat. It shows the current temperature,
   mode, activity, humidity and the reported target or heat and cool range.

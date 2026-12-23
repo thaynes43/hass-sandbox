@@ -75,6 +75,7 @@ class _Queued:
     action: ActionSpec
     args: Any
     call: ServiceCall | None = None
+    state: str | None = None  # what HA reported of the target when the command was accepted
     confirming: bool = False
     initial_value: Any = None
     interrupted: bool = False
@@ -786,7 +787,7 @@ class Session:
         assert self.generation is not None and call is not None
         # Check and reserve without yielding. The reservation covers time
         # waiting in the queue as well as dispatch and confirmation.
-        item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call)
+        item = _Queued(cmd.request_id, cmd.epoch, self.generation, action, cmd.args, call, self._state(action, call))
         target = item.reserved_target
         # Only a separately granted Stop can overlap a motion: a garage's, while the
         # door moves, or a shade's. It holds its own reservation until its answer, even
@@ -835,11 +836,14 @@ class Session:
             return "scope_not_ready", "error", None  # HA has not sent this view's first event yet
         if action.feature not in self.model or not self.gw.upstream.controllable(call.entity_id, allow_unknown=action.allow_unknown):
             return "target_unavailable", "rejected", None  # never shown as controllable, or HA lacks it
-        if not action.permits(cmd.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)):
+        if not action.permits(cmd.args, self._state(action, call)):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest state
         if not self._admits(action, cmd.args):
             return "target_ineligible", "rejected", None  # the opted-in rule refuses HA's latest value
         return None, "accepted", call
+
+    def _state(self, action: ActionSpec, call: ServiceCall) -> str | None:
+        return self.gw.upstream.target_state(call.entity_id, allow_unknown=action.allow_unknown)
 
     def _admits(self, action: ActionSpec, args: Any) -> bool:
         """The opted-in ``admit`` rule on the feature's latest value from HA's scoped cache."""
@@ -847,7 +851,10 @@ class Session:
             return True
         upstream = self.gw.upstream
         feature = self.gw.config.policy.features[action.feature]
-        return action.admits(args, feature.value(upstream.states, upstream.attributes))
+        value = feature.value(upstream.states, upstream.attributes)
+        for entity in feature.entities:
+            self.gw.locks.mark(entity, value)
+        return action.admits(args, value)
 
     async def _dispatcher(self) -> None:
         while not self._closed:
@@ -928,7 +935,8 @@ class Session:
                 return await self._answer(item, "rejected")
             # No await between this check and the call being sent: a change queued while
             # the command waited is judged here, on HA's latest state.
-            if not item.action.permits(item.args, self.gw.upstream.target_state(call.entity_id, allow_unknown=item.action.allow_unknown)) or not (
+            state = self._state(item.action, call)
+            if (item.action.same_state and state != item.state) or not item.action.permits(item.args, state) or not (
                 self._admits(item.action, item.args)
             ):
                 self.deny("target_ineligible_at_dispatch")

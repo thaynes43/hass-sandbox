@@ -295,8 +295,8 @@ carry a fixed reason only; the binding and state values never reach a log.
 
 Each model value is `{label, group, kind, state, attributes}`. Every declared item
 stays in the model: a missing, `unavailable` or `unknown` entity has `state:null`
-and `attributes:{}`. An explicit unknown report in climate, garage or locks
-adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
+and `attributes:{}`. An explicit unknown report in climate, garage or locks, or
+from a lock in a room, adds `unknown:true` to distinguish it from missing or unavailable. A thermostat
 binding may include `target_temp_low` and `target_temp_high` for dual setpoints.
 Older bindings continue to show their existing readings until updated.
 Attributes are only the item's bound keys with bounded scalar
@@ -333,6 +333,15 @@ failure is sent.
   reset, or after 30 minutes. A return from an outage or a restart is not a change.
 - A restarted gateway does not know a panel's command. It then sends only what
   the lock reports.
+
+With an entry grant, a lock takes the command away from the state it reports. It
+takes both Lock and Unlock while it is `jammed`, `open` or unknown, and while its
+`pending` is `error`. Asked then for the state it already reports, it has nothing
+new to report. The failure ends on every display, and the command itself stays
+unconfirmed: a yes from Home Assistant does not prove where a bolt is. A command
+is refused when the lock reports another state before it goes out. An unavailable
+lock takes none: Home Assistant drops such a call without an error. A request
+helper that is stuck at `locking` or `unlocking` blocks nothing here.
 
 The gateway writes no helper, makes no new call and never retries. A helper that
 is not bound is never read. A bound helper belongs to its lock: it is no item of
