@@ -4,17 +4,18 @@
   import { timerCard } from '../core/timer-view.ts'
   import { countdownGlance, countdownMark, countdownTurn, countdownTurns, type CountdownHold } from '../core/countdown-view.ts'
   import { homeAgenda, previewCue } from '../core/agenda.ts'
-  import { calendarColor } from '../core/calendar-color.ts'
   import { planCard } from '../core/card.ts'
   import { climateGlance } from '../core/climate-glance.ts'
   import { movieGlance, movieTurn, type ShelfHold } from '../core/movie-view.ts'
   import { glanceFit, keyStep, noticeGlance, noticeMark, noticeTurn, swipeStep, type NoticeHold } from '../core/notice-view.ts'
   import { EVERYDAY_LAYOUT } from '../core/layout.ts'
-  import { accessState, describe, healthReadings } from '../core/view-model.ts'
+  import { accessState, boardNote, describe, healthReadings } from '../core/view-model.ts'
   import { bannerText } from '../core/status.ts'
   import { lunchGlance, scheduleGlance } from '../core/school-glance.ts'
+  import CalendarGlance from './CalendarGlance.svelte'
   import ClimateGlance from './ClimateGlance.svelte'
   import Photo from './Photo.svelte'
+  import PhotoGlance from './PhotoGlance.svelte'
   import BoardFrame from './BoardFrame.svelte'
   import ScheduleGlance from './ScheduleGlance.svelte'
   import LunchGlance from './LunchGlance.svelte'
@@ -89,10 +90,9 @@
   const plan = $derived(planCard(entries.filter((entry) => !floors.includes(entry)), room, perLine))
   const mode = $derived(!$arrange.on ? undefined : place < 0 ? 'fixed' : $arrange.picked === group ? 'picked' : 'movable')
 
-  const weather = $derived(group === 'weather' && entries.some((entry) => entry.forecast?.length)
-    ? planGlance(entries, place, $now) : null)
+  const weather = $derived(group === 'weather' ? planGlance(entries, place, $now) : null)
   const badge = $derived(group === 'weather'
-    ? weatherIcon((weather?.primary ?? entries.find((entry) => entry.kind === 'weather'))?.state)
+    ? weatherIcon(weather?.primary?.state, weather?.primary?.night)
     : doors.some((door) => door.state === 'open') ? 'garage-open'
     : group === 'locks' && counts[0]?.flag ? LOCK_ICONS[counts[0].status] ?? face : face)
   const agenda = $derived(group === 'calendar' ? homeAgenda(entries, $now) : null)
@@ -104,9 +104,10 @@
     ?? entries.find((entry) => entry.kind === 'media_player') : undefined)
   // An empty note reserves room for a granted button. Undefined means the button is absent.
   let playbackNote = $state.raw<string>()
-  // Board: the cells on the display now. Without a valid frame the usual rows show.
   const frame = $derived(group === 'photos' ? entries.find((entry) => entry.photoRevision) : undefined)
-  const board = $derived(entries.find((entry) => entry.boardFrame)?.boardFrame)
+  // Board: the cells on the display now. Without a valid frame the flaps are blank and a line says why.
+  const board = $derived(group === 'board' ? entries.find((entry) => entry.boardFrame || entry.hasBoardStatus) : undefined)
+  const blank = $derived(group === 'board' ? boardNote(board) : '')
   // Movies: one shelf of titles at a time, chosen by the shared clock. Without titles the usual rows show.
   // A swipe or an arrow key pages the shelf shown and holds it for a while, on the same clock.
   let held: ShelfHold | null = $state.raw(null)
@@ -137,23 +138,8 @@
     if (chosen && !countdowns?.some((face) => !face.live)) chosen = null
   })
 
-  // Measure full, naturally wrapped rows, including after a font change or a swap.
-  // Keeping the overflow rows in layout means they can return when the card grows.
-  let preview = $state.raw<globalThis.HTMLSpanElement>()
+  /** Calendar rows that fit, for the count of the others. */
   let visible = $state.raw(0)
-  const rowCount = $derived(agenda?.rows.length)
-  $effect(() => {
-    const box = preview
-    if (!box || !rowCount) return
-    const rows = [...box.children]
-    const observer = new globalThis.ResizeObserver(() => {
-      const bottom = box.getBoundingClientRect().bottom
-      visible = rows.filter(row => row.getBoundingClientRect().bottom <= bottom + 0.5).length
-    })
-    observer.observe(box)
-    for (const row of rows) observer.observe(row)
-    return () => observer.disconnect()
-  })
 
   interface Contact { clientX: number; clientY: number; identifier: number }
   interface Gesture {
@@ -238,6 +224,8 @@
   <MovieGlance data-testid="movie-glance" {movies} {room} count={entries.length}
     {press} {release} {turn} cancel={() => from = undefined}
     select={label => held = { label, page: 0, until: movieDeadline() }} />
+{:else if frame && !$arrange.on}
+  <PhotoGlance entry={frame} count={entries.length} open={() => tap({ target: null })} />
 {:else}
 <button
   type="button"
@@ -250,7 +238,7 @@
   data-testid="group-{group}"
   data-arr={mode}
   data-count={entries.length}
-  aria-label={board ? label : undefined}
+  aria-label={group === 'board' ? blank || label : undefined}
   aria-pressed={mode === 'picked' ? true : undefined}
   aria-disabled={mode === 'fixed' || (!$arrange.on && entries.length === 0) ? true : undefined}
   onclick={tap}
@@ -317,27 +305,12 @@
         </span>
       {/each}
     </span>
-  {:else if frame?.photoRevision && $detail?.group !== group}
-    {@const reading = describe(frame, $now)}
-    <span class="photo-frame"><Photo revision={frame.photoRevision} album={frame.photoFilter} /></span>
-    <span class="reading" data-testid="entry-{frame.key}">
-      <span class="grow ell">{reading.title}</span>
-      <span class="val">{reading.value}</span>
-    </span>
-  {:else if board}
-    <BoardFrame frame={board} />
+  {:else if group === 'board'}
+    <BoardFrame frame={board?.boardFrame} note={blank} />
   {:else if weather}
     <WeatherGlance now={$now} plan={weather} />
   {:else if agenda}
-    <span class="stack cal-preview" bind:this={preview} data-testid="calendar-preview">
-      {#each agenda.rows as row, index (index)}
-        <span class="cal-row" data-testid="entry-{row.entry.key}" data-tone={row.tone} data-day={row.day}
-          data-calendar-color={calendarColor(row.entry.label)} aria-hidden={index >= visible}>
-          <span class="cal-time"><span>{row.date}</span><span>{row.when}</span></span>
-          <span>{row.title}</span>
-        </span>
-      {/each}
-    </span>
+    <CalendarGlance {agenda} {visible} fitted={rows => visible = rows} />
   {:else if lunch}
     <LunchGlance card={lunch} />
   {:else if schedule}

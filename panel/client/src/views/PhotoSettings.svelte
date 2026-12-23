@@ -4,7 +4,7 @@
   import type { Entry } from '../core/view-model.ts'
   import { detail, themeOpen } from '../shell/runtime.ts'
   import Icon from '../shell/Icon.svelte'
-  import Photo from './Photo.svelte'
+  import PhotoGlance from './PhotoGlance.svelte'
   import PhotoFilter from './PhotoFilter.svelte'
   import PhotoPreferences from './PhotoPreferences.svelte'
 
@@ -26,7 +26,6 @@
   const frame = $derived(entries.find(entry => entry.photoRevision))
   const dirty = $derived(unfinished || (model && draft && model.config !== draft && JSON.stringify(model.config) !== JSON.stringify(draft)))
   const fetcher = $derived(entries.find(entry => ['idle', 'fetching', 'error'].includes(entry.state ?? '')))
-  const playing = $derived(frame?.state === 'playing' || frame?.state === 'paused' ? frame.state === 'playing' : !model?.viewer.paused)
   const current = $derived(draft?.filters[index])
   const displayed = $derived(frame?.photoFilter ?? model?.config.filters[model.active]?.name)
   const visibleFilters = $derived(draft?.filters.map((filter, i) => ({ filter, i }))
@@ -150,18 +149,10 @@
           <small>Photo frame</small>
           <h2>{displayed || 'Current photo'}</h2>
         </div>
-        <span class="pill">{playing ? 'Playing' : 'Paused'}</span>
+        {#if frame}<span class="pill">{frame.state === 'paused' ? 'Paused' : 'Playing'}</span>{/if}
       </header>
-      <span class="photo-frame">
-        {#if frame?.photoRevision}<Photo revision={frame.photoRevision} album={frame.photoFilter} />
-        {:else}<span class="muted">No photo available</span>{/if}
-      </span>
+      {#if frame}<PhotoGlance entry={frame} />{:else}<p class="muted none">No photo available</p>{/if}
       <div inert={pending || !!dirty} class="playback">
-        <div class="row">
-          <button type="button" aria-label="Previous photo" onclick={e => request({ op: 'previous' }, e)}><Icon name="back" /></button>
-          <button class="grow" type="button" onclick={e => request({ op: 'pause', paused: playing }, e)}>{playing ? 'Pause' : 'Resume'}</button>
-          <button type="button" aria-label="Next photo" onclick={e => request({ op: 'next' }, e)}><Icon name="next" /></button>
-        </div>
         {#each ['interval', 'resume'] as key (key)}
           {@const interval = key === 'interval'}
           {@const value = interval ? seconds : resume}
@@ -277,6 +268,7 @@
   header p { margin-top: 3px; }
   .times span { display: block; }
   .viewer header small { font-size: .78em; letter-spacing: .09em; text-transform: uppercase; margin-bottom: 4px; }
+  .none { flex: 1; }
   .pill { background: var(--selected); color: var(--on-selected); font-weight: 500; font-size: .86em; padding: 6px 12px; border-radius: 40px; }
   .photo-settings :global(button), .photo-settings :global(input), .photo-settings :global(select) {
     min-height: var(--tap); border-radius: var(--control); font: inherit;
@@ -297,9 +289,6 @@
   .playback { display: grid; gap: 9px; }
   .playback input { width: 6em; text-align: center; }
   .playback .unit { width: 3em; font: inherit; }
-  .playback .row:first-child { margin-bottom: 6px; }
-  .playback .row:first-child button { min-width: 19%; }
-  .playback .row:first-child .grow { background: var(--primary); color: var(--on-primary); }
   nav { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
   nav button, .filter button { background: transparent; }
   button.add, button.fetch { color: var(--primary); }
@@ -316,7 +305,7 @@
   @container (height < 460px) { .filter { min-height: calc(100cqh / 4); } }
   @media (max-width: 1000px) {
     .photo-settings { display: flex; flex-direction: column; overflow-y: auto; }
-    .photo-frame { min-height: 190px; max-height: 35vh; }
+    .viewer { height: 62vh; flex: none; }
     .fetcher { min-height: min(580px, 82vh); }
     nav, .feedback { flex-wrap: wrap; }
   }

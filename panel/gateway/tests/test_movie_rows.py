@@ -369,10 +369,25 @@ def test_a_title_sends_only_the_named_facts_its_list_already_carries() -> None:
         "audience": "100",
         "revenue": "120400000",
         "showing": "yes",
+        "liked": "yes",
     }
     blob = json.dumps(row)
-    for leaked in ("tmdb-", "secret", "4412", "abc.jpg", "liked", "2030-12", "5150", "61.5", "source"):
+    # The one preference a row carries is this yes, once, under this name (OP1448).
+    assert blob.count("like") == 1 and '"liked": "yes"' in blob
+    for leaked in ("tmdb-", "secret", "4412", "abc.jpg", "2030-12", "5150", "61.5", "source"):
         assert leaked not in blob
+
+
+@pytest.mark.parametrize("value", [False, None, 1, "true", "yes", "2030-12-01T00:00:00", [True], {"by": "Sample"}])
+def test_only_an_exact_true_sends_a_like(value: object) -> None:
+    [row] = sent(coming_soon=[item("Sample Harbor", liked=value)])
+    assert "like" not in json.dumps(row)
+
+
+def test_a_like_on_a_hidden_title_is_not_sent() -> None:
+    rows = sent(coming_soon=[item("Sample Harbor"), item("Sample Tide", liked=True, hidden=True)])
+    assert [row["title"] for row in rows] == ["Sample Harbor"]
+    assert "like" not in json.dumps(rows)
 
 
 def test_a_content_rating_stands_in_only_without_a_certification() -> None:

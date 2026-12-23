@@ -97,9 +97,25 @@ Keep request and response bodies out of logs. The public Home model is unchanged
 
 AppDaemon remains the only writer. The gateway maps typed operations to the
 two existing relay scripts, with no client-selected service or entity. Explicit
-fetch can use a paused filter once. Navigation observes a frame change, which
-can also happen during rotation. Pause uses the existing toggle and checks
-the reported target state. The UI does not automatically retry commands.
+fetch can use a paused filter once. Pause uses the existing toggle and checks
+the reported target state. The UI does not automatically retry commands, except
+while the frame is busy with another display.
+
+The same flag enables previous, pause and next on Home. These need the photo
+frame alone, not a readable fetcher configuration, and answer with an empty
+object. `show` names one of the few photos the display already has beside the
+current one, pauses the frame if it plays and selects that photo. A repeated
+request changes nothing. `next` and `previous` also pause first. They serve a
+display that has no names for the neighbors.
+
+Home photos come from `/assets/frame/<name>-<width>x<height>`. The name is the
+opaque revision of the current photo or of one up to three places away. The
+order comes from the options of the frame's own picker,
+`input_select.wall_display_photo_frame_image`, when Home binds it. Otherwise the
+gateway follows the file numbers up to the count of the latest fetch. Each JPEG
+has exactly the requested size, at most 800,000 pixels, and a byte limit of
+0.184 per pixel: 44,000 for the picture on a 1920 by 1080 display.
+
 Saves require the current revision, a complete valid configuration and a
 matching AppDaemon save acknowledgment and readback. An independent writer
 can still race after the revision check. Reload after conflicts or uncertain

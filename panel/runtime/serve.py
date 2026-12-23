@@ -456,7 +456,7 @@ def create_app() -> FastAPI:
     music_origin = _music_origin(config)
     frame = PhotoFrame(gateway, FrameReader(config.ha_url))
     # Published art has its own cache, budgets and worker; it does not need the photo publisher.
-    art = ArtFrame(gateway, ArtReader(config.ha_url))
+    art = ArtFrame(gateway, ArtReader(config.ha_url, token=config.ha_token))
     # The Front Yard artwork: two pinned HA uploads, its own byte limit, cache and worker.
     yard = YardFrame(gateway, YardReader(config.ha_url))
 

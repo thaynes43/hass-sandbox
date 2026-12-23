@@ -162,7 +162,7 @@ async def test_only_typed_operations_reach_the_existing_socket() -> None:
             "target": {"entity_id": LAMP}, "service_data": {"brightness": 40},
         }
         assert r.ha.connect_attempts == 1
-        assert r.ha.subscriptions == [sorted(r.config.policy.view_entities("home"))]
+        assert r.ha.subscriptions == [sorted(r.config.policy.view_entities("home") | {"sun.sun"})]
 
 
 @async_test

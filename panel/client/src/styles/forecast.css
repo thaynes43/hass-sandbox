@@ -1,33 +1,53 @@
+/* The clock, the date and the weather are read from across the kitchen, so they are the largest text on Home. */
+.frame .clock { font-size: clamp(42px, 5.3vh, 60px); }
+.frame .date { font-size: clamp(15px, 2vh, 22px); }
+
 /* Keep the current conditions and the card heading together above the five days. */
-.home .group.hero:has(.forecast) {
+.home .group.hero {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 1fr;
 }
-.hero:has(.forecast) .head {
-  flex-direction: column;
-  justify-content: center;
-  font-size: 0.75em;
+.home .place > .group.hero { column-gap: 0.85em; }
+/* With no forecast the current conditions stand alone in the middle. */
+.home .group.hero:not(:has(.forecast)) { grid-template-rows: auto; align-content: center; }
+.hero .head { justify-content: center; }
+.home .place > .group.hero .badge { width: clamp(46px, 7.4vh, 80px); height: auto; aspect-ratio: 1; background: none; }
+.hero .badge svg { width: 100%; height: 100%; stroke-width: 1.4; }
+.home .group.hero .lead { grid-template-columns: minmax(0, max-content) minmax(40%, 1fr); font-size: 1.15em; }
+.home .group.hero .lead .muted { font-size: max(12px, 0.84em); }
+.home .place > .group[data-slot='home.weather'].hero .lead .big {
+  font-size: clamp(42px, 6.6vh, 72px);
+  font-weight: 350;
+  line-height: 1;
+  letter-spacing: -0.03em;
 }
-.hero:has(.forecast) .badge svg { width: 100%; height: 100%; }
-.home .group.hero .lead { grid-template-columns: minmax(0, max-content) minmax(40%, 1fr); }
 
 /* Subgrid keeps every day's numbers and track on the same scale. */
 .forecast {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: max-content fit-content(9em) max-content max-content 1fr max-content;
-  column-gap: 0.32em;
+  grid-template-columns: max-content max-content max-content max-content 1fr max-content;
+  column-gap: 0.5em;
   align-content: space-evenly;
+  font-size: 1.15em;
   font-variant-numeric: tabular-nums;
 }
-.forecast:not(:has([data-from])) { grid-template-columns: max-content 1fr max-content max-content 0 max-content; }
 .forecast > span { grid-column: 1 / -1; }
 .group .forecast .day { display: grid; grid-template-columns: subgrid; column-gap: normal; }
 .forecast .sky { display: flex; align-items: center; gap: 0.32em; }
-.forecast .sky svg { width: 1.25em; height: 1.25em; color: var(--primary); }
-.forecast .rain { grid-column: 3; text-align: right; }
+.forecast .sky svg { width: 1.4em; height: 1.4em; }
+.forecast .rain { grid-column: 3; font-size: max(12px, 0.8em); color: var(--primary); }
+.forecast .rain, .forecast .rain + span, .forecast .range + span { text-align: right; }
 .forecast .range + span { font-weight: 500; }
+
+/* Some clouds reach the edge of their drawing. Large, a clipped one looks cut flat. */
+:is(.sky, .hero, .weather) svg { overflow: visible; }
+
+/* The sky in its own colours: sun and lightning gold, cloud pale, anything falling blue. */
+:is(.sky, .hero, .weather) [data-icon^='weather-'] { color: light-dark(#4f6276, #dbe6f3); }
+:is(.sky, .hero, .weather) :is(.sun, [data-icon='weather'], [data-icon='weather-lightning']) { color: light-dark(#a86a00, #ffc94d); }
+:is(.sky, .hero, .weather) :is([data-icon$='rainy'], [data-icon$='pouring'], [data-icon$='hail'], [data-icon='weather-snowy']) { color: light-dark(#1c6fb5, #7cc4ff); }
 
 /* Put the current reading beside the heading in the shortest two-row places. */
 .home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast):not([data-arr]) {
@@ -38,7 +58,10 @@
 }
 .home .place:is([data-fit='half'], [data-fit='compact']) > .group:has(.forecast) > .head { margin: 0; }
 .home .place[data-fit='half'] .group:has(.forecast) > .reading { justify-content: end; }
-.home .place[data-fit='half'] .forecast { column-gap: 0.12em; }
+.home .place[data-fit='half'] .forecast { column-gap: 0.12em; font-size: 1em; }
+.weather .sr,
+.home .place[data-fit='half'] .group:has(.forecast) > .reading .grow,
+.hero .badge + .title,
 .group[data-slot='home.weather'] .sr {
   position: absolute;
   width: 1px;
@@ -48,18 +71,37 @@
   white-space: nowrap;
 }
 
+/* One temperature scale for every bar: a place on the track and a colour both mean degrees. */
 @supports (left: attr(data-from %)) {
+  .forecast {
+    --min: attr(data-min type(<number>));
+    --deg: calc(100% / max(1, attr(data-max type(<number>)) - var(--min)));
+  }
   .range[data-from] {
-    border-radius: var(--pill);
+    position: relative;
+    height: 0.7em;
+    align-self: center;
+    border-radius: 9px;
     background: color-mix(in srgb, currentColor 12%, transparent);
   }
   .range[data-from]::before {
     content: '';
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    margin-left: attr(data-from %);
-    margin-right: calc(100% - attr(data-to %));
-    background: linear-gradient(90deg, #80bff3, #69d5b4);
+    position: absolute;
+    inset: 0;
+    --from: min(100% - 0.7em, (attr(data-from type(<number>)) - var(--min)) * var(--deg));
+    clip-path: inset(0 min(100% - 0.7em - var(--from), 100% - (attr(data-to type(<number>)) - var(--min)) * var(--deg)) 0 var(--from) round 9px);
+    background: linear-gradient(90deg, #8f9bff calc((10 - var(--min)) * var(--deg)), #62b5f7 calc((32 - var(--min)) * var(--deg)), #56cfa6 calc((52 - var(--min)) * var(--deg)), #f2cf55 calc((70 - var(--min)) * var(--deg)), #ff9a4a calc((85 - var(--min)) * var(--deg)), #f4604f calc((100 - var(--min)) * var(--deg)));
+  }
+  .range[data-at]::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: clamp(0.35em, (attr(data-at type(<number>)) - var(--min)) * var(--deg), 100% - 0.35em);
+    width: 0.7em;
+    height: 0.7em;
+    margin: -0.51em;
+    border: 0.16em solid var(--ink);
+    border-radius: 50%;
+    background: var(--surface);
   }
 }

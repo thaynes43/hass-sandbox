@@ -3,7 +3,8 @@
   let { name, set }: { name: string; set?: 'subject' } = $props()
 </script>
 
-<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon={name} data-set={set} /></svg>
+<!-- One path a shape, except the sun behind a cloud: forecast.css gives it its own color. -->
+<svg viewBox="0 0 24 24" aria-hidden="true"><path data-icon={name} data-set={set} /><path class="sun" d={name === 'weather-partlycloudy' ? 'M5 10a4 4 0 0 1 7-4M8 1v2M2 3l1.5 1.5M1 8h1' : null} /></svg>
 
 <style>
   /* Static geometry on a 24-unit grid. Unknown names use the panel outline. */
@@ -11,6 +12,9 @@
   path[data-icon="home"] { d: path("M3 11l9-8 9 8M5 10v11h14V10M10 21v-6h4v6"); }
   path[data-icon="back"] { d: path("M15 6l-6 6 6 6"); }
   path[data-icon="next"] { d: path("M9 6l6 6-6 6"); }
+  path[data-icon="play"] { d: path("M8 5l11 7-11 7Z"); }
+  path[data-icon="pause"] { d: path("M8 5v14m8-14v14"); }
+  path[data-icon="trash"] { d: path("M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"); }
   path[data-icon="close"] { d: path("M6 6l12 12M18 6 6 18"); }
   path[data-icon="swap"] { d: path("M7 4 3 8l4 4M3 8h14m0 4 4 4-4 4m4-4H7"); }
   path[data-icon="undo"] { d: path("M8 5 3 10l5 5M3 10h11a5 5 0 0 1 0 10h-3"); }
@@ -45,7 +49,8 @@
 
   /* Weather conditions. Sunny, clear-night and exceptional use weather, moon and alert. */
   path[data-icon="weather-cloudy"] { d: path("M7 19a5 5 0 0 1-1-10 7 7 0 0 1 13 2 4 4 0 0 1-1 8Z"); }
-  path[data-icon="weather-partlycloudy"] { d: path("M7 21a4 4 0 0 1 0-8 5.5 5.5 0 0 1 11 1 3.5 3.5 0 0 1 0 7ZM5 10a4 4 0 0 1 7-4M8 1v2M2 3l1.5 1.5M1 8h1"); }
+  path[data-icon="weather-partlycloudy"] { d: path("M7 21a4 4 0 0 1 0-8 5.5 5.5 0 0 1 11 1 3.5 3.5 0 0 1 0 7Z"); }
+  path[data-icon="weather-partlycloudy-night"] { d: path("M7 21a4 4 0 0 1 0-8 5.5 5.5 0 0 1 11 1 3.5 3.5 0 0 1 0 7ZM3.5 9.5A5 5 0 0 1 8 2a4.5 4.5 0 0 0 5 4.5"); }
   path[data-icon="weather-fog"] { d: path("M4 11a3 3 0 0 1 3-4 5 5 0 0 1 10 0 3 3 0 0 1 3 4M2 14h12m3 0h5M5 17.5h14M2 21h5m3 0h12"); }
   path[data-icon="weather-rainy"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM8 18l-1 2m6-2-2 4m6-4-1 2"); }
   path[data-icon="weather-pouring"] { d: path("M6 15a4 4 0 0 1 0-8 6 6 0 0 1 12 1 3.5 3.5 0 0 1 0 7ZM6 17l-2 4m6-4-2 5m6-5-2 5m6-5-2 5m6-5-2 4"); }
